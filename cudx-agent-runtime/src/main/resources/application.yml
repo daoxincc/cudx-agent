@@ -1,0 +1,42 @@
+server:
+  port: ${RUNTIME_PORT:8092}
+
+spring:
+  application:
+    name: cudx-agent-runtime
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-agent-runtime.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=agent_runtime
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:placeholder-key}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

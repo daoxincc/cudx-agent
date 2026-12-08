@@ -1,0 +1,52 @@
+server:
+  port: ${GATEWAY_PORT:8090}
+
+spring:
+  application:
+    name: cudx-gateway
+  config:
+    import:
+      - optional:nacos:cudx-gateway.yaml?group=CUDX_COMMON
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+    gateway:
+      server:
+        webflux:
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOriginPatterns: "*"
+                allowedMethods: "*"
+                allowedHeaders: "*"
+                allowCredentials: true
+          httpclient:
+            response-timeout: 600s
+          routes:
+            - id: cudx-agent-runtime
+              uri: lb://cudx-agent-runtime
+              predicates:
+                - Path=/api/v1/chat/**,/api/v1/sessions/**,/api/v1/memories/**
+              filters:
+                - SetResponseHeader=X-Accel-Buffering, no
+            - id: cudx-platform-admin
+              uri: lb://cudx-platform-admin
+              predicates:
+                - Path=/api/v1/models/**,/api/v1/skills/**,/api/v1/prompts/**
+            - id: cudx-mcp-hub
+              uri: lb://cudx-mcp-hub
+              predicates:
+                - Path=/api/v1/mcp/**
+            - id: cudx-retrieval-service
+              uri: lb://cudx-retrieval-service
+              predicates:
+                - Path=/api/v1/kb/**,/api/v1/docs/**,/api/v1/search/**

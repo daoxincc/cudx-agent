@@ -1,0 +1,149 @@
+package com.cudx.agent.retrieval.web;
+
+import com.cudx.agent.common.dto.CitationItem;
+import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 私有化联网检索与网页正文抓取服务。
+ * <p>
+ * 两阶段流水线设计：
+ * <ol>
+ *     <li><b>发现层</b>：调用自托管 SearXNG（{@code /search?format=json}）聚合搜索引擎结果；</li>
+ *     <li><b>抓取清洗层</b>：优先调用私有化 Crawl4AI 提取 LLM-ready Markdown，若未部署或不可达则自动降级为纯 Java Jsoup 抓取清洗。</li>
+ * </ol>
+ */
+@Slf4j
+@Service
+public class WebSearchService {
+
+    private final RestClient restClient;
+    private final String searxngBaseUrl;
+    private final String crawl4aiBaseUrl;
+
+    public WebSearchService(
+            @Value("${cudx.retrieval.searxng-base-url:http://localhost:8088}") String searxngBaseUrl,
+            @Value("${cudx.retrieval.crawl4ai-base-url:http://localhost:11235}") String crawl4aiBaseUrl) {
+        this.restClient = RestClient.create();
+        this.searxngBaseUrl = trimSlash(searxngBaseUrl);
+        this.crawl4aiBaseUrl = trimSlash(crawl4aiBaseUrl);
+    }
+
+    /**
+     * 调用自托管 SearXNG 执行实时联网搜索。
+     *
+     * @param query      搜索关键词
+     * @param maxResults 最大返回条数（1~10）
+     * @return 结构化网页引用列表
+     */
+    @SuppressWarnings("unchecked")
+    public List<CitationItem> searchWeb(String query, int maxResults) {
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        int limit = Math.max(1, Math.min(maxResults, 10));
+        URI uri = UriComponentsBuilder.fromUriString(searxngBaseUrl + "/search")
+                .queryParam("q", query)
+                .queryParam("format", "json")
+                .queryParam("language", "zh-CN")
+                .build()
+                .encode()
+                .toUri();
+        try {
+            Map<String, Object> resp = restClient.get()
+                    .uri(uri)
+                    .retrieve()
+                    .body(Map.class);
+            List<CitationItem> items = new ArrayList<>();
+            if (resp != null && resp.get("results") instanceof List<?> results) {
+                int idx = 0;
+                for (Object obj : results) {
+                    if (idx >= limit) break;
+                    if (obj instanceof Map<?, ?> r) {
+                        String title = String.valueOf(r.get("title") != null ? r.get("title") : "未命名网页");
+                        String url = String.valueOf(r.get("url") != null ? r.get("url") : "");
+                        String content = String.valueOf(r.get("content") != null ? r.get("content") : "");
+                        double score = r.get("score") instanceof Number n ? n.doubleValue() : 0.0;
+                        if (!url.isBlank()) {
+                            idx++;
+                            items.add(new CitationItem("web-" + idx, "WEB", title, url, content, score));
+                        }
+                    }
+                }
+            }
+            return items;
+        } catch (Exception ex) {
+            log.warn("SearXNG web search failed at {}: {}", searxngBaseUrl, ex.getMessage());
+            throw new IllegalStateException("联网搜索引擎 SearXNG (" + searxngBaseUrl + ") 不可达或返回异常: " + ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * 抓取指定网页正文并清洗为高密度纯文本 / Markdown。
+     * 优先尝试私有化 Crawl4AI，失败时自动降级为纯 Java Jsoup 抓取。
+     *
+     * @param url      目标网页 URL
+     * @param maxChars 最大截断字符数（默认 4000）
+     * @return 清洗后的网页正文与使用引擎标识
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> fetchWebPage(String url, int maxChars) {
+        int limit = Math.max(500, Math.min(maxChars, 12000));
+        // 1. 优先尝试 Crawl4AI
+        try {
+            Map<String, Object> resp = restClient.post()
+                    .uri(crawl4aiBaseUrl + "/crawl")
+                    .body(Map.of("urls", List.of(url), "priority", 8))
+                    .retrieve()
+                    .body(Map.class);
+            if (resp != null && resp.get("results") instanceof List<?> results && !results.isEmpty()
+                    && results.getFirst() instanceof Map<?, ?> first) {
+                Object md = first.get("markdown");
+                String text = md instanceof String s ? s : (md instanceof Map<?, ?> m ? String.valueOf(m.get("fit_markdown")) : "");
+                if (text != null && !text.isBlank()) {
+                    return Map.of(
+                            "url", url,
+                            "engine", "crawl4ai",
+                            "content", text.length() > limit ? text.substring(0, limit) + "..." : text
+                    );
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Crawl4AI unavailable ({}), falling back to Jsoup for {}", ex.getMessage(), url);
+        }
+
+        // 2. 纯 Java Jsoup 降级抓取
+        try {
+            Document doc = Jsoup.connect(url)
+                    .userAgent("Mozilla/5.0 (compatible; cudx-agent/1.0)")
+                    .timeout(10_000)
+                    .get();
+            doc.select("script, style, nav, footer, header, aside, noscript").remove();
+            String title = doc.title();
+            String bodyText = doc.body() != null ? doc.body().text() : doc.text();
+            String trimmed = bodyText.length() > limit ? bodyText.substring(0, limit) + "..." : bodyText;
+            return Map.of(
+                    "url", url,
+                    "title", title,
+                    "engine", "jsoup-fallback",
+                    "content", trimmed
+            );
+        } catch (Exception ex) {
+            throw new IllegalStateException("网页抓取失败 (" + url + "): " + ex.getMessage(), ex);
+        }
+    }
+
+    private String trimSlash(String url) {
+        return url != null && url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+}

@@ -1,0 +1,66 @@
+services:
+  cudx-postgres:
+    image: pgvector/pgvector:pg17
+    container_name: cudx-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cudx_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-cudx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cudx123456}
+      TZ: Asia/Shanghai
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - cudx_pg_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cudx} -d ${POSTGRES_DB:-cudx_agent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cudx-nacos:
+    image: nacos/nacos-server:v3.3.0
+    container_name: cudx-nacos
+    restart: unless-stopped
+    environment:
+      MODE: standalone
+      NACOS_SERVER_IP: ${NACOS_SERVER_IP:-127.0.0.1}
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:-SecretKey012345678901234567890123456789012345678901234567890123456789}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:-cudx_nacos_key}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:-cudx_nacos_val}
+      TZ: Asia/Shanghai
+    ports:
+      - "${NACOS_PORT:-8848}:8848"
+      - "${NACOS_GRPC_PORT:-9848}:9848"
+      - "${NACOS_CONSOLE_PORT:-8080}:8080"
+    volumes:
+      - cudx_nacos_data:/home/nacos/data
+      - cudx_nacos_logs:/home/nacos/logs
+
+  cudx-searxng:
+    image: searxng/searxng:latest
+    container_name: cudx-searxng
+    restart: unless-stopped
+    environment:
+      SEARXNG_BASE_URL: http://localhost:${SEARXNG_PORT:-8088}/
+      TZ: Asia/Shanghai
+    ports:
+      - "${SEARXNG_PORT:-8088}:8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+
+  cudx-crawl4ai:
+    image: unclecode/crawl4ai:latest
+    container_name: cudx-crawl4ai
+    profiles: ["crawl"]
+    restart: unless-stopped
+    ports:
+      - "${CRAWL4AI_PORT:-11235}:11235"
+    shm_size: 1g
+
+volumes:
+  cudx_pg_data:
+  cudx_nacos_data:
+  cudx_nacos_logs:

@@ -1,0 +1,30 @@
+# SearXNG 私有化配置（为 cudx-agent 开启 JSON API 与本地高并发调用）
+use_default_settings: true
+
+server:
+  secret_key: "cudx-agent-searxng-secret-key-change-in-prod"
+  limiter: false
+  image_proxy: false
+  port: 8080
+  bind_address: "0.0.0.0"
+
+search:
+  safe_search: 0
+  default_lang: "zh-CN"
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 6.0
+
+engines:
+  - name: bing
+    disabled: false
+  - name: baidu
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: wikipedia
+    disabled: false

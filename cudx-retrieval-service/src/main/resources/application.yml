@@ -1,0 +1,49 @@
+server:
+  port: ${RETRIEVAL_PORT:8093}
+
+spring:
+  application:
+    name: cudx-retrieval-service
+  threads:
+    virtual:
+      enabled: true
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+  config:
+    import:
+      - optional:nacos:cudx-retrieval-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=retrieval,public
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+    driver-class-name: org.postgresql.Driver
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  retrieval:
+    ollama-base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+    embedding-model: ${EMBEDDING_MODEL:nomic-embed-text:latest}
+    searxng-base-url: ${SEARXNG_BASE_URL:http://127.0.0.1:8088}
+    crawl4ai-base-url: ${CRAWL4AI_BASE_URL:http://127.0.0.1:11235}
+    storage-dir: ${RETRIEVAL_STORAGE_DIR:./data/uploads}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input
