@@ -5,8 +5,10 @@ import com.cudx.agent.common.dto.CitationItem;
 import com.cudx.agent.common.dto.ModelRuntimeConfig;
 import com.cudx.agent.runtime.model.DynamicChatModelFactory;
 import com.cudx.agent.runtime.model.ThinkingStreamParser;
+import com.cudx.agent.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.agent.runtime.session.SessionService;
 import com.cudx.agent.runtime.tool.AgentRetrievalTools;
+import com.cudx.agent.runtime.tool.NacosSkillTools;
 import com.cudx.agent.runtime.tool.RetrievalToolClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -39,15 +41,18 @@ public class AgentChatController {
     private final DynamicChatModelFactory modelFactory;
     private final SessionService sessionService;
     private final RetrievalToolClient retrievalToolClient;
+    private final NacosAiRegistryClient nacosAiRegistryClient;
     /** 记录运行中的流式订阅句柄，支持前端按 runId 主动停止生成 */
     private final Map<String, Disposable> activeRuns = new ConcurrentHashMap<>();
 
     public AgentChatController(DynamicChatModelFactory modelFactory,
                                SessionService sessionService,
-                               RetrievalToolClient retrievalToolClient) {
+                               RetrievalToolClient retrievalToolClient,
+                               NacosAiRegistryClient nacosAiRegistryClient) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.retrievalToolClient = retrievalToolClient;
+        this.nacosAiRegistryClient = nacosAiRegistryClient;
     }
 
     /**
@@ -61,7 +66,9 @@ public class AgentChatController {
             UUID modelId,
             Boolean enableWebSearch,
             List<UUID> knowledgeBaseIds,
-            List<UUID> attachmentDocIds
+            List<UUID> attachmentDocIds,
+            List<String> mentionedSkills,
+            String promptKey
     ) {}
 
     /** 创建会话请求体 */
@@ -253,7 +260,7 @@ public class AgentChatController {
                         }
                 );
 
-                // 3. 动态实例化 ChatModel，并按需挂载检索工具（支持原生 Tool Calling 与非 Tool 模型自动前置检索降级）
+                // 3. 动态实例化 ChatModel，按需挂载 Nacos 3.3 Skill / Prompt 与检索工具
                 ChatModel chatModel = modelFactory.createChatModel(cfg);
                 ChatClient chatClient = ChatClient.builder(chatModel).build();
 
@@ -262,8 +269,49 @@ public class AgentChatController {
                 List<UUID> docIds = req.attachmentDocIds() != null ? req.attachmentDocIds() : List.of();
                 boolean docEnabled = !kbIds.isEmpty() || !docIds.isEmpty();
 
+                // 3.1 从 Nacos 3.3 AI Registry 动态拉取已上线 Skill 清单，并加载显式指定的 Prompt / Skill
+                List<NacosAiRegistryClient.SkillSummary> onlineSkills = nacosAiRegistryClient.listOnlineSkills();
+                String customNacosPrompt = null;
+                if (req.promptKey() != null && !req.promptKey().isBlank()) {
+                    customNacosPrompt = nacosAiRegistryClient.getPromptTemplate(req.promptKey());
+                    if (customNacosPrompt != null) {
+                        sendEvent(emitter, "thought_step", Map.of(
+                                "stepId", "nacos-prompt",
+                                "type", "SKILL",
+                                "title", "已加载 Nacos Prompt 模板: " + req.promptKey(),
+                                "status", "SUCCESS"
+                        ));
+                    }
+                }
+                StringBuilder loadedSkillInstructions = new StringBuilder();
+                if (req.mentionedSkills() != null && !req.mentionedSkills().isEmpty()) {
+                    for (String skillName : req.mentionedSkills()) {
+                        if (skillName == null || skillName.isBlank()) continue;
+                        try {
+                            NacosAiRegistryClient.SkillDetail detail = nacosAiRegistryClient.getSkillDetail(skillName);
+                            loadedSkillInstructions.append("\n\n### 已激活 Skill：").append(detail.name()).append("\n")
+                                    .append(detail.skillMdContent());
+                            sendEvent(emitter, "thought_step", Map.of(
+                                    "stepId", "skill-" + skillName,
+                                    "type", "SKILL",
+                                    "title", "已激活 Nacos Skill: " + skillName,
+                                    "status", "SUCCESS"
+                            ));
+                        } catch (Exception ex) {
+                            log.warn("Failed to preload mentioned skill '{}': {}", skillName, ex.getMessage());
+                        }
+                    }
+                }
+
                 List<Object> activeTools = new ArrayList<>();
                 StringBuilder preRetrievedContext = new StringBuilder();
+                if (cfg.supportsToolCalling() && !onlineSkills.isEmpty()) {
+                    // 渐进式披露：允许模型在需要时自主调用 list_skills / read_skill / read_skill_resource
+                    activeTools.add(new NacosSkillTools(
+                            nacosAiRegistryClient,
+                            step -> sendEvent(emitter, "thought_step", step)
+                    ));
+                }
                 if (webEnabled || docEnabled) {
                     if (cfg.supportsToolCalling()) {
                         if (docEnabled) {
@@ -303,7 +351,13 @@ public class AgentChatController {
                     }
                 }
 
-                String systemPrompt = buildSystemPrompt(!activeTools.isEmpty(), !preRetrievedContext.isEmpty());
+                String systemPrompt = buildSystemPrompt(
+                        !activeTools.isEmpty(),
+                        !preRetrievedContext.isEmpty(),
+                        onlineSkills,
+                        customNacosPrompt,
+                        loadedSkillInstructions.toString()
+                );
                 String userPrompt = preRetrievedContext.isEmpty()
                         ? req.message()
                         : "请结合以下检索到的参考资料回答用户问题，并在回答中标注依据来源：\n\n"
@@ -441,32 +495,46 @@ public class AgentChatController {
     }
 
     /**
-     * 根据当前对话的工具挂载情况构造防幻觉系统提示词。
+     * 根据当前对话的工具挂载情况与 Nacos 3.3 AI 资产构造防幻觉系统提示词。
      */
-    private String buildSystemPrompt(boolean hasNativeTools, boolean hasPreRetrievedContext) {
+    private String buildSystemPrompt(boolean hasNativeTools,
+                                     boolean hasPreRetrievedContext,
+                                     List<NacosAiRegistryClient.SkillSummary> onlineSkills,
+                                     String customNacosPrompt,
+                                     String loadedSkillInstructions) {
+        StringBuilder sb = new StringBuilder();
+        if (customNacosPrompt != null && !customNacosPrompt.isBlank()) {
+            sb.append(customNacosPrompt.trim()).append("\n\n");
+        } else {
+            sb.append("你是 cudx-agent 通用自主智能助手，回答清晰、准确、简洁。\n");
+        }
+
+        sb.append("严格遵守以下规则：\n");
         if (hasNativeTools) {
-            return """
-                    你是 cudx-agent 通用自主智能助手，回答清晰、准确、简洁。
-                    严格遵守以下规则：
-                    1. 仅可调用当前系统已为你注册的真实工具（如 search_docs / web_search / web_fetch），严禁编造不存在的工具；
-                    2. 涉及实时信息（天气、新闻、最新文档）或用户知识库/附件内容时，请优先调用对应工具获取事实依据后再作答；
-                    3. 回答中请清晰引用检索到的关键事实，不要编造未检索到的信息。
-                    """;
+            sb.append("1. 仅可调用当前系统已为你注册的真实工具（如 search_docs / web_search / web_fetch / list_skills / read_skill），严禁编造不存在的工具；\n");
+            sb.append("2. 涉及实时信息、知识库内容或具体 Skill 执行规范时，优先调用对应工具获取事实与指令后再作答；\n");
+            sb.append("3. 回答中请清晰引用检索到的关键事实，不要编造未检索到的信息。\n");
+        } else if (hasPreRetrievedContext) {
+            sb.append("1. 严禁输出 <tool_call>...</tool_call> 标签；\n");
+            sb.append("2. 请优先基于用户消息中已提供的检索参考资料作答，若资料不足以回答，请如实说明。\n");
+        } else {
+            sb.append("1. 当前对话未挂载外部实时工具，严禁凭空编造工具名称或输出 <tool_call>...</tool_call> 标签；\n");
+            sb.append("2. 当用户询问天气、新闻、股价等实时信息时，请直接如实说明当前未开启联网搜索，可提示用户开启下方「联网搜索」开关。\n");
         }
-        if (hasPreRetrievedContext) {
-            return """
-                    你是 cudx-agent 通用自主智能助手，回答清晰、准确、简洁。
-                    严格遵守以下规则：
-                    1. 严禁输出 <tool_call>...</tool_call> 标签；
-                    2. 请优先基于用户消息中已提供的检索参考资料作答，若资料不足以回答，请如实说明。
-                    """;
+
+        if (onlineSkills != null && !onlineSkills.isEmpty()) {
+            sb.append("\n当前已在 Nacos 3.3 AI Registry 上线的可用 Skills（共 ").append(onlineSkills.size()).append(" 个）：\n");
+            for (NacosAiRegistryClient.SkillSummary skill : onlineSkills) {
+                sb.append("- **").append(skill.name()).append("**：").append(skill.description()).append("\n");
+            }
+            if (hasNativeTools) {
+                sb.append("当用户询问可用 Skill 时可直接列出上述清单；当任务匹配某个 Skill 时，请调用 `read_skill` 读取完整 SKILL.md 指令后再执行。\n");
+            }
         }
-        return """
-                你是 cudx-agent 通用自主智能助手，回答清晰、准确、简洁。
-                严格遵守以下规则：
-                1. 当前对话未挂载任何外部工具，严禁凭空编造工具名称或输出 <tool_call>...</tool_call> 标签；
-                2. 当用户询问天气、新闻、股价等实时信息时，请直接如实说明当前未开启联网搜索，可提示用户开启下方「联网搜索」开关。
-                """;
+        if (loadedSkillInstructions != null && !loadedSkillInstructions.isBlank()) {
+            sb.append("\n以下为用户本次显式激活的 Skill 完整规范，请严格遵循：").append(loadedSkillInstructions).append("\n");
+        }
+        return sb.toString();
     }
 
     /**

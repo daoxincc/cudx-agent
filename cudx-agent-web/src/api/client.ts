@@ -42,11 +42,58 @@ export interface KnowledgeBase {
   id: string
   name: string
   description: string
+  chunk_strategy?: string
+  chunk_delimiter?: string
   chunk_size: number
   chunk_overlap: number
   doc_count: number
   total_chunks: number
   created_at: string
+}
+
+export interface DocumentChunkItem {
+  id: string
+  chunk_index: number
+  content: string
+  char_count: number
+  has_embedding: boolean
+  chunk_mode?: string
+  parent_index?: number | null
+  parent_content?: string | null
+  created_at: string
+}
+
+export interface RagDebugHit {
+  id: string
+  docId: string
+  sourceType: 'DOC'
+  title: string
+  urlOrFileName: string
+  chunkIndex: number
+  chunkMode?: string
+  parentIndex?: number | null
+  matchedChildContent?: string | null
+  charCount: number
+  snippet: string
+  fullContent: string
+  score: number
+  rrfScore: number
+  vectorScore: number
+  keywordScore: number
+  rerankScore: number | null
+}
+
+export interface RagDebugResponse {
+  items: RagDebugHit[]
+  metrics: {
+    totalMs: number
+    embedMs: number
+    vectorMs: number
+    keywordMs: number
+    rerankMs: number
+    rerankApplied: boolean
+    rerankMessage: string
+  }
 }
 
 export interface DocumentFile {
@@ -68,6 +115,19 @@ export interface CitationItem {
   urlOrFileName: string
   snippet: string
   score: number
+}
+
+export interface NacosSkillSummary {
+  name: string
+  description: string
+  namespaceId?: string
+  updateTime?: number | null
+}
+
+export interface NacosSkillDetail {
+  name: string
+  skillMdContent: string
+  resourceFiles: string[]
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -112,27 +172,62 @@ export const api = {
   cancelRun: (runId: string) => request<void>(`/api/v1/chat/${runId}/cancel`, { method: 'POST' }),
 
   listKbs: () => request<KnowledgeBase[]>('/api/v1/kb'),
-  createKb: (body: { name: string; description?: string; chunkSize?: number; chunkOverlap?: number }) =>
-    request<{ id: string }>('/api/v1/kb', { method: 'POST', body: JSON.stringify(body) }),
+  createKb: (body: {
+    name: string
+    description?: string
+    chunkStrategy?: string
+    chunkDelimiter?: string
+    chunkSize?: number
+    chunkOverlap?: number
+  }) => request<{ id: string }>('/api/v1/kb', { method: 'POST', body: JSON.stringify(body) }),
+  updateKbConfig: (
+    id: string,
+    body: { chunkStrategy?: string; chunkDelimiter?: string; chunkSize?: number; chunkOverlap?: number }
+  ) => request<void>(`/api/v1/kb/${id}/config`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteKb: (id: string) => request<void>(`/api/v1/kb/${id}`, { method: 'DELETE' }),
   listKbDocs: (kbId: string) => request<DocumentFile[]>(`/api/v1/kb/${kbId}/docs`),
+  listDocChunks: (docId: string) => request<DocumentChunkItem[]>(`/api/v1/docs/${docId}/chunks`),
   deleteDoc: (docId: string) => request<void>(`/api/v1/docs/${docId}`, { method: 'DELETE' }),
-  uploadDoc: async (file: File, kbId?: string | null, sessionId?: string | null) => {
+  uploadDoc: async (
+    file: File,
+    kbId?: string | null,
+    sessionId?: string | null,
+    options?: { chunkStrategy?: string; chunkSize?: number; chunkOverlap?: number; chunkDelimiter?: string }
+  ) => {
     const form = new FormData()
     form.append('file', file)
     const params = new URLSearchParams()
     if (kbId) params.set('kbId', kbId)
     if (sessionId) params.set('sessionId', sessionId)
+    if (options?.chunkStrategy) params.set('chunkStrategy', options.chunkStrategy)
+    if (options?.chunkSize) params.set('chunkSize', String(options.chunkSize))
+    if (options?.chunkOverlap !== undefined) params.set('chunkOverlap', String(options.chunkOverlap))
+    if (options?.chunkDelimiter) params.set('chunkDelimiter', options.chunkDelimiter)
     const qs = params.toString() ? `?${params.toString()}` : ''
     const res = await fetch(`/api/v1/docs/upload${qs}`, { method: 'POST', body: form })
-    const json = (await res.json()) as ApiResponse<{ id: string; fileName: string; chunkCount: number; parseStatus: string }>
+    const json = (await res.json()) as ApiResponse<{
+      id: string
+      fileName: string
+      chunkStrategy?: string
+      chunkCount: number
+      embeddedCount?: number
+      elapsedMs?: number
+      parseStatus: string
+    }>
     if (!res.ok || json.code !== 0) {
       throw new Error(json.message || `Upload failed: HTTP ${res.status}`)
     }
     return json.data
   },
   searchDocs: (query: string, kbIds?: string[]) =>
-    request<CitationItem[]>('/api/v1/search/docs', { method: 'POST', body: JSON.stringify({ query, kbIds, topK: 5 }) })
+    request<CitationItem[]>('/api/v1/search/docs', { method: 'POST', body: JSON.stringify({ query, kbIds, topK: 5 }) }),
+  debugSearchDocs: (body: { query: string; kbIds?: string[]; topK?: number; enableRerank?: boolean; rerankUrl?: string }) =>
+    request<RagDebugResponse>('/api/v1/search/docs/debug', { method: 'POST', body: JSON.stringify(body) }),
+
+  listNacosSkills: () => request<NacosSkillSummary[]>('/api/v1/ai-registry/skills'),
+  getNacosSkillDetail: (name: string) => request<NacosSkillDetail>(`/api/v1/ai-registry/skills/${encodeURIComponent(name)}`),
+  listNacosPrompts: () => request<any[]>('/api/v1/ai-registry/prompts'),
+  listNacosMcpServers: () => request<any[]>('/api/v1/ai-registry/mcp')
 }
 
 export async function streamChat(
@@ -143,6 +238,8 @@ export async function streamChat(
     enableWebSearch?: boolean
     knowledgeBaseIds?: string[]
     attachmentDocIds?: string[]
+    mentionedSkills?: string[]
+    promptKey?: string | null
   },
   onEvent: (event: string, data: any) => void,
   signal?: AbortSignal

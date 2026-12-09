@@ -36,6 +36,9 @@ cudx:
   retrieval:
     ollama-base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
     embedding-model: ${EMBEDDING_MODEL:nomic-embed-text:latest}
+    rerank-base-url: ${RERANK_BASE_URL:http://127.0.0.1:8082/rerank}
+    rerank-model: ${RERANK_MODEL:BAAI/bge-reranker-v2-m3}
+    rerank-api-key: ${RERANK_API_KEY:}
     searxng-base-url: ${SEARXNG_BASE_URL:http://127.0.0.1:8088}
     crawl4ai-base-url: ${CRAWL4AI_BASE_URL:http://127.0.0.1:11235}
     storage-dir: ${RETRIEVAL_STORAGE_DIR:./data/uploads}

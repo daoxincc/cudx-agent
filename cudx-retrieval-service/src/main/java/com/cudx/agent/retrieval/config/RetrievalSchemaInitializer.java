@@ -33,11 +33,19 @@ public class RetrievalSchemaInitializer {
                     name               VARCHAR(128) NOT NULL,
                     description        TEXT         NOT NULL DEFAULT '',
                     embedding_model_id UUID,
+                    chunk_strategy     VARCHAR(32)  NOT NULL DEFAULT 'RECURSIVE',
+                    chunk_delimiter    VARCHAR(64)  NOT NULL DEFAULT '',
                     chunk_size         INT          NOT NULL DEFAULT 800,
                     chunk_overlap      INT          NOT NULL DEFAULT 120,
                     created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
                     updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
                 )
+                """);
+        // 兼容已存在的表，幂等补齐切块策略与自定义分隔符列
+        jdbcTemplate.execute("""
+                ALTER TABLE retrieval.knowledge_base
+                ADD COLUMN IF NOT EXISTS chunk_strategy VARCHAR(32) NOT NULL DEFAULT 'RECURSIVE',
+                ADD COLUMN IF NOT EXISTS chunk_delimiter VARCHAR(64) NOT NULL DEFAULT ''
                 """);
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS retrieval.document_file (

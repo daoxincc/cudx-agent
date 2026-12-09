@@ -28,6 +28,10 @@ public class KnowledgeBaseEntity {
     private String description;
     /** 绑定的向量模型 ID */
     private UUID embeddingModelId;
+    /** 切块策略（RECURSIVE / MARKDOWN / PARAGRAPH / FIXED） */
+    private String chunkStrategy;
+    /** 自定义切块分隔符（仅 PARAGRAPH 策略可选） */
+    private String chunkDelimiter;
     /** 默认切片字符数 */
     private Integer chunkSize;
     /** 相邻切片重叠字符数 */

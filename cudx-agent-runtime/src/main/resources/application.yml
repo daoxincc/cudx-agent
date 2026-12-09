@@ -40,3 +40,8 @@ mybatis-plus:
     banner: false
     db-config:
       id-type: input
+
+cudx:
+  nacos:
+    identity-key: ${NACOS_AUTH_IDENTITY_KEY:cudx_nacos_key}
+    identity-value: ${NACOS_AUTH_IDENTITY_VALUE:cudx_nacos_val}
