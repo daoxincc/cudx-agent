@@ -6,8 +6,18 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.security.JwtTokenUtil;
-import com.cudx.cloud.system.entity.*;
-import com.cudx.cloud.system.mapper.*;
+import com.cudx.cloud.system.entity.SysPermissionEntity;
+import com.cudx.cloud.system.entity.SysRoleEntity;
+import com.cudx.cloud.system.entity.SysRolePermissionEntity;
+import com.cudx.cloud.system.entity.SysRoleSkillGrantEntity;
+import com.cudx.cloud.system.entity.SysUserEntity;
+import com.cudx.cloud.system.entity.SysUserRoleEntity;
+import com.cudx.cloud.system.mapper.SysPermissionMapper;
+import com.cudx.cloud.system.mapper.SysRoleMapper;
+import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
+import com.cudx.cloud.system.mapper.SysRoleSkillGrantMapper;
+import com.cudx.cloud.system.mapper.SysUserMapper;
+import com.cudx.cloud.system.mapper.SysUserRoleMapper;
 import com.cudx.cloud.system.security.PasswordHashUtil;
 import com.cudx.cloud.system.service.SystemRbacService;
 import com.cudx.cloud.system.service.UserNameCacheService;
@@ -18,7 +28,19 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * 系统管理服务核心 RBAC 业务逻辑（基于 MyBatis-Plus）：
@@ -298,7 +320,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return result;
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public UserItem createUser(String username, String password, String nickname, String email, List<String> roleCodes) {
         if (username == null || !username.trim().matches("^[a-zA-Z0-9._-]{3,64}$")) {
             throw new IllegalArgumentException("用户名仅支持 3-64 位字母、数字、点、下划线或短横线");
@@ -341,7 +363,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         );
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void updateUser(UUID userId, String nickname, String email, String status, String newPassword) {
         SysUserEntity existing = userMapper.selectOne(
                 new LambdaQueryWrapper<SysUserEntity>()
@@ -401,7 +423,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return map;
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public List<String> updateUserRoles(UUID userId, List<String> roleCodes) {
         SysUserEntity existing = userMapper.selectOne(
                 new LambdaQueryWrapper<SysUserEntity>()
@@ -435,7 +457,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return normalized;
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteUser(UUID userId, String operatorUserId) {
         if (operatorUserId != null && operatorUserId.equalsIgnoreCase(userId.toString())) {
             throw new IllegalArgumentException("不能删除当前登录账号");
@@ -527,7 +549,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return buildTree(filtered, false, buttonsByParent);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public MenuTreeNode createMenu(
             String rawPermCode,
             String permName,
@@ -603,7 +625,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new MenuTreeNode(entity.getId(), permCode, entity.getPermName(), permType, pCode, path, comp, iconName, visible, status, sortOrder, List.of(), List.of());
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public MenuTreeNode updateMenu(
             UUID id,
             String permName,
@@ -651,7 +673,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new MenuTreeNode(id, existing.getPermCode(), permName.trim(), permType, pCode, path, comp, iconName, visible, status, sortOrder, List.of(), List.of());
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteMenu(UUID id) {
         SysPermissionEntity root = permissionMapper.selectById(id);
         if (root == null) {
@@ -772,7 +794,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         List<SysRoleEntity> roleEntities = roleMapper.selectList(
                 new LambdaQueryWrapper<SysRoleEntity>()
                         .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
-                        .orderByDesc(SysRoleEntity::getIsAdmin)
+                        .orderByDesc(SysRoleEntity::getAdmin)
                         .orderByAsc(SysRoleEntity::getCreatedAt)
         );
         List<SysRolePermissionEntity> permEntities = rolePermissionMapper.selectList(
@@ -802,7 +824,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                     r.getRoleCode(),
                     r.getRoleName(),
                     r.getDescription() != null ? r.getDescription() : "",
-                    Boolean.TRUE.equals(r.getIsAdmin()),
+                    Boolean.TRUE.equals(r.getAdmin()),
                     permMap.getOrDefault(r.getRoleCode(), List.of()),
                     skillMap.getOrDefault(r.getRoleCode(), List.of())
             ));
@@ -810,7 +832,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return result;
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public RoleItem createRole(String rawRoleCode, String roleName, String description) {
         if (rawRoleCode == null || rawRoleCode.isBlank()) {
             throw new IllegalArgumentException("角色编码不能为空");
@@ -836,7 +858,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         entity.setRoleCode(roleCode);
         entity.setRoleName(roleName.trim());
         entity.setDescription(description != null ? description.trim() : "");
-        entity.setIsAdmin(false);
+        entity.setAdmin(false);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         roleMapper.insert(entity);
@@ -853,7 +875,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new RoleItem(entity.getId(), roleCode, entity.getRoleName(), entity.getDescription(), false, List.of("menu:chat"), List.of());
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public List<String> updateRolePermissions(String rawRoleCode, List<String> permCodes) {
         String roleCode = normalizeRoleCode(rawRoleCode);
         ensureRoleExists(roleCode);
@@ -891,7 +913,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new ArrayList<>(normalized);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public List<String> updateRoleSkills(String rawRoleCode, List<String> skillNames, String operator) {
         String roleCode = normalizeRoleCode(rawRoleCode);
         ensureRoleExists(roleCode);
@@ -924,7 +946,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new ArrayList<>(normalized);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteRole(String rawRoleCode) {
         String roleCode = normalizeRoleCode(rawRoleCode);
         if ("ADMIN".equals(roleCode)) {
@@ -962,7 +984,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         Long adminCount = roleMapper.selectCount(
                 new LambdaQueryWrapper<SysRoleEntity>()
                         .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
-                        .eq(SysRoleEntity::getIsAdmin, true)
+                        .eq(SysRoleEntity::getAdmin, true)
                         .in(SysRoleEntity::getRoleCode, roles)
         );
         boolean isAdmin = adminCount != null && adminCount > 0;

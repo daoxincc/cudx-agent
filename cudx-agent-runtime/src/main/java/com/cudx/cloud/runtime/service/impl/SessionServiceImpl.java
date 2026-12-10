@@ -2,6 +2,7 @@ package com.cudx.cloud.runtime.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.entity.ChatSessionEntity;
 import com.cudx.cloud.runtime.mapper.ChatMessageMapper;
@@ -13,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -111,7 +114,7 @@ public class SessionServiceImpl implements SessionService {
         entity.setTitle((title == null || title.isBlank()) ? "新对话" : title);
         entity.setModelDefinitionId(modelDefinitionId);
         entity.setWebSearchEnabled(false);
-        entity.setIsPinned(false);
+        entity.setPinned(false);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         sessionMapper.insert(entity);
@@ -157,14 +160,14 @@ public class SessionServiceImpl implements SessionService {
     public void updateSessionPin(UUID sessionId, boolean pinned) {
         sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
-                .set(ChatSessionEntity::getIsPinned, pinned)
+                .set(ChatSessionEntity::getPinned, pinned)
                 .set(ChatSessionEntity::getPinnedAt, pinned ? OffsetDateTime.now() : null));
     }
 
     /**
      * 删除会话，并在应用层事务内级联清理关联的消息流水。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteSession(UUID sessionId) {
         messageMapper.delete(new LambdaQueryWrapper<ChatMessageEntity>()
                 .eq(ChatMessageEntity::getSessionId, sessionId));
@@ -181,6 +184,28 @@ public class SessionServiceImpl implements SessionService {
                 WHERE session_id = ?
                 ORDER BY created_at ASC
                 """, sessionId);
+    }
+
+    @Override
+    public List<ChatMessageEntity> listRecentContextMessages(UUID sessionId, UUID excludeMessageId, int maxMessages) {
+        if (sessionId == null || maxMessages <= 0) {
+            return List.of();
+        }
+        LambdaQueryWrapper<ChatMessageEntity> query = new LambdaQueryWrapper<ChatMessageEntity>()
+                .eq(ChatMessageEntity::getSessionId, sessionId)
+                .eq(ChatMessageEntity::getStatus, "DONE")
+                .in(ChatMessageEntity::getRole, List.of("USER", "ASSISTANT"))
+                .orderByDesc(ChatMessageEntity::getCreatedAt);
+        if (excludeMessageId != null) {
+            query.ne(ChatMessageEntity::getId, excludeMessageId);
+        }
+        List<ChatMessageEntity> descList = messageMapper.selectPage(new Page<>(1, maxMessages, false), query).getRecords();
+        if (descList == null || descList.isEmpty()) {
+            return List.of();
+        }
+        List<ChatMessageEntity> ascList = new ArrayList<>(descList);
+        Collections.reverse(ascList);
+        return ascList;
     }
 
     /**

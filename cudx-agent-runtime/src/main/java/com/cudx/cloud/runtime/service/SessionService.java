@@ -1,5 +1,7 @@
 package com.cudx.cloud.runtime.service;
 
+import com.cudx.cloud.runtime.entity.ChatMessageEntity;
+
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -24,6 +26,11 @@ public interface SessionService {
     void deleteSession(UUID sessionId);
 
     List<Map<String, Object>> listMessages(UUID sessionId);
+
+    /**
+     * 按时间正序获取指定会话最近 N 条已完成的历史消息，用于构造多轮对话上下文。
+     */
+    List<ChatMessageEntity> listRecentContextMessages(UUID sessionId, UUID excludeMessageId, int maxMessages);
 
     UUID saveMessage(UUID sessionId, String role, String content, String status);
 

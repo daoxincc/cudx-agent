@@ -1,6 +1,7 @@
 package com.cudx.cloud.system.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -21,7 +22,8 @@ public class SysRoleEntity {
     private String roleCode;
     private String roleName;
     private String description;
-    private Boolean isAdmin;
+    @TableField("is_admin")
+    private Boolean admin;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

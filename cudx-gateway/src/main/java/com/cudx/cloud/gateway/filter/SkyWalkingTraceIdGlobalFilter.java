@@ -45,7 +45,7 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
             if (isValidTraceId(swTraceId)) {
                 return swTraceId;
             }
-        } catch (Throwable ignored) {
+        } catch (LinkageError | RuntimeException ignored) {
             // SkyWalking agent not attached
         }
         String inbound = request.getHeaders().getFirst(TRACE_ID_HEADER);

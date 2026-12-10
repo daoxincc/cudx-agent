@@ -91,7 +91,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 删除指定模型供应商，并在应用层事务内级联清理其名下的模型定义。
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteProvider(UUID providerId) {
         ModelProviderEntity existing = providerMapper.selectById(providerId);
         definitionMapper.delete(new LambdaQueryWrapper<ModelDefinitionEntity>()
@@ -127,7 +127,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         if (isDefault) {
             definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
                     .eq(ModelDefinitionEntity::getModelType, modelType)
-                    .set(ModelDefinitionEntity::getIsDefault, false));
+                    .set(ModelDefinitionEntity::getDefaultModel, false));
         }
         ModelDefinitionEntity entity = new ModelDefinitionEntity();
         entity.setId(id);
@@ -139,7 +139,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setSupportsToolCalling(supportsToolCalling);
         entity.setSupportsThinking(supportsThinking);
         entity.setContextWindow(32768);
-        entity.setIsDefault(isDefault);
+        entity.setDefaultModel(isDefault);
         entity.setEnabled(true);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
@@ -179,7 +179,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         map.put("modelType", e.getModelType());
         map.put("supportsToolCalling", e.getSupportsToolCalling());
         map.put("supportsThinking", e.getSupportsThinking());
-        map.put("isDefault", e.getIsDefault());
+        map.put("isDefault", e.getDefaultModel());
         map.put("enabled", e.getEnabled());
         return map;
     }

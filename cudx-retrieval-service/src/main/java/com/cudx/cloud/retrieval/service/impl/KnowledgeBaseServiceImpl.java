@@ -11,6 +11,7 @@ import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
 import com.cudx.cloud.retrieval.service.DocumentParsingService;
 import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -20,7 +21,15 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,7 +50,14 @@ import java.util.concurrent.Executors;
 public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     private static final double RRF_K = 60.0;
-    private final ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService virtualExecutor = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("cudx-rag-worker-", 0).factory()
+    );
+
+    @PreDestroy
+    public void shutdownExecutor() {
+        virtualExecutor.shutdown();
+    }
 
     private final JdbcTemplate jdbcTemplate;
     private final KnowledgeBaseMapper kbMapper;
@@ -114,7 +130,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 删除知识库，并在应用层事务内级联清理关联切片与文档 */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteKnowledgeBase(UUID kbId) {
         jdbcTemplate.update("DELETE FROM retrieval.document_chunk WHERE kb_id = ?", kbId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>().eq(DocumentFileEntity::getKbId, kbId));
@@ -148,7 +164,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 删除指定文档，并在应用层事务内级联清理其全部切片 */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteDocument(UUID docId) {
         jdbcTemplate.update("DELETE FROM retrieval.document_chunk WHERE doc_id = ?", docId);
         docMapper.deleteById(docId);

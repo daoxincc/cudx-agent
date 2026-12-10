@@ -1,6 +1,7 @@
 package com.cudx.cloud.runtime.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -29,7 +30,8 @@ public class ChatSessionEntity {
     /** 是否默认开启联网搜索 */
     private Boolean webSearchEnabled;
     /** 是否置顶 */
-    private Boolean isPinned;
+    @TableField("is_pinned")
+    private Boolean pinned;
     /** 置顶时间 */
     private OffsetDateTime pinnedAt;
     /** 创建时间 */

@@ -102,7 +102,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public UUID recordDataChange(DataChangeAuditRequest request) {
         if (request == null || !hasText(request.bizModule()) || !hasText(request.bizTable()) || !hasText(request.action())) {
             throw BusinessException.badRequest("数据变更审计缺少必填字段（bizModule / bizTable / action）");
@@ -151,7 +151,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public UUID recordAgentEvent(AgentAuditEventRequest request) {
         if (request == null || !hasText(request.stepType())) {
             throw BusinessException.badRequest("Agent 审计事件缺少必填字段（stepType）");
@@ -354,7 +354,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public AuditAlertEntity handleAlert(UUID alertId, String status, String comment, String handledBy) {
         AuditAlertEntity alert = alertMapper.selectById(alertId);
         if (alert == null) {
@@ -389,7 +389,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public List<AuditArchiveLogEntity> runArchive(Integer retentionDays, String triggeredBy) {
         int days = (retentionDays != null && retentionDays > 0) ? retentionDays : hotRetentionDays;
         OffsetDateTime cutoff = OffsetDateTime.now().minusDays(days);
@@ -493,6 +493,29 @@ public class AuditServiceImpl implements AuditService {
                                     event.getGuardrailType(), event.getGuardrailDetail()),
                             event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart);
                 }
+            }
+
+            // 4. 极高危操作意图或高危工具调用告警（Prompt 极高危意图 / ToolCall 破坏性调用）
+            if (("USER_INPUT".equals(event.getStepType())
+                    || "TOOL_CALL".equals(event.getStepType())
+                    || "MCP_CALL".equals(event.getStepType()))
+                    && "CRITICAL".equalsIgnoreCase(event.getRiskLevel())) {
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
+                boolean isTool = !"USER_INPUT".equals(event.getStepType());
+                createAlertIfAbsent("HIGH_RISK_INTENT", "CRITICAL",
+                        isTool ? "Agent 极高危工具调用告警" : "Agent 极高危操作意图告警",
+                        isTool
+                                ? String.format("操作人 %s 触发极高危工具调用（工具：%s，类型：%s，详情：%s）",
+                                        event.getActorName(),
+                                        defaultIfBlank(event.getToolName(), "unknown"),
+                                        defaultIfBlank(event.getGuardrailType(), "TOOL_CRITICAL"),
+                                        defaultIfBlank(event.getGuardrailDetail(), "命中工具极高危风险规则"))
+                                : String.format("操作人 %s 发起极高危指令（类型：%s，详情：%s，输入摘要：%s）",
+                                        event.getActorName(),
+                                        defaultIfBlank(event.getGuardrailType(), "CRITICAL_INTENT"),
+                                        defaultIfBlank(event.getGuardrailDetail(), "命中极高危风险规则"),
+                                        AuditSanitizer.truncate(event.getInputSummary(), 120)),
+                        event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart);
             }
         } catch (Exception ex) {
             log.warn("Realtime alert evaluation failed: {}", ex.getMessage());

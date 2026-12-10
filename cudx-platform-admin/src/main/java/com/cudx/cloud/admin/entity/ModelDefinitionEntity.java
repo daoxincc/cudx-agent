@@ -1,6 +1,7 @@
 package com.cudx.cloud.admin.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -35,7 +36,8 @@ public class ModelDefinitionEntity {
     /** 上下文窗口大小 */
     private Integer contextWindow;
     /** 是否默认模型 */
-    private Boolean isDefault;
+    @TableField("is_default")
+    private Boolean defaultModel;
     /** 是否启用 */
     private Boolean enabled;
     /** 创建时间 */

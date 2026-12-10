@@ -18,11 +18,13 @@ import java.util.concurrent.Executors;
  * 随后通过虚拟线程异步推送至 {@code cudx-audit-service}，绝不阻塞主业务流程。
  */
 @Slf4j
-public class AuditReporter {
+public class AuditReporter implements AutoCloseable {
 
     private final RestClient restClient;
     private final boolean enabled;
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService executor = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("cudx-audit-reporter-", 0).factory()
+    );
 
     public AuditReporter(RestClient restClient, boolean enabled) {
         this.restClient = restClient;
@@ -107,6 +109,14 @@ public class AuditReporter {
         String actorId = hasText(raw.actorId()) ? raw.actorId() : (user != null ? user.userId() : null);
         String actorName = hasText(raw.actorName()) ? raw.actorName() : (user != null ? user.username() : "anonymous");
 
+        // 若调用方未显式指定风险等级，按步骤类型自动走 Prompt / ToolCall 双评估入口兜底补齐
+        AuditRiskAssessment autoRisk = resolveAutoRisk(raw);
+        String riskLevel = hasText(raw.riskLevel())
+                ? raw.riskLevel()
+                : autoRisk.level().name();
+        String guardrailType = hasText(raw.guardrailType()) ? raw.guardrailType() : autoRisk.guardrailType();
+        String guardrailDetail = hasText(raw.guardrailDetail()) ? raw.guardrailDetail() : autoRisk.detail();
+
         AgentAuditEventRequest sanitized = new AgentAuditEventRequest(
                 tenantId,
                 raw.sessionId(),
@@ -124,7 +134,7 @@ public class AuditReporter {
                 raw.toolName(),
                 AuditSanitizer.sanitizeMap(raw.toolArgs()),
                 AuditSanitizer.truncate(raw.toolResult(), 4000),
-                hasText(raw.riskLevel()) ? raw.riskLevel() : AuditRiskLevel.LOW.name(),
+                riskLevel,
                 raw.modelName(),
                 raw.promptVersion(),
                 AuditSanitizer.sanitizeMap(raw.modelParams()),
@@ -139,13 +149,27 @@ public class AuditReporter {
                 raw.approverId(),
                 raw.approverName(),
                 AuditSanitizer.truncate(raw.approvalComment(), 1000),
-                raw.guardrailType(),
+                guardrailType,
                 Boolean.TRUE.equals(raw.blocked()),
-                AuditSanitizer.truncate(raw.guardrailDetail(), 2000),
+                AuditSanitizer.truncate(guardrailDetail, 2000),
                 AuditSanitizer.truncate(raw.inputSummary(), 2000),
                 AuditSanitizer.truncate(raw.outputSummary(), 4000)
         );
         sendAsync("/api/v1/audit/internal/agent-events", sanitized, "agent-event");
+    }
+
+    private AuditRiskAssessment resolveAutoRisk(AgentAuditEventRequest raw) {
+        if (hasText(raw.riskLevel())) {
+            return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
+        }
+        String stepType = raw.stepType() != null ? raw.stepType().trim().toUpperCase() : "";
+        if ("TOOL_CALL".equals(stepType) || "MCP_CALL".equals(stepType)) {
+            return AuditRiskAssessor.assessToolCall(raw.toolName(), raw.toolArgs());
+        }
+        if ("USER_INPUT".equals(stepType) || "LLM_CALL".equals(stepType)) {
+            return AuditRiskAssessor.assessPrompt(raw.inputSummary());
+        }
+        return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
     }
 
     public static String resolveCurrentTraceId() {
@@ -158,7 +182,7 @@ public class AuditReporter {
             if (isValidTraceId(swTid)) {
                 return swTid;
             }
-        } catch (Throwable ignored) {
+        } catch (LinkageError | RuntimeException ignored) {
             // SkyWalking agent not attached
         }
         if (reqCtx != null && isValidTraceId(reqCtx.traceId())) {
@@ -191,5 +215,10 @@ public class AuditReporter {
                 log.warn("Failed to report {} audit event to cudx-audit-service: {}", kind, ex.getMessage());
             }
         });
+    }
+
+    @Override
+    public void close() {
+        executor.shutdown();
     }
 }

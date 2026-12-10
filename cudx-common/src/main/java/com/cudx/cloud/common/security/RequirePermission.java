@@ -1,6 +1,10 @@
 package com.cudx.cloud.common.security;
 
-import java.lang.annotation.*;
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
 /**
  * 接口方法或控制器级功能权限校验注解（前后端双重鉴权的后端强校验入口）。

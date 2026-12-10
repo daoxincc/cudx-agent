@@ -3,10 +3,13 @@ package com.cudx.cloud.runtime.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.audit.AgentAuditEventRequest;
 import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.common.audit.AuditRiskAssessment;
+import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
@@ -19,10 +22,21 @@ import lombok.extern.slf4j.Slf4j;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 
@@ -51,6 +65,8 @@ public class AgentChatController {
     private final NacosAiRegistryClient nacosAiRegistryClient;
     private final RoleSkillAuthClient roleSkillAuthClient;
     private final AuditReporter auditReporter;
+    private final int contextMaxMessages;
+    private final int contextMaxChars;
     /** 记录运行中的流式订阅句柄，支持前端按 runId 主动停止生成 */
     private final Map<String, Disposable> activeRuns = new ConcurrentHashMap<>();
 
@@ -59,13 +75,17 @@ public class AgentChatController {
                                RetrievalToolClient retrievalToolClient,
                                NacosAiRegistryClient nacosAiRegistryClient,
                                RoleSkillAuthClient roleSkillAuthClient,
-                               AuditReporter auditReporter) {
+                               AuditReporter auditReporter,
+                               @Value("${cudx.agent.context-max-messages:20}") int contextMaxMessages,
+                               @Value("${cudx.agent.context-max-chars:24000}") int contextMaxChars) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.retrievalToolClient = retrievalToolClient;
         this.nacosAiRegistryClient = nacosAiRegistryClient;
         this.roleSkillAuthClient = roleSkillAuthClient;
         this.auditReporter = auditReporter;
+        this.contextMaxMessages = Math.max(0, contextMaxMessages);
+        this.contextMaxChars = Math.max(1000, contextMaxChars);
     }
 
     /**
@@ -191,16 +211,17 @@ public class AgentChatController {
         UUID userMsgId = sessionService.saveMessage(sessionId, "USER", req.message(), "DONE");
         UUID assistantMsgId = sessionService.saveMessage(sessionId, "ASSISTANT", "", "STREAMING");
 
-        // 上报 Agent 用户输入轨迹
+        // 评估本轮用户输入风险等级并上报 Agent 用户输入轨迹
+        final AuditRiskAssessment promptRisk = AuditRiskAssessor.assessPrompt(req.message());
         auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                 auditTenantId, sessionId.toString(), runId, "user-input", "USER_INPUT",
                 auditTraceId, auditActorId, auditActorName, "cudx-agent",
                 null, null, null, null,
-                null, null, null, AuditRiskLevel.LOW.name(),
+                null, null, null, promptRisk.level().name(),
                 null, req.promptKey(), null,
                 0, 0, 0, java.math.BigDecimal.ZERO, 0L, "SUCCESS", null,
                 null, null, null, null,
-                null, false, null,
+                promptRisk.guardrailType(), false, promptRisk.detail(),
                 req.message(), null
         ));
 
@@ -428,9 +449,13 @@ public class AgentChatController {
                         + preRetrievedContext
                         + "\n用户问题：" + req.message();
 
+                List<Message> historyMessages = loadHistoryMessages(sessionId, userMsgId);
                 ChatClient.ChatClientRequestSpec promptSpec = chatClient.prompt()
-                        .system(systemPrompt)
-                        .user(userPrompt);
+                        .system(systemPrompt);
+                if (!historyMessages.isEmpty()) {
+                    promptSpec = promptSpec.messages(historyMessages);
+                }
+                promptSpec = promptSpec.user(userPrompt);
                 if (!activeTools.isEmpty()) {
                     promptSpec = promptSpec.tools(activeTools.toArray());
                 }
@@ -497,13 +522,13 @@ public class AgentChatController {
                                             auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
                                             auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                             null, null, null, null,
-                                            null, null, null, AuditRiskLevel.MEDIUM.name(),
+                                            null, null, null, AuditRiskAssessor.max(promptRisk.level(), AuditRiskLevel.MEDIUM).name(),
                                             cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
                                             (int) turnPromptTokens[0], (int) turnCompletionTokens[0],
                                             (int) (turnPromptTokens[0] + turnCompletionTokens[0]),
                                             java.math.BigDecimal.ZERO, errDurationMs, "FAILED", errMsg,
                                             null, null, null, null,
-                                            null, false, null,
+                                            promptRisk.guardrailType(), false, promptRisk.detail(),
                                             req.message(), fullText.toString()
                                     ));
                                     sessionService.updateMessage(assistantMsgId, fullText.toString(), fullThinking.toString(), "ERROR");
@@ -536,12 +561,12 @@ public class AgentChatController {
                                             auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
                                             auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                             null, null, null, null,
-                                            null, null, null, AuditRiskLevel.LOW.name(),
+                                            null, null, null, promptRisk.level().name(),
                                             cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
                                             (int) turnPromptTokens[0], (int) turnCompletionTokens[0], (int) totalTk,
                                             estCost, durationMs, "SUCCESS", null,
                                             null, null, null, null,
-                                            null, false, null,
+                                            promptRisk.guardrailType(), false, promptRisk.detail(),
                                             req.message(), fullText.toString()
                                     ));
                                     sendEvent(emitter, "thought_step", Map.of(
@@ -695,6 +720,44 @@ public class AgentChatController {
             }
         }
         return null;
+    }
+
+    /**
+     * 加载当前会话的近期已完成历史消息，用于构造多轮对话上下文。
+     * 在条数上限（{@code contextMaxMessages}）与字符预算（{@code contextMaxChars}）内优先保留最新轮次。
+     */
+    private List<Message> loadHistoryMessages(UUID sessionId, UUID currentUserMsgId) {
+        if (contextMaxMessages <= 0) {
+            return List.of();
+        }
+        List<ChatMessageEntity> recent = sessionService.listRecentContextMessages(
+                sessionId, currentUserMsgId, contextMaxMessages
+        );
+        if (recent.isEmpty()) {
+            return List.of();
+        }
+        List<Message> selectedReverse = new ArrayList<>();
+        int totalChars = 0;
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            ChatMessageEntity msg = recent.get(i);
+            String content = msg.getContent();
+            if (content == null || content.isBlank()) {
+                continue;
+            }
+            if (totalChars + content.length() > contextMaxChars && !selectedReverse.isEmpty()) {
+                break;
+            }
+            if ("USER".equalsIgnoreCase(msg.getRole())) {
+                selectedReverse.add(new UserMessage(content));
+            } else if ("ASSISTANT".equalsIgnoreCase(msg.getRole())) {
+                selectedReverse.add(new AssistantMessage(content));
+            } else {
+                continue;
+            }
+            totalChars += content.length();
+        }
+        java.util.Collections.reverse(selectedReverse);
+        return selectedReverse;
     }
 
     /**
