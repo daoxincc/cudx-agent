@@ -19,6 +19,21 @@ services:
       timeout: 5s
       retries: 5
 
+  cudx-redis:
+    image: redis:7-alpine
+    container_name: cudx-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - cudx_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   cudx-nacos:
     image: nacos/nacos-server:v3.3.0
     container_name: cudx-nacos
@@ -60,7 +75,33 @@ services:
       - "${CRAWL4AI_PORT:-11235}:11235"
     shm_size: 1g
 
+  cudx-skywalking-oap:
+    image: apache/skywalking-oap-server:10.1.0
+    container_name: cudx-skywalking-oap
+    profiles: ["skywalking"]
+    restart: unless-stopped
+    environment:
+      SW_STORAGE: ${SKYWALKING_STORAGE:-h2}
+      TZ: Asia/Shanghai
+    ports:
+      - "${SKYWALKING_GRPC_PORT:-11800}:11800"
+      - "${SKYWALKING_HTTP_PORT:-12800}:12800"
+
+  cudx-skywalking-ui:
+    image: apache/skywalking-ui:10.1.0
+    container_name: cudx-skywalking-ui
+    profiles: ["skywalking"]
+    restart: unless-stopped
+    depends_on:
+      - cudx-skywalking-oap
+    environment:
+      SW_OAP_ADDRESS: http://cudx-skywalking-oap:12800
+      TZ: Asia/Shanghai
+    ports:
+      - "${SKYWALKING_UI_PORT:-18080}:8080"
+
 volumes:
   cudx_pg_data:
+  cudx_redis_data:
   cudx_nacos_data:
   cudx_nacos_logs:

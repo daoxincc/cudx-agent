@@ -5,6 +5,7 @@ import com.cudx.cloud.common.dto.CitationItem;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
 import com.cudx.cloud.retrieval.service.WebSearchService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -19,6 +20,7 @@ import java.util.UUID;
  * 面向前端提供知识库切块配置、文档上传与切片详情查看、带分项耗时与 Rerank 的调试检索，
  * 同时向 {@code cudx-agent-runtime} 提供 Hybrid RAG 与自托管 SearXNG / Crawl4AI 联网检索能力。
  */
+@Tag(name = "知识库与检索", description = "知识库维护、文档解析切片与混合检索调试")
 @RestController
 @RequestMapping("/api/v1")
 public class RetrievalController {

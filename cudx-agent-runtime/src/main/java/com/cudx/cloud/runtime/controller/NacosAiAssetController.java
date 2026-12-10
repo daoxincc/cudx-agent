@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.security.RoleSkillAuthClient;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -16,6 +17,7 @@ import java.util.Map;
  * 普通用户接口严格按 {@code X-User-Roles} 请求头解析出的已授权技能白名单过滤，
  * 未授权技能不可见、不可查看详情；管理接口仅对管理员角色开放全量技能目录用于角色赋权。
  */
+@Tag(name = "技能中心", description = "已授权技能列表、详情与提示词目录")
 @RestController
 @RequestMapping("/api/v1/ai-registry")
 public class NacosAiAssetController {

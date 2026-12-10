@@ -1,31 +1,10 @@
-import { createRouter, createWebHistory, type RouteComponent, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import type { MenuTreeNode } from '../api/auth'
 import { useAuthStore } from '../stores/auth'
+import { resolveViewComponent } from './viewComponentMap'
 
 const AdminLayout = () => import('../layout/AdminLayout.vue')
-const LoginPage = () => import('../views/login/LoginPage.vue')
-
-/**
- * 后端菜单 componentKey -> 前端异步懒加载页面组件映射表。
- * 未在映射表中的自定义动态菜单统一回退到 CustomDynamicView。
- */
-const VIEW_COMPONENT_MAP: Record<string, () => Promise<RouteComponent>> = {
-  ChatView: () => import('../views/chat/ChatView.vue'),
-  KbView: () => import('../views/kb/KbView.vue'),
-  SkillsView: () => import('../views/skills/SkillsView.vue'),
-  ModelsView: () => import('../views/models/ModelsView.vue'),
-  SystemUsersView: () => import('../views/system/SystemUsersView.vue'),
-  SystemRolesView: () => import('../views/system/SystemRolesView.vue'),
-  SystemMenusView: () => import('../views/system/SystemMenusView.vue'),
-  CustomDynamicView: () => import('../views/common/CustomDynamicView.vue')
-}
-
-function resolveViewComponent(componentKey?: string): () => Promise<RouteComponent> {
-  if (componentKey && VIEW_COMPONENT_MAP[componentKey]) {
-    return VIEW_COMPONENT_MAP[componentKey]
-  }
-  return VIEW_COMPONENT_MAP.CustomDynamicView
-}
+const LoginPage = () => import('../views/auth/login/Index.vue')
 
 const staticRoutes: RouteRecordRaw[] = [
   {

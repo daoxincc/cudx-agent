@@ -4,6 +4,7 @@ import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.RequirePermission;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -13,6 +14,7 @@ import java.util.UUID;
 /**
  * 模型供应商与模型定义管理 REST 控制器。
  */
+@Tag(name = "模型管理", description = "模型提供商与模型配置管理")
 @RestController
 @RequestMapping("/api/v1/models")
 public class ModelAdminController {

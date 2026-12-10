@@ -255,3 +255,27 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO platform_admin.model_definition (id, provider_id, model_name, display_name, model_type, supports_tool_calling, is_default, enabled)
 VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', 'qwen2.5:7b', 'Qwen 2.5 7B (Ollama)', 'CHAT', TRUE, TRUE, TRUE)
 ON CONFLICT (id) DO NOTHING;
+
+-- System Admin: Organization Hierarchy (strictly no physical FKs)
+CREATE SCHEMA IF NOT EXISTS system_admin;
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_org (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_code    VARCHAR(64)  NOT NULL UNIQUE,
+    org_name    VARCHAR(128) NOT NULL,
+    parent_id   UUID,
+    parent_ids  TEXT         NOT NULL DEFAULT '',
+    leader_id   UUID,
+    phone       VARCHAR(32)  NOT NULL DEFAULT '',
+    email       VARCHAR(128) NOT NULL DEFAULT '',
+    sort_order  INT          NOT NULL DEFAULT 0,
+    status      VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+    remark      TEXT         NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_org_parent ON system_admin.sys_org(tenant_id, parent_id);
+CREATE INDEX IF NOT EXISTS idx_sys_org_sort   ON system_admin.sys_org(tenant_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_sys_org_leader ON system_admin.sys_org(tenant_id, leader_id);

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { BubbleList, MentionSender, ThoughtChain } from 'vue-element-plus-x'
-import { chatApi, streamChat, type ChatSession } from '../../api/chat'
-import { kbApi, type CitationItem, type KnowledgeBase } from '../../api/kb'
-import { modelApi, type ModelDefinition } from '../../api/model'
-import { skillsApi, type SkillSummary } from '../../api/skills'
+import { chatApi, streamChat, type ChatSession } from '../../../api/chat'
+import { kbApi, type CitationItem, type KnowledgeBase } from '../../../api/kb'
+import { modelApi, type ModelDefinition } from '../../../api/model'
+import { skillsApi, type SkillSummary } from '../../../api/skills'
 
 const route = useRoute()
 const router = useRouter()
@@ -109,6 +109,15 @@ function filterSkillOption(pattern: string, option: { value: string; label?: str
   return option.value.toLowerCase().includes(kw)
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function hasSkillMentionInText(text: string, skillName: string): boolean {
+  const re = new RegExp(`(^|\\s)/${escapeRegExp(skillName)}(?=\\s|$)`)
+  return re.test(text)
+}
+
 function handleMentionSelect(option: { value: string }) {
   suppressNextSubmit = true
   setTimeout(() => {
@@ -121,7 +130,21 @@ function handleMentionSelect(option: { value: string }) {
 
 function removeSelectedSkill(name: string) {
   selectedSkills.value = selectedSkills.value.filter((s) => s !== name)
+  if (hasSkillMentionInText(inputText.value, name)) {
+    const re = new RegExp(`(^|\\s)/${escapeRegExp(name)}(?=\\s|$)\\s?`, 'g')
+    inputText.value = inputText.value.replace(re, '$1').replace(/^\s+/, '')
+  }
 }
+
+// 双向同步：当用户在输入框中删除已输入的 /skill 文本时，自动移除上方对应的技能标签
+watch(inputText, (newVal, oldVal) => {
+  if (!oldVal || selectedSkills.value.length === 0) return
+  selectedSkills.value = selectedSkills.value.filter((name) => {
+    const wasInInput = hasSkillMentionInText(oldVal, name)
+    const stillInInput = hasSkillMentionInText(newVal, name)
+    return !(wasInInput && !stillInInput)
+  })
+})
 
 type RequestPhase = 'idle' | 'sending' | 'received' | 'streaming' | 'done' | 'cancelled' | 'error'
 const requestStatus = reactive<{

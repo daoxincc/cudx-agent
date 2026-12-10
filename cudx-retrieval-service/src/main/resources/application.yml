@@ -42,6 +42,10 @@ cudx:
     searxng-base-url: ${SEARXNG_BASE_URL:http://127.0.0.1:8088}
     crawl4ai-base-url: ${CRAWL4AI_BASE_URL:http://127.0.0.1:11235}
     storage-dir: ${RETRIEVAL_STORAGE_DIR:./data/uploads}
+  openapi:
+    title: CUDX 知识库检索服务 API
+    description: 知识库管理、文档上传解析与混合检索接口文档
+    version: 0.1.0
 
 mybatis-plus:
   configuration:

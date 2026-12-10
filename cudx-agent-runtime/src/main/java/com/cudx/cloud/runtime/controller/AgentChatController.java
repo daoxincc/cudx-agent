@@ -11,6 +11,7 @@ import com.cudx.cloud.runtime.tool.AgentRetrievalTools;
 import com.cudx.cloud.runtime.tool.NacosSkillTools;
 import com.cudx.cloud.runtime.tool.RetrievalToolClient;
 import lombok.extern.slf4j.Slf4j;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.Usage;
@@ -34,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 提供会话增删查、历史消息读取、SSE 流式对话（对齐前端 vue-element-plus-x 事件协议）以及运行中任务主动中止。
  */
 @Slf4j
+@Tag(name = "智能体对话", description = "会话管理、历史消息查询与 SSE 流式对话")
 @RestController
 @RequestMapping("/api/v1")
 public class AgentChatController {

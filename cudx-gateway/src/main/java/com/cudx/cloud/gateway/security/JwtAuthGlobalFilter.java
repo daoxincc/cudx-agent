@@ -88,7 +88,16 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     private boolean isWhitelisted(String path) {
         if (path == null) return false;
         return path.equals("/api/v1/auth/login")
-                || path.startsWith("/actuator/");
+                || path.startsWith("/actuator/")
+                || path.equals("/doc.html")
+                || path.equals("/swagger-ui.html")
+                || path.equals("/favicon.ico")
+                || path.startsWith("/swagger-ui/")
+                || path.startsWith("/webjars/")
+                || path.equals("/v3/api-docs")
+                || path.startsWith("/v3/api-docs/")
+                || path.endsWith("/v3/api-docs")
+                || path.contains("/v3/api-docs/");
     }
 
     private String extractToken(ServerHttpRequest request) {

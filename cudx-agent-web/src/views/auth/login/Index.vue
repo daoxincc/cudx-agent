@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { api, setAccessToken, type UserProfile } from '../api/client'
+import { authApi } from '../../../api/auth'
+import { setAccessToken } from '../../../api/http'
+import { useAuthStore } from '../../../stores/auth'
+import { registerDynamicRoutes } from '../../../router'
 
-const emit = defineEmits<{
-  (e: 'logged-in', user: UserProfile): void
-}>()
+const router = useRouter()
+const authStore = useAuthStore()
 
 const form = reactive({
   username: '',
@@ -22,10 +25,13 @@ async function handleLogin() {
   }
   loading.value = true
   try {
-    const result = await api.login(form.username.trim(), form.password)
+    const result = await authApi.login(form.username.trim(), form.password)
     setAccessToken(result.accessToken)
+    authStore.setUserSession(result.user)
+    const firstPath = registerDynamicRoutes(result.user.menus || [])
+    authStore.markRoutesLoaded(true)
     ElMessage.success(`欢迎回来，${result.user.nickname}`)
-    emit('logged-in', result.user)
+    await router.replace(firstPath)
   } catch (err: any) {
     errorMsg.value = err?.message || '登录失败，请检查账号或密码'
   } finally {

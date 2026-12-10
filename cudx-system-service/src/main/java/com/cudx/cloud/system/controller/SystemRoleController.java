@@ -3,6 +3,7 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.List;
 /**
  * 角色、功能权限与技能授权白名单管理接口。
  */
+@Tag(name = "角色授权", description = "角色管理、功能权限授权与 Agent 技能白名单授权")
 @RestController
 @RequestMapping("/api/v1/roles")
 public class SystemRoleController {

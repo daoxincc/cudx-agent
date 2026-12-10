@@ -45,3 +45,7 @@ cudx:
   nacos:
     identity-key: ${NACOS_AUTH_IDENTITY_KEY:cudx_nacos_key}
     identity-value: ${NACOS_AUTH_IDENTITY_VALUE:cudx_nacos_val}
+  openapi:
+    title: CUDX 智能体运行服务 API
+    description: 智能体对话流、会话管理与技能中心接口文档
+    version: 0.1.0

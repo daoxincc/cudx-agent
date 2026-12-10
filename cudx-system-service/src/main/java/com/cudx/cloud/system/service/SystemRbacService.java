@@ -1,5 +1,7 @@
 package com.cudx.cloud.system.service;
 
+import com.cudx.cloud.common.api.PageResult;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -53,6 +55,13 @@ public interface SystemRbacService {
             String createdAt
     ) {}
 
+    record UserOption(
+            UUID id,
+            String username,
+            String nickname,
+            String status
+    ) {}
+
     record PermissionItem(
             UUID id,
             String permCode,
@@ -85,6 +94,10 @@ public interface SystemRbacService {
     void changePassword(String userIdStr, String oldPassword, String newPassword);
 
     List<UserItem> listUsers();
+
+    PageResult<UserItem> pageUsers(String keyword, String status, String roleCode, int pageNum, int pageSize);
+
+    List<UserOption> listUserOptions(String keyword, List<UUID> ids, String status, int limit);
 
     UserItem createUser(String username, String password, String nickname, String email, List<String> roleCodes);
 

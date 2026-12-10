@@ -3,6 +3,7 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -11,6 +12,7 @@ import java.util.UUID;
 /**
  * 系统管理 — 菜单与按钮权限树管理接口。
  */
+@Tag(name = "菜单管理", description = "系统目录、动态路由菜单与按钮权限树管理")
 @RestController
 @RequestMapping("/api/v1/system/menus")
 public class SystemMenuController {

@@ -8,7 +8,8 @@ import {
   type KnowledgeBase,
   type RagDebugHit,
   type RagDebugResponse
-} from '../../api/kb'
+} from '../../../api/kb'
+import KbForm from './Form.vue'
 
 const CHUNK_STRATEGY_OPTIONS = [
   { label: '智能递归分块（推荐）', value: 'RECURSIVE' },
@@ -21,15 +22,8 @@ const CHUNK_STRATEGY_OPTIONS = [
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const activeKbId = ref<string | null>(null)
 const kbDocs = ref<DocumentFile[]>([])
-const kbDialogVisible = ref(false)
-const kbForm = reactive({
-  name: '',
-  description: '',
-  chunkStrategy: 'RECURSIVE',
-  chunkDelimiter: '',
-  chunkSize: 800,
-  chunkOverlap: 120
-})
+const kbFormRef = ref<InstanceType<typeof KbForm> | null>(null)
+
 const uploadChunkConfig = reactive({
   chunkStrategy: 'RECURSIVE',
   chunkDelimiter: '',
@@ -69,22 +63,9 @@ async function selectKb(id: string) {
   kbDocs.value = await kbApi.listKbDocs(id)
 }
 
-async function handleCreateKb() {
-  if (!kbForm.name.trim()) return ElMessage.warning('请输入知识库名称')
-  const created = await kbApi.createKb({
-    name: kbForm.name.trim(),
-    description: kbForm.description.trim(),
-    chunkStrategy: kbForm.chunkStrategy,
-    chunkDelimiter: kbForm.chunkDelimiter,
-    chunkSize: kbForm.chunkSize,
-    chunkOverlap: kbForm.chunkOverlap
-  })
-  kbForm.name = ''
-  kbForm.description = ''
-  kbDialogVisible.value = false
+async function handleKbCreated(id: string) {
   await refreshKbs()
-  await selectKb(created.id)
-  ElMessage.success('知识库已创建')
+  await selectKb(id)
 }
 
 async function handleSaveKbChunkConfig() {
@@ -188,38 +169,9 @@ onMounted(async () => {
     <div class="page-header-bar">
       <h2 style="margin: 0">私有化知识库（Hybrid RAG：pgvector + 全文混合检索 + Rerank）</h2>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
-        <el-button type="primary" @click="kbDialogVisible = true">+ 新建知识库</el-button>
+        <el-button type="primary" @click="kbFormRef?.openCreate()">+ 新建知识库</el-button>
       </AuthPermission>
     </div>
-
-    <el-dialog v-model="kbDialogVisible" title="新建知识库" width="480px">
-      <el-form :model="kbForm" label-width="96px">
-        <el-form-item label="知识库名称" required>
-          <el-input v-model="kbForm.name" placeholder="如 产品文档 / 技术规范" />
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="kbForm.description" placeholder="可选，简要说明知识库用途" />
-        </el-form-item>
-        <el-form-item label="切块方案">
-          <el-select v-model="kbForm.chunkStrategy" style="width: 100%">
-            <el-option v-for="opt in CHUNK_STRATEGY_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="块大小">
-          <el-input-number v-model="kbForm.chunkSize" :min="150" :max="4000" :step="100" style="width: 160px" />
-        </el-form-item>
-        <el-form-item label="重叠字符">
-          <el-input-number v-model="kbForm.chunkOverlap" :min="0" :max="800" :step="20" style="width: 160px" />
-        </el-form-item>
-        <el-form-item v-if="kbForm.chunkStrategy === 'PARAGRAPH'" label="自定义分隔符">
-          <el-input v-model="kbForm.chunkDelimiter" placeholder="默认空行，如 ---" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="kbDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleCreateKb">创建</el-button>
-      </template>
-    </el-dialog>
 
     <div class="kb-grid">
       <div class="kb-sidebar">
@@ -359,6 +311,8 @@ onMounted(async () => {
         </div>
       </div>
     </el-drawer>
+
+    <KbForm ref="kbFormRef" :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS" @created="handleKbCreated" />
   </main>
 </template>
 

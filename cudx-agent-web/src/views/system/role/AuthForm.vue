@@ -1,0 +1,119 @@
+<script setup lang="ts">
+import { nextTick, reactive, ref } from 'vue'
+import { ElMessage, type ElTree } from 'element-plus'
+import type { MenuTreeNode } from '../../../api/auth'
+import { skillsApi, type SkillSummary } from '../../../api/skills'
+import { systemApi, type RoleItem } from '../../../api/system'
+
+const emit = defineEmits<{
+  (e: 'submitted'): void
+}>()
+
+const visible = ref(false)
+const submitting = ref(false)
+const menuTree = ref<MenuTreeNode[]>([])
+const allSkills = ref<SkillSummary[]>([])
+const permTreeRef = ref<InstanceType<typeof ElTree> | null>(null)
+
+const form = reactive({
+  roleCode: '',
+  roleName: '',
+  isAdmin: false,
+  permCodes: [] as string[],
+  skillNames: [] as string[]
+})
+
+async function open(role: RoleItem) {
+  form.roleCode = role.roleCode
+  form.roleName = role.roleName
+  form.isAdmin = role.isAdmin
+  form.permCodes = [...role.permCodes]
+  form.skillNames = [...role.skillNames]
+  visible.value = true
+  // 菜单树与全量技能仅在打开授权弹窗时按需加载
+  const [mTree, sList] = await Promise.all([
+    systemApi.listMenuTree().catch(() => []),
+    skillsApi.listAdminAllSkills().catch(() => [])
+  ])
+  menuTree.value = mTree
+  allSkills.value = sList
+  await nextTick()
+  permTreeRef.value?.setCheckedKeys(form.permCodes, false)
+}
+
+async function handleSubmit() {
+  submitting.value = true
+  try {
+    const checkedKeys = (permTreeRef.value?.getCheckedKeys(false) as string[]) || form.permCodes
+    await Promise.all([
+      systemApi.updateRolePermissions(form.roleCode, checkedKeys),
+      systemApi.updateRoleSkills(form.roleCode, form.skillNames)
+    ])
+    visible.value = false
+    ElMessage.success(`已保存角色「${form.roleName}」的菜单/按钮权限与技能白名单`)
+    emit('submitted')
+  } catch (err: any) {
+    ElMessage.error(`保存授权失败: ${err.message}`)
+  } finally {
+    submitting.value = false
+  }
+}
+
+defineExpose({ open })
+</script>
+
+<template>
+  <el-dialog v-model="visible" :title="`编辑角色授权：${form.roleName} (${form.roleCode})`" width="600px">
+    <el-form :model="form" label-width="112px">
+      <el-form-item label="菜单与按钮权限">
+        <div class="perm-tree-box">
+          <el-tree
+            ref="permTreeRef"
+            :data="menuTree"
+            node-key="permCode"
+            show-checkbox
+            check-strictly
+            default-expand-all
+            :props="{ label: 'permName', children: 'children' }"
+          >
+            <template #default="{ data }">
+              <span class="tree-node-row">
+                <span>{{ data.permName }}</span>
+                <el-tag
+                  size="small"
+                  :type="data.permType === 'DIR' ? 'warning' : data.permType === 'MENU' ? 'primary' : 'info'"
+                  style="margin-left: 6px"
+                >
+                  {{ data.permType === 'DIR' ? '目录' : data.permType === 'MENU' ? '菜单' : '按钮' }}
+                </el-tag>
+                <span class="tree-node-code">{{ data.permCode }}</span>
+              </span>
+            </template>
+          </el-tree>
+        </div>
+      </el-form-item>
+      <el-form-item label="Agent 技能白名单">
+        <el-select
+          v-model="form.skillNames"
+          multiple
+          filterable
+          clearable
+          style="width: 100%"
+          placeholder="选择允许该角色在对话中使用的技能"
+        >
+          <el-option v-for="sk in allSkills" :key="sk.name" :label="sk.name" :value="sk.name" />
+        </el-select>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="visible = false">取消</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">保存授权</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.perm-tree-box { width: 100%; max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; }
+.tree-node-row { display: inline-flex; align-items: center; font-size: 13px; }
+.tree-node-code { margin-left: 8px; font-size: 11.5px; color: #94a3b8; }
+</style>

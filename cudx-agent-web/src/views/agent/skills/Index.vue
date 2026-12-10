@@ -2,8 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { skillsApi, type SkillDetail, type SkillSummary } from '../../api/skills'
-import { useAuthStore } from '../../stores/auth'
+import { skillsApi, type SkillDetail, type SkillSummary } from '../../../api/skills'
+import { useAuthStore } from '../../../stores/auth'
 
 const router = useRouter()
 const authStore = useAuthStore()

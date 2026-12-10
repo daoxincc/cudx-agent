@@ -54,6 +54,46 @@ spring:
               uri: lb://cudx-retrieval-service
               predicates:
                 - Path=/api/v1/kb/**,/api/v1/docs/**,/api/v1/search/**
+            # OpenAPI 3 / Knife4j 网关聚合文档路由
+            - id: openapi-system-service
+              uri: lb://cudx-system-service
+              predicates:
+                - Path=/cudx-system-service/v3/api-docs,/cudx-system-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
+            - id: openapi-platform-admin
+              uri: lb://cudx-platform-admin
+              predicates:
+                - Path=/cudx-platform-admin/v3/api-docs,/cudx-platform-admin/v3/api-docs/**
+              filters:
+                - StripPrefix=1
+            - id: openapi-agent-runtime
+              uri: lb://cudx-agent-runtime
+              predicates:
+                - Path=/cudx-agent-runtime/v3/api-docs,/cudx-agent-runtime/v3/api-docs/**
+              filters:
+                - StripPrefix=1
+            - id: openapi-retrieval-service
+              uri: lb://cudx-retrieval-service
+              predicates:
+                - Path=/cudx-retrieval-service/v3/api-docs,/cudx-retrieval-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+    urls:
+      - name: 系统管理服务 (cudx-system-service)
+        url: /cudx-system-service/v3/api-docs
+      - name: 平台管理服务 (cudx-platform-admin)
+        url: /cudx-platform-admin/v3/api-docs
+      - name: 智能体运行服务 (cudx-agent-runtime)
+        url: /cudx-agent-runtime/v3/api-docs
+      - name: 知识库检索服务 (cudx-retrieval-service)
+        url: /cudx-retrieval-service/v3/api-docs
 
 cudx:
   auth:

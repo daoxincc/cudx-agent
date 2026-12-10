@@ -53,34 +53,60 @@ public class NacosAiRegistryClient {
     }
 
     /**
-     * 查询 Nacos 3.3 中当前命名空间下所有已上线（Online）的 Skill 清单。
+     * 查询当前命名空间下所有已上线（Online）的 Skill 清单（自动翻页拉取全量，避免超过单页 100 条时被截断）。
      */
     @SuppressWarnings("unchecked")
     public List<SkillSummary> listOnlineSkills() {
         try {
-            String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills/search")
-                    .queryParam("pageNo", 1)
-                    .queryParam("pageSize", 100)
-                    .queryParam("namespaceId", namespace)
-                    .toUriString();
-            Map<String, Object> resp = withAuth(restClient.get().uri(url)).retrieve().body(Map.class);
-            List<Map<String, Object>> pageItems = extractPageItems(resp);
             List<SkillSummary> skills = new ArrayList<>();
-            for (Map<String, Object> item : pageItems) {
-                String name = str(item.get("name"));
-                if (name.isBlank()) continue;
-                skills.add(new SkillSummary(
-                        name,
-                        str(item.get("description")),
-                        str(item.get("namespaceId")),
-                        item.get("updateTime") instanceof Number n ? n.longValue() : null
-                ));
+            Set<String> seenNames = new HashSet<>();
+            int pageNo = 1;
+            int pageSize = 100;
+            int maxPages = 20;
+
+            while (pageNo <= maxPages) {
+                String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills/search")
+                        .queryParam("pageNo", pageNo)
+                        .queryParam("pageSize", pageSize)
+                        .queryParam("namespaceId", namespace)
+                        .toUriString();
+                Map<String, Object> resp = withAuth(restClient.get().uri(url)).retrieve().body(Map.class);
+                List<Map<String, Object>> pageItems = extractPageItems(resp);
+                for (Map<String, Object> item : pageItems) {
+                    String name = str(item.get("name"));
+                    if (name.isBlank() || !seenNames.add(name)) continue;
+                    skills.add(new SkillSummary(
+                            name,
+                            str(item.get("description")),
+                            str(item.get("namespaceId")),
+                            item.get("updateTime") instanceof Number n ? n.longValue() : null
+                    ));
+                }
+
+                int pagesAvailable = extractPagesAvailable(resp);
+                if (pageItems.size() < pageSize || (pagesAvailable > 0 && pageNo >= pagesAvailable)) {
+                    break;
+                }
+                pageNo++;
             }
             return skills;
         } catch (Exception ex) {
-            log.warn("Failed to list Nacos 3.3 online skills: {}", ex.getMessage());
+            log.warn("Failed to list online skills: {}", ex.getMessage());
             return List.of();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private int extractPagesAvailable(Map<String, Object> resp) {
+        if (resp == null) return 0;
+        Object data = resp.get("data");
+        if (data instanceof Map<?, ?> dataMap) {
+            Object pages = dataMap.get("pagesAvailable");
+            if (pages instanceof Number n) {
+                return n.intValue();
+            }
+        }
+        return 0;
     }
 
     /**
@@ -92,7 +118,7 @@ public class NacosAiRegistryClient {
     public SkillDetail getSkillDetail(String skillName) {
         byte[] zipBytes = downloadSkillZip(skillName);
         if (zipBytes == null || zipBytes.length == 0) {
-            throw new IllegalStateException("未在 Nacos 3.3 中找到已上线的 Skill: " + skillName);
+            throw new IllegalStateException("未找到已上线的技能: " + skillName);
         }
         String skillMd = "";
         List<String> resourceFiles = new ArrayList<>();

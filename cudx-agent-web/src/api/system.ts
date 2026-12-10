@@ -1,5 +1,13 @@
-import { request } from './http'
+import { request, type PageResult } from './http'
 import type { MenuTreeNode } from './auth'
+
+export interface UserQueryParams {
+  keyword?: string
+  status?: 'ACTIVE' | 'DISABLED' | ''
+  roleCode?: string
+  pageNum?: number
+  pageSize?: number
+}
 
 export interface SystemUserItem {
   id: string
@@ -9,6 +17,13 @@ export interface SystemUserItem {
   status: 'ACTIVE' | 'DISABLED'
   roleCodes: string[]
   createdAt: string
+}
+
+export interface UserOptionItem {
+  id: string
+  username: string
+  nickname: string
+  status: 'ACTIVE' | 'DISABLED'
 }
 
 export interface PermissionItem {
@@ -30,8 +45,51 @@ export interface RoleItem {
   skillNames: string[]
 }
 
+export interface OrgQueryParams {
+  keyword?: string
+  status?: 'ACTIVE' | 'DISABLED' | ''
+}
+
+export interface OrgTreeNode {
+  id: string
+  orgCode: string
+  orgName: string
+  parentId: string | null
+  parentIds: string
+  ancestorNames: string
+  leaderId: string | null
+  leaderName: string
+  phone: string
+  email: string
+  sortOrder: number
+  status: 'ACTIVE' | 'DISABLED'
+  remark: string
+  createdAt: string
+  children: OrgTreeNode[]
+}
+
+export interface OrgSavePayload {
+  orgCode?: string
+  orgName: string
+  parentId?: string | null
+  leaderId?: string | null
+  phone?: string
+  email?: string
+  sortOrder?: number
+  status?: 'ACTIVE' | 'DISABLED'
+  remark?: string
+}
+
 export const systemApi = {
-  listUsers: () => request<SystemUserItem[]>('/api/v1/system/users'),
+  listUsers: (params?: UserQueryParams) => {
+    const query = new URLSearchParams()
+    if (params?.keyword && params.keyword.trim()) query.set('keyword', params.keyword.trim())
+    if (params?.status) query.set('status', params.status)
+    if (params?.roleCode) query.set('roleCode', params.roleCode)
+    query.set('pageNum', String(params?.pageNum ?? 1))
+    query.set('pageSize', String(params?.pageSize ?? 10))
+    return request<PageResult<SystemUserItem>>(`/api/v1/system/users?${query.toString()}`)
+  },
   createUser: (body: {
     username: string
     password: string
@@ -49,6 +107,24 @@ export const systemApi = {
       body: JSON.stringify({ roleCodes })
     }),
   deleteUser: (id: string) => request<void>(`/api/v1/system/users/${id}`, { method: 'DELETE' }),
+  listUserOptions: (params?: {
+    keyword?: string
+    ids?: string[]
+    status?: 'ACTIVE' | 'DISABLED' | ''
+    limit?: number
+  }) => {
+    const query = new URLSearchParams()
+    if (params?.keyword && params.keyword.trim()) query.set('keyword', params.keyword.trim())
+    if (params?.ids && params.ids.length > 0) {
+      for (const id of params.ids) {
+        if (id) query.append('ids', id)
+      }
+    }
+    if (params?.status !== undefined) query.set('status', params.status)
+    if (params?.limit) query.set('limit', String(params.limit))
+    const qs = query.toString()
+    return request<UserOptionItem[]>(qs ? `/api/v1/system/users/options?${qs}` : '/api/v1/system/users/options')
+  },
   listPermissions: () => request<PermissionItem[]>('/api/v1/system/permissions'),
   listMenuTree: () => request<MenuTreeNode[]>('/api/v1/system/menus'),
   createMenu: (body: {
@@ -93,5 +169,19 @@ export const systemApi = {
       body: JSON.stringify({ skillNames })
     }),
   deleteRole: (roleCode: string) =>
-    request<void>(`/api/v1/roles/${encodeURIComponent(roleCode)}`, { method: 'DELETE' })
+    request<void>(`/api/v1/roles/${encodeURIComponent(roleCode)}`, { method: 'DELETE' }),
+
+  listOrgTree: (params?: OrgQueryParams) => {
+    const query = new URLSearchParams()
+    if (params?.keyword && params.keyword.trim()) query.set('keyword', params.keyword.trim())
+    if (params?.status) query.set('status', params.status)
+    const qs = query.toString()
+    return request<OrgTreeNode[]>(qs ? `/api/v1/system/orgs?${qs}` : '/api/v1/system/orgs')
+  },
+  createOrg: (body: OrgSavePayload) =>
+    request<OrgTreeNode>('/api/v1/system/orgs', { method: 'POST', body: JSON.stringify(body) }),
+  updateOrg: (id: string, body: OrgSavePayload) =>
+    request<OrgTreeNode>(`/api/v1/system/orgs/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteOrg: (id: string) =>
+    request<void>(`/api/v1/system/orgs/${id}`, { method: 'DELETE' })
 }

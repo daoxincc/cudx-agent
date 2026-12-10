@@ -2,11 +2,14 @@ package com.cudx.cloud.system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.system.entity.*;
 import com.cudx.cloud.system.mapper.*;
 import com.cudx.cloud.system.security.PasswordHashUtil;
 import com.cudx.cloud.system.service.SystemRbacService;
+import com.cudx.cloud.system.service.UserNameCacheService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -31,6 +34,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     private final SysUserRoleMapper userRoleMapper;
     private final SysRolePermissionMapper rolePermissionMapper;
     private final SysRoleSkillGrantMapper roleSkillGrantMapper;
+    private final UserNameCacheService userNameCacheService;
     private final String jwtSecret;
     private final long tokenTtlSeconds;
 
@@ -41,6 +45,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             SysUserRoleMapper userRoleMapper,
             SysRolePermissionMapper rolePermissionMapper,
             SysRoleSkillGrantMapper roleSkillGrantMapper,
+            UserNameCacheService userNameCacheService,
             @Value("${cudx.auth.jwt-secret}") String jwtSecret,
             @Value("${cudx.auth.token-ttl-seconds:86400}") long tokenTtlSeconds
     ) {
@@ -50,6 +55,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         this.userRoleMapper = userRoleMapper;
         this.rolePermissionMapper = rolePermissionMapper;
         this.roleSkillGrantMapper = roleSkillGrantMapper;
+        this.userNameCacheService = userNameCacheService;
         this.jwtSecret = jwtSecret;
         this.tokenTtlSeconds = tokenTtlSeconds;
     }
@@ -165,9 +171,90 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                         .eq(SysUserEntity::getTenantId, DEFAULT_TENANT)
                         .orderByAsc(SysUserEntity::getCreatedAt)
         );
+        return assembleUserItems(userEntities);
+    }
+
+    public PageResult<UserItem> pageUsers(String keyword, String status, String roleCode, int pageNum, int pageSize) {
+        int safePageNum = Math.max(1, pageNum);
+        int safePageSize = Math.min(100, Math.max(1, pageSize));
+
+        Set<UUID> roleFilteredUserIds = null;
+        if (roleCode != null && !roleCode.isBlank()) {
+            String normalizedRole = roleCode.trim().toUpperCase(Locale.ROOT);
+            List<SysUserRoleEntity> matches = userRoleMapper.selectList(
+                    new LambdaQueryWrapper<SysUserRoleEntity>()
+                            .eq(SysUserRoleEntity::getTenantId, DEFAULT_TENANT)
+                            .eq(SysUserRoleEntity::getRoleCode, normalizedRole)
+            );
+            roleFilteredUserIds = matches.stream()
+                    .map(SysUserRoleEntity::getUserId)
+                    .collect(java.util.stream.Collectors.toSet());
+            if (roleFilteredUserIds.isEmpty()) {
+                return PageResult.empty(safePageNum, safePageSize);
+            }
+        }
+
+        LambdaQueryWrapper<SysUserEntity> wrapper = new LambdaQueryWrapper<SysUserEntity>()
+                .eq(SysUserEntity::getTenantId, DEFAULT_TENANT);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim();
+            wrapper.and(w -> w
+                    .like(SysUserEntity::getUsername, kw)
+                    .or()
+                    .like(SysUserEntity::getNickname, kw)
+                    .or()
+                    .like(SysUserEntity::getEmail, kw)
+            );
+        }
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(SysUserEntity::getStatus, status.trim().toUpperCase(Locale.ROOT));
+        }
+        if (roleFilteredUserIds != null) {
+            wrapper.in(SysUserEntity::getId, roleFilteredUserIds);
+        }
+        wrapper.orderByDesc(SysUserEntity::getCreatedAt);
+
+        Page<SysUserEntity> page = userMapper.selectPage(new Page<>(safePageNum, safePageSize), wrapper);
+        List<UserItem> items = assembleUserItems(page.getRecords());
+        return PageResult.of(items, page.getTotal(), page.getCurrent(), page.getSize());
+    }
+
+    @Override
+    public List<UserOption> listUserOptions(String keyword, List<UUID> ids, String status, int limit) {
+        int safeLimit = Math.min(Math.max(limit, 1), 100);
+        LambdaQueryWrapper<SysUserEntity> wrapper = new LambdaQueryWrapper<SysUserEntity>()
+                .select(SysUserEntity::getId, SysUserEntity::getUsername, SysUserEntity::getNickname, SysUserEntity::getStatus)
+                .eq(SysUserEntity::getTenantId, DEFAULT_TENANT);
+
+        if (ids != null && !ids.isEmpty()) {
+            wrapper.in(SysUserEntity::getId, ids);
+        } else {
+            if (status != null && !status.isBlank()) {
+                wrapper.eq(SysUserEntity::getStatus, status.trim().toUpperCase(Locale.ROOT));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                String kw = keyword.trim();
+                wrapper.and(w -> w.like(SysUserEntity::getNickname, kw)
+                        .or().like(SysUserEntity::getUsername, kw)
+                        .or().like(SysUserEntity::getEmail, kw));
+            }
+        }
+        wrapper.orderByAsc(SysUserEntity::getNickname).orderByAsc(SysUserEntity::getUsername);
+        Page<SysUserEntity> page = userMapper.selectPage(new Page<>(1, safeLimit, false), wrapper);
+        return page.getRecords().stream()
+                .map(u -> new UserOption(u.getId(), u.getUsername(), u.getNickname(), u.getStatus()))
+                .toList();
+    }
+
+    private List<UserItem> assembleUserItems(List<SysUserEntity> userEntities) {
+        if (userEntities == null || userEntities.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> userIds = userEntities.stream().map(SysUserEntity::getId).toList();
         List<SysUserRoleEntity> userRoles = userRoleMapper.selectList(
                 new LambdaQueryWrapper<SysUserRoleEntity>()
                         .eq(SysUserRoleEntity::getTenantId, DEFAULT_TENANT)
+                        .in(SysUserRoleEntity::getUserId, userIds)
                         .orderByAsc(SysUserRoleEntity::getRoleCode)
         );
         Map<UUID, List<String>> roleMap = new HashMap<>();
@@ -175,7 +262,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             roleMap.computeIfAbsent(ur.getUserId(), k -> new ArrayList<>()).add(ur.getRoleCode());
         }
 
-        List<UserItem> result = new ArrayList<>();
+        List<UserItem> result = new ArrayList<>(userEntities.size());
         for (SysUserEntity u : userEntities) {
             result.add(new UserItem(
                     u.getId(),
@@ -221,6 +308,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         userMapper.insert(entity);
+        userNameCacheService.putUserName(entity.getId(), entity.getNickname());
 
         List<String> assignedRoles = updateUserRoles(entity.getId(), roleCodes);
         return new UserItem(
@@ -263,6 +351,9 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             wrapper.set(SysUserEntity::getPasswordHash, PasswordHashUtil.hash(newPassword));
         }
         userMapper.update(null, wrapper);
+        if (nickname != null && !nickname.isBlank()) {
+            userNameCacheService.putUserName(userId, nickname.trim());
+        }
     }
 
     @Transactional
@@ -321,6 +412,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                         .eq(SysUserRoleEntity::getUserId, userId)
         );
         userMapper.deleteById(userId);
+        userNameCacheService.evictUserName(userId);
     }
 
     // ===================== 权限字典 =====================

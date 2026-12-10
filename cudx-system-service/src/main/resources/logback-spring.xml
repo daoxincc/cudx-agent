@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="cudx-system-service"/>
+    <springProperty scope="context" name="LOG_DIR" source="cudx.logging.dir" defaultValue="./logs"/>
+    <springProperty scope="context" name="LOG_MAX_HISTORY" source="cudx.logging.max-history" defaultValue="365"/>
+    <springProperty scope="context" name="LOG_TOTAL_SIZE_CAP" source="cudx.logging.total-size-cap" defaultValue="20GB"/>
+
+    <!-- SkyWalking TraceId 转换器：挂载 Agent 时输出真实 TraceId，未挂载时安全降级为 TID: N/A -->
+    <conversionRule conversionWord="tid"
+                    converterClass="org.apache.skywalking.apm.toolkit.log.logback.v1.x.LogbackPatternConverter"/>
+
+    <property name="CONSOLE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %highlight(%-5level) %magenta([${APP_NAME:-cudx-system-service}]) %yellow([%tid]) %cyan([%15.15t]) %boldBlue(%-40.40logger{39}) : %msg%n"/>
+    <property name="FILE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [${APP_NAME:-cudx-system-service}] [%tid] [%thread] %logger{50} : %msg%n"/>
+
+    <!-- 控制台日志输出 -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 第三方高频心跳日志降噪，业务日志保持 INFO -->
+    <logger name="com.alibaba.nacos" level="WARN"/>
+    <logger name="com.cudx.cloud" level="INFO"/>
+
+    <!-- 非 prod 环境：仅输出控制台，不写入本地日志文件 -->
+    <springProfile name="!prod">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <!-- prod 环境：启用按天切分的文件日志存储，默认留存 365 天（1 年） -->
+    <springProfile name="prod">
+        <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${LOG_DIR:-./logs}/${APP_NAME:-cudx-system-service}/${APP_NAME:-cudx-system-service}.log</file>
+            <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+                <fileNamePattern>${LOG_DIR:-./logs}/${APP_NAME:-cudx-system-service}/archive/${APP_NAME:-cudx-system-service}.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+                <maxHistory>${LOG_MAX_HISTORY:-365}</maxHistory>
+                <totalSizeCap>${LOG_TOTAL_SIZE_CAP:-20GB}</totalSizeCap>
+                <cleanHistoryOnStart>true</cleanHistoryOnStart>
+            </rollingPolicy>
+            <encoder>
+                <pattern>${FILE_PATTERN}</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+
+        <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${LOG_DIR:-./logs}/${APP_NAME:-cudx-system-service}/${APP_NAME:-cudx-system-service}-error.log</file>
+            <filter class="ch.qos.logback.classic.filter.LevelFilter">
+                <level>ERROR</level>
+                <onMatch>ACCEPT</onMatch>
+                <onMismatch>DENY</onMismatch>
+            </filter>
+            <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+                <fileNamePattern>${LOG_DIR:-./logs}/${APP_NAME:-cudx-system-service}/archive/${APP_NAME:-cudx-system-service}-error.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+                <maxHistory>${LOG_MAX_HISTORY:-365}</maxHistory>
+                <totalSizeCap>${LOG_TOTAL_SIZE_CAP:-20GB}</totalSizeCap>
+                <cleanHistoryOnStart>true</cleanHistoryOnStart>
+            </rollingPolicy>
+            <encoder>
+                <pattern>${FILE_PATTERN}</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+
+        <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
+            <queueSize>1024</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <appender-ref ref="FILE"/>
+        </appender>
+
+        <appender name="ASYNC_ERROR_FILE" class="ch.qos.logback.classic.AsyncAppender">
+            <queueSize>512</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <appender-ref ref="ERROR_FILE"/>
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="ASYNC_FILE"/>
+            <appender-ref ref="ASYNC_ERROR_FILE"/>
+        </root>
+    </springProfile>
+
+</configuration>

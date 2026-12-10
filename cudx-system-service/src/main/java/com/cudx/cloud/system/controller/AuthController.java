@@ -3,11 +3,13 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
 /**
  * 认证与当前用户会话接口。
  */
+@Tag(name = "认证管理", description = "登录认证、当前用户信息与修改密码")
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {

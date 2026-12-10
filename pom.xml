@@ -33,6 +33,9 @@
         <spring-ai-alibaba.version>2.1.0.1</spring-ai-alibaba.version>
         <mybatis-plus.version>3.5.18.1</mybatis-plus.version>
         <lombok.version>1.18.38</lombok.version>
+        <springdoc.version>3.1.1</springdoc.version>
+        <knife4j-ui.version>4.5.0</knife4j-ui.version>
+        <skywalking-toolkit.version>9.4.0</skywalking-toolkit.version>
     </properties>
 
     <dependencyManagement>
@@ -93,6 +96,31 @@
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-jsqlparser</artifactId>
                 <version>${mybatis-plus.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webflux-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.xiaoymin</groupId>
+                <artifactId>knife4j-openapi3-ui</artifactId>
+                <version>${knife4j-ui.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.skywalking</groupId>
+                <artifactId>apm-toolkit-trace</artifactId>
+                <version>${skywalking-toolkit.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.skywalking</groupId>
+                <artifactId>apm-toolkit-logback-1.x</artifactId>
+                <version>${skywalking-toolkit.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

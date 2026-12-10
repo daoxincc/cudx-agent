@@ -10,6 +10,7 @@ import {
   MagicStick,
   Menu as MenuIcon,
   Monitor,
+  OfficeBuilding,
   Setting,
   User
 } from '@element-plus/icons-vue'
@@ -33,6 +34,7 @@ const ICON_MAP: Record<string, Component> = {
   MagicStick,
   Menu: MenuIcon,
   Monitor,
+  OfficeBuilding,
   Setting,
   User
 }

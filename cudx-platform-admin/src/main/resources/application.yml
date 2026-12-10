@@ -34,3 +34,9 @@ mybatis-plus:
     banner: false
     db-config:
       id-type: input
+
+cudx:
+  openapi:
+    title: CUDX 平台管理服务 API
+    description: 模型提供商、模型配置与平台基础元数据管理接口文档
+    version: 0.1.0

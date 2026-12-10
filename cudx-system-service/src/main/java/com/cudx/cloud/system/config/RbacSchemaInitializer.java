@@ -127,6 +127,38 @@ public class RbacSchemaInitializer {
                     ON system_admin.sys_role_skill_grant(tenant_id, role_code)
                 """);
 
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_org (
+                    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_code    VARCHAR(64)  NOT NULL UNIQUE,
+                    org_name    VARCHAR(128) NOT NULL,
+                    parent_id   UUID,
+                    parent_ids  TEXT         NOT NULL DEFAULT '',
+                    leader_id   UUID,
+                    phone       VARCHAR(32)  NOT NULL DEFAULT '',
+                    email       VARCHAR(128) NOT NULL DEFAULT '',
+                    sort_order  INT          NOT NULL DEFAULT 0,
+                    status      VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+                    remark      TEXT         NOT NULL DEFAULT '',
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                )
+                """);
+        jdbcTemplate.execute("ALTER TABLE system_admin.sys_org ADD COLUMN IF NOT EXISTS leader_id UUID");
+        jdbcTemplate.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sys_org_parent
+                    ON system_admin.sys_org(tenant_id, parent_id)
+                """);
+        jdbcTemplate.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sys_org_sort
+                    ON system_admin.sys_org(tenant_id, sort_order)
+                """);
+        jdbcTemplate.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sys_org_leader
+                    ON system_admin.sys_org(tenant_id, leader_id)
+                """);
+
         // 自动清理历史版本遗留的物理外键约束（关联完整性统一由应用层事务保障）
         jdbcTemplate.execute("""
                 DO $$
@@ -146,6 +178,7 @@ public class RbacSchemaInitializer {
         seedPermissions();
         seedRolesAndPermissions();
         seedUsers();
+        seedOrgs();
     }
 
     private void seedPermissions() {
@@ -181,7 +214,12 @@ public class RbacSchemaInitializer {
                 new Object[]{"sys:menu:create", "新增菜单", "BUTTON", "menu:system:menus", "", "", "", 531},
                 new Object[]{"sys:menu:edit", "编辑菜单", "BUTTON", "menu:system:menus", "", "", "", 532},
                 new Object[]{"sys:menu:delete", "删除菜单", "BUTTON", "menu:system:menus", "", "", "", 533},
-                new Object[]{"sys:menu:manage", "菜单维护操作", "BUTTON", "menu:system:menus", "", "", "", 534}
+                new Object[]{"sys:menu:manage", "菜单维护操作", "BUTTON", "menu:system:menus", "", "", "", 534},
+
+                new Object[]{"menu:system:orgs", "组织机构", "MENU", "menu:system", "/system/orgs", "SystemOrgsView", "OfficeBuilding", 54},
+                new Object[]{"sys:org:create", "新增机构", "BUTTON", "menu:system:orgs", "", "", "", 541},
+                new Object[]{"sys:org:edit", "编辑机构", "BUTTON", "menu:system:orgs", "", "", "", 542},
+                new Object[]{"sys:org:delete", "删除机构", "BUTTON", "menu:system:orgs", "", "", "", 543}
         );
 
         for (Object[] p : perms) {
@@ -209,7 +247,8 @@ public class RbacSchemaInitializer {
                 "menu:system",
                 "menu:system:users", "sys:user:create", "sys:user:edit", "sys:user:delete", "sys:user:manage",
                 "menu:system:roles", "sys:role:create", "sys:role:edit", "sys:role:delete", "sys:role:manage",
-                "menu:system:menus", "sys:menu:create", "sys:menu:edit", "sys:menu:delete", "sys:menu:manage"
+                "menu:system:menus", "sys:menu:create", "sys:menu:edit", "sys:menu:delete", "sys:menu:manage",
+                "menu:system:orgs", "sys:org:create", "sys:org:edit", "sys:org:delete"
         );
 
         Integer roleCount = jdbcTemplate.queryForObject(
@@ -247,6 +286,47 @@ public class RbacSchemaInitializer {
         insertUserWithRole("dev", "dev123", "研发工程师", "dev@cudx.local", "DEVELOPER");
         insertUserWithRole("guest", "guest123", "普通访客", "guest@cudx.local", "GUEST");
         log.info("Initialized default RBAC users (admin/admin123, dev/dev123, guest/guest123) in system_admin.sys_user");
+    }
+
+    private void seedOrgs() {
+        Integer orgCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM system_admin.sys_org WHERE tenant_id = ?",
+                Integer.class, DEFAULT_TENANT
+        );
+        if (orgCount != null && orgCount > 0) {
+            return;
+        }
+        UUID adminUserId = findUserIdByUsername("admin");
+        UUID devUserId = findUserIdByUsername("dev");
+
+        UUID rootId = UUID.randomUUID();
+        UUID rdId = UUID.randomUUID();
+        UUID aiTeamId = UUID.randomUUID();
+        UUID opsId = UUID.randomUUID();
+
+        insertOrg(rootId, "CUDX_HQ", "CUDX 智能科技总部", null, "", adminUserId, "010-88880000", "hq@cudx.local", 1, "集团总部根节点");
+        insertOrg(rdId, "CUDX_RD", "研发中心", rootId, rootId.toString(), devUserId, "010-88880001", "rd@cudx.local", 10, "核心技术与平台研发");
+        insertOrg(aiTeamId, "CUDX_RD_AI", "AI 智能体研发部", rdId, rootId + "," + rdId, devUserId, "010-88880011", "ai@cudx.local", 11, "负责 Agent 与 RAG 引擎研发");
+        insertOrg(opsId, "CUDX_OPS", "运营管理中心", rootId, rootId.toString(), adminUserId, "010-88880002", "ops@cudx.local", 20, "平台运营与客户支持");
+        log.info("Initialized default organization tree in system_admin.sys_org");
+    }
+
+    private UUID findUserIdByUsername(String username) {
+        List<UUID> ids = jdbcTemplate.queryForList(
+                "SELECT id FROM system_admin.sys_user WHERE tenant_id = ? AND username = ? LIMIT 1",
+                UUID.class, DEFAULT_TENANT, username
+        );
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    private void insertOrg(UUID id, String orgCode, String orgName, UUID parentId, String parentIds,
+                           UUID leaderId, String phone, String email, int sortOrder, String remark) {
+        jdbcTemplate.update("""
+                INSERT INTO system_admin.sys_org
+                    (id, tenant_id, org_code, org_name, parent_id, parent_ids, leader_id, phone, email, sort_order, status, remark)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+                ON CONFLICT (org_code) DO NOTHING
+                """, id, DEFAULT_TENANT, orgCode, orgName, parentId, parentIds, leaderId, phone, email, sortOrder, remark);
     }
 
     private void insertRole(String roleCode, String roleName, String description, boolean isAdmin) {
