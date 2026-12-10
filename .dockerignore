@@ -1,0 +1,19 @@
+# Version control & IDE
+.git
+.gitignore
+.idea
+*.iml
+.vscode
+
+# Frontend & local runtime data
+cudx-agent-web
+deploy
+logs
+data
+*.log
+.env
+
+# Build outputs
+**/target
+**/*.jar
+**/*.war

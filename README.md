@@ -4,37 +4,45 @@
 
 ## 核心架构
 
-采用 **「1 统一网关 + 3 核心业务微服务 + 1 公共模块 + Nacos 3.3 AI Registry」**：
+采用 **「1 统一网关 + 4 核心业务微服务 + 1 公共模块 + Nacos 3.3 AI Registry」**：
 
 | 模块 | 端口 | 职责 |
 | :--- | :--- | :--- |
-| `cudx-gateway` | `8090` | Spring Cloud Gateway 统一网关、路由转发、CORS、SSE 无缓冲长连接透传 |
+| `cudx-gateway` | `8090` | Spring Cloud Gateway 统一网关、JWT 鉴权、路由转发、访问日志、OpenAPI/Knife4j 聚合文档、SSE 无缓冲长连接透传 |
+| `cudx-system-service` | `8095` | 系统管理与 RBAC（用户、角色、菜单、组织机构、JWT 认证、Redis 用户名缓存加速） |
 | `cudx-platform-admin` | `8091` | OpenAI 兼容 / 本地 Ollama 多模型管理、Ollama 能力自动发现同步、运行期模型配置下发 |
-| `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、SSE 签收回执（`ack`）、深度思考分离、会话管理（置顶/重命名/删除）、会话级 Token 统计与工具调用 |
+| `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、SSE 签收回执（`ack`）、深度思考分离、会话管理（置顶/重命名/删除）、技能中心与工具调用 |
 | `cudx-retrieval-service` | `8093` | 私有化知识库（PDF/MD/TXT/HTML 解析切片、`pgvector` + `tsvector`/`pg_trgm` RRF 混合检索）与自托管 SearXNG + Crawl4AI（Jsoup 降级）联网检索 |
-| `cudx-common` | - | 公共 DTO（`R`、`ModelRuntimeConfig`、`CitationItem`）与统一 Logback 日志配置 |
-| `cudx-agent-web` | `5173` | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 对话、知识库与模型管理工作台 |
+| `cudx-common` | - | 公共 DTO（`R`、`PageResult`、`ModelRuntimeConfig`）、安全鉴权工具、OpenAPI 自动装配与 SkyWalking 轻量工具包 |
+| `cudx-agent-web` | `5173` | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 对话、知识库、模型与系统管理工作台 |
 
 ## 快速启动
 
 ### 1. 启动基础设施（Docker Compose）
 ```bash
 cd deploy
-docker compose up -d cudx-postgres cudx-nacos cudx-searxng
+docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-searxng
+
 # 可选：需要无头浏览器抓取重 JS 渲染网页时启动 Crawl4AI
 # docker compose --profile crawl up -d cudx-crawl4ai
+
+# 可选：需要分布式链路追踪时启动 SkyWalking OAP 与 UI（http://localhost:18080）
+# docker compose --profile skywalking up -d
 ```
 
 ### 2. 编译并启动后端微服务（JDK 21）
 ```bash
-mvn -B install -DskipTests -pl cudx-common -am
-mvn -B compile
+mvn -B clean compile
 ```
 依次启动：
-1. `CudxPlatformAdminApplication` (`8091`)
-2. `CudxRetrievalApplication` (`8093`)
-3. `CudxAgentRuntimeApplication` (`8092`)
-4. `CudxGatewayApplication` (`8090`)
+1. `CudxSystemApplication` (`8095`)
+2. `CudxPlatformAdminApplication` (`8091`)
+3. `CudxRetrievalApplication` (`8093`)
+4. `CudxAgentRuntimeApplication` (`8092`)
+5. `CudxGatewayApplication` (`8090`)
+
+> 聚合接口文档（Knife4j）：`http://localhost:8090/doc.html`  
+> 生产模式启动（启用按天切分、留存 1 年的文件日志）：`--spring.profiles.active=prod`
 
 ### 3. 启动前端工作台（Node 20+ / pnpm）
 ```bash
@@ -43,3 +51,43 @@ pnpm install
 pnpm run dev
 ```
 访问 `http://localhost:5173` 即可开始使用。
+
+## Docker 镜像构建与运行
+
+### 1. 构建后端服务镜像
+在**仓库根目录**执行（需要根 `pom.xml` 与 `cudx-common` 作为构建上下文）：
+
+```bash
+docker build -f cudx-gateway/Dockerfile -t cudx-gateway:latest .
+docker build -f cudx-system-service/Dockerfile -t cudx-system-service:latest .
+docker build -f cudx-platform-admin/Dockerfile -t cudx-platform-admin:latest .
+docker build -f cudx-agent-runtime/Dockerfile -t cudx-agent-runtime:latest .
+docker build -f cudx-retrieval-service/Dockerfile -t cudx-retrieval-service:latest .
+```
+
+### 2. 运行容器示例
+容器默认以 `SPRING_PROFILES_ACTIVE=prod` 启动，日志文件默认输出到 `/app/logs`（按天切分、留存 365 天）：
+
+```bash
+docker run -d --name cudx-system-service -p 8095:8095 \
+  -v /data/cudx/logs:/app/logs \
+  -e POSTGRES_HOST=host.docker.internal \
+  -e REDIS_HOST=host.docker.internal \
+  -e NACOS_SERVER_ADDR=host.docker.internal:8848 \
+  cudx-system-service:latest
+```
+
+### 3. 可选启用 SkyWalking 链路追踪
+默认不启用 SkyWalking（日志中 `[%tid]` 安全降级为 `[TID: N/A]`）。如需启用，挂载 `skywalking-agent` 目录并开启开关即可：
+
+```bash
+docker run -d --name cudx-system-service -p 8095:8095 \
+  -v /data/cudx/logs:/app/logs \
+  -v /opt/skywalking-agent:/opt/skywalking-agent:ro \
+  -e SKYWALKING_ENABLED=true \
+  -e SW_AGENT_COLLECTOR_BACKEND_SERVICES=host.docker.internal:11800 \
+  -e POSTGRES_HOST=host.docker.internal \
+  -e REDIS_HOST=host.docker.internal \
+  -e NACOS_SERVER_ADDR=host.docker.internal:8848 \
+  cudx-system-service:latest
+```
