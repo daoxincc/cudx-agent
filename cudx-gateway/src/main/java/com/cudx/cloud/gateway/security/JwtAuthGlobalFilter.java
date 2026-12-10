@@ -2,6 +2,8 @@ package com.cudx.cloud.gateway.security;
 
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.JwtTokenUtil;
+import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -27,6 +29,7 @@ import java.util.Optional;
  *   <li>校验 {@code Authorization: Bearer <jwt>}，通过后向内部微服务透传可信的 {@code X-User-Id} / {@code X-User-Roles} 等身份头。</li>
  * </ol>
  */
+@Slf4j
 @Component
 public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
 
@@ -69,10 +72,13 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         String token = extractToken(sanitizedRequest);
         Optional<JwtTokenUtil.JwtClaims> claimsOpt = JwtTokenUtil.parseAndVerify(token, jwtSecret);
         if (claimsOpt.isEmpty()) {
+            log.warn("JWT auth rejected: method={}, path={}, hasToken={}",
+                    sanitizedRequest.getMethod(), path, token != null && !token.isBlank());
             return writeUnauthorized(exchange.getResponse());
         }
 
         JwtTokenUtil.JwtClaims claims = claimsOpt.get();
+        exchange.getAttributes().put(AccessLogGlobalFilter.ATTR_AUTH_USER, claims.username());
         ServerHttpRequest authedRequest = sanitizedRequest.mutate()
                 .header(AuthHeaderConstants.HEADER_USER_ID, claims.userId())
                 .header(AuthHeaderConstants.HEADER_USER_NAME, claims.username())
