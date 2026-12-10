@@ -1,67 +1,42 @@
 package com.cudx.cloud.runtime.client;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.cloud.client.loadbalancer.LoadBalancerInterceptor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.support.RestClientAdapter;
-import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+import org.springframework.web.client.support.RestClientHttpServiceGroupConfigurer;
+import org.springframework.web.service.registry.ImportHttpServices;
 
 /**
- * 声明式微服务 HTTP Interface 客户端装配配置。
+ * 内部微服务声明式 HTTP 客户端配置。
  * <p>
- * 基于 Spring Boot 4 / Spring Framework 7 官方推荐的 {@code @HttpExchange} + {@code @LoadBalanced RestClient}，
- * 通过 Nacos 服务名自动进行客户端负载均衡调用。
+ * 基于 Spring Boot 4 / Spring Framework 7 官方推荐的 {@code @HttpExchange} + {@code @ImportHttpServices}，
+ * 通过 {@link RestClientHttpServiceGroupConfigurer} 按 Nacos 服务名分组并挂载客户端负载均衡拦截器。
  */
 @Configuration
+@ImportHttpServices(group = "cudx-platform-admin", types = PlatformAdminHttpClient.class)
+@ImportHttpServices(group = "cudx-system-service", types = SystemRbacHttpClient.class)
+@ImportHttpServices(group = "cudx-retrieval-service", types = RetrievalHttpClient.class)
 public class ServiceClientConfig {
 
     /**
-     * 创建平台控制面服务（cudx-platform-admin）声明式 HTTP 客户端。
+     * 为运行期依赖的 3 个内部微服务 HTTP Service 分组配置服务名基础地址与 LoadBalancer 拦截器。
      *
-     * @param loadBalancedRestClientBuilder 支持负载均衡的 RestClient 构建器
-     * @return PlatformAdminHttpClient 代理实例
+     * @param loadBalancerInterceptorProvider Spring Cloud LoadBalancer 拦截器提供者
+     * @return RestClient 分组配置器
      */
     @Bean
-    public PlatformAdminHttpClient platformAdminHttpClient(RestClient.Builder loadBalancedRestClientBuilder) {
-        return createClient(loadBalancedRestClientBuilder, "http://cudx-platform-admin", PlatformAdminHttpClient.class);
-    }
-
-    /**
-     * 创建系统管理 RBAC 服务（cudx-system-service）声明式 HTTP 客户端。
-     *
-     * @param loadBalancedRestClientBuilder 支持负载均衡的 RestClient 构建器
-     * @return SystemRbacHttpClient 代理实例
-     */
-    @Bean
-    public SystemRbacHttpClient systemRbacHttpClient(RestClient.Builder loadBalancedRestClientBuilder) {
-        return createClient(loadBalancedRestClientBuilder, "http://cudx-system-service", SystemRbacHttpClient.class);
-    }
-
-    /**
-     * 创建检索微服务（cudx-retrieval-service）声明式 HTTP 客户端。
-     *
-     * @param loadBalancedRestClientBuilder 支持负载均衡的 RestClient 构建器
-     * @return RetrievalHttpClient 代理实例
-     */
-    @Bean
-    public RetrievalHttpClient retrievalHttpClient(RestClient.Builder loadBalancedRestClientBuilder) {
-        return createClient(loadBalancedRestClientBuilder, "http://cudx-retrieval-service", RetrievalHttpClient.class);
-    }
-
-    /**
-     * 基于给定的服务基础地址与接口类型构建声明式 HTTP 代理客户端。
-     *
-     * @param loadBalancedBuilder 支持负载均衡的 RestClient 构建器
-     * @param serviceBaseUrl      目标微服务基础 URL（Nacos 服务名）
-     * @param clientType          声明式客户端接口类型
-     * @param <T>                 客户端接口泛型
-     * @return 创建好的声明式客户端代理实例
-     */
-    private <T> T createClient(RestClient.Builder loadBalancedBuilder, String serviceBaseUrl, Class<T> clientType) {
-        RestClient client = loadBalancedBuilder.clone().baseUrl(serviceBaseUrl).build();
-        HttpServiceProxyFactory factory = HttpServiceProxyFactory
-                .builderFor(RestClientAdapter.create(client))
-                .build();
-        return factory.createClient(clientType);
+    public RestClientHttpServiceGroupConfigurer runtimeHttpServiceGroupConfigurer(
+            ObjectProvider<LoadBalancerInterceptor> loadBalancerInterceptorProvider
+    ) {
+        return groups -> groups
+                .filterByName("cudx-platform-admin", "cudx-system-service", "cudx-retrieval-service")
+                .forEachClient((group, builder) -> {
+                    builder.baseUrl("http://" + group.name());
+                    LoadBalancerInterceptor lb = loadBalancerInterceptorProvider.getIfAvailable();
+                    if (lb != null) {
+                        builder.requestInterceptor(lb);
+                    }
+                });
     }
 }

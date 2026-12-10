@@ -53,9 +53,9 @@ com.cudx.cloud.<module>
 3. **层级树与缓存加速**：
    - 树形数据表（如组织机构 `sys_org`）必须保存 `parent_ids` 祖先路径字段（根节点为空串 `""`，前端展示为 `-`）；
    - 高频跨实体名称翻译（如负责人 `leader_id` → 用户名称）通过 Redis 批量缓存拼接返回，避免循环单条查库（N+1）。
-4. **统一使用 MyBatis-Plus**：
-   - 业务 CRUD、分页、聚合查询（`SUM` / `GROUP BY`）统一通过 Mapper（`LambdaQueryWrapper` / `@Select`）完成；
-   - `JdbcTemplate` 仅允许用于启动期 Schema/表结构幂等初始化（DDL）或 `pgvector` 特殊向量语句，业务 Service 中禁止混用 `JdbcTemplate` 执行常规查询；
+4. **统一使用 MyBatis-Plus 与单文件初始化 SQL**：
+   - 全部扩展、Schema、表结构、索引及初始种子数据统一维护在 `deploy/postgres/init.sql`（幂等单文件一次性初始化），**严禁在微服务 Java 代码中编写启动期 DDL / `ALTER TABLE` 补丁或使用 `JdbcTemplate`**；
+   - 业务 CRUD、分页、聚合查询（`SUM` / `GROUP BY`）与 `pgvector` 向量检索统一通过 MyBatis-Plus Mapper（`LambdaQueryWrapper` / `@Select`）完成；
    - 禁止使用 `.last("LIMIT " + n)` 字符串拼接 SQL，分页与限量查询一律使用 `selectPage(new Page<>(1, n, false), wrapper)`；
    - 禁止 `SELECT *`。
 5. **开发环境 SQL 日志**：
@@ -92,6 +92,9 @@ com.cudx.cloud.<module>
 1. **统一响应与 Jackson 3 兼容**：
    - 普通接口统一返回 `R<T>`，分页接口统一返回 `PageResult<T>`；
    - Spring Boot 4.x（Jackson 3）默认开启 `FAIL_ON_NULL_FOR_PRIMITIVES`，请求体 `record` 中所有可选布尔/数值字段必须使用包装类型（`Boolean`、`Integer`）。
+2. **内部微服务调用规范（`@HttpExchange` + `@ImportHttpServices`）**：
+   - 微服务之间的内部 HTTP 调用统一采用 Spring Framework 7 / Boot 4 原生声明式接口 **`@HttpExchange`**（`@GetExchange` / `@PostExchange` 等）并通过 **`@ImportHttpServices` + `RestClientHttpServiceGroupConfigurer`** 按服务分组注册（按需挂载 `LoadBalancerInterceptor`），禁止手写 `RestClient.post().uri(...)` 或手动 `HttpServiceProxyFactory` 样板代码；
+   - 调用外部动态地址第三方服务（Ollama / Rerank / SearXNG / Crawl4AI）时可使用 `RestClient`。
 2. **网关过滤器链顺序**（`cudx-gateway`）：
    - `SkyWalkingTraceIdGlobalFilter`（`HIGHEST_PRECEDENCE`）：优先取 SkyWalking `TraceContext.traceId()`，未挂载 Agent 时通过 Hutool `IdUtil.getSnowflakeNextIdStr()` 生成兜底 TraceId 并写入请求头与响应头 `X-Trace-Id`；
    - `ClientIpGlobalFilter`（`HIGHEST_PRECEDENCE + 1`）：独立解析并规范化真实客户端 IP（IPv6 回环转 `127.0.0.1`），透传 `X-Real-IP`；
@@ -146,7 +149,7 @@ cudx-agent-web/src
 
 **强约束：**
 - 业务页面内的局部表单、弹窗、详情抽屉写在对应 `views/<模块>/<功能>/` 目录下（如 `Form.vue`），**不要**把仅单页使用的面板抽到 `src/components/` 中污染公共组件目录。
-- 新增菜单页面时，必须在 `src/router/viewComponentMap.ts` 中注册对应组件标识，并与后端 `RbacSchemaInitializer` 中的 `component` 字段保持一致。
+- 新增菜单页面时，必须在 `src/router/viewComponentMap.ts` 中注册对应组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 字段保持一致。
 
 ### 3.2 布局、组件与交互规范
 
@@ -174,9 +177,9 @@ cudx-agent-web/src
 
 在提交任意新功能前，须逐项核对以下内容：
 
-- [ ] **数据库**：无物理外键、使用 `UUID` + `gen_random_uuid()`、幂等建表脚本就绪、树形表维护 `parent_ids`。
+- [ ] **数据库**：无物理外键、使用 `UUID` + `gen_random_uuid()`、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`。
 - [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
-- [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `RbacSchemaInitializer`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
+- [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
 - [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；列表复用 `DataTable`；新增/编辑使用 `el-dialog`；仅请求当前页面所需接口。
 - [ ] **可观测性与构建**：`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
 

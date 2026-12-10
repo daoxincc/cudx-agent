@@ -4,8 +4,6 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.skywalking.apm.toolkit.trace.TraceContext;
-import org.springframework.http.MediaType;
-import org.springframework.web.client.RestClient;
 
 import java.util.List;
 import java.util.Map;
@@ -20,7 +18,7 @@ import java.util.concurrent.Executors;
 @Slf4j
 public class AuditReporter implements AutoCloseable {
 
-    private final RestClient restClient;
+    private final AuditInternalHttpClient auditClient;
     private final boolean enabled;
     private final ExecutorService executor = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("cudx-audit-reporter-", 0).factory()
@@ -29,11 +27,11 @@ public class AuditReporter implements AutoCloseable {
     /**
      * 构造审计异步上报器。
      *
-     * @param restClient 用于向审计服务推送数据的 REST 客户端
-     * @param enabled    是否启用远端审计上报
+     * @param auditClient 声明式审计内部上报客户端（{@code @HttpExchange}）
+     * @param enabled     是否启用远端审计上报
      */
-    public AuditReporter(RestClient restClient, boolean enabled) {
-        this.restClient = restClient;
+    public AuditReporter(AuditInternalHttpClient auditClient, boolean enabled) {
+        this.auditClient = auditClient;
         this.enabled = enabled;
     }
 
@@ -101,7 +99,7 @@ public class AuditReporter implements AutoCloseable {
                 cmd.reason(),
                 cmd.ticketNo()
         );
-        sendAsync("/api/v1/audit/internal/data-changes", payload, "data-change");
+        sendAsync("data-change", () -> auditClient.recordDataChange(payload));
     }
 
     /**
@@ -167,7 +165,7 @@ public class AuditReporter implements AutoCloseable {
                 AuditSanitizer.truncate(raw.inputSummary(), 2000),
                 AuditSanitizer.truncate(raw.outputSummary(), 4000)
         );
-        sendAsync("/api/v1/audit/internal/agent-events", sanitized, "agent-event");
+        sendAsync("agent-event", () -> auditClient.recordAgentEvent(sanitized));
     }
 
     /**
@@ -244,21 +242,15 @@ public class AuditReporter implements AutoCloseable {
     }
 
     /**
-     * 通过虚拟线程异步发送审计载荷至审计服务。
+     * 通过虚拟线程异步执行声明式审计上报任务，失败时记录告警日志但不抛出异常。
      *
-     * @param uri  审计服务内部接收接口路径
-     * @param body 请求体对象
-     * @param kind 审计事件类型标识（用于异常日志区分）
+     * @param kind   审计事件类型标识（用于异常日志区分）
+     * @param action 上报执行动作
      */
-    private void sendAsync(String uri, Object body, String kind) {
+    private void sendAsync(String kind, Runnable action) {
         executor.submit(() -> {
             try {
-                restClient.post()
-                        .uri(uri)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(body)
-                        .retrieve()
-                        .toBodilessEntity();
+                action.run();
             } catch (Exception ex) {
                 log.warn("Failed to report {} audit event to cudx-audit-service: {}", kind, ex.getMessage());
             }

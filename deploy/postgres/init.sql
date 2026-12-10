@@ -1,35 +1,46 @@
--- Enable required PostgreSQL extensions
+-- =====================================================================
+-- CUDX Agent 统一数据库初始化脚本（PostgreSQL 17 + pgvector）
+-- 特性：
+--   1. 一条脚本完成全部扩展、Schema、表结构、索引及初始种子数据初始化
+--   2. 全表严格无物理外键（关联完整性由应用层事务保障）
+--   3. 全表主键统一使用 PostgreSQL 内置 gen_random_uuid()（无需 uuid-ossp）
+--   4. 全程幂等设计（IF NOT EXISTS / ON CONFLICT DO NOTHING），支持安全重复执行
+-- =====================================================================
+
+BEGIN;
+
+-- =====================================================================
+-- 0. 扩展与逻辑 Schema 隔离
+-- =====================================================================
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- Logical schema isolation for microservices
-CREATE SCHEMA IF NOT EXISTS agent_runtime;
 CREATE SCHEMA IF NOT EXISTS platform_admin;
 CREATE SCHEMA IF NOT EXISTS system_admin;
-CREATE SCHEMA IF NOT EXISTS mcp_hub;
+CREATE SCHEMA IF NOT EXISTS agent_runtime;
 CREATE SCHEMA IF NOT EXISTS retrieval;
+CREATE SCHEMA IF NOT EXISTS audit_center;
 
 -- =====================================================================
--- 1. platform_admin schema (Models, Skills, Prompts)
+-- 1. platform_admin（模型供应商与模型定义）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
-    id                UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
-    name              VARCHAR(128) NOT NULL,
-    provider_type     VARCHAR(32)  NOT NULL, -- OPENAI_COMPATIBLE / OLLAMA
-    base_url          VARCHAR(512) NOT NULL,
-    api_key           VARCHAR(512),
-    extra_headers     JSONB        NOT NULL DEFAULT '{}'::jsonb,
-    enabled           BOOLEAN      NOT NULL DEFAULT TRUE,
-    health_status     VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
-    last_checked_at   TIMESTAMPTZ,
-    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+    name            VARCHAR(128) NOT NULL,
+    provider_type   VARCHAR(32)  NOT NULL, -- OPENAI_COMPATIBLE / OLLAMA
+    base_url        VARCHAR(512) NOT NULL,
+    api_key         VARCHAR(512),
+    extra_headers   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    enabled         BOOLEAN      NOT NULL DEFAULT TRUE,
+    health_status   VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
+    last_checked_at TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
-    id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                    UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id             VARCHAR(64)  NOT NULL DEFAULT 'default',
     provider_id           UUID         NOT NULL,
     model_name            VARCHAR(128) NOT NULL,
@@ -45,10 +56,11 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
     updated_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_model_def_provider ON platform_admin.model_definition(provider_id);
+CREATE INDEX IF NOT EXISTS idx_model_def_provider
+    ON platform_admin.model_definition(provider_id);
 
 -- =====================================================================
--- 1.5 system_admin schema (Users, Roles, Permissions, Skill Grants RBAC)
+-- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS system_admin.sys_user (
     id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -89,44 +101,71 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_user_role (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
-    user_id     UUID         NOT NULL,
-    role_code   VARCHAR(64)  NOT NULL,
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id  VARCHAR(64) NOT NULL DEFAULT 'default',
+    user_id    UUID        NOT NULL,
+    role_code  VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, user_id, role_code)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sys_user_role_user ON system_admin.sys_user_role(tenant_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_sys_user_role_user
+    ON system_admin.sys_user_role(tenant_id, user_id);
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
-    role_code   VARCHAR(64)  NOT NULL,
-    perm_code   VARCHAR(128) NOT NULL,
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+    role_code  VARCHAR(64)  NOT NULL,
+    perm_code  VARCHAR(128) NOT NULL,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, role_code, perm_code)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sys_role_perm_role ON system_admin.sys_role_permission(tenant_id, role_code);
+CREATE INDEX IF NOT EXISTS idx_sys_role_perm_role
+    ON system_admin.sys_role_permission(tenant_id, role_code);
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
-    role_code   VARCHAR(64)  NOT NULL,
-    skill_name  VARCHAR(128) NOT NULL,
-    granted_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+    role_code  VARCHAR(64)  NOT NULL,
+    skill_name VARCHAR(128) NOT NULL,
+    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, role_code, skill_name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role ON system_admin.sys_role_skill_grant(tenant_id, role_code);
+CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role
+    ON system_admin.sys_role_skill_grant(tenant_id, role_code);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_org (
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_code   VARCHAR(64)  NOT NULL UNIQUE,
+    org_name   VARCHAR(128) NOT NULL,
+    parent_id  UUID,
+    parent_ids TEXT         NOT NULL DEFAULT '',
+    leader_id  UUID,
+    phone      VARCHAR(32)  NOT NULL DEFAULT '',
+    email      VARCHAR(128) NOT NULL DEFAULT '',
+    sort_order INT          NOT NULL DEFAULT 0,
+    status     VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+    remark     TEXT         NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_org_parent
+    ON system_admin.sys_org(tenant_id, parent_id);
+CREATE INDEX IF NOT EXISTS idx_sys_org_sort
+    ON system_admin.sys_org(tenant_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_sys_org_leader
+    ON system_admin.sys_org(tenant_id, leader_id);
 
 -- =====================================================================
--- 2. agent_runtime schema (Sessions, Messages, Checkpoints, Memories)
+-- 3. agent_runtime（会话、消息、检查点、长期记忆）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
-    id                   UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
     user_id              VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     title                VARCHAR(256) NOT NULL DEFAULT '新对话',
@@ -147,20 +186,21 @@ CREATE INDEX IF NOT EXISTS idx_chat_session_user
     ON agent_runtime.chat_session(tenant_id, user_id, is_pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
-    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    session_id       UUID         NOT NULL,
-    role             VARCHAR(32)  NOT NULL, -- USER / ASSISTANT / TOOL / SYSTEM
-    content          TEXT         NOT NULL DEFAULT '',
+    id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id       UUID        NOT NULL,
+    role             VARCHAR(32) NOT NULL, -- USER / ASSISTANT / TOOL / SYSTEM
+    content          TEXT        NOT NULL DEFAULT '',
     thinking_content TEXT,
-    thought_steps    JSONB        NOT NULL DEFAULT '[]'::jsonb,
-    citations        JSONB        NOT NULL DEFAULT '[]'::jsonb,
-    attachments      JSONB        NOT NULL DEFAULT '[]'::jsonb,
-    token_usage      JSONB        NOT NULL DEFAULT '{}'::jsonb,
-    status           VARCHAR(32)  NOT NULL DEFAULT 'DONE', -- STREAMING / DONE / CANCELLED / ERROR
-    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    thought_steps    JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    citations        JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    attachments      JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    token_usage      JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    status           VARCHAR(32) NOT NULL DEFAULT 'DONE', -- STREAMING / DONE / CANCELLED / ERROR
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_chat_message_session ON agent_runtime.chat_message(session_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_chat_message_session
+    ON agent_runtime.chat_message(session_id, created_at ASC);
 
 CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
     thread_id            VARCHAR(128) NOT NULL,
@@ -174,36 +214,39 @@ CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
 );
 
 CREATE TABLE IF NOT EXISTS agent_runtime.long_term_memory (
-    id                UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
-    user_id           VARCHAR(64)  NOT NULL DEFAULT 'default_user',
-    agent_id          VARCHAR(64)  NOT NULL DEFAULT 'default_agent',
-    scope             VARCHAR(32)  NOT NULL DEFAULT 'USER', -- USER / WORKSPACE / SESSION
-    category          VARCHAR(32)  NOT NULL DEFAULT 'FACT', -- PROFILE / FACT / EPISODIC
-    content           TEXT         NOT NULL,
+    id                UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id         VARCHAR(64) NOT NULL DEFAULT 'default',
+    user_id           VARCHAR(64) NOT NULL DEFAULT 'default_user',
+    agent_id          VARCHAR(64) NOT NULL DEFAULT 'default_agent',
+    scope             VARCHAR(32) NOT NULL DEFAULT 'USER', -- USER / WORKSPACE / SESSION
+    category          VARCHAR(32) NOT NULL DEFAULT 'FACT', -- PROFILE / FACT / EPISODIC
+    content           TEXT        NOT NULL,
     embedding         VECTOR,
-    importance        REAL         NOT NULL DEFAULT 0.5,
+    importance        REAL        NOT NULL DEFAULT 0.5,
     source_session_id UUID,
-    access_count      INT          NOT NULL DEFAULT 0,
+    access_count      INT         NOT NULL DEFAULT 0,
     last_accessed_at  TIMESTAMPTZ,
     expires_at        TIMESTAMPTZ,
-    status            VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
-    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    status            VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_ltm_user_status ON agent_runtime.long_term_memory(tenant_id, user_id, status);
+CREATE INDEX IF NOT EXISTS idx_ltm_user_status
+    ON agent_runtime.long_term_memory(tenant_id, user_id, status);
 
 -- =====================================================================
--- 3. retrieval schema (Knowledge Bases, Documents, Hybrid RAG Chunks)
+-- 4. retrieval（知识库、文档文件、混合检索文档分块）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
-    id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id          VARCHAR(64)  NOT NULL DEFAULT 'default',
     user_id            VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     name               VARCHAR(128) NOT NULL,
     description        TEXT         NOT NULL DEFAULT '',
     embedding_model_id UUID,
+    chunk_strategy     VARCHAR(32)  NOT NULL DEFAULT 'RECURSIVE', -- RECURSIVE / MARKDOWN / SENTENCE / DELIMITER
+    chunk_delimiter    VARCHAR(64)  NOT NULL DEFAULT '',
     chunk_size         INT          NOT NULL DEFAULT 800,
     chunk_overlap      INT          NOT NULL DEFAULT 120,
     created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -211,7 +254,7 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
 );
 
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     kb_id         UUID,
     session_id    UUID, -- 临时对话附件关联会话 ID（全局知识库文档为空）
     file_name     VARCHAR(256) NOT NULL,
@@ -226,56 +269,279 @@ CREATE TABLE IF NOT EXISTS retrieval.document_file (
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_doc_file_kb ON retrieval.document_file(kb_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_doc_file_session ON retrieval.document_file(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_doc_file_kb
+    ON retrieval.document_file(kb_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_doc_file_session
+    ON retrieval.document_file(session_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     kb_id       UUID,
-    doc_id      UUID         NOT NULL,
+    doc_id      UUID        NOT NULL,
     session_id  UUID,
-    chunk_index INT          NOT NULL,
-    content     TEXT         NOT NULL,
-    metadata    JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    chunk_index INT         NOT NULL,
+    content     TEXT        NOT NULL,
+    metadata    JSONB       NOT NULL DEFAULT '{}'::jsonb,
     embedding   VECTOR,
     content_tsv TSVECTOR,
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_doc_chunk_doc ON retrieval.document_chunk(doc_id, chunk_index ASC);
-CREATE INDEX IF NOT EXISTS idx_doc_chunk_kb ON retrieval.document_chunk(kb_id);
-CREATE INDEX IF NOT EXISTS idx_doc_chunk_tsv ON retrieval.document_chunk USING GIN (content_tsv);
-CREATE INDEX IF NOT EXISTS idx_doc_chunk_trgm ON retrieval.document_chunk USING GIN (content gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_doc
+    ON retrieval.document_chunk(doc_id, chunk_index ASC);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_kb
+    ON retrieval.document_chunk(kb_id);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_tsv
+    ON retrieval.document_chunk USING GIN (content_tsv);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_trgm
+    ON retrieval.document_chunk USING GIN (content gin_trgm_ops);
 
--- Seed default Ollama local provider so out-of-the-box testing works easily
-INSERT INTO platform_admin.model_provider (id, name, provider_type, base_url, enabled, health_status)
-VALUES ('11111111-1111-1111-1111-111111111111', 'Local Ollama', 'OLLAMA', 'http://localhost:11434', TRUE, 'UNKNOWN')
-ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO platform_admin.model_definition (id, provider_id, model_name, display_name, model_type, supports_tool_calling, is_default, enabled)
-VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', 'qwen2.5:7b', 'Qwen 2.5 7B (Ollama)', 'CHAT', TRUE, TRUE, TRUE)
-ON CONFLICT (id) DO NOTHING;
-
--- System Admin: Organization Hierarchy (strictly no physical FKs)
-CREATE SCHEMA IF NOT EXISTS system_admin;
-
-CREATE TABLE IF NOT EXISTS system_admin.sys_org (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
-    org_code    VARCHAR(64)  NOT NULL UNIQUE,
-    org_name    VARCHAR(128) NOT NULL,
-    parent_id   UUID,
-    parent_ids  TEXT         NOT NULL DEFAULT '',
-    leader_id   UUID,
-    phone       VARCHAR(32)  NOT NULL DEFAULT '',
-    email       VARCHAR(128) NOT NULL DEFAULT '',
-    sort_order  INT          NOT NULL DEFAULT 0,
-    status      VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
-    remark      TEXT         NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+-- =====================================================================
+-- 5. audit_center（数据变更审计、Agent 全链路轨迹、实时告警、冷热归档）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS audit_center.audit_data_change (
+    id             UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq_no         BIGSERIAL    UNIQUE NOT NULL,
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+    biz_module     VARCHAR(64)  NOT NULL,
+    biz_table      VARCHAR(128) NOT NULL,
+    biz_id         VARCHAR(128),
+    action         VARCHAR(32)  NOT NULL,
+    actor_type     VARCHAR(32)  NOT NULL DEFAULT 'USER',
+    actor_id       VARCHAR(128),
+    actor_name     VARCHAR(128),
+    actor_role     VARCHAR(256),
+    trace_id       VARCHAR(128),
+    session_id     VARCHAR(128),
+    client_ip      VARCHAR(64),
+    request_uri    VARCHAR(512),
+    before_data    TEXT,
+    after_data     TEXT,
+    changed_fields TEXT,
+    reason         VARCHAR(512),
+    ticket_no      VARCHAR(128),
+    prev_hash      VARCHAR(64)  NOT NULL,
+    record_hash    VARCHAR(64)  NOT NULL,
+    archived       BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_sys_org_parent ON system_admin.sys_org(tenant_id, parent_id);
-CREATE INDEX IF NOT EXISTS idx_sys_org_sort   ON system_admin.sys_org(tenant_id, sort_order);
-CREATE INDEX IF NOT EXISTS idx_sys_org_leader ON system_admin.sys_org(tenant_id, leader_id);
+CREATE INDEX IF NOT EXISTS idx_audit_dc_created
+    ON audit_center.audit_data_change(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_dc_trace
+    ON audit_center.audit_data_change(trace_id);
+CREATE INDEX IF NOT EXISTS idx_audit_dc_biz
+    ON audit_center.audit_data_change(biz_module, biz_table, biz_id);
+CREATE INDEX IF NOT EXISTS idx_audit_dc_actor
+    ON audit_center.audit_data_change(actor_type, actor_name);
+
+CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
+    id               UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq_no           BIGSERIAL      UNIQUE NOT NULL,
+    tenant_id        VARCHAR(64)    NOT NULL DEFAULT 'default',
+    session_id       VARCHAR(128),
+    turn_id          VARCHAR(128),
+    step_id          VARCHAR(128),
+    step_type        VARCHAR(64)    NOT NULL,
+    trace_id         VARCHAR(128),
+    actor_id         VARCHAR(128),
+    actor_name       VARCHAR(128),
+    agent_name       VARCHAR(128),
+    source_agent     VARCHAR(128),
+    target_agent     VARCHAR(128),
+    handoff_summary  TEXT,
+    handoff_status   VARCHAR(32),
+    tool_name        VARCHAR(128),
+    tool_args        TEXT,
+    tool_result      TEXT,
+    risk_level       VARCHAR(32)    NOT NULL DEFAULT 'LOW',
+    model_name       VARCHAR(128),
+    prompt_version   VARCHAR(64),
+    model_params     TEXT,
+    input_tokens     INTEGER        DEFAULT 0,
+    output_tokens    INTEGER        DEFAULT 0,
+    total_tokens     INTEGER        DEFAULT 0,
+    estimated_cost   NUMERIC(12, 6) DEFAULT 0,
+    latency_ms       BIGINT         DEFAULT 0,
+    status           VARCHAR(32)    NOT NULL DEFAULT 'SUCCESS',
+    error_message    TEXT,
+    approval_status  VARCHAR(32),
+    approver_id      VARCHAR(128),
+    approver_name    VARCHAR(128),
+    approval_comment TEXT,
+    guardrail_type   VARCHAR(64),
+    blocked          BOOLEAN        NOT NULL DEFAULT FALSE,
+    guardrail_detail TEXT,
+    input_summary    TEXT,
+    output_summary   TEXT,
+    prev_hash        VARCHAR(64)    NOT NULL,
+    record_hash      VARCHAR(64)    NOT NULL,
+    archived         BOOLEAN        NOT NULL DEFAULT FALSE,
+    created_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_at_created
+    ON audit_center.audit_agent_trace(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_at_trace
+    ON audit_center.audit_agent_trace(trace_id);
+CREATE INDEX IF NOT EXISTS idx_audit_at_session
+    ON audit_center.audit_agent_trace(session_id, turn_id);
+CREATE INDEX IF NOT EXISTS idx_audit_at_step_risk
+    ON audit_center.audit_agent_trace(step_type, risk_level, blocked);
+
+CREATE TABLE IF NOT EXISTS audit_center.audit_alert (
+    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+    alert_type      VARCHAR(64)  NOT NULL,
+    severity        VARCHAR(32)  NOT NULL DEFAULT 'HIGH',
+    title           VARCHAR(256) NOT NULL,
+    detail          TEXT,
+    trace_id        VARCHAR(128),
+    session_id      VARCHAR(128),
+    actor_name      VARCHAR(128),
+    status          VARCHAR(32)  NOT NULL DEFAULT 'OPEN',
+    handled_by      VARCHAR(128),
+    handled_comment VARCHAR(512),
+    handled_at      TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_alert_status
+    ON audit_center.audit_alert(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
+    id           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    audit_type   VARCHAR(64)  NOT NULL,
+    cutoff_time  TIMESTAMPTZ  NOT NULL,
+    record_count BIGINT       NOT NULL DEFAULT 0,
+    archive_path VARCHAR(512),
+    file_sha256  VARCHAR(64),
+    triggered_by VARCHAR(128) NOT NULL DEFAULT 'system',
+    status       VARCHAR(32)  NOT NULL DEFAULT 'SUCCESS',
+    created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- =====================================================================
+-- 6. 初始种子数据（全部幂等写入，开箱即用）
+-- =====================================================================
+
+-- 6.1 默认本地 Ollama 模型供应商与对话模型
+INSERT INTO platform_admin.model_provider
+    (id, tenant_id, name, provider_type, base_url, enabled, health_status)
+VALUES
+    ('11111111-1111-1111-1111-111111111111', 'default', 'Local Ollama', 'OLLAMA', 'http://localhost:11434', TRUE, 'UNKNOWN')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO platform_admin.model_definition
+    (id, tenant_id, provider_id, model_name, display_name, model_type, supports_tool_calling, is_default, enabled)
+VALUES
+    ('22222222-2222-2222-2222-222222222222', 'default', '11111111-1111-1111-1111-111111111111', 'qwen2.5:7b', 'Qwen 2.5 7B (Ollama)', 'CHAT', TRUE, TRUE, TRUE)
+ON CONFLICT (id) DO NOTHING;
+
+-- 6.2 系统内置目录、动态路由菜单与按钮权限树
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+VALUES
+    ('menu:chat',               '对话工作台',       'MENU',   '',                     '/chat',                'ChatView',             'ChatDotRound',    TRUE, 'ACTIVE', 10),
+
+    ('menu:knowledge',          '知识库管理',       'MENU',   '',                     '/kb',                  'KbView',               'Collection',      TRUE, 'ACTIVE', 20),
+    ('kb:create',               '新建知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 21),
+    ('kb:manage',               '知识库文档维护',   'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 22),
+    ('kb:delete',               '删除知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 23),
+
+    ('menu:skills',             '技能中心',         'MENU',   '',                     '/skills',              'SkillsView',           'MagicStick',      TRUE, 'ACTIVE', 30),
+    ('sys:skill:grant',         '角色技能赋权',     'BUTTON', 'menu:skills',          '',                     '',                     '',                TRUE, 'ACTIVE', 31),
+
+    ('menu:models',             '模型管理',         'MENU',   '',                     '/models',              'ModelsView',           'Cpu',             TRUE, 'ACTIVE', 40),
+    ('model:manage',            '模型供应商配置',   'BUTTON', 'menu:models',          '',                     '',                     '',                TRUE, 'ACTIVE', 41),
+
+    ('menu:system',             '系统管理',         'DIR',    '',                     '/system',              'Layout',               'Setting',         TRUE, 'ACTIVE', 50),
+
+    ('menu:system:users',       '用户管理',         'MENU',   'menu:system',          '/system/users',        'SystemUsersView',      'User',            TRUE, 'ACTIVE', 51),
+    ('sys:user:create',         '新增用户',         'BUTTON', 'menu:system:users',    '',                     '',                     '',                TRUE, 'ACTIVE', 511),
+    ('sys:user:edit',           '编辑用户',         'BUTTON', 'menu:system:users',    '',                     '',                     '',                TRUE, 'ACTIVE', 512),
+    ('sys:user:delete',         '删除用户',         'BUTTON', 'menu:system:users',    '',                     '',                     '',                TRUE, 'ACTIVE', 513),
+    ('sys:user:manage',         '用户维护操作',     'BUTTON', 'menu:system:users',    '',                     '',                     '',                TRUE, 'ACTIVE', 514),
+
+    ('menu:system:roles',       '角色授权',         'MENU',   'menu:system',          '/system/roles',        'SystemRolesView',      'Key',             TRUE, 'ACTIVE', 52),
+    ('sys:role:create',         '新增角色',         'BUTTON', 'menu:system:roles',    '',                     '',                     '',                TRUE, 'ACTIVE', 521),
+    ('sys:role:edit',           '编辑角色授权',     'BUTTON', 'menu:system:roles',    '',                     '',                     '',                TRUE, 'ACTIVE', 522),
+    ('sys:role:delete',         '删除角色',         'BUTTON', 'menu:system:roles',    '',                     '',                     '',                TRUE, 'ACTIVE', 523),
+    ('sys:role:manage',         '角色权限操作',     'BUTTON', 'menu:system:roles',    '',                     '',                     '',                TRUE, 'ACTIVE', 524),
+
+    ('menu:system:menus',       '菜单管理',         'MENU',   'menu:system',          '/system/menus',        'SystemMenusView',      'Menu',            TRUE, 'ACTIVE', 53),
+    ('sys:menu:create',         '新增菜单',         'BUTTON', 'menu:system:menus',    '',                     '',                     '',                TRUE, 'ACTIVE', 531),
+    ('sys:menu:edit',           '编辑菜单',         'BUTTON', 'menu:system:menus',    '',                     '',                     '',                TRUE, 'ACTIVE', 532),
+    ('sys:menu:delete',         '删除菜单',         'BUTTON', 'menu:system:menus',    '',                     '',                     '',                TRUE, 'ACTIVE', 533),
+    ('sys:menu:manage',         '菜单维护操作',     'BUTTON', 'menu:system:menus',    '',                     '',                     '',                TRUE, 'ACTIVE', 534),
+
+    ('menu:system:orgs',        '组织机构',         'MENU',   'menu:system',          '/system/orgs',         'SystemOrgsView',       'OfficeBuilding',  TRUE, 'ACTIVE', 54),
+    ('sys:org:create',          '新增机构',         'BUTTON', 'menu:system:orgs',     '',                     '',                     '',                TRUE, 'ACTIVE', 541),
+    ('sys:org:edit',            '编辑机构',         'BUTTON', 'menu:system:orgs',     '',                     '',                     '',                TRUE, 'ACTIVE', 542),
+    ('sys:org:delete',          '删除机构',         'BUTTON', 'menu:system:orgs',     '',                     '',                     '',                TRUE, 'ACTIVE', 543),
+
+    ('menu:audit',              '审计中心',         'DIR',    '',                     '/audit',               '',                     'DocumentChecked', TRUE, 'ACTIVE', 60),
+    ('menu:audit:overview',     '审计概览',         'MENU',   'menu:audit',           '/audit/overview',      'AuditOverviewView',    'DataAnalysis',    TRUE, 'ACTIVE', 61),
+    ('audit:integrity:verify',  '防篡改校验',       'BUTTON', 'menu:audit:overview',  '',                     '',                     '',                TRUE, 'ACTIVE', 611),
+    ('audit:alert:handle',      '处置告警',         'BUTTON', 'menu:audit:overview',  '',                     '',                     '',                TRUE, 'ACTIVE', 612),
+    ('audit:archive:run',       '执行冷热归档',     'BUTTON', 'menu:audit:overview',  '',                     '',                     '',                TRUE, 'ACTIVE', 613),
+
+    ('menu:audit:data-changes', '数据变更日志',     'MENU',   'menu:audit',           '/audit/data-changes',  'AuditDataChangesView', 'Tickets',         TRUE, 'ACTIVE', 62),
+    ('audit:export',            '合规导出',         'BUTTON', 'menu:audit:data-changes', '',                  '',                     '',                TRUE, 'ACTIVE', 621),
+    ('menu:audit:agent-traces', 'Agent 审计轨迹',   'MENU',   'menu:audit',           '/audit/agent-traces',  'AuditAgentTracesView', 'Aim',             TRUE, 'ACTIVE', 63)
+ON CONFLICT (perm_code) DO NOTHING;
+
+-- 6.3 系统内置角色
+INSERT INTO system_admin.sys_role
+    (id, tenant_id, role_code, role_name, description, is_admin)
+VALUES
+    ('20000000-0000-0000-0000-000000000001', 'default', 'ADMIN',     '系统管理员', '拥有系统全量菜单、用户角色、菜单管理及技能赋权权限', TRUE),
+    ('20000000-0000-0000-0000-000000000002', 'default', 'DEVELOPER', '研发工程师', '可使用对话工作台、知识库及管理员已赋权的技能',       FALSE),
+    ('20000000-0000-0000-0000-000000000003', 'default', 'GUEST',     '普通用户',   '受限访客角色，仅可访问对话工作台与已赋权技能',       FALSE)
+ON CONFLICT (role_code) DO NOTHING;
+
+-- 6.4 角色与权限默认绑定（ADMIN 拥有全部内置权限）
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code FROM system_admin.sys_permission
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+VALUES
+    ('default', 'DEVELOPER', 'menu:chat'),
+    ('default', 'DEVELOPER', 'menu:knowledge'),
+    ('default', 'DEVELOPER', 'kb:create'),
+    ('default', 'DEVELOPER', 'kb:manage'),
+    ('default', 'DEVELOPER', 'menu:skills'),
+    ('default', 'GUEST',     'menu:chat'),
+    ('default', 'GUEST',     'menu:skills')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- 6.5 默认演示账号（PBKDF2WithHmacSHA256，100000 次迭代）
+--     admin / admin123
+--     dev   / dev123
+--     guest / guest123
+INSERT INTO system_admin.sys_user
+    (id, tenant_id, username, password_hash, nickname, email, status)
+VALUES
+    ('10000000-0000-0000-0000-000000000001', 'default', 'admin', 'pbkdf2$100000$Jct0TcXZBR/gaXyIK+N7cw==$79beFMi1OdnyC0xzs1YW/CspXmzFpGp/04PWWW/Wfrk=', '系统管理员', 'admin@cudx.local', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000002', 'default', 'dev',   'pbkdf2$100000$+k3yfEnnzbAdJyAlTa/mnQ==$x7wgnah6WzBHRlLKRiEB0HKKv9aT0xR99B3RldqK/Ds=', '研发工程师', 'dev@cudx.local',   'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000003', 'default', 'guest', 'pbkdf2$100000$9k8LeRdiltOSKoI/3gQj6g==$fAu7q3XCQ1WfQwlot3fiGszlvnxDzrGUlTgblOlHyls=', '普通访客',   'guest@cudx.local', 'ACTIVE')
+ON CONFLICT (username) DO NOTHING;
+
+INSERT INTO system_admin.sys_user_role (tenant_id, user_id, role_code)
+SELECT 'default', u.id, v.role_code
+FROM (VALUES ('admin', 'ADMIN'), ('dev', 'DEVELOPER'), ('guest', 'GUEST')) AS v(username, role_code)
+JOIN system_admin.sys_user u ON u.tenant_id = 'default' AND u.username = v.username
+ON CONFLICT (tenant_id, user_id, role_code) DO NOTHING;
+
+-- 6.6 默认组织机构树
+INSERT INTO system_admin.sys_org
+    (id, tenant_id, org_code, org_name, parent_id, parent_ids, leader_id, phone, email, sort_order, status, remark)
+VALUES
+    ('30000000-0000-0000-0000-000000000001', 'default', 'CUDX_HQ',    'CUDX 智能科技总部', NULL,                                   '',                                                                       (SELECT id FROM system_admin.sys_user WHERE username = 'admin' LIMIT 1), '010-88880000', 'hq@cudx.local',  1,  'ACTIVE', '集团总部根节点'),
+    ('30000000-0000-0000-0000-000000000002', 'default', 'CUDX_RD',    '研发中心',          '30000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001',                                   (SELECT id FROM system_admin.sys_user WHERE username = 'dev'   LIMIT 1), '010-88880001', 'rd@cudx.local',  10, 'ACTIVE', '核心技术与平台研发'),
+    ('30000000-0000-0000-0000-000000000003', 'default', 'CUDX_RD_AI', 'AI 智能体研发部',   '30000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000001,30000000-0000-0000-0000-000000000002', (SELECT id FROM system_admin.sys_user WHERE username = 'dev'   LIMIT 1), '010-88880011', 'ai@cudx.local',  11, 'ACTIVE', '负责 Agent 与 RAG 引擎研发'),
+    ('30000000-0000-0000-0000-000000000004', 'default', 'CUDX_OPS',   '运营管理中心',      '30000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001',                                   (SELECT id FROM system_admin.sys_user WHERE username = 'admin' LIMIT 1), '010-88880002', 'ops@cudx.local', 20, 'ACTIVE', '平台运营与客户支持')
+ON CONFLICT (org_code) DO NOTHING;
+
+COMMIT;
