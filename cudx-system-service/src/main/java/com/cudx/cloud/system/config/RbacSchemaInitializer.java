@@ -1,0 +1,283 @@
+package com.cudx.cloud.system.config;
+
+import com.cudx.cloud.system.security.PasswordHashUtil;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 启动时自动确保 {@code system_admin} Schema 与完整 RBAC 表结构存在，
+ * 并初始化默认角色、菜单树（含目录/菜单/按钮权限）与初始演示账号（兼容已有数据库无缝升级）。
+ */
+@Component
+public class RbacSchemaInitializer {
+
+    private static final Logger log = LoggerFactory.getLogger(RbacSchemaInitializer.class);
+    private static final String DEFAULT_TENANT = "default";
+
+    private final JdbcTemplate jdbcTemplate;
+
+    public RbacSchemaInitializer(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @PostConstruct
+    public void init() {
+        jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS system_admin");
+
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_user (
+                    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    username      VARCHAR(64)  NOT NULL UNIQUE,
+                    password_hash VARCHAR(256) NOT NULL,
+                    nickname      VARCHAR(128) NOT NULL,
+                    email         VARCHAR(128) NOT NULL DEFAULT '',
+                    status        VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+                    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                )
+                """);
+
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_role (
+                    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    role_code   VARCHAR(64)  NOT NULL UNIQUE,
+                    role_name   VARCHAR(128) NOT NULL,
+                    description TEXT         NOT NULL DEFAULT '',
+                    is_admin    BOOLEAN      NOT NULL DEFAULT FALSE,
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                )
+                """);
+
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
+                    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    perm_code   VARCHAR(128) NOT NULL UNIQUE,
+                    perm_name   VARCHAR(128) NOT NULL,
+                    perm_type   VARCHAR(32)  NOT NULL DEFAULT 'MENU',
+                    parent_code VARCHAR(128) NOT NULL DEFAULT '',
+                    route_path  VARCHAR(128) NOT NULL DEFAULT '',
+                    component   VARCHAR(128) NOT NULL DEFAULT '',
+                    icon        VARCHAR(64)  NOT NULL DEFAULT '',
+                    visible     BOOLEAN      NOT NULL DEFAULT TRUE,
+                    status      VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+                    sort_order  INT          NOT NULL DEFAULT 0,
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                )
+                """);
+
+        // 兼容已有数据库平滑升级：补齐动态菜单路由所需字段
+        jdbcTemplate.execute("ALTER TABLE system_admin.sys_permission ADD COLUMN IF NOT EXISTS route_path VARCHAR(128) NOT NULL DEFAULT ''");
+        jdbcTemplate.execute("ALTER TABLE system_admin.sys_permission ADD COLUMN IF NOT EXISTS component  VARCHAR(128) NOT NULL DEFAULT ''");
+        jdbcTemplate.execute("ALTER TABLE system_admin.sys_permission ADD COLUMN IF NOT EXISTS icon       VARCHAR(64)  NOT NULL DEFAULT ''");
+        jdbcTemplate.execute("ALTER TABLE system_admin.sys_permission ADD COLUMN IF NOT EXISTS visible    BOOLEAN      NOT NULL DEFAULT TRUE");
+        jdbcTemplate.execute("ALTER TABLE system_admin.sys_permission ADD COLUMN IF NOT EXISTS status     VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE'");
+
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_user_role (
+                    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    user_id     UUID         NOT NULL,
+                    role_code   VARCHAR(64)  NOT NULL,
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, user_id, role_code)
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sys_user_role_user
+                    ON system_admin.sys_user_role(tenant_id, user_id)
+                """);
+
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
+                    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    role_code   VARCHAR(64)  NOT NULL,
+                    perm_code   VARCHAR(128) NOT NULL,
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, role_code, perm_code)
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sys_role_perm_role
+                    ON system_admin.sys_role_permission(tenant_id, role_code)
+                """);
+
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
+                    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+                    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    role_code   VARCHAR(64)  NOT NULL,
+                    skill_name  VARCHAR(128) NOT NULL,
+                    granted_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, role_code, skill_name)
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role
+                    ON system_admin.sys_role_skill_grant(tenant_id, role_code)
+                """);
+
+        // 自动清理历史版本遗留的物理外键约束（关联完整性统一由应用层事务保障）
+        jdbcTemplate.execute("""
+                DO $$
+                DECLARE r RECORD;
+                BEGIN
+                    FOR r IN
+                        SELECT conname, conrelid::regclass AS tbl
+                        FROM pg_constraint
+                        WHERE contype = 'f'
+                          AND connamespace = 'system_admin'::regnamespace
+                    LOOP
+                        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS %I', r.tbl, r.conname);
+                    END LOOP;
+                END $$;
+                """);
+
+        seedPermissions();
+        seedRolesAndPermissions();
+        seedUsers();
+    }
+
+    private void seedPermissions() {
+        // {permCode, permName, permType, parentCode, routePath, component, icon, sortOrder}
+        List<Object[]> perms = List.of(
+                new Object[]{"menu:chat", "对话工作台", "MENU", "", "/chat", "ChatView", "ChatDotRound", 10},
+                new Object[]{"menu:knowledge", "知识库管理", "MENU", "", "/kb", "KbView", "Collection", 20},
+                new Object[]{"kb:create", "新建知识库", "BUTTON", "menu:knowledge", "", "", "", 21},
+                new Object[]{"kb:manage", "知识库文档维护", "BUTTON", "menu:knowledge", "", "", "", 22},
+                new Object[]{"kb:delete", "删除知识库", "BUTTON", "menu:knowledge", "", "", "", 23},
+
+                new Object[]{"menu:skills", "技能中心", "MENU", "", "/skills", "SkillsView", "MagicStick", 30},
+                new Object[]{"sys:skill:grant", "角色技能赋权", "BUTTON", "menu:skills", "", "", "", 31},
+
+                new Object[]{"menu:models", "模型管理", "MENU", "", "/models", "ModelsView", "Cpu", 40},
+                new Object[]{"model:manage", "模型供应商配置", "BUTTON", "menu:models", "", "", "", 41},
+
+                new Object[]{"menu:system", "系统管理", "DIR", "", "/system", "Layout", "Setting", 50},
+
+                new Object[]{"menu:system:users", "用户管理", "MENU", "menu:system", "/system/users", "SystemUsersView", "User", 51},
+                new Object[]{"sys:user:create", "新增用户", "BUTTON", "menu:system:users", "", "", "", 511},
+                new Object[]{"sys:user:edit", "编辑用户", "BUTTON", "menu:system:users", "", "", "", 512},
+                new Object[]{"sys:user:delete", "删除用户", "BUTTON", "menu:system:users", "", "", "", 513},
+                new Object[]{"sys:user:manage", "用户维护操作", "BUTTON", "menu:system:users", "", "", "", 514},
+
+                new Object[]{"menu:system:roles", "角色授权", "MENU", "menu:system", "/system/roles", "SystemRolesView", "Key", 52},
+                new Object[]{"sys:role:create", "新增角色", "BUTTON", "menu:system:roles", "", "", "", 521},
+                new Object[]{"sys:role:edit", "编辑角色授权", "BUTTON", "menu:system:roles", "", "", "", 522},
+                new Object[]{"sys:role:delete", "删除角色", "BUTTON", "menu:system:roles", "", "", "", 523},
+                new Object[]{"sys:role:manage", "角色权限操作", "BUTTON", "menu:system:roles", "", "", "", 524},
+
+                new Object[]{"menu:system:menus", "菜单管理", "MENU", "menu:system", "/system/menus", "SystemMenusView", "Menu", 53},
+                new Object[]{"sys:menu:create", "新增菜单", "BUTTON", "menu:system:menus", "", "", "", 531},
+                new Object[]{"sys:menu:edit", "编辑菜单", "BUTTON", "menu:system:menus", "", "", "", 532},
+                new Object[]{"sys:menu:delete", "删除菜单", "BUTTON", "menu:system:menus", "", "", "", 533},
+                new Object[]{"sys:menu:manage", "菜单维护操作", "BUTTON", "menu:system:menus", "", "", "", 534}
+        );
+
+        for (Object[] p : perms) {
+            jdbcTemplate.update("""
+                    INSERT INTO system_admin.sys_permission
+                        (id, perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE, 'ACTIVE', ?)
+                    ON CONFLICT (perm_code) DO UPDATE SET
+                        perm_type  = CASE WHEN system_admin.sys_permission.perm_code = 'menu:system' THEN 'DIR' ELSE system_admin.sys_permission.perm_type END,
+                        route_path = CASE WHEN system_admin.sys_permission.route_path = '' THEN EXCLUDED.route_path ELSE system_admin.sys_permission.route_path END,
+                        component  = CASE WHEN system_admin.sys_permission.component  = '' THEN EXCLUDED.component  ELSE system_admin.sys_permission.component  END,
+                        icon       = CASE WHEN system_admin.sys_permission.icon       = '' THEN EXCLUDED.icon       ELSE system_admin.sys_permission.icon       END
+                    """, UUID.randomUUID(), p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+        }
+
+        // 清理旧的权限字典独立菜单（已由更完整的菜单管理替代）
+        jdbcTemplate.update("DELETE FROM system_admin.sys_permission WHERE perm_code = 'menu:system:permissions'");
+    }
+
+    private void seedRolesAndPermissions() {
+        List<String> allAdminPerms = List.of(
+                "menu:chat", "menu:knowledge", "kb:create", "kb:manage", "kb:delete",
+                "menu:skills", "sys:skill:grant",
+                "menu:models", "model:manage",
+                "menu:system",
+                "menu:system:users", "sys:user:create", "sys:user:edit", "sys:user:delete", "sys:user:manage",
+                "menu:system:roles", "sys:role:create", "sys:role:edit", "sys:role:delete", "sys:role:manage",
+                "menu:system:menus", "sys:menu:create", "sys:menu:edit", "sys:menu:delete", "sys:menu:manage"
+        );
+
+        Integer roleCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM system_admin.sys_role WHERE tenant_id = ?",
+                Integer.class, DEFAULT_TENANT
+        );
+        if (roleCount != null && roleCount > 0) {
+            // 兼容已有库升级：确保内置 ADMIN 拥有全部菜单与按钮权限
+            bindRolePermissions("ADMIN", allAdminPerms);
+            return;
+        }
+
+        insertRole("ADMIN", "系统管理员", "拥有系统全量菜单、用户角色、菜单管理及技能赋权权限", true);
+        insertRole("DEVELOPER", "研发工程师", "可使用对话工作台、知识库及管理员已赋权的技能", false);
+        insertRole("GUEST", "普通用户", "受限访客角色，仅可访问对话工作台与已赋权技能", false);
+
+        List<String> devPerms = List.of("menu:chat", "menu:knowledge", "kb:create", "kb:manage", "menu:skills");
+        List<String> guestPerms = List.of("menu:chat", "menu:skills");
+
+        bindRolePermissions("ADMIN", allAdminPerms);
+        bindRolePermissions("DEVELOPER", devPerms);
+        bindRolePermissions("GUEST", guestPerms);
+        log.info("Initialized default RBAC roles, menu tree and button permissions in system_admin schema");
+    }
+
+    private void seedUsers() {
+        Integer userCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM system_admin.sys_user WHERE tenant_id = ?",
+                Integer.class, DEFAULT_TENANT
+        );
+        if (userCount != null && userCount > 0) {
+            return;
+        }
+        insertUserWithRole("admin", "admin123", "系统管理员", "admin@cudx.local", "ADMIN");
+        insertUserWithRole("dev", "dev123", "研发工程师", "dev@cudx.local", "DEVELOPER");
+        insertUserWithRole("guest", "guest123", "普通访客", "guest@cudx.local", "GUEST");
+        log.info("Initialized default RBAC users (admin/admin123, dev/dev123, guest/guest123) in system_admin.sys_user");
+    }
+
+    private void insertRole(String roleCode, String roleName, String description, boolean isAdmin) {
+        jdbcTemplate.update("""
+                INSERT INTO system_admin.sys_role (id, tenant_id, role_code, role_name, description, is_admin)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (role_code) DO NOTHING
+                """, UUID.randomUUID(), DEFAULT_TENANT, roleCode, roleName, description, isAdmin);
+    }
+
+    private void bindRolePermissions(String roleCode, List<String> permCodes) {
+        for (String perm : permCodes) {
+            jdbcTemplate.update("""
+                    INSERT INTO system_admin.sys_role_permission (id, tenant_id, role_code, perm_code)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING
+                    """, UUID.randomUUID(), DEFAULT_TENANT, roleCode, perm);
+        }
+    }
+
+    private void insertUserWithRole(String username, String rawPassword, String nickname, String email, String roleCode) {
+        UUID userId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO system_admin.sys_user (id, tenant_id, username, password_hash, nickname, email, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
+                ON CONFLICT (username) DO NOTHING
+                """, userId, DEFAULT_TENANT, username, PasswordHashUtil.hash(rawPassword), nickname, email);
+        jdbcTemplate.update("""
+                INSERT INTO system_admin.sys_user_role (id, tenant_id, user_id, role_code)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (tenant_id, user_id, role_code) DO NOTHING
+                """, UUID.randomUUID(), DEFAULT_TENANT, userId, roleCode);
+    }
+}

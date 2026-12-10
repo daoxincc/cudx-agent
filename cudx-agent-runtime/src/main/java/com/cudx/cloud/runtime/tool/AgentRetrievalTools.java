@@ -1,0 +1,177 @@
+package com.cudx.cloud.runtime.tool;
+
+import com.cudx.cloud.common.dto.CitationItem;
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/**
+ * 面向单次对话运行的检索工具集封装（供 Spring AI Function Calling / ReAct 自动调用）。
+ * <p>
+ * 按需拆分为 {@link DocTools}（本地知识库/附件 Hybrid RAG）与 {@link WebTools}（SearXNG 联网搜索与网页抓取），
+ * 在工具执行前后通过回调实时向前端 SSE 推送 {@code thought_step} 与 {@code citation} 事件。
+ */
+public final class AgentRetrievalTools {
+
+    private AgentRetrievalTools() {
+    }
+
+    /**
+     * 本地知识库与会话附件混合检索工具。
+     */
+    public static class DocTools {
+        private final RetrievalToolClient client;
+        private final List<UUID> kbIds;
+        private final List<UUID> docIds;
+        private final UUID sessionId;
+        private final Consumer<Map<String, Object>> onThoughtStep;
+        private final Consumer<CitationItem> onCitation;
+
+        public DocTools(RetrievalToolClient client,
+                        List<UUID> kbIds,
+                        List<UUID> docIds,
+                        UUID sessionId,
+                        Consumer<Map<String, Object>> onThoughtStep,
+                        Consumer<CitationItem> onCitation) {
+            this.client = client;
+            this.kbIds = kbIds;
+            this.docIds = docIds;
+            this.sessionId = sessionId;
+            this.onThoughtStep = onThoughtStep;
+            this.onCitation = onCitation;
+        }
+
+        @Tool(name = "search_docs", description = "检索当前会话关联的本地知识库与上传附件，返回最相关的文档片段及来源。")
+        public String searchDocs(
+                @ToolParam(description = "用于检索知识库与附件的关键词或自然语言问题") String query) {
+            String stepId = "rag-" + UUID.randomUUID().toString().substring(0, 6);
+            onThoughtStep.accept(Map.of(
+                    "stepId", stepId,
+                    "type", "RAG",
+                    "title", "正在检索本地知识库: " + query,
+                    "status", "RUNNING"
+            ));
+            try {
+                List<CitationItem> hits = client.searchDocs(query, kbIds, docIds, sessionId, 5);
+                hits.forEach(onCitation);
+                onThoughtStep.accept(Map.of(
+                        "stepId", stepId,
+                        "type", "RAG",
+                        "title", "知识库检索完成（命中 " + hits.size() + " 个片段）",
+                        "status", "SUCCESS"
+                ));
+                if (hits.isEmpty()) {
+                    return "未在当前知识库或附件中检索到与「" + query + "」相关的内容。";
+                }
+                return formatCitations(hits);
+            } catch (Exception ex) {
+                onThoughtStep.accept(Map.of(
+                        "stepId", stepId,
+                        "type", "RAG",
+                        "title", "知识库检索失败: " + ex.getMessage(),
+                        "status", "ERROR"
+                ));
+                return "知识库检索服务调用失败: " + ex.getMessage();
+            }
+        }
+    }
+
+    /**
+     * 自托管 SearXNG 联网搜索与网页正文抓取工具。
+     */
+    public static class WebTools {
+        private final RetrievalToolClient client;
+        private final Consumer<Map<String, Object>> onThoughtStep;
+        private final Consumer<CitationItem> onCitation;
+
+        public WebTools(RetrievalToolClient client,
+                        Consumer<Map<String, Object>> onThoughtStep,
+                        Consumer<CitationItem> onCitation) {
+            this.client = client;
+            this.onThoughtStep = onThoughtStep;
+            this.onCitation = onCitation;
+        }
+
+        @Tool(name = "web_search", description = "使用联网搜索引擎查询最新实时信息（如天气、新闻、技术文档、实时数据），返回网页标题、链接与摘要。")
+        public String webSearch(
+                @ToolParam(description = "搜索关键词或问题") String query) {
+            String stepId = "web-" + UUID.randomUUID().toString().substring(0, 6);
+            onThoughtStep.accept(Map.of(
+                    "stepId", stepId,
+                    "type", "WEB",
+                    "title", "正在联网搜索: " + query,
+                    "status", "RUNNING"
+            ));
+            try {
+                List<CitationItem> hits = client.searchWeb(query, 5);
+                hits.forEach(onCitation);
+                onThoughtStep.accept(Map.of(
+                        "stepId", stepId,
+                        "type", "WEB",
+                        "title", "联网搜索完成（获取 " + hits.size() + " 条网页结果）",
+                        "status", "SUCCESS"
+                ));
+                if (hits.isEmpty()) {
+                    return "联网搜索未找到与「" + query + "」相关的结果。";
+                }
+                return formatCitations(hits);
+            } catch (Exception ex) {
+                onThoughtStep.accept(Map.of(
+                        "stepId", stepId,
+                        "type", "WEB",
+                        "title", "联网搜索失败: " + ex.getMessage(),
+                        "status", "ERROR"
+                ));
+                return "联网搜索失败: " + ex.getMessage();
+            }
+        }
+
+        @Tool(name = "web_fetch", description = "抓取并阅读指定 URL 网页的正文内容，用于深入查看某条搜索结果的详细页面。")
+        public String webFetch(
+                @ToolParam(description = "需要抓取的完整 http/https 网页链接") String url) {
+            String stepId = "fetch-" + UUID.randomUUID().toString().substring(0, 6);
+            onThoughtStep.accept(Map.of(
+                    "stepId", stepId,
+                    "type", "WEB",
+                    "title", "正在抓取网页正文: " + url,
+                    "status", "RUNNING"
+            ));
+            try {
+                Map<String, Object> result = client.fetchWeb(url, 4000);
+                onThoughtStep.accept(Map.of(
+                        "stepId", stepId,
+                        "type", "WEB",
+                        "title", "网页抓取完成（引擎: " + result.getOrDefault("engine", "unknown") + "）",
+                        "status", "SUCCESS"
+                ));
+                return String.valueOf(result.getOrDefault("content", "未能提取到有效正文"));
+            } catch (Exception ex) {
+                onThoughtStep.accept(Map.of(
+                        "stepId", stepId,
+                        "type", "WEB",
+                        "title", "网页抓取失败: " + ex.getMessage(),
+                        "status", "ERROR"
+                ));
+                return "网页抓取失败: " + ex.getMessage();
+            }
+        }
+    }
+
+    /**
+     * 将检索结果格式化为便于 LLM 阅读与标注来源的编号上下文。
+     */
+    public static String formatCitations(List<CitationItem> items) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            CitationItem c = items.get(i);
+            sb.append("[").append(i + 1).append("] ")
+                    .append(c.title()).append(" (").append(c.urlOrFileName()).append(")\n")
+                    .append(c.snippet()).append("\n\n");
+        }
+        return sb.toString();
+    }
+}

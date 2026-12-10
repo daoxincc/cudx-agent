@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>com.cudx.agent</groupId>
+        <groupId>com.cudx.cloud</groupId>
         <artifactId>cudx-agent-parent</artifactId>
         <version>0.1.0-SNAPSHOT</version>
     </parent>
@@ -17,6 +17,12 @@
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
+        </dependency>
+        <!-- optional=true 保证 Servlet 自动装配仅对 Servlet 微服务生效，不污染 WebFlux 网关 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+            <optional>true</optional>
         </dependency>
     </dependencies>
 </project>

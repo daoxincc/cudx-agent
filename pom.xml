@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.cudx.agent</groupId>
+    <groupId>com.cudx.cloud</groupId>
     <artifactId>cudx-agent-parent</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
@@ -15,6 +15,7 @@
         <module>cudx-common</module>
         <module>cudx-gateway</module>
         <module>cudx-platform-admin</module>
+        <module>cudx-system-service</module>
         <module>cudx-agent-runtime</module>
         <module>cudx-retrieval-service</module>
     </modules>
@@ -79,7 +80,7 @@
                 <scope>import</scope>
             </dependency>
             <dependency>
-                <groupId>com.cudx.agent</groupId>
+                <groupId>com.cudx.cloud</groupId>
                 <artifactId>cudx-common</artifactId>
                 <version>${project.version}</version>
             </dependency>

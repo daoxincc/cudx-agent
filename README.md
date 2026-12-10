@@ -12,7 +12,7 @@
 | `cudx-platform-admin` | `8091` | OpenAI 兼容 / 本地 Ollama 多模型管理、Ollama 能力自动发现同步、运行期模型配置下发 |
 | `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、SSE 签收回执（`ack`）、深度思考分离、会话管理（置顶/重命名/删除）、会话级 Token 统计与工具调用 |
 | `cudx-retrieval-service` | `8093` | 私有化知识库（PDF/MD/TXT/HTML 解析切片、`pgvector` + `tsvector`/`pg_trgm` RRF 混合检索）与自托管 SearXNG + Crawl4AI（Jsoup 降级）联网检索 |
-| `cudx-common` | - | 公共 DTO（`ApiResponse`、`ModelRuntimeConfig`、`CitationItem`）与统一 Logback 日志配置 |
+| `cudx-common` | - | 公共 DTO（`R`、`ModelRuntimeConfig`、`CitationItem`）与统一 Logback 日志配置 |
 | `cudx-agent-web` | `5173` | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 对话、知识库与模型管理工作台 |
 
 ## 快速启动

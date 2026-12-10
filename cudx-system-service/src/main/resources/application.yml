@@ -1,0 +1,41 @@
+server:
+  port: ${SYSTEM_PORT:8095}
+
+spring:
+  application:
+    name: cudx-system-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-system-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=system_admin
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  auth:
+    jwt-secret: ${CUDX_JWT_SECRET:cudx-agent-platform-jwt-secret-key-2026-please-override-in-prod}
+    token-ttl-seconds: ${CUDX_JWT_TTL_SECONDS:86400}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

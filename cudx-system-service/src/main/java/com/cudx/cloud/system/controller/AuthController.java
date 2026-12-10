@@ -1,0 +1,44 @@
+package com.cudx.cloud.system.controller;
+
+import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.system.service.SystemRbacService;
+import org.springframework.web.bind.annotation.*;
+
+/**
+ * 认证与当前用户会话接口。
+ */
+@RestController
+@RequestMapping("/api/v1/auth")
+public class AuthController {
+
+    private final SystemRbacService rbacService;
+
+    public AuthController(SystemRbacService rbacService) {
+        this.rbacService = rbacService;
+    }
+
+    public record LoginRequest(String username, String password) {}
+    public record ChangePasswordRequest(String oldPassword, String newPassword) {}
+
+    @PostMapping("/login")
+    public R<SystemRbacService.LoginResult> login(@RequestBody LoginRequest req) {
+        return R.ok(rbacService.login(req.username(), req.password()));
+    }
+
+    @GetMapping("/me")
+    public R<SystemRbacService.UserProfile> me(
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId
+    ) {
+        return R.ok(rbacService.getUserProfile(userId));
+    }
+
+    @PostMapping("/password")
+    public R<Void> changePassword(
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
+            @RequestBody ChangePasswordRequest req
+    ) {
+        rbacService.changePassword(userId, req.oldPassword(), req.newPassword());
+        return R.ok(null);
+    }
+}

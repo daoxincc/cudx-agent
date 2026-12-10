@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import {
+  ChatDotRound,
+  Collection,
+  Cpu,
+  Document,
+  Folder,
+  Key,
+  List,
+  MagicStick,
+  Menu as MenuIcon,
+  Monitor,
+  Setting,
+  User
+} from '@element-plus/icons-vue'
+import type { Component } from 'vue'
+import type { MenuTreeNode } from '../api/client'
+
+defineOptions({ name: 'SidebarMenuItem' })
+
+defineProps<{
+  item: MenuTreeNode
+}>()
+
+const ICON_MAP: Record<string, Component> = {
+  ChatDotRound,
+  Collection,
+  Cpu,
+  Document,
+  Folder,
+  Key,
+  List,
+  MagicStick,
+  Menu: MenuIcon,
+  Monitor,
+  Setting,
+  User
+}
+
+function resolveIcon(name?: string): Component {
+  if (name && ICON_MAP[name]) {
+    return ICON_MAP[name]
+  }
+  return MenuIcon
+}
+</script>
+
+<template>
+  <el-sub-menu
+    v-if="item.permType === 'DIR' || (item.children && item.children.length > 0)"
+    :index="item.routePath || item.permCode"
+  >
+    <template #title>
+      <el-icon><component :is="resolveIcon(item.icon)" /></el-icon>
+      <span>{{ item.permName }}</span>
+    </template>
+    <SidebarMenuItem v-for="child in item.children" :key="child.id" :item="child" />
+  </el-sub-menu>
+
+  <el-menu-item v-else-if="item.permType === 'MENU'" :index="item.routePath">
+    <el-icon><component :is="resolveIcon(item.icon)" /></el-icon>
+    <template #title>{{ item.permName }}</template>
+  </el-menu-item>
+</template>

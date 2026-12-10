@@ -42,6 +42,10 @@ spring:
               uri: lb://cudx-platform-admin
               predicates:
                 - Path=/api/v1/models/**,/api/v1/skills/**,/api/v1/prompts/**
+            - id: cudx-system-service
+              uri: lb://cudx-system-service
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/system/**,/api/v1/roles/**
             - id: cudx-mcp-hub
               uri: lb://cudx-mcp-hub
               predicates:
@@ -50,3 +54,7 @@ spring:
               uri: lb://cudx-retrieval-service
               predicates:
                 - Path=/api/v1/kb/**,/api/v1/docs/**,/api/v1/search/**
+
+cudx:
+  auth:
+    jwt-secret: ${CUDX_JWT_SECRET:cudx-agent-platform-jwt-secret-key-2026-please-override-in-prod}

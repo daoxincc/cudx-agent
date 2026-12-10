@@ -1,0 +1,41 @@
+package com.cudx.cloud.admin.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * 模型供应商实体类，对应表 {@code platform_admin.model_provider}。
+ */
+@Data
+@TableName("platform_admin.model_provider")
+public class ModelProviderEntity {
+
+    /** 供应商主键 ID */
+    @TableId(type = IdType.INPUT)
+    private UUID id;
+    /** 租户 ID */
+    private String tenantId;
+    /** 供应商名称 */
+    private String name;
+    /** 协议类型（OPENAI_COMPATIBLE / OLLAMA） */
+    private String providerType;
+    /** 服务基础地址 */
+    private String baseUrl;
+    /** 访问密钥（Ollama 可为空） */
+    private String apiKey;
+    /** 是否启用 */
+    private Boolean enabled;
+    /** 健康状态（UNKNOWN / UP / DOWN） */
+    private String healthStatus;
+    /** 最近健康检查时间 */
+    private OffsetDateTime lastCheckedAt;
+    /** 创建时间 */
+    private OffsetDateTime createdAt;
+    /** 更新时间 */
+    private OffsetDateTime updatedAt;
+}

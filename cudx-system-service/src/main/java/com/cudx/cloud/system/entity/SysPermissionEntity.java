@@ -1,0 +1,31 @@
+package com.cudx.cloud.system.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * 菜单与按钮权限实体类，对应表 {@code system_admin.sys_permission}。
+ */
+@Data
+@TableName("system_admin.sys_permission")
+public class SysPermissionEntity {
+
+    @TableId(type = IdType.INPUT)
+    private UUID id;
+    private String permCode;
+    private String permName;
+    private String permType;
+    private String parentCode;
+    private String routePath;
+    private String component;
+    private String icon;
+    private Boolean visible;
+    private String status;
+    private Integer sortOrder;
+    private OffsetDateTime createdAt;
+}

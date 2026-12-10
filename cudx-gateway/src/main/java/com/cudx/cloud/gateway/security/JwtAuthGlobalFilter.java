@@ -1,0 +1,114 @@
+package com.cudx.cloud.gateway.security;
+
+import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.JwtTokenUtil;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.core.Ordered;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+
+/**
+ * 网关全局 JWT 鉴权过滤器：
+ * <ol>
+ *   <li>无条件剥离客户端伪造的 {@code X-User-*} / {@code X-Tenant-Id} 请求头；</li>
+ *   <li>放行 CORS 预检（OPTIONS）与登录接口 {@code /api/v1/auth/login}；</li>
+ *   <li>校验 {@code Authorization: Bearer <jwt>}，通过后向内部微服务透传可信的 {@code X-User-Id} / {@code X-User-Roles} 等身份头。</li>
+ * </ol>
+ */
+@Component
+public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
+
+    private static final byte[] UNAUTHORIZED_BODY =
+            "{\"code\":401,\"message\":\"未登录或登录已过期，请重新登录\",\"data\":null}"
+                    .getBytes(StandardCharsets.UTF_8);
+
+    private final String jwtSecret;
+
+    public JwtAuthGlobalFilter(
+            @Value("${cudx.auth.jwt-secret:" + AuthHeaderConstants.DEFAULT_JWT_SECRET + "}") String jwtSecret
+    ) {
+        this.jwtSecret = jwtSecret;
+    }
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest request = exchange.getRequest();
+        if (request.getMethod() == HttpMethod.OPTIONS) {
+            return chain.filter(exchange);
+        }
+
+        // 先剥离客户端可能伪造的内部身份请求头
+        ServerHttpRequest sanitizedRequest = request.mutate()
+                .headers(headers -> {
+                    headers.remove(AuthHeaderConstants.HEADER_USER_ID);
+                    headers.remove(AuthHeaderConstants.HEADER_USER_NAME);
+                    headers.remove(AuthHeaderConstants.HEADER_USER_ROLES);
+                    headers.remove(AuthHeaderConstants.HEADER_USER_PERMISSIONS);
+                    headers.remove(AuthHeaderConstants.HEADER_USER_ADMIN);
+                    headers.remove(AuthHeaderConstants.HEADER_TENANT_ID);
+                })
+                .build();
+
+        String path = sanitizedRequest.getURI().getPath();
+        if (isWhitelisted(path)) {
+            return chain.filter(exchange.mutate().request(sanitizedRequest).build());
+        }
+
+        String token = extractToken(sanitizedRequest);
+        Optional<JwtTokenUtil.JwtClaims> claimsOpt = JwtTokenUtil.parseAndVerify(token, jwtSecret);
+        if (claimsOpt.isEmpty()) {
+            return writeUnauthorized(exchange.getResponse());
+        }
+
+        JwtTokenUtil.JwtClaims claims = claimsOpt.get();
+        ServerHttpRequest authedRequest = sanitizedRequest.mutate()
+                .header(AuthHeaderConstants.HEADER_USER_ID, claims.userId())
+                .header(AuthHeaderConstants.HEADER_USER_NAME, claims.username())
+                .header(AuthHeaderConstants.HEADER_USER_ROLES, claims.rolesHeaderValue())
+                .header(AuthHeaderConstants.HEADER_USER_PERMISSIONS, claims.permissionsHeaderValue())
+                .header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(claims.isAdmin()))
+                .header(AuthHeaderConstants.HEADER_TENANT_ID, claims.tenantId())
+                .build();
+
+        return chain.filter(exchange.mutate().request(authedRequest).build());
+    }
+
+    private boolean isWhitelisted(String path) {
+        if (path == null) return false;
+        return path.equals("/api/v1/auth/login")
+                || path.startsWith("/actuator/");
+    }
+
+    private String extractToken(ServerHttpRequest request) {
+        String authHeader = request.getHeaders().getFirst(AuthHeaderConstants.AUTHORIZATION);
+        if (authHeader != null && authHeader.startsWith(AuthHeaderConstants.BEARER_PREFIX)) {
+            return authHeader.substring(AuthHeaderConstants.BEARER_PREFIX.length()).trim();
+        }
+        String queryToken = request.getQueryParams().getFirst("access_token");
+        return queryToken != null ? queryToken.trim() : null;
+    }
+
+    private Mono<Void> writeUnauthorized(ServerHttpResponse response) {
+        response.setStatusCode(HttpStatus.UNAUTHORIZED);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        DataBuffer buffer = response.bufferFactory().wrap(UNAUTHORIZED_BODY);
+        return response.writeWith(Mono.just(buffer));
+    }
+
+    @Override
+    public int getOrder() {
+        return -100;
+    }
+}

@@ -6,6 +6,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- Logical schema isolation for microservices
 CREATE SCHEMA IF NOT EXISTS agent_runtime;
 CREATE SCHEMA IF NOT EXISTS platform_admin;
+CREATE SCHEMA IF NOT EXISTS system_admin;
 CREATE SCHEMA IF NOT EXISTS mcp_hub;
 CREATE SCHEMA IF NOT EXISTS retrieval;
 
@@ -28,9 +29,9 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
 );
 
 CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
-    id                    UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id             VARCHAR(64)  NOT NULL DEFAULT 'default',
-    provider_id           UUID         NOT NULL REFERENCES platform_admin.model_provider(id) ON DELETE CASCADE,
+    provider_id           UUID         NOT NULL,
     model_name            VARCHAR(128) NOT NULL,
     display_name          VARCHAR(128) NOT NULL,
     model_type            VARCHAR(32)  NOT NULL DEFAULT 'CHAT', -- CHAT / EMBEDDING / RERANK
@@ -45,6 +46,81 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
 );
 
 CREATE INDEX IF NOT EXISTS idx_model_def_provider ON platform_admin.model_definition(provider_id);
+
+-- =====================================================================
+-- 1.5 system_admin schema (Users, Roles, Permissions, Skill Grants RBAC)
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS system_admin.sys_user (
+    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+    username      VARCHAR(64)  NOT NULL UNIQUE,
+    password_hash VARCHAR(256) NOT NULL,
+    nickname      VARCHAR(128) NOT NULL,
+    email         VARCHAR(128) NOT NULL DEFAULT '',
+    status        VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE / DISABLED
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_role (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    role_code   VARCHAR(64)  NOT NULL UNIQUE,
+    role_name   VARCHAR(128) NOT NULL,
+    description TEXT         NOT NULL DEFAULT '',
+    is_admin    BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    perm_code   VARCHAR(128) NOT NULL UNIQUE,
+    perm_name   VARCHAR(128) NOT NULL,
+    perm_type   VARCHAR(32)  NOT NULL DEFAULT 'MENU', -- DIR / MENU / BUTTON
+    parent_code VARCHAR(128) NOT NULL DEFAULT '',
+    route_path  VARCHAR(128) NOT NULL DEFAULT '',
+    component   VARCHAR(128) NOT NULL DEFAULT '',
+    icon        VARCHAR(64)  NOT NULL DEFAULT '',
+    visible     BOOLEAN      NOT NULL DEFAULT TRUE,
+    status      VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+    sort_order  INT          NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_user_role (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    user_id     UUID         NOT NULL,
+    role_code   VARCHAR(64)  NOT NULL,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, user_id, role_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_user_role_user ON system_admin.sys_user_role(tenant_id, user_id);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    role_code   VARCHAR(64)  NOT NULL,
+    perm_code   VARCHAR(128) NOT NULL,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, role_code, perm_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_role_perm_role ON system_admin.sys_role_permission(tenant_id, role_code);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    role_code   VARCHAR(64)  NOT NULL,
+    skill_name  VARCHAR(128) NOT NULL,
+    granted_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, role_code, skill_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role ON system_admin.sys_role_skill_grant(tenant_id, role_code);
 
 -- =====================================================================
 -- 2. agent_runtime schema (Sessions, Messages, Checkpoints, Memories)
@@ -71,8 +147,8 @@ CREATE INDEX IF NOT EXISTS idx_chat_session_user
     ON agent_runtime.chat_session(tenant_id, user_id, is_pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
-    id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    session_id       UUID         NOT NULL REFERENCES agent_runtime.chat_session(id) ON DELETE CASCADE,
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id       UUID         NOT NULL,
     role             VARCHAR(32)  NOT NULL, -- USER / ASSISTANT / TOOL / SYSTEM
     content          TEXT         NOT NULL DEFAULT '',
     thinking_content TEXT,
@@ -135,8 +211,8 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
 );
 
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
-    id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    kb_id         UUID         REFERENCES retrieval.knowledge_base(id) ON DELETE CASCADE,
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kb_id         UUID,
     session_id    UUID, -- 临时对话附件关联会话 ID（全局知识库文档为空）
     file_name     VARCHAR(256) NOT NULL,
     file_type     VARCHAR(64)  NOT NULL DEFAULT 'txt',
@@ -154,9 +230,9 @@ CREATE INDEX IF NOT EXISTS idx_doc_file_kb ON retrieval.document_file(kb_id, cre
 CREATE INDEX IF NOT EXISTS idx_doc_file_session ON retrieval.document_file(session_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
-    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    kb_id       UUID         REFERENCES retrieval.knowledge_base(id) ON DELETE CASCADE,
-    doc_id      UUID         NOT NULL REFERENCES retrieval.document_file(id) ON DELETE CASCADE,
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kb_id       UUID,
+    doc_id      UUID         NOT NULL,
     session_id  UUID,
     chunk_index INT          NOT NULL,
     content     TEXT         NOT NULL,

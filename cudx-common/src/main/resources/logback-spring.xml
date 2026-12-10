@@ -55,7 +55,7 @@
 
     <!-- 降噪第三方客户端高频心跳日志，业务包保持 INFO -->
     <logger name="com.alibaba.nacos" level="WARN"/>
-    <logger name="com.cudx.agent" level="INFO"/>
+    <logger name="com.cudx.cloud" level="INFO"/>
 
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
