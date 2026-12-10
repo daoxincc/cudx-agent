@@ -1,7 +1,12 @@
 package com.cudx.cloud.runtime.controller;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.audit.AgentAuditEventRequest;
+import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
@@ -45,6 +50,7 @@ public class AgentChatController {
     private final RetrievalToolClient retrievalToolClient;
     private final NacosAiRegistryClient nacosAiRegistryClient;
     private final RoleSkillAuthClient roleSkillAuthClient;
+    private final AuditReporter auditReporter;
     /** 记录运行中的流式订阅句柄，支持前端按 runId 主动停止生成 */
     private final Map<String, Disposable> activeRuns = new ConcurrentHashMap<>();
 
@@ -52,12 +58,14 @@ public class AgentChatController {
                                SessionService sessionService,
                                RetrievalToolClient retrievalToolClient,
                                NacosAiRegistryClient nacosAiRegistryClient,
-                               RoleSkillAuthClient roleSkillAuthClient) {
+                               RoleSkillAuthClient roleSkillAuthClient,
+                               AuditReporter auditReporter) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.retrievalToolClient = retrievalToolClient;
         this.nacosAiRegistryClient = nacosAiRegistryClient;
         this.roleSkillAuthClient = roleSkillAuthClient;
+        this.auditReporter = auditReporter;
     }
 
     /**
@@ -162,6 +170,11 @@ public class AgentChatController {
         SseEmitter emitter = new SseEmitter(600_000L);
         String runId = UUID.randomUUID().toString();
         Instant receivedAt = Instant.now();
+        final String auditTraceId = AuditReporter.resolveCurrentTraceId();
+        final UserContext auditUser = UserContextHolder.get();
+        final String auditActorId = auditUser != null ? auditUser.userId() : null;
+        final String auditActorName = auditUser != null && auditUser.username() != null ? auditUser.username() : "anonymous";
+        final String auditTenantId = auditUser != null && auditUser.tenantId() != null ? auditUser.tenantId() : "default";
 
         // 首次发送消息时自动创建会话并截取前 24 字作为标题；已有会话则同步最新选择的模型绑定
         UUID sessionId;
@@ -177,6 +190,19 @@ public class AgentChatController {
         // 预先落盘用户消息与占位的助手流式消息
         UUID userMsgId = sessionService.saveMessage(sessionId, "USER", req.message(), "DONE");
         UUID assistantMsgId = sessionService.saveMessage(sessionId, "ASSISTANT", "", "STREAMING");
+
+        // 上报 Agent 用户输入轨迹
+        auditReporter.recordAgentEvent(new AgentAuditEventRequest(
+                auditTenantId, sessionId.toString(), runId, "user-input", "USER_INPUT",
+                auditTraceId, auditActorId, auditActorName, "cudx-agent",
+                null, null, null, null,
+                null, null, null, AuditRiskLevel.LOW.name(),
+                null, req.promptKey(), null,
+                0, 0, 0, java.math.BigDecimal.ZERO, 0L, "SUCCESS", null,
+                null, null, null, null,
+                null, false, null,
+                req.message(), null
+        ));
 
         // 立即发送服务端签收回执（ack），在调用下游模型前即向前端证明消息已送达并开始处理
         log.info("Received chat stream request: runId={}, sessionId={}, modelId={}, webSearch={}",
@@ -303,6 +329,19 @@ public class AgentChatController {
                         String trimmed = skillName.trim();
                         if (!skillScope.canUseSkill(trimmed)) {
                             log.warn("Blocked unauthorized skill invocation '{}' for roles [{}]", trimmed, userRoles);
+                            auditReporter.recordAgentEvent(new AgentAuditEventRequest(
+                                    auditTenantId, sessionId.toString(), runId, "guardrail-skill-" + trimmed, "GUARDRAIL",
+                                    auditTraceId, auditActorId, auditActorName, "cudx-agent",
+                                    null, null, null, null,
+                                    trimmed, Map.of("requestedSkill", trimmed, "userRoles", userRoles != null ? userRoles : ""),
+                                    null, AuditRiskLevel.HIGH.name(),
+                                    cfg.displayName(), req.promptKey(), null,
+                                    0, 0, 0, java.math.BigDecimal.ZERO, 0L, "BLOCKED", "未授权技能调用已被拦截",
+                                    null, null, null, null,
+                                    "UNAUTHORIZED_SKILL", true,
+                                    "角色 [" + (userRoles != null ? userRoles : "") + "] 尝试调用未授权技能: " + trimmed,
+                                    req.message(), null
+                            ));
                             sendEvent(emitter, "thought_step", Map.of(
                                     "stepId", "skill-denied-" + trimmed,
                                     "type", "SKILL",
@@ -453,6 +492,20 @@ public class AgentChatController {
                                     activeRuns.remove(runId);
                                     String errMsg = err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName();
                                     log.error("Chat stream failed: runId={}, sessionId={}, error={}", runId, sessionId, errMsg, err);
+                                    long errDurationMs = Instant.now().toEpochMilli() - startMs;
+                                    auditReporter.recordAgentEvent(new AgentAuditEventRequest(
+                                            auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
+                                            auditTraceId, auditActorId, auditActorName, "cudx-agent",
+                                            null, null, null, null,
+                                            null, null, null, AuditRiskLevel.MEDIUM.name(),
+                                            cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
+                                            (int) turnPromptTokens[0], (int) turnCompletionTokens[0],
+                                            (int) (turnPromptTokens[0] + turnCompletionTokens[0]),
+                                            java.math.BigDecimal.ZERO, errDurationMs, "FAILED", errMsg,
+                                            null, null, null, null,
+                                            null, false, null,
+                                            req.message(), fullText.toString()
+                                    ));
                                     sessionService.updateMessage(assistantMsgId, fullText.toString(), fullThinking.toString(), "ERROR");
                                     sendEvent(emitter, "thought_step", Map.of(
                                             "stepId", "llm-generate",
@@ -476,6 +529,21 @@ public class AgentChatController {
                                     Map<String, Long> sessionUsage = sessionService.getSessionTokenUsage(sessionId);
                                     log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
                                             runId, sessionId, durationMs, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
+                                    long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
+                                    java.math.BigDecimal estCost = java.math.BigDecimal.valueOf(totalTk)
+                                            .multiply(new java.math.BigDecimal("0.000002"));
+                                    auditReporter.recordAgentEvent(new AgentAuditEventRequest(
+                                            auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
+                                            auditTraceId, auditActorId, auditActorName, "cudx-agent",
+                                            null, null, null, null,
+                                            null, null, null, AuditRiskLevel.LOW.name(),
+                                            cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
+                                            (int) turnPromptTokens[0], (int) turnCompletionTokens[0], (int) totalTk,
+                                            estCost, durationMs, "SUCCESS", null,
+                                            null, null, null, null,
+                                            null, false, null,
+                                            req.message(), fullText.toString()
+                                    ));
                                     sendEvent(emitter, "thought_step", Map.of(
                                             "stepId", "llm-generate",
                                             "type", "LLM",

@@ -7,6 +7,7 @@ import com.cudx.cloud.admin.entity.ModelProviderEntity;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
+import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -31,14 +32,17 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     private final JdbcTemplate jdbcTemplate;
     private final ModelProviderMapper providerMapper;
     private final ModelDefinitionMapper definitionMapper;
+    private final AuditReporter auditReporter;
     private final RestClient restClient;
 
     public ModelAdminServiceImpl(JdbcTemplate jdbcTemplate,
                              ModelProviderMapper providerMapper,
-                             ModelDefinitionMapper definitionMapper) {
+                             ModelDefinitionMapper definitionMapper,
+                             AuditReporter auditReporter) {
         this.jdbcTemplate = jdbcTemplate;
         this.providerMapper = providerMapper;
         this.definitionMapper = definitionMapper;
+        this.auditReporter = auditReporter;
         this.restClient = RestClient.create();
     }
 
@@ -79,6 +83,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         providerMapper.insert(entity);
+        auditReporter.recordDataChange("platform", "model_provider", id.toString(),
+                "CREATE", null, toProviderSnapshot(entity), "新增模型供应商", null);
         return id;
     }
 
@@ -87,9 +93,14 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      */
     @Transactional
     public void deleteProvider(UUID providerId) {
+        ModelProviderEntity existing = providerMapper.selectById(providerId);
         definitionMapper.delete(new LambdaQueryWrapper<ModelDefinitionEntity>()
                 .eq(ModelDefinitionEntity::getProviderId, providerId));
         providerMapper.deleteById(providerId);
+        if (existing != null) {
+            auditReporter.recordDataChange("platform", "model_provider", providerId.toString(),
+                    "DELETE", toProviderSnapshot(existing), null, "删除模型供应商及关联模型", null);
+        }
     }
 
     /**
@@ -133,6 +144,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         definitionMapper.insert(entity);
+        auditReporter.recordDataChange("platform", "model_definition", id.toString(),
+                "CREATE", null, toModelSnapshot(entity), "新增模型配置", null);
         return id;
     }
 
@@ -140,7 +153,35 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * 删除指定模型定义。
      */
     public void deleteModel(UUID modelId) {
+        ModelDefinitionEntity existing = definitionMapper.selectById(modelId);
         definitionMapper.deleteById(modelId);
+        if (existing != null) {
+            auditReporter.recordDataChange("platform", "model_definition", modelId.toString(),
+                    "DELETE", toModelSnapshot(existing), null, "删除模型配置", null);
+        }
+    }
+
+    private Map<String, Object> toProviderSnapshot(ModelProviderEntity e) {
+        Map<String, Object> map = new java.util.LinkedHashMap<>();
+        map.put("name", e.getName());
+        map.put("providerType", e.getProviderType());
+        map.put("baseUrl", e.getBaseUrl());
+        map.put("apiKey", e.getApiKey());
+        map.put("enabled", e.getEnabled());
+        return map;
+    }
+
+    private Map<String, Object> toModelSnapshot(ModelDefinitionEntity e) {
+        Map<String, Object> map = new java.util.LinkedHashMap<>();
+        map.put("providerId", e.getProviderId() != null ? e.getProviderId().toString() : null);
+        map.put("modelName", e.getModelName());
+        map.put("displayName", e.getDisplayName());
+        map.put("modelType", e.getModelType());
+        map.put("supportsToolCalling", e.getSupportsToolCalling());
+        map.put("supportsThinking", e.getSupportsThinking());
+        map.put("isDefault", e.getIsDefault());
+        map.put("enabled", e.getEnabled());
+        return map;
     }
 
     /**

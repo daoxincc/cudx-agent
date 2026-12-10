@@ -18,6 +18,9 @@ export const VIEW_COMPONENT_MAP: Record<string, () => Promise<RouteComponent>> =
   SystemRolesView: () => import('../views/system/role/Index.vue'),
   SystemMenusView: () => import('../views/system/menu/Index.vue'),
   SystemOrgsView: () => import('../views/system/org/Index.vue'),
+  AuditOverviewView: () => import('../views/audit/overview/Index.vue'),
+  AuditDataChangesView: () => import('../views/audit/data-changes/Index.vue'),
+  AuditAgentTracesView: () => import('../views/audit/agent-traces/Index.vue'),
   CustomDynamicView: () => import('../views/common/dynamic/Index.vue')
 }
 
@@ -34,6 +37,9 @@ export const VIEW_COMPONENT_OPTIONS: ViewComponentOption[] = [
   { label: 'SystemRolesView（角色授权）', value: 'SystemRolesView' },
   { label: 'SystemMenusView（菜单管理）', value: 'SystemMenusView' },
   { label: 'SystemOrgsView（组织机构）', value: 'SystemOrgsView' },
+  { label: 'AuditOverviewView（审计概览）', value: 'AuditOverviewView' },
+  { label: 'AuditDataChangesView（数据变更日志）', value: 'AuditDataChangesView' },
+  { label: 'AuditAgentTracesView（Agent 审计轨迹）', value: 'AuditAgentTracesView' },
   { label: 'CustomDynamicView（动态扩展页）', value: 'CustomDynamicView' }
 ]
 

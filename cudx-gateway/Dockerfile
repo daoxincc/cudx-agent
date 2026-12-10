@@ -12,11 +12,13 @@ WORKDIR /workspace
 # 先复制所有 POM 利用层缓存
 COPY pom.xml ./
 COPY cudx-common/pom.xml ./cudx-common/
+COPY cudx-common-mybatis/pom.xml ./cudx-common-mybatis/
 COPY cudx-gateway/pom.xml ./cudx-gateway/
 COPY cudx-platform-admin/pom.xml ./cudx-platform-admin/
 COPY cudx-system-service/pom.xml ./cudx-system-service/
 COPY cudx-agent-runtime/pom.xml ./cudx-agent-runtime/
 COPY cudx-retrieval-service/pom.xml ./cudx-retrieval-service/
+COPY cudx-audit-service/pom.xml ./cudx-audit-service/
 
 # 复制构建本服务所需的源码
 COPY cudx-common/src ./cudx-common/src

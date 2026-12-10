@@ -1,5 +1,6 @@
 package com.cudx.cloud.runtime;
 
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
@@ -12,6 +13,7 @@ import org.springframework.web.client.RestClient;
  * 负责多模型动态路由、SSE 流式对话、会话与记忆管理，以及后续 ReactAgent / StateGraph 自主工具编排。
  */
 @SpringBootApplication
+@MapperScan("com.cudx.cloud.runtime.**.mapper")
 public class CudxAgentRuntimeApplication {
 
     public static void main(String[] args) {

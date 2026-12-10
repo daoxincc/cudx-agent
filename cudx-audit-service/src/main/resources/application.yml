@@ -1,0 +1,52 @@
+server:
+  port: ${AUDIT_PORT:8096}
+
+spring:
+  application:
+    name: cudx-audit-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-audit-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=audit_center
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  audit:
+    enabled: false
+    hot-retention-days: ${AUDIT_HOT_RETENTION_DAYS:90}
+    archive-dir: ${AUDIT_ARCHIVE_DIR:./data/audit-archives}
+    alert:
+      session-token-spike-threshold: ${AUDIT_TOKEN_SPIKE_THRESHOLD:50000}
+      tool-failure-window-minutes: ${AUDIT_TOOL_FAIL_WINDOW_MIN:10}
+      tool-failure-threshold: ${AUDIT_TOOL_FAIL_THRESHOLD:5}
+      guardrail-window-minutes: ${AUDIT_GUARDRAIL_WINDOW_MIN:10}
+      guardrail-threshold: ${AUDIT_GUARDRAIL_THRESHOLD:3}
+  openapi:
+    title: CUDX 审计中心服务 API
+    description: 数据变更审计、Agent 全链路审计、防篡改哈希链校验、实时异常告警与合规导出接口文档
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

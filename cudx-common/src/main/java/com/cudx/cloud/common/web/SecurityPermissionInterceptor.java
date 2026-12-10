@@ -1,12 +1,17 @@
 package com.cudx.cloud.common.web;
 
+import cn.hutool.core.util.IdUtil;
+import com.cudx.cloud.common.audit.AuditRequestContext;
+import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.MDC;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
@@ -23,6 +28,11 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         UserContext context = parseUserContext(request);
         UserContextHolder.set(context);
+        AuditRequestContext auditContext = parseAuditRequestContext(request);
+        AuditRequestContextHolder.set(auditContext);
+        if (auditContext.traceId() != null && !auditContext.traceId().isBlank()) {
+            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, auditContext.traceId());
+        }
 
         if (!(handler instanceof HandlerMethod handlerMethod)) {
             return true;
@@ -54,6 +64,32 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserContextHolder.clear();
+        AuditRequestContextHolder.clear();
+        MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
+    }
+
+    private AuditRequestContext parseAuditRequestContext(HttpServletRequest request) {
+        String traceId = request.getHeader("X-Trace-Id");
+        if (traceId == null || traceId.isBlank()) {
+            traceId = IdUtil.getSnowflakeNextIdStr();
+        } else {
+            traceId = traceId.trim();
+        }
+        String sessionId = request.getHeader("X-Session-Id");
+        String clientIp = request.getHeader("X-Real-IP");
+        if (clientIp == null || clientIp.isBlank()) {
+            String forwardedFor = request.getHeader("X-Forwarded-For");
+            if (forwardedFor != null && !forwardedFor.isBlank()) {
+                int comma = forwardedFor.indexOf(',');
+                clientIp = (comma > 0 ? forwardedFor.substring(0, comma) : forwardedFor).trim();
+            } else {
+                clientIp = request.getRemoteAddr();
+            }
+        } else {
+            clientIp = clientIp.trim();
+        }
+        String uri = request.getRequestURI();
+        return new AuditRequestContext(traceId, clientIp, uri, sessionId);
     }
 
     private UserContext parseUserContext(HttpServletRequest request) {

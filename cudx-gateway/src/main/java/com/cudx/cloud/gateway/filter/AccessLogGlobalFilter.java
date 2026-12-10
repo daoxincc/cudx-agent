@@ -1,6 +1,8 @@
 package com.cudx.cloud.gateway.filter;
 
+import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -16,7 +18,6 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.SignalType;
 
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
@@ -51,7 +52,7 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
         HttpMethod method = request.getMethod();
         String path = request.getURI().getRawPath();
         String sanitizedQuery = formatSanitizedQuery(request.getQueryParams());
-        String clientIp = resolveClientIp(request);
+        String clientIp = exchange.getAttributeOrDefault(ClientIpGlobalFilter.ATTR_CLIENT_IP, "-");
 
         return chain.filter(exchange)
                 .doOnError(error -> logAccess(exchange, method, path, sanitizedQuery, clientIp, startNanos, SignalType.ON_ERROR, error))
@@ -83,27 +84,35 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
         String target = targetUri != null ? targetUri.getScheme() + "://" + targetUri.getAuthority() + targetUri.getRawPath() : "-";
 
         String user = exchange.getAttributeOrDefault(ATTR_AUTH_USER, "anonymous");
+        String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
         String fullPath = sanitizedQuery.isEmpty() ? path : path + "?" + sanitizedQuery;
         String methodName = method != null ? method.name() : "-";
 
-        if (isNoisyRequest(method, path) && status < 400 && error == null) {
-            log.debug("GATEWAY {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
-                    methodName, fullPath, routeId, status, costMs, user, clientIp);
-            return;
+        if (traceId != null && !traceId.isBlank()) {
+            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
         }
+        try {
+            if (isNoisyRequest(method, path) && status < 400 && error == null) {
+                log.debug("GATEWAY {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
+                        methodName, fullPath, routeId, status, costMs, user, clientIp);
+                return;
+            }
 
-        if (error != null) {
-            log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | error={}",
-                    methodName, fullPath, routeId, target, status, costMs, user, clientIp, error.getMessage(), error);
-        } else if (status >= 500) {
-            log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
-                    methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);
-        } else if (status >= 400) {
-            log.warn("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
-                    methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);
-        } else {
-            log.info("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={}",
-                    methodName, fullPath, routeId, target, status, costMs, user, clientIp);
+            if (error != null) {
+                log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | error={}",
+                        methodName, fullPath, routeId, target, status, costMs, user, clientIp, error.getMessage(), error);
+            } else if (status >= 500) {
+                log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
+                        methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);
+            } else if (status >= 400) {
+                log.warn("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
+                        methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);
+            } else {
+                log.info("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={}",
+                        methodName, fullPath, routeId, target, status, costMs, user, clientIp);
+            }
+        } finally {
+            MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
         }
     }
 
@@ -133,25 +142,8 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
                 .collect(Collectors.joining("&"));
     }
 
-    private String resolveClientIp(ServerHttpRequest request) {
-        String forwardedFor = request.getHeaders().getFirst("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            int commaIdx = forwardedFor.indexOf(',');
-            return (commaIdx > 0 ? forwardedFor.substring(0, commaIdx) : forwardedFor).trim();
-        }
-        String realIp = request.getHeaders().getFirst("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
-        }
-        InetSocketAddress remoteAddress = request.getRemoteAddress();
-        if (remoteAddress != null && remoteAddress.getAddress() != null) {
-            return remoteAddress.getAddress().getHostAddress();
-        }
-        return "-";
-    }
-
     @Override
     public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE + 1;
+        return Ordered.HIGHEST_PRECEDENCE + 2;
     }
 }

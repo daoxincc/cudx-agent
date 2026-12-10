@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.system.entity.*;
 import com.cudx.cloud.system.mapper.*;
@@ -35,6 +36,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     private final SysRolePermissionMapper rolePermissionMapper;
     private final SysRoleSkillGrantMapper roleSkillGrantMapper;
     private final UserNameCacheService userNameCacheService;
+    private final AuditReporter auditReporter;
     private final String jwtSecret;
     private final long tokenTtlSeconds;
 
@@ -46,6 +48,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             SysRolePermissionMapper rolePermissionMapper,
             SysRoleSkillGrantMapper roleSkillGrantMapper,
             UserNameCacheService userNameCacheService,
+            AuditReporter auditReporter,
             @Value("${cudx.auth.jwt-secret}") String jwtSecret,
             @Value("${cudx.auth.token-ttl-seconds:86400}") long tokenTtlSeconds
     ) {
@@ -56,6 +59,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         this.rolePermissionMapper = rolePermissionMapper;
         this.roleSkillGrantMapper = roleSkillGrantMapper;
         this.userNameCacheService = userNameCacheService;
+        this.auditReporter = auditReporter;
         this.jwtSecret = jwtSecret;
         this.tokenTtlSeconds = tokenTtlSeconds;
     }
@@ -112,6 +116,23 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用");
         }
         return buildUserProfile(user);
+    }
+
+    @Override
+    public LoginResult refreshSession(String userIdStr) {
+        UserProfile profile = getUserProfile(userIdStr);
+        String token = JwtTokenUtil.generateToken(
+                jwtSecret,
+                profile.id().toString(),
+                profile.username(),
+                profile.nickname(),
+                DEFAULT_TENANT,
+                profile.roles(),
+                profile.permissions(),
+                profile.isAdmin(),
+                tokenTtlSeconds
+        );
+        return new LoginResult(token, tokenTtlSeconds, profile);
     }
 
     public void changePassword(String userIdStr, String oldPassword, String newPassword) {
@@ -311,6 +332,9 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         userNameCacheService.putUserName(entity.getId(), entity.getNickname());
 
         List<String> assignedRoles = updateUserRoles(entity.getId(), roleCodes);
+        Map<String, Object> afterUser = toUserSnapshot(entity, assignedRoles);
+        auditReporter.recordDataChange("system", "sys_user", entity.getId().toString(),
+                "CREATE", null, afterUser, "新增用户", null);
         return new UserItem(
                 entity.getId(), normalizedUsername, entity.getNickname(),
                 entity.getEmail(), "ACTIVE", assignedRoles, now.toString()
@@ -354,6 +378,27 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (nickname != null && !nickname.isBlank()) {
             userNameCacheService.putUserName(userId, nickname.trim());
         }
+        SysUserEntity updated = userMapper.selectById(userId);
+        Map<String, Object> beforeSnap = toUserSnapshot(existing, null);
+        Map<String, Object> afterSnap = toUserSnapshot(updated, null);
+        if (newPassword != null && !newPassword.isBlank()) {
+            afterSnap.put("password", newPassword);
+        }
+        auditReporter.recordDataChange("system", "sys_user", userId.toString(),
+                "UPDATE", beforeSnap, afterSnap, "编辑用户信息", null);
+    }
+
+    private Map<String, Object> toUserSnapshot(SysUserEntity u, List<String> roles) {
+        if (u == null) return null;
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("username", u.getUsername());
+        map.put("nickname", u.getNickname());
+        map.put("email", u.getEmail());
+        map.put("status", u.getStatus());
+        if (roles != null) {
+            map.put("roles", roles);
+        }
+        return map;
     }
 
     @Transactional

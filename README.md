@@ -4,12 +4,13 @@
 
 ## 核心架构
 
-采用 **「1 统一网关 + 4 核心业务微服务 + 1 公共模块 + Nacos 3.3 AI Registry」**：
+采用 **「1 统一网关 + 5 核心业务微服务 + 1 公共模块 + Nacos 3.3 AI Registry」**：
 
 | 模块 | 端口 | 职责 |
 | :--- | :--- | :--- |
 | `cudx-gateway` | `8090` | Spring Cloud Gateway 统一网关、JWT 鉴权、路由转发、访问日志、OpenAPI/Knife4j 聚合文档、SSE 无缓冲长连接透传 |
 | `cudx-system-service` | `8095` | 系统管理与 RBAC（用户、角色、菜单、组织机构、JWT 认证、Redis 用户名缓存加速） |
+| `cudx-audit-service` | `8096` | 审计中心（Append-Only 数据变更 Diff、Agent 全链路/工具/LLM/安全护栏审计、SHA-256 防篡改哈希链、实时异常告警、冷热归档与带水印导出） |
 | `cudx-platform-admin` | `8091` | OpenAI 兼容 / 本地 Ollama 多模型管理、Ollama 能力自动发现同步、运行期模型配置下发 |
 | `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、SSE 签收回执（`ack`）、深度思考分离、会话管理（置顶/重命名/删除）、技能中心与工具调用 |
 | `cudx-retrieval-service` | `8093` | 私有化知识库（PDF/MD/TXT/HTML 解析切片、`pgvector` + `tsvector`/`pg_trgm` RRF 混合检索）与自托管 SearXNG + Crawl4AI（Jsoup 降级）联网检索 |
@@ -36,10 +37,11 @@ mvn -B clean compile
 ```
 依次启动：
 1. `CudxSystemApplication` (`8095`)
-2. `CudxPlatformAdminApplication` (`8091`)
-3. `CudxRetrievalApplication` (`8093`)
-4. `CudxAgentRuntimeApplication` (`8092`)
-5. `CudxGatewayApplication` (`8090`)
+2. `CudxAuditApplication` (`8096`)
+3. `CudxPlatformAdminApplication` (`8091`)
+4. `CudxRetrievalApplication` (`8093`)
+5. `CudxAgentRuntimeApplication` (`8092`)
+6. `CudxGatewayApplication` (`8090`)
 
 > 聚合接口文档（Knife4j）：`http://localhost:8090/doc.html`  
 > 生产模式启动（启用按天切分、留存 1 年的文件日志）：`--spring.profiles.active=prod`
@@ -60,6 +62,7 @@ pnpm run dev
 ```bash
 docker build -f cudx-gateway/Dockerfile -t cudx-gateway:latest .
 docker build -f cudx-system-service/Dockerfile -t cudx-system-service:latest .
+docker build -f cudx-audit-service/Dockerfile -t cudx-audit-service:latest .
 docker build -f cudx-platform-admin/Dockerfile -t cudx-platform-admin:latest .
 docker build -f cudx-agent-runtime/Dockerfile -t cudx-agent-runtime:latest .
 docker build -f cudx-retrieval-service/Dockerfile -t cudx-retrieval-service:latest .

@@ -2,6 +2,7 @@ package com.cudx.cloud.system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
@@ -25,10 +26,16 @@ public class SystemOrgServiceImpl implements SystemOrgService {
 
     private final SysOrgMapper orgMapper;
     private final UserNameCacheService userNameCacheService;
+    private final AuditReporter auditReporter;
 
-    public SystemOrgServiceImpl(SysOrgMapper orgMapper, UserNameCacheService userNameCacheService) {
+    public SystemOrgServiceImpl(
+            SysOrgMapper orgMapper,
+            UserNameCacheService userNameCacheService,
+            AuditReporter auditReporter
+    ) {
         this.orgMapper = orgMapper;
         this.userNameCacheService = userNameCacheService;
+        this.auditReporter = auditReporter;
     }
 
     @Override
@@ -129,6 +136,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         orgMapper.insert(entity);
+        auditReporter.recordDataChange("system", "sys_org", entity.getId().toString(),
+                "CREATE", null, toOrgSnapshot(entity), "新增组织机构", null);
 
         Map<UUID, String> leaderNameMap = entity.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(entity.getLeaderId()))
@@ -204,6 +213,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         }
 
         SysOrgEntity updated = orgMapper.selectById(id);
+        auditReporter.recordDataChange("system", "sys_org", id.toString(),
+                "UPDATE", toOrgSnapshot(existing), toOrgSnapshot(updated), "编辑组织机构", null);
         Map<UUID, String> leaderNameMap = updated.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(updated.getLeaderId()))
                 : Map.of();
@@ -226,6 +237,25 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         }
         orgMapper.delete(new LambdaQueryWrapper<SysOrgEntity>()
                 .in(SysOrgEntity::getId, idsToDelete));
+        auditReporter.recordDataChange("system", "sys_org", id.toString(),
+                "DELETE", toOrgSnapshot(existing), null,
+                "删除组织机构（含 " + descendants.size() + " 个子机构）", null);
+    }
+
+    private Map<String, Object> toOrgSnapshot(SysOrgEntity e) {
+        if (e == null) return null;
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("orgCode", e.getOrgCode());
+        map.put("orgName", e.getOrgName());
+        map.put("parentId", e.getParentId() != null ? e.getParentId().toString() : null);
+        map.put("parentIds", e.getParentIds());
+        map.put("leaderId", e.getLeaderId() != null ? e.getLeaderId().toString() : null);
+        map.put("phone", e.getPhone());
+        map.put("email", e.getEmail());
+        map.put("sortOrder", e.getSortOrder());
+        map.put("status", e.getStatus());
+        map.put("remark", e.getRemark());
+        return map;
     }
 
     private List<SysOrgEntity> findDescendants(String selfPath) {

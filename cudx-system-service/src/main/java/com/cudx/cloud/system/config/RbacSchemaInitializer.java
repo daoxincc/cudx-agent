@@ -219,7 +219,17 @@ public class RbacSchemaInitializer {
                 new Object[]{"menu:system:orgs", "组织机构", "MENU", "menu:system", "/system/orgs", "SystemOrgsView", "OfficeBuilding", 54},
                 new Object[]{"sys:org:create", "新增机构", "BUTTON", "menu:system:orgs", "", "", "", 541},
                 new Object[]{"sys:org:edit", "编辑机构", "BUTTON", "menu:system:orgs", "", "", "", 542},
-                new Object[]{"sys:org:delete", "删除机构", "BUTTON", "menu:system:orgs", "", "", "", 543}
+                new Object[]{"sys:org:delete", "删除机构", "BUTTON", "menu:system:orgs", "", "", "", 543},
+
+                new Object[]{"menu:audit", "审计中心", "DIR", "", "/audit", "", "DocumentChecked", 60},
+                new Object[]{"menu:audit:overview", "审计概览", "MENU", "menu:audit", "/audit/overview", "AuditOverviewView", "DataAnalysis", 61},
+                new Object[]{"audit:integrity:verify", "防篡改校验", "BUTTON", "menu:audit:overview", "", "", "", 611},
+                new Object[]{"audit:alert:handle", "处置告警", "BUTTON", "menu:audit:overview", "", "", "", 612},
+                new Object[]{"audit:archive:run", "执行冷热归档", "BUTTON", "menu:audit:overview", "", "", "", 613},
+
+                new Object[]{"menu:audit:data-changes", "数据变更日志", "MENU", "menu:audit", "/audit/data-changes", "AuditDataChangesView", "Tickets", 62},
+                new Object[]{"menu:audit:agent-traces", "Agent 审计轨迹", "MENU", "menu:audit", "/audit/agent-traces", "AuditAgentTracesView", "Aim", 63},
+                new Object[]{"audit:export", "合规导出", "BUTTON", "menu:audit:data-changes", "", "", "", 621}
         );
 
         for (Object[] p : perms) {
@@ -248,7 +258,10 @@ public class RbacSchemaInitializer {
                 "menu:system:users", "sys:user:create", "sys:user:edit", "sys:user:delete", "sys:user:manage",
                 "menu:system:roles", "sys:role:create", "sys:role:edit", "sys:role:delete", "sys:role:manage",
                 "menu:system:menus", "sys:menu:create", "sys:menu:edit", "sys:menu:delete", "sys:menu:manage",
-                "menu:system:orgs", "sys:org:create", "sys:org:edit", "sys:org:delete"
+                "menu:system:orgs", "sys:org:create", "sys:org:edit", "sys:org:delete",
+                "menu:audit",
+                "menu:audit:overview", "audit:integrity:verify", "audit:alert:handle", "audit:archive:run",
+                "menu:audit:data-changes", "menu:audit:agent-traces", "audit:export"
         );
 
         Integer roleCount = jdbcTemplate.queryForObject(

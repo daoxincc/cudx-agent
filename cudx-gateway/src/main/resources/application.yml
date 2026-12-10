@@ -28,6 +28,10 @@ spring:
                 allowedOriginPatterns: "*"
                 allowedMethods: "*"
                 allowedHeaders: "*"
+                exposedHeaders:
+                  - X-Refresh-Token
+                  - X-Trace-Id
+                  - Content-Disposition
                 allowCredentials: true
           httpclient:
             response-timeout: 600s
@@ -54,6 +58,10 @@ spring:
               uri: lb://cudx-retrieval-service
               predicates:
                 - Path=/api/v1/kb/**,/api/v1/docs/**,/api/v1/search/**
+            - id: cudx-audit-service
+              uri: lb://cudx-audit-service
+              predicates:
+                - Path=/api/v1/audit/**
             # OpenAPI 3 / Knife4j 网关聚合文档路由
             - id: openapi-system-service
               uri: lb://cudx-system-service
@@ -79,6 +87,12 @@ spring:
                 - Path=/cudx-retrieval-service/v3/api-docs,/cudx-retrieval-service/v3/api-docs/**
               filters:
                 - StripPrefix=1
+            - id: openapi-audit-service
+              uri: lb://cudx-audit-service
+              predicates:
+                - Path=/cudx-audit-service/v3/api-docs,/cudx-audit-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
 
 springdoc:
   swagger-ui:
@@ -94,6 +108,8 @@ springdoc:
         url: /cudx-agent-runtime/v3/api-docs
       - name: 知识库检索服务 (cudx-retrieval-service)
         url: /cudx-retrieval-service/v3/api-docs
+      - name: 审计中心服务 (cudx-audit-service)
+        url: /cudx-audit-service/v3/api-docs
 
 cudx:
   auth:

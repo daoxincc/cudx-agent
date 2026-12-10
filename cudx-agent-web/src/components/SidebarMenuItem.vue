@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import {
+  Aim,
   ChatDotRound,
   Collection,
   Cpu,
+  DataAnalysis,
   Document,
+  DocumentChecked,
   Folder,
   Key,
   List,
@@ -12,6 +15,7 @@ import {
   Monitor,
   OfficeBuilding,
   Setting,
+  Tickets,
   User
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
@@ -24,10 +28,13 @@ defineProps<{
 }>()
 
 const ICON_MAP: Record<string, Component> = {
+  Aim,
   ChatDotRound,
   Collection,
   Cpu,
+  DataAnalysis,
   Document,
+  DocumentChecked,
   Folder,
   Key,
   List,
@@ -36,6 +43,7 @@ const ICON_MAP: Record<string, Component> = {
   Monitor,
   OfficeBuilding,
   Setting,
+  Tickets,
   User
 }
 

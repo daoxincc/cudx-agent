@@ -30,9 +30,13 @@ public class AuthController {
 
     @GetMapping("/me")
     public R<SystemRbacService.UserProfile> me(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
+            jakarta.servlet.http.HttpServletResponse response
     ) {
-        return R.ok(rbacService.getUserProfile(userId));
+        SystemRbacService.LoginResult refreshed = rbacService.refreshSession(userId);
+        // 通过响应头自动同步包含最新角色与权限的 JWT，避免权限变更后刷新页面仍携带旧 Token 触发 403
+        response.setHeader("X-Refresh-Token", refreshed.accessToken());
+        return R.ok(refreshed.user());
     }
 
     @PostMapping("/password")

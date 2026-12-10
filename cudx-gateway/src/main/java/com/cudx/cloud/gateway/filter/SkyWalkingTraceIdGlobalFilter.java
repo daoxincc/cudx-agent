@@ -1,18 +1,20 @@
 package com.cudx.cloud.gateway.filter;
 
+import cn.hutool.core.util.IdUtil;
 import org.apache.skywalking.apm.toolkit.trace.TraceContext;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
- * 可选 SkyWalking TraceId 响应头透传过滤器。
- * 仅在挂载 SkyWalking Java Agent 且产生有效 TraceId 时，将 X-Trace-Id 写入响应头，
- * 便于通过响应头在 SkyWalking UI 与各微服务日志中精准检索同一链路。
+ * 全链路 TraceId 透传过滤器：
+ * 优先使用 SkyWalking Agent 产生的真实 TraceId；若未挂载 Agent，则复用入站 X-Trace-Id 或通过 Hutool 雪花算法生成全局唯一 TraceId，
+ * 统一透传至下游微服务请求头与 HTTP 响应头，支撑跨服务日志与审计链路一键关联。
  */
 @Component
 @ConditionalOnProperty(
@@ -24,14 +26,33 @@ import reactor.core.publisher.Mono;
 public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
 
     public static final String TRACE_ID_HEADER = "X-Trace-Id";
+    public static final String ATTR_TRACE_ID = "cudx.trace.id";
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String traceId = TraceContext.traceId();
-        if (isValidTraceId(traceId)) {
-            exchange.getResponse().getHeaders().set(TRACE_ID_HEADER, traceId);
+        String traceId = resolveTraceId(exchange.getRequest());
+        exchange.getAttributes().put(ATTR_TRACE_ID, traceId);
+        exchange.getResponse().getHeaders().set(TRACE_ID_HEADER, traceId);
+        ServerHttpRequest mutatedRequest = exchange.getRequest().mutate()
+                .header(TRACE_ID_HEADER, traceId)
+                .build();
+        return chain.filter(exchange.mutate().request(mutatedRequest).build());
+    }
+
+    private String resolveTraceId(ServerHttpRequest request) {
+        try {
+            String swTraceId = TraceContext.traceId();
+            if (isValidTraceId(swTraceId)) {
+                return swTraceId;
+            }
+        } catch (Throwable ignored) {
+            // SkyWalking agent not attached
         }
-        return chain.filter(exchange);
+        String inbound = request.getHeaders().getFirst(TRACE_ID_HEADER);
+        if (isValidTraceId(inbound)) {
+            return inbound.trim();
+        }
+        return IdUtil.getSnowflakeNextIdStr();
     }
 
     private boolean isValidTraceId(String traceId) {

@@ -91,6 +91,8 @@ public interface SystemRbacService {
 
     UserProfile getUserProfile(String userIdStr);
 
+    LoginResult refreshSession(String userIdStr);
+
     void changePassword(String userIdStr, String oldPassword, String newPassword);
 
     List<UserItem> listUsers();

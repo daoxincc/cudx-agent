@@ -13,11 +13,13 @@
 
     <modules>
         <module>cudx-common</module>
+        <module>cudx-common-mybatis</module>
         <module>cudx-gateway</module>
         <module>cudx-platform-admin</module>
         <module>cudx-system-service</module>
         <module>cudx-agent-runtime</module>
         <module>cudx-retrieval-service</module>
+        <module>cudx-audit-service</module>
     </modules>
 
     <properties>
@@ -36,6 +38,7 @@
         <springdoc.version>3.1.1</springdoc.version>
         <knife4j-ui.version>4.5.0</knife4j-ui.version>
         <skywalking-toolkit.version>9.4.0</skywalking-toolkit.version>
+        <hutool.version>5.8.35</hutool.version>
     </properties>
 
     <dependencyManagement>
@@ -88,6 +91,11 @@
                 <version>${project.version}</version>
             </dependency>
             <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-common-mybatis</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
                 <version>${mybatis-plus.version}</version>
@@ -121,6 +129,11 @@
                 <groupId>org.apache.skywalking</groupId>
                 <artifactId>apm-toolkit-logback-1.x</artifactId>
                 <version>${skywalking-toolkit.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>cn.hutool</groupId>
+                <artifactId>hutool-core</artifactId>
+                <version>${hutool.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

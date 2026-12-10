@@ -78,6 +78,10 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (res.status === 401 && !url.startsWith('/api/v1/auth/login')) {
     notifyUnauthorized()
   }
+  const refreshedToken = res.headers.get('X-Refresh-Token')
+  if (refreshedToken) {
+    setAccessToken(refreshedToken)
+  }
   let json: ApiResponse<T> | null = null
   try {
     json = (await res.json()) as ApiResponse<T>

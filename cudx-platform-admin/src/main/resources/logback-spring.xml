@@ -6,9 +6,9 @@
     <springProperty scope="context" name="LOG_MAX_HISTORY" source="cudx.logging.max-history" defaultValue="365"/>
     <springProperty scope="context" name="LOG_TOTAL_SIZE_CAP" source="cudx.logging.total-size-cap" defaultValue="20GB"/>
 
-    <!-- SkyWalking TraceId 转换器：挂载 Agent 时输出真实 TraceId，未挂载时安全降级为 TID: N/A -->
+    <!-- 统一 TraceId 转换器：优先输出 SkyWalking Agent TraceId，未挂载时回退至 MDC 雪花算法 TraceId -->
     <conversionRule conversionWord="tid"
-                    converterClass="org.apache.skywalking.apm.toolkit.log.logback.v1.x.LogbackPatternConverter"/>
+                    converterClass="com.cudx.cloud.common.logging.CudxTraceIdConverter"/>
 
     <property name="CONSOLE_PATTERN"
               value="%d{yyyy-MM-dd HH:mm:ss.SSS} %highlight(%-5level) %magenta([${APP_NAME:-cudx-platform-admin}]) %yellow([%tid]) %cyan([%15.15t]) %boldBlue(%-40.40logger{39}) : %msg%n"/>
@@ -27,8 +27,9 @@
     <logger name="com.alibaba.nacos" level="WARN"/>
     <logger name="com.cudx.cloud" level="INFO"/>
 
-    <!-- 非 prod 环境：仅输出控制台，不写入本地日志文件 -->
+    <!-- 非 prod 环境：仅输出控制台，并开启 Mapper SQL 日志（携带 TraceId） -->
     <springProfile name="!prod">
+        <logger name="com.cudx.cloud.admin.mapper" level="DEBUG"/>
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>
         </root>

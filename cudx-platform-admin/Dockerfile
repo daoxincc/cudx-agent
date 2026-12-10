@@ -11,13 +11,16 @@ WORKDIR /workspace
 
 COPY pom.xml ./
 COPY cudx-common/pom.xml ./cudx-common/
+COPY cudx-common-mybatis/pom.xml ./cudx-common-mybatis/
 COPY cudx-gateway/pom.xml ./cudx-gateway/
 COPY cudx-platform-admin/pom.xml ./cudx-platform-admin/
 COPY cudx-system-service/pom.xml ./cudx-system-service/
 COPY cudx-agent-runtime/pom.xml ./cudx-agent-runtime/
 COPY cudx-retrieval-service/pom.xml ./cudx-retrieval-service/
+COPY cudx-audit-service/pom.xml ./cudx-audit-service/
 
 COPY cudx-common/src ./cudx-common/src
+COPY cudx-common-mybatis/src ./cudx-common-mybatis/src
 COPY cudx-platform-admin/src ./cudx-platform-admin/src
 
 RUN --mount=type=cache,target=/root/.m2 \

@@ -18,6 +18,10 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
         </dependency>
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-core</artifactId>
+        </dependency>
         <!-- SkyWalking 轻量级工具包（纯客户端占位实现，未挂载 -javaagent 时零依赖安全降级） -->
         <dependency>
             <groupId>org.apache.skywalking</groupId>

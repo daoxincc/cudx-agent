@@ -35,6 +35,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function fetchCurrentUser(): Promise<UserProfile> {
     token.value = getAccessToken()
     const profile = await api.getCurrentUser()
+    token.value = getAccessToken()
     currentUser.value = profile
     return profile
   }

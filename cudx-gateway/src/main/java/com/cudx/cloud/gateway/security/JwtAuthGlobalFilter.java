@@ -1,9 +1,12 @@
 package com.cudx.cloud.gateway.security;
 
+import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
+import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -37,6 +40,10 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
             "{\"code\":401,\"message\":\"未登录或登录已过期，请重新登录\",\"data\":null}"
                     .getBytes(StandardCharsets.UTF_8);
 
+    private static final byte[] FORBIDDEN_INTERNAL_BODY =
+            "{\"code\":403,\"message\":\"禁止从外部网关直接访问内部审计上报接口\",\"data\":null}"
+                    .getBytes(StandardCharsets.UTF_8);
+
     private final String jwtSecret;
 
     public JwtAuthGlobalFilter(
@@ -65,6 +72,11 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 .build();
 
         String path = sanitizedRequest.getURI().getPath();
+        if (path != null && path.startsWith("/api/v1/audit/internal/")) {
+            logWarnWithTrace(exchange, "Blocked external access to internal audit endpoint: method={}, path={}",
+                    sanitizedRequest.getMethod(), path);
+            return writeForbidden(exchange.getResponse());
+        }
         if (isWhitelisted(path)) {
             return chain.filter(exchange.mutate().request(sanitizedRequest).build());
         }
@@ -72,7 +84,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         String token = extractToken(sanitizedRequest);
         Optional<JwtTokenUtil.JwtClaims> claimsOpt = JwtTokenUtil.parseAndVerify(token, jwtSecret);
         if (claimsOpt.isEmpty()) {
-            log.warn("JWT auth rejected: method={}, path={}, hasToken={}",
+            logWarnWithTrace(exchange, "JWT auth rejected: method={}, path={}, hasToken={}",
                     sanitizedRequest.getMethod(), path, token != null && !token.isBlank());
             return writeUnauthorized(exchange.getResponse());
         }
@@ -120,6 +132,25 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         DataBuffer buffer = response.bufferFactory().wrap(UNAUTHORIZED_BODY);
         return response.writeWith(Mono.just(buffer));
+    }
+
+    private Mono<Void> writeForbidden(ServerHttpResponse response) {
+        response.setStatusCode(HttpStatus.FORBIDDEN);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        DataBuffer buffer = response.bufferFactory().wrap(FORBIDDEN_INTERNAL_BODY);
+        return response.writeWith(Mono.just(buffer));
+    }
+
+    private void logWarnWithTrace(ServerWebExchange exchange, String format, Object... args) {
+        String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
+        if (traceId != null && !traceId.isBlank()) {
+            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
+        }
+        try {
+            log.warn(format, args);
+        } finally {
+            MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
+        }
     }
 
     @Override

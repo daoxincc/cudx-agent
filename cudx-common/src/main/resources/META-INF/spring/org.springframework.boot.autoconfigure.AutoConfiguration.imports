@@ -1,2 +1,3 @@
 com.cudx.cloud.common.web.CommonWebAutoConfiguration
 com.cudx.cloud.common.openapi.CommonOpenApiAutoConfiguration
+com.cudx.cloud.common.audit.CommonAuditAutoConfiguration
