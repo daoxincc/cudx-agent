@@ -30,6 +30,13 @@ public class RerankClient {
     private final String defaultRerankModel;
     private final String defaultRerankApiKey;
 
+    /**
+     * 构造检索精排客户端。
+     *
+     * @param defaultRerankUrl    默认精排服务地址
+     * @param defaultRerankModel  默认精排模型名称
+     * @param defaultRerankApiKey 默认精排服务鉴权密钥（可为空）
+     */
     public RerankClient(
             @Value("${cudx.retrieval.rerank-base-url:http://127.0.0.1:8082/rerank}") String defaultRerankUrl,
             @Value("${cudx.retrieval.rerank-model:BAAI/bge-reranker-v2-m3}") String defaultRerankModel,
@@ -81,6 +88,12 @@ public class RerankClient {
         return scoreMap;
     }
 
+    /**
+     * 从精排服务返回的得分条目列表中解析候选下标与相关度得分。
+     *
+     * @param entries  接口返回的原始得分条目列表
+     * @param scoreMap 用于汇总下标到得分映射的目标 Map
+     */
     private void parseScoreEntries(List<?> entries, Map<Integer, Double> scoreMap) {
         for (Object item : entries) {
             if (item instanceof Map<?, ?> m && m.get("index") instanceof Number idxNum) {

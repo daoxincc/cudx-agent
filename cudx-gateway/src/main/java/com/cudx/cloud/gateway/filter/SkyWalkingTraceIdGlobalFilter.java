@@ -28,6 +28,13 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
     public static final String TRACE_ID_HEADER = "X-Trace-Id";
     public static final String ATTR_TRACE_ID = "cudx.trace.id";
 
+    /**
+     * 生成或复用全链路 TraceId，并同步写入 Exchange 属性、下游请求头及 HTTP 响应头。
+     *
+     * @param exchange 当前请求交换上下文
+     * @param chain    网关过滤器链
+     * @return 异步完成信号
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String traceId = resolveTraceId(exchange.getRequest());
@@ -39,6 +46,12 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
         return chain.filter(exchange.mutate().request(mutatedRequest).build());
     }
 
+    /**
+     * 按 SkyWalking 上下文、入站 {@code X-Trace-Id} 请求头、雪花算法生成的优先级解析 TraceId。
+     *
+     * @param request 网关入站请求
+     * @return 有效的全链路 TraceId
+     */
     private String resolveTraceId(ServerHttpRequest request) {
         try {
             String swTraceId = TraceContext.traceId();
@@ -55,6 +68,12 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
         return IdUtil.getSnowflakeNextIdStr();
     }
 
+    /**
+     * 校验 TraceId 是否为非空且非占位符的有效值。
+     *
+     * @param traceId 待校验的 TraceId
+     * @return 有效返回 {@code true}，否则返回 {@code false}
+     */
     private boolean isValidTraceId(String traceId) {
         return traceId != null
                 && !traceId.isBlank()
@@ -62,6 +81,11 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
                 && !"Ignored_Trace".equalsIgnoreCase(traceId);
     }
 
+    /**
+     * 返回过滤器最高执行优先级，确保后续所有过滤器均可读取 TraceId。
+     *
+     * @return 过滤器优先级序号
+     */
     @Override
     public int getOrder() {
         return Ordered.HIGHEST_PRECEDENCE;

@@ -14,6 +14,14 @@ public final class AuditDiffUtil {
 
     private AuditDiffUtil() {}
 
+    /**
+     * 单个字段的变更差异描述。
+     *
+     * @param field       字段名
+     * @param changeType  变更类型（ADDED / REMOVED / MODIFIED）
+     * @param beforeValue 变更前的值
+     * @param afterValue  变更后的值
+     */
     public record FieldDiff(
             String field,
             String changeType,
@@ -21,6 +29,13 @@ public final class AuditDiffUtil {
             Object afterValue
     ) {}
 
+    /**
+     * 计算变更前后两个数据快照 Map 的字段级差异列表。
+     *
+     * @param before 变更前快照
+     * @param after  变更后快照
+     * @return 字段变更差异列表
+     */
     public static List<FieldDiff> diff(Map<String, Object> before, Map<String, Object> after) {
         Set<String> keys = new LinkedHashSet<>();
         if (before != null) {

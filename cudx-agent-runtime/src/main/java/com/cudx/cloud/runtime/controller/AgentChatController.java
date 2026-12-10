@@ -70,6 +70,18 @@ public class AgentChatController {
     /** 记录运行中的流式订阅句柄，支持前端按 runId 主动停止生成 */
     private final Map<String, Disposable> activeRuns = new ConcurrentHashMap<>();
 
+    /**
+     * 构造 Agent 对话与会话管理控制器。
+     *
+     * @param modelFactory          动态模型工厂
+     * @param sessionService        会话与消息服务
+     * @param retrievalToolClient   检索工具客户端
+     * @param nacosAiRegistryClient Nacos AI 资产注册中心客户端
+     * @param roleSkillAuthClient   角色技能权限客户端
+     * @param auditReporter         审计上报器
+     * @param contextMaxMessages    多轮对话上下文最大保留消息条数
+     * @param contextMaxChars       多轮对话上下文最大字符预算
+     */
     public AgentChatController(DynamicChatModelFactory modelFactory,
                                SessionService sessionService,
                                RetrievalToolClient retrievalToolClient,
@@ -436,13 +448,13 @@ public class AgentChatController {
                     }
                 }
 
-                String systemPrompt = buildSystemPrompt(
+                String systemPrompt = buildSystemPrompt(new SystemPromptContext(
                         !activeTools.isEmpty(),
                         !preRetrievedContext.isEmpty(),
                         authorizedSkills,
                         customPrompt,
                         loadedSkillInstructions.toString()
-                );
+                ));
                 String userPrompt = preRetrievedContext.isEmpty()
                         ? req.message()
                         : "请结合以下检索到的参考资料回答用户问题，并在回答中标注依据来源：\n\n"
@@ -550,7 +562,8 @@ public class AgentChatController {
                                             "completionTokens", turnCompletionTokens[0],
                                             "cachedTokens", turnCachedTokens[0]
                                     );
-                                    sessionService.updateMessage(assistantMsgId, fullText.toString(), fullThinking.toString(), turnUsage, "DONE");
+                                    sessionService.updateMessage(new SessionService.MessageUpdateCommand(
+                                            assistantMsgId, fullText.toString(), fullThinking.toString(), turnUsage, "DONE"));
                                     Map<String, Long> sessionUsage = sessionService.getSessionTokenUsage(sessionId);
                                     log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
                                             runId, sessionId, durationMs, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
@@ -613,13 +626,31 @@ public class AgentChatController {
     }
 
     /**
+     * 系统提示词构造上下文参数。
+     *
+     * @param hasNativeTools          当前对话是否挂载原生 Function Calling 工具
+     * @param hasPreRetrievedContext  是否存在降级前置检索上下文
+     * @param authorizedSkills        当前用户角色已授权的技能摘要列表
+     * @param customPrompt            自定义 Prompt 模板内容
+     * @param loadedSkillInstructions 已显式激活的技能规范说明文本
+     */
+    private record SystemPromptContext(
+            boolean hasNativeTools,
+            boolean hasPreRetrievedContext,
+            List<NacosAiRegistryClient.SkillSummary> authorizedSkills,
+            String customPrompt,
+            String loadedSkillInstructions
+    ) {}
+
+    /**
      * 根据当前对话的工具挂载情况与用户角色已授权技能构造系统提示词（严禁暴露底层注册中心实现）。
      */
-    private String buildSystemPrompt(boolean hasNativeTools,
-                                     boolean hasPreRetrievedContext,
-                                     List<NacosAiRegistryClient.SkillSummary> authorizedSkills,
-                                     String customPrompt,
-                                     String loadedSkillInstructions) {
+    private String buildSystemPrompt(SystemPromptContext ctx) {
+        boolean hasNativeTools = ctx.hasNativeTools();
+        boolean hasPreRetrievedContext = ctx.hasPreRetrievedContext();
+        List<NacosAiRegistryClient.SkillSummary> authorizedSkills = ctx.authorizedSkills();
+        String customPrompt = ctx.customPrompt();
+        String loadedSkillInstructions = ctx.loadedSkillInstructions();
         StringBuilder sb = new StringBuilder();
         if (customPrompt != null && !customPrompt.isBlank()) {
             sb.append(customPrompt.trim()).append("\n\n");

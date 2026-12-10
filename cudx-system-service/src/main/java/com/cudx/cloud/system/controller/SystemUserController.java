@@ -3,10 +3,12 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.system.dto.UserPageQuery;
 import com.cudx.cloud.system.service.SystemRbacService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -29,10 +31,24 @@ public class SystemUserController {
 
     private final SystemRbacService rbacService;
 
+    /**
+     * 构造方法，注入 RBAC 业务服务。
+     *
+     * @param rbacService 系统 RBAC 服务
+     */
     public SystemUserController(SystemRbacService rbacService) {
         this.rbacService = rbacService;
     }
 
+    /**
+     * 新增用户请求参数。
+     *
+     * @param username  登录用户名
+     * @param password  初始密码
+     * @param nickname  用户昵称
+     * @param email     电子邮箱
+     * @param roleCodes 初始绑定的角色编码列表
+     */
     public record CreateUserRequest(
             String username,
             String password,
@@ -41,6 +57,14 @@ public class SystemUserController {
             List<String> roleCodes
     ) {}
 
+    /**
+     * 更新用户基础信息请求参数。
+     *
+     * @param nickname    用户昵称
+     * @param email       电子邮箱
+     * @param status      账号状态（ACTIVE/DISABLED）
+     * @param newPassword 重置密码（为空时不修改）
+     */
     public record UpdateUserRequest(
             String nickname,
             String email,
@@ -48,23 +72,37 @@ public class SystemUserController {
             String newPassword
     ) {}
 
+    /**
+     * 更新用户角色绑定请求参数。
+     *
+     * @param roleCodes 目标角色编码列表
+     */
     public record UpdateUserRolesRequest(List<String> roleCodes) {}
 
+    /**
+     * 分页查询用户列表。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @param query       分页与筛选查询参数
+     * @return 用户分页结果
+     */
     @GetMapping("/users")
     public R<PageResult<SystemRbacService.UserItem>> listUsers(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
-            @RequestParam(value = "keyword", required = false) String keyword,
-            @RequestParam(value = "status", required = false) String status,
-            @RequestParam(value = "roleCode", required = false) String roleCode,
-            @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
-            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize
+            @ModelAttribute UserPageQuery query
     ) {
         rbacService.requireAdminOrPermission(rolesHeader, "menu:system:users", "sys:user:manage");
-        return R.ok(rbacService.pageUsers(keyword, status, roleCode, pageNum, pageSize));
+        return R.ok(rbacService.pageUsers(query));
     }
 
     /**
      * 通用选人组件下拉接口（脱敏仅返回 id/username/nickname/status，登录态即可访问）。
+     *
+     * @param keyword 模糊搜索关键字
+     * @param ids     按指定用户 ID 集合精确回显
+     * @param status  账号状态筛选条件
+     * @param limit   最大返回条数
+     * @return 脱敏用户下拉选项列表
      */
     @GetMapping("/users/options")
     public R<List<SystemRbacService.UserOption>> listUserOptions(
@@ -76,17 +114,32 @@ public class SystemUserController {
         return R.ok(rbacService.listUserOptions(keyword, ids, status, limit));
     }
 
+    /**
+     * 新增系统用户并绑定初始角色。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @param req         新增用户请求体
+     * @return 新创建的用户信息
+     */
     @PostMapping("/users")
     public R<SystemRbacService.UserItem> createUser(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
             @RequestBody CreateUserRequest req
     ) {
         rbacService.requireAdminOrPermission(rolesHeader, "sys:user:create");
-        return R.ok(rbacService.createUser(
+        return R.ok(rbacService.createUser(new SystemRbacService.CreateUserCommand(
                 req.username(), req.password(), req.nickname(), req.email(), req.roleCodes()
-        ));
+        )));
     }
 
+    /**
+     * 更新指定用户的基础信息、状态或重置密码。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @param id          用户 ID
+     * @param req         更新用户请求体
+     * @return 空结果响应
+     */
     @PutMapping("/users/{id}")
     public R<Void> updateUser(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
@@ -94,10 +147,20 @@ public class SystemUserController {
             @RequestBody UpdateUserRequest req
     ) {
         rbacService.requireAdminOrPermission(rolesHeader, "sys:user:edit");
-        rbacService.updateUser(id, req.nickname(), req.email(), req.status(), req.newPassword());
+        rbacService.updateUser(id, new SystemRbacService.UpdateUserCommand(
+                req.nickname(), req.email(), req.status(), req.newPassword()
+        ));
         return R.ok(null);
     }
 
+    /**
+     * 全量替换指定用户的角色绑定关系。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @param id          用户 ID
+     * @param req         角色编码列表请求体
+     * @return 更新后的角色编码列表
+     */
     @PutMapping("/users/{id}/roles")
     public R<List<String>> updateUserRoles(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
@@ -108,6 +171,14 @@ public class SystemUserController {
         return R.ok(rbacService.updateUserRoles(id, req.roleCodes()));
     }
 
+    /**
+     * 删除指定用户及其角色绑定关系。
+     *
+     * @param rolesHeader    当前用户角色列表请求头
+     * @param operatorUserId 当前操作人用户 ID 请求头
+     * @param id             待删除用户 ID
+     * @return 空结果响应
+     */
     @DeleteMapping("/users/{id}")
     public R<Void> deleteUser(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
@@ -119,6 +190,12 @@ public class SystemUserController {
         return R.ok(null);
     }
 
+    /**
+     * 查询系统全量权限字典列表。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @return 权限字典列表
+     */
     @GetMapping("/permissions")
     public R<List<SystemRbacService.PermissionItem>> listPermissions(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader

@@ -15,6 +15,13 @@ public final class AuditHashUtil {
 
     private AuditHashUtil() {}
 
+    /**
+     * 计算链式审计哈希值（将前驱哈希与当前记录核心字段串联后求 SHA-256）。
+     *
+     * @param prevHash 前一条审计记录哈希，为空时使用创世哈希 {@link #GENESIS_HASH}
+     * @param parts    当前记录参与哈希计算的核心字段列表
+     * @return 64 位小写十六进制 SHA-256 哈希串
+     */
     public static String computeChainHash(String prevHash, String... parts) {
         StringBuilder sb = new StringBuilder();
         sb.append(prevHash == null || prevHash.isBlank() ? GENESIS_HASH : prevHash);
@@ -26,6 +33,12 @@ public final class AuditHashUtil {
         return sha256Hex(sb.toString());
     }
 
+    /**
+     * 对输入文本执行 SHA-256 摘要并返回小写十六进制字符串。
+     *
+     * @param input 待计算哈希的文本
+     * @return 64 位小写十六进制 SHA-256 哈希串
+     */
     public static String sha256Hex(String input) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

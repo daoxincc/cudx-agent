@@ -12,6 +12,12 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 @MapperScan("com.cudx.cloud.admin.**.mapper")
 public class CudxPlatformAdminApplication {
+
+    /**
+     * 应用程序入口。
+     *
+     * @param args 启动参数
+     */
     public static void main(String[] args) {
         SpringApplication.run(CudxPlatformAdminApplication.class, args);
     }

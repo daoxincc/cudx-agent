@@ -22,6 +22,13 @@ public class NacosSkillTools {
     private final Set<String> allowedSkillNames;
     private final Consumer<Map<String, Object>> onThoughtStep;
 
+    /**
+     * 构造技能渐进式披露工具集。
+     *
+     * @param registryClient    Nacos AI 资产注册中心客户端
+     * @param allowedSkillNames 当前用户角色已获授权的技能白名单集合
+     * @param onThoughtStep     思考步骤事件回调
+     */
     public NacosSkillTools(NacosAiRegistryClient registryClient,
                            Set<String> allowedSkillNames,
                            Consumer<Map<String, Object>> onThoughtStep) {
@@ -30,6 +37,11 @@ public class NacosSkillTools {
         this.onThoughtStep = onThoughtStep;
     }
 
+    /**
+     * 列出当前用户已获授权可用的技能名称与简介。
+     *
+     * @return 格式化后的可用技能列表文本
+     */
     @Tool(name = "list_skills", description = "列出当前用户已获授权可用的技能（Skill）名称与简介。")
     public String listSkills() {
         String stepId = "skill-list-" + UUID.randomUUID().toString().substring(0, 6);
@@ -58,6 +70,12 @@ public class NacosSkillTools {
         return sb.toString();
     }
 
+    /**
+     * 按名称读取当前用户已获授权技能的完整执行规范及附带资源文件列表。
+     *
+     * @param skillName 要读取的技能名称
+     * @return 技能规范正文与附属资源列表文本
+     */
     @Tool(name = "read_skill", description = "按名称读取当前用户已获授权技能的完整执行规范及附带资源文件列表。")
     public String readSkill(
             @ToolParam(description = "要读取的技能名称") String skillName) {
@@ -108,6 +126,13 @@ public class NacosSkillTools {
         }
     }
 
+    /**
+     * 读取指定已授权技能的附属参考文件内容。
+     *
+     * @param skillName    技能名称
+     * @param resourcePath 资源文件相对路径
+     * @return 附属资源文件文本内容
+     */
     @Tool(name = "read_skill_resource", description = "读取指定已授权技能的附属参考文件（如 references/xxx.md）。")
     public String readSkillResource(
             @ToolParam(description = "技能名称") String skillName,

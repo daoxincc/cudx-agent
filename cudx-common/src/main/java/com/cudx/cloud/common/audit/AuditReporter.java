@@ -26,15 +26,21 @@ public class AuditReporter implements AutoCloseable {
             Thread.ofVirtual().name("cudx-audit-reporter-", 0).factory()
     );
 
+    /**
+     * 构造审计异步上报器。
+     *
+     * @param restClient 用于向审计服务推送数据的 REST 客户端
+     * @param enabled    是否启用远端审计上报
+     */
     public AuditReporter(RestClient restClient, boolean enabled) {
         this.restClient = restClient;
         this.enabled = enabled;
     }
 
     /**
-     * 上报数据变更审计（自动采集当前用户、TraceId、IP、URI，自动脱敏并计算字段级 Diff）。
+     * 数据变更审计上报命令对象。
      */
-    public void recordDataChange(
+    public record DataChangeCommand(
             String bizModule,
             String bizTable,
             String bizId,
@@ -44,7 +50,13 @@ public class AuditReporter implements AutoCloseable {
             String reason,
             String ticketNo
     ) {
-        if (!enabled) {
+    }
+
+    /**
+     * 上报数据变更审计（自动采集当前用户、TraceId、IP、URI，自动脱敏并计算字段级 Diff）。
+     */
+    public void recordDataChange(DataChangeCommand cmd) {
+        if (!enabled || cmd == null) {
             return;
         }
         UserContext user = UserContextHolder.get();
@@ -65,16 +77,16 @@ public class AuditReporter implements AutoCloseable {
         String clientIp = reqCtx != null ? reqCtx.clientIp() : null;
         String requestUri = reqCtx != null ? reqCtx.requestUri() : null;
 
-        Map<String, Object> sanitizedBefore = AuditSanitizer.sanitizeMap(beforeData);
-        Map<String, Object> sanitizedAfter = AuditSanitizer.sanitizeMap(afterData);
+        Map<String, Object> sanitizedBefore = AuditSanitizer.sanitizeMap(cmd.beforeData());
+        Map<String, Object> sanitizedAfter = AuditSanitizer.sanitizeMap(cmd.afterData());
         List<AuditDiffUtil.FieldDiff> diffs = AuditDiffUtil.diff(sanitizedBefore, sanitizedAfter);
 
         DataChangeAuditRequest payload = new DataChangeAuditRequest(
                 tenantId,
-                bizModule,
-                bizTable,
-                bizId,
-                action,
+                cmd.bizModule(),
+                cmd.bizTable(),
+                cmd.bizId(),
+                cmd.action(),
                 actorType,
                 actorId,
                 actorName,
@@ -86,8 +98,8 @@ public class AuditReporter implements AutoCloseable {
                 sanitizedBefore,
                 sanitizedAfter,
                 diffs,
-                reason,
-                ticketNo
+                cmd.reason(),
+                cmd.ticketNo()
         );
         sendAsync("/api/v1/audit/internal/data-changes", payload, "data-change");
     }
@@ -158,6 +170,12 @@ public class AuditReporter implements AutoCloseable {
         sendAsync("/api/v1/audit/internal/agent-events", sanitized, "agent-event");
     }
 
+    /**
+     * 根据 Agent 审计事件的步骤类型自动评估风险等级与护栏信息。
+     *
+     * @param raw 原始 Agent 审计事件请求
+     * @return 风险评估结果
+     */
     private AuditRiskAssessment resolveAutoRisk(AgentAuditEventRequest raw) {
         if (hasText(raw.riskLevel())) {
             return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
@@ -172,10 +190,21 @@ public class AuditReporter implements AutoCloseable {
         return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
     }
 
+    /**
+     * 解析当前线程上下文中的有效链路 TraceId。
+     *
+     * @return 有效 TraceId，无法解析时返回 {@code "N/A"}
+     */
     public static String resolveCurrentTraceId() {
         return resolveTraceId(AuditRequestContextHolder.get());
     }
 
+    /**
+     * 优先从 SkyWalking 上下文获取 TraceId，不可用时回退至请求审计上下文。
+     *
+     * @param reqCtx 当前请求审计上下文
+     * @return 有效 TraceId，无法解析时返回 {@code "N/A"}
+     */
     private static String resolveTraceId(AuditRequestContext reqCtx) {
         try {
             String swTid = TraceContext.traceId();
@@ -191,6 +220,12 @@ public class AuditReporter implements AutoCloseable {
         return "N/A";
     }
 
+    /**
+     * 判断 TraceId 是否为有效值（非空且非占位符）。
+     *
+     * @param tid 待校验的 TraceId
+     * @return 有效返回 {@code true}，否则返回 {@code false}
+     */
     private static boolean isValidTraceId(String tid) {
         return tid != null
                 && !tid.isBlank()
@@ -198,10 +233,23 @@ public class AuditReporter implements AutoCloseable {
                 && !"Ignored_Trace".equalsIgnoreCase(tid);
     }
 
+    /**
+     * 判断字符串是否包含非空白字符。
+     *
+     * @param value 待判断字符串
+     * @return 非空白返回 {@code true}，否则返回 {@code false}
+     */
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
 
+    /**
+     * 通过虚拟线程异步发送审计载荷至审计服务。
+     *
+     * @param uri  审计服务内部接收接口路径
+     * @param body 请求体对象
+     * @param kind 审计事件类型标识（用于异常日志区分）
+     */
     private void sendAsync(String uri, Object body, String kind) {
         executor.submit(() -> {
             try {
@@ -217,6 +265,9 @@ public class AuditReporter implements AutoCloseable {
         });
     }
 
+    /**
+     * 关闭内部异步上报执行器，释放线程资源。
+     */
     @Override
     public void close() {
         executor.shutdown();

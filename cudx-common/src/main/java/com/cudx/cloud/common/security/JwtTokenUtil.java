@@ -27,6 +27,19 @@ public final class JwtTokenUtil {
 
     private JwtTokenUtil() {}
 
+    /**
+     * 解析后的 JWT 身份与权限声明对象。
+     *
+     * @param userId            用户唯一标识
+     * @param username          登录用户名
+     * @param nickname          用户昵称
+     * @param tenantId          所属租户标识
+     * @param roles             角色编码列表
+     * @param permissions       功能权限码列表
+     * @param isAdmin           是否为管理员
+     * @param issuedAtEpochSec  签发时间（Epoch 秒）
+     * @param expiresAtEpochSec 过期时间（Epoch 秒）
+     */
     public record JwtClaims(
             String userId,
             String username,
@@ -38,35 +51,29 @@ public final class JwtTokenUtil {
             long issuedAtEpochSec,
             long expiresAtEpochSec
     ) {
+        /**
+         * 将角色列表拼接为逗号分隔的请求头字符串。
+         *
+         * @return 逗号分隔的角色字符串
+         */
         public String rolesHeaderValue() {
             return roles == null || roles.isEmpty() ? "" : String.join(",", roles);
         }
 
+        /**
+         * 将权限码列表拼接为逗号分隔的请求头字符串。
+         *
+         * @return 逗号分隔的权限码字符串
+         */
         public String permissionsHeaderValue() {
             return permissions == null || permissions.isEmpty() ? "" : String.join(",", permissions);
         }
     }
 
     /**
-     * 签发 HS256 JWT（不含权限列表的重载，保留兼容）。
+     * JWT 签发参数对象。
      */
-    public static String generateToken(
-            String secret,
-            String userId,
-            String username,
-            String nickname,
-            String tenantId,
-            List<String> roles,
-            boolean isAdmin,
-            long ttlSeconds
-    ) {
-        return generateToken(secret, userId, username, nickname, tenantId, roles, List.of(), isAdmin, ttlSeconds);
-    }
-
-    /**
-     * 签发 HS256 JWT（含角色与权限码声明）。
-     */
-    public static String generateToken(
+    public record JwtIssueRequest(
             String secret,
             String userId,
             String username,
@@ -74,22 +81,28 @@ public final class JwtTokenUtil {
             String tenantId,
             List<String> roles,
             List<String> permissions,
-            boolean isAdmin,
+            boolean admin,
             long ttlSeconds
     ) {
+    }
+
+    /**
+     * 签发 HS256 JWT（含角色与权限码声明）。
+     */
+    public static String generateToken(JwtIssueRequest req) {
         long now = Instant.now().getEpochSecond();
-        long exp = now + Math.max(60, ttlSeconds);
-        String rolesCsv = roles == null ? "" : String.join(",", roles);
-        String permsCsv = permissions == null ? "" : String.join(",", permissions);
+        long exp = now + Math.max(60, req.ttlSeconds());
+        String rolesCsv = req.roles() == null ? "" : String.join(",", req.roles());
+        String permsCsv = req.permissions() == null ? "" : String.join(",", req.permissions());
 
         String payloadJson = "{"
-                + "\"sub\":\"" + escapeJson(userId) + "\","
-                + "\"username\":\"" + escapeJson(username) + "\","
-                + "\"nickname\":\"" + escapeJson(nickname) + "\","
-                + "\"tenantId\":\"" + escapeJson(tenantId) + "\","
+                + "\"sub\":\"" + escapeJson(req.userId()) + "\","
+                + "\"username\":\"" + escapeJson(req.username()) + "\","
+                + "\"nickname\":\"" + escapeJson(req.nickname()) + "\","
+                + "\"tenantId\":\"" + escapeJson(req.tenantId()) + "\","
                 + "\"roles\":\"" + escapeJson(rolesCsv) + "\","
                 + "\"perms\":\"" + escapeJson(permsCsv) + "\","
-                + "\"admin\":" + isAdmin + ","
+                + "\"admin\":" + req.admin() + ","
                 + "\"iat\":" + now + ","
                 + "\"exp\":" + exp
                 + "}";
@@ -97,7 +110,7 @@ public final class JwtTokenUtil {
         String payloadB64 = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
         String signingInput = HEADER_B64 + "." + payloadB64;
-        String sigB64 = sign(signingInput, secret);
+        String sigB64 = sign(signingInput, req.secret());
         return signingInput + "." + sigB64;
     }
 
@@ -151,6 +164,13 @@ public final class JwtTokenUtil {
         }
     }
 
+    /**
+     * 将逗号分隔的字符串拆分为列表，并按需转换为大写。
+     *
+     * @param csv       逗号分隔字符串
+     * @param uppercase 是否转为全大写
+     * @return 拆分后的非空元素列表
+     */
     private static List<String> splitCsv(String csv, boolean uppercase) {
         List<String> list = new ArrayList<>();
         if (csv != null && !csv.isBlank()) {
@@ -164,6 +184,13 @@ public final class JwtTokenUtil {
         return list;
     }
 
+    /**
+     * 使用 HmacSHA256 算法对签发内容进行签名并返回 Base64URL 编码结果。
+     *
+     * @param data   待签名字符串（header.payload）
+     * @param secret 签名密钥，为空时回退默认密钥
+     * @return Base64URL 编码的签名字符串
+     */
     private static String sign(String data, String secret) {
         try {
             String effectiveSecret = (secret == null || secret.isBlank())
@@ -178,6 +205,12 @@ public final class JwtTokenUtil {
         }
     }
 
+    /**
+     * 对 JSON 字符串值中的特殊字符进行转义。
+     *
+     * @param s 原始字符串
+     * @return 转义后的 JSON 安全字符串
+     */
     private static String escapeJson(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(s.length());
@@ -203,6 +236,12 @@ public final class JwtTokenUtil {
         return sb.toString();
     }
 
+    /**
+     * 轻量解析单层扁平 JSON 对象为键值对 Map。
+     *
+     * @param json 扁平 JSON 文本
+     * @return 解析后的键值映射
+     */
     private static Map<String, String> parseFlatJson(String json) {
         Map<String, String> map = new LinkedHashMap<>();
         int i = 0;
@@ -233,6 +272,14 @@ public final class JwtTokenUtil {
         return map;
     }
 
+    /**
+     * 从指定起始位置读取 JSON 字符串字面量并还原转义字符。
+     *
+     * @param json  完整 JSON 文本
+     * @param start 起始引号之后的索引位置
+     * @param out   用于写入解析结果的字符串缓冲
+     * @return 结束引号之后的下一个字符索引
+     */
     private static int readJsonString(String json, int start, StringBuilder out) {
         int i = start;
         int n = json.length();

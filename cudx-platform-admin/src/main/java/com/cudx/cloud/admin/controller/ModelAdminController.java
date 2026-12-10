@@ -27,6 +27,11 @@ public class ModelAdminController {
 
     private final ModelAdminService modelAdminService;
 
+    /**
+     * 构造模型管理控制器。
+     *
+     * @param modelAdminService 模型管理业务服务
+     */
     public ModelAdminController(ModelAdminService modelAdminService) {
         this.modelAdminService = modelAdminService;
     }
@@ -82,10 +87,12 @@ public class ModelAdminController {
     public R<Map<String, Object>> createModel(@RequestBody CreateModelRequest req) {
         String type = (req.modelType() == null || req.modelType().isBlank()) ? "CHAT" : req.modelType();
         String display = (req.displayName() == null || req.displayName().isBlank()) ? req.modelName() : req.displayName();
-        UUID id = modelAdminService.createModel(req.providerId(), req.modelName(), display, type,
+        UUID id = modelAdminService.createModel(new ModelAdminService.CreateModelCommand(
+                req.providerId(), req.modelName(), display, type,
                 !Boolean.FALSE.equals(req.supportsToolCalling()),
                 Boolean.TRUE.equals(req.supportsThinking()),
-                Boolean.TRUE.equals(req.isDefault()));
+                Boolean.TRUE.equals(req.isDefault())
+        ));
         return R.ok(Map.of("id", id));
     }
 

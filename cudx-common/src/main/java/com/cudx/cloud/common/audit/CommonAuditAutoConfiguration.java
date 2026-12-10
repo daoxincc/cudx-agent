@@ -17,6 +17,15 @@ import java.net.URI;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class CommonAuditAutoConfiguration {
 
+    /**
+     * 注册统一审计异步上报器 Bean。
+     *
+     * @param restClientBuilderProvider 可选的 RestClient 构建器提供者
+     * @param enabled                   是否开启审计上报开关
+     * @param serviceUrl                审计服务访问地址
+     * @param applicationName           当前微服务应用名
+     * @return 审计异步上报器实例
+     */
     @Bean
     @ConditionalOnMissingBean
     public AuditReporter auditReporter(
@@ -36,6 +45,12 @@ public class CommonAuditAutoConfiguration {
         return new AuditReporter(client, effectiveEnabled);
     }
 
+    /**
+     * 判断目标地址是否为直连主机（含显式端口、localhost 或 IPv4 地址）。
+     *
+     * @param serviceUrl 服务地址
+     * @return 直连地址返回 {@code true}，否则返回 {@code false}
+     */
     private boolean isDirectHost(String serviceUrl) {
         try {
             URI uri = URI.create(serviceUrl);

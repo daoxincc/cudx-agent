@@ -16,6 +16,11 @@ import org.springframework.web.client.RestClient;
 @MapperScan("com.cudx.cloud.runtime.**.mapper")
 public class CudxAgentRuntimeApplication {
 
+    /**
+     * 微服务主入口方法。
+     *
+     * @param args 启动参数
+     */
     public static void main(String[] args) {
         SpringApplication.run(CudxAgentRuntimeApplication.class, args);
     }
@@ -23,6 +28,8 @@ public class CudxAgentRuntimeApplication {
     /**
      * 提供具备 Spring Cloud LoadBalancer 能力的 RestClient.Builder，
      * 用于通过 Nacos 服务名（如 http://cudx-platform-admin）发起跨微服务调用。
+     *
+     * @return 支持客户端负载均衡的 RestClient.Builder 实例
      */
     @Bean
     @LoadBalanced

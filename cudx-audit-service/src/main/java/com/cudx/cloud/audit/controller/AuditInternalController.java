@@ -23,16 +23,33 @@ public class AuditInternalController {
 
     private final AuditService auditService;
 
+    /**
+     * 构造内部审计上报控制器。
+     *
+     * @param auditService 审计业务服务
+     */
     public AuditInternalController(AuditService auditService) {
         this.auditService = auditService;
     }
 
+    /**
+     * 追加写入数据变更审计记录。
+     *
+     * @param request 数据变更审计上报请求
+     * @return 新建审计记录 ID
+     */
     @Operation(summary = "追加写入数据变更审计")
     @PostMapping("/data-changes")
     public R<UUID> recordDataChange(@RequestBody DataChangeAuditRequest request) {
         return R.ok(auditService.recordDataChange(request));
     }
 
+    /**
+     * 追加写入 Agent 全链路审计事件。
+     *
+     * @param request Agent 审计事件上报请求
+     * @return 新建审计记录 ID
+     */
     @Operation(summary = "追加写入 Agent 审计事件")
     @PostMapping("/agent-events")
     public R<UUID> recordAgentEvent(@RequestBody AgentAuditEventRequest request) {

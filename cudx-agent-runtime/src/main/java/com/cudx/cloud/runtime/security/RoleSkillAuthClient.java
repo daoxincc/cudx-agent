@@ -22,18 +22,40 @@ public class RoleSkillAuthClient {
 
     private final SystemRbacHttpClient systemClient;
 
+    /**
+     * 构造运行期角色技能鉴权客户端。
+     *
+     * @param systemClient 系统 RBAC 服务声明式 HTTP 客户端
+     */
     public RoleSkillAuthClient(SystemRbacHttpClient systemClient) {
         this.systemClient = systemClient;
     }
 
+    /**
+     * 用户角色的技能访问权限范围。
+     *
+     * @param isAdmin           是否为管理员角色
+     * @param allowedSkillNames 允许访问的技能名称集合
+     */
     public record SkillAccessScope(
             boolean isAdmin,
             Set<String> allowedSkillNames
     ) {
+        /**
+         * 返回默认无任何技能权限的空范围实例（Fail-Closed）。
+         *
+         * @return 空权限范围
+         */
         public static SkillAccessScope empty() {
             return new SkillAccessScope(false, Set.of());
         }
 
+        /**
+         * 判断当前权限范围是否允许使用指定技能。
+         *
+         * @param skillName 技能名称
+         * @return 若允许使用则返回 true，否则返回 false
+         */
         public boolean canUseSkill(String skillName) {
             return skillName != null && allowedSkillNames.contains(skillName.trim());
         }

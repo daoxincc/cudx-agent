@@ -26,6 +26,14 @@ public class CommonOpenApiAutoConfiguration implements WebMvcConfigurer {
 
     private static final String BEARER_AUTH = "BearerAuth";
 
+    /**
+     * 构建包含基础文档信息与全局 JWT Bearer 鉴权配置的 OpenAPI 定义。
+     *
+     * @param title       接口文档标题
+     * @param description 接口文档描述
+     * @param version     接口文档版本号
+     * @return OpenAPI 配置对象
+     */
     @Bean
     @ConditionalOnMissingBean
     public OpenAPI cudxOpenAPI(
@@ -49,6 +57,11 @@ public class CommonOpenApiAutoConfiguration implements WebMvcConfigurer {
                                 .description("请输入登录后获取的 JWT Token（无需手动加 Bearer 前缀）")));
     }
 
+    /**
+     * 注册 Knife4j 文档页面与 webjars 静态资源映射。
+     *
+     * @param registry Spring MVC 资源处理器注册器
+     */
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         registry.addResourceHandler("doc.html")

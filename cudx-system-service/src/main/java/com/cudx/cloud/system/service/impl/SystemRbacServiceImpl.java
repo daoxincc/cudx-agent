@@ -1,11 +1,13 @@
 package com.cudx.cloud.system.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.security.JwtTokenUtil;
+import com.cudx.cloud.system.dto.UserPageQuery;
 import com.cudx.cloud.system.entity.SysPermissionEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
@@ -62,6 +64,20 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     private final String jwtSecret;
     private final long tokenTtlSeconds;
 
+    /**
+     * 构造方法，注入用户、角色、权限及关联数据访问组件与 JWT 配置。
+     *
+     * @param userMapper           系统用户 Mapper
+     * @param roleMapper           系统角色 Mapper
+     * @param permissionMapper     菜单权限 Mapper
+     * @param userRoleMapper       用户角色关联 Mapper
+     * @param rolePermissionMapper 角色权限关联 Mapper
+     * @param roleSkillGrantMapper 角色技能授权 Mapper
+     * @param userNameCacheService 用户名称缓存服务
+     * @param auditReporter        数据变更审计上报器
+     * @param jwtSecret            JWT 签名密钥
+     * @param tokenTtlSeconds      JWT 令牌有效期（秒）
+     */
     public SystemRbacServiceImpl(
             SysUserMapper userMapper,
             SysRoleMapper roleMapper,
@@ -88,6 +104,13 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     // ===================== 认证与个人信息 =====================
 
+    /**
+     * 校验用户名、账号状态与密码哈希，通过后签发 JWT 并返回用户画像。
+     *
+     * @param username 登录用户名
+     * @param password 登录明文密码
+     * @return 包含令牌与用户画像的登录结果
+     */
     public LoginResult login(String username, String password) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入用户名和密码");
@@ -106,7 +129,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         }
 
         UserProfile profile = buildUserProfile(user);
-        String token = JwtTokenUtil.generateToken(
+        String token = JwtTokenUtil.generateToken(new JwtTokenUtil.JwtIssueRequest(
                 jwtSecret,
                 user.getId().toString(),
                 profile.username(),
@@ -116,10 +139,16 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 profile.permissions(),
                 profile.isAdmin(),
                 tokenTtlSeconds
-        );
+        ));
         return new LoginResult(token, tokenTtlSeconds, profile);
     }
 
+    /**
+     * 根据用户 ID 字符串查询有效用户并组装完整用户画像。
+     *
+     * @param userIdStr 用户 ID 字符串
+     * @return 用户完整画像
+     */
     public UserProfile getUserProfile(String userIdStr) {
         if (userIdStr == null || userIdStr.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
@@ -140,10 +169,16 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return buildUserProfile(user);
     }
 
+    /**
+     * 基于数据库最新角色与权限重新签发当前用户的 JWT 令牌。
+     *
+     * @param userIdStr 用户 ID 字符串
+     * @return 包含新令牌与最新用户画像的登录结果
+     */
     @Override
     public LoginResult refreshSession(String userIdStr) {
         UserProfile profile = getUserProfile(userIdStr);
-        String token = JwtTokenUtil.generateToken(
+        String token = JwtTokenUtil.generateToken(new JwtTokenUtil.JwtIssueRequest(
                 jwtSecret,
                 profile.id().toString(),
                 profile.username(),
@@ -153,10 +188,17 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 profile.permissions(),
                 profile.isAdmin(),
                 tokenTtlSeconds
-        );
+        ));
         return new LoginResult(token, tokenTtlSeconds, profile);
     }
 
+    /**
+     * 校验原密码及新密码长度后更新当前用户密码哈希。
+     *
+     * @param userIdStr   用户 ID 字符串
+     * @param oldPassword 原密码
+     * @param newPassword 新密码
+     */
     public void changePassword(String userIdStr, String oldPassword, String newPassword) {
         if (oldPassword == null || oldPassword.isBlank() || newPassword == null || newPassword.length() < 6) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "新密码长度不能少于 6 位");
@@ -178,6 +220,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         );
     }
 
+    /**
+     * 汇总用户绑定的角色、权限、允许使用的技能白名单及动态菜单树，构建用户画像。
+     *
+     * @param user 系统用户实体
+     * @return 用户完整画像
+     */
     private UserProfile buildUserProfile(SysUserEntity user) {
         List<String> roles = userRoleMapper.selectList(
                         new LambdaQueryWrapper<SysUserRoleEntity>()
@@ -208,6 +256,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     // ===================== 用户管理 =====================
 
+    /**
+     * 查询默认租户下的全量用户列表并组装关联角色。
+     *
+     * @return 用户列表
+     */
     public List<UserItem> listUsers() {
         List<SysUserEntity> userEntities = userMapper.selectList(
                 new LambdaQueryWrapper<SysUserEntity>()
@@ -217,9 +270,20 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return assembleUserItems(userEntities);
     }
 
-    public PageResult<UserItem> pageUsers(String keyword, String status, String roleCode, int pageNum, int pageSize) {
-        int safePageNum = Math.max(1, pageNum);
-        int safePageSize = Math.min(100, Math.max(1, pageSize));
+    /**
+     * 按关键字、状态与角色筛选条件分页查询用户列表。
+     *
+     * @param query 分页与筛选参数
+     * @return 用户分页结果
+     */
+    @Override
+    public PageResult<UserItem> pageUsers(UserPageQuery query) {
+        UserPageQuery q = query != null ? query : new UserPageQuery();
+        String keyword = q.getKeyword();
+        String status = q.getStatus();
+        String roleCode = q.getRoleCode();
+        int safePageNum = Math.max(1, q.getPageNum());
+        int safePageSize = Math.min(100, Math.max(1, q.getPageSize()));
 
         Set<UUID> roleFilteredUserIds = null;
         if (roleCode != null && !roleCode.isBlank()) {
@@ -262,6 +326,15 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return PageResult.of(items, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
+    /**
+     * 查询脱敏用户下拉选项，优先支持按 ID 集合精确回显或按状态与关键字模糊检索。
+     *
+     * @param keyword 模糊检索关键字
+     * @param ids     指定回显的用户 ID 集合
+     * @param status  账号状态筛选条件
+     * @param limit   返回条数上限（自动限制在 1~100）
+     * @return 脱敏用户下拉选项列表
+     */
     @Override
     public List<UserOption> listUserOptions(String keyword, List<UUID> ids, String status, int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), 100);
@@ -289,6 +362,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 .toList();
     }
 
+    /**
+     * 批量查询用户实体对应的角色绑定并组装为 {@link UserItem} 列表。
+     *
+     * @param userEntities 用户实体列表
+     * @return 组装后的用户展示项列表
+     */
     private List<UserItem> assembleUserItems(List<SysUserEntity> userEntities) {
         if (userEntities == null || userEntities.isEmpty()) {
             return List.of();
@@ -320,8 +399,20 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return result;
     }
 
+    /**
+     * 校验参数并创建系统用户，同时绑定初始角色、刷新名称缓存并上报审计日志。
+     *
+     * @param cmd 新增用户命令
+     * @return 新创建的用户展示项
+     */
+    @Override
     @Transactional(rollbackFor = Exception.class)
-    public UserItem createUser(String username, String password, String nickname, String email, List<String> roleCodes) {
+    public UserItem createUser(CreateUserCommand cmd) {
+        String username = cmd.username();
+        String password = cmd.password();
+        String nickname = cmd.nickname();
+        String email = cmd.email();
+        List<String> roleCodes = cmd.roleCodes();
         if (username == null || !username.trim().matches("^[a-zA-Z0-9._-]{3,64}$")) {
             throw new IllegalArgumentException("用户名仅支持 3-64 位字母、数字、点、下划线或短横线");
         }
@@ -355,16 +446,28 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         List<String> assignedRoles = updateUserRoles(entity.getId(), roleCodes);
         Map<String, Object> afterUser = toUserSnapshot(entity, assignedRoles);
-        auditReporter.recordDataChange("system", "sys_user", entity.getId().toString(),
-                "CREATE", null, afterUser, "新增用户", null);
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "system", "sys_user", entity.getId().toString(),
+                "CREATE", null, afterUser, "新增用户", null));
         return new UserItem(
                 entity.getId(), normalizedUsername, entity.getNickname(),
                 entity.getEmail(), "ACTIVE", assignedRoles, now.toString()
         );
     }
 
+    /**
+     * 更新用户昵称、邮箱、账号状态或重置密码，并同步名称缓存与审计日志。
+     *
+     * @param userId 用户 ID
+     * @param cmd    更新用户命令
+     */
+    @Override
     @Transactional(rollbackFor = Exception.class)
-    public void updateUser(UUID userId, String nickname, String email, String status, String newPassword) {
+    public void updateUser(UUID userId, UpdateUserCommand cmd) {
+        String nickname = cmd.nickname();
+        String email = cmd.email();
+        String status = cmd.status();
+        String newPassword = cmd.newPassword();
         SysUserEntity existing = userMapper.selectOne(
                 new LambdaQueryWrapper<SysUserEntity>()
                         .eq(SysUserEntity::getTenantId, DEFAULT_TENANT)
@@ -406,10 +509,18 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (newPassword != null && !newPassword.isBlank()) {
             afterSnap.put("password", newPassword);
         }
-        auditReporter.recordDataChange("system", "sys_user", userId.toString(),
-                "UPDATE", beforeSnap, afterSnap, "编辑用户信息", null);
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "system", "sys_user", userId.toString(),
+                "UPDATE", beforeSnap, afterSnap, "编辑用户信息", null));
     }
 
+    /**
+     * 将用户实体及可选角色列表转换为用于审计日志记录的字段快照。
+     *
+     * @param u     系统用户实体
+     * @param roles 关联角色列表（为空时不写入快照）
+     * @return 关键业务字段快照 Map，实体为空时返回 {@code null}
+     */
     private Map<String, Object> toUserSnapshot(SysUserEntity u, List<String> roles) {
         if (u == null) return null;
         Map<String, Object> map = new LinkedHashMap<>();
@@ -423,6 +534,13 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return map;
     }
 
+    /**
+     * 全量替换指定用户绑定的角色集合，内置管理员账号强制保留 ADMIN 角色。
+     *
+     * @param userId    用户 ID
+     * @param roleCodes 目标角色编码列表
+     * @return 规范化后生效的角色编码列表
+     */
     @Transactional(rollbackFor = Exception.class)
     public List<String> updateUserRoles(UUID userId, List<String> roleCodes) {
         SysUserEntity existing = userMapper.selectOne(
@@ -457,6 +575,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return normalized;
     }
 
+    /**
+     * 删除指定用户及其角色绑定并清理名称缓存（禁止删除当前登录账号和内置管理员账号）。
+     *
+     * @param userId         待删除用户 ID
+     * @param operatorUserId 当前操作人用户 ID
+     */
     @Transactional(rollbackFor = Exception.class)
     public void deleteUser(UUID userId, String operatorUserId) {
         if (operatorUserId != null && operatorUserId.equalsIgnoreCase(userId.toString())) {
@@ -484,6 +608,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     // ===================== 权限字典 =====================
 
+    /**
+     * 按排序号与编码升序查询全量权限字典列表。
+     *
+     * @return 权限字典条目列表
+     */
     public List<PermissionItem> listPermissions() {
         return permissionMapper.selectList(
                         new LambdaQueryWrapper<SysPermissionEntity>()
@@ -503,11 +632,23 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     // ===================== 菜单与按钮权限树管理 =====================
 
+    /**
+     * 查询包含目录、菜单与按钮子节点的完整权限树。
+     *
+     * @return 完整菜单权限树
+     */
     public List<MenuTreeNode> listFullMenuTree() {
         List<SysPermissionEntity> allRows = loadAllMenuRows();
         return buildTree(allRows, true, Map.of());
     }
 
+    /**
+     * 根据已授予权限集合过滤启用且可见的菜单及其祖先目录，并挂载对应的按钮权限编码。
+     *
+     * @param grantedPermissions 已授予的权限编码列表
+     * @param isAdmin            是否为管理员角色
+     * @return 已授权动态菜单树
+     */
     public List<MenuTreeNode> resolveAuthorizedMenuTree(List<String> grantedPermissions, boolean isAdmin) {
         List<SysPermissionEntity> allRows = loadAllMenuRows();
         Set<String> grantedSet = new HashSet<>(grantedPermissions != null ? grantedPermissions : List.of());
@@ -549,19 +690,25 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return buildTree(filtered, false, buttonsByParent);
     }
 
+    /**
+     * 创建新的目录、菜单或按钮权限节点，并自动赋权给内置 ADMIN 角色。
+     *
+     * @param cmd 保存菜单命令
+     * @return 新创建的菜单树节点
+     */
+    @Override
     @Transactional(rollbackFor = Exception.class)
-    public MenuTreeNode createMenu(
-            String rawPermCode,
-            String permName,
-            String rawPermType,
-            String parentCode,
-            String routePath,
-            String component,
-            String icon,
-            boolean visible,
-            String rawStatus,
-            int sortOrder
-    ) {
+    public MenuTreeNode createMenu(SaveMenuCommand cmd) {
+        String rawPermCode = cmd.permCode();
+        String permName = cmd.permName();
+        String rawPermType = cmd.permType();
+        String parentCode = cmd.parentCode();
+        String routePath = cmd.routePath();
+        String component = cmd.component();
+        String icon = cmd.icon();
+        boolean visible = cmd.visible();
+        String rawStatus = cmd.status();
+        int sortOrder = cmd.sortOrder();
         if (rawPermCode == null || rawPermCode.isBlank()) {
             throw new IllegalArgumentException("权限标识不能为空");
         }
@@ -591,6 +738,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SysPermissionEntity entity = new SysPermissionEntity();
+        BeanUtil.copyProperties(cmd, entity);
         entity.setId(UUID.randomUUID());
         entity.setPermCode(permCode);
         entity.setPermName(permName.trim());
@@ -599,9 +747,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         entity.setRoutePath(path);
         entity.setComponent(comp);
         entity.setIcon(iconName);
-        entity.setVisible(visible);
         entity.setStatus(status);
-        entity.setSortOrder(sortOrder);
         entity.setCreatedAt(now);
         permissionMapper.insert(entity);
 
@@ -625,19 +771,25 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new MenuTreeNode(entity.getId(), permCode, entity.getPermName(), permType, pCode, path, comp, iconName, visible, status, sortOrder, List.of(), List.of());
     }
 
+    /**
+     * 更新指定菜单或按钮权限节点的属性配置。
+     *
+     * @param id  权限节点 ID
+     * @param cmd 保存菜单命令
+     * @return 更新后的菜单树节点
+     */
+    @Override
     @Transactional(rollbackFor = Exception.class)
-    public MenuTreeNode updateMenu(
-            UUID id,
-            String permName,
-            String rawPermType,
-            String parentCode,
-            String routePath,
-            String component,
-            String icon,
-            boolean visible,
-            String rawStatus,
-            int sortOrder
-    ) {
+    public MenuTreeNode updateMenu(UUID id, SaveMenuCommand cmd) {
+        String permName = cmd.permName();
+        String rawPermType = cmd.permType();
+        String parentCode = cmd.parentCode();
+        String routePath = cmd.routePath();
+        String component = cmd.component();
+        String icon = cmd.icon();
+        boolean visible = cmd.visible();
+        String rawStatus = cmd.status();
+        int sortOrder = cmd.sortOrder();
         SysPermissionEntity existing = permissionMapper.selectById(id);
         if (existing == null) {
             throw new IllegalArgumentException("菜单或权限节点不存在");
@@ -673,6 +825,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new MenuTreeNode(id, existing.getPermCode(), permName.trim(), permType, pCode, path, comp, iconName, visible, status, sortOrder, List.of(), List.of());
     }
 
+    /**
+     * 广度优先收集并级联删除指定菜单节点及其全部子节点与角色授权记录（系统核心菜单不可删除）。
+     *
+     * @param id 权限节点 ID
+     */
     @Transactional(rollbackFor = Exception.class)
     public void deleteMenu(UUID id) {
         SysPermissionEntity root = permissionMapper.selectById(id);
@@ -708,6 +865,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         );
     }
 
+    /**
+     * 按排序号与权限编码升序加载全量菜单与按钮权限记录。
+     *
+     * @return 权限实体列表
+     */
     private List<SysPermissionEntity> loadAllMenuRows() {
         return permissionMapper.selectList(
                 new LambdaQueryWrapper<SysPermissionEntity>()
@@ -716,6 +878,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         );
     }
 
+    /**
+     * 将平铺的权限实体列表组装为树形结构。
+     *
+     * @param rows                     待组装的权限实体列表
+     * @param includeButtonsAsChildren 是否将按钮节点作为子节点挂入树中
+     * @param buttonsByParent          按父菜单编码分组的按钮权限编码映射
+     * @return 菜单树根节点列表
+     */
     private List<MenuTreeNode> buildTree(
             List<SysPermissionEntity> rows,
             boolean includeButtonsAsChildren,
@@ -745,6 +915,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return result;
     }
 
+    /**
+     * 递归将单个权限实体转换为菜单树节点。
+     *
+     * @param row              当前权限实体
+     * @param childrenByParent 按父级编码分组的子节点实体映射
+     * @param buttonsByParent  按父级编码分组的按钮权限编码映射
+     * @return 菜单树节点
+     */
     private MenuTreeNode toTreeNode(
             SysPermissionEntity row,
             Map<String, List<SysPermissionEntity>> childrenByParent,
@@ -772,6 +950,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         );
     }
 
+    /**
+     * 校验并规范化菜单权限节点类型，仅允许 {@code DIR}、{@code MENU} 或 {@code BUTTON}。
+     *
+     * @param raw 原始类型字符串
+     * @return 规范化后的大写类型字符串
+     */
     private String normalizeMenuType(String raw) {
         String t = (raw != null && !raw.isBlank()) ? raw.trim().toUpperCase(Locale.ROOT) : "MENU";
         if (!"DIR".equals(t) && !"MENU".equals(t) && !"BUTTON".equals(t)) {
@@ -780,6 +964,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return t;
     }
 
+    /**
+     * 校验并规范化启用状态，仅允许 {@code ACTIVE} 或 {@code DISABLED}。
+     *
+     * @param raw 原始状态字符串
+     * @return 规范化后的大写状态字符串
+     */
     private String normalizeStatus(String raw) {
         String s = (raw != null && !raw.isBlank()) ? raw.trim().toUpperCase(Locale.ROOT) : "ACTIVE";
         if (!"ACTIVE".equals(s) && !"DISABLED".equals(s)) {
@@ -790,6 +980,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     // ===================== 角色、功能权限与技能授权 =====================
 
+    /**
+     * 查询默认租户下的所有角色及其已绑定的权限编码和技能白名单。
+     *
+     * @return 角色详情列表
+     */
     public List<RoleItem> listRoles() {
         List<SysRoleEntity> roleEntities = roleMapper.selectList(
                 new LambdaQueryWrapper<SysRoleEntity>()
@@ -832,6 +1027,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return result;
     }
 
+    /**
+     * 创建新角色并默认授予基础对话菜单权限。
+     *
+     * @param rawRoleCode 原始角色编码
+     * @param roleName    角色名称
+     * @param description 角色描述
+     * @return 新创建的角色信息
+     */
     @Transactional(rollbackFor = Exception.class)
     public RoleItem createRole(String rawRoleCode, String roleName, String description) {
         if (rawRoleCode == null || rawRoleCode.isBlank()) {
@@ -875,6 +1078,13 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new RoleItem(entity.getId(), roleCode, entity.getRoleName(), entity.getDescription(), false, List.of("menu:chat"), List.of());
     }
 
+    /**
+     * 全量替换指定角色的功能权限绑定，内置 ADMIN 角色自动保底角色授权入口权限。
+     *
+     * @param rawRoleCode 原始角色编码
+     * @param permCodes   目标权限编码列表
+     * @return 生效的权限编码列表
+     */
     @Transactional(rollbackFor = Exception.class)
     public List<String> updateRolePermissions(String rawRoleCode, List<String> permCodes) {
         String roleCode = normalizeRoleCode(rawRoleCode);
@@ -913,6 +1123,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new ArrayList<>(normalized);
     }
 
+    /**
+     * 全量替换指定角色允许使用的 Agent 技能白名单。
+     *
+     * @param rawRoleCode 原始角色编码
+     * @param skillNames  目标技能名称列表
+     * @param operator    操作人用户名
+     * @return 生效的技能名称列表
+     */
     @Transactional(rollbackFor = Exception.class)
     public List<String> updateRoleSkills(String rawRoleCode, List<String> skillNames, String operator) {
         String roleCode = normalizeRoleCode(rawRoleCode);
@@ -946,6 +1164,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new ArrayList<>(normalized);
     }
 
+    /**
+     * 级联删除指定角色及其关联的用户角色、角色权限与技能授权记录（内置 ADMIN 角色不可删除）。
+     *
+     * @param rawRoleCode 原始角色编码
+     */
     @Transactional(rollbackFor = Exception.class)
     public void deleteRole(String rawRoleCode) {
         String roleCode = normalizeRoleCode(rawRoleCode);
@@ -976,6 +1199,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     // ===================== 运行期鉴权查询 =====================
 
+    /**
+     * 解析指定角色集合是否包含管理员角色以及允许使用的去重技能白名单。
+     *
+     * @param rawRoles 原始角色编码列表
+     * @return 技能白名单解析结果
+     */
     public AllowedSkillsResult resolveAllowedSkills(List<String> rawRoles) {
         List<String> roles = normalizeRoles(rawRoles);
         if (roles.isEmpty()) {
@@ -1001,6 +1230,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return new AllowedSkillsResult(roles, isAdmin, allowedSkills);
     }
 
+    /**
+     * 汇总指定角色集合拥有的全部去重权限编码。
+     *
+     * @param rawRoles 原始角色编码列表
+     * @return 去重后的权限编码列表
+     */
     public List<String> resolvePermissionsForRoles(List<String> rawRoles) {
         List<String> roles = normalizeRoles(rawRoles);
         if (roles.isEmpty()) {
@@ -1017,6 +1252,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 .toList();
     }
 
+    /**
+     * 实时查询数据库校验请求头角色是否具备候选权限之一，无权时抛出 403 异常。
+     *
+     * @param rolesHeader         逗号分隔的角色编码请求头
+     * @param requiredPermissions 允许放行的候选权限编码集合
+     */
     public void requireAdminOrPermission(String rolesHeader, String... requiredPermissions) {
         List<String> roles = normalizeRoles(rolesHeader != null ? List.of(rolesHeader) : List.of());
         if (roles.isEmpty()) {
@@ -1034,6 +1275,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "权限不足：当前角色缺少所需操作权限");
     }
 
+    /**
+     * 校验指定角色编码在默认租户下是否存在，不存在时抛出非法参数异常。
+     *
+     * @param roleCode 规范化后的角色编码
+     */
     private void ensureRoleExists(String roleCode) {
         Long exists = roleMapper.selectCount(
                 new LambdaQueryWrapper<SysRoleEntity>()
@@ -1045,6 +1291,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         }
     }
 
+    /**
+     * 校验非空并规范化单个角色编码为去空白大写形式。
+     *
+     * @param rawRoleCode 原始角色编码
+     * @return 规范化后的角色编码
+     */
     private String normalizeRoleCode(String rawRoleCode) {
         if (rawRoleCode == null || rawRoleCode.isBlank()) {
             throw new IllegalArgumentException("角色编码不能为空");
@@ -1052,6 +1304,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         return rawRoleCode.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 拆分逗号分隔的角色编码列表，执行去空白、转大写与保序去重处理。
+     *
+     * @param rawRoles 原始角色编码列表
+     * @return 规范化且去重后的角色编码列表
+     */
     private List<String> normalizeRoles(List<String> rawRoles) {
         if (rawRoles == null || rawRoles.isEmpty()) {
             return List.of();

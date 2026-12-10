@@ -3,7 +3,64 @@ package com.cudx.cloud.audit.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * Agent 全链路审计轨迹 MyBatis-Plus Mapper 接口。
+ */
 @Mapper
 public interface AuditAgentTraceMapper extends BaseMapper<AuditAgentTraceEntity> {
+
+    /**
+     * 分组统计结果条目。
+     *
+     * @param bucketKey 分组维度值
+     * @param cnt       对应记录数
+     */
+    record CountBucket(String bucketKey, Long cnt) {}
+
+    /**
+     * 统计全量 Agent 轨迹累计 Token 消耗总量。
+     *
+     * @return Token 消耗总量
+     */
+    @Select("SELECT COALESCE(SUM(total_tokens), 0) FROM audit_center.audit_agent_trace")
+    Long sumTotalTokens();
+
+    /**
+     * 统计全量 Agent 轨迹累计估算费用。
+     *
+     * @return 累计估算费用
+     */
+    @Select("SELECT COALESCE(SUM(estimated_cost), 0) FROM audit_center.audit_agent_trace")
+    BigDecimal sumEstimatedCost();
+
+    /**
+     * 按步骤类型统计 Agent 轨迹分布（按数量降序）。
+     *
+     * @return 步骤类型分布列表
+     */
+    @Select("SELECT step_type AS bucket_key, COUNT(*) AS cnt FROM audit_center.audit_agent_trace GROUP BY step_type ORDER BY cnt DESC")
+    List<CountBucket> countGroupByStepType();
+
+    /**
+     * 按风险等级统计 Agent 轨迹分布。
+     *
+     * @return 风险等级分布列表
+     */
+    @Select("SELECT risk_level AS bucket_key, COUNT(*) AS cnt FROM audit_center.audit_agent_trace GROUP BY risk_level")
+    List<CountBucket> countGroupByRiskLevel();
+
+    /**
+     * 统计指定会话累计 Token 消耗总量。
+     *
+     * @param sessionId 会话 ID
+     * @return 会话累计 Token 消耗量
+     */
+    @Select("SELECT COALESCE(SUM(total_tokens), 0) FROM audit_center.audit_agent_trace WHERE session_id = #{sessionId}")
+    Long sumSessionTokens(@Param("sessionId") String sessionId);
 }

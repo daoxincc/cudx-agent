@@ -1,5 +1,7 @@
 package com.cudx.cloud.audit.controller;
 
+import com.cudx.cloud.audit.dto.AgentTraceQuery;
+import com.cudx.cloud.audit.dto.DataChangeQuery;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.service.AuditService;
@@ -10,12 +12,12 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -24,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,14 +39,35 @@ public class AuditController {
 
     private final AuditService auditService;
 
+    /**
+     * 构造审计中心控制器。
+     *
+     * @param auditService 审计业务服务
+     */
     public AuditController(AuditService auditService) {
         this.auditService = auditService;
     }
 
+    /**
+     * 异常告警处置请求体。
+     *
+     * @param status  目标处理状态（ACKNOWLEDGED / RESOLVED / IGNORED）
+     * @param comment 处理备注说明
+     */
     public record HandleAlertRequest(String status, String comment) {}
 
+    /**
+     * 手动触发冷热归档请求体。
+     *
+     * @param retentionDays 热数据保留天数（可选，为空时使用默认配置）
+     */
     public record RunArchiveRequest(Integer retentionDays) {}
 
+    /**
+     * 查询审计统计看板概览指标。
+     *
+     * @return 审计看板统计数据
+     */
     @Operation(summary = "审计统计看板概览")
     @RequirePermission("menu:audit:overview")
     @GetMapping("/dashboard")
@@ -53,46 +75,38 @@ public class AuditController {
         return R.ok(auditService.getDashboardStats());
     }
 
+    /**
+     * 分页查询数据变更审计日志。
+     *
+     * @param query 数据变更查询条件
+     * @return 数据变更审计分页结果
+     */
     @Operation(summary = "分页查询数据变更审计日志")
     @RequirePermission("menu:audit:data-changes")
     @GetMapping("/data-changes")
-    public R<PageResult<AuditService.DataChangeView>> listDataChanges(
-            @RequestParam(required = false) String bizModule,
-            @RequestParam(required = false) String bizTable,
-            @RequestParam(required = false) String bizId,
-            @RequestParam(required = false) String action,
-            @RequestParam(required = false) String actorType,
-            @RequestParam(required = false) String actorName,
-            @RequestParam(required = false) String traceId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime endTime,
-            @RequestParam(defaultValue = "1") int pageNum,
-            @RequestParam(defaultValue = "20") int pageSize
-    ) {
-        return R.ok(auditService.queryDataChanges(
-                bizModule, bizTable, bizId, action, actorType, actorName, traceId, startTime, endTime, pageNum, pageSize));
+    public R<PageResult<AuditService.DataChangeView>> listDataChanges(@ModelAttribute DataChangeQuery query) {
+        return R.ok(auditService.queryDataChanges(query));
     }
 
+    /**
+     * 分页查询 Agent 专属审计轨迹。
+     *
+     * @param query Agent 审计轨迹查询条件
+     * @return Agent 审计轨迹分页结果
+     */
     @Operation(summary = "分页查询 Agent 专属审计轨迹")
     @RequirePermission("menu:audit:agent-traces")
     @GetMapping("/agent-traces")
-    public R<PageResult<AuditService.AgentTraceView>> listAgentTraces(
-            @RequestParam(required = false) String sessionId,
-            @RequestParam(required = false) String traceId,
-            @RequestParam(required = false) String stepType,
-            @RequestParam(required = false) String riskLevel,
-            @RequestParam(required = false) String modelName,
-            @RequestParam(required = false) String actorName,
-            @RequestParam(required = false) Boolean blocked,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime endTime,
-            @RequestParam(defaultValue = "1") int pageNum,
-            @RequestParam(defaultValue = "20") int pageSize
-    ) {
-        return R.ok(auditService.queryAgentTraces(
-                sessionId, traceId, stepType, riskLevel, modelName, actorName, blocked, startTime, endTime, pageNum, pageSize));
+    public R<PageResult<AuditService.AgentTraceView>> listAgentTraces(@ModelAttribute AgentTraceQuery query) {
+        return R.ok(auditService.queryAgentTraces(query));
     }
 
+    /**
+     * 按会话 ID 查询 Agent 全链路时间轴。
+     *
+     * @param sessionId 会话 ID
+     * @return 按序列号升序排列的 Agent 轨迹列表
+     */
     @Operation(summary = "按会话查询 Agent 全链路时间轴")
     @RequirePermission("menu:audit:agent-traces")
     @GetMapping("/agent-traces/session/{sessionId}")
@@ -100,6 +114,11 @@ public class AuditController {
         return R.ok(auditService.getSessionTimeline(sessionId));
     }
 
+    /**
+     * 执行防篡改哈希链完整性校验。
+     *
+     * @return 数据变更与 Agent 轨迹双链完整性校验结果
+     */
     @Operation(summary = "防篡改哈希链完整性校验")
     @RequirePermission("audit:integrity:verify")
     @GetMapping("/integrity/verify")
@@ -107,6 +126,15 @@ public class AuditController {
         return R.ok(auditService.verifyIntegrity());
     }
 
+    /**
+     * 分页查询实时异常告警列表。
+     *
+     * @param status    告警状态（可选）
+     * @param alertType 告警类型（可选）
+     * @param pageNum   页码，从 1 开始
+     * @param pageSize  每页条数
+     * @return 告警分页结果
+     */
     @Operation(summary = "分页查询实时异常告警")
     @RequirePermission("menu:audit:overview")
     @GetMapping("/alerts")
@@ -119,6 +147,13 @@ public class AuditController {
         return R.ok(auditService.queryAlerts(status, alertType, pageNum, pageSize));
     }
 
+    /**
+     * 处置指定异常告警（确认、解决或忽略）。
+     *
+     * @param id      告警记录 ID
+     * @param request 处置状态与备注请求体
+     * @return 更新后的告警实体
+     */
     @Operation(summary = "处置异常告警（确认/解决/忽略）")
     @RequirePermission("audit:alert:handle")
     @PostMapping("/alerts/{id}/handle")
@@ -131,6 +166,11 @@ public class AuditController {
         return R.ok(auditService.handleAlert(id, request.status(), request.comment(), operator));
     }
 
+    /**
+     * 查询冷热分离归档历史记录列表。
+     *
+     * @return 按创建时间倒序排列的归档日志列表
+     */
     @Operation(summary = "查询冷热分离归档历史记录")
     @RequirePermission("menu:audit:overview")
     @GetMapping("/archives")
@@ -138,6 +178,12 @@ public class AuditController {
         return R.ok(auditService.listArchiveLogs());
     }
 
+    /**
+     * 手动触发冷热分离归档任务。
+     *
+     * @param request 归档参数请求体（可选）
+     * @return 本次归档生成的记录列表
+     */
     @Operation(summary = "手动触发冷热分离归档")
     @RequirePermission("audit:archive:run")
     @PostMapping("/archives/run")
@@ -148,45 +194,44 @@ public class AuditController {
         return R.ok(auditService.runArchive(days, operator));
     }
 
+    /**
+     * 带水印合规导出数据变更审计日志（支持 CSV / JSON）。
+     *
+     * @param query 数据变更查询与导出参数
+     * @return 附件文件下载响应
+     */
     @Operation(summary = "带水印合规导出数据变更日志（CSV/JSON）")
     @RequirePermission("audit:export")
     @GetMapping("/data-changes/export")
-    public ResponseEntity<byte[]> exportDataChanges(
-            @RequestParam(defaultValue = "csv") String format,
-            @RequestParam(required = false) String bizModule,
-            @RequestParam(required = false) String action,
-            @RequestParam(required = false) String actorName,
-            @RequestParam(required = false) String traceId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime endTime
-    ) {
+    public ResponseEntity<byte[]> exportDataChanges(@ModelAttribute DataChangeQuery query) {
         UserContext user = UserContextHolder.get();
         String exporter = user != null && user.username() != null ? user.username() : "admin";
-        AuditService.ExportPayload payload = auditService.exportDataChanges(
-                format, bizModule, action, actorName, traceId, startTime, endTime, exporter);
+        AuditService.ExportPayload payload = auditService.exportDataChanges(query, exporter);
         return toFileResponse(payload);
     }
 
+    /**
+     * 带水印合规导出 Agent 审计轨迹（支持 CSV / JSON）。
+     *
+     * @param query Agent 审计轨迹查询与导出参数
+     * @return 附件文件下载响应
+     */
     @Operation(summary = "带水印合规导出 Agent 审计轨迹（CSV/JSON）")
     @RequirePermission("audit:export")
     @GetMapping("/agent-traces/export")
-    public ResponseEntity<byte[]> exportAgentTraces(
-            @RequestParam(defaultValue = "csv") String format,
-            @RequestParam(required = false) String sessionId,
-            @RequestParam(required = false) String traceId,
-            @RequestParam(required = false) String stepType,
-            @RequestParam(required = false) String riskLevel,
-            @RequestParam(required = false) Boolean blocked,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime endTime
-    ) {
+    public ResponseEntity<byte[]> exportAgentTraces(@ModelAttribute AgentTraceQuery query) {
         UserContext user = UserContextHolder.get();
         String exporter = user != null && user.username() != null ? user.username() : "admin";
-        AuditService.ExportPayload payload = auditService.exportAgentTraces(
-                format, sessionId, traceId, stepType, riskLevel, blocked, startTime, endTime, exporter);
+        AuditService.ExportPayload payload = auditService.exportAgentTraces(query, exporter);
         return toFileResponse(payload);
     }
 
+    /**
+     * 将导出载荷封装为带下载响应头的 HTTP 文件响应。
+     *
+     * @param payload 导出文件载荷
+     * @return 文件下载响应实体
+     */
     private ResponseEntity<byte[]> toFileResponse(AuditService.ExportPayload payload) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(payload.contentType()));

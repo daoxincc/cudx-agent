@@ -30,6 +30,12 @@ public final class AuditSanitizer {
 
     private AuditSanitizer() {}
 
+    /**
+     * 对 Map 中的敏感字段递归执行脱敏处理。
+     *
+     * @param source 原始键值数据
+     * @return 脱敏后的新 Map，入参为 {@code null} 时返回 {@code null}
+     */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> sanitizeMap(Map<String, Object> source) {
         if (source == null) {
@@ -44,6 +50,13 @@ public final class AuditSanitizer {
         return result;
     }
 
+    /**
+     * 按字段名与值类型递归脱敏单个字段值。
+     *
+     * @param key   字段名
+     * @param value 字段原始值
+     * @return 脱敏后的字段值
+     */
     @SuppressWarnings("unchecked")
     private static Object sanitizeValue(String key, Object value) {
         if (value == null) {
@@ -76,6 +89,12 @@ public final class AuditSanitizer {
         return value;
     }
 
+    /**
+     * 判断归一化后的字段名是否属于密钥/密码类敏感字段。
+     *
+     * @param normalizedKey 归一化字段名
+     * @return 属于密钥类敏感字段返回 {@code true}
+     */
     private static boolean isSecretField(String normalizedKey) {
         for (String kw : SECRET_KEYWORDS) {
             if (normalizedKey.contains(kw)) {
@@ -85,6 +104,12 @@ public final class AuditSanitizer {
         return false;
     }
 
+    /**
+     * 判断归一化后的字段名是否属于手机号/电话类字段。
+     *
+     * @param normalizedKey 归一化字段名
+     * @return 属于手机号类字段返回 {@code true}
+     */
     private static boolean isPhoneField(String normalizedKey) {
         for (String kw : PHONE_KEYWORDS) {
             if (normalizedKey.contains(kw)) {
@@ -94,6 +119,12 @@ public final class AuditSanitizer {
         return false;
     }
 
+    /**
+     * 判断归一化后的字段名是否属于邮箱类字段。
+     *
+     * @param normalizedKey 归一化字段名
+     * @return 属于邮箱类字段返回 {@code true}
+     */
     private static boolean isEmailField(String normalizedKey) {
         for (String kw : EMAIL_KEYWORDS) {
             if (normalizedKey.contains(kw)) {
@@ -103,6 +134,12 @@ public final class AuditSanitizer {
         return false;
     }
 
+    /**
+     * 对手机号进行掩码脱敏（保留前 3 位与后 4 位）。
+     *
+     * @param phone 原始手机号
+     * @return 脱敏后的手机号
+     */
     public static String maskPhone(String phone) {
         if (phone == null || phone.isBlank()) {
             return phone;
@@ -114,6 +151,12 @@ public final class AuditSanitizer {
         return trimmed.substring(0, 3) + "****" + trimmed.substring(trimmed.length() - 4);
     }
 
+    /**
+     * 对邮箱地址进行掩码脱敏（保留首字符与域名部分）。
+     *
+     * @param email 原始邮箱地址
+     * @return 脱敏后的邮箱地址
+     */
     public static String maskEmail(String email) {
         if (email == null || email.isBlank()) {
             return email;
@@ -125,6 +168,13 @@ public final class AuditSanitizer {
         return email.charAt(0) + "***" + email.substring(atIdx);
     }
 
+    /**
+     * 按最大长度截断长文本并附加截断标记。
+     *
+     * @param text      原始文本
+     * @param maxLength 允许保留的最大字符数
+     * @return 截断后的文本
+     */
     public static String truncate(String text, int maxLength) {
         if (text == null || text.length() <= maxLength) {
             return text;

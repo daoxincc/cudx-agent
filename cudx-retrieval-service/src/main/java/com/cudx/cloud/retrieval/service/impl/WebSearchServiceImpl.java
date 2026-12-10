@@ -32,6 +32,12 @@ public class WebSearchServiceImpl implements WebSearchService {
     private final String searxngBaseUrl;
     private final String crawl4aiBaseUrl;
 
+    /**
+     * 构造私有化联网检索与网页正文抓取服务。
+     *
+     * @param searxngBaseUrl  自托管 SearXNG 服务基础地址
+     * @param crawl4aiBaseUrl 自托管 Crawl4AI 服务基础地址
+     */
     public WebSearchServiceImpl(
             @Value("${cudx.retrieval.searxng-base-url:http://localhost:8088}") String searxngBaseUrl,
             @Value("${cudx.retrieval.crawl4ai-base-url:http://localhost:11235}") String crawl4aiBaseUrl) {
@@ -144,6 +150,12 @@ public class WebSearchServiceImpl implements WebSearchService {
         }
     }
 
+    /**
+     * 去除 URL 末尾多余的斜杠字符。
+     *
+     * @param url 原始 URL
+     * @return 去除尾部斜杠后的 URL
+     */
     private String trimSlash(String url) {
         return url != null && url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }

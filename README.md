@@ -2,20 +2,23 @@
 
 基于 **Spring Boot 4.2 + Spring Cloud Alibaba 2025.1 + Nacos 3.3 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + Vue 3 (`vue-element-plus-x`)** 的微服务级通用自主 Agent 平台。
 
+> 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md)。
+
 ## 核心架构
 
-采用 **「1 统一网关 + 5 核心业务微服务 + 1 公共模块 + Nacos 3.3 AI Registry」**：
+采用 **「1 统一网关 + 5 核心业务微服务 + 2 公共模块 + Nacos 3.3 AI Registry」**：
 
 | 模块 | 端口 | 职责 |
 | :--- | :--- | :--- |
-| `cudx-gateway` | `8090` | Spring Cloud Gateway 统一网关、JWT 鉴权、路由转发、访问日志、OpenAPI/Knife4j 聚合文档、SSE 无缓冲长连接透传 |
+| `cudx-gateway` | `8090` | Spring Cloud Gateway 统一网关、JWT 鉴权、路由转发、真实 IP/TraceId 透传、访问日志、OpenAPI/Knife4j 聚合文档、SSE 无缓冲长连接透传 |
 | `cudx-system-service` | `8095` | 系统管理与 RBAC（用户、角色、菜单、组织机构、JWT 认证、Redis 用户名缓存加速） |
 | `cudx-audit-service` | `8096` | 审计中心（Append-Only 数据变更 Diff、Agent 全链路/工具/LLM/安全护栏审计、SHA-256 防篡改哈希链、实时异常告警、冷热归档与带水印导出） |
 | `cudx-platform-admin` | `8091` | OpenAI 兼容 / 本地 Ollama 多模型管理、Ollama 能力自动发现同步、运行期模型配置下发 |
-| `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、SSE 签收回执（`ack`）、深度思考分离、会话管理（置顶/重命名/删除）、技能中心与工具调用 |
+| `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、多轮上下文记忆、SSE 签收回执（`ack`）、深度思考分离、会话管理、技能中心与工具调用 |
 | `cudx-retrieval-service` | `8093` | 私有化知识库（PDF/MD/TXT/HTML 解析切片、`pgvector` + `tsvector`/`pg_trgm` RRF 混合检索）与自托管 SearXNG + Crawl4AI（Jsoup 降级）联网检索 |
-| `cudx-common` | - | 公共 DTO（`R`、`PageResult`、`ModelRuntimeConfig`）、安全鉴权工具、OpenAPI 自动装配与 SkyWalking 轻量工具包 |
-| `cudx-agent-web` | `5173` | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 对话、知识库、模型与系统管理工作台 |
+| `cudx-common` | - | 公共契约（`R`、`PageResult`）、安全鉴权与 JWT、审计上报 SDK 与双入口风险评估器、统一 TraceId 日志转换器、Hutool Core、OpenAPI 自动装配 |
+| `cudx-common-mybatis` | - | 公共数据持久层 Starter（PostgreSQL 分页插件、`UUID` 类型处理器、`Slf4jImpl` 开发环境 SQL 日志自动装配） |
+| `cudx-agent-web` | `5173` | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 对话、知识库、模型、系统管理与审计工作台 |
 
 ## 快速启动
 

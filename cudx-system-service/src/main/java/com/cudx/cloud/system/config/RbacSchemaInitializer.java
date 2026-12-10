@@ -22,10 +22,18 @@ public class RbacSchemaInitializer {
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 构造方法，注入 JDBC 模板。
+     *
+     * @param jdbcTemplate Spring JDBC 操作模板
+     */
     public RbacSchemaInitializer(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * 应用启动后执行表结构幂等建表、兼容字段升级、外键清理及初始种子数据写入。
+     */
     @PostConstruct
     public void init() {
         jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS system_admin");
@@ -181,6 +189,9 @@ public class RbacSchemaInitializer {
         seedOrgs();
     }
 
+    /**
+     * 初始化系统内置的目录、动态路由菜单与按钮权限种子数据。
+     */
     private void seedPermissions() {
         // {permCode, permName, permType, parentCode, routePath, component, icon, sortOrder}
         List<Object[]> perms = List.of(
@@ -249,6 +260,9 @@ public class RbacSchemaInitializer {
         jdbcTemplate.update("DELETE FROM system_admin.sys_permission WHERE perm_code = 'menu:system:permissions'");
     }
 
+    /**
+     * 初始化内置角色（ADMIN/DEVELOPER/GUEST）及其默认权限绑定关系。
+     */
     private void seedRolesAndPermissions() {
         List<String> allAdminPerms = List.of(
                 "menu:chat", "menu:knowledge", "kb:create", "kb:manage", "kb:delete",
@@ -287,6 +301,53 @@ public class RbacSchemaInitializer {
         log.info("Initialized default RBAC roles, menu tree and button permissions in system_admin schema");
     }
 
+    /**
+     * 组织机构种子数据载体。
+     *
+     * @param id        机构主键 ID
+     * @param orgCode   机构编码
+     * @param orgName   机构名称
+     * @param parentId  直接上级机构 ID
+     * @param parentIds 祖先路径（逗号分隔）
+     * @param leaderId  负责人用户 ID
+     * @param phone     联系电话
+     * @param email     联系邮箱
+     * @param sortOrder 排序号
+     * @param remark    备注说明
+     */
+    private record SeedOrg(
+            UUID id,
+            String orgCode,
+            String orgName,
+            UUID parentId,
+            String parentIds,
+            UUID leaderId,
+            String phone,
+            String email,
+            int sortOrder,
+            String remark
+    ) {}
+
+    /**
+     * 演示用户种子数据载体。
+     *
+     * @param username    登录用户名
+     * @param rawPassword 初始明文密码
+     * @param nickname    用户昵称
+     * @param email       电子邮箱
+     * @param roleCode    初始绑定角色编码
+     */
+    private record SeedUser(
+            String username,
+            String rawPassword,
+            String nickname,
+            String email,
+            String roleCode
+    ) {}
+
+    /**
+     * 初始化默认演示用户账号及其角色绑定（仅在用户表为空时执行）。
+     */
     private void seedUsers() {
         Integer userCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM system_admin.sys_user WHERE tenant_id = ?",
@@ -295,12 +356,15 @@ public class RbacSchemaInitializer {
         if (userCount != null && userCount > 0) {
             return;
         }
-        insertUserWithRole("admin", "admin123", "系统管理员", "admin@cudx.local", "ADMIN");
-        insertUserWithRole("dev", "dev123", "研发工程师", "dev@cudx.local", "DEVELOPER");
-        insertUserWithRole("guest", "guest123", "普通访客", "guest@cudx.local", "GUEST");
+        insertUserWithRole(new SeedUser("admin", "admin123", "系统管理员", "admin@cudx.local", "ADMIN"));
+        insertUserWithRole(new SeedUser("dev", "dev123", "研发工程师", "dev@cudx.local", "DEVELOPER"));
+        insertUserWithRole(new SeedUser("guest", "guest123", "普通访客", "guest@cudx.local", "GUEST"));
         log.info("Initialized default RBAC users (admin/admin123, dev/dev123, guest/guest123) in system_admin.sys_user");
     }
 
+    /**
+     * 初始化默认组织机构树种子数据（仅在机构表为空时执行）。
+     */
     private void seedOrgs() {
         Integer orgCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM system_admin.sys_org WHERE tenant_id = ?",
@@ -317,13 +381,19 @@ public class RbacSchemaInitializer {
         UUID aiTeamId = UUID.randomUUID();
         UUID opsId = UUID.randomUUID();
 
-        insertOrg(rootId, "CUDX_HQ", "CUDX 智能科技总部", null, "", adminUserId, "010-88880000", "hq@cudx.local", 1, "集团总部根节点");
-        insertOrg(rdId, "CUDX_RD", "研发中心", rootId, rootId.toString(), devUserId, "010-88880001", "rd@cudx.local", 10, "核心技术与平台研发");
-        insertOrg(aiTeamId, "CUDX_RD_AI", "AI 智能体研发部", rdId, rootId + "," + rdId, devUserId, "010-88880011", "ai@cudx.local", 11, "负责 Agent 与 RAG 引擎研发");
-        insertOrg(opsId, "CUDX_OPS", "运营管理中心", rootId, rootId.toString(), adminUserId, "010-88880002", "ops@cudx.local", 20, "平台运营与客户支持");
+        insertOrg(new SeedOrg(rootId, "CUDX_HQ", "CUDX 智能科技总部", null, "", adminUserId, "010-88880000", "hq@cudx.local", 1, "集团总部根节点"));
+        insertOrg(new SeedOrg(rdId, "CUDX_RD", "研发中心", rootId, rootId.toString(), devUserId, "010-88880001", "rd@cudx.local", 10, "核心技术与平台研发"));
+        insertOrg(new SeedOrg(aiTeamId, "CUDX_RD_AI", "AI 智能体研发部", rdId, rootId + "," + rdId, devUserId, "010-88880011", "ai@cudx.local", 11, "负责 Agent 与 RAG 引擎研发"));
+        insertOrg(new SeedOrg(opsId, "CUDX_OPS", "运营管理中心", rootId, rootId.toString(), adminUserId, "010-88880002", "ops@cudx.local", 20, "平台运营与客户支持"));
         log.info("Initialized default organization tree in system_admin.sys_org");
     }
 
+    /**
+     * 按用户名查询默认租户下的用户 ID。
+     *
+     * @param username 登录用户名
+     * @return 匹配到的用户 ID，不存在时返回 {@code null}
+     */
     private UUID findUserIdByUsername(String username) {
         List<UUID> ids = jdbcTemplate.queryForList(
                 "SELECT id FROM system_admin.sys_user WHERE tenant_id = ? AND username = ? LIMIT 1",
@@ -332,16 +402,29 @@ public class RbacSchemaInitializer {
         return ids.isEmpty() ? null : ids.get(0);
     }
 
-    private void insertOrg(UUID id, String orgCode, String orgName, UUID parentId, String parentIds,
-                           UUID leaderId, String phone, String email, int sortOrder, String remark) {
+    /**
+     * 幂等插入单条组织机构种子记录。
+     *
+     * @param org 组织机构种子数据
+     */
+    private void insertOrg(SeedOrg org) {
         jdbcTemplate.update("""
                 INSERT INTO system_admin.sys_org
                     (id, tenant_id, org_code, org_name, parent_id, parent_ids, leader_id, phone, email, sort_order, status, remark)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
                 ON CONFLICT (org_code) DO NOTHING
-                """, id, DEFAULT_TENANT, orgCode, orgName, parentId, parentIds, leaderId, phone, email, sortOrder, remark);
+                """, org.id(), DEFAULT_TENANT, org.orgCode(), org.orgName(), org.parentId(), org.parentIds(),
+                org.leaderId(), org.phone(), org.email(), org.sortOrder(), org.remark());
     }
 
+    /**
+     * 幂等插入单条系统角色种子记录。
+     *
+     * @param roleCode    角色编码
+     * @param roleName    角色名称
+     * @param description 角色描述
+     * @param isAdmin     是否为管理员角色
+     */
     private void insertRole(String roleCode, String roleName, String description, boolean isAdmin) {
         jdbcTemplate.update("""
                 INSERT INTO system_admin.sys_role (id, tenant_id, role_code, role_name, description, is_admin)
@@ -350,6 +433,12 @@ public class RbacSchemaInitializer {
                 """, UUID.randomUUID(), DEFAULT_TENANT, roleCode, roleName, description, isAdmin);
     }
 
+    /**
+     * 批量幂等绑定角色与权限编码的关联关系。
+     *
+     * @param roleCode  角色编码
+     * @param permCodes 权限编码列表
+     */
     private void bindRolePermissions(String roleCode, List<String> permCodes) {
         for (String perm : permCodes) {
             jdbcTemplate.update("""
@@ -360,17 +449,22 @@ public class RbacSchemaInitializer {
         }
     }
 
-    private void insertUserWithRole(String username, String rawPassword, String nickname, String email, String roleCode) {
+    /**
+     * 幂等插入单个演示用户并绑定其初始角色。
+     *
+     * @param user 用户种子数据
+     */
+    private void insertUserWithRole(SeedUser user) {
         UUID userId = UUID.randomUUID();
         jdbcTemplate.update("""
                 INSERT INTO system_admin.sys_user (id, tenant_id, username, password_hash, nickname, email, status)
                 VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')
                 ON CONFLICT (username) DO NOTHING
-                """, userId, DEFAULT_TENANT, username, PasswordHashUtil.hash(rawPassword), nickname, email);
+                """, userId, DEFAULT_TENANT, user.username(), PasswordHashUtil.hash(user.rawPassword()), user.nickname(), user.email());
         jdbcTemplate.update("""
                 INSERT INTO system_admin.sys_user_role (id, tenant_id, user_id, role_code)
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT (tenant_id, user_id, role_code) DO NOTHING
-                """, UUID.randomUUID(), DEFAULT_TENANT, userId, roleCode);
+                """, UUID.randomUUID(), DEFAULT_TENANT, userId, user.roleCode());
     }
 }

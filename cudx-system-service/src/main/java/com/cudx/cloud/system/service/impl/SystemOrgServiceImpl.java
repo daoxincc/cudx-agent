@@ -1,5 +1,7 @@
 package com.cudx.cloud.system.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.audit.AuditReporter;
@@ -37,6 +39,13 @@ public class SystemOrgServiceImpl implements SystemOrgService {
     private final UserNameCacheService userNameCacheService;
     private final AuditReporter auditReporter;
 
+    /**
+     * 构造方法，注入组织机构 Mapper、用户名称缓存服务与审计上报器。
+     *
+     * @param orgMapper            组织机构 Mapper
+     * @param userNameCacheService 用户名称缓存服务
+     * @param auditReporter        数据变更审计上报器
+     */
     public SystemOrgServiceImpl(
             SysOrgMapper orgMapper,
             UserNameCacheService userNameCacheService,
@@ -47,6 +56,13 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         this.auditReporter = auditReporter;
     }
 
+    /**
+     * 查询组织机构树，支持按关键字和状态过滤并自动保留祖先路径与负责人名称。
+     *
+     * @param keyword 机构名称、编码或负责人模糊关键字
+     * @param status  机构状态筛选条件
+     * @return 组织机构树列表
+     */
     @Override
     public List<OrgTreeNode> listOrgTree(String keyword, String status) {
         List<SysOrgEntity> all = orgMapper.selectList(new LambdaQueryWrapper<SysOrgEntity>()
@@ -102,6 +118,12 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return buildTree(filtered, byId, leaderNameMap);
     }
 
+    /**
+     * 新增组织机构节点，校验编码唯一性、计算祖先路径并记录审计日志。
+     *
+     * @param cmd 保存组织机构命令
+     * @return 新创建的组织机构树节点
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrgTreeNode createOrg(SaveOrgCommand cmd) {
@@ -130,23 +152,23 @@ public class SystemOrgServiceImpl implements SystemOrgService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SysOrgEntity entity = new SysOrgEntity();
+        BeanUtil.copyProperties(cmd, entity);
         entity.setId(UUID.randomUUID());
         entity.setTenantId(DEFAULT_TENANT);
         entity.setOrgCode(code);
         entity.setOrgName(cmd.orgName().trim());
-        entity.setParentId(parentId);
         entity.setParentIds(parentIds);
-        entity.setLeaderId(cmd.leaderId());
         entity.setPhone(safeTrim(cmd.phone()));
         entity.setEmail(safeTrim(cmd.email()));
-        entity.setSortOrder(cmd.sortOrder() != null ? cmd.sortOrder() : 0);
+        entity.setSortOrder(ObjectUtil.defaultIfNull(cmd.sortOrder(), 0));
         entity.setStatus(normalizeStatus(cmd.status()));
         entity.setRemark(safeTrim(cmd.remark()));
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         orgMapper.insert(entity);
-        auditReporter.recordDataChange("system", "sys_org", entity.getId().toString(),
-                "CREATE", null, toOrgSnapshot(entity), "新增组织机构", null);
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "system", "sys_org", entity.getId().toString(),
+                "CREATE", null, toOrgSnapshot(entity), "新增组织机构", null));
 
         Map<UUID, String> leaderNameMap = entity.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(entity.getLeaderId()))
@@ -154,6 +176,13 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return toNode(entity, Map.of(), leaderNameMap, List.of());
     }
 
+    /**
+     * 更新组织机构信息，校验上级防环并在层级变更时级联刷新子孙节点祖先路径。
+     *
+     * @param id  组织机构 ID
+     * @param cmd 保存组织机构命令
+     * @return 更新后的组织机构树节点
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrgTreeNode updateOrg(UUID id, SaveOrgCommand cmd) {
@@ -222,14 +251,20 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         }
 
         SysOrgEntity updated = orgMapper.selectById(id);
-        auditReporter.recordDataChange("system", "sys_org", id.toString(),
-                "UPDATE", toOrgSnapshot(existing), toOrgSnapshot(updated), "编辑组织机构", null);
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "system", "sys_org", id.toString(),
+                "UPDATE", toOrgSnapshot(existing), toOrgSnapshot(updated), "编辑组织机构", null));
         Map<UUID, String> leaderNameMap = updated.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(updated.getLeaderId()))
                 : Map.of();
         return toNode(updated, Map.of(), leaderNameMap, List.of());
     }
 
+    /**
+     * 事务内级联删除指定组织机构及其所有下级子机构，并记录删除审计日志。
+     *
+     * @param id 组织机构 ID
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteOrg(UUID id) {
@@ -246,11 +281,18 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         }
         orgMapper.delete(new LambdaQueryWrapper<SysOrgEntity>()
                 .in(SysOrgEntity::getId, idsToDelete));
-        auditReporter.recordDataChange("system", "sys_org", id.toString(),
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "system", "sys_org", id.toString(),
                 "DELETE", toOrgSnapshot(existing), null,
-                "删除组织机构（含 " + descendants.size() + " 个子机构）", null);
+                "删除组织机构（含 " + descendants.size() + " 个子机构）", null));
     }
 
+    /**
+     * 将组织机构实体转换为用于审计日志记录的字段快照。
+     *
+     * @param e 组织机构实体
+     * @return 关键业务字段快照 Map，实体为空时返回 {@code null}
+     */
     private Map<String, Object> toOrgSnapshot(SysOrgEntity e) {
         if (e == null) return null;
         Map<String, Object> map = new LinkedHashMap<>();
@@ -267,6 +309,12 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return map;
     }
 
+    /**
+     * 根据自身完整祖先路径查询所有下级子孙机构实体。
+     *
+     * @param selfPath 当前节点自身路径（{@code parentIds + "," + id}）
+     * @return 所有子孙组织机构实体列表
+     */
     private List<SysOrgEntity> findDescendants(String selfPath) {
         return orgMapper.selectList(new LambdaQueryWrapper<SysOrgEntity>()
                 .eq(SysOrgEntity::getTenantId, DEFAULT_TENANT)
@@ -275,6 +323,14 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                         .likeRight(SysOrgEntity::getParentIds, selfPath + ",")));
     }
 
+    /**
+     * 将平铺的组织机构实体列表组装为多棵顶级树结构。
+     *
+     * @param entities      待组装的机构实体列表
+     * @param allById       全量机构按 ID 索引表（用于解析祖先名称）
+     * @param leaderNameMap 负责人 ID 到名称映射表
+     * @return 组织机构树根节点列表
+     */
     private List<OrgTreeNode> buildTree(List<SysOrgEntity> entities,
                                         Map<UUID, SysOrgEntity> allById,
                                         Map<UUID, String> leaderNameMap) {
@@ -300,6 +356,15 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return result;
     }
 
+    /**
+     * 递归构建单个组织机构节点及其子树。
+     *
+     * @param current       当前机构实体
+     * @param childrenMap   按父级 ID 分组的直接子节点映射
+     * @param allById       全量机构按 ID 索引表
+     * @param leaderNameMap 负责人 ID 到名称映射表
+     * @return 组装完成的组织机构树节点
+     */
     private OrgTreeNode buildSubTree(SysOrgEntity current,
                                      Map<UUID, List<SysOrgEntity>> childrenMap,
                                      Map<UUID, SysOrgEntity> allById,
@@ -312,6 +377,15 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return toNode(current, allById, leaderNameMap, childNodes);
     }
 
+    /**
+     * 将组织机构实体与子节点列表转换为树节点视图对象。
+     *
+     * @param e             组织机构实体
+     * @param allById       全量机构按 ID 索引表
+     * @param leaderNameMap 负责人 ID 到名称映射表
+     * @param children      直接子节点列表
+     * @return 组织机构树节点视图对象
+     */
     private OrgTreeNode toNode(SysOrgEntity e,
                                Map<UUID, SysOrgEntity> allById,
                                Map<UUID, String> leaderNameMap,
@@ -337,6 +411,13 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         );
     }
 
+    /**
+     * 将逗号分隔的祖先 ID 路径解析为斜杠拼接的祖先机构名称链路。
+     *
+     * @param parentIds 逗号分隔的祖先机构 ID 字符串
+     * @param allById   全量机构按 ID 索引表
+     * @return 祖先机构名称链路字符串
+     */
     private String resolveAncestorNames(String parentIds, Map<UUID, SysOrgEntity> allById) {
         if (!StringUtils.hasText(parentIds) || allById.isEmpty()) {
             return "";
@@ -351,6 +432,13 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return String.join(" / ", names);
     }
 
+    /**
+     * 在既有祖先路径后追加当前节点 ID 生成新路径。
+     *
+     * @param parentIds 既有祖先路径
+     * @param id        待追加的机构 ID
+     * @return 拼接后的祖先路径
+     */
     private String appendPath(String parentIds, UUID id) {
         if (!StringUtils.hasText(parentIds)) {
             return id.toString();
@@ -358,6 +446,12 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return parentIds.trim() + "," + id;
     }
 
+    /**
+     * 解析逗号分隔的祖先机构 ID 字符串为有序 UUID 列表，忽略非法片段。
+     *
+     * @param parentIds 逗号分隔的祖先机构 ID 字符串
+     * @return 解析后的祖先 UUID 列表
+     */
     private List<UUID> parseParentIds(String parentIds) {
         if (!StringUtils.hasText(parentIds)) {
             return List.of();
@@ -376,14 +470,33 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         return list;
     }
 
+    /**
+     * 忽略大小写判断目标字符串是否包含指定小写关键字。
+     *
+     * @param value        待检查字符串
+     * @param lowerKeyword 已转小写的关键字
+     * @return 包含返回 {@code true}，否则返回 {@code false}
+     */
     private boolean containsIgnoreCase(String value, String lowerKeyword) {
         return value != null && value.toLowerCase(Locale.ROOT).contains(lowerKeyword);
     }
 
+    /**
+     * 安全去除字符串首尾空白，入参为 {@code null} 时返回空串。
+     *
+     * @param val 原始字符串
+     * @return 去空白后的非空字符串
+     */
     private String safeTrim(String val) {
         return val == null ? "" : val.trim();
     }
 
+    /**
+     * 规范化机构状态值，仅识别 {@code DISABLED}，其余均归为 {@code ACTIVE}。
+     *
+     * @param status 原始状态字符串
+     * @return 规范化后的状态字符串
+     */
     private String normalizeStatus(String status) {
         return "DISABLED".equalsIgnoreCase(status) ? "DISABLED" : "ACTIVE";
     }

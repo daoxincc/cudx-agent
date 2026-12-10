@@ -21,20 +21,42 @@ public class RetrievalToolClient {
 
     private final RetrievalHttpClient retrievalClient;
 
+    /**
+     * 构造检索微服务内部调用客户端。
+     *
+     * @param retrievalClient 检索微服务声明式 HTTP 客户端
+     */
     public RetrievalToolClient(RetrievalHttpClient retrievalClient) {
         this.retrievalClient = retrievalClient;
     }
 
     /**
+     * 本地知识库与附件混合检索查询参数。
+     *
+     * @param query     检索关键词或自然语言问题
+     * @param kbIds     限定的知识库 ID 列表
+     * @param docIds    限定的文档 ID 列表
+     * @param sessionId 当前会话 ID
+     * @param topK      期望返回的最大结果条数
+     */
+    public record DocSearchQuery(
+            String query,
+            List<UUID> kbIds,
+            List<UUID> docIds,
+            UUID sessionId,
+            int topK
+    ) {}
+
+    /**
      * 调用本地文档 Hybrid RAG 混合检索。
      */
-    public List<CitationItem> searchDocs(String query, List<UUID> kbIds, List<UUID> docIds, UUID sessionId, int topK) {
+    public List<CitationItem> searchDocs(DocSearchQuery req) {
         Map<String, Object> body = new HashMap<>();
-        body.put("query", query);
-        body.put("topK", topK);
-        if (kbIds != null && !kbIds.isEmpty()) body.put("kbIds", kbIds);
-        if (docIds != null && !docIds.isEmpty()) body.put("docIds", docIds);
-        if (sessionId != null) body.put("sessionId", sessionId);
+        body.put("query", req.query());
+        body.put("topK", req.topK());
+        if (req.kbIds() != null && !req.kbIds().isEmpty()) body.put("kbIds", req.kbIds());
+        if (req.docIds() != null && !req.docIds().isEmpty()) body.put("docIds", req.docIds());
+        if (req.sessionId() != null) body.put("sessionId", req.sessionId());
 
         R<List<CitationItem>> resp = retrievalClient.searchDocs(body);
         return resp != null && resp.data() != null ? resp.data() : List.of();

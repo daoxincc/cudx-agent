@@ -8,6 +8,9 @@ import lombok.Data;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+/**
+ * 审计实时异常告警实体类，对应表 {@code audit_center.audit_alert}。
+ */
 @Data
 @TableName("audit_center.audit_alert")
 public class AuditAlertEntity {

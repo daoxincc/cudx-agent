@@ -10,6 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  */
 @SpringBootApplication
 public class CudxGatewayApplication {
+    /** 网关应用启动入口。 */
     public static void main(String[] args) {
         SpringApplication.run(CudxGatewayApplication.class, args);
     }

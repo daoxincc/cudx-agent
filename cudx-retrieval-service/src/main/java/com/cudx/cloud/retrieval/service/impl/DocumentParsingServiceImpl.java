@@ -58,24 +58,23 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
     /**
      * 按指定策略执行文档切片。
      *
-     * @param text           文档全文
-     * @param strategy       切片策略（RECURSIVE / MARKDOWN / PARAGRAPH / FIXED）
-     * @param chunkSize      单片目标字符数
-     * @param chunkOverlap   相邻切片重叠字符数
-     * @param customDelimiter 自定义分隔符（PARAGRAPH 策略下生效，可为空）
+     * @param request 包含原始文本、切片策略、目标大小、重叠长度及自定义分隔符的切块请求
      * @return 非空切片文本列表
      */
-    public List<String> chunkText(String text, String strategy, int chunkSize, int chunkOverlap, String customDelimiter) {
-        if (text == null || text.isBlank()) {
+    @Override
+    public List<String> chunkText(ChunkRequest request) {
+        if (request == null || request.text() == null || request.text().isBlank()) {
             return List.of();
         }
-        int safeSize = Math.max(150, chunkSize);
-        int safeOverlap = Math.max(0, Math.min(chunkOverlap, safeSize / 2));
+        String text = request.text();
+        int safeSize = Math.max(150, request.chunkSize());
+        int safeOverlap = Math.max(0, Math.min(request.chunkOverlap(), safeSize / 2));
+        String strategy = request.strategy();
         String mode = (strategy == null || strategy.isBlank()) ? "RECURSIVE" : strategy.trim().toUpperCase(Locale.ROOT);
 
         return switch (mode) {
             case "MARKDOWN" -> chunkByMarkdownHeadings(text, safeSize, safeOverlap);
-            case "PARAGRAPH" -> chunkByParagraphOrDelimiter(text, safeSize, safeOverlap, customDelimiter);
+            case "PARAGRAPH" -> chunkByParagraphOrDelimiter(text, safeSize, safeOverlap, request.customDelimiter());
             case "FIXED" -> chunkByFixedWindow(text, safeSize, safeOverlap);
             default -> chunkRecursively(text, safeSize, safeOverlap);
         };
@@ -119,8 +118,9 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
     /**
      * 兼容旧签名的默认递归切分方法。
      */
+    @Override
     public List<String> chunkText(String text, int chunkSize, int chunkOverlap) {
-        return chunkText(text, "RECURSIVE", chunkSize, chunkOverlap, null);
+        return chunkText(new ChunkRequest(text, "RECURSIVE", chunkSize, chunkOverlap, null));
     }
 
     /**
@@ -131,6 +131,14 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         return mergeWithOverlap(atomicPieces, chunkSize, chunkOverlap);
     }
 
+    /**
+     * 按分隔符优先级逐层递归切分超长文本段。
+     *
+     * @param segment  待切分文本段
+     * @param maxSize  单片最大字符数
+     * @param sepIndex 当前尝试的分隔符索引
+     * @return 满足长度限制的细粒度文本片段列表
+     */
     private List<String> recursiveSplit(String segment, int maxSize, int sepIndex) {
         String trimmed = segment.trim();
         if (trimmed.isEmpty()) {
@@ -160,6 +168,21 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
     }
 
     /**
+     * Markdown 标题区间落片上下文。
+     *
+     * @param headingStack 当前标题层级栈（元素为 [level, title]）
+     * @param chunkSize    单片目标字符数
+     * @param chunkOverlap 相邻切片重叠字符数
+     * @param out          用于收集输出切片的目标列表
+     */
+    private record MarkdownFlushContext(
+            Deque<String[]> headingStack,
+            int chunkSize,
+            int chunkOverlap,
+            List<String> out
+    ) {}
+
+    /**
      * 策略 2：Markdown 标题结构分块（保留标题上下文路径，避免撕裂代码块）。
      */
     private List<String> chunkByMarkdownHeadings(String text, int chunkSize, int chunkOverlap) {
@@ -167,6 +190,7 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         Deque<String[]> headingStack = new ArrayDeque<>(); // [level, title]
         StringBuilder currentSection = new StringBuilder();
         List<String> finalChunks = new ArrayList<>();
+        MarkdownFlushContext flushCtx = new MarkdownFlushContext(headingStack, chunkSize, chunkOverlap, finalChunks);
         boolean inCodeFence = false;
 
         for (String line : lines) {
@@ -179,7 +203,7 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
                 Matcher matcher = MD_HEADING_PATTERN.matcher(line.trim());
                 if (matcher.matches()) {
                     // 先把上一个标题区间落片
-                    flushMarkdownSection(headingStack, currentSection.toString(), chunkSize, chunkOverlap, finalChunks);
+                    flushMarkdownSection(flushCtx, currentSection.toString());
                     currentSection.setLength(0);
 
                     int level = matcher.group(1).length();
@@ -193,27 +217,34 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
             }
             currentSection.append(line).append("\n");
         }
-        flushMarkdownSection(headingStack, currentSection.toString(), chunkSize, chunkOverlap, finalChunks);
+        flushMarkdownSection(flushCtx, currentSection.toString());
         return finalChunks.isEmpty() ? chunkRecursively(text, chunkSize, chunkOverlap) : finalChunks;
     }
 
-    private void flushMarkdownSection(Deque<String[]> headingStack, String body, int chunkSize, int chunkOverlap, List<String> out) {
+    /**
+     * 将当前累积的 Markdown 标题区间正文附加标题面包屑路径后输出为切片。
+     *
+     * @param ctx  Markdown 落片上下文
+     * @param body 当前标题下的正文内容
+     */
+    private void flushMarkdownSection(MarkdownFlushContext ctx, String body) {
         String trimmedBody = body.trim();
         if (trimmedBody.isEmpty()) {
             return;
         }
+        Deque<String[]> headingStack = ctx.headingStack();
         String breadcrumb = headingStack.isEmpty()
                 ? ""
                 : headingStack.stream().map(h -> h[1]).reduce((a, b) -> a + " > " + b).orElse("");
         String prefix = breadcrumb.isEmpty() ? "" : "【" + breadcrumb + "】\n";
-        int bodyLimit = Math.max(120, chunkSize - prefix.length());
+        int bodyLimit = Math.max(120, ctx.chunkSize() - prefix.length());
 
         if (trimmedBody.length() <= bodyLimit) {
-            out.add(prefix + trimmedBody);
+            ctx.out().add(prefix + trimmedBody);
         } else {
-            List<String> subChunks = chunkRecursively(trimmedBody, bodyLimit, Math.min(chunkOverlap, bodyLimit / 3));
+            List<String> subChunks = chunkRecursively(trimmedBody, bodyLimit, Math.min(ctx.chunkOverlap(), bodyLimit / 3));
             for (String sub : subChunks) {
-                out.add(prefix + sub);
+                ctx.out().add(prefix + sub);
             }
         }
     }
@@ -292,6 +323,13 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         return merged;
     }
 
+    /**
+     * 按指定分隔符切分文本，同时将分隔符保留在对应前段末尾以维持标点完整。
+     *
+     * @param text 待切分文本
+     * @param sep  分隔符字符串
+     * @return 切分后的字符串数组
+     */
     private String[] splitKeepingDelimiter(String text, String sep) {
         List<String> parts = new ArrayList<>();
         int from = 0;
@@ -307,10 +345,22 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         return parts.toArray(new String[0]);
     }
 
+    /**
+     * 还原自定义分隔符字符串中的常见转义字符（如 {@code \n}、{@code \t}）。
+     *
+     * @param raw 原始分隔符配置
+     * @return 转义还原后的分隔符
+     */
     private String unescapeDelimiter(String raw) {
         return raw.replace("\\n", "\n").replace("\\t", "\t");
     }
 
+    /**
+     * 规范化文本换行符与多余空白字符。
+     *
+     * @param input 原始文本
+     * @return 清洗规范化后的文本
+     */
     private String normalizeWhitespace(String input) {
         if (input == null) {
             return "";

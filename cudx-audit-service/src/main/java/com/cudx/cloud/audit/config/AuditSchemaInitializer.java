@@ -17,10 +17,20 @@ public class AuditSchemaInitializer implements ApplicationRunner {
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 构造审计中心数据库 Schema 初始化器。
+     *
+     * @param jdbcTemplate JDBC 模板
+     */
     public AuditSchemaInitializer(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * 应用启动时幂等创建审计中心 Schema、表结构与索引。
+     *
+     * @param args 应用启动参数
+     */
     @Override
     public void run(ApplicationArguments args) {
         jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS audit_center");

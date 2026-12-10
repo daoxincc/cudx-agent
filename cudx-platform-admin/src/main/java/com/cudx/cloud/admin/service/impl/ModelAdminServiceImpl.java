@@ -1,5 +1,7 @@
 package com.cudx.cloud.admin.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
@@ -35,6 +37,14 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     private final AuditReporter auditReporter;
     private final RestClient restClient;
 
+    /**
+     * 构造模型管理业务服务实现类。
+     *
+     * @param jdbcTemplate     JDBC 模板
+     * @param providerMapper   模型供应商 Mapper
+     * @param definitionMapper 模型定义 Mapper
+     * @param auditReporter    审计上报组件
+     */
     public ModelAdminServiceImpl(JdbcTemplate jdbcTemplate,
                              ModelProviderMapper providerMapper,
                              ModelDefinitionMapper definitionMapper,
@@ -83,8 +93,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         providerMapper.insert(entity);
-        auditReporter.recordDataChange("platform", "model_provider", id.toString(),
-                "CREATE", null, toProviderSnapshot(entity), "新增模型供应商", null);
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "platform", "model_provider", id.toString(),
+                "CREATE", null, toProviderSnapshot(entity), "新增模型供应商", null));
         return id;
     }
 
@@ -98,8 +109,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .eq(ModelDefinitionEntity::getProviderId, providerId));
         providerMapper.deleteById(providerId);
         if (existing != null) {
-            auditReporter.recordDataChange("platform", "model_provider", providerId.toString(),
-                    "DELETE", toProviderSnapshot(existing), null, "删除模型供应商及关联模型", null);
+            auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                    "platform", "model_provider", providerId.toString(),
+                    "DELETE", toProviderSnapshot(existing), null, "删除模型供应商及关联模型", null));
         }
     }
 
@@ -120,32 +132,28 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 新增模型定义；若设为默认模型，会自动取消同用途下的其他默认标记。
      */
-    public UUID createModel(UUID providerId, String modelName, String displayName, String modelType,
-                            boolean supportsToolCalling, boolean supportsThinking, boolean isDefault) {
+    @Override
+    public UUID createModel(CreateModelCommand cmd) {
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
-        if (isDefault) {
+        if (cmd.isDefault()) {
             definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
-                    .eq(ModelDefinitionEntity::getModelType, modelType)
+                    .eq(ModelDefinitionEntity::getModelType, cmd.modelType())
                     .set(ModelDefinitionEntity::getDefaultModel, false));
         }
         ModelDefinitionEntity entity = new ModelDefinitionEntity();
+        BeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreProperties("isDefault"));
         entity.setId(id);
         entity.setTenantId("default");
-        entity.setProviderId(providerId);
-        entity.setModelName(modelName);
-        entity.setDisplayName(displayName);
-        entity.setModelType(modelType);
-        entity.setSupportsToolCalling(supportsToolCalling);
-        entity.setSupportsThinking(supportsThinking);
         entity.setContextWindow(32768);
-        entity.setDefaultModel(isDefault);
+        entity.setDefaultModel(cmd.isDefault());
         entity.setEnabled(true);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         definitionMapper.insert(entity);
-        auditReporter.recordDataChange("platform", "model_definition", id.toString(),
-                "CREATE", null, toModelSnapshot(entity), "新增模型配置", null);
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "platform", "model_definition", id.toString(),
+                "CREATE", null, toModelSnapshot(entity), "新增模型配置", null));
         return id;
     }
 
@@ -156,11 +164,18 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         ModelDefinitionEntity existing = definitionMapper.selectById(modelId);
         definitionMapper.deleteById(modelId);
         if (existing != null) {
-            auditReporter.recordDataChange("platform", "model_definition", modelId.toString(),
-                    "DELETE", toModelSnapshot(existing), null, "删除模型配置", null);
+            auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                    "platform", "model_definition", modelId.toString(),
+                    "DELETE", toModelSnapshot(existing), null, "删除模型配置", null));
         }
     }
 
+    /**
+     * 将模型供应商实体转换为审计快照 Map。
+     *
+     * @param e 模型供应商实体
+     * @return 供应商关键字段快照
+     */
     private Map<String, Object> toProviderSnapshot(ModelProviderEntity e) {
         Map<String, Object> map = new java.util.LinkedHashMap<>();
         map.put("name", e.getName());
@@ -171,6 +186,12 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         return map;
     }
 
+    /**
+     * 将模型定义实体转换为审计快照 Map。
+     *
+     * @param e 模型定义实体
+     * @return 模型定义关键字段快照
+     */
     private Map<String, Object> toModelSnapshot(ModelDefinitionEntity e) {
         Map<String, Object> map = new java.util.LinkedHashMap<>();
         map.put("providerId", e.getProviderId() != null ? e.getProviderId().toString() : null);
@@ -221,7 +242,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                             .eq(ModelDefinitionEntity::getProviderId, providerId)
                             .eq(ModelDefinitionEntity::getModelName, name));
                     if (count == null || count == 0) {
-                        createModel(providerId, name, name + " (Ollama)", modelType, supportsToolCalling, supportsThinking, false);
+                        createModel(new CreateModelCommand(
+                                providerId, name, name + " (Ollama)", modelType,
+                                supportsToolCalling, supportsThinking, false));
                     } else {
                         // 已存在时同步修正模型类型与能力标签（如将已误入库的 Embedding 模型纠正为 EMBEDDING）
                         definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()

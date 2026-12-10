@@ -43,6 +43,14 @@ public class NacosAiRegistryClient {
     private final String identityKey;
     private final String identityValue;
 
+    /**
+     * 构造 Nacos 3.3 AI Registry 客户端。
+     *
+     * @param serverAddr    Nacos 服务地址
+     * @param namespace     Nacos 命名空间 ID
+     * @param identityKey   Nacos 服务端身份鉴权请求头名称
+     * @param identityValue Nacos 服务端身份鉴权请求头值
+     */
     public NacosAiRegistryClient(
             @Value("${spring.cloud.nacos.server-addr:127.0.0.1:8848}") String serverAddr,
             @Value("${spring.cloud.nacos.discovery.namespace:public}") String namespace,
@@ -100,6 +108,12 @@ public class NacosAiRegistryClient {
         }
     }
 
+    /**
+     * 从分页响应体中解析总页数。
+     *
+     * @param resp Nacos 接口返回的原始响应 Map
+     * @return 可用总页数；未包含时返回 0
+     */
     @SuppressWarnings("unchecked")
     private int extractPagesAvailable(Map<String, Object> resp) {
         if (resp == null) return 0;
@@ -234,6 +248,12 @@ public class NacosAiRegistryClient {
         }
     }
 
+    /**
+     * 从 Nacos 下载指定技能的 ZIP 压缩包原始字节数组。
+     *
+     * @param skillName 技能名称
+     * @return ZIP 文件字节数组
+     */
     private byte[] downloadSkillZip(String skillName) {
         String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills")
                 .queryParam("namespaceId", namespace)
@@ -242,6 +262,12 @@ public class NacosAiRegistryClient {
         return withAuth(restClient.get().uri(url)).retrieve().body(byte[].class);
     }
 
+    /**
+     * 为 Nacos HTTP 请求附加身份认证请求头。
+     *
+     * @param spec RestClient 请求头构建器
+     * @return 附加鉴权头后的请求构建器
+     */
     private RestClient.RequestHeadersSpec<?> withAuth(RestClient.RequestHeadersSpec<?> spec) {
         if (identityKey != null && !identityKey.isBlank() && identityValue != null && !identityValue.isBlank()) {
             return spec.header(identityKey, identityValue);
@@ -249,6 +275,12 @@ public class NacosAiRegistryClient {
         return spec;
     }
 
+    /**
+     * 从 Nacos 分页响应体中提取 {@code data.pageItems} 列表。
+     *
+     * @param resp Nacos 接口返回的原始响应 Map
+     * @return 当前页的条目列表；无数据时返回空列表
+     */
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> extractPageItems(Map<String, Object> resp) {
         if (resp != null && resp.get("data") instanceof Map<?, ?> data
@@ -264,6 +296,12 @@ public class NacosAiRegistryClient {
         return List.of();
     }
 
+    /**
+     * 将对象安全转换为字符串，null 时返回空字符串。
+     *
+     * @param o 待转换对象
+     * @return 非 null 字符串
+     */
     private String str(Object o) {
         return o == null ? "" : String.valueOf(o);
     }

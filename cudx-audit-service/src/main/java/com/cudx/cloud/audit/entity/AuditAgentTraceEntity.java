@@ -11,6 +11,9 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+/**
+ * Agent 全链路审计轨迹实体类，对应表 {@code audit_center.audit_agent_trace}。
+ */
 @Data
 @TableName("audit_center.audit_agent_trace")
 public class AuditAgentTraceEntity {

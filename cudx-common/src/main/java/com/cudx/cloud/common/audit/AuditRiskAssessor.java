@@ -41,6 +41,12 @@ public final class AuditRiskAssessor {
         return severityOrder(a) >= severityOrder(b) ? a : b;
     }
 
+    /**
+     * 获取风险等级对应的严重度数值（数值越大风险越高）。
+     *
+     * @param level 风险等级
+     * @return 严重度序号（0-4）
+     */
     static int severityOrder(AuditRiskLevel level) {
         if (level == null) {
             return 0;

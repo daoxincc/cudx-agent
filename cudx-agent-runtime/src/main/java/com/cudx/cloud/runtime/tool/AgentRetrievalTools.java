@@ -17,6 +17,9 @@ import java.util.function.Consumer;
  */
 public final class AgentRetrievalTools {
 
+    /**
+     * 私有构造方法，禁止工具类实例化。
+     */
     private AgentRetrievalTools() {
     }
 
@@ -31,6 +34,16 @@ public final class AgentRetrievalTools {
         private final Consumer<Map<String, Object>> onThoughtStep;
         private final Consumer<CitationItem> onCitation;
 
+        /**
+         * 构造本地知识库与会话附件检索工具实例。
+         *
+         * @param client        检索微服务调用客户端
+         * @param kbIds         限定的知识库 ID 列表
+         * @param docIds        限定的附件文档 ID 列表
+         * @param sessionId     当前会话 ID
+         * @param onThoughtStep 思考步骤事件回调
+         * @param onCitation    引用来源事件回调
+         */
         public DocTools(RetrievalToolClient client,
                         List<UUID> kbIds,
                         List<UUID> docIds,
@@ -45,6 +58,12 @@ public final class AgentRetrievalTools {
             this.onCitation = onCitation;
         }
 
+        /**
+         * 检索当前会话关联的本地知识库与上传附件。
+         *
+         * @param query 检索关键词或自然语言问题
+         * @return 格式化后的检索命中片段文本
+         */
         @Tool(name = "search_docs", description = "检索当前会话关联的本地知识库与上传附件，返回最相关的文档片段及来源。")
         public String searchDocs(
                 @ToolParam(description = "用于检索知识库与附件的关键词或自然语言问题") String query) {
@@ -56,7 +75,8 @@ public final class AgentRetrievalTools {
                     "status", "RUNNING"
             ));
             try {
-                List<CitationItem> hits = client.searchDocs(query, kbIds, docIds, sessionId, 5);
+                List<CitationItem> hits = client.searchDocs(
+                        new RetrievalToolClient.DocSearchQuery(query, kbIds, docIds, sessionId, 5));
                 hits.forEach(onCitation);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
@@ -88,6 +108,13 @@ public final class AgentRetrievalTools {
         private final Consumer<Map<String, Object>> onThoughtStep;
         private final Consumer<CitationItem> onCitation;
 
+        /**
+         * 构造联网搜索与网页正文抓取工具实例。
+         *
+         * @param client        检索微服务调用客户端
+         * @param onThoughtStep 思考步骤事件回调
+         * @param onCitation    引用来源事件回调
+         */
         public WebTools(RetrievalToolClient client,
                         Consumer<Map<String, Object>> onThoughtStep,
                         Consumer<CitationItem> onCitation) {
@@ -96,6 +123,12 @@ public final class AgentRetrievalTools {
             this.onCitation = onCitation;
         }
 
+        /**
+         * 执行互联网实时搜索并返回格式化摘要结果。
+         *
+         * @param query 搜索关键词或问题
+         * @return 格式化后的网页搜索结果文本
+         */
         @Tool(name = "web_search", description = "使用联网搜索引擎查询最新实时信息（如天气、新闻、技术文档、实时数据），返回网页标题、链接与摘要。")
         public String webSearch(
                 @ToolParam(description = "搜索关键词或问题") String query) {
@@ -130,6 +163,12 @@ public final class AgentRetrievalTools {
             }
         }
 
+        /**
+         * 抓取并提取指定 URL 网页的正文内容。
+         *
+         * @param url 目标网页的完整 HTTP/HTTPS 链接
+         * @return 提取到的网页正文内容
+         */
         @Tool(name = "web_fetch", description = "抓取并阅读指定 URL 网页的正文内容，用于深入查看某条搜索结果的详细页面。")
         public String webFetch(
                 @ToolParam(description = "需要抓取的完整 http/https 网页链接") String url) {

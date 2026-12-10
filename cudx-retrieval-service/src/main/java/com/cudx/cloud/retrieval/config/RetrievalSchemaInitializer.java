@@ -15,6 +15,11 @@ public class RetrievalSchemaInitializer {
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 构造检索库表结构初始化组件。
+     *
+     * @param jdbcTemplate JDBC 模板
+     */
     public RetrievalSchemaInitializer(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }

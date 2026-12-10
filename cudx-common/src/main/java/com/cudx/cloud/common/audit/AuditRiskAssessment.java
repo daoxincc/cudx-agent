@@ -17,14 +17,34 @@ public record AuditRiskAssessment(
     public static final String SOURCE_PROMPT = "PROMPT";
     public static final String SOURCE_TOOL_CALL = "TOOL_CALL";
 
+    /**
+     * 构造低风险评估结果。
+     *
+     * @param source 评估来源（PROMPT / TOOL_CALL）
+     * @return 低风险评估结果
+     */
     public static AuditRiskAssessment low(String source) {
         return new AuditRiskAssessment(AuditRiskLevel.LOW, null, null, source);
     }
 
+    /**
+     * 构造指定等级的风险评估结果。
+     *
+     * @param level         风险等级，为 {@code null} 时默认 {@link AuditRiskLevel#LOW}
+     * @param guardrailType 命中的安全护栏类型
+     * @param detail        风险判定原因说明
+     * @param source        评估来源
+     * @return 风险评估结果
+     */
     public static AuditRiskAssessment of(AuditRiskLevel level, String guardrailType, String detail, String source) {
         return new AuditRiskAssessment(level != null ? level : AuditRiskLevel.LOW, guardrailType, detail, source);
     }
 
+    /**
+     * 判断当前评估结果是否属于高危或极高危级别。
+     *
+     * @return 为 HIGH 或 CRITICAL 时返回 {@code true}，否则返回 {@code false}
+     */
     public boolean isHighOrCritical() {
         return level == AuditRiskLevel.HIGH || level == AuditRiskLevel.CRITICAL;
     }

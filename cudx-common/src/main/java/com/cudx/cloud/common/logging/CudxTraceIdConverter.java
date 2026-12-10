@@ -15,6 +15,12 @@ public class CudxTraceIdConverter extends LogbackPatternConverter {
 
     public static final String MDC_TRACE_ID_KEY = "traceId";
 
+    /**
+     * 将日志事件转换为带 {@code TID:} 前缀的 TraceId 字符串。
+     *
+     * @param event Logback 日志事件
+     * @return 格式化后的 TraceId 标识
+     */
     @Override
     public String convert(ILoggingEvent event) {
         String swTid = super.convert(event);

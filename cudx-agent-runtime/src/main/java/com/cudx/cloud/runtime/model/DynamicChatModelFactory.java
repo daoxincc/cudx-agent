@@ -24,6 +24,11 @@ public class DynamicChatModelFactory {
 
     private final PlatformAdminHttpClient adminClient;
 
+    /**
+     * 构造动态 ChatModel 工厂。
+     *
+     * @param adminClient 平台控制面声明式 HTTP 客户端
+     */
     public DynamicChatModelFactory(PlatformAdminHttpClient adminClient) {
         this.adminClient = adminClient;
     }

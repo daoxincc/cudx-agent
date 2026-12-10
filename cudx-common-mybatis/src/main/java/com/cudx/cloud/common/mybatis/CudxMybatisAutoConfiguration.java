@@ -27,6 +27,11 @@ import java.util.UUID;
 @ConditionalOnClass(MybatisPlusInterceptor.class)
 public class CudxMybatisAutoConfiguration {
 
+    /**
+     * 注册 MyBatis-Plus 拦截器链并挂载 PostgreSQL 分页插件。
+     *
+     * @return MyBatis-Plus 拦截器实例
+     */
     @Bean
     @ConditionalOnMissingBean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
@@ -35,6 +40,11 @@ public class CudxMybatisAutoConfiguration {
         return interceptor;
     }
 
+    /**
+     * 注册 MyBatis 全局配置定制器：开启下划线转驼峰、默认 Slf4j 日志及 PostgreSQL UUID 类型处理器。
+     *
+     * @return 配置定制器回调
+     */
     @Bean
     @ConditionalOnMissingBean(name = "cudxMybatisConfigurationCustomizer")
     public ConfigurationCustomizer cudxMybatisConfigurationCustomizer() {

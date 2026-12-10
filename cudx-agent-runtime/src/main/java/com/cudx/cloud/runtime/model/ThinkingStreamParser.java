@@ -171,6 +171,12 @@ public class ThinkingStreamParser {
         }
     }
 
+    /**
+     * 判断去除前导空白后的文本是否以支持的思考起始标签开头。
+     *
+     * @param trimmed 去除前导空白后的文本
+     * @return 命中的起始标签字符串；未命中返回 null
+     */
     private String matchOpenTag(String trimmed) {
         if (trimmed.startsWith(OPEN_TAG_XML)) {
             return OPEN_TAG_XML;
@@ -184,6 +190,12 @@ public class ThinkingStreamParser {
         return null;
     }
 
+    /**
+     * 判断去除前导空白后的文本是否仍可能是某个思考起始标签的前缀。
+     *
+     * @param trimmed 去除前导空白后的文本
+     * @return 若可能是起始标签前缀则返回 true，否则返回 false
+     */
     private boolean isPotentialOpenTagPrefix(String trimmed) {
         return OPEN_TAG_XML.startsWith(trimmed)
                 || OPEN_TAG_PLAIN_LF.startsWith(trimmed)

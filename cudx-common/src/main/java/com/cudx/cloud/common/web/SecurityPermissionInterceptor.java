@@ -24,6 +24,14 @@ import java.util.Set;
  */
 public class SecurityPermissionInterceptor implements HandlerInterceptor {
 
+    /**
+     * 请求前置拦截：解析用户身份与审计上下文、注入 MDC TraceId，并执行 {@link RequirePermission} 权限校验。
+     *
+     * @param request  HTTP 请求对象
+     * @param response HTTP 响应对象
+     * @param handler  目标处理器
+     * @return 校验通过返回 {@code true}
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         UserContext context = parseUserContext(request);
@@ -61,6 +69,14 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         return true;
     }
 
+    /**
+     * 请求完成后清理线程本地的用户上下文、审计上下文及 MDC 中的 TraceId。
+     *
+     * @param request  HTTP 请求对象
+     * @param response HTTP 响应对象
+     * @param handler  目标处理器
+     * @param ex       请求处理过程中抛出的异常（可为 {@code null}）
+     */
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserContextHolder.clear();
@@ -68,6 +84,12 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
     }
 
+    /**
+     * 从 HTTP 请求头中解析 TraceId、会话 ID、客户端真实 IP 与请求路径，构建审计请求上下文。
+     *
+     * @param request HTTP 请求对象
+     * @return 审计请求上下文
+     */
     private AuditRequestContext parseAuditRequestContext(HttpServletRequest request) {
         String traceId = request.getHeader("X-Trace-Id");
         if (traceId == null || traceId.isBlank()) {
@@ -92,6 +114,12 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         return new AuditRequestContext(traceId, clientIp, uri, sessionId);
     }
 
+    /**
+     * 从网关透传的身份与权限请求头中解析构建当前用户上下文。
+     *
+     * @param request HTTP 请求对象
+     * @return 用户上下文对象
+     */
     private UserContext parseUserContext(HttpServletRequest request) {
         String userId = request.getHeader(AuthHeaderConstants.HEADER_USER_ID);
         String username = request.getHeader(AuthHeaderConstants.HEADER_USER_NAME);
@@ -106,6 +134,13 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         return new UserContext(userId, username, tenantId, roles, permissions, admin);
     }
 
+    /**
+     * 将逗号分隔的请求头值拆分为不可变集合。
+     *
+     * @param header    原始请求头字符串
+     * @param uppercase 是否转为全大写
+     * @return 去空白后的不可变集合
+     */
     private Set<String> splitHeader(String header, boolean uppercase) {
         Set<String> set = new LinkedHashSet<>();
         if (header != null && !header.isBlank()) {

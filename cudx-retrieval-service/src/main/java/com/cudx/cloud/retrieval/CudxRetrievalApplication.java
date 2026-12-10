@@ -16,6 +16,11 @@ import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
 @MapperScan("com.cudx.cloud.retrieval.**.mapper")
 public class CudxRetrievalApplication {
 
+    /**
+     * 微服务主入口方法。
+     *
+     * @param args 启动参数
+     */
     public static void main(String[] args) {
         SpringApplication.run(CudxRetrievalApplication.class, args);
     }

@@ -10,6 +10,9 @@ import lombok.Data;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+/**
+ * 数据变更审计实体类，对应表 {@code audit_center.audit_data_change}。
+ */
 @Data
 @TableName("audit_center.audit_data_change")
 public class AuditDataChangeEntity {

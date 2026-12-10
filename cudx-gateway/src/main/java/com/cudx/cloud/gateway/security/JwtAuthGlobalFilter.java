@@ -46,12 +46,24 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
 
     private final String jwtSecret;
 
+    /**
+     * 构造网关全局 JWT 鉴权过滤器。
+     *
+     * @param jwtSecret 用于校验 JWT 签名的密钥
+     */
     public JwtAuthGlobalFilter(
             @Value("${cudx.auth.jwt-secret:" + AuthHeaderConstants.DEFAULT_JWT_SECRET + "}") String jwtSecret
     ) {
         this.jwtSecret = jwtSecret;
     }
 
+    /**
+     * 执行网关全局鉴权：剥离外部伪造身份头、拦截内部审计路径、放行白名单并校验 JWT 透传可信身份头。
+     *
+     * @param exchange 当前请求交换上下文
+     * @param chain    网关过滤器链
+     * @return 异步完成信号
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
@@ -103,6 +115,12 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         return chain.filter(exchange.mutate().request(authedRequest).build());
     }
 
+    /**
+     * 判断请求路径是否位于免登录白名单中（登录、健康检查、Swagger 文档等）。
+     *
+     * @param path 请求路径
+     * @return 命中白名单返回 {@code true}
+     */
     private boolean isWhitelisted(String path) {
         if (path == null) return false;
         return path.equals("/api/v1/auth/login")
@@ -118,6 +136,12 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 || path.contains("/v3/api-docs/");
     }
 
+    /**
+     * 从 {@code Authorization: Bearer ...} 请求头或 {@code access_token} 查询参数中提取 JWT 令牌。
+     *
+     * @param request 网关入站请求
+     * @return 提取到的 JWT 字符串，未提供时返回 {@code null}
+     */
     private String extractToken(ServerHttpRequest request) {
         String authHeader = request.getHeaders().getFirst(AuthHeaderConstants.AUTHORIZATION);
         if (authHeader != null && authHeader.startsWith(AuthHeaderConstants.BEARER_PREFIX)) {
@@ -127,6 +151,12 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         return queryToken != null ? queryToken.trim() : null;
     }
 
+    /**
+     * 向客户端写入 401 未认证 JSON 错误响应。
+     *
+     * @param response 网关响应对象
+     * @return 异步写出完成信号
+     */
     private Mono<Void> writeUnauthorized(ServerHttpResponse response) {
         response.setStatusCode(HttpStatus.UNAUTHORIZED);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
@@ -134,6 +164,12 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         return response.writeWith(Mono.just(buffer));
     }
 
+    /**
+     * 向客户端写入 403 禁止访问内部接口的 JSON 错误响应。
+     *
+     * @param response 网关响应对象
+     * @return 异步写出完成信号
+     */
     private Mono<Void> writeForbidden(ServerHttpResponse response) {
         response.setStatusCode(HttpStatus.FORBIDDEN);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
@@ -141,6 +177,13 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         return response.writeWith(Mono.just(buffer));
     }
 
+    /**
+     * 临时注入当前请求的 TraceId 到 MDC 后输出警告日志。
+     *
+     * @param exchange 当前请求交换上下文
+     * @param format   日志模板
+     * @param args     日志参数
+     */
     private void logWarnWithTrace(ServerWebExchange exchange, String format, Object... args) {
         String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
         if (traceId != null && !traceId.isBlank()) {
@@ -153,6 +196,11 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         }
     }
 
+    /**
+     * 返回过滤器执行顺序（位于业务路由转发前的高优先级）。
+     *
+     * @return 过滤器优先级序号
+     */
     @Override
     public int getOrder() {
         return -100;

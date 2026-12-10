@@ -29,6 +29,12 @@ public class NacosAiAssetController {
     private final NacosAiRegistryClient registryClient;
     private final RoleSkillAuthClient roleSkillAuthClient;
 
+    /**
+     * 构造技能与 AI 资产访问控制器。
+     *
+     * @param registryClient      Nacos AI 资产注册中心客户端
+     * @param roleSkillAuthClient 角色技能权限客户端
+     */
     public NacosAiAssetController(NacosAiRegistryClient registryClient,
                                   RoleSkillAuthClient roleSkillAuthClient) {
         this.registryClient = registryClient;

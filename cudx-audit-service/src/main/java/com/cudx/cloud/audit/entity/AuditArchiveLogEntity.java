@@ -8,6 +8,9 @@ import lombok.Data;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+/**
+ * 审计冷热分离归档记录实体类，对应表 {@code audit_center.audit_archive_log}。
+ */
 @Data
 @TableName("audit_center.audit_archive_log")
 public class AuditArchiveLogEntity {

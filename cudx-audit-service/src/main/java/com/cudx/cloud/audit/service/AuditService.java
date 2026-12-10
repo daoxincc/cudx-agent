@@ -1,5 +1,7 @@
 package com.cudx.cloud.audit.service;
 
+import com.cudx.cloud.audit.dto.AgentTraceQuery;
+import com.cudx.cloud.audit.dto.DataChangeQuery;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.common.api.PageResult;
@@ -13,8 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * 审计中心核心业务接口，提供数据变更与 Agent 全链路审计写入、查询、防篡改校验、告警处置、归档与合规导出能力。
+ */
 public interface AuditService {
 
+    /**
+     * 数据变更审计视图对象。
+     */
     record DataChangeView(
             UUID id,
             Long seqNo,
@@ -42,6 +50,9 @@ public interface AuditService {
             OffsetDateTime createdAt
     ) {}
 
+    /**
+     * Agent 全链路审计轨迹视图对象。
+     */
     record AgentTraceView(
             UUID id,
             Long seqNo,
@@ -87,6 +98,9 @@ public interface AuditService {
             OffsetDateTime createdAt
     ) {}
 
+    /**
+     * 单条审计哈希链完整性校验报告。
+     */
     record IntegrityChainReport(
             String chainName,
             long totalChecked,
@@ -96,6 +110,9 @@ public interface AuditService {
             String message
     ) {}
 
+    /**
+     * 审计防篡改双链完整性校验汇总结果。
+     */
     record IntegrityVerifyResult(
             boolean allIntact,
             OffsetDateTime verifiedAt,
@@ -103,6 +120,9 @@ public interface AuditService {
             IntegrityChainReport agentTraceChain
     ) {}
 
+    /**
+     * 审计中心看板统计概览指标。
+     */
     record DashboardStats(
             long totalDataChanges,
             long todayDataChanges,
@@ -116,78 +136,122 @@ public interface AuditService {
             Map<String, Long> riskDistribution
     ) {}
 
+    /**
+     * 合规导出文件载荷。
+     */
     record ExportPayload(
             String filename,
             String contentType,
             byte[] content
     ) {}
 
+    /**
+     * 追加写入数据变更审计记录并计算哈希链。
+     *
+     * @param request 数据变更审计上报请求
+     * @return 新建审计记录 ID
+     */
     UUID recordDataChange(DataChangeAuditRequest request);
 
+    /**
+     * 追加写入 Agent 审计事件、计算哈希链并触发实时告警检测。
+     *
+     * @param request Agent 审计事件上报请求
+     * @return 新建审计记录 ID
+     */
     UUID recordAgentEvent(AgentAuditEventRequest request);
 
-    PageResult<DataChangeView> queryDataChanges(
-            String bizModule,
-            String bizTable,
-            String bizId,
-            String action,
-            String actorType,
-            String actorName,
-            String traceId,
-            OffsetDateTime startTime,
-            OffsetDateTime endTime,
-            int pageNum,
-            int pageSize
-    );
+    /**
+     * 分页查询数据变更审计记录。
+     *
+     * @param query 查询条件
+     * @return 数据变更审计分页结果
+     */
+    PageResult<DataChangeView> queryDataChanges(DataChangeQuery query);
 
-    PageResult<AgentTraceView> queryAgentTraces(
-            String sessionId,
-            String traceId,
-            String stepType,
-            String riskLevel,
-            String modelName,
-            String actorName,
-            Boolean blocked,
-            OffsetDateTime startTime,
-            OffsetDateTime endTime,
-            int pageNum,
-            int pageSize
-    );
+    /**
+     * 分页查询 Agent 审计轨迹记录。
+     *
+     * @param query 查询条件
+     * @return Agent 审计轨迹分页结果
+     */
+    PageResult<AgentTraceView> queryAgentTraces(AgentTraceQuery query);
 
+    /**
+     * 按会话 ID 查询 Agent 全链路时间轴。
+     *
+     * @param sessionId 会话 ID
+     * @return 按序列号升序排列的轨迹视图列表
+     */
     List<AgentTraceView> getSessionTimeline(String sessionId);
 
+    /**
+     * 获取审计中心统计看板指标。
+     *
+     * @return 看板统计数据
+     */
     DashboardStats getDashboardStats();
 
+    /**
+     * 校验数据变更链与 Agent 轨迹链的哈希完整性。
+     *
+     * @return 完整性校验结果
+     */
     IntegrityVerifyResult verifyIntegrity();
 
+    /**
+     * 分页查询实时异常告警记录。
+     *
+     * @param status    告警状态（可选）
+     * @param alertType 告警类型（可选）
+     * @param pageNum   页码，从 1 开始
+     * @param pageSize  每页条数
+     * @return 告警分页结果
+     */
     PageResult<AuditAlertEntity> queryAlerts(String status, String alertType, int pageNum, int pageSize);
 
+    /**
+     * 处置指定异常告警并记录处理人与处理备注。
+     *
+     * @param alertId   告警 ID
+     * @param status    目标状态（ACKNOWLEDGED / RESOLVED / IGNORED）
+     * @param comment   处理备注
+     * @param handledBy 处理人用户名
+     * @return 更新后的告警实体
+     */
     AuditAlertEntity handleAlert(UUID alertId, String status, String comment, String handledBy);
 
+    /**
+     * 查询所有冷热分离归档历史日志。
+     *
+     * @return 按创建时间倒序排列的归档日志列表
+     */
     List<AuditArchiveLogEntity> listArchiveLogs();
 
+    /**
+     * 执行冷热分离归档，将超过保留天数的未归档审计数据导出至归档文件并标记已归档。
+     *
+     * @param retentionDays 热数据保留天数（为空或非正数时使用默认配置）
+     * @param triggeredBy   触发人或调度任务标识
+     * @return 本次生成的归档日志列表
+     */
     List<AuditArchiveLogEntity> runArchive(Integer retentionDays, String triggeredBy);
 
-    ExportPayload exportDataChanges(
-            String format,
-            String bizModule,
-            String action,
-            String actorName,
-            String traceId,
-            OffsetDateTime startTime,
-            OffsetDateTime endTime,
-            String exporter
-    );
+    /**
+     * 带水印合规导出数据变更审计日志。
+     *
+     * @param query    查询与导出格式参数
+     * @param exporter 导出操作人
+     * @return 导出文件载荷
+     */
+    ExportPayload exportDataChanges(DataChangeQuery query, String exporter);
 
-    ExportPayload exportAgentTraces(
-            String format,
-            String sessionId,
-            String traceId,
-            String stepType,
-            String riskLevel,
-            Boolean blocked,
-            OffsetDateTime startTime,
-            OffsetDateTime endTime,
-            String exporter
-    );
+    /**
+     * 带水印合规导出 Agent 审计轨迹日志。
+     *
+     * @param query    查询与导出格式参数
+     * @param exporter 导出操作人
+     * @return 导出文件载荷
+     */
+    ExportPayload exportAgentTraces(AgentTraceQuery query, String exporter);
 }

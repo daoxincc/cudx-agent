@@ -44,6 +44,12 @@ public class EmbeddingClient {
             }
     );
 
+    /**
+     * 构造文本向量化客户端。
+     *
+     * @param ollamaBaseUrl  本地 Ollama 服务基础地址
+     * @param embeddingModel 向量化模型名称
+     */
     public EmbeddingClient(
             @Value("${cudx.retrieval.ollama-base-url:http://127.0.0.1:11434}") String ollamaBaseUrl,
             @Value("${cudx.retrieval.embedding-model:nomic-embed-text:latest}") String embeddingModel) {

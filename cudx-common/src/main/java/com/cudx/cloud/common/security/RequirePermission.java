@@ -26,8 +26,13 @@ public @interface RequirePermission {
      */
     MatchMode mode() default MatchMode.ANY;
 
+    /**
+     * 多权限码校验匹配模式枚举。
+     */
     enum MatchMode {
+        /** 满足任意一个权限码即放行 */
         ANY,
+        /** 必须同时满足全部权限码才放行 */
         ALL
     }
 }

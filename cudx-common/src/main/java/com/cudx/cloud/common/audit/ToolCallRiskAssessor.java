@@ -71,6 +71,13 @@ public final class ToolCallRiskAssessor {
         return pickHigher(nameRisk, argsRisk);
     }
 
+    /**
+     * 基于工具名称语义及入参上下文评估调用风险等级。
+     *
+     * @param toolName 工具名称
+     * @param rawArgs  扁平化后的入参文本
+     * @return 风险评估结果
+     */
     private static AuditRiskAssessment assessByToolName(String toolName, String rawArgs) {
         if (toolName.isEmpty()) {
             return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
@@ -119,6 +126,13 @@ public final class ToolCallRiskAssessor {
         return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
     }
 
+    /**
+     * 基于入参内容识别破坏性命令、敏感路径或凭据访问风险。
+     *
+     * @param toolName 工具名称
+     * @param rawArgs  扁平化后的入参文本
+     * @return 风险评估结果
+     */
     private static AuditRiskAssessment assessByArgs(String toolName, String rawArgs) {
         if (rawArgs.isEmpty()) {
             return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
@@ -142,10 +156,23 @@ public final class ToolCallRiskAssessor {
         return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
     }
 
+    /**
+     * 从两个风险评估结果中选取严重度较高的一项。
+     *
+     * @param a 评估结果 A
+     * @param b 评估结果 B
+     * @return 风险等级较高的评估结果
+     */
     private static AuditRiskAssessment pickHigher(AuditRiskAssessment a, AuditRiskAssessment b) {
         return AuditRiskAssessor.severityOrder(a.level()) >= AuditRiskAssessor.severityOrder(b.level()) ? a : b;
     }
 
+    /**
+     * 将嵌套的 Map/Collection 入参递归展平为可正则匹配的文本串。
+     *
+     * @param obj 任意入参对象
+     * @return 展平后的文本表示
+     */
     private static String flattenArgs(Object obj) {
         if (obj == null) {
             return "";

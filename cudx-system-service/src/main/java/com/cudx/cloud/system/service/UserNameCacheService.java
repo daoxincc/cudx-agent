@@ -12,18 +12,32 @@ import java.util.UUID;
  */
 public interface UserNameCacheService {
 
-    /** 预热全量用户 ID -> 名称映射到 Redis */
+    /**
+     * 预热全量用户 ID 到名称映射到 Redis。
+     */
     void warmUpAll();
 
-    /** 写入或更新单个用户名称缓存 */
+    /**
+     * 写入或更新单个用户名称缓存。
+     *
+     * @param userId      用户 ID
+     * @param displayName 用户展示名称
+     */
     void putUserName(UUID userId, String displayName);
 
-    /** 删除单个用户名称缓存 */
+    /**
+     * 删除单个用户名称缓存。
+     *
+     * @param userId 用户 ID
+     */
     void evictUserName(UUID userId);
 
     /**
      * 批量按用户 ID 查询用户名称：
      * 优先从 Redis Hash 批量获取，未命中部分回源数据库并自动回填缓存。
+     *
+     * @param userIds 用户 ID 集合
+     * @return 用户 ID 到展示名称的映射表
      */
     Map<UUID, String> batchGetUserNames(Collection<UUID> userIds);
 }

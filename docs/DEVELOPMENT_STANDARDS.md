@@ -1,0 +1,196 @@
+# CUDX Agent 产品前后端开发规范
+
+本文档沉淀了 **CUDX Agent** 微服务平台的架构约定、编码标准与交付检查清单。所有新增功能、模块扩展与重构均须严格遵循本规范，确保代码达到产品级质量与长期可维护性。
+
+---
+
+## 一、总体原则与技术栈基线
+
+| 维度 | 基线版本 / 选型 | 说明 |
+| :--- | :--- | :--- |
+| 后端基础 | Java 21、Spring Boot 4.2.0、Spring Cloud 2025.1.0、Spring Cloud Alibaba 2025.1.0.0 | 开启虚拟线程（`spring.threads.virtual.enabled=true`）与 `-parameters` |
+| AI 框架 | Spring AI 2.1.0、Spring AI Alibaba 2.1.0.1 | 支持 OpenAI 兼容与本地 Ollama 动态路由 |
+| 持久层 | PostgreSQL（`pgvector` + `tsvector` + `pg_trgm`）、MyBatis-Plus 3.5.18.1、Redis | 统一引入 `cudx-common-mybatis` |
+| 工具与文档 | Hutool Core 5.8.35、SpringDoc OpenAPI 3 + Knife4j 4.5.0、SkyWalking Toolkit 9.4.0 | 网关统一聚合 `/doc.html` |
+| 前端基础 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x` | 包管理器统一使用 `pnpm` |
+
+**核心产品化红线：**
+1. **禁止 POC 思维**：不写硬编码绕过逻辑（如管理员硬编码放行）、不留死代码与临时兜底接口。
+2. **基础设施隐身原则**：严禁在前端页面、提示词、工具描述、思考过程或报错信息中向终端用户暴露 Nacos、AI Registry、内部微服务地址等底层基础设施信息。
+3. **双端强鉴权**：所有受控功能必须同时实现前端 `<AuthPermission>` 控制与后端 `@RequirePermission` 强制校验。
+
+---
+
+## 二、后端开发规范（Java 21 + 阿里 P3C）
+
+### 2.1 模块划分与包结构
+
+根包名统一为 **`com.cudx.cloud`**，新增微服务须按以下标准分层（禁止使用 `api` 替代 `controller`）：
+
+```text
+com.cudx.cloud.<module>
+├── Cudx<Module>Application.java   // 启动类，数据库服务在此标注 @MapperScan("com.cudx.cloud.<module>.**.mapper")
+├── controller/                    // REST/SSE 控制器，仅做参数绑定、鉴权与响应封装
+├── service/                       // 业务接口与 Command/Query/VO Record 定义
+│   └── impl/                      // 业务实现类
+├── mapper/                        // MyBatis-Plus Mapper 接口（继承 BaseMapper<T>）
+├── entity/                        // 数据库表实体类
+├── dto/                           // 供 @ModelAttribute / @RequestBody 绑定的入参对象
+├── client/                        // 跨微服务 HTTP / 外部模型客户端
+└── config/                        // Schema 初始化、组件配置等
+```
+
+公共模块职责边界：
+- **`cudx-common`**：统一响应（`R<T>`、`PageResult<T>`）、全局异常、JWT/权限拦截器、审计上报 SDK、风险双评估器、Logback `CudxTraceIdConverter`、Hutool Core。
+- **`cudx-common-mybatis`**：独立数据持久层 Starter，自动装配 PostgreSQL 分页拦截器、`PostgresUuidTypeHandler` 与默认 `Slf4jImpl`；**严禁在业务微服务中重复编写 `MybatisPlusConfig.java`**，且 `cudx-gateway`（WebFlux）不得引入该模块。
+
+### 2.2 数据库与 MyBatis-Plus 规范
+
+1. **严禁物理外键**：表结构设计中**禁止**使用 `FOREIGN KEY` / `REFERENCES`，表间级联删除与一致性约束统一在 Service 层 `@Transactional(rollbackFor = Exception.class)` 事务内维护。
+2. **主键与 Schema**：
+   - 各微服务独占 Schema（如 `system_admin`、`platform_admin`、`agent_runtime`、`retrieval`、`audit_center`）；
+   - 主键统一使用 `UUID`（PostgreSQL `DEFAULT gen_random_uuid()`，严禁依赖 `uuid_generate_v4()`），MyBatis-Plus 主键策略统一 `IdType.INPUT`。
+3. **层级树与缓存加速**：
+   - 树形数据表（如组织机构 `sys_org`）必须保存 `parent_ids` 祖先路径字段（根节点为空串 `""`，前端展示为 `-`）；
+   - 高频跨实体名称翻译（如负责人 `leader_id` → 用户名称）通过 Redis 批量缓存拼接返回，避免循环单条查库（N+1）。
+4. **统一使用 MyBatis-Plus**：
+   - 业务 CRUD、分页、聚合查询（`SUM` / `GROUP BY`）统一通过 Mapper（`LambdaQueryWrapper` / `@Select`）完成；
+   - `JdbcTemplate` 仅允许用于启动期 Schema/表结构幂等初始化（DDL）或 `pgvector` 特殊向量语句，业务 Service 中禁止混用 `JdbcTemplate` 执行常规查询；
+   - 禁止使用 `.last("LIMIT " + n)` 字符串拼接 SQL，分页与限量查询一律使用 `selectPage(new Page<>(1, n, false), wrapper)`；
+   - 禁止 `SELECT *`。
+5. **开发环境 SQL 日志**：
+   - `cudx-common-mybatis` 默认配置 `Slf4jImpl`；各数据库服务在 `logback-spring.xml` 的 `<springProfile name="!prod">` 中开启 `com.cudx.cloud.<module>.mapper` 为 `DEBUG`，使 SQL 日志携带 `[服务名]` 与 `[TID:<TraceId>]`，`prod` 环境自动静默。
+
+### 2.3 阿里巴巴 Java 开发手册（P3C）强制落地项
+
+1. **方法参数上限（≤ 4 个）**：
+   - 任何控制器、Service、工具或私有辅助方法，参数个数**不得超过 4 个**；
+   - 超过 4 个时，GET 查询/表单上传封装为 `@Data` DTO 配合 `@ModelAttribute` 绑定，内部业务与写入操作封装为 `record`（`*Command` / `*Query` / `*Context`）。
+2. **事务回滚声明**：
+   - 所有 `@Transactional` 必须显式指定 **`@Transactional(rollbackFor = Exception.class)`**，禁止裸写 `@Transactional`。
+3. **POJO 布尔字段命名**：
+   - Entity 与 POJO 中布尔属性**严禁使用 `is` 前缀**（如 `isPinned`、`isDefault`、`isAdmin`）；
+   - 若数据库列名为 `is_xxx`，实体字段命名为 `xxx` 并通过 `@TableField("is_xxx")` 显式映射。
+4. **导入规范**：
+   - **严禁通配符导入**（`import java.util.*;`、`import org.springframework.web.bind.annotation.*;` 等），必须显式导入具体类。
+5. **并发与资源生命周期**：
+   - 禁止使用 `Executors.newFixedThreadPool` / `newCachedThreadPool`；
+   - 虚拟线程执行器必须指定有意义的线程名前缀（如 `Thread.ofVirtual().name("cudx-xxx-", 0).factory()`），并在 Bean 销毁时通过 `AutoCloseable` 或 `@PreDestroy` 调用 `shutdown()` 优雅停机；
+   - `ThreadLocal` 必须在拦截器 `afterCompletion` 或 `finally` 块中调用 `remove()` 清理。
+6. **异常与日志规范**：
+   - 禁止 `System.out`、`System.err`、`e.printStackTrace()`；
+   - 禁止宽泛 `catch (Throwable)` 吞掉 JVM `Error`，反射/可选依赖降级应精确捕获 `LinkageError | RuntimeException` 或 `Exception`；
+   - 日志一律使用 SLF4J `{}` 占位符，禁止字符串 `+` 拼接，异常对象作为最后一个参数传入。
+7. **对象拷贝简化**：
+   - DTO / Command / Record 向 Entity 批量赋值时，优先使用 Hutool `BeanUtil.copyProperties(src, target, CopyOptions)` + `StrUtil.blankToDefault` + `ObjectUtil.defaultIfNull`；
+   - 类型不一致字段（如 `Map`/`List` 与 JSON `String`）必须在 `CopyOptions.setIgnoreProperties(...)` 中显式排除并单独赋值。
+8. **完整中文 Javadoc 注释**：
+   - 所有 `interface` 方法、`record` 定义及内部方法、`impl` 业务方法、Controller 接口与核心私有辅助方法均须具备简洁准确的中文 `/** ... */` Javadoc 注释。
+
+### 2.4 接口契约、安全与可观测性
+
+1. **统一响应与 Jackson 3 兼容**：
+   - 普通接口统一返回 `R<T>`，分页接口统一返回 `PageResult<T>`；
+   - Spring Boot 4.x（Jackson 3）默认开启 `FAIL_ON_NULL_FOR_PRIMITIVES`，请求体 `record` 中所有可选布尔/数值字段必须使用包装类型（`Boolean`、`Integer`）。
+2. **网关过滤器链顺序**（`cudx-gateway`）：
+   - `SkyWalkingTraceIdGlobalFilter`（`HIGHEST_PRECEDENCE`）：优先取 SkyWalking `TraceContext.traceId()`，未挂载 Agent 时通过 Hutool `IdUtil.getSnowflakeNextIdStr()` 生成兜底 TraceId 并写入请求头与响应头 `X-Trace-Id`；
+   - `ClientIpGlobalFilter`（`HIGHEST_PRECEDENCE + 1`）：独立解析并规范化真实客户端 IP（IPv6 回环转 `127.0.0.1`），透传 `X-Real-IP`；
+   - `AccessLogGlobalFilter`（`HIGHEST_PRECEDENCE + 2`）：非阻塞访问日志，自动脱敏敏感 Query 参数；
+   - `JwtAuthGlobalFilter`（`-100`）：剥离客户端伪造 `X-User-*` 头、拦截外部访问 `/api/v1/audit/internal/**`、校验 JWT 并透传可信身份头。
+3. **RBAC 权限刷新**：
+   - `GET /api/v1/auth/me` 根据最新数据库权限签发新 JWT 并通过响应头 `X-Refresh-Token` 返回，避免角色权限调整后旧 Token 触发 403。
+4. **日志与 SkyWalking 规范**：
+   - 每个微服务维护独立的 `src/main/resources/logback-spring.xml`（不在 `cudx-common` 放公共 `logback-spring.xml`，严禁开启 `scan="true"`）；
+   - `%tid` 统一使用 `com.cudx.cloud.common.logging.CudxTraceIdConverter`（有 Agent 打 SkyWalking TraceId，无 Agent 打 MDC 雪花 TraceId，兼容 `AsyncAppender`）；
+   - 非 `prod` 仅输出控制台；`prod` 启用按天切分的异步文件日志（`maxHistory=365`）。
+5. **审计与风险评估规范**：
+   - 核心配置与数据表的增删改操作统一通过 `AuditReporter.recordDataChange(DataChangeCommand)` 异步上报，自动脱敏并计算字段级 Diff；
+   - Agent 对话与工具调用通过 `AuditReporter.recordAgentEvent(...)` 上报，风险分级统一走双评估入口：`AuditRiskAssessor.assessPrompt(...)`（Prompt 意图）与 `AuditRiskAssessor.assessToolCall(...)`（Tool/MCP 能力与入参）；
+   - 审计表采用 Append-Only + SHA-256 哈希链设计，严禁提供任何修改/删除审计日志的接口，JSON 快照列使用 PostgreSQL `TEXT`（不用 `JSONB`）保证哈希确定性。
+6. **Swagger / Knife4j 与容器化**：
+   - 所有 Controller 标注 `@Tag`、`@Operation`，并在网关 `application.yml` 中配置聚合路由与 `springdoc.swagger-ui.urls`；
+   - 新增微服务须同步提供多阶段 `Dockerfile`（基于 `maven:3.9.9-eclipse-temurin-21-alpine` + `eclipse-temurin:21-jre-alpine`、非 root `cudx` 用户、默认 `prod`、支持 `SKYWALKING_ENABLED` 可选挂载），并更新根 `pom.xml` 与 `README.md`。
+
+---
+
+## 三、前端开发规范（Vue 3 + TypeScript + Element Plus）
+
+### 3.1 目录与文件组织
+
+```text
+cudx-agent-web/src
+├── api/                           // 按业务域拆分 API 模块（auth.ts / system.ts / audit.ts 等）
+│   └── http.ts                    // Axios 统一封装（Token 注入、X-Refresh-Token 自动刷新、错误处理）
+├── components/                    // 仅放置跨页面复用的通用基础组件
+│   ├── AuthPermission.vue         // 按钮级权限控制组件
+│   ├── DataTable.vue              // 通用数据表格（内置分页/树形/检索插槽与查询函数托管）
+│   ├── SidebarMenuItem.vue        // 递归侧边栏菜单项
+│   └── UserSelector.vue           // 通用选人组件
+├── layout/                        // vue-admin-template 风格主框架（侧边栏 + 顶栏 + 主内容区）
+├── router/
+│   ├── index.ts                   // 静态路由、动态路由注册与防闪烁导航守卫
+│   └── viewComponentMap.ts        // 后端菜单 component 标识 -> 前端视图组件的唯一映射表
+├── stores/                        // Pinia 状态管理（auth.ts 等）
+└── views/                         // 严格按「模块 / 功能 / Index.vue (+ Form.vue)」组织
+    ├── system/
+    │   ├── users/Index.vue
+    │   ├── roles/Index.vue
+    │   ├── menus/Index.vue
+    │   └── orgs/Index.vue
+    ├── audit/
+    │   ├── overview/Index.vue
+    │   ├── data-changes/Index.vue
+    │   └── agent-traces/Index.vue
+    └── ...
+```
+
+**强约束：**
+- 业务页面内的局部表单、弹窗、详情抽屉写在对应 `views/<模块>/<功能>/` 目录下（如 `Form.vue`），**不要**把仅单页使用的面板抽到 `src/components/` 中污染公共组件目录。
+- 新增菜单页面时，必须在 `src/router/viewComponentMap.ts` 中注册对应组件标识，并与后端 `RbacSchemaInitializer` 中的 `component` 字段保持一致。
+
+### 3.2 布局、组件与交互规范
+
+1. **零全局滚动条原则**：
+   - 页面整体采用 `height: 100%; display: flex; flex-direction: column; overflow: hidden;` 架构，主内容区与表格/消息列表在各自容器内部滚动，禁止出现浏览器窗口级双滚动条。
+2. **弹窗化编辑**：
+   - 新增、编辑表单统一使用 `el-dialog` 弹窗承载（详情时间轴类展示可使用 `el-drawer`），提交后自动刷新表格。
+3. **通用表格托管（`DataTable.vue`）**：
+   - 列表页统一使用 `DataTable` 组件，直接传入 `fetchApi` 查询方法与 `query` 条件对象，检索栏与工具栏通过插槽传入；
+   - `pagination: true` 时由组件自动托管 `pageNum`/`pageSize`/`total` 分页状态，业务代码无需重复声明分页变量；
+   - `pagination: false` 且为树形数据时由组件自动适配树表展示。
+4. **选人组件复用（`UserSelector.vue`）**：
+   - 所有需要选择用户的业务字段（如组织机构负责人、审批人等）统一复用 `UserSelector`，提交保存用户 ID，列表展示由后端 Redis 缓存拼接名称返回。
+5. **按需请求与防闪烁**：
+   - 每个页面仅在挂载时请求自身所需接口，禁止在全局布局或根组件预加载无关模块的业务数据；
+   - 已登录用户按 `F5` 刷新时，路由守卫在挂载前完成动态路由恢复，禁止出现登录页闪现。
+6. **按钮级权限控制**：
+   - 所有新增、编辑、删除、授权、导出、校验、归档等操作按钮必须使用 `<AuthPermission code="...">` 包裹，禁止仅依赖角色名写死显隐逻辑。
+7. **交互细节规范**：
+   - 对话输入框使用 `/` 触发技能选择时，回车仅确认选中技能而不误触发发送；删除文本框中的 `/skill` 文本时自动同步清理顶部技能 Tag；技能下拉列表保持精简，不堆砌冗长描述。
+
+---
+
+## 四、新增功能交付自检清单（Checklist）
+
+在提交任意新功能前，须逐项核对以下内容：
+
+- [ ] **数据库**：无物理外键、使用 `UUID` + `gen_random_uuid()`、幂等建表脚本就绪、树形表维护 `parent_ids`。
+- [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
+- [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `RbacSchemaInitializer`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
+- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；列表复用 `DataTable`；新增/编辑使用 `el-dialog`；仅请求当前页面所需接口。
+- [ ] **可观测性与构建**：`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
+
+---
+
+## 五、Git 提交规范
+
+提交信息统一使用**中文 Conventional Commits** 格式：
+
+```text
+<type>: <简明中文标题>
+
+- <核心变更点 1>
+- <核心变更点 2>
+```
+
+常用 `<type>`：`feat`（新功能）、`fix`（缺陷修复）、`refactor`（重构）、`docs`（文档）、`build`（构建/Docker/依赖）、`chore`（杂项配置）。

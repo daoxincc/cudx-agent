@@ -1,10 +1,13 @@
 package com.cudx.cloud.retrieval.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.dto.CitationItem;
 import com.cudx.cloud.retrieval.client.EmbeddingClient;
 import com.cudx.cloud.retrieval.client.RerankClient;
+import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
 import com.cudx.cloud.retrieval.entity.DocumentFileEntity;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
@@ -54,6 +57,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             Thread.ofVirtual().name("cudx-rag-worker-", 0).factory()
     );
 
+    /**
+     * 容器销毁时关闭虚拟线程执行器，释放并行检索资源。
+     */
     @PreDestroy
     public void shutdownExecutor() {
         virtualExecutor.shutdown();
@@ -67,6 +73,17 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final RerankClient rerankClient;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 构造知识库管理与 Hybrid RAG 混合检索服务。
+     *
+     * @param jdbcTemplate    JDBC 模板
+     * @param kbMapper        知识库 Mapper
+     * @param docMapper       文档原件 Mapper
+     * @param parsingService  文档解析与切块服务
+     * @param embeddingClient 文本向量化客户端
+     * @param rerankClient    检索精排客户端
+     * @param objectMapper    JSON 序列化工具
+     */
     public KnowledgeBaseServiceImpl(JdbcTemplate jdbcTemplate,
                                 KnowledgeBaseMapper kbMapper,
                                 DocumentFileMapper docMapper,
@@ -96,20 +113,20 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符） */
-    public UUID createKnowledgeBase(String name, String description, String chunkStrategy,
-                                    String chunkDelimiter, Integer chunkSize, Integer chunkOverlap) {
+    @Override
+    public UUID createKnowledgeBase(CreateKbCommand cmd) {
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
         KnowledgeBaseEntity entity = new KnowledgeBaseEntity();
+        BeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreNullValue(true));
         entity.setId(id);
         entity.setTenantId("default");
         entity.setUserId("default_user");
-        entity.setName(name);
-        entity.setDescription(description != null ? description : "");
-        entity.setChunkStrategy(normalizeStrategy(chunkStrategy));
-        entity.setChunkDelimiter(chunkDelimiter != null ? chunkDelimiter : "");
-        entity.setChunkSize(chunkSize != null && chunkSize >= 150 ? chunkSize : 800);
-        entity.setChunkOverlap(chunkOverlap != null && chunkOverlap >= 0 ? chunkOverlap : 120);
+        entity.setDescription(cmd.description() != null ? cmd.description() : "");
+        entity.setChunkStrategy(normalizeStrategy(cmd.chunkStrategy()));
+        entity.setChunkDelimiter(cmd.chunkDelimiter() != null ? cmd.chunkDelimiter() : "");
+        entity.setChunkSize(cmd.chunkSize() != null && cmd.chunkSize() >= 150 ? cmd.chunkSize() : 800);
+        entity.setChunkOverlap(cmd.chunkOverlap() != null && cmd.chunkOverlap() >= 0 ? cmd.chunkOverlap() : 120);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         kbMapper.insert(entity);
@@ -117,15 +134,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 更新知识库切块策略与参数 */
-    public void updateKnowledgeBaseConfig(UUID kbId, String chunkStrategy, String chunkDelimiter,
-                                          Integer chunkSize, Integer chunkOverlap) {
+    @Override
+    public void updateKnowledgeBaseConfig(UUID kbId, UpdateKbConfigCommand cmd) {
         LambdaUpdateWrapper<KnowledgeBaseEntity> uw = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now());
-        if (chunkStrategy != null) uw.set(KnowledgeBaseEntity::getChunkStrategy, normalizeStrategy(chunkStrategy));
-        if (chunkDelimiter != null) uw.set(KnowledgeBaseEntity::getChunkDelimiter, chunkDelimiter);
-        if (chunkSize != null && chunkSize >= 150) uw.set(KnowledgeBaseEntity::getChunkSize, chunkSize);
-        if (chunkOverlap != null && chunkOverlap >= 0) uw.set(KnowledgeBaseEntity::getChunkOverlap, chunkOverlap);
+        if (cmd.chunkStrategy() != null) uw.set(KnowledgeBaseEntity::getChunkStrategy, normalizeStrategy(cmd.chunkStrategy()));
+        if (cmd.chunkDelimiter() != null) uw.set(KnowledgeBaseEntity::getChunkDelimiter, cmd.chunkDelimiter());
+        if (cmd.chunkSize() != null && cmd.chunkSize() >= 150) uw.set(KnowledgeBaseEntity::getChunkSize, cmd.chunkSize());
+        if (cmd.chunkOverlap() != null && cmd.chunkOverlap() >= 0) uw.set(KnowledgeBaseEntity::getChunkOverlap, cmd.chunkOverlap());
         kbMapper.update(null, uw);
     }
 
@@ -173,9 +190,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /**
      * 上传并同步解析、按策略切片、批量向量化一篇文档。
      */
-    public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UUID kbId, UUID sessionId,
-                                                      String overrideStrategy, Integer overrideChunkSize,
-                                                      Integer overrideChunkOverlap, String overrideDelimiter) {
+    @Override
+    public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req) {
+        UploadDocumentRequest opt = req != null ? req : new UploadDocumentRequest();
+        UUID kbId = opt.getKbId();
+        UUID sessionId = opt.getSessionId();
+        String overrideStrategy = opt.getChunkStrategy();
+        Integer overrideChunkSize = opt.getChunkSize();
+        Integer overrideChunkOverlap = opt.getChunkOverlap();
+        String overrideDelimiter = opt.getChunkDelimiter();
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "untitled.txt";
         String fileType = extractExtension(fileName);
         UUID docId = UUID.randomUUID();
@@ -251,7 +274,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                             """, UUID.randomUUID(), kbId, docId, sessionId, i, pc.childContent(), metaJson, vecLiteral, pc.childContent());
                 }
             } else {
-                List<String> chunks = parsingService.chunkText(fullText, strategy, chunkSize, chunkOverlap, delimiter);
+                List<String> chunks = parsingService.chunkText(
+                        new DocumentParsingService.ChunkRequest(fullText, strategy, chunkSize, chunkOverlap, delimiter));
                 List<String> vectors = embeddingClient.embedBatchToPgVectorLiterals(chunks);
                 totalChunkCount = chunks.size();
 
@@ -303,10 +327,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /**
      * 面向 Agent 工具调用的精简混合检索方法（返回标准 {@link CitationItem} 列表）。
      */
+    @Override
     @SuppressWarnings("unchecked")
-    public List<CitationItem> hybridSearch(String query, List<UUID> kbIds, List<UUID> docIds,
-                                           UUID sessionId, int topK, boolean enableRerank, String rerankUrl) {
-        Map<String, Object> detailed = hybridSearchDetailed(query, kbIds, docIds, sessionId, topK, enableRerank, rerankUrl);
+    public List<CitationItem> hybridSearch(HybridSearchQuery req) {
+        Map<String, Object> detailed = hybridSearchDetailed(req);
         List<Map<String, Object>> items = (List<Map<String, Object>>) detailed.getOrDefault("items", List.of());
         return items.stream()
                 .map(m -> new CitationItem(
@@ -323,8 +347,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /**
      * 执行带完整分项得分与阶段耗时的 Hybrid RAG 混合检索（支持可选 Rerank 精排）。
      */
-    public Map<String, Object> hybridSearchDetailed(String query, List<UUID> kbIds, List<UUID> docIds,
-                                                    UUID sessionId, int topK, boolean enableRerank, String rerankUrl) {
+    @Override
+    public Map<String, Object> hybridSearchDetailed(HybridSearchQuery req) {
+        String query = req.query();
+        List<UUID> kbIds = req.kbIds();
+        List<UUID> docIds = req.docIds();
+        UUID sessionId = req.sessionId();
+        int topK = req.topK();
+        boolean enableRerank = req.enableRerank();
+        String rerankUrl = req.rerankUrl();
         long totalStart = System.currentTimeMillis();
         if (query == null || query.isBlank()) {
             return Map.of("items", List.of(), "metrics", Map.of("totalMs", 0L));
@@ -531,6 +562,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return Map.of("items", resultItems, "metrics", metrics);
     }
 
+    /**
+     * 规范化切块策略名称，未识别或为空时回退为 {@code RECURSIVE}。
+     *
+     * @param strategy 原始切块策略字符串
+     * @return 标准化的大写策略编码
+     */
     private String normalizeStrategy(String strategy) {
         if (strategy == null || strategy.isBlank()) return "RECURSIVE";
         return switch (strategy.trim().toUpperCase(Locale.ROOT)) {
@@ -539,6 +576,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         };
     }
 
+    /**
+     * 将数据库查询行映射为检索候选切片对象。
+     *
+     * @param id 切片 ID
+     * @param r  数据库查询结果行
+     * @return 候选切片对象
+     */
     private CandidateChunk buildCandidate(String id, Map<String, Object> r) {
         Integer parentIndex = r.get("parent_index") instanceof Number n ? n.intValue() : null;
         String parentContent = r.get("parent_content") != null ? String.valueOf(r.get("parent_content")) : null;
@@ -555,15 +599,33 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         );
     }
 
+    /**
+     * 将浮点得分四舍五入保留 4 位小数。
+     *
+     * @param v 原始得分
+     * @return 保留 4 位小数后的数值
+     */
     private double round4(double v) {
         return Math.round(v * 10000.0) / 10000.0;
     }
 
+    /**
+     * 提取文件名的小写扩展名，无扩展名时默认返回 {@code txt}。
+     *
+     * @param fileName 原始文件名
+     * @return 小写文件扩展名
+     */
     private String extractExtension(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return (dot >= 0 && dot < fileName.length() - 1) ? fileName.substring(dot + 1).toLowerCase() : "txt";
     }
 
+    /**
+     * 计算字节数组的 SHA-256 十六进制摘要字符串。
+     *
+     * @param bytes 原始字节数组
+     * @return 小写十六进制摘要；计算异常时返回空字符串
+     */
     private String sha256Hex(byte[] bytes) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
@@ -577,6 +639,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
+    /**
+     * 混合检索融合与精排阶段的内部候选切片模型。
+     */
     private static final class CandidateChunk {
         final String id;
         final String docId;
@@ -593,6 +658,18 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         Double rerankScore = null;
         double finalScore = 0.0;
 
+        /**
+         * 构造候选切片对象。
+         *
+         * @param id            切片 ID
+         * @param docId         所属文档 ID
+         * @param fileName      文档原始文件名
+         * @param chunkIndex    切片序号
+         * @param content       切片正文内容
+         * @param chunkMode     切片模式（STANDARD / PARENT_CHILD）
+         * @param parentIndex   父切片序号（仅父子分块模式有值）
+         * @param parentContent 父切片正文内容（仅父子分块模式有值）
+         */
         CandidateChunk(String id, String docId, String fileName, int chunkIndex, String content,
                        String chunkMode, Integer parentIndex, String parentContent) {
             this.id = id;

@@ -33,6 +33,13 @@ public class SessionServiceImpl implements SessionService {
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
 
+    /**
+     * 构造会话与消息流水持久化服务。
+     *
+     * @param jdbcTemplate  JDBC 模板
+     * @param sessionMapper 会话 Mapper
+     * @param messageMapper 消息 Mapper
+     */
     public SessionServiceImpl(JdbcTemplate jdbcTemplate,
                           ChatSessionMapper sessionMapper,
                           ChatMessageMapper messageMapper) {
@@ -186,6 +193,14 @@ public class SessionServiceImpl implements SessionService {
                 """, sessionId);
     }
 
+    /**
+     * 按时间正序获取指定会话最近 N 条已完成的历史消息，用于构造多轮对话上下文。
+     *
+     * @param sessionId        会话 ID
+     * @param excludeMessageId 需要排除的消息 ID（可为 null）
+     * @param maxMessages      最大返回消息条数
+     * @return 历史消息实体列表
+     */
     @Override
     public List<ChatMessageEntity> listRecentContextMessages(UUID sessionId, UUID excludeMessageId, int maxMessages) {
         if (sessionId == null || maxMessages <= 0) {
@@ -245,28 +260,24 @@ public class SessionServiceImpl implements SessionService {
     /**
      * 更新流式消息的最终正文、思考过程与状态。
      */
+    @Override
     public void updateMessage(UUID messageId, String content, String thinkingContent, String status) {
-        updateMessage(messageId, content, thinkingContent, null, status);
+        updateMessage(new MessageUpdateCommand(messageId, content, thinkingContent, null, status));
     }
 
     /**
      * 更新流式消息的最终正文、思考过程、Token 消耗与状态。
-     *
-     * @param messageId       消息 ID
-     * @param content         最终回复正文
-     * @param thinkingContent 深度思考过程（无思考过程时可为空）
-     * @param tokenUsage      本轮 Token 统计（promptTokens / completionTokens / cachedTokens）
-     * @param status          消息状态（DONE / CANCELLED / ERROR）
      */
-    public void updateMessage(UUID messageId, String content, String thinkingContent,
-                              Map<String, Long> tokenUsage, String status) {
-        String normalizedThinking = (thinkingContent == null || thinkingContent.isBlank()) ? null : thinkingContent;
+    @Override
+    public void updateMessage(MessageUpdateCommand cmd) {
+        String normalizedThinking = (cmd.thinkingContent() == null || cmd.thinkingContent().isBlank()) ? null : cmd.thinkingContent();
         messageMapper.update(null, new LambdaUpdateWrapper<ChatMessageEntity>()
-                .eq(ChatMessageEntity::getId, messageId)
-                .set(ChatMessageEntity::getContent, content)
+                .eq(ChatMessageEntity::getId, cmd.messageId())
+                .set(ChatMessageEntity::getContent, cmd.content())
                 .set(ChatMessageEntity::getThinkingContent, normalizedThinking)
-                .set(ChatMessageEntity::getStatus, status));
+                .set(ChatMessageEntity::getStatus, cmd.status()));
 
+        Map<String, Long> tokenUsage = cmd.tokenUsage();
         if (tokenUsage != null && !tokenUsage.isEmpty()) {
             long prompt = tokenUsage.getOrDefault("promptTokens", 0L);
             long completion = tokenUsage.getOrDefault("completionTokens", 0L);
@@ -278,7 +289,7 @@ public class SessionServiceImpl implements SessionService {
                     UPDATE agent_runtime.chat_message
                     SET token_usage = CAST(? AS jsonb)
                     WHERE id = ?
-                    """, json, messageId);
+                    """, json, cmd.messageId());
         }
     }
 }

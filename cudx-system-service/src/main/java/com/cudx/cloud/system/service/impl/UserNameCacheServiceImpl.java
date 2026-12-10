@@ -34,11 +34,20 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
     private final StringRedisTemplate redisTemplate;
     private final SysUserMapper userMapper;
 
+    /**
+     * 构造方法，注入 Redis 模板与用户数据访问接口。
+     *
+     * @param redisTemplate 字符串 Redis 操作模板
+     * @param userMapper    系统用户 Mapper
+     */
     public UserNameCacheServiceImpl(StringRedisTemplate redisTemplate, SysUserMapper userMapper) {
         this.redisTemplate = redisTemplate;
         this.userMapper = userMapper;
     }
 
+    /**
+     * 应用就绪后将全量用户 ID 与展示名称预热至 Redis Hash，异常时仅记录告警。
+     */
     @EventListener(ApplicationReadyEvent.class)
     @Override
     public void warmUpAll() {
@@ -65,6 +74,12 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
         }
     }
 
+    /**
+     * 写入或刷新单个用户的名称缓存。
+     *
+     * @param userId      用户 ID
+     * @param displayName 用户展示名称
+     */
     @Override
     public void putUserName(UUID userId, String displayName) {
         if (userId == null || !StringUtils.hasText(displayName)) {
@@ -77,6 +92,11 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
         }
     }
 
+    /**
+     * 从 Redis Hash 中移除单个用户的名称缓存。
+     *
+     * @param userId 用户 ID
+     */
     @Override
     public void evictUserName(UUID userId) {
         if (userId == null) {
@@ -89,6 +109,12 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
         }
     }
 
+    /**
+     * 批量查询用户名称，优先读取 Redis Hash，未命中或 Redis 异常时回源数据库并回填缓存。
+     *
+     * @param userIds 用户 ID 集合
+     * @return 用户 ID 到展示名称的映射表
+     */
     @Override
     public Map<UUID, String> batchGetUserNames(Collection<UUID> userIds) {
         if (userIds == null || userIds.isEmpty()) {
@@ -148,6 +174,12 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
         return result;
     }
 
+    /**
+     * 解析用户展示名称，优先使用昵称，昵称为空时回退至用户名。
+     *
+     * @param u 系统用户实体
+     * @return 规范化后的用户展示名称
+     */
     private String resolveDisplayName(SysUserEntity u) {
         if (StringUtils.hasText(u.getNickname())) {
             return u.getNickname().trim();

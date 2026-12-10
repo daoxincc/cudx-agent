@@ -45,35 +45,66 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
             "access_token", "token", "password", "pwd", "secret", "api_key", "apikey", "authorization"
     );
 
-    @Override
-    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        long startNanos = System.nanoTime();
-        ServerHttpRequest request = exchange.getRequest();
-        HttpMethod method = request.getMethod();
-        String path = request.getURI().getRawPath();
-        String sanitizedQuery = formatSanitizedQuery(request.getQueryParams());
-        String clientIp = exchange.getAttributeOrDefault(ClientIpGlobalFilter.ATTR_CLIENT_IP, "-");
-
-        return chain.filter(exchange)
-                .doOnError(error -> logAccess(exchange, method, path, sanitizedQuery, clientIp, startNanos, SignalType.ON_ERROR, error))
-                .doFinally(signalType -> {
-                    if (signalType != SignalType.ON_ERROR) {
-                        logAccess(exchange, method, path, sanitizedQuery, clientIp, startNanos, signalType, null);
-                    }
-                });
-    }
-
-    private void logAccess(
-            ServerWebExchange exchange,
+    /**
+     * 单次请求的访问日志上下文快照。
+     *
+     * @param method         HTTP 请求方法
+     * @param path           原始请求路径
+     * @param sanitizedQuery 脱敏后的查询参数字符串
+     * @param clientIp       客户端真实 IP
+     * @param startNanos     请求进入时的纳秒时间戳
+     */
+    private record AccessLogContext(
             HttpMethod method,
             String path,
             String sanitizedQuery,
             String clientIp,
-            long startNanos,
+            long startNanos
+    ) {
+    }
+
+    /**
+     * 拦截网关请求并在响应完成或出错时输出结构化访问日志。
+     *
+     * @param exchange 当前请求交换上下文
+     * @param chain    网关过滤器链
+     * @return 异步完成信号
+     */
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest request = exchange.getRequest();
+        AccessLogContext ctx = new AccessLogContext(
+                request.getMethod(),
+                request.getURI().getRawPath(),
+                formatSanitizedQuery(request.getQueryParams()),
+                exchange.getAttributeOrDefault(ClientIpGlobalFilter.ATTR_CLIENT_IP, "-"),
+                System.nanoTime()
+        );
+
+        return chain.filter(exchange)
+                .doOnError(error -> logAccess(exchange, ctx, SignalType.ON_ERROR, error))
+                .doFinally(signalType -> {
+                    if (signalType != SignalType.ON_ERROR) {
+                        logAccess(exchange, ctx, signalType, null);
+                    }
+                });
+    }
+
+    /**
+     * 按响应状态码与异常情况分级输出网关访问日志，并临时注入 MDC TraceId。
+     *
+     * @param exchange   当前请求交换上下文
+     * @param ctx        请求入口记录的访问日志上下文
+     * @param signalType Reactor 终止信号类型
+     * @param error      处理过程中抛出的异常（无异常时为 {@code null}）
+     */
+    private void logAccess(
+            ServerWebExchange exchange,
+            AccessLogContext ctx,
             SignalType signalType,
             Throwable error
     ) {
-        long costMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        long costMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ctx.startNanos());
         HttpStatusCode statusCode = exchange.getResponse().getStatusCode();
         int status = statusCode != null ? statusCode.value() : (error != null ? 500 : 200);
 
@@ -85,14 +116,15 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
 
         String user = exchange.getAttributeOrDefault(ATTR_AUTH_USER, "anonymous");
         String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
-        String fullPath = sanitizedQuery.isEmpty() ? path : path + "?" + sanitizedQuery;
-        String methodName = method != null ? method.name() : "-";
+        String fullPath = ctx.sanitizedQuery().isEmpty() ? ctx.path() : ctx.path() + "?" + ctx.sanitizedQuery();
+        String methodName = ctx.method() != null ? ctx.method().name() : "-";
+        String clientIp = ctx.clientIp();
 
         if (traceId != null && !traceId.isBlank()) {
             MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
         }
         try {
-            if (isNoisyRequest(method, path) && status < 400 && error == null) {
+            if (isNoisyRequest(ctx.method(), ctx.path()) && status < 400 && error == null) {
                 log.debug("GATEWAY {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
                         methodName, fullPath, routeId, status, costMs, user, clientIp);
                 return;
@@ -116,6 +148,13 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
         }
     }
 
+    /**
+     * 判断请求是否属于低价值噪音请求（如 OPTIONS 预检、静态图标及 Swagger 资源）。
+     *
+     * @param method HTTP 请求方法
+     * @param path   请求路径
+     * @return 属于噪音请求返回 {@code true}
+     */
     private boolean isNoisyRequest(HttpMethod method, String path) {
         if (method == HttpMethod.OPTIONS) {
             return true;
@@ -128,6 +167,12 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
                 || path.startsWith("/swagger-ui/");
     }
 
+    /**
+     * 格式化查询参数并对敏感参数键对应的值进行掩码脱敏。
+     *
+     * @param queryParams 请求查询参数映射
+     * @return 脱敏后的查询参数字符串
+     */
     private String formatSanitizedQuery(MultiValueMap<String, String> queryParams) {
         if (queryParams == null || queryParams.isEmpty()) {
             return "";
@@ -142,6 +187,11 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
                 .collect(Collectors.joining("&"));
     }
 
+    /**
+     * 返回过滤器执行顺序（紧随 TraceId 与客户端 IP 过滤器之后）。
+     *
+     * @return 过滤器优先级序号
+     */
     @Override
     public int getOrder() {
         return Ordered.HIGHEST_PRECEDENCE + 2;

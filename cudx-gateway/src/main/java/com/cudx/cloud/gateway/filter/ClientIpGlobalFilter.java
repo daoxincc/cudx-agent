@@ -26,6 +26,13 @@ public class ClientIpGlobalFilter implements GlobalFilter, Ordered {
     public static final String HEADER_FORWARDED_FOR = "X-Forwarded-For";
     public static final String ATTR_CLIENT_IP = "cudx.client.ip";
 
+    /**
+     * 解析客户端真实 IP，写入 Exchange 属性并透传至下游 {@code X-Real-IP} 请求头。
+     *
+     * @param exchange 当前请求交换上下文
+     * @param chain    网关过滤器链
+     * @return 异步完成信号
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
@@ -38,6 +45,12 @@ public class ClientIpGlobalFilter implements GlobalFilter, Ordered {
         return chain.filter(exchange.mutate().request(mutatedRequest).build());
     }
 
+    /**
+     * 按 {@code X-Forwarded-For}、{@code X-Real-IP} 与对端连接地址的优先级解析客户端 IP。
+     *
+     * @param request 网关入站请求
+     * @return 规范化后的客户端 IP，无法获取时返回 {@code "-"}
+     */
     private String resolveClientIp(ServerHttpRequest request) {
         String forwardedFor = request.getHeaders().getFirst(HEADER_FORWARDED_FOR);
         if (forwardedFor != null && !forwardedFor.isBlank()) {
@@ -58,6 +71,12 @@ public class ClientIpGlobalFilter implements GlobalFilter, Ordered {
         return "-";
     }
 
+    /**
+     * 将 IPv6 本地回环地址规范化为 {@code 127.0.0.1}。
+     *
+     * @param ip 原始 IP 字符串
+     * @return 规范化后的 IP 字符串
+     */
     private String normalizeIp(String ip) {
         if ("0:0:0:0:0:0:0:1".equals(ip) || "::1".equals(ip)) {
             return "127.0.0.1";
@@ -65,6 +84,11 @@ public class ClientIpGlobalFilter implements GlobalFilter, Ordered {
         return ip;
     }
 
+    /**
+     * 返回过滤器执行顺序（位于 TraceId 过滤器之后、访问日志过滤器之前）。
+     *
+     * @return 过滤器优先级序号
+     */
     @Override
     public int getOrder() {
         return Ordered.HIGHEST_PRECEDENCE + 1;
