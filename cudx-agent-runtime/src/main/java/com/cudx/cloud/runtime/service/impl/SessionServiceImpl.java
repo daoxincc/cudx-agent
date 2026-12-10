@@ -8,8 +8,6 @@ import com.cudx.cloud.runtime.entity.ChatSessionEntity;
 import com.cudx.cloud.runtime.mapper.ChatMessageMapper;
 import com.cudx.cloud.runtime.mapper.ChatSessionMapper;
 import com.cudx.cloud.runtime.service.SessionService;
-import jakarta.annotation.PostConstruct;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,58 +27,28 @@ import java.util.UUID;
 @Service
 public class SessionServiceImpl implements SessionService {
 
-    private final JdbcTemplate jdbcTemplate;
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
 
     /**
      * 构造会话与消息流水持久化服务。
      *
-     * @param jdbcTemplate  JDBC 模板
      * @param sessionMapper 会话 Mapper
      * @param messageMapper 消息 Mapper
      */
-    public SessionServiceImpl(JdbcTemplate jdbcTemplate,
-                          ChatSessionMapper sessionMapper,
-                          ChatMessageMapper messageMapper) {
-        this.jdbcTemplate = jdbcTemplate;
+    public SessionServiceImpl(ChatSessionMapper sessionMapper,
+                              ChatMessageMapper messageMapper) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
-    }
-
-    /**
-     * 启动时幂等补齐会话置顶字段，兼容已初始化的本地数据库实例。
-     */
-    @PostConstruct
-    public void ensurePinColumns() {
-        jdbcTemplate.execute("""
-                ALTER TABLE agent_runtime.chat_session
-                ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
-                ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ
-                """);
     }
 
     /**
      * 查询最近更新的 50 条会话列表（置顶会话优先按置顶时间倒序，其余按最近活跃时间倒序），
      * 同时聚合每个会话累计消耗的输入、输出与缓存 Token 数量。
      */
+    @Override
     public List<Map<String, Object>> listSessions() {
-        return jdbcTemplate.queryForList("""
-                SELECT s.id, s.title, s.model_definition_id, s.web_search_enabled,
-                       s.is_pinned, s.pinned_at, s.created_at, s.updated_at,
-                       COALESCE((SELECT SUM((m.token_usage->>'promptTokens')::bigint)
-                                 FROM agent_runtime.chat_message m
-                                 WHERE m.session_id = s.id AND m.token_usage ? 'promptTokens'), 0) AS prompt_tokens,
-                       COALESCE((SELECT SUM((m.token_usage->>'completionTokens')::bigint)
-                                 FROM agent_runtime.chat_message m
-                                 WHERE m.session_id = s.id AND m.token_usage ? 'completionTokens'), 0) AS completion_tokens,
-                       COALESCE((SELECT SUM((m.token_usage->>'cachedTokens')::bigint)
-                                 FROM agent_runtime.chat_message m
-                                 WHERE m.session_id = s.id AND m.token_usage ? 'cachedTokens'), 0) AS cached_tokens
-                FROM agent_runtime.chat_session s
-                ORDER BY s.is_pinned DESC, s.pinned_at DESC NULLS LAST, s.updated_at DESC
-                LIMIT 50
-                """);
+        return sessionMapper.selectRecentSessionsWithUsage();
     }
 
     /**
@@ -89,14 +57,12 @@ public class SessionServiceImpl implements SessionService {
      * @param sessionId 会话 ID
      * @return 包含 {@code promptTokens}、{@code completionTokens}、{@code cachedTokens} 的统计映射
      */
+    @Override
     public Map<String, Long> getSessionTokenUsage(UUID sessionId) {
-        Map<String, Object> row = jdbcTemplate.queryForMap("""
-                SELECT COALESCE(SUM((token_usage->>'promptTokens')::bigint), 0)     AS prompt_tokens,
-                       COALESCE(SUM((token_usage->>'completionTokens')::bigint), 0) AS completion_tokens,
-                       COALESCE(SUM((token_usage->>'cachedTokens')::bigint), 0)     AS cached_tokens
-                FROM agent_runtime.chat_message
-                WHERE session_id = ?
-                """, sessionId);
+        Map<String, Object> row = messageMapper.selectSessionTokenUsage(sessionId);
+        if (row == null) {
+            return Map.of("promptTokens", 0L, "completionTokens", 0L, "cachedTokens", 0L);
+        }
         return Map.of(
                 "promptTokens", ((Number) row.get("prompt_tokens")).longValue(),
                 "completionTokens", ((Number) row.get("completion_tokens")).longValue(),
@@ -184,13 +150,9 @@ public class SessionServiceImpl implements SessionService {
     /**
      * 按时间正序查询指定会话的全部历史消息。
      */
+    @Override
     public List<Map<String, Object>> listMessages(UUID sessionId) {
-        return jdbcTemplate.queryForList("""
-                SELECT id, session_id, role, content, thinking_content, thought_steps, citations, status, created_at
-                FROM agent_runtime.chat_message
-                WHERE session_id = ?
-                ORDER BY created_at ASC
-                """, sessionId);
+        return messageMapper.selectMessagesBySessionId(sessionId);
     }
 
     /**
@@ -285,11 +247,7 @@ public class SessionServiceImpl implements SessionService {
             String json = String.format(
                     "{\"promptTokens\":%d,\"completionTokens\":%d,\"cachedTokens\":%d,\"totalTokens\":%d}",
                     prompt, completion, cached, prompt + completion);
-            jdbcTemplate.update("""
-                    UPDATE agent_runtime.chat_message
-                    SET token_usage = CAST(? AS jsonb)
-                    WHERE id = ?
-                    """, json, cmd.messageId());
+            messageMapper.updateTokenUsageJson(cmd.messageId(), json);
         }
     }
 }

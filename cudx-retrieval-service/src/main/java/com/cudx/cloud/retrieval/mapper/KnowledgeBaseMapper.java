@@ -2,9 +2,28 @@ package com.cudx.cloud.retrieval.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 知识库 MyBatis-Plus Mapper 接口。
  */
 public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
+
+    /**
+     * 查询所有知识库列表并附带文档数与切片总数统计。
+     *
+     * @return 知识库统计列表
+     */
+    @Select("""
+            SELECT kb.id, kb.name, kb.description, kb.chunk_strategy, kb.chunk_delimiter,
+                   kb.chunk_size, kb.chunk_overlap, kb.created_at, kb.updated_at,
+                   (SELECT COUNT(*) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS doc_count,
+                   (SELECT COALESCE(SUM(d.chunk_count), 0) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS total_chunks
+            FROM retrieval.knowledge_base kb
+            ORDER BY kb.created_at DESC
+            """)
+    List<Map<String, Object>> selectKnowledgeBasesWithStats();
 }

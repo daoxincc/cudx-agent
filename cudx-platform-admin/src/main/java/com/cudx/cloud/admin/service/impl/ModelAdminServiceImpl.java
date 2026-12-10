@@ -11,7 +11,6 @@ import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
@@ -31,7 +30,6 @@ import java.util.UUID;
 @Service
 public class ModelAdminServiceImpl implements ModelAdminService {
 
-    private final JdbcTemplate jdbcTemplate;
     private final ModelProviderMapper providerMapper;
     private final ModelDefinitionMapper definitionMapper;
     private final AuditReporter auditReporter;
@@ -40,16 +38,13 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 构造模型管理业务服务实现类。
      *
-     * @param jdbcTemplate     JDBC 模板
      * @param providerMapper   模型供应商 Mapper
      * @param definitionMapper 模型定义 Mapper
      * @param auditReporter    审计上报组件
      */
-    public ModelAdminServiceImpl(JdbcTemplate jdbcTemplate,
-                             ModelProviderMapper providerMapper,
-                             ModelDefinitionMapper definitionMapper,
-                             AuditReporter auditReporter) {
-        this.jdbcTemplate = jdbcTemplate;
+    public ModelAdminServiceImpl(ModelProviderMapper providerMapper,
+                                 ModelDefinitionMapper definitionMapper,
+                                 AuditReporter auditReporter) {
         this.providerMapper = providerMapper;
         this.definitionMapper = definitionMapper;
         this.auditReporter = auditReporter;
@@ -59,14 +54,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 查询所有模型供应商列表（API Key 已脱敏）。
      */
+    @Override
     public List<Map<String, Object>> listProviders() {
-        return jdbcTemplate.queryForList("""
-                SELECT id, name, provider_type, base_url,
-                       CASE WHEN api_key IS NOT NULL AND api_key <> '' THEN '******' ELSE '' END AS api_key_masked,
-                       enabled, health_status, last_checked_at, created_at, updated_at
-                FROM platform_admin.model_provider
-                ORDER BY created_at DESC
-                """);
+        return providerMapper.selectMaskedProviders();
     }
 
     /**
@@ -118,15 +108,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 查询所有已配置的模型定义（按默认模型优先排序）。
      */
+    @Override
     public List<Map<String, Object>> listModels() {
-        return jdbcTemplate.queryForList("""
-                SELECT d.id, d.provider_id, p.name AS provider_name, p.provider_type, p.base_url,
-                       d.model_name, d.display_name, d.model_type, d.supports_tool_calling,
-                       d.supports_thinking, d.context_window, d.is_default, d.enabled
-                FROM platform_admin.model_definition d
-                JOIN platform_admin.model_provider p ON d.provider_id = p.id
-                ORDER BY d.is_default DESC, d.created_at DESC
-                """);
+        return definitionMapper.selectModelsWithProvider();
     }
 
     /**
@@ -211,14 +195,16 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * @param providerId Ollama 供应商 ID
      * @return 本次探测到的模型名称列表
      */
+    @Override
     @SuppressWarnings("unchecked")
     public List<String> syncOllamaModels(UUID providerId) {
-        String baseUrl = jdbcTemplate.queryForObject(
-                "SELECT base_url FROM platform_admin.model_provider WHERE id = ? AND provider_type = 'OLLAMA'",
-                String.class, providerId);
-        if (baseUrl == null) {
+        ModelProviderEntity provider = providerMapper.selectOne(new LambdaQueryWrapper<ModelProviderEntity>()
+                .eq(ModelProviderEntity::getId, providerId)
+                .eq(ModelProviderEntity::getProviderType, "OLLAMA"));
+        if (provider == null || provider.getBaseUrl() == null || provider.getBaseUrl().isBlank()) {
             throw new IllegalArgumentException("Ollama provider not found: " + providerId);
         }
+        String baseUrl = provider.getBaseUrl();
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         Map<String, Object> response = restClient.get()
                 .uri(normalized + "/api/tags")
@@ -288,60 +274,54 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * @param modelDefinitionId 指定模型 ID；为空时自动返回默认启用的 CHAT 模型
      * @return 运行期模型配置
      */
+    @Override
     public ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId) {
-        String sql = modelDefinitionId != null
-                ? """
-                  SELECT d.id, p.id AS provider_id, p.name AS provider_name, p.provider_type, p.base_url, p.api_key,
-                         d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking, d.context_window
-                  FROM platform_admin.model_definition d
-                  JOIN platform_admin.model_provider p ON d.provider_id = p.id
-                  WHERE d.id = ? AND d.enabled = TRUE AND p.enabled = TRUE
-                  """
-                : """
-                  SELECT d.id, p.id AS provider_id, p.name AS provider_name, p.provider_type, p.base_url, p.api_key,
-                         d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking, d.context_window
-                  FROM platform_admin.model_definition d
-                  JOIN platform_admin.model_provider p ON d.provider_id = p.id
-                  WHERE d.model_type = 'CHAT' AND d.enabled = TRUE AND p.enabled = TRUE
-                  ORDER BY d.is_default DESC, d.created_at ASC
-                  LIMIT 1
-                  """;
-
-        List<ModelRuntimeConfig> list = modelDefinitionId != null
-                ? jdbcTemplate.query(sql, (rs, i) -> new ModelRuntimeConfig(
-                rs.getObject("id", UUID.class),
-                rs.getObject("provider_id", UUID.class),
-                rs.getString("provider_name"),
-                rs.getString("provider_type"),
-                rs.getString("base_url"),
-                rs.getString("api_key"),
-                rs.getString("model_name"),
-                rs.getString("display_name"),
-                rs.getString("model_type"),
-                rs.getBoolean("supports_tool_calling"),
-                rs.getBoolean("supports_thinking"),
-                rs.getInt("context_window"),
-                Map.of()
-        ), modelDefinitionId)
-                : jdbcTemplate.query(sql, (rs, i) -> new ModelRuntimeConfig(
-                rs.getObject("id", UUID.class),
-                rs.getObject("provider_id", UUID.class),
-                rs.getString("provider_name"),
-                rs.getString("provider_type"),
-                rs.getString("base_url"),
-                rs.getString("api_key"),
-                rs.getString("model_name"),
-                rs.getString("display_name"),
-                rs.getString("model_type"),
-                rs.getBoolean("supports_tool_calling"),
-                rs.getBoolean("supports_thinking"),
-                rs.getInt("context_window"),
-                Map.of()
-        ));
-
-        if (list.isEmpty()) {
+        List<Map<String, Object>> rows = modelDefinitionId != null
+                ? definitionMapper.selectRuntimeConfigById(modelDefinitionId)
+                : definitionMapper.selectDefaultChatRuntimeConfig();
+        if (rows == null || rows.isEmpty()) {
             throw new IllegalStateException("No enabled chat model found in platform_admin");
         }
-        return list.getFirst();
+        return toRuntimeConfig(rows.getFirst());
+    }
+
+    /**
+     * 将数据库查询行映射为运行期模型配置对象。
+     *
+     * @param row 数据库查询行
+     * @return 运行期模型配置
+     */
+    private ModelRuntimeConfig toRuntimeConfig(Map<String, Object> row) {
+        UUID id = toUuid(row.get("id"));
+        UUID providerId = toUuid(row.get("provider_id"));
+        int contextWindow = row.get("context_window") instanceof Number n ? n.intValue() : 32768;
+        return new ModelRuntimeConfig(
+                id,
+                providerId,
+                row.get("provider_name") != null ? String.valueOf(row.get("provider_name")) : null,
+                row.get("provider_type") != null ? String.valueOf(row.get("provider_type")) : null,
+                row.get("base_url") != null ? String.valueOf(row.get("base_url")) : null,
+                row.get("api_key") != null ? String.valueOf(row.get("api_key")) : null,
+                row.get("model_name") != null ? String.valueOf(row.get("model_name")) : null,
+                row.get("display_name") != null ? String.valueOf(row.get("display_name")) : null,
+                row.get("model_type") != null ? String.valueOf(row.get("model_type")) : null,
+                Boolean.TRUE.equals(row.get("supports_tool_calling")),
+                Boolean.TRUE.equals(row.get("supports_thinking")),
+                contextWindow,
+                Map.of()
+        );
+    }
+
+    /**
+     * 将数据库对象安全转换为 {@link UUID}。
+     *
+     * @param value 数据库列值
+     * @return UUID 实例或 {@code null}
+     */
+    private UUID toUuid(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return value instanceof UUID u ? u : UUID.fromString(value.toString());
     }
 }

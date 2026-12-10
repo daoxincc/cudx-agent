@@ -10,13 +10,13 @@ import com.cudx.cloud.retrieval.client.RerankClient;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
 import com.cudx.cloud.retrieval.entity.DocumentFileEntity;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
 import com.cudx.cloud.retrieval.service.DocumentParsingService;
 import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -65,9 +65,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         virtualExecutor.shutdown();
     }
 
-    private final JdbcTemplate jdbcTemplate;
     private final KnowledgeBaseMapper kbMapper;
     private final DocumentFileMapper docMapper;
+    private final DocumentChunkMapper chunkMapper;
     private final DocumentParsingService parsingService;
     private final EmbeddingClient embeddingClient;
     private final RerankClient rerankClient;
@@ -76,24 +76,24 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /**
      * 构造知识库管理与 Hybrid RAG 混合检索服务。
      *
-     * @param jdbcTemplate    JDBC 模板
      * @param kbMapper        知识库 Mapper
      * @param docMapper       文档原件 Mapper
+     * @param chunkMapper     文档切片 Mapper
      * @param parsingService  文档解析与切块服务
      * @param embeddingClient 文本向量化客户端
      * @param rerankClient    检索精排客户端
      * @param objectMapper    JSON 序列化工具
      */
-    public KnowledgeBaseServiceImpl(JdbcTemplate jdbcTemplate,
-                                KnowledgeBaseMapper kbMapper,
-                                DocumentFileMapper docMapper,
-                                DocumentParsingService parsingService,
-                                EmbeddingClient embeddingClient,
-                                RerankClient rerankClient,
-                                ObjectMapper objectMapper) {
-        this.jdbcTemplate = jdbcTemplate;
+    public KnowledgeBaseServiceImpl(KnowledgeBaseMapper kbMapper,
+                                    DocumentFileMapper docMapper,
+                                    DocumentChunkMapper chunkMapper,
+                                    DocumentParsingService parsingService,
+                                    EmbeddingClient embeddingClient,
+                                    RerankClient rerankClient,
+                                    ObjectMapper objectMapper) {
         this.kbMapper = kbMapper;
         this.docMapper = docMapper;
+        this.chunkMapper = chunkMapper;
         this.parsingService = parsingService;
         this.embeddingClient = embeddingClient;
         this.rerankClient = rerankClient;
@@ -101,15 +101,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 查询所有知识库及其切块策略、文档/切片统计 */
+    @Override
     public List<Map<String, Object>> listKnowledgeBases() {
-        return jdbcTemplate.queryForList("""
-                SELECT kb.id, kb.name, kb.description, kb.chunk_strategy, kb.chunk_delimiter,
-                       kb.chunk_size, kb.chunk_overlap, kb.created_at, kb.updated_at,
-                       (SELECT COUNT(*) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS doc_count,
-                       (SELECT COALESCE(SUM(d.chunk_count), 0) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS total_chunks
-                FROM retrieval.knowledge_base kb
-                ORDER BY kb.created_at DESC
-                """);
+        return kbMapper.selectKnowledgeBasesWithStats();
     }
 
     /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符） */
@@ -147,43 +141,31 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 删除知识库，并在应用层事务内级联清理关联切片与文档 */
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteKnowledgeBase(UUID kbId) {
-        jdbcTemplate.update("DELETE FROM retrieval.document_chunk WHERE kb_id = ?", kbId);
+        chunkMapper.deleteByKbId(kbId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>().eq(DocumentFileEntity::getKbId, kbId));
         kbMapper.deleteById(kbId);
     }
 
     /** 查询指定知识库下的文档列表 */
+    @Override
     public List<Map<String, Object>> listDocuments(UUID kbId) {
-        return jdbcTemplate.queryForList("""
-                SELECT id, kb_id, session_id, file_name, file_type, file_size, parse_status, chunk_count, error_message, created_at
-                FROM retrieval.document_file
-                WHERE kb_id = ?
-                ORDER BY created_at DESC
-                """, kbId);
+        return docMapper.selectDocumentsByKbId(kbId);
     }
 
     /** 查询指定文档的完整切片列表（含字符数、向量化状态及父子分块元信息） */
+    @Override
     public List<Map<String, Object>> listChunks(UUID docId) {
-        return jdbcTemplate.queryForList("""
-                SELECT id, chunk_index, content, char_length(content) AS char_count,
-                       (embedding IS NOT NULL) AS has_embedding,
-                       COALESCE(metadata->>'chunkMode', 'STANDARD') AS chunk_mode,
-                       (metadata->>'parentIndex')::int AS parent_index,
-                       metadata->>'parentContent' AS parent_content,
-                       created_at
-                FROM retrieval.document_chunk
-                WHERE doc_id = ?
-                ORDER BY chunk_index ASC
-                LIMIT 500
-                """, docId);
+        return chunkMapper.selectChunksByDocId(docId);
     }
 
     /** 删除指定文档，并在应用层事务内级联清理其全部切片 */
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteDocument(UUID docId) {
-        jdbcTemplate.update("DELETE FROM retrieval.document_chunk WHERE doc_id = ?", docId);
+        chunkMapper.deleteByDocId(docId);
         docMapper.deleteById(docId);
     }
 
@@ -267,11 +249,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                             "parentIndex", pc.parentIndex(),
                             "parentContent", pc.parentContent()
                     ));
-                    jdbcTemplate.update("""
-                            INSERT INTO retrieval.document_chunk
-                                (id, kb_id, doc_id, session_id, chunk_index, content, metadata, embedding, content_tsv)
-                            VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS vector), to_tsvector('simple', ?))
-                            """, UUID.randomUUID(), kbId, docId, sessionId, i, pc.childContent(), metaJson, vecLiteral, pc.childContent());
+                    chunkMapper.insertParentChildChunk(new DocumentChunkMapper.ChunkInsertParam(
+                            UUID.randomUUID(), kbId, docId, sessionId, i, pc.childContent(), metaJson, vecLiteral));
                 }
             } else {
                 List<String> chunks = parsingService.chunkText(
@@ -285,11 +264,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     if (vecLiteral != null) {
                         embeddedCount++;
                     }
-                    jdbcTemplate.update("""
-                            INSERT INTO retrieval.document_chunk
-                                (id, kb_id, doc_id, session_id, chunk_index, content, embedding, content_tsv)
-                            VALUES (?, ?, ?, ?, ?, ?, CAST(? AS vector), to_tsvector('simple', ?))
-                            """, UUID.randomUUID(), kbId, docId, sessionId, i, chunkContent, vecLiteral, chunkContent);
+                    chunkMapper.insertStandardChunk(new DocumentChunkMapper.ChunkInsertParam(
+                            UUID.randomUUID(), kbId, docId, sessionId, i, chunkContent, null, vecLiteral));
                 }
             }
 
@@ -363,28 +339,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         int limit = Math.max(1, Math.min(topK, 20));
         int candidateLimit = Math.max(limit * 3, 12);
 
-        StringBuilder scopeWhere = new StringBuilder(" WHERE 1=1 ");
-        List<Object> scopeParams = new ArrayList<>();
-        List<String> orClauses = new ArrayList<>();
-        if (kbIds != null && !kbIds.isEmpty()) {
-            String placeholders = String.join(",", Collections.nCopies(kbIds.size(), "?"));
-            orClauses.add("c.kb_id IN (" + placeholders + ")");
-            scopeParams.addAll(kbIds);
-        }
-        if (docIds != null && !docIds.isEmpty()) {
-            String placeholders = String.join(",", Collections.nCopies(docIds.size(), "?"));
-            orClauses.add("c.doc_id IN (" + placeholders + ")");
-            scopeParams.addAll(docIds);
-        }
-        if (sessionId != null) {
-            orClauses.add("c.session_id = ?");
-            scopeParams.add(sessionId);
-        }
-        if (!orClauses.isEmpty()) {
-            scopeWhere.append(" AND (").append(String.join(" OR ", orClauses)).append(") ");
-        }
-        String finalScopeWhere = scopeWhere.toString();
-
         // 1. 并行执行：向量路（先算 Embedding 再查 pgvector）与关键词路（tsvector + trigram）
         final long[] embedMs = {0L};
         final long[] vectorMs = {0L};
@@ -398,53 +352,16 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 return List.of();
             }
             long t1 = System.currentTimeMillis();
-            List<Object> vecParams = new ArrayList<>();
-            vecParams.add(queryVec);
-            vecParams.addAll(scopeParams);
-            vecParams.add(queryVec);
-            vecParams.add(candidateLimit);
-            String vecSql = """
-                    SELECT c.id::text AS chunk_id, d.id::text AS doc_id, d.file_name, c.chunk_index, c.content,
-                           COALESCE(c.metadata->>'chunkMode', 'STANDARD') AS chunk_mode,
-                           (c.metadata->>'parentIndex')::int AS parent_index,
-                           c.metadata->>'parentContent' AS parent_content,
-                           (1 - (c.embedding <=> CAST(? AS vector))) AS vec_score
-                    FROM retrieval.document_chunk c
-                    JOIN retrieval.document_file d ON c.doc_id = d.id
-                    """ + finalScopeWhere + """
-                    AND c.embedding IS NOT NULL
-                    ORDER BY c.embedding <=> CAST(? AS vector) ASC
-                    LIMIT ?
-                    """;
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(vecSql, vecParams.toArray());
+            List<Map<String, Object>> rows = chunkMapper.searchByVector(new DocumentChunkMapper.VectorSearchParam(
+                    queryVec, kbIds, docIds, sessionId, candidateLimit));
             vectorMs[0] = System.currentTimeMillis() - t1;
             return rows;
         }, virtualExecutor);
 
         CompletableFuture<List<Map<String, Object>>> kwFuture = CompletableFuture.supplyAsync(() -> {
             long t0 = System.currentTimeMillis();
-            List<Object> kwParams = new ArrayList<>();
-            kwParams.add(query);
-            kwParams.add(query);
-            kwParams.addAll(scopeParams);
-            kwParams.add(query);
-            kwParams.add("%" + query + "%");
-            kwParams.add(candidateLimit);
-            // 优先使用 GIN 索引友好的 tsvector + ILIKE，避免对长切片全表计算 trigram similarity 拖慢查询
-            String kwSql = """
-                    SELECT c.id::text AS chunk_id, d.id::text AS doc_id, d.file_name, c.chunk_index, c.content,
-                           COALESCE(c.metadata->>'chunkMode', 'STANDARD') AS chunk_mode,
-                           (c.metadata->>'parentIndex')::int AS parent_index,
-                           c.metadata->>'parentContent' AS parent_content,
-                           (ts_rank_cd(c.content_tsv, plainto_tsquery('simple', ?)) + word_similarity(?, c.content)) AS kw_score
-                    FROM retrieval.document_chunk c
-                    JOIN retrieval.document_file d ON c.doc_id = d.id
-                    """ + finalScopeWhere + """
-                    AND (c.content_tsv @@ plainto_tsquery('simple', ?) OR c.content ILIKE ?)
-                    ORDER BY kw_score DESC
-                    LIMIT ?
-                    """;
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(kwSql, kwParams.toArray());
+            List<Map<String, Object>> rows = chunkMapper.searchByKeyword(new DocumentChunkMapper.KeywordSearchParam(
+                    query, "%" + query + "%", kbIds, docIds, sessionId, candidateLimit));
             keywordMs[0] = System.currentTimeMillis() - t0;
             return rows;
         }, virtualExecutor);
