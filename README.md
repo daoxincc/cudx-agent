@@ -195,16 +195,16 @@ pnpm run dev
 
 ### 1. 构建后端服务镜像
 
-请在**仓库根目录**执行（Docker 构建上下文需包含根 `pom.xml`、`cudx-common` 与 `cudx-common-mybatis`）：
+请在**仓库根目录**执行（Docker 构建上下文需包含根 `pom.xml`、`cudx-framework` 及各分组聚合 `pom.xml`）：
 
 ```bash
 docker build -f cudx-gateway/Dockerfile -t cudx-gateway:latest .
-docker build -f cudx-system-service/Dockerfile -t cudx-system-service:latest .
-docker build -f cudx-audit-service/Dockerfile -t cudx-audit-service:latest .
-docker build -f cudx-file-service/Dockerfile -t cudx-file-service:latest .
-docker build -f cudx-platform-admin/Dockerfile -t cudx-platform-admin:latest .
-docker build -f cudx-agent-runtime/Dockerfile -t cudx-agent-runtime:latest .
-docker build -f cudx-retrieval-service/Dockerfile -t cudx-retrieval-service:latest .
+docker build -f cudx-platform/cudx-system-service/Dockerfile -t cudx-system-service:latest .
+docker build -f cudx-platform/cudx-audit-service/Dockerfile -t cudx-audit-service:latest .
+docker build -f cudx-platform/cudx-file-service/Dockerfile -t cudx-file-service:latest .
+docker build -f cudx-ai/cudx-platform-admin/Dockerfile -t cudx-platform-admin:latest .
+docker build -f cudx-ai/cudx-agent-runtime/Dockerfile -t cudx-agent-runtime:latest .
+docker build -f cudx-ai/cudx-retrieval-service/Dockerfile -t cudx-retrieval-service:latest .
 ```
 
 ### 2. 运行容器示例
@@ -243,22 +243,26 @@ docker run -d --name cudx-system-service -p 8095:8095 \
 
 ```text
 cudx-agent/
-├── cudx-common/                 # 公共契约、鉴权、审计 SDK、UuidV7Util、CudxBeanUtil、TraceId 转换器
-├── cudx-common-mybatis/         # 公共 MyBatis-Plus Starter（PostgreSQL 分页 / UUID / SQL 日志）
-├── cudx-gateway/                # 统一网关（JWT / TraceId / RealIP / AccessLog / WebFlux 全局异常处理）
-├── cudx-system-service/         # 系统管理与 RBAC（用户 / 角色 / 菜单 / 组织机构 / 技能授权）
-├── cudx-platform-admin/         # 模型供应商与模型定义管理（含 Ollama 自动发现同步）
-├── cudx-agent-runtime/          # Agent 执行引擎、SSE 流式输出与会话持久化
-├── cudx-retrieval-service/      # 知识库解析、RRF 混合检索与联网搜索
-├── cudx-audit-service/          # 合规审计中心（数据变更 Diff / Agent 轨迹 / 告警 / 归档导出）
-├── cudx-file-service/           # 统一文件存储服务（MinIO 中转上传 / 预签名直传秒传 / 元数据治理）
-├── cudx-agent-web/              # Vue 3 + Element Plus X 前端工作台
+├── cudx-framework/                    # 公共基础组件层（仅作为公共依赖库，不独立启动）
+│   ├── cudx-common/                   # 公共契约、鉴权、审计 SDK、UuidV7Util、CudxBeanUtil、TraceId 转换器
+│   └── cudx-common-mybatis/           # 公共 MyBatis-Plus Starter（PostgreSQL 分页 / UUID / SQL 日志）
+├── cudx-gateway/                      # 统一网关（JWT / TraceId / RealIP / AccessLog / WebFlux 全局异常处理）
+├── cudx-platform/                     # 平台基础服务层（跨业务通用底座）
+│   ├── cudx-system-service/           # 系统管理与 RBAC（用户 / 角色 / 菜单 / 组织机构 / 技能授权）
+│   ├── cudx-file-service/             # 统一文件存储服务（MinIO 中转上传 / 预签名直传秒传 / 元数据治理）
+│   └── cudx-audit-service/            # 合规审计中心（数据变更 Diff / Agent 轨迹 / 告警 / 归档导出）
+├── cudx-ai/                           # AI 核心服务层
+│   ├── cudx-platform-admin/           # 模型供应商与模型定义管理（含 Ollama 自动发现同步）
+│   ├── cudx-agent-runtime/            # Agent 执行引擎、SSE 流式输出与会话持久化
+│   └── cudx-retrieval-service/        # 知识库解析、RRF 混合检索与联网搜索
+├── cudx-biz/                          # 外围业务服务层（垂直领域与自定义业务微服务扩展目录）
+├── cudx-agent-web/                    # Vue 3 + Element Plus X 前端工作台
 ├── deploy/
-│   ├── docker-compose.yml       # PostgreSQL 18 / Redis 7 / Nacos 3.3 / SearXNG / Crawl4AI / SkyWalking
-│   ├── postgres/init.sql        # 统一幂等数据库初始化脚本（5 Schema / 19 表 / 种子数据）
-│   └── searxng/settings.yml     # SearXNG 引擎配置
+│   ├── docker-compose.yml             # PostgreSQL 18 / Redis 7 / Nacos 3.3 / MinIO / SearXNG / Crawl4AI / SkyWalking
+│   ├── postgres/init.sql              # 统一幂等数据库初始化脚本（6 Schema / 20 表 / 种子数据）
+│   └── searxng/settings.yml           # SearXNG 引擎配置
 └── docs/
-    └── DEVELOPMENT_STANDARDS.md # 前后端研发规范与交付自检清单
+    └── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
 ```
 
 ---

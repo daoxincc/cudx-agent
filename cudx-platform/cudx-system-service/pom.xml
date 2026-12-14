@@ -6,12 +6,12 @@
 
     <parent>
         <groupId>com.cudx.cloud</groupId>
-        <artifactId>cudx-agent-parent</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <artifactId>cudx-platform</artifactId>
+        <version>${revision}</version>
     </parent>
 
-    <artifactId>cudx-retrieval-service</artifactId>
-    <name>cudx-retrieval-service</name>
+    <artifactId>cudx-system-service</artifactId>
+    <name>cudx-system-service</name>
 
     <dependencies>
         <dependency>
@@ -27,28 +27,16 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
         </dependency>
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-config</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
-        </dependency>
-        <!-- 本地 PDF 文档解析 -->
-        <dependency>
-            <groupId>org.apache.pdfbox</groupId>
-            <artifactId>pdfbox</artifactId>
-            <version>3.0.4</version>
-        </dependency>
-        <!-- HTML 解析与纯 Java 网页抓取降级清洗 -->
-        <dependency>
-            <groupId>org.jsoup</groupId>
-            <artifactId>jsoup</artifactId>
-            <version>1.18.3</version>
         </dependency>
         <dependency>
             <groupId>org.springdoc</groupId>

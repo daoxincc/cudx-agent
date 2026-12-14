@@ -6,12 +6,12 @@
 
     <parent>
         <groupId>com.cudx.cloud</groupId>
-        <artifactId>cudx-agent-parent</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <artifactId>cudx-ai</artifactId>
+        <version>${revision}</version>
     </parent>
 
-    <artifactId>cudx-system-service</artifactId>
-    <name>cudx-system-service</name>
+    <artifactId>cudx-agent-runtime</artifactId>
+    <name>cudx-agent-runtime</name>
 
     <dependencies>
         <dependency>
@@ -27,8 +27,8 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-redis</artifactId>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
         </dependency>
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
@@ -37,6 +37,18 @@
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-config</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.cloud.ai</groupId>
+            <artifactId>spring-ai-alibaba-agent-framework</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-ollama</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springdoc</groupId>

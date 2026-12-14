@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cudx.cloud</groupId>
+        <artifactId>cudx-agent-parent</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>cudx-framework</artifactId>
+    <packaging>pom</packaging>
+    <name>cudx-framework</name>
+    <description>CUDX 公共基础组件层（仅作为公共依赖库，不独立运行）</description>
+
+    <modules>
+        <module>cudx-common</module>
+        <module>cudx-common-mybatis</module>
+    </modules>
+</project>

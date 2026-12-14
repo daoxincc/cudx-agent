@@ -23,7 +23,15 @@
 
 ## 二、后端开发规范（Java 21 + 阿里 P3C）
 
-### 2.1 模块划分与包结构
+### 2.1 工程分层与包结构
+
+后端采用**两级 Maven 聚合结构（根 POM → 分组聚合 POM → 具体模块）**，严禁将新增微服务直接平铺在根目录：
+
+- **`cudx-framework/`**（公共基础组件层，不独立运行）：`cudx-common`、`cudx-common-mybatis`；
+- **`cudx-gateway/`**（统一入口网关，位于顶层）；
+- **`cudx-platform/`**（平台基础服务层，跨业务通用底座）：`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`；
+- **`cudx-ai/`**（AI 核心服务层）：`cudx-platform-admin`、`cudx-agent-runtime`、`cudx-retrieval-service`；
+- **`cudx-biz/`**（外围业务服务层）：承接垂直领域及自定义业务微服务，单模块构建统一使用 `mvn -pl :<artifactId> -am`。
 
 根包名统一为 **`com.cudx.cloud`**，新增微服务须按以下标准分层（禁止使用 `api` 替代 `controller`）：
 

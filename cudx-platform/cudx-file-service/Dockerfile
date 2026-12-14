@@ -1,32 +1,36 @@
 # syntax=docker/dockerfile:1
 
 # ==============================================================================
-# Stage 1: Build cudx-agent-runtime
+# Stage 1: Build cudx-file-service
 # Build from repository root:
-#   docker build -f cudx-agent-runtime/Dockerfile -t cudx-agent-runtime:latest .
+#   docker build -f cudx-platform/cudx-file-service/Dockerfile -t cudx-file-service:latest .
 # ==============================================================================
 FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
 
 WORKDIR /workspace
 
 COPY pom.xml ./
-COPY cudx-common/pom.xml ./cudx-common/
-COPY cudx-common-mybatis/pom.xml ./cudx-common-mybatis/
+COPY cudx-framework/pom.xml ./cudx-framework/
+COPY cudx-framework/cudx-common/pom.xml ./cudx-framework/cudx-common/
+COPY cudx-framework/cudx-common-mybatis/pom.xml ./cudx-framework/cudx-common-mybatis/
 COPY cudx-gateway/pom.xml ./cudx-gateway/
-COPY cudx-platform-admin/pom.xml ./cudx-platform-admin/
-COPY cudx-system-service/pom.xml ./cudx-system-service/
-COPY cudx-agent-runtime/pom.xml ./cudx-agent-runtime/
-COPY cudx-retrieval-service/pom.xml ./cudx-retrieval-service/
-COPY cudx-audit-service/pom.xml ./cudx-audit-service/
-COPY cudx-file-service/pom.xml ./cudx-file-service/
+COPY cudx-platform/pom.xml ./cudx-platform/
+COPY cudx-platform/cudx-system-service/pom.xml ./cudx-platform/cudx-system-service/
+COPY cudx-platform/cudx-file-service/pom.xml ./cudx-platform/cudx-file-service/
+COPY cudx-platform/cudx-audit-service/pom.xml ./cudx-platform/cudx-audit-service/
+COPY cudx-ai/pom.xml ./cudx-ai/
+COPY cudx-ai/cudx-platform-admin/pom.xml ./cudx-ai/cudx-platform-admin/
+COPY cudx-ai/cudx-agent-runtime/pom.xml ./cudx-ai/cudx-agent-runtime/
+COPY cudx-ai/cudx-retrieval-service/pom.xml ./cudx-ai/cudx-retrieval-service/
+COPY cudx-biz/pom.xml ./cudx-biz/
 
-COPY cudx-common/src ./cudx-common/src
-COPY cudx-common-mybatis/src ./cudx-common-mybatis/src
-COPY cudx-agent-runtime/src ./cudx-agent-runtime/src
+COPY cudx-framework/cudx-common/src ./cudx-framework/cudx-common/src
+COPY cudx-framework/cudx-common-mybatis/src ./cudx-framework/cudx-common-mybatis/src
+COPY cudx-platform/cudx-file-service/src ./cudx-platform/cudx-file-service/src
 
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -pl cudx-agent-runtime -am package -DskipTests \
-    && find cudx-agent-runtime/target -maxdepth 1 -name 'cudx-agent-runtime-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -exec cp {} /workspace/app.jar \;
+    mvn -B -pl :cudx-file-service -am package -DskipTests \
+    && find cudx-platform/cudx-file-service/target -maxdepth 1 -name 'cudx-file-service-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -exec cp {} /workspace/app.jar \;
 
 # ==============================================================================
 # Stage 2: Runtime
@@ -39,7 +43,7 @@ ENV TZ=Asia/Shanghai \
     JAVA_OPTS="-XX:InitialRAMPercentage=50.0 -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom" \
     SKYWALKING_ENABLED=false \
     SKYWALKING_AGENT_JAR=/opt/skywalking-agent/skywalking-agent.jar \
-    SW_AGENT_NAME=cudx-agent-runtime \
+    SW_AGENT_NAME=cudx-file-service \
     SW_AGENT_COLLECTOR_BACKEND_SERVICES=cudx-skywalking-oap:11800
 
 RUN apk add --no-cache tzdata \
@@ -53,6 +57,6 @@ WORKDIR /app
 COPY --from=builder --chown=cudx:cudx /workspace/app.jar /app/app.jar
 
 USER cudx
-EXPOSE 8092
+EXPOSE 8097
 
 ENTRYPOINT ["sh", "-c", "AGENT_OPT=''; if [ \"$SKYWALKING_ENABLED\" = \"true\" ] && [ -f \"$SKYWALKING_AGENT_JAR\" ]; then AGENT_OPT=\"-javaagent:$SKYWALKING_AGENT_JAR\"; fi; exec java $AGENT_OPT $JAVA_OPTS -jar /app/app.jar"]

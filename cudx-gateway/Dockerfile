@@ -11,22 +11,26 @@ WORKDIR /workspace
 
 # 先复制所有 POM 利用层缓存
 COPY pom.xml ./
-COPY cudx-common/pom.xml ./cudx-common/
-COPY cudx-common-mybatis/pom.xml ./cudx-common-mybatis/
+COPY cudx-framework/pom.xml ./cudx-framework/
+COPY cudx-framework/cudx-common/pom.xml ./cudx-framework/cudx-common/
+COPY cudx-framework/cudx-common-mybatis/pom.xml ./cudx-framework/cudx-common-mybatis/
 COPY cudx-gateway/pom.xml ./cudx-gateway/
-COPY cudx-platform-admin/pom.xml ./cudx-platform-admin/
-COPY cudx-system-service/pom.xml ./cudx-system-service/
-COPY cudx-agent-runtime/pom.xml ./cudx-agent-runtime/
-COPY cudx-retrieval-service/pom.xml ./cudx-retrieval-service/
-COPY cudx-audit-service/pom.xml ./cudx-audit-service/
-COPY cudx-file-service/pom.xml ./cudx-file-service/
+COPY cudx-platform/pom.xml ./cudx-platform/
+COPY cudx-platform/cudx-system-service/pom.xml ./cudx-platform/cudx-system-service/
+COPY cudx-platform/cudx-file-service/pom.xml ./cudx-platform/cudx-file-service/
+COPY cudx-platform/cudx-audit-service/pom.xml ./cudx-platform/cudx-audit-service/
+COPY cudx-ai/pom.xml ./cudx-ai/
+COPY cudx-ai/cudx-platform-admin/pom.xml ./cudx-ai/cudx-platform-admin/
+COPY cudx-ai/cudx-agent-runtime/pom.xml ./cudx-ai/cudx-agent-runtime/
+COPY cudx-ai/cudx-retrieval-service/pom.xml ./cudx-ai/cudx-retrieval-service/
+COPY cudx-biz/pom.xml ./cudx-biz/
 
 # 复制构建本服务所需的源码
-COPY cudx-common/src ./cudx-common/src
+COPY cudx-framework/cudx-common/src ./cudx-framework/cudx-common/src
 COPY cudx-gateway/src ./cudx-gateway/src
 
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -pl cudx-gateway -am package -DskipTests \
+    mvn -B -pl :cudx-gateway -am package -DskipTests \
     && find cudx-gateway/target -maxdepth 1 -name 'cudx-gateway-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -exec cp {} /workspace/app.jar \;
 
 # ==============================================================================

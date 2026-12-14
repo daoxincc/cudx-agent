@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cudx.cloud</groupId>
+        <artifactId>cudx-agent-parent</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>cudx-platform</artifactId>
+    <packaging>pom</packaging>
+    <name>cudx-platform</name>
+    <description>CUDX 平台基础服务层（跨业务通用底座：系统权限、文件存储、审计治理等）</description>
+
+    <modules>
+        <module>cudx-system-service</module>
+        <module>cudx-file-service</module>
+        <module>cudx-audit-service</module>
+    </modules>
+</project>
