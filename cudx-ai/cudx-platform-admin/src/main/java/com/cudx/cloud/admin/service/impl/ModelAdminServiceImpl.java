@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
 import com.cudx.cloud.admin.entity.ModelProviderEntity;
+import com.cudx.cloud.admin.enums.ModelProviderType;
+import com.cudx.cloud.admin.enums.ModelType;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
@@ -201,7 +203,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     public List<String> syncOllamaModels(UUID providerId) {
         ModelProviderEntity provider = providerMapper.selectOne(new LambdaQueryWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
-                .eq(ModelProviderEntity::getProviderType, "OLLAMA"));
+                .eq(ModelProviderEntity::getProviderType, ModelProviderType.OLLAMA.name()));
         if (provider == null || provider.getBaseUrl() == null || provider.getBaseUrl().isBlank()) {
             throw new IllegalArgumentException("Ollama provider not found: " + providerId);
         }
@@ -221,7 +223,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                             : List.of();
                     String lowerName = name.toLowerCase();
                     String modelType = detectModelType(lowerName, capabilities);
-                    boolean supportsToolCalling = "CHAT".equals(modelType)
+                    boolean supportsToolCalling = ModelType.CHAT.name().equals(modelType)
                             && (capabilities.isEmpty() || capabilities.contains("tools"));
                     boolean supportsThinking = capabilities.contains("thinking");
 
@@ -261,12 +263,12 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     private String detectModelType(String lowerName, List<String> capabilities) {
         if ((capabilities.contains("embedding") && !capabilities.contains("completion"))
                 || lowerName.contains("embed") || lowerName.contains("bge-m3")) {
-            return "EMBEDDING";
+            return ModelType.EMBEDDING.name();
         }
         if (lowerName.contains("rerank")) {
-            return "RERANK";
+            return ModelType.RERANK.name();
         }
-        return "CHAT";
+        return ModelType.CHAT.name();
     }
 
     /**

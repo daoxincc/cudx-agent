@@ -1,5 +1,6 @@
 package com.cudx.cloud.retrieval.service.impl;
 
+import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.service.DocumentParsingService;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -70,12 +71,12 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         int safeSize = Math.max(150, request.chunkSize());
         int safeOverlap = Math.max(0, Math.min(request.chunkOverlap(), safeSize / 2));
         String strategy = request.strategy();
-        String mode = (strategy == null || strategy.isBlank()) ? "RECURSIVE" : strategy.trim().toUpperCase(Locale.ROOT);
+        ChunkStrategy mode = ChunkStrategy.parseOrDefault(strategy);
 
         return switch (mode) {
-            case "MARKDOWN" -> chunkByMarkdownHeadings(text, safeSize, safeOverlap);
-            case "PARAGRAPH" -> chunkByParagraphOrDelimiter(text, safeSize, safeOverlap, request.customDelimiter());
-            case "FIXED" -> chunkByFixedWindow(text, safeSize, safeOverlap);
+            case MARKDOWN -> chunkByMarkdownHeadings(text, safeSize, safeOverlap);
+            case PARAGRAPH -> chunkByParagraphOrDelimiter(text, safeSize, safeOverlap, request.customDelimiter());
+            case FIXED -> chunkByFixedWindow(text, safeSize, safeOverlap);
             default -> chunkRecursively(text, safeSize, safeOverlap);
         };
     }
@@ -120,7 +121,7 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
      */
     @Override
     public List<String> chunkText(String text, int chunkSize, int chunkOverlap) {
-        return chunkText(new ChunkRequest(text, "RECURSIVE", chunkSize, chunkOverlap, null));
+        return chunkText(new ChunkRequest(text, ChunkStrategy.RECURSIVE.name(), chunkSize, chunkOverlap, null));
     }
 
     /**

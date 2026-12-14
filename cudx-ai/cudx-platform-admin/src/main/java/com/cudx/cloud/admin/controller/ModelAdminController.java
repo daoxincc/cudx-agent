@@ -1,5 +1,6 @@
 package com.cudx.cloud.admin.controller;
 
+import com.cudx.cloud.admin.enums.ModelType;
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
@@ -85,7 +86,7 @@ public class ModelAdminController {
     @RequirePermission("model:manage")
     @PostMapping("/definitions")
     public R<Map<String, Object>> createModel(@RequestBody CreateModelRequest req) {
-        String type = (req.modelType() == null || req.modelType().isBlank()) ? "CHAT" : req.modelType();
+        String type = ModelType.parseOrDefault(req.modelType()).name();
         String display = (req.displayName() == null || req.displayName().isBlank()) ? req.modelName() : req.displayName();
         UUID id = modelAdminService.createModel(new ModelAdminService.CreateModelCommand(
                 req.providerId(), req.modelName(), display, type,

@@ -14,6 +14,7 @@ import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
+import com.cudx.cloud.audit.enums.AuditAlertStatus;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
@@ -26,7 +27,9 @@ import com.cudx.cloud.common.audit.AuditDiffUtil;
 import com.cudx.cloud.common.audit.AuditHashUtil;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
+import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.audit.DataChangeAuditRequest;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -153,7 +156,7 @@ public class AuditServiceImpl implements AuditService {
             AuditDataChangeEntity entity = new AuditDataChangeEntity();
             CudxBeanUtil.copyProperties(request, entity, DATA_CHANGE_COPY_OPTIONS);
             entity.setId(id);
-            entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), "default"));
+            entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
             entity.setBizModule(request.bizModule().trim());
             entity.setBizTable(request.bizTable().trim());
             entity.setAction(request.action().trim().toUpperCase(Locale.ROOT));
@@ -193,14 +196,14 @@ public class AuditServiceImpl implements AuditService {
             entity = new AuditAgentTraceEntity();
             CudxBeanUtil.copyProperties(request, entity, AGENT_TRACE_COPY_OPTIONS);
             entity.setId(UuidV7Util.nextId());
-            entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), "default"));
+            entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
             entity.setStepId(StrUtil.blankToDefault(request.stepId(), UuidV7Util.nextIdString()));
             entity.setStepType(request.stepType().trim().toUpperCase(Locale.ROOT));
             entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
             entity.setActorName(StrUtil.blankToDefault(request.actorName(), "anonymous"));
             entity.setAgentName(StrUtil.blankToDefault(request.agentName(), "cudx-agent"));
             entity.setRiskLevel(StrUtil.blankToDefault(request.riskLevel(), AuditRiskLevel.LOW.name()).toUpperCase(Locale.ROOT));
-            entity.setStatus(StrUtil.blankToDefault(request.status(), "SUCCESS").toUpperCase(Locale.ROOT));
+            entity.setStatus(AuditStatus.fromString(request.status()).name());
             entity.setToolArgs(toolArgsJson);
             entity.setModelParams(modelParamsJson);
             entity.setToolResult(AuditSanitizer.truncate(request.toolResult(), 4000));
@@ -337,7 +340,7 @@ public class AuditServiceImpl implements AuditService {
                                 .or().in(AuditAgentTraceEntity::getRiskLevel, List.of("HIGH", "CRITICAL")))
         );
         long openAlerts = alertMapper.selectCount(
-                new LambdaQueryWrapper<AuditAlertEntity>().eq(AuditAlertEntity::getStatus, "OPEN")
+                new LambdaQueryWrapper<AuditAlertEntity>().eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
         );
 
         Map<String, Long> stepDist = new LinkedHashMap<>();
@@ -423,7 +426,7 @@ public class AuditServiceImpl implements AuditService {
             throw BusinessException.notFound("告警记录不存在");
         }
         String normalized = defaultIfBlank(status, "ACKNOWLEDGED").toUpperCase(Locale.ROOT);
-        if (!List.of("ACKNOWLEDGED", "RESOLVED", "IGNORED").contains(normalized)) {
+        if (!AuditAlertStatus.isValidHandleTarget(normalized)) {
             throw BusinessException.badRequest("无效的告警处理状态：" + status);
         }
         alert.setStatus(normalized);
@@ -521,12 +524,12 @@ public class AuditServiceImpl implements AuditService {
         try {
             // 1. 高频工具调用失败告警
             if (("TOOL_CALL".equals(event.getStepType()) || "MCP_CALL".equals(event.getStepType()))
-                    && !"SUCCESS".equalsIgnoreCase(event.getStatus())) {
+                    && !AuditStatus.SUCCESS.name().equalsIgnoreCase(event.getStatus())) {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(toolFailureWindowMinutes);
                 long failCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
                                 .in(AuditAgentTraceEntity::getStepType, List.of("TOOL_CALL", "MCP_CALL"))
-                                .ne(AuditAgentTraceEntity::getStatus, "SUCCESS")
+                                .ne(AuditAgentTraceEntity::getStatus, AuditStatus.SUCCESS.name())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
                 if (failCount >= toolFailureThreshold) {
@@ -606,7 +609,7 @@ public class AuditServiceImpl implements AuditService {
         long existing = alertMapper.selectCount(
                 new LambdaQueryWrapper<AuditAlertEntity>()
                         .eq(AuditAlertEntity::getAlertType, cmd.alertType())
-                        .eq(AuditAlertEntity::getStatus, "OPEN")
+                        .eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
                         .eq(hasText(cmd.sessionId()), AuditAlertEntity::getSessionId, cmd.sessionId())
                         .ge(AuditAlertEntity::getCreatedAt, cmd.dedupSince())
         );
@@ -616,8 +619,8 @@ public class AuditServiceImpl implements AuditService {
         AuditAlertEntity alert = new AuditAlertEntity();
         CudxBeanUtil.copyProperties(cmd, alert);
         alert.setId(UuidV7Util.nextId());
-        alert.setTenantId("default");
-        alert.setStatus("OPEN");
+        alert.setTenantId(TenantConstants.DEFAULT_TENANT);
+        alert.setStatus(AuditAlertStatus.OPEN.name());
         alert.setCreatedAt(OffsetDateTime.now());
         alertMapper.insert(alert);
     }
@@ -835,10 +838,10 @@ public class AuditServiceImpl implements AuditService {
 
             logEntity.setArchivePath(target.toString());
             logEntity.setFileSha256(sha256);
-            logEntity.setStatus("SUCCESS");
+            logEntity.setStatus(AuditStatus.SUCCESS.name());
         } catch (Exception ex) {
             log.error("Archive {} failed: {}", auditType, ex.getMessage(), ex);
-            logEntity.setStatus("FAILED");
+            logEntity.setStatus(AuditStatus.FAILED.name());
             logEntity.setArchivePath(ex.getMessage());
         }
         archiveLogMapper.insert(logEntity);

@@ -15,6 +15,8 @@ import com.cudx.cloud.retrieval.client.RerankClient;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
 import com.cudx.cloud.retrieval.entity.DocumentFileEntity;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import com.cudx.cloud.retrieval.enums.ChunkStrategy;
+import com.cudx.cloud.retrieval.enums.DocumentParseStatus;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
@@ -218,7 +220,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         String fileType = extractExtension(fileName);
         UUID docId = UuidV7Util.nextId();
 
-        String strategy = "md".equals(fileType) || "markdown".equals(fileType) ? "MARKDOWN" : "RECURSIVE";
+        String strategy = "md".equals(fileType) || "markdown".equals(fileType)
+                ? ChunkStrategy.MARKDOWN.name()
+                : ChunkStrategy.RECURSIVE.name();
         String delimiter = "";
         int chunkSize = 800;
         int chunkOverlap = 120;
@@ -248,7 +252,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docEntity.setFileSize(file.getSize());
         docEntity.setStoragePath("");
         docEntity.setContentHash("");
-        docEntity.setParseStatus("PARSING");
+        docEntity.setParseStatus(DocumentParseStatus.PARSING.name());
         docEntity.setChunkCount(0);
         docEntity.setCreatedAt(now);
         docEntity.setUpdatedAt(now);
@@ -305,7 +309,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
                     .eq(DocumentFileEntity::getId, docId)
                     .set(DocumentFileEntity::getContentHash, hash)
-                    .set(DocumentFileEntity::getParseStatus, "READY")
+                    .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.READY.name())
                     .set(DocumentFileEntity::getChunkCount, totalChunkCount)
                     .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
 
@@ -320,13 +324,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     "chunkCount", totalChunkCount,
                     "embeddedCount", embeddedCount,
                     "elapsedMs", elapsedMs,
-                    "parseStatus", "READY"
+                    "parseStatus", DocumentParseStatus.READY.name()
             );
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
                     .eq(DocumentFileEntity::getId, docId)
-                    .set(DocumentFileEntity::getParseStatus, "FAILED")
+                    .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.FAILED.name())
                     .set(DocumentFileEntity::getErrorMessage, err)
                     .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
             throw new IllegalStateException("文档解析失败: " + err, ex);
@@ -519,11 +523,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      * @return 标准化的大写策略编码
      */
     private String normalizeStrategy(String strategy) {
-        if (strategy == null || strategy.isBlank()) return "RECURSIVE";
-        return switch (strategy.trim().toUpperCase(Locale.ROOT)) {
-            case "PARENT_CHILD", "MARKDOWN", "PARAGRAPH", "FIXED" -> strategy.trim().toUpperCase(Locale.ROOT);
-            default -> "RECURSIVE";
-        };
+        return ChunkStrategy.parseOrDefault(strategy).name();
     }
 
     /**

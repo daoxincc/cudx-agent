@@ -5,6 +5,8 @@ import com.cudx.cloud.auth.security.CudxUserDetailsService;
 import com.cudx.cloud.auth.security.PasswordGrantAuthenticationConverter;
 import com.cudx.cloud.auth.security.PasswordGrantAuthenticationProvider;
 import com.cudx.cloud.auth.security.RsaKeyManager;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -186,8 +188,8 @@ public class AuthorizationServerConfig {
                         .subject(clientId)
                         .claim("username", clientId)
                         .claim("nickname", context.getRegisteredClient().getClientName())
-                        .claim("tenantId", "default")
-                        .claim("roles", "SERVICE_CLIENT")
+                        .claim("tenantId", TenantConstants.DEFAULT_TENANT)
+                        .claim("roles", BuiltInRoleConstants.ROLE_SERVICE_CLIENT)
                         .claim("perms", String.join(",", scopes))
                         .claim("admin", false);
             }

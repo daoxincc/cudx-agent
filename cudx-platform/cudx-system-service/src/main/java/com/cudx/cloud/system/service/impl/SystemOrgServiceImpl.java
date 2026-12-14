@@ -5,7 +5,10 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
@@ -34,7 +37,7 @@ import java.util.UUID;
 @Service
 public class SystemOrgServiceImpl implements SystemOrgService {
 
-    private static final String DEFAULT_TENANT = "default";
+    private static final String DEFAULT_TENANT = TenantConstants.DEFAULT_TENANT;
 
     private final SysOrgMapper orgMapper;
     private final UserNameCacheService userNameCacheService;
@@ -169,7 +172,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         orgMapper.insert(entity);
         auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
                 "system", "sys_org", entity.getId().toString(),
-                "CREATE", null, toOrgSnapshot(entity), "新增组织机构", null));
+                AuditActionType.CREATE.name(), null, toOrgSnapshot(entity), "新增组织机构", null));
 
         Map<UUID, String> leaderNameMap = entity.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(entity.getLeaderId()))
@@ -254,7 +257,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         SysOrgEntity updated = orgMapper.selectById(id);
         auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
                 "system", "sys_org", id.toString(),
-                "UPDATE", toOrgSnapshot(existing), toOrgSnapshot(updated), "编辑组织机构", null));
+                AuditActionType.UPDATE.name(), toOrgSnapshot(existing), toOrgSnapshot(updated), "编辑组织机构", null));
         Map<UUID, String> leaderNameMap = updated.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(updated.getLeaderId()))
                 : Map.of();
@@ -284,7 +287,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 .in(SysOrgEntity::getId, idsToDelete));
         auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
                 "system", "sys_org", id.toString(),
-                "DELETE", toOrgSnapshot(existing), null,
+                AuditActionType.DELETE.name(), toOrgSnapshot(existing), null,
                 "删除组织机构（含 " + descendants.size() + " 个子机构）", null));
     }
 
@@ -405,7 +408,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 e.getPhone() != null ? e.getPhone() : "",
                 e.getEmail() != null ? e.getEmail() : "",
                 e.getSortOrder() != null ? e.getSortOrder() : 0,
-                e.getStatus() != null ? e.getStatus() : "ACTIVE",
+                e.getStatus() != null ? e.getStatus() : EnableStatus.ACTIVE.name(),
                 e.getRemark() != null ? e.getRemark() : "",
                 e.getCreatedAt(),
                 children
@@ -499,6 +502,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
      * @return 规范化后的状态字符串
      */
     private String normalizeStatus(String status) {
-        return "DISABLED".equalsIgnoreCase(status) ? "DISABLED" : "ACTIVE";
+        return EnableStatus.DISABLED.name().equalsIgnoreCase(status)
+                ? EnableStatus.DISABLED.name()
+                : EnableStatus.ACTIVE.name();
     }
 }

@@ -3,6 +3,7 @@ package com.cudx.cloud.auth.security;
 import com.cudx.cloud.auth.client.SystemAuthClient;
 import com.cudx.cloud.auth.dto.SystemUserAuthDTO;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.enums.EnableStatus;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -89,7 +90,7 @@ public class CudxUserDetailsService implements UserDetailsService {
                 dto.username(),
                 dto.nickname(),
                 dto.passwordHash(),
-                "ACTIVE".equalsIgnoreCase(dto.status()),
+                EnableStatus.isActive(dto.status()),
                 dto.isAdmin(),
                 dto.activeOrgId() != null ? dto.activeOrgId().toString() : "",
                 dto.activeOrgCode(),

@@ -6,7 +6,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.JwtTokenUtil;
@@ -21,6 +25,7 @@ import com.cudx.cloud.system.entity.SysRolePermissionEntity;
 import com.cudx.cloud.system.entity.SysRoleSkillGrantEntity;
 import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.entity.SysUserEntity;
+import com.cudx.cloud.system.enums.PermissionType;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.mapper.SysPermissionMapper;
 import com.cudx.cloud.system.mapper.SysRoleMapper;
@@ -60,7 +65,7 @@ import java.util.UUID;
 @Service
 public class SystemRbacServiceImpl implements SystemRbacService {
 
-    private static final String DEFAULT_TENANT = "default";
+    private static final String DEFAULT_TENANT = TenantConstants.DEFAULT_TENANT;
 
     private final SysUserMapper userMapper;
     private final SysRoleMapper roleMapper;
@@ -125,7 +130,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (user == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
         }
-        if (!"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+        if (!EnableStatus.isActive(user.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
         }
         if (!PasswordHashUtil.matches(password, user.getPasswordHash())) {
@@ -183,7 +188,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (user == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在或已删除");
         }
-        if (!"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+        if (!EnableStatus.isActive(user.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用");
         }
         return toUserAuthDetails(user, buildUserProfile(user, targetOrgId, targetOrgId != null));
@@ -242,7 +247,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (user == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除");
         }
-        if (!"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+        if (!EnableStatus.isActive(user.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用");
         }
         return buildUserProfile(user, activeOrgId, false);
@@ -313,7 +318,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 new LambdaQueryWrapper<SysUserAssignmentEntity>()
                         .eq(SysUserAssignmentEntity::getTenantId, tenantId)
                         .eq(SysUserAssignmentEntity::getUserId, user.getId())
-                        .eq(SysUserAssignmentEntity::getStatus, "ACTIVE")
+                        .eq(SysUserAssignmentEntity::getStatus, EnableStatus.ACTIVE.name())
                         .orderByDesc(SysUserAssignmentEntity::getPrimary)
                         .orderByAsc(SysUserAssignmentEntity::getCreatedAt)
         );
@@ -324,7 +329,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         Set<UUID> orgIds = rawAssignments.stream().map(SysUserAssignmentEntity::getOrgId).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         Map<UUID, SysOrgEntity> activeOrgMap = new LinkedHashMap<>();
         for (SysOrgEntity org : orgMapper.selectBatchIds(orgIds)) {
-            if ("ACTIVE".equalsIgnoreCase(org.getStatus())) {
+            if (EnableStatus.isActive(org.getStatus())) {
                 activeOrgMap.put(org.getId(), org);
             }
         }
@@ -749,7 +754,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                     roleNameMap.getOrDefault(a.getRoleCode(), a.getRoleCode()),
                     a.getPositionTitle() != null ? a.getPositionTitle() : "",
                     Boolean.TRUE.equals(a.getPrimary()),
-                    a.getStatus() != null ? a.getStatus() : "ACTIVE"
+                    a.getStatus() != null ? a.getStatus() : EnableStatus.ACTIVE.name()
             ));
         }
         return map;
@@ -793,7 +798,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         entity.setPasswordHash(PasswordHashUtil.hash(password));
         entity.setNickname(nickname.trim());
         entity.setEmail(email != null ? email.trim() : "");
-        entity.setStatus("ACTIVE");
+        entity.setStatus(EnableStatus.ACTIVE.name());
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         userMapper.insert(entity);
@@ -805,7 +810,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         } else {
             List<String> roles = cmd.roleCodes() != null && !cmd.roleCodes().isEmpty()
                     ? cmd.roleCodes()
-                    : List.of("GUEST");
+                    : List.of(BuiltInRoleConstants.ROLE_GUEST);
             UUID defaultOrgId = resolveDefaultOrgIdForAssignment();
             List<UserAssignmentCommand> fallback = roles.stream()
                     .map(rc -> new UserAssignmentCommand(defaultOrgId, rc, "", true))
@@ -817,10 +822,10 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         Map<String, Object> afterUser = toUserSnapshot(entity, assignedRoles);
         auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
                 "system", "sys_user", entity.getId().toString(),
-                "CREATE", null, afterUser, "新增用户", null));
+                AuditActionType.CREATE.name(), null, afterUser, "新增用户", null));
         return new UserItem(
                 entity.getId(), normalizedUsername, entity.getNickname(),
-                entity.getEmail(), "ACTIVE", assignedRoles, savedAssignments, now.toString()
+                entity.getEmail(), EnableStatus.ACTIVE.name(), assignedRoles, savedAssignments, now.toString()
         );
     }
 
@@ -845,11 +850,8 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (existing == null) {
             throw new IllegalArgumentException("用户不存在");
         }
-        String effectiveStatus = (status != null && !status.isBlank()) ? status.trim().toUpperCase(Locale.ROOT) : "ACTIVE";
-        if (!"ACTIVE".equals(effectiveStatus) && !"DISABLED".equals(effectiveStatus)) {
-            throw new IllegalArgumentException("非法账号状态: " + status);
-        }
-        if ("admin".equalsIgnoreCase(existing.getUsername()) && !"ACTIVE".equals(effectiveStatus)) {
+        EnableStatus effectiveStatus = EnableStatus.parseOrDefault(status);
+        if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername()) && effectiveStatus != EnableStatus.ACTIVE) {
             throw new IllegalArgumentException("内置系统管理员账号不可禁用");
         }
 
@@ -857,7 +859,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 .eq(SysUserEntity::getTenantId, DEFAULT_TENANT)
                 .eq(SysUserEntity::getId, userId)
                 .set(SysUserEntity::getEmail, email != null ? email.trim() : "")
-                .set(SysUserEntity::getStatus, effectiveStatus)
+                .set(SysUserEntity::getStatus, effectiveStatus.name())
                 .set(SysUserEntity::getUpdatedAt, OffsetDateTime.now());
         if (nickname != null && !nickname.isBlank()) {
             wrapper.set(SysUserEntity::getNickname, nickname.trim());
@@ -880,7 +882,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         }
         auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
                 "system", "sys_user", userId.toString(),
-                "UPDATE", beforeSnap, afterSnap, "编辑用户信息", null));
+                AuditActionType.UPDATE.name(), beforeSnap, afterSnap, "编辑用户信息", null));
     }
 
     /**
@@ -968,7 +970,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             ensureRoleExists(roleCode);
             ensureOrgExists(item.orgId());
             DataScopeValidator.resolveWritableOrgId(item.orgId());
-            if ("ADMIN".equals(roleCode)) {
+            if (BuiltInRoleConstants.ROLE_ADMIN.equals(roleCode)) {
                 hasAdminRole = true;
             }
             if (item.primary() && primaryOrgId == null) {
@@ -982,7 +984,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                     item.primary()
             ));
         }
-        if ("admin".equalsIgnoreCase(existing.getUsername()) && !hasAdminRole) {
+        if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername()) && !hasAdminRole) {
             throw new IllegalArgumentException("内置系统管理员账号必须至少保留一条 ADMIN 角色任职");
         }
         if (primaryOrgId == null) {
@@ -1006,7 +1008,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             row.setRoleCode(cmd.roleCode());
             row.setPositionTitle(cmd.positionTitle());
             row.setPrimary(primaryOrgId.equals(cmd.orgId()));
-            row.setStatus("ACTIVE");
+            row.setStatus(EnableStatus.ACTIVE.name());
             row.setCreatedAt(now);
             row.setUpdatedAt(now);
             userAssignmentMapper.insert(row);
@@ -1058,7 +1060,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (existing == null) {
             return;
         }
-        if ("admin".equalsIgnoreCase(existing.getUsername())) {
+        if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername())) {
             throw new IllegalArgumentException("内置系统管理员账号不可删除");
         }
         userAssignmentMapper.delete(
@@ -1124,8 +1126,8 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         Map<String, List<String>> buttonsByParent = new HashMap<>();
         for (SysPermissionEntity r : allRows) {
-            if (!"ACTIVE".equalsIgnoreCase(r.getStatus())) continue;
-            if (!"BUTTON".equalsIgnoreCase(r.getPermType())) continue;
+            if (!EnableStatus.isActive(r.getStatus())) continue;
+            if (!PermissionType.isButton(r.getPermType())) continue;
             if (grantedSet.contains(r.getPermCode())) {
                 String pCode = r.getParentCode() != null ? r.getParentCode() : "";
                 buttonsByParent.computeIfAbsent(pCode, k -> new ArrayList<>()).add(r.getPermCode());
@@ -1134,14 +1136,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         Set<String> visibleMenuCodes = new LinkedHashSet<>();
         for (SysPermissionEntity r : allRows) {
-            if (!"ACTIVE".equalsIgnoreCase(r.getStatus()) || Boolean.FALSE.equals(r.getVisible())) continue;
-            if ("BUTTON".equalsIgnoreCase(r.getPermType())) continue;
+            if (!EnableStatus.isActive(r.getStatus()) || Boolean.FALSE.equals(r.getVisible())) continue;
+            if (PermissionType.isButton(r.getPermType())) continue;
             if (grantedSet.contains(r.getPermCode())) {
                 visibleMenuCodes.add(r.getPermCode());
                 String parent = r.getParentCode();
                 while (parent != null && !parent.isBlank() && byCode.containsKey(parent)) {
                     SysPermissionEntity pRow = byCode.get(parent);
-                    if (!"ACTIVE".equalsIgnoreCase(pRow.getStatus())) break;
+                    if (!EnableStatus.isActive(pRow.getStatus())) break;
                     visibleMenuCodes.add(parent);
                     parent = pRow.getParentCode();
                 }
@@ -1190,7 +1192,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         String comp = component != null ? component.trim() : "";
         String iconName = icon != null ? icon.trim() : "";
 
-        if ("MENU".equals(permType) && path.isBlank()) {
+        if (PermissionType.MENU.name().equals(permType) && path.isBlank()) {
             throw new IllegalArgumentException("菜单类型必须填写路由路径（如 /analytics）");
         }
         Long dup = permissionMapper.selectCount(
@@ -1219,14 +1221,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         Long adminBound = rolePermissionMapper.selectCount(
                 new LambdaQueryWrapper<SysRolePermissionEntity>()
                         .eq(SysRolePermissionEntity::getTenantId, DEFAULT_TENANT)
-                        .eq(SysRolePermissionEntity::getRoleCode, "ADMIN")
+                        .eq(SysRolePermissionEntity::getRoleCode, BuiltInRoleConstants.ROLE_ADMIN)
                         .eq(SysRolePermissionEntity::getPermCode, permCode)
         );
         if (adminBound == null || adminBound == 0) {
             SysRolePermissionEntity rp = new SysRolePermissionEntity();
             rp.setId(UuidV7Util.nextId());
             rp.setTenantId(DEFAULT_TENANT);
-            rp.setRoleCode("ADMIN");
+            rp.setRoleCode(BuiltInRoleConstants.ROLE_ADMIN);
             rp.setPermCode(permCode);
             rp.setCreatedAt(now);
             rolePermissionMapper.insert(rp);
@@ -1362,7 +1364,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         }
         List<SysPermissionEntity> roots = new ArrayList<>();
         for (SysPermissionEntity r : rows) {
-            if (!includeButtonsAsChildren && "BUTTON".equalsIgnoreCase(r.getPermType())) {
+            if (!includeButtonsAsChildren && PermissionType.isButton(r.getPermType())) {
                 continue;
             }
             String pCode = r.getParentCode() != null ? r.getParentCode() : "";
@@ -1407,7 +1409,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 row.getComponent() != null ? row.getComponent() : "",
                 row.getIcon() != null ? row.getIcon() : "",
                 !Boolean.FALSE.equals(row.getVisible()),
-                row.getStatus() != null ? row.getStatus() : "ACTIVE",
+                row.getStatus() != null ? row.getStatus() : EnableStatus.ACTIVE.name(),
                 row.getSortOrder() != null ? row.getSortOrder() : 0,
                 buttons,
                 children
@@ -1421,11 +1423,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
      * @return 规范化后的大写类型字符串
      */
     private String normalizeMenuType(String raw) {
-        String t = (raw != null && !raw.isBlank()) ? raw.trim().toUpperCase(Locale.ROOT) : "MENU";
-        if (!"DIR".equals(t) && !"MENU".equals(t) && !"BUTTON".equals(t)) {
-            throw new IllegalArgumentException("仅支持 DIR（目录）、MENU（菜单）、BUTTON（按钮）类型");
-        }
-        return t;
+        return PermissionType.parseOrDefault(raw).name();
     }
 
     /**
@@ -1435,11 +1433,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
      * @return 规范化后的大写状态字符串
      */
     private String normalizeStatus(String raw) {
-        String s = (raw != null && !raw.isBlank()) ? raw.trim().toUpperCase(Locale.ROOT) : "ACTIVE";
-        if (!"ACTIVE".equals(s) && !"DISABLED".equals(s)) {
-            throw new IllegalArgumentException("非法状态: " + raw);
-        }
-        return s;
+        return EnableStatus.parseOrDefault(raw).name();
     }
 
     // ===================== 角色、功能权限与技能授权 =====================
@@ -1657,7 +1651,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 }
             }
         }
-        if ("ADMIN".equals(roleCode)) {
+        if (BuiltInRoleConstants.ROLE_ADMIN.equals(roleCode)) {
             // 仅保底角色授权入口防止管理员把自己永久锁死在权限配置页外，其余所有菜单与按钮权限均按实际勾选生效
             normalized.add("menu:system");
             normalized.add("menu:system:roles");
@@ -1732,7 +1726,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteRole(String rawRoleCode) {
         String roleCode = normalizeRoleCode(rawRoleCode);
-        if ("ADMIN".equals(roleCode)) {
+        if (BuiltInRoleConstants.ROLE_ADMIN.equals(roleCode)) {
             throw new IllegalArgumentException("内置系统管理员角色不可删除");
         }
         userAssignmentMapper.delete(

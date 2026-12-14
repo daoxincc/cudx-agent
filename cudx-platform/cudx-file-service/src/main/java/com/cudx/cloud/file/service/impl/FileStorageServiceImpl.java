@@ -5,7 +5,9 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -21,6 +23,8 @@ import com.cudx.cloud.file.dto.PresignDownloadResponse;
 import com.cudx.cloud.file.dto.PresignUploadRequest;
 import com.cudx.cloud.file.dto.PresignUploadResponse;
 import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.enums.FileAccessLevel;
+import com.cudx.cloud.file.enums.FileUploadStatus;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.FileStorageService;
 import io.minio.BucketExistsArgs;
@@ -61,12 +65,12 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class FileStorageServiceImpl implements FileStorageService {
 
-    private static final String DEFAULT_TENANT = "default";
+    private static final String DEFAULT_TENANT = TenantConstants.DEFAULT_TENANT;
     private static final String DEFAULT_BIZ_TYPE = "GENERAL";
-    private static final String ACCESS_PUBLIC = "PUBLIC";
-    private static final String ACCESS_PRIVATE = "PRIVATE";
-    private static final String STATUS_UPLOADING = "UPLOADING";
-    private static final String STATUS_READY = "READY";
+    private static final String ACCESS_PUBLIC = FileAccessLevel.PUBLIC.name();
+    private static final String ACCESS_PRIVATE = FileAccessLevel.PRIVATE.name();
+    private static final String STATUS_UPLOADING = FileUploadStatus.UPLOADING.name();
+    private static final String STATUS_READY = FileUploadStatus.READY.name();
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
     private static final String PUBLIC_URL_PREFIX = "/api/v1/files/public/";
     private static final int MIN_PRESIGN_SECONDS = 60;
@@ -175,7 +179,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setUpdatedAt(now);
         fileObjectMapper.insert(entity);
 
-        reportAudit("CREATE", null, entity, "上传文件至 MinIO");
+        reportAudit(AuditActionType.CREATE.name(), null, entity, "上传文件至 MinIO");
         return toVO(entity);
     }
 
@@ -446,7 +450,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             }
         }
 
-        reportAudit("DELETE", entity, null, "删除对象存储文件");
+        reportAudit(AuditActionType.DELETE.name(), entity, null, "删除对象存储文件");
     }
 
     /**
