@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheck, Refresh, Warning, FolderOpened } from '@element-plus/icons-vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import {
   fetchAuditAlerts,
@@ -131,26 +132,23 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="audit-overview-page">
-    <div class="page-header">
-      <div>
-        <h2 class="page-title">审计概览与治理看板</h2>
-        <p class="page-subtitle">Append-Only 不可篡改审计 · 实时异常告警 · 冷热分离归档（热数据保留 {{ stats?.hotRetentionDays ?? 90 }} 天）</p>
-      </div>
-      <div class="header-actions">
-        <AuthPermission code="audit:integrity:verify">
-          <el-button type="primary" plain :icon="CircleCheck" :loading="verifying" @click="onVerifyIntegrity">
-            防篡改哈希链校验
-          </el-button>
-        </AuthPermission>
-        <AuthPermission code="audit:archive:run">
-          <el-button type="warning" plain :icon="FolderOpened" :loading="archiving" @click="onRunArchive">
-            执行冷热归档
-          </el-button>
-        </AuthPermission>
-        <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新</el-button>
-      </div>
-    </div>
+  <CudxPage plain title="审计概览与治理看板">
+    <template #subtitle>
+      Append-Only 不可篡改审计 · 实时异常告警 · 冷热分离归档（热数据保留 {{ stats?.hotRetentionDays ?? 90 }} 天）
+    </template>
+    <template #actions>
+      <AuthPermission code="audit:integrity:verify">
+        <el-button type="primary" plain :icon="CircleCheck" :loading="verifying" @click="onVerifyIntegrity">
+          防篡改哈希链校验
+        </el-button>
+      </AuthPermission>
+      <AuthPermission code="audit:archive:run">
+        <el-button type="warning" plain :icon="FolderOpened" :loading="archiving" @click="onRunArchive">
+          执行冷热归档
+        </el-button>
+      </AuthPermission>
+      <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新</el-button>
+    </template>
 
     <!-- 统计卡片 -->
     <div class="stat-grid">
@@ -291,40 +289,10 @@ onMounted(loadAll)
         <el-button type="primary" :loading="handling" @click="submitHandleAlert">确认提交</el-button>
       </template>
     </CudxDialog>
-  </div>
+  </CudxPage>
 </template>
 
 <style scoped>
-.audit-overview-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-  gap: 12px;
-  padding: 16px;
-  box-sizing: border-box;
-}
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-}
-.page-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2937;
-}
-.page-subtitle {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #6b7280;
-}
-.header-actions {
-  display: flex;
-  gap: 8px;
-}
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

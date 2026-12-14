@@ -96,6 +96,7 @@ flowchart LR
 | `cudx-agent-runtime` | `8092` | `agent_runtime` | Agent 执行引擎、多轮对话上下文窗口、SSE 流式输出与思考过程分离、会话管理、受控技能与工具调用 |
 | `cudx-retrieval-service` | `8093` | `retrieval` | 知识库管理、多格式文档解析与切块、`pgvector` + `tsvector`/`pg_trgm` 混合检索、SearXNG/Crawl4AI 联网检索 |
 | `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更 Diff 审计、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
+| `cudx-file-service` | `8097` | `file_storage` | 基于 MinIO 的统一对象存储服务：服务端中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开文件免登录预览与元数据治理 |
 | `cudx-common` | - | - | 统一响应（`R`、`PageResult`）、全局异常、JWT 与权限拦截、审计 SDK 与双入口风险评估、`UuidV7Util`、`CudxBeanUtil`、`CudxTraceIdConverter`、OpenAPI 自动装配 |
 | `cudx-common-mybatis` | - | - | 公共持久层 Starter（PostgreSQL 分页拦截器、`UUID` 类型处理器、开发态 `Slf4jImpl` SQL 日志） |
 | `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 前端工作台（内置通用表格 `CudxTable` 与用户选择器组件） |
@@ -107,6 +108,7 @@ flowchart LR
 | PostgreSQL 18 | `pgvector/pgvector:pg18` | `5432` | 默认库 `cudx_agent`，账号 `cudx / cudx123456` |
 | Redis 7 | `redis:7-alpine` | `6379` | AOF 持久化，用于用户名缓存与令牌会话加速 |
 | Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Skill Registry |
+| MinIO | `minio/minio:latest` | `9000` / `9001` | 对象存储服务（API `9000` / 控制台 `9001`，默认账号 `cudxadmin / cudx123456`） |
 | SearXNG | `searxng/searxng:latest` | `8088` | 自托管隐私聚合搜索引擎 |
 | Crawl4AI（可选） | `unclecode/crawl4ai:latest` | `11235` | `--profile crawl` 启用，重 JS 网页抓取 |
 | SkyWalking（可选） | `apache/skywalking-oap-server:10.1.0` | `11800` / `12800` / `18080` | `--profile skywalking` 启用，UI 默认 `http://localhost:18080` |
@@ -140,7 +142,7 @@ flowchart LR
 
 ```bash
 cd deploy
-docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-searxng
+docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng
 
 # 可选：启用无头浏览器网页抓取（Crawl4AI）
 # docker compose --profile crawl up -d cudx-crawl4ai
@@ -161,10 +163,11 @@ mvn -B clean install -DskipTests
 
 1. `CudxSystemApplication` (`8095`)
 2. `CudxAuditApplication` (`8096`)
-3. `CudxPlatformAdminApplication` (`8091`)
-4. `CudxRetrievalApplication` (`8093`)
-5. `CudxAgentRuntimeApplication` (`8092`)
-6. `CudxGatewayApplication` (`8090`)
+3. `CudxFileApplication` (`8097`)
+4. `CudxPlatformAdminApplication` (`8091`)
+5. `CudxRetrievalApplication` (`8093`)
+6. `CudxAgentRuntimeApplication` (`8092`)
+7. `CudxGatewayApplication` (`8090`)
 
 > - **聚合接口文档（Knife4j）**：`http://localhost:8090/doc.html`
 > - **开发模式（默认）**：控制台打印 MyBatis-Plus SQL 调试日志。
@@ -198,6 +201,7 @@ pnpm run dev
 docker build -f cudx-gateway/Dockerfile -t cudx-gateway:latest .
 docker build -f cudx-system-service/Dockerfile -t cudx-system-service:latest .
 docker build -f cudx-audit-service/Dockerfile -t cudx-audit-service:latest .
+docker build -f cudx-file-service/Dockerfile -t cudx-file-service:latest .
 docker build -f cudx-platform-admin/Dockerfile -t cudx-platform-admin:latest .
 docker build -f cudx-agent-runtime/Dockerfile -t cudx-agent-runtime:latest .
 docker build -f cudx-retrieval-service/Dockerfile -t cudx-retrieval-service:latest .
@@ -247,6 +251,7 @@ cudx-agent/
 ├── cudx-agent-runtime/          # Agent 执行引擎、SSE 流式输出与会话持久化
 ├── cudx-retrieval-service/      # 知识库解析、RRF 混合检索与联网搜索
 ├── cudx-audit-service/          # 合规审计中心（数据变更 Diff / Agent 轨迹 / 告警 / 归档导出）
+├── cudx-file-service/           # 统一文件存储服务（MinIO 中转上传 / 预签名直传秒传 / 元数据治理）
 ├── cudx-agent-web/              # Vue 3 + Element Plus X 前端工作台
 ├── deploy/
 │   ├── docker-compose.yml       # PostgreSQL 18 / Redis 7 / Nacos 3.3 / SearXNG / Crawl4AI / SkyWalking

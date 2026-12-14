@@ -20,6 +20,7 @@ CREATE SCHEMA IF NOT EXISTS system_admin;
 CREATE SCHEMA IF NOT EXISTS agent_runtime;
 CREATE SCHEMA IF NOT EXISTS retrieval;
 CREATE SCHEMA IF NOT EXISTS audit_center;
+CREATE SCHEMA IF NOT EXISTS file_storage;
 
 -- =====================================================================
 -- 1. platform_admin（模型供应商与模型定义）
@@ -422,6 +423,41 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
 );
 
 -- =====================================================================
+-- 5.5 file_storage（统一对象存储文件元数据，底层对接 MinIO）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS file_storage.file_object (
+    id             UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+    bucket_name    VARCHAR(128) NOT NULL,
+    object_key     VARCHAR(512) NOT NULL,
+    original_name  VARCHAR(255) NOT NULL,
+    extension      VARCHAR(32)  NOT NULL DEFAULT '',
+    content_type   VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes     BIGINT       NOT NULL DEFAULT 0,
+    sha256         VARCHAR(64),
+    biz_type       VARCHAR(64)  NOT NULL DEFAULT 'GENERAL',
+    biz_id         VARCHAR(128),
+    access_level   VARCHAR(16)  NOT NULL DEFAULT 'PRIVATE',
+    upload_status  VARCHAR(16)  NOT NULL DEFAULT 'READY',
+    uploader_id    VARCHAR(64),
+    uploader_name  VARCHAR(128),
+    remark         TEXT,
+    deleted        BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_file_object_bucket_key
+    ON file_storage.file_object (bucket_name, object_key);
+CREATE INDEX IF NOT EXISTS idx_file_object_tenant_created
+    ON file_storage.file_object (tenant_id, deleted, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_file_object_biz
+    ON file_storage.file_object (tenant_id, biz_type, biz_id);
+CREATE INDEX IF NOT EXISTS idx_file_object_sha256
+    ON file_storage.file_object (tenant_id, sha256)
+    WHERE sha256 IS NOT NULL AND deleted = FALSE;
+
+-- =====================================================================
 -- 6. 初始种子数据（全部幂等写入，开箱即用）
 -- =====================================================================
 
@@ -480,6 +516,11 @@ VALUES
     ('sys:org:edit',            '编辑机构',         'BUTTON', 'menu:system:orgs',     '',                     '',                     '',                TRUE, 'ACTIVE', 542),
     ('sys:org:delete',          '删除机构',         'BUTTON', 'menu:system:orgs',     '',                     '',                     '',                TRUE, 'ACTIVE', 543),
 
+    ('menu:system:files',       '文件管理',         'MENU',   'menu:system',          '/system/files',        'SystemFilesView',      'FolderOpened',    TRUE, 'ACTIVE', 55),
+    ('sys:file:upload',         '上传文件',         'BUTTON', 'menu:system:files',    '',                     '',                     '',                TRUE, 'ACTIVE', 551),
+    ('sys:file:download',       '下载文件',         'BUTTON', 'menu:system:files',    '',                     '',                     '',                TRUE, 'ACTIVE', 552),
+    ('sys:file:delete',         '删除文件',         'BUTTON', 'menu:system:files',    '',                     '',                     '',                TRUE, 'ACTIVE', 553),
+
     ('menu:audit',              '审计中心',         'DIR',    '',                     '/audit',               '',                     'DocumentChecked', TRUE, 'ACTIVE', 60),
     ('menu:audit:overview',     '审计概览',         'MENU',   'menu:audit',           '/audit/overview',      'AuditOverviewView',    'DataAnalysis',    TRUE, 'ACTIVE', 61),
     ('audit:integrity:verify',  '防篡改校验',       'BUTTON', 'menu:audit:overview',  '',                     '',                     '',                TRUE, 'ACTIVE', 611),
@@ -512,6 +553,8 @@ VALUES
     ('default', 'DEVELOPER', 'kb:create'),
     ('default', 'DEVELOPER', 'kb:manage'),
     ('default', 'DEVELOPER', 'menu:skills'),
+    ('default', 'DEVELOPER', 'sys:file:upload'),
+    ('default', 'DEVELOPER', 'sys:file:download'),
     ('default', 'GUEST',     'menu:chat'),
     ('default', 'GUEST',     'menu:skills')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;

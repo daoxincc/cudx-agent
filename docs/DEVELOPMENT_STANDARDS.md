@@ -150,14 +150,15 @@ cudx-agent-web/src
 ```
 
 **强约束：**
-- 公共组件命名规范：平台无关的基础 UI 封装统一以 `Cudx` 为前缀（如 `CudxTable.vue`、`CudxDialog.vue`）；绑定具体业务领域/接口的跨页面通用业务组件统一以 `Biz` 为前缀（如 `BizUserSelector.vue`）。
+- 公共组件命名规范：平台无关的基础 UI 封装统一以 `Cudx` 为前缀（如 `CudxPage.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxUpload.vue`）；绑定具体业务领域/接口的跨页面通用业务组件统一以 `Biz` 为前缀（如 `BizUserSelector.vue`）。
 - 业务页面内的局部表单、弹窗、详情抽屉写在对应 `views/<模块>/<功能>/` 目录下（如 `Form.vue`），**不要**把仅单页使用的面板抽到 `src/components/` 中污染公共组件目录。
 - 新增菜单页面时，必须在 `src/router/viewComponentMap.ts` 中注册对应组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 字段保持一致。
 
 ### 3.2 布局、组件与交互规范
 
-1. **零全局滚动条原则**：
-   - 页面整体采用 `height: 100%; display: flex; flex-direction: column; overflow: hidden;` 架构，主内容区与表格/消息列表在各自容器内部滚动，禁止出现浏览器窗口级双滚动条。
+1. **零全局滚动条与统一页头容器（`CudxPage.vue`）**：
+   - 页面整体采用 `height: 100%; display: flex; flex-direction: column; overflow: hidden;` 架构，主内容区与表格/消息列表在各自容器内部滚动，禁止出现浏览器窗口级双滚动条；
+   - 管理类页面统一使用 `CudxPage` 包裹外层容器与页头（`title` / `subtitle` / `#actions`），表格页默认 `overflow: hidden`，看板或卡片流页面传 `scrollable`（透明底看板页传 `plain`），禁止各页面重复手写 `.system-main` / `.system-header` 样式。
 2. **全局配置与弹窗化编辑（`CudxDialog.vue`）**：
    - Element Plus 全局配置统一在 `App.vue` 中通过 `<el-config-provider>` 设置（语言 `zhCn`、`message`、`button` 等），禁止在 `main.ts` 中直接修改组件 `props` 原型；
    - 新增、编辑及详情弹窗统一使用 `CudxDialog`（默认 `close-on-click-modal="false"`，详情时间轴类展示可使用 `el-drawer`），提交后自动刷新表格。
@@ -190,7 +191,7 @@ cudx-agent-web/src
 - [ ] **数据库**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`。
 - [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
-- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；列表复用 `CudxTable`；弹窗复用 `CudxDialog`；业务通用组件采用 `Biz` 前缀；仅请求当前页面所需接口。
+- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；管理页容器与页头复用 `CudxPage`；列表复用 `CudxTable`；弹窗复用 `CudxDialog`；文件上传复用 `CudxUpload`；业务通用组件采用 `Biz` 前缀；仅请求当前页面所需接口。
 - [ ] **可观测性与构建**：`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
 
 ---

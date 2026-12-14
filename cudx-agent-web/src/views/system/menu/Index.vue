@@ -6,6 +6,7 @@ import { systemApi } from '../../../api/system'
 import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import MenuForm from './Form.vue'
 
@@ -66,21 +67,16 @@ function typeLabel(type: string) {
 </script>
 
 <template>
-  <main class="menu-main">
-    <div class="menu-header">
-      <div>
-        <h2 style="margin: 0">菜单管理</h2>
-        <div class="menu-subtitle">
-          维护系统目录、动态路由菜单及菜单下的按钮权限；修改后实时生效于左侧导航、动态路由表与 AuthPermission 按钮权限组件
-        </div>
-      </div>
-      <div class="menu-actions">
-        <AuthPermission perm="sys:menu:create">
-          <el-button type="primary" @click="formRef?.openCreate()">+ 新增菜单</el-button>
-        </AuthPermission>
-        <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
-      </div>
-    </div>
+  <CudxPage
+    title="菜单管理"
+    subtitle="维护系统目录、动态路由菜单及菜单下的按钮权限；修改后实时生效于左侧导航、动态路由表与 AuthPermission 按钮权限组件"
+  >
+    <template #actions>
+      <AuthPermission perm="sys:menu:create">
+        <el-button type="primary" @click="formRef?.openCreate()">+ 新增菜单</el-button>
+      </AuthPermission>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+    </template>
 
     <CudxTable
       ref="tableRef"
@@ -129,12 +125,5 @@ function typeLabel(type: string) {
     </CudxTable>
 
     <MenuForm ref="formRef" :menu-tree="menuTree" @submitted="handleSubmitted" />
-  </main>
+  </CudxPage>
 </template>
-
-<style scoped>
-.menu-main { flex: 1; min-height: 0; max-height: calc(100% - 32px); margin: 16px; padding: 20px 24px; display: flex; flex-direction: column; overflow: hidden; background: #ffffff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06); }
-.menu-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-shrink: 0; }
-.menu-subtitle { font-size: 13px; color: #64748b; margin-top: 4px; }
-.menu-actions { display: flex; align-items: center; gap: 8px; }
-</style>

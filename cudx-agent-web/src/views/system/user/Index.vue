@@ -5,6 +5,7 @@ import { systemApi, type RoleItem, type SystemUserItem } from '../../../api/syst
 import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import UserForm from './Form.vue'
 
@@ -68,19 +69,13 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="system-main">
-    <div class="system-header">
-      <div>
-        <h2 style="margin: 0">用户管理</h2>
-        <div class="system-subtitle">维护平台登录账号、状态、密码重置与用户角色绑定</div>
-      </div>
-      <div class="system-actions">
-        <AuthPermission perm="sys:user:create">
-          <el-button type="primary" @click="formRef?.openCreate()">+ 新增用户</el-button>
-        </AuthPermission>
-        <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
-      </div>
-    </div>
+  <CudxPage title="用户管理" subtitle="维护平台登录账号、状态、密码重置与用户角色绑定">
+    <template #actions>
+      <AuthPermission perm="sys:user:create">
+        <el-button type="primary" @click="formRef?.openCreate()">+ 新增用户</el-button>
+      </AuthPermission>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+    </template>
 
     <CudxTable
       ref="tableRef"
@@ -158,44 +153,10 @@ onMounted(async () => {
     </CudxTable>
 
     <UserForm ref="formRef" :roles="roles" @submitted="handleFormSubmitted" />
-  </main>
+  </CudxPage>
 </template>
 
 <style scoped>
-.system-main {
-  flex: 1;
-  min-height: 0;
-  max-height: calc(100% - 32px);
-  margin: 16px;
-  padding: 20px 24px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: #ffffff;
-  border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06);
-}
-
-.system-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 14px;
-  flex-shrink: 0;
-}
-
-.system-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.system-subtitle {
-  font-size: 13px;
-  color: #64748b;
-  margin-top: 4px;
-}
-
 .tag-list {
   display: flex;
   flex-wrap: wrap;

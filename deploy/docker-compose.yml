@@ -54,6 +54,26 @@ services:
       - cudx_nacos_data:/home/nacos/data
       - cudx_nacos_logs:/home/nacos/logs
 
+  cudx-minio:
+    image: minio/minio:latest
+    container_name: cudx-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cudxadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-cudx123456}
+      TZ: Asia/Shanghai
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - cudx_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   cudx-searxng:
     image: searxng/searxng:latest
     container_name: cudx-searxng
@@ -105,3 +125,4 @@ volumes:
   cudx_redis_data:
   cudx_nacos_data:
   cudx_nacos_logs:
+  cudx_minio_data:

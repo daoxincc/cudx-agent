@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi, type OrgTreeNode } from '../../../api/system'
 import { showApiError } from '../../../api/http'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import OrgForm from './Form.vue'
 
@@ -56,19 +57,16 @@ async function handleDelete(row: OrgTreeNode) {
 </script>
 
 <template>
-  <main class="system-main">
-    <div class="system-header">
-      <div>
-        <h2 style="margin: 0">组织机构</h2>
-        <div class="system-subtitle">维护企业多级组织架构，自动记录并级联维护从一级根节点到父级的层级路径</div>
-      </div>
-      <div class="system-actions">
-        <AuthPermission perm="sys:org:create">
-          <el-button type="primary" @click="formRef?.openCreate()">+ 新增机构</el-button>
-        </AuthPermission>
-        <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
-      </div>
-    </div>
+  <CudxPage
+    title="组织机构"
+    subtitle="维护企业多级组织架构，自动记录并级联维护从一级根节点到父级的层级路径"
+  >
+    <template #actions>
+      <AuthPermission perm="sys:org:create">
+        <el-button type="primary" @click="formRef?.openCreate()">+ 新增机构</el-button>
+      </AuthPermission>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+    </template>
 
     <CudxTable
       ref="tableRef"
@@ -139,44 +137,10 @@ async function handleDelete(row: OrgTreeNode) {
     </CudxTable>
 
     <OrgForm ref="formRef" :org-tree="fullOrgTree" @submitted="handleSubmitted" />
-  </main>
+  </CudxPage>
 </template>
 
 <style scoped>
-.system-main {
-  flex: 1;
-  min-height: 0;
-  max-height: calc(100% - 32px);
-  margin: 16px;
-  padding: 20px 24px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: #ffffff;
-  border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06);
-}
-
-.system-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 14px;
-  flex-shrink: 0;
-}
-
-.system-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.system-subtitle {
-  font-size: 13px;
-  color: #64748b;
-  margin-top: 4px;
-}
-
 .path-text {
   font-size: 13px;
   color: #475569;

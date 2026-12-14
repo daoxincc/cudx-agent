@@ -45,6 +45,7 @@ const ICON_OPTIONS = [
   'Monitor',
   'Document',
   'Folder',
+  'FolderOpened',
   'List'
 ]
 

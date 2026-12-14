@@ -1,0 +1,55 @@
+server:
+  port: ${FILE_PORT:8097}
+
+spring:
+  application:
+    name: cudx-file-service
+  threads:
+    virtual:
+      enabled: true
+  servlet:
+    multipart:
+      max-file-size: ${FILE_MAX_SIZE:100MB}
+      max-request-size: ${FILE_MAX_REQUEST_SIZE:120MB}
+  config:
+    import:
+      - optional:nacos:cudx-file-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=file_storage
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ACCESS_KEY:cudxadmin}
+    secret-key: ${MINIO_SECRET_KEY:cudx123456}
+    default-bucket: ${MINIO_DEFAULT_BUCKET:cudx-files}
+    presign-expiry-seconds: ${MINIO_PRESIGN_EXPIRY_SECONDS:900}
+    auto-create-bucket: ${MINIO_AUTO_CREATE_BUCKET:true}
+    max-file-size-mb: ${MINIO_MAX_FILE_SIZE_MB:100}
+  openapi:
+    title: CUDX 文件存储服务 API
+    description: 基于 MinIO 的统一对象存储服务，支持中转上传、预签名直传/直下、SHA-256 秒传与文件元数据治理
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

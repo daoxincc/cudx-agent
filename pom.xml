@@ -20,6 +20,7 @@
         <module>cudx-agent-runtime</module>
         <module>cudx-retrieval-service</module>
         <module>cudx-audit-service</module>
+        <module>cudx-file-service</module>
     </modules>
 
     <properties>
@@ -39,6 +40,7 @@
         <knife4j-ui.version>4.5.0</knife4j-ui.version>
         <skywalking-toolkit.version>9.4.0</skywalking-toolkit.version>
         <hutool.version>5.8.35</hutool.version>
+        <minio.version>8.5.17</minio.version>
     </properties>
 
     <dependencyManagement>
@@ -134,6 +136,11 @@
                 <groupId>cn.hutool</groupId>
                 <artifactId>hutool-core</artifactId>
                 <version>${hutool.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.minio</groupId>
+                <artifactId>minio</artifactId>
+                <version>${minio.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

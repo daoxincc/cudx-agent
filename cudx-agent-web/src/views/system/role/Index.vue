@@ -5,6 +5,7 @@ import { systemApi, type PermissionItem, type RoleItem } from '../../../api/syst
 import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
@@ -68,19 +69,13 @@ onMounted(loadPermissions)
 </script>
 
 <template>
-  <main class="system-main">
-    <div class="system-header">
-      <div>
-        <h2 style="margin: 0">角色授权</h2>
-        <div class="system-subtitle">维护角色及其可访问的动态菜单、按钮权限与 Agent 技能白名单</div>
-      </div>
-      <div class="system-actions">
-        <AuthPermission perm="sys:role:create">
-          <el-button type="primary" @click="roleFormRef?.openCreate()">+ 新增角色</el-button>
-        </AuthPermission>
-        <el-button :loading="tableRef?.loading" @click="handleRefresh">刷新</el-button>
-      </div>
-    </div>
+  <CudxPage title="角色授权" subtitle="维护角色及其可访问的动态菜单、按钮权限与 Agent 技能白名单">
+    <template #actions>
+      <AuthPermission perm="sys:role:create">
+        <el-button type="primary" @click="roleFormRef?.openCreate()">+ 新增角色</el-button>
+      </AuthPermission>
+      <el-button :loading="tableRef?.loading" @click="handleRefresh">刷新</el-button>
+    </template>
 
     <CudxTable
       ref="tableRef"
@@ -126,14 +121,10 @@ onMounted(loadPermissions)
 
     <RoleForm ref="roleFormRef" @submitted="handleSubmitted" />
     <RoleAuthForm ref="authFormRef" @submitted="handleSubmitted" />
-  </main>
+  </CudxPage>
 </template>
 
 <style scoped>
-.system-main { flex: 1; min-height: 0; max-height: calc(100% - 32px); margin: 16px; padding: 20px 24px; display: flex; flex-direction: column; overflow: hidden; background: #ffffff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06); }
-.system-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-shrink: 0; }
-.system-actions { display: flex; align-items: center; gap: 8px; }
-.system-subtitle { font-size: 13px; color: #64748b; margin-top: 4px; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .muted-text { color: #94a3b8; font-size: 12px; }
 </style>

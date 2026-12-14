@@ -19,6 +19,7 @@ COPY cudx-system-service/pom.xml ./cudx-system-service/
 COPY cudx-agent-runtime/pom.xml ./cudx-agent-runtime/
 COPY cudx-retrieval-service/pom.xml ./cudx-retrieval-service/
 COPY cudx-audit-service/pom.xml ./cudx-audit-service/
+COPY cudx-file-service/pom.xml ./cudx-file-service/
 
 # 复制构建本服务所需的源码
 COPY cudx-common/src ./cudx-common/src

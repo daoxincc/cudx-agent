@@ -10,6 +10,7 @@ import {
   type RagDebugResponse
 } from '../../../api/kb'
 import { showApiError } from '../../../api/http'
+import CudxPage from '../../../components/CudxPage.vue'
 import KbForm from './Form.vue'
 
 const CHUNK_STRATEGY_OPTIONS = [
@@ -166,13 +167,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="models-main">
-    <div class="page-header-bar">
-      <h2 style="margin: 0">私有化知识库（Hybrid RAG：pgvector + 全文混合检索 + Rerank）</h2>
+  <CudxPage scrollable title="私有化知识库（Hybrid RAG：pgvector + 全文混合检索 + Rerank）">
+    <template #actions>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
         <el-button type="primary" @click="kbFormRef?.openCreate()">+ 新建知识库</el-button>
       </AuthPermission>
-    </div>
+    </template>
 
     <div class="kb-grid">
       <div class="kb-sidebar">
@@ -314,12 +314,10 @@ onMounted(async () => {
     </el-drawer>
 
     <KbForm ref="kbFormRef" :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS" @created="handleKbCreated" />
-  </main>
+  </CudxPage>
 </template>
 
 <style scoped>
-.models-main { flex: 1; min-height: 0; max-height: calc(100% - 32px); margin: 16px; padding: 20px 24px; background: #ffffff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06); display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
-.page-header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-shrink: 0; }
 .kb-grid { display: flex; gap: 20px; align-items: flex-start; }
 .kb-sidebar { width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; }
 .kb-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 8px; border: 1px solid #e5e7eb; cursor: pointer; background: #fff; }

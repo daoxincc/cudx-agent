@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { skillsApi, type SkillDetail, type SkillSummary } from '../../../api/skills'
 import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
+import CudxPage from '../../../components/CudxPage.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -52,23 +53,18 @@ onMounted(refreshAuthorizedAssets)
 </script>
 
 <template>
-  <main class="models-main">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px">
-      <div>
-        <h2 style="margin: 0">技能中心</h2>
-        <div v-if="currentUser" style="font-size: 13px; color: #64748b; margin-top: 4px">
-          当前账号（{{ currentUser.nickname }} · {{ currentUser.roles.join(', ') }}）仅可见并使用已获授权的技能；未授权技能在对话与工具调用中均严格隔离。
-        </div>
-      </div>
-      <div style="display: flex; align-items: center; gap: 8px">
-        <AuthPermission :perm="['menu:system:roles', 'sys:skill:grant']">
-          <el-button type="primary" plain @click="router.push('/system/roles')">
-            前往角色授权
-          </el-button>
-        </AuthPermission>
-        <el-button @click="refreshAuthorizedAssets">刷新</el-button>
-      </div>
-    </div>
+  <CudxPage scrollable title="技能中心">
+    <template v-if="currentUser" #subtitle>
+      当前账号（{{ currentUser.nickname }} · {{ currentUser.roles.join(', ') }}）仅可见并使用已获授权的技能；未授权技能在对话与工具调用中均严格隔离。
+    </template>
+    <template #actions>
+      <AuthPermission :perm="['menu:system:roles', 'sys:skill:grant']">
+        <el-button type="primary" plain @click="router.push('/system/roles')">
+          前往角色授权
+        </el-button>
+      </AuthPermission>
+      <el-button @click="refreshAuthorizedAssets">刷新</el-button>
+    </template>
 
     <h3>当前账号已授权技能（{{ authorizedSkills.length }}）</h3>
     <el-table :data="authorizedSkills" border style="margin-bottom: 24px" empty-text="当前账号所属角色暂未获授权任何技能，请联系管理员在系统管理中赋权">
@@ -111,11 +107,10 @@ onMounted(refreshAuthorizedAssets)
         <pre class="skill-md-preview">{{ activeSkillDetail.skillMdContent }}</pre>
       </template>
     </el-drawer>
-  </main>
+  </CudxPage>
 </template>
 
 <style scoped>
-.models-main { flex: 1; min-height: 0; max-height: calc(100% - 32px); margin: 16px; padding: 20px 24px; background: #ffffff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06); display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
 .score-pill { padding: 2px 7px; border-radius: 999px; font-size: 11.5px; background: #f1f5f9; color: #475569; }
 .skill-md-preview { margin: 0; padding: 14px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.65; color: #1e293b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>

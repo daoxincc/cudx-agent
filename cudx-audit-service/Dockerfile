@@ -18,6 +18,7 @@ COPY cudx-system-service/pom.xml ./cudx-system-service/
 COPY cudx-agent-runtime/pom.xml ./cudx-agent-runtime/
 COPY cudx-retrieval-service/pom.xml ./cudx-retrieval-service/
 COPY cudx-audit-service/pom.xml ./cudx-audit-service/
+COPY cudx-file-service/pom.xml ./cudx-file-service/
 
 COPY cudx-common/src ./cudx-common/src
 COPY cudx-common-mybatis/src ./cudx-common-mybatis/src

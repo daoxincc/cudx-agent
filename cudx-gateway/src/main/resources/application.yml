@@ -62,6 +62,10 @@ spring:
               uri: lb://cudx-audit-service
               predicates:
                 - Path=/api/v1/audit/**
+            - id: cudx-file-service
+              uri: lb://cudx-file-service
+              predicates:
+                - Path=/api/v1/files/**
             # OpenAPI 3 / Knife4j 网关聚合文档路由
             - id: openapi-system-service
               uri: lb://cudx-system-service
@@ -93,6 +97,12 @@ spring:
                 - Path=/cudx-audit-service/v3/api-docs,/cudx-audit-service/v3/api-docs/**
               filters:
                 - StripPrefix=1
+            - id: openapi-file-service
+              uri: lb://cudx-file-service
+              predicates:
+                - Path=/cudx-file-service/v3/api-docs,/cudx-file-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
 
 springdoc:
   swagger-ui:
@@ -110,6 +120,8 @@ springdoc:
         url: /cudx-retrieval-service/v3/api-docs
       - name: 审计中心服务 (cudx-audit-service)
         url: /cudx-audit-service/v3/api-docs
+      - name: 文件存储服务 (cudx-file-service)
+        url: /cudx-file-service/v3/api-docs
 
 cudx:
   auth:

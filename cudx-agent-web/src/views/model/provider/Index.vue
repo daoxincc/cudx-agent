@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { modelApi, type ModelDefinition, type ModelProvider } from '../../../api/model'
 import { showApiError } from '../../../api/http'
+import CudxPage from '../../../components/CudxPage.vue'
 import ProviderForm from './ProviderForm.vue'
 import ModelForm from './ModelForm.vue'
 
@@ -31,13 +32,12 @@ onMounted(loadData)
 </script>
 
 <template>
-  <main class="models-main">
-    <div class="page-header-bar">
-      <h2 style="margin: 0">模型供应商管理（OpenAI 兼容 / 本地 Ollama）</h2>
+  <CudxPage scrollable title="模型供应商管理（OpenAI 兼容 / 本地 Ollama）">
+    <template #actions>
       <AuthPermission perm="model:manage">
         <el-button type="primary" @click="providerFormRef?.openCreate()">+ 新增供应商</el-button>
       </AuthPermission>
-    </div>
+    </template>
 
     <el-table :data="providers" border style="margin-bottom: 24px">
       <el-table-column prop="name" label="名称" />
@@ -71,10 +71,9 @@ onMounted(loadData)
 
     <ProviderForm ref="providerFormRef" @submitted="loadData" />
     <ModelForm ref="modelFormRef" :providers="providers" @submitted="loadData" />
-  </main>
+  </CudxPage>
 </template>
 
 <style scoped>
-.models-main { flex: 1; min-height: 0; max-height: calc(100% - 32px); margin: 16px; padding: 20px 24px; background: #ffffff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06); display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
-.page-header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-shrink: 0; }
+.page-header-bar { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
 </style>

@@ -1,0 +1,744 @@
+package com.cudx.cloud.file.service.impl;
+
+import cn.hutool.core.util.HexUtil;
+import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.file.config.MinioProperties;
+import com.cudx.cloud.file.dto.FileDownloadStream;
+import com.cudx.cloud.file.dto.FileObjectVO;
+import com.cudx.cloud.file.dto.FileQuery;
+import com.cudx.cloud.file.dto.FileUploadCommand;
+import com.cudx.cloud.file.dto.PresignDownloadResponse;
+import com.cudx.cloud.file.dto.PresignUploadRequest;
+import com.cudx.cloud.file.dto.PresignUploadResponse;
+import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.mapper.FileObjectMapper;
+import com.cudx.cloud.file.service.FileStorageService;
+import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
+import io.minio.GetPresignedObjectUrlArgs;
+import io.minio.MakeBucketArgs;
+import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
+import io.minio.http.Method;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.InputStream;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 基于 MinIO 与 PostgreSQL 元数据表的统一文件存储服务实现。
+ */
+@Slf4j
+@Service
+public class FileStorageServiceImpl implements FileStorageService {
+
+    private static final String DEFAULT_TENANT = "default";
+    private static final String DEFAULT_BIZ_TYPE = "GENERAL";
+    private static final String ACCESS_PUBLIC = "PUBLIC";
+    private static final String ACCESS_PRIVATE = "PRIVATE";
+    private static final String STATUS_UPLOADING = "UPLOADING";
+    private static final String STATUS_READY = "READY";
+    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
+    private static final String PUBLIC_URL_PREFIX = "/api/v1/files/public/";
+    private static final int MIN_PRESIGN_SECONDS = 60;
+    private static final int MAX_PRESIGN_SECONDS = 86400;
+    private static final DateTimeFormatter DATE_PATH_FORMATTER = DateTimeFormatter.ofPattern("yyyy/MM/dd");
+
+    private final MinioClient minioClient;
+    private final MinioClient minioPresignClient;
+    private final MinioProperties minioProperties;
+    private final FileObjectMapper fileObjectMapper;
+    private final AuditReporter auditReporter;
+    private final Set<String> ensuredBuckets = ConcurrentHashMap.newKeySet();
+
+    /**
+     * 构造文件存储服务实现类。
+     *
+     * @param minioClient        服务端内部直连 MinIO 客户端
+     * @param minioPresignClient 面向浏览器签发预签名 URL 的 MinIO 客户端
+     * @param minioProperties    MinIO 配置属性
+     * @param fileObjectMapper   文件元数据 Mapper
+     * @param auditReporter      统一审计异步上报器
+     */
+    public FileStorageServiceImpl(
+            @Qualifier("minioClient") MinioClient minioClient,
+            @Qualifier("minioPresignClient") MinioClient minioPresignClient,
+            MinioProperties minioProperties,
+            FileObjectMapper fileObjectMapper,
+            AuditReporter auditReporter
+    ) {
+        this.minioClient = minioClient;
+        this.minioPresignClient = minioPresignClient;
+        this.minioProperties = minioProperties;
+        this.fileObjectMapper = fileObjectMapper;
+        this.auditReporter = auditReporter;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public FileObjectVO upload(MultipartFile file, FileUploadCommand command) {
+        if (file == null || file.isEmpty()) {
+            throw BusinessException.badRequest("上传文件不能为空");
+        }
+        String originalName = sanitizeFilename(file.getOriginalFilename());
+        String extension = extractExtension(originalName);
+        validateSizeAndExtension(file.getSize(), extension);
+
+        String tenantId = resolveTenantId();
+        String bizType = normalizeBizType(command != null ? command.getBizType() : null);
+        String accessLevel = normalizeAccessLevel(command != null ? command.getAccessLevel() : null);
+        String contentType = StrUtil.isNotBlank(file.getContentType())
+                ? file.getContentType().trim()
+                : DEFAULT_CONTENT_TYPE;
+
+        UUID id = UuidV7Util.nextId();
+        String bucket = minioProperties.getDefaultBucket();
+        String objectKey = buildObjectKey(tenantId, bizType, id, extension);
+        ensureBucketExists(bucket);
+
+        String sha256;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream rawStream = file.getInputStream();
+                 DigestInputStream digestStream = new DigestInputStream(rawStream, digest)) {
+                minioClient.putObject(
+                        PutObjectArgs.builder()
+                                .bucket(bucket)
+                                .object(objectKey)
+                                .stream(digestStream, file.getSize(), -1)
+                                .contentType(contentType)
+                                .build()
+                );
+            }
+            sha256 = HexUtil.encodeHexStr(digest.digest());
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("MinIO upload failed: bucket={}, objectKey={}, originalName={}", bucket, objectKey, originalName, ex);
+            throw new BusinessException(500, 500, "文件上传至对象存储失败: " + ex.getMessage());
+        }
+
+        UserContext user = UserContextHolder.get();
+        OffsetDateTime now = OffsetDateTime.now();
+        FileObjectEntity entity = new FileObjectEntity();
+        entity.setId(id);
+        entity.setTenantId(tenantId);
+        entity.setBucketName(bucket);
+        entity.setObjectKey(objectKey);
+        entity.setOriginalName(originalName);
+        entity.setExtension(extension);
+        entity.setContentType(contentType);
+        entity.setSizeBytes(file.getSize());
+        entity.setSha256(sha256);
+        entity.setBizType(bizType);
+        entity.setBizId(command != null ? StrUtil.trimToNull(command.getBizId()) : null);
+        entity.setAccessLevel(accessLevel);
+        entity.setUploadStatus(STATUS_READY);
+        entity.setUploaderId(user != null ? user.userId() : null);
+        entity.setUploaderName(user != null ? user.username() : "system");
+        entity.setRemark(command != null ? StrUtil.trimToNull(command.getRemark()) : null);
+        entity.setDeleted(false);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        fileObjectMapper.insert(entity);
+
+        reportAudit("CREATE", null, entity, "上传文件至 MinIO");
+        return toVO(entity);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PresignUploadResponse createPresignedUpload(PresignUploadRequest request) {
+        if (request == null || StrUtil.isBlank(request.originalName())) {
+            throw BusinessException.badRequest("原始文件名不能为空");
+        }
+        String originalName = sanitizeFilename(request.originalName());
+        String extension = extractExtension(originalName);
+        long declaredSize = request.sizeBytes() != null ? request.sizeBytes() : 0L;
+        validateSizeAndExtension(declaredSize, extension);
+
+        String tenantId = resolveTenantId();
+        String bizType = normalizeBizType(request.bizType());
+        String accessLevel = normalizeAccessLevel(request.accessLevel());
+        String contentType = StrUtil.isNotBlank(request.contentType())
+                ? request.contentType().trim()
+                : DEFAULT_CONTENT_TYPE;
+        String sha256 = StrUtil.trimToNull(request.sha256());
+
+        // 同租户 + 同访问级别命中 SHA-256 秒传复用，避免重复占用对象存储空间
+        if (sha256 != null) {
+            FileObjectEntity existed = fileObjectMapper.selectOne(
+                    new LambdaQueryWrapper<FileObjectEntity>()
+                            .eq(FileObjectEntity::getTenantId, tenantId)
+                            .eq(FileObjectEntity::getSha256, sha256.toLowerCase(Locale.ROOT))
+                            .eq(FileObjectEntity::getAccessLevel, accessLevel)
+                            .eq(FileObjectEntity::getUploadStatus, STATUS_READY)
+                            .eq(FileObjectEntity::getDeleted, false)
+                            .last("LIMIT 1")
+            );
+            if (existed != null) {
+                FileObjectVO existedVO = toVO(existed);
+                return new PresignUploadResponse(
+                        existed.getId(),
+                        existed.getBucketName(),
+                        existed.getObjectKey(),
+                        null,
+                        0,
+                        true,
+                        existedVO
+                );
+            }
+        }
+
+        UUID id = UuidV7Util.nextId();
+        String bucket = minioProperties.getDefaultBucket();
+        String objectKey = buildObjectKey(tenantId, bizType, id, extension);
+        ensureBucketExists(bucket);
+
+        int expiry = normalizeExpiry(null);
+        String uploadUrl;
+        try {
+            uploadUrl = minioPresignClient.getPresignedObjectUrl(
+                    GetPresignedObjectUrlArgs.builder()
+                            .method(Method.PUT)
+                            .bucket(bucket)
+                            .object(objectKey)
+                            .expiry(expiry, TimeUnit.SECONDS)
+                            .build()
+            );
+        } catch (Exception ex) {
+            log.error("MinIO presign PUT failed: bucket={}, objectKey={}", bucket, objectKey, ex);
+            throw new BusinessException(500, 500, "生成预签名上传地址失败: " + ex.getMessage());
+        }
+
+        UserContext user = UserContextHolder.get();
+        OffsetDateTime now = OffsetDateTime.now();
+        FileObjectEntity entity = new FileObjectEntity();
+        entity.setId(id);
+        entity.setTenantId(tenantId);
+        entity.setBucketName(bucket);
+        entity.setObjectKey(objectKey);
+        entity.setOriginalName(originalName);
+        entity.setExtension(extension);
+        entity.setContentType(contentType);
+        entity.setSizeBytes(Math.max(declaredSize, 0L));
+        entity.setSha256(sha256 != null ? sha256.toLowerCase(Locale.ROOT) : null);
+        entity.setBizType(bizType);
+        entity.setBizId(StrUtil.trimToNull(request.bizId()));
+        entity.setAccessLevel(accessLevel);
+        entity.setUploadStatus(STATUS_UPLOADING);
+        entity.setUploaderId(user != null ? user.userId() : null);
+        entity.setUploaderName(user != null ? user.username() : "system");
+        entity.setRemark(StrUtil.trimToNull(request.remark()));
+        entity.setDeleted(false);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        fileObjectMapper.insert(entity);
+
+        return new PresignUploadResponse(id, bucket, objectKey, uploadUrl, expiry, false, null);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public FileObjectVO confirmPresignedUpload(UUID fileId) {
+        FileObjectEntity entity = requireTenantFile(fileId);
+        if (STATUS_READY.equals(entity.getUploadStatus())) {
+            return toVO(entity);
+        }
+        try {
+            StatObjectResponse stat = minioClient.statObject(
+                    StatObjectArgs.builder()
+                            .bucket(entity.getBucketName())
+                            .object(entity.getObjectKey())
+                            .build()
+            );
+            entity.setSizeBytes(stat.size());
+            if (StrUtil.isNotBlank(stat.contentType())) {
+                entity.setContentType(stat.contentType());
+            }
+            entity.setUploadStatus(STATUS_READY);
+            entity.setUpdatedAt(OffsetDateTime.now());
+            fileObjectMapper.updateById(entity);
+            reportAudit("CREATE", null, entity, "确认预签名直传文件完成");
+            return toVO(entity);
+        } catch (Exception ex) {
+            log.warn("MinIO statObject failed during confirm: fileId={}, bucket={}, objectKey={}",
+                    fileId, entity.getBucketName(), entity.getObjectKey(), ex);
+            throw BusinessException.badRequest("未在对象存储中检测到已上传的文件，请先完成直传后再确认");
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public PresignDownloadResponse getPresignedDownloadUrl(UUID fileId, Integer expirySeconds) {
+        FileObjectEntity entity = requireTenantFile(fileId);
+        ensureReady(entity);
+        int expiry = normalizeExpiry(expirySeconds);
+        try {
+            String url = minioPresignClient.getPresignedObjectUrl(
+                    GetPresignedObjectUrlArgs.builder()
+                            .method(Method.GET)
+                            .bucket(entity.getBucketName())
+                            .object(entity.getObjectKey())
+                            .expiry(expiry, TimeUnit.SECONDS)
+                            .build()
+            );
+            return new PresignDownloadResponse(entity.getId(), entity.getOriginalName(), url, expiry);
+        } catch (Exception ex) {
+            log.error("MinIO presign GET failed: fileId={}, objectKey={}", fileId, entity.getObjectKey(), ex);
+            throw new BusinessException(500, 500, "生成预签名下载链接失败: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public FileDownloadStream downloadStream(UUID fileId) {
+        FileObjectEntity entity = requireTenantFile(fileId);
+        ensureReady(entity);
+        return openMinioStream(entity);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public FileDownloadStream downloadPublicStream(UUID fileId) {
+        if (fileId == null) {
+            throw BusinessException.badRequest("文件 ID 不能为空");
+        }
+        FileObjectEntity entity = fileObjectMapper.selectOne(
+                new LambdaQueryWrapper<FileObjectEntity>()
+                        .eq(FileObjectEntity::getId, fileId)
+                        .eq(FileObjectEntity::getAccessLevel, ACCESS_PUBLIC)
+                        .eq(FileObjectEntity::getUploadStatus, STATUS_READY)
+                        .eq(FileObjectEntity::getDeleted, false)
+        );
+        if (entity == null) {
+            throw BusinessException.notFound("公开文件不存在或无访问权限");
+        }
+        return openMinioStream(entity);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public PageResult<FileObjectVO> pageFiles(FileQuery query) {
+        String tenantId = resolveTenantId();
+        int pageNum = query != null && query.getPage() != null && query.getPage() > 0 ? query.getPage() : 1;
+        int pageSize = query != null && query.getPageSize() != null && query.getPageSize() > 0
+                ? Math.min(query.getPageSize(), 100)
+                : 20;
+
+        LambdaQueryWrapper<FileObjectEntity> wrapper = new LambdaQueryWrapper<FileObjectEntity>()
+                .eq(FileObjectEntity::getTenantId, tenantId)
+                .eq(FileObjectEntity::getDeleted, false)
+                .orderByDesc(FileObjectEntity::getCreatedAt);
+
+        if (query != null) {
+            if (StrUtil.isNotBlank(query.getKeyword())) {
+                String kw = query.getKeyword().trim();
+                wrapper.and(w -> w
+                        .like(FileObjectEntity::getOriginalName, kw)
+                        .or().like(FileObjectEntity::getObjectKey, kw)
+                        .or().like(FileObjectEntity::getUploaderName, kw)
+                );
+            }
+            if (StrUtil.isNotBlank(query.getBizType())) {
+                wrapper.eq(FileObjectEntity::getBizType, query.getBizType().trim().toUpperCase(Locale.ROOT));
+            }
+            if (StrUtil.isNotBlank(query.getBizId())) {
+                wrapper.eq(FileObjectEntity::getBizId, query.getBizId().trim());
+            }
+            if (StrUtil.isNotBlank(query.getAccessLevel())) {
+                wrapper.eq(FileObjectEntity::getAccessLevel, query.getAccessLevel().trim().toUpperCase(Locale.ROOT));
+            }
+        }
+
+        Page<FileObjectEntity> page = fileObjectMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        List<FileObjectVO> items = page.getRecords().stream().map(this::toVO).toList();
+        return PageResult.of(items, page.getTotal(), pageNum, pageSize);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public FileObjectVO getFile(UUID fileId) {
+        return toVO(requireTenantFile(fileId));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteFile(UUID fileId) {
+        FileObjectEntity entity = requireTenantFile(fileId);
+
+        entity.setDeleted(true);
+        entity.setUpdatedAt(OffsetDateTime.now());
+        fileObjectMapper.updateById(entity);
+
+        // 仅当同一对象键无其他未删除记录引用时，再清理 MinIO 底层文件
+        Long activeRefCount = fileObjectMapper.selectCount(
+                new LambdaQueryWrapper<FileObjectEntity>()
+                        .eq(FileObjectEntity::getBucketName, entity.getBucketName())
+                        .eq(FileObjectEntity::getObjectKey, entity.getObjectKey())
+                        .eq(FileObjectEntity::getDeleted, false)
+        );
+        if (activeRefCount == null || activeRefCount == 0L) {
+            try {
+                minioClient.removeObject(
+                        RemoveObjectArgs.builder()
+                                .bucket(entity.getBucketName())
+                                .object(entity.getObjectKey())
+                                .build()
+                );
+            } catch (Exception ex) {
+                log.warn("MinIO removeObject failed after metadata soft-delete: bucket={}, objectKey={}",
+                        entity.getBucketName(), entity.getObjectKey(), ex);
+            }
+        }
+
+        reportAudit("DELETE", entity, null, "删除对象存储文件");
+    }
+
+    /**
+     * 校验指定存储桶是否存在，配置允许时自动创建。
+     *
+     * @param bucket 存储桶名称
+     */
+    private void ensureBucketExists(String bucket) {
+        if (ensuredBuckets.contains(bucket)) {
+            return;
+        }
+        try {
+            boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
+            if (!exists) {
+                if (!minioProperties.isAutoCreateBucket()) {
+                    throw new BusinessException(500, 500, "对象存储桶不存在: " + bucket);
+                }
+                minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
+                log.info("Auto-created MinIO bucket: {}", bucket);
+            }
+            ensuredBuckets.add(bucket);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("MinIO bucket check/create failed: bucket={}", bucket, ex);
+            throw new BusinessException(500, 500, "连接对象存储 MinIO 失败: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * 打开 MinIO 对象的输入流并封装为下载流对象。
+     *
+     * @param entity 文件元数据实体
+     * @return 下载流封装对象
+     */
+    private FileDownloadStream openMinioStream(FileObjectEntity entity) {
+        try {
+            InputStream stream = minioClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(entity.getBucketName())
+                            .object(entity.getObjectKey())
+                            .build()
+            );
+            String contentType = StrUtil.isNotBlank(entity.getContentType())
+                    ? entity.getContentType()
+                    : DEFAULT_CONTENT_TYPE;
+            long size = entity.getSizeBytes() != null ? entity.getSizeBytes() : -1L;
+            return new FileDownloadStream(stream, entity.getOriginalName(), contentType, size);
+        } catch (Exception ex) {
+            log.error("MinIO getObject failed: fileId={}, bucket={}, objectKey={}",
+                    entity.getId(), entity.getBucketName(), entity.getObjectKey(), ex);
+            throw new BusinessException(500, 500, "从对象存储读取文件失败: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * 按当前租户查询未删除的文件记录，不存在则抛出 404 业务异常。
+     *
+     * @param fileId 文件主键 ID
+     * @return 文件元数据实体
+     */
+    private FileObjectEntity requireTenantFile(UUID fileId) {
+        if (fileId == null) {
+            throw BusinessException.badRequest("文件 ID 不能为空");
+        }
+        String tenantId = resolveTenantId();
+        FileObjectEntity entity = fileObjectMapper.selectOne(
+                new LambdaQueryWrapper<FileObjectEntity>()
+                        .eq(FileObjectEntity::getId, fileId)
+                        .eq(FileObjectEntity::getTenantId, tenantId)
+                        .eq(FileObjectEntity::getDeleted, false)
+        );
+        if (entity == null) {
+            throw BusinessException.notFound("文件不存在或无权访问");
+        }
+        return entity;
+    }
+
+    /**
+     * 校验文件是否已完成上传并处于就绪状态。
+     *
+     * @param entity 文件元数据实体
+     */
+    private void ensureReady(FileObjectEntity entity) {
+        if (!STATUS_READY.equals(entity.getUploadStatus())) {
+            throw BusinessException.badRequest("文件尚未完成上传确认，暂不可访问");
+        }
+    }
+
+    /**
+     * 校验文件体积上限与扩展名白名单。
+     *
+     * @param sizeBytes 文件大小（字节）
+     * @param extension 文件扩展名（小写）
+     */
+    private void validateSizeAndExtension(long sizeBytes, String extension) {
+        long maxBytes = minioProperties.getMaxFileSizeMb() * 1024L * 1024L;
+        if (maxBytes > 0 && sizeBytes > maxBytes) {
+            throw BusinessException.badRequest("文件大小超过系统限制（最大 " + minioProperties.getMaxFileSizeMb() + " MB）");
+        }
+        List<String> allowed = minioProperties.getAllowedExtensions();
+        if (allowed != null && !allowed.isEmpty()) {
+            boolean matched = allowed.stream()
+                    .filter(StrUtil::isNotBlank)
+                    .map(ext -> ext.trim().toLowerCase(Locale.ROOT))
+                    .anyMatch(ext -> ext.equals(extension));
+            if (!matched) {
+                throw BusinessException.badRequest("不支持的文件类型: ." + extension);
+            }
+        }
+    }
+
+    /**
+     * 生成按租户、业务分类与日期分层的对象键路径。
+     *
+     * @param tenantId  租户 ID
+     * @param bizType   业务分类
+     * @param id        文件 UUIDv7
+     * @param extension 扩展名
+     * @return MinIO objectKey
+     */
+    private String buildObjectKey(String tenantId, String bizType, UUID id, String extension) {
+        String safeTenant = tenantId.replaceAll("[^a-zA-Z0-9_-]", "_");
+        String safeBiz = bizType.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "_");
+        String datePart = LocalDate.now().format(DATE_PATH_FORMATTER);
+        String suffix = StrUtil.isNotBlank(extension) ? "." + extension : "";
+        return safeTenant + "/" + safeBiz + "/" + datePart + "/" + id + suffix;
+    }
+
+    /**
+     * 清洗原始文件名，移除路径分隔符与非法控制字符。
+     *
+     * @param rawFilename 原始文件名
+     * @return 安全的纯文件名
+     */
+    private String sanitizeFilename(String rawFilename) {
+        String name = StrUtil.isBlank(rawFilename) ? "unnamed" : rawFilename.trim();
+        int slashIdx = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slashIdx >= 0) {
+            name = name.substring(slashIdx + 1);
+        }
+        name = name.replace("..", "").trim();
+        if (name.isEmpty()) {
+            return "unnamed";
+        }
+        return name.length() > 255 ? name.substring(name.length() - 255) : name;
+    }
+
+    /**
+     * 提取小写扩展名（不含点号）。
+     *
+     * @param filename 清洗后的文件名
+     * @return 扩展名字符串，无扩展名返回空串
+     */
+    private String extractExtension(String filename) {
+        int dotIdx = filename.lastIndexOf('.');
+        if (dotIdx <= 0 || dotIdx == filename.length() - 1) {
+            return "";
+        }
+        String ext = filename.substring(dotIdx + 1).trim().toLowerCase(Locale.ROOT);
+        return ext.length() > 32 ? ext.substring(0, 32) : ext;
+    }
+
+    /**
+     * 规范化业务分类标识。
+     *
+     * @param bizType 原始业务分类
+     * @return 大写业务分类
+     */
+    private String normalizeBizType(String bizType) {
+        return StrUtil.isBlank(bizType) ? DEFAULT_BIZ_TYPE : bizType.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * 规范化访问级别，仅允许 {@code PUBLIC} 或 {@code PRIVATE}。
+     *
+     * @param accessLevel 原始访问级别
+     * @return 规范化后的访问级别
+     */
+    private String normalizeAccessLevel(String accessLevel) {
+        if (StrUtil.isBlank(accessLevel)) {
+            return ACCESS_PRIVATE;
+        }
+        String upper = accessLevel.trim().toUpperCase(Locale.ROOT);
+        if (!ACCESS_PUBLIC.equals(upper) && !ACCESS_PRIVATE.equals(upper)) {
+            throw BusinessException.badRequest("不支持的访问级别，仅支持 PUBLIC 或 PRIVATE");
+        }
+        return upper;
+    }
+
+    /**
+     * 规范化预签名 URL 过期秒数（约束在 60 ~ 86400 秒之间）。
+     *
+     * @param requestedExpiry 请求指定的过期秒数
+     * @return 有效过期秒数
+     */
+    private int normalizeExpiry(Integer requestedExpiry) {
+        int seconds = requestedExpiry != null && requestedExpiry > 0
+                ? requestedExpiry
+                : minioProperties.getPresignExpirySeconds();
+        return Math.max(MIN_PRESIGN_SECONDS, Math.min(seconds, MAX_PRESIGN_SECONDS));
+    }
+
+    /**
+     * 获取当前请求上下文的租户 ID。
+     *
+     * @return 租户 ID
+     */
+    private String resolveTenantId() {
+        UserContext user = UserContextHolder.get();
+        if (user != null && StrUtil.isNotBlank(user.tenantId())) {
+            return user.tenantId();
+        }
+        return DEFAULT_TENANT;
+    }
+
+    /**
+     * 将实体转换为前端展示视图对象。
+     *
+     * @param entity 文件元数据实体
+     * @return 文件视图对象
+     */
+    private FileObjectVO toVO(FileObjectEntity entity) {
+        String publicUrl = ACCESS_PUBLIC.equals(entity.getAccessLevel()) && STATUS_READY.equals(entity.getUploadStatus())
+                ? PUBLIC_URL_PREFIX + entity.getId()
+                : null;
+        return new FileObjectVO(
+                entity.getId(),
+                entity.getTenantId(),
+                entity.getBucketName(),
+                entity.getObjectKey(),
+                entity.getOriginalName(),
+                entity.getExtension(),
+                entity.getContentType(),
+                entity.getSizeBytes(),
+                entity.getSha256(),
+                entity.getBizType(),
+                entity.getBizId(),
+                entity.getAccessLevel(),
+                entity.getUploadStatus(),
+                entity.getUploaderId(),
+                entity.getUploaderName(),
+                entity.getRemark(),
+                publicUrl,
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+
+    /**
+     * 构造用于审计上报的数据快照。
+     *
+     * @param entity 文件元数据实体
+     * @return 字段快照 Map
+     */
+    private Map<String, Object> toAuditMap(FileObjectEntity entity) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", entity.getId());
+        map.put("bucketName", entity.getBucketName());
+        map.put("objectKey", entity.getObjectKey());
+        map.put("originalName", entity.getOriginalName());
+        map.put("contentType", entity.getContentType());
+        map.put("sizeBytes", entity.getSizeBytes());
+        map.put("bizType", entity.getBizType());
+        map.put("bizId", entity.getBizId());
+        map.put("accessLevel", entity.getAccessLevel());
+        map.put("uploadStatus", entity.getUploadStatus());
+        return map;
+    }
+
+    /**
+     * 异步上报文件元数据变更至审计中心。
+     *
+     * @param action 操作类型（CREATE / DELETE）
+     * @param before 变更前实体（新增时为 {@code null}）
+     * @param after  变更后实体（删除时为 {@code null}）
+     * @param reason 变更原因
+     */
+    private void reportAudit(
+            String action,
+            FileObjectEntity before,
+            FileObjectEntity after,
+            String reason
+    ) {
+        FileObjectEntity target = after != null ? after : before;
+        if (target == null || target.getId() == null) {
+            return;
+        }
+        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
+                "file-storage",
+                "file_storage.file_object",
+                target.getId().toString(),
+                action,
+                before != null ? toAuditMap(before) : null,
+                after != null ? toAuditMap(after) : null,
+                reason,
+                null
+        ));
+    }
+}
