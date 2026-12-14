@@ -16,10 +16,12 @@ import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -43,14 +45,18 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     .getBytes(StandardCharsets.UTF_8);
 
     private final OAuth2JwtVerifier jwtVerifier;
+    private final GatewayAuthProperties authProperties;
+    private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     /**
      * 构造网关全局 JWT 鉴权过滤器。
      *
-     * @param jwtVerifier OAuth2 RS256/JWKS + Redis 活跃会话校验器
+     * @param jwtVerifier    OAuth2 RS256/JWKS + Redis 活跃会话校验器
+     * @param authProperties 网关鉴权白名单与内部拦截路径配置
      */
-    public JwtAuthGlobalFilter(OAuth2JwtVerifier jwtVerifier) {
+    public JwtAuthGlobalFilter(OAuth2JwtVerifier jwtVerifier, GatewayAuthProperties authProperties) {
         this.jwtVerifier = jwtVerifier;
+        this.authProperties = authProperties;
     }
 
     /**
@@ -80,12 +86,12 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 .build();
 
         String path = sanitizedRequest.getURI().getPath();
-        if (path != null && (path.startsWith("/api/v1/audit/internal/") || path.startsWith("/api/v1/system/internal/"))) {
+        if (matchesAny(path, authProperties.getBlockedInternalPaths())) {
             logWarnWithTrace(exchange, "Blocked external access to internal endpoint: method={}, path={}",
                     sanitizedRequest.getMethod(), path);
             return writeForbidden(exchange.getResponse());
         }
-        if (isWhitelisted(path)) {
+        if (matchesAny(path, authProperties.getWhitelist())) {
             return chain.filter(exchange.mutate().request(sanitizedRequest).build());
         }
 
@@ -114,30 +120,22 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 判断请求路径是否位于免登录白名单中（OAuth2 协议端点、登录刷新登出、公开文件、健康检查、Swagger 文档等）。
+     * 判断请求路径是否命中配置的 Ant 路径规则列表。
      *
-     * @param path 请求路径
-     * @return 命中白名单返回 {@code true}
+     * @param path     当前请求路径
+     * @param patterns Ant 通配符规则列表
+     * @return 任意规则匹配则返回 {@code true}
      */
-    private boolean isWhitelisted(String path) {
-        if (path == null) return false;
-        return path.equals("/api/v1/auth/login")
-                || path.equals("/api/v1/auth/refresh")
-                || path.equals("/api/v1/auth/logout")
-                || path.equals("/api/v1/crypto/public-key")
-                || path.equals("/login")
-                || path.startsWith("/oauth2/")
-                || path.startsWith("/.well-known/")
-                || path.startsWith("/api/v1/files/public/")
-                || path.startsWith("/actuator/")
-                || path.equals("/doc.html")
-                || path.equals("/swagger-ui.html")
-                || path.equals("/favicon.ico")
-                || path.startsWith("/swagger-ui/")
-                || path.startsWith("/webjars/")
-                || path.startsWith("/v3/api-docs/")
-                || path.endsWith("/v3/api-docs")
-                || path.contains("/v3/api-docs/");
+    private boolean matchesAny(String path, List<String> patterns) {
+        if (path == null || patterns == null || patterns.isEmpty()) {
+            return false;
+        }
+        for (String pattern : patterns) {
+            if (pattern != null && !pattern.isBlank() && pathMatcher.match(pattern.trim(), path)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
