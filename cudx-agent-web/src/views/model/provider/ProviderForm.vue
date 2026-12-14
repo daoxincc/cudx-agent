@@ -2,6 +2,8 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { modelApi } from '../../../api/model'
+import { showApiError } from '../../../api/http'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
@@ -35,7 +37,7 @@ async function handleSubmit() {
     ElMessage.success('模型供应商已添加')
     emit('submitted')
   } catch (err: any) {
-    ElMessage.error(`添加供应商失败: ${err.message}`)
+    showApiError(err, '添加供应商失败')
   } finally {
     submitting.value = false
   }
@@ -45,7 +47,7 @@ defineExpose({ openCreate })
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="新增模型供应商" width="480px">
+  <CudxDialog v-model="visible" title="新增模型供应商" width="480px">
     <el-form :model="form" label-width="92px">
       <el-form-item label="名称" required>
         <el-input v-model="form.name" placeholder="如 DeepSeek / Local Ollama" />
@@ -67,5 +69,5 @@ defineExpose({ openCreate })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">确定</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>

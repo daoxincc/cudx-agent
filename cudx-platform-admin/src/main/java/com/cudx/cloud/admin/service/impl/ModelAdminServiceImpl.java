@@ -1,6 +1,7 @@
 package com.cudx.cloud.admin.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
+import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -69,7 +70,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * @return 新建供应商 ID
      */
     public UUID createProvider(String name, String providerType, String baseUrl, String apiKey) {
-        UUID id = UUID.randomUUID();
+        UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
         ModelProviderEntity entity = new ModelProviderEntity();
         entity.setId(id);
@@ -118,7 +119,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      */
     @Override
     public UUID createModel(CreateModelCommand cmd) {
-        UUID id = UUID.randomUUID();
+        UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
         if (cmd.isDefault()) {
             definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
@@ -126,7 +127,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                     .set(ModelDefinitionEntity::getDefaultModel, false));
         }
         ModelDefinitionEntity entity = new ModelDefinitionEntity();
-        BeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreProperties("isDefault"));
+        CudxBeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreProperties("isDefault"));
         entity.setId(id);
         entity.setTenantId("default");
         entity.setContextWindow(32768);

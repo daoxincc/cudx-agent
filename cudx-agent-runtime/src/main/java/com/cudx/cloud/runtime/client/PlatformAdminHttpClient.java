@@ -11,7 +11,7 @@ import java.util.UUID;
 /**
  * 平台控制面服务（{@code cudx-platform-admin}）声明式 HTTP 接口客户端。
  */
-@HttpExchange("/api/v1/models/runtime")
+@HttpExchange("http://cudx-platform-admin/api/v1/models/runtime")
 public interface PlatformAdminHttpClient {
 
     /**

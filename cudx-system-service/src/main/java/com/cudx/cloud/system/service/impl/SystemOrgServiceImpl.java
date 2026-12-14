@@ -1,6 +1,7 @@
 package com.cudx.cloud.system.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
+import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -152,8 +153,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SysOrgEntity entity = new SysOrgEntity();
-        BeanUtil.copyProperties(cmd, entity);
-        entity.setId(UUID.randomUUID());
+        CudxBeanUtil.copyProperties(cmd, entity);
+        entity.setId(UuidV7Util.nextId());
         entity.setTenantId(DEFAULT_TENANT);
         entity.setOrgCode(code);
         entity.setOrgName(cmd.orgName().trim());

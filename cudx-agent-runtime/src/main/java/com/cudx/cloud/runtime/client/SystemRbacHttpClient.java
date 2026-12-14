@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * 系统管理 RBAC 服务（{@code cudx-system-service}）声明式 HTTP 接口客户端。
  */
-@HttpExchange("/api/v1/roles")
+@HttpExchange("http://cudx-system-service/api/v1/roles")
 public interface SystemRbacHttpClient {
 
     /**

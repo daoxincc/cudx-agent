@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { skillsApi, type SkillDetail, type SkillSummary } from '../../../api/skills'
+import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 
 const router = useRouter()
@@ -37,7 +38,7 @@ async function handleViewSkillDetail(name: string) {
   try {
     activeSkillDetail.value = await skillsApi.getSkillDetail(name)
   } catch (err: any) {
-    ElMessage.error(`读取技能详情失败: ${err.message}`)
+    showApiError(err, '读取技能详情失败')
   } finally {
     skillDrawerLoading.value = false
   }
@@ -75,8 +76,8 @@ onMounted(refreshAuthorizedAssets)
       <el-table-column prop="description" label="能力描述" />
       <el-table-column label="操作" width="200">
         <template #default="{ row }">
-          <el-button size="small" type="primary" text @click="handleViewSkillDetail(row.name)">查看规范</el-button>
-          <el-button size="small" type="success" text @click="handleUseSkillInChat(row.name)">对话中使用</el-button>
+          <el-button size="small" type="primary" link @click="handleViewSkillDetail(row.name)">查看规范</el-button>
+          <el-button size="small" type="success" link @click="handleUseSkillInChat(row.name)">对话中使用</el-button>
         </template>
       </el-table-column>
     </el-table>

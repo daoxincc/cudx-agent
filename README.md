@@ -1,44 +1,164 @@
-# cudx-agent
+<div align="center">
 
-基于 **Spring Boot 4.2 + Spring Cloud Alibaba 2025.1 + Nacos 3.3 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + Vue 3 (`vue-element-plus-x`)** 的微服务级通用自主 Agent 平台。
+# CUDX Agent
+
+**企业级微服务通用自主 AI Agent 平台**
+
+[![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2025.1.0-6DB33F?logo=spring&logoColor=white)](https://spring.io/projects/spring-cloud)
+[![Spring AI Alibaba](https://img.shields.io/badge/Spring%20AI%20Alibaba-2.1.0.1-FF6A00)](https://github.com/alibaba/spring-ai-alibaba)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Vue](https://img.shields.io/badge/Vue-3.5%20%2B%20Element%20Plus%20X-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
+
+[核心特性](#核心特性) · [系统架构](#系统架构) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md)
+
+</div>
+
+---
+
+## 项目简介
+
+**CUDX Agent** 是一套面向企业生产场景设计的微服务自主 AI Agent 平台。项目基于 **Java 21 + Spring Boot 4.2 + Spring Cloud / Alibaba 2025.1 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + PostgreSQL 18 (`pgvector`) + Vue 3 (`vue-element-plus-x`)** 构建，将多模型统一治理、混合检索知识库（RAG）、实时联网搜索、受控技能（Skill）授权、精细化 RBAC 权限体系与合规级审计中心整合为开箱即用的完整产品。
 
 > 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md)。
 
-## 核心架构
+---
 
-采用 **「1 统一网关 + 5 核心业务微服务 + 2 公共模块 + Nacos 3.3 AI Registry」**：
+## 核心特性
 
-| 模块 | 端口 | 职责 |
-| :--- | :--- | :--- |
-| `cudx-gateway` | `8090` | Spring Cloud Gateway 统一网关、JWT 鉴权、路由转发、真实 IP/TraceId 透传、访问日志、OpenAPI/Knife4j 聚合文档、SSE 无缓冲长连接透传 |
-| `cudx-system-service` | `8095` | 系统管理与 RBAC（用户、角色、菜单、组织机构、JWT 认证、Redis 用户名缓存加速） |
-| `cudx-audit-service` | `8096` | 审计中心（Append-Only 数据变更 Diff、Agent 全链路/工具/LLM/安全护栏审计、SHA-256 防篡改哈希链、实时异常告警、冷热归档与带水印导出） |
-| `cudx-platform-admin` | `8091` | OpenAI 兼容 / 本地 Ollama 多模型管理、Ollama 能力自动发现同步、运行期模型配置下发 |
-| `cudx-agent-runtime` | `8092` | 自主 Agent 执行引擎、多轮上下文记忆、SSE 签收回执（`ack`）、深度思考分离、会话管理、技能中心与工具调用 |
-| `cudx-retrieval-service` | `8093` | 私有化知识库（PDF/MD/TXT/HTML 解析切片、`pgvector` + `tsvector`/`pg_trgm` RRF 混合检索）与自托管 SearXNG + Crawl4AI（Jsoup 降级）联网检索 |
-| `cudx-common` | - | 公共契约（`R`、`PageResult`）、安全鉴权与 JWT、审计上报 SDK 与双入口风险评估器、统一 TraceId 日志转换器、Hutool Core、OpenAPI 自动装配 |
-| `cudx-common-mybatis` | - | 公共数据持久层 Starter（PostgreSQL 分页插件、`UUID` 类型处理器、`Slf4jImpl` 开发环境 SQL 日志自动装配） |
-| `cudx-agent-web` | `5173` | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 对话、知识库、模型、系统管理与审计工作台 |
+### 1. 自主 Agent 对话工作台
+- **多轮上下文与流式体验**：内置多轮对话上下文窗口、SSE 流式输出与签收回执（`ack`）、深度思考（Thinking）过程分离展示、实时中断取消。
+- **会话与模型控制**：支持会话置顶/重命名/删除、运行时动态切换对话模型、使用 `/` 快捷挂载已授权的 Agent 技能（自动同步标签与上下文）。
+
+### 2. 多模型统一接入与治理
+- **多协议兼容**：统一管理 OpenAI 兼容协议模型与本地 Ollama 服务，支持按供应商/模型维度配置默认模型与上下文窗口。
+- **能力自动探测**：一键同步本地 Ollama 模型清单并自动探测 `tools` / `thinking` / `embedding` 等能力标记，运行期统一向 Agent 引擎下发配置。
+
+### 3. 混合检索知识库（RAG）与联网搜索
+- **多格式解析与切块**：支持 PDF / Markdown / TXT / HTML 文档解析，内置递归、Markdown 结构、分句、自定义分隔符等多种切块策略。
+- **RRF 混合检索**：基于 PostgreSQL 18 `pgvector` + `tsvector` + `pg_trgm` 实现语义向量与关键词倒数排名融合（RRF）检索。
+- **自托管联网搜索**：集成 SearXNG 搜索引擎与可选 Crawl4AI 无头浏览器抓取（无浏览器环境自动降级为 Jsoup）。
+
+### 4. 企业级 RBAC、组织机构与技能隔离
+- **动态路由与按钮级权限**：完整覆盖用户、角色、菜单树与按钮权限，前端动态注册路由并通过权限组件控制按钮显隐，后端网关与业务服务双侧强校验。
+- **组织机构管理**：支持多级组织树，采用 `parent_ids` 祖先路径字段加速子树查询；负责人关联系统用户并通过 Redis 缓存用户名称加速列表装配。
+- **面向业务的技能隔离**：按角色粒度对 Agent 技能赋权，前端技能中心与对话工作台对终端用户完全屏蔽 Nacos 等底层基础设施细节。
+
+### 5. 合规级审计中心（Audit Center）
+- **防篡改存储**：采用 Append-Only（仅追加）设计与 SHA-256 哈希链校验，屏蔽常规增删改入口，支持冷热归档与带水印的 CSV/JSON 合规导出。
+- **数据变更审计**：记录核心业务表变更前后快照、前端字段级 Diff 高亮、敏感字段自动脱敏，并与 `trace_id` / 客户端 IP / 操作主体绑定。
+- **Agent 全链路轨迹**：按 `session_id → turn_id → step_id` 追踪推理过程、工具/MCP 调用、模型 Token 消耗与成本、Prompt 与 ToolCall 双入口风险分级、护栏拦截及实时异常告警。
+
+### 6. 生产级工程与可观测性
+- **统一公共 Starter**：沉淀 `cudx-common` 与 `cudx-common-mybatis`，统一响应封装、全局异常处理（Servlet + WebFlux）、分页与 UUID 类型处理、开发态 SQL 日志。
+- **声明式服务调用**：内部微服务间全面采用 Spring Framework 7 原生 `@HttpExchange` + `@ImportHttpServices`。
+- **现代 PostgreSQL 18 实践**：全库零物理外键，全量 19 张表统一采用 PostgreSQL 18 原生 `uuidv7()` 与应用层 `UuidV7Util` 时间有序主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化。
+- **全链路 TraceId 与可选 SkyWalking**：网关透传真实客户端 IP 与 TraceId；挂载 SkyWalking Agent 时自动输出真实 TraceId，未挂载时自动降级为 Hutool 雪花算法 TraceId，贯穿全部微服务日志与审计记录。
+
+---
+
+## 系统架构
+
+采用 **「1 统一网关 + 5 核心业务微服务 + 2 公共 Starter + 1 Vue 3 工作台」** 架构：
+
+```mermaid
+flowchart LR
+    Web["cudx-agent-web :5173<br/>Vue 3 + Element Plus X"] --> GW["cudx-gateway :8090<br/>JWT / TraceId / RealIP / Knife4j"]
+
+    GW --> SYS["cudx-system-service :8095<br/>RBAC / 动态菜单 / 组织机构"]
+    GW --> ADMIN["cudx-platform-admin :8091<br/>模型供应商 / Ollama 同步"]
+    GW --> RT["cudx-agent-runtime :8092<br/>Agent 引擎 / 会话 / SSE / 技能"]
+    GW --> RAG["cudx-retrieval-service :8093<br/>知识库 / 混合检索 / 联网搜索"]
+    GW --> AUDIT["cudx-audit-service :8096<br/>数据审计 / Agent 轨迹 / 告警"]
+
+    RT -. "@HttpExchange" .-> ADMIN
+    RT -. "@HttpExchange" .-> SYS
+    RT -. "@HttpExchange" .-> RAG
+    SYS & ADMIN & RT & RAG -. "异步上报" .-> AUDIT
+
+    subgraph Infra["基础设施 (Docker Compose)"]
+        PG[("PostgreSQL 18<br/>pgvector + 5 Schemas")]
+        RD[("Redis 7")]
+        NC["Nacos 3.3"]
+        SX["SearXNG / Crawl4AI"]
+        SW["SkyWalking 10 (可选)"]
+    end
+```
+
+### 应用模块说明
+
+| 模块 | 端口 | Schema | 职责 |
+| :--- | :---: | :--- | :--- |
+| `cudx-gateway` | `8090` | - | Spring Cloud Gateway 统一网关、JWT 鉴权与伪造头剥离、真实 IP / TraceId 透传、访问日志、WebFlux 全局异常处理、Knife4j 聚合文档、SSE 无缓冲透传 |
+| `cudx-system-service` | `8095` | `system_admin` | 用户管理、角色授权、菜单与按钮权限树、角色技能赋权、组织机构树、JWT 认证、Redis 用户名缓存 |
+| `cudx-platform-admin` | `8091` | `platform_admin` | OpenAI 兼容 / 本地 Ollama 供应商与模型定义管理、Ollama 能力自动探测同步、运行期模型配置下发 |
+| `cudx-agent-runtime` | `8092` | `agent_runtime` | Agent 执行引擎、多轮对话上下文窗口、SSE 流式输出与思考过程分离、会话管理、受控技能与工具调用 |
+| `cudx-retrieval-service` | `8093` | `retrieval` | 知识库管理、多格式文档解析与切块、`pgvector` + `tsvector`/`pg_trgm` 混合检索、SearXNG/Crawl4AI 联网检索 |
+| `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更 Diff 审计、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
+| `cudx-common` | - | - | 统一响应（`R`、`PageResult`）、全局异常、JWT 与权限拦截、审计 SDK 与双入口风险评估、`UuidV7Util`、`CudxBeanUtil`、`CudxTraceIdConverter`、OpenAPI 自动装配 |
+| `cudx-common-mybatis` | - | - | 公共持久层 Starter（PostgreSQL 分页拦截器、`UUID` 类型处理器、开发态 `Slf4jImpl` SQL 日志） |
+| `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 前端工作台（内置通用表格 `CudxTable` 与用户选择器组件） |
+
+### 基础设施端口一览
+
+| 组件 | 镜像 | 默认端口 | 说明 |
+| :--- | :--- | :---: | :--- |
+| PostgreSQL 18 | `pgvector/pgvector:pg18` | `5432` | 默认库 `cudx_agent`，账号 `cudx / cudx123456` |
+| Redis 7 | `redis:7-alpine` | `6379` | AOF 持久化，用于用户名缓存与令牌会话加速 |
+| Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Skill Registry |
+| SearXNG | `searxng/searxng:latest` | `8088` | 自托管隐私聚合搜索引擎 |
+| Crawl4AI（可选） | `unclecode/crawl4ai:latest` | `11235` | `--profile crawl` 启用，重 JS 网页抓取 |
+| SkyWalking（可选） | `apache/skywalking-oap-server:10.1.0` | `11800` / `12800` / `18080` | `--profile skywalking` 启用，UI 默认 `http://localhost:18080` |
+
+---
+
+## 技术栈
+
+| 类别 | 技术选型与版本 |
+| :--- | :--- |
+| **后端核心** | Java 21、Spring Boot `4.2.0`、Spring Cloud `2025.1.0`、Spring Cloud Alibaba `2025.1.0.0` |
+| **AI 引擎** | Spring AI `2.1.0`、Spring AI Alibaba `2.1.0.1`、Nacos `3.3.0` AI Registry |
+| **数据与缓存** | PostgreSQL `18`（`pgvector` + `pg_trgm` + 原生 `uuidv7()`）、MyBatis-Plus `3.5.18.1`、Redis `7` |
+| **前端工作台** | Vue `3.5.13`、TypeScript `5.8.2`、Vite `6.2.5`、Pinia `3.0.1`、Element Plus `2.9.8`、vue-element-plus-x `1.3.0` |
+| **工程与观测** | Hutool Core `5.8.35`、SpringDoc `3.1.1` + Knife4j `4.5.0`、Logback（生产按天归档 365 天）、SkyWalking Toolkit `9.4.0` |
+
+---
 
 ## 快速启动
 
-### 1. 启动基础设施（Docker Compose）
+### 环境要求
+
+- **JDK 21**（需确保 `JAVA_HOME` 指向 JDK 21）
+- **Maven 3.9+**
+- **Node.js 20+** 与 **pnpm**
+- **Docker & Docker Compose**
+
+### 1. 启动基础设施
+
+`cudx-postgres` 首次初始化时会自动执行统一幂等脚本 [deploy/postgres/init.sql](deploy/postgres/init.sql)，一次性完成扩展、5 个 Schema、19 张表、索引及初始种子数据写入：
+
 ```bash
 cd deploy
 docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-searxng
 
-# 可选：需要无头浏览器抓取重 JS 渲染网页时启动 Crawl4AI
+# 可选：启用无头浏览器网页抓取（Crawl4AI）
 # docker compose --profile crawl up -d cudx-crawl4ai
 
-# 可选：需要分布式链路追踪时启动 SkyWalking OAP 与 UI（http://localhost:18080）
+# 可选：启用 SkyWalking OAP 与 UI（http://localhost:18080）
 # docker compose --profile skywalking up -d
 ```
 
-### 2. 编译并启动后端微服务（JDK 21）
+### 2. 编译并启动后端微服务
+
+在仓库根目录执行编译安装（将 `cudx-common` 与 `cudx-common-mybatis` 安装到本地 Maven 仓库）：
+
 ```bash
-mvn -B clean compile
+mvn -B clean install -DskipTests
 ```
-依次启动：
+
+随后按顺序启动各微服务（IDE 启动或 `java -jar`）：
+
 1. `CudxSystemApplication` (`8095`)
 2. `CudxAuditApplication` (`8096`)
 3. `CudxPlatformAdminApplication` (`8091`)
@@ -46,21 +166,33 @@ mvn -B clean compile
 5. `CudxAgentRuntimeApplication` (`8092`)
 6. `CudxGatewayApplication` (`8090`)
 
-> 聚合接口文档（Knife4j）：`http://localhost:8090/doc.html`  
-> 生产模式启动（启用按天切分、留存 1 年的文件日志）：`--spring.profiles.active=prod`
+> - **聚合接口文档（Knife4j）**：`http://localhost:8090/doc.html`
+> - **开发模式（默认）**：控制台打印 MyBatis-Plus SQL 调试日志。
+> - **生产模式**：启动时追加 `--spring.profiles.active=prod`，启用按天切分、留存 365 天的文件日志并关闭 SQL Debug。
 
-### 3. 启动前端工作台（Node 20+ / pnpm）
+### 3. 启动前端工作台
+
 ```bash
 cd cudx-agent-web
 pnpm install
 pnpm run dev
 ```
-访问 `http://localhost:5173` 即可开始使用。
+
+浏览器访问 `http://localhost:5173`，使用内置演示账号登录：
+
+| 账号 | 密码 | 角色 | 默认权限范围 |
+| :--- | :--- | :--- | :--- |
+| `admin` | `admin123` | `ADMIN` | 系统管理员：全部菜单、RBAC、组织机构、模型治理、审计中心与技能赋权 |
+| `dev` | `dev123` | `DEVELOPER` | 研发工程师：对话工作台、知识库管理与已赋权技能 |
+| `guest` | `guest123` | `GUEST` | 普通访客：对话工作台与已赋权技能 |
+
+---
 
 ## Docker 镜像构建与运行
 
 ### 1. 构建后端服务镜像
-在**仓库根目录**执行（需要根 `pom.xml` 与 `cudx-common` 作为构建上下文）：
+
+请在**仓库根目录**执行（Docker 构建上下文需包含根 `pom.xml`、`cudx-common` 与 `cudx-common-mybatis`）：
 
 ```bash
 docker build -f cudx-gateway/Dockerfile -t cudx-gateway:latest .
@@ -72,7 +204,8 @@ docker build -f cudx-retrieval-service/Dockerfile -t cudx-retrieval-service:late
 ```
 
 ### 2. 运行容器示例
-容器默认以 `SPRING_PROFILES_ACTIVE=prod` 启动，日志文件默认输出到 `/app/logs`（按天切分、留存 365 天）：
+
+镜像默认以 `SPRING_PROFILES_ACTIVE=prod` 启动，文件日志输出至容器内 `/app/logs`（按天切分、留存 365 天）：
 
 ```bash
 docker run -d --name cudx-system-service -p 8095:8095 \
@@ -84,7 +217,9 @@ docker run -d --name cudx-system-service -p 8095:8095 \
 ```
 
 ### 3. 可选启用 SkyWalking 链路追踪
-默认不启用 SkyWalking（日志中 `[%tid]` 安全降级为 `[TID: N/A]`）。如需启用，挂载 `skywalking-agent` 目录并开启开关即可：
+
+- **默认模式（未挂载 Agent）**：网关通过 Hutool 雪花算法自动生成全链路 TraceId 并透传至下游微服务，`CudxTraceIdConverter` 自动在日志 `[TID:...]` 中打印该 TraceId，便于跨服务与审计轨迹关联检索。
+- **SkyWalking 模式**：挂载 `skywalking-agent` 目录并开启 `SKYWALKING_ENABLED=true` 后，日志 `[TID:...]` 自动切换为 SkyWalking 真实 TraceId：
 
 ```bash
 docker run -d --name cudx-system-service -p 8095:8095 \
@@ -97,3 +232,34 @@ docker run -d --name cudx-system-service -p 8095:8095 \
   -e NACOS_SERVER_ADDR=host.docker.internal:8848 \
   cudx-system-service:latest
 ```
+
+---
+
+## 目录结构
+
+```text
+cudx-agent/
+├── cudx-common/                 # 公共契约、鉴权、审计 SDK、UuidV7Util、CudxBeanUtil、TraceId 转换器
+├── cudx-common-mybatis/         # 公共 MyBatis-Plus Starter（PostgreSQL 分页 / UUID / SQL 日志）
+├── cudx-gateway/                # 统一网关（JWT / TraceId / RealIP / AccessLog / WebFlux 全局异常处理）
+├── cudx-system-service/         # 系统管理与 RBAC（用户 / 角色 / 菜单 / 组织机构 / 技能授权）
+├── cudx-platform-admin/         # 模型供应商与模型定义管理（含 Ollama 自动发现同步）
+├── cudx-agent-runtime/          # Agent 执行引擎、SSE 流式输出与会话持久化
+├── cudx-retrieval-service/      # 知识库解析、RRF 混合检索与联网搜索
+├── cudx-audit-service/          # 合规审计中心（数据变更 Diff / Agent 轨迹 / 告警 / 归档导出）
+├── cudx-agent-web/              # Vue 3 + Element Plus X 前端工作台
+├── deploy/
+│   ├── docker-compose.yml       # PostgreSQL 18 / Redis 7 / Nacos 3.3 / SearXNG / Crawl4AI / SkyWalking
+│   ├── postgres/init.sql        # 统一幂等数据库初始化脚本（5 Schema / 19 表 / 种子数据）
+│   └── searxng/settings.yml     # SearXNG 引擎配置
+└── docs/
+    └── DEVELOPMENT_STANDARDS.md # 前后端研发规范与交付自检清单
+```
+
+---
+
+## 常见问题
+
+- **重新初始化数据库**：PostgreSQL 容器仅在数据卷为空时执行 `init.sql`。如需重置库表与种子数据，可在 `deploy/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
+- **从 PostgreSQL 17 升级到 PostgreSQL 18**：`pgvector/pgvector:pg18` 数据卷挂载路径已调整为 `/var/lib/postgresql`，不可直接复用旧版 PG 17 数据卷，请使用全新数据卷重新初始化。
+- **本地模型接入**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「同步模型」，即可自动拉取模型列表与能力标记并在对话工作台右上角选择使用。

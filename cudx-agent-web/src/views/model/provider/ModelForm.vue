@@ -2,6 +2,8 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { modelApi, type ModelProvider } from '../../../api/model'
+import { showApiError } from '../../../api/http'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{
   providers: ModelProvider[]
@@ -45,7 +47,7 @@ async function handleSubmit() {
     ElMessage.success('模型已添加')
     emit('submitted')
   } catch (err: any) {
-    ElMessage.error(`添加模型失败: ${err.message}`)
+    showApiError(err, '添加模型失败')
   } finally {
     submitting.value = false
   }
@@ -55,7 +57,7 @@ defineExpose({ openCreate })
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="添加模型" width="480px">
+  <CudxDialog v-model="visible" title="添加模型" width="480px">
     <el-form :model="form" label-width="92px">
       <el-form-item label="供应商" required>
         <el-select v-model="form.providerId" style="width: 100%">
@@ -73,5 +75,5 @@ defineExpose({ openCreate })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">确定</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>

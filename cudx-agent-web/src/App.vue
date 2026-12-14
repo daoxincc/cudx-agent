@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { setUnauthorizedHandler } from './api/http'
 import { useAuthStore } from './stores/auth'
 import { resetDynamicRoutes } from './router'
@@ -8,6 +9,15 @@ import { resetDynamicRoutes } from './router'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+
+const elMessageConfig = {
+  max: 3,
+  grouping: true
+}
+
+const elButtonConfig = {
+  autoInsertSpace: false
+}
 
 onMounted(() => {
   setUnauthorizedHandler(() => {
@@ -21,14 +31,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div
-    v-if="authStore.isRestoringSession && route.path !== '/login'"
-    class="auth-restoring-mask"
-    v-loading="true"
-    element-loading-text="正在加载工作台..."
-    element-loading-background="#f0f2f5"
-  />
-  <router-view v-else />
+  <el-config-provider :locale="zhCn" :message="elMessageConfig" :button="elButtonConfig">
+    <div
+      v-if="authStore.isRestoringSession && route.path !== '/login'"
+      class="auth-restoring-mask"
+      v-loading="true"
+      element-loading-text="正在加载工作台..."
+      element-loading-background="#f0f2f5"
+    />
+    <router-view v-else />
+  </el-config-provider>
 </template>
 
 <style scoped>

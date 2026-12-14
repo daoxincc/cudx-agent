@@ -3,18 +3,20 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, View } from '@element-plus/icons-vue'
-import DataTable from '../../../components/DataTable.vue'
+import CudxTable from '../../../components/CudxTable.vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import CudxDialog from '../../../components/CudxDialog.vue'
 import {
   exportDataChangesFile,
   fetchDataChangeAudits,
   type DataChangeAuditItem
 } from '../../../api/audit'
+import { showApiError } from '../../../api/http'
 
 defineOptions({ name: 'AuditDataChangesView' })
 
 const router = useRouter()
-const tableRef = ref<InstanceType<typeof DataTable> | null>(null)
+const tableRef = ref<InstanceType<typeof CudxTable> | null>(null)
 const exporting = ref(false)
 const detailVisible = ref(false)
 const currentRow = ref<DataChangeAuditItem | null>(null)
@@ -48,7 +50,7 @@ async function onExport(format: 'csv' | 'json') {
     await exportDataChangesFile(format, { ...query })
     ElMessage.success(`已导出带合规水印的 ${format.toUpperCase()} 文件`)
   } catch (e: any) {
-    ElMessage.error(e?.message || '导出失败')
+    showApiError(e, '导出失败')
   } finally {
     exporting.value = false
   }
@@ -80,7 +82,7 @@ function formatTime(val?: string | null) {
 
 <template>
   <div class="audit-page">
-    <DataTable
+    <CudxTable
       ref="tableRef"
       :request="loadDataChanges"
       :query="query"
@@ -170,10 +172,10 @@ function formatTime(val?: string | null) {
           <el-button type="primary" link size="small" :icon="View" @click="openDetail(row)">Diff 详情</el-button>
         </template>
       </el-table-column>
-    </DataTable>
+    </CudxTable>
 
     <!-- 字段级 Diff 与快照对比弹窗 -->
-    <el-dialog v-model="detailVisible" title="数据变更 Diff 详情（敏感字段已脱敏）" width="860px" destroy-on-close>
+    <CudxDialog v-model="detailVisible" title="数据变更 Diff 详情（敏感字段已脱敏）" width="860px" destroy-on-close>
       <template v-if="currentRow">
         <el-descriptions :column="3" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="业务表">{{ currentRow.bizModule }}.{{ currentRow.bizTable }}</el-descriptions-item>
@@ -238,7 +240,7 @@ function formatTime(val?: string | null) {
           </div>
         </div>
       </template>
-    </el-dialog>
+    </CudxDialog>
   </div>
 </template>
 

@@ -12,7 +12,7 @@ import java.util.Map;
 /**
  * 检索微服务（{@code cudx-retrieval-service}）声明式 HTTP 接口客户端。
  */
-@HttpExchange("/api/v1/search")
+@HttpExchange("http://cudx-retrieval-service/api/v1/search")
 public interface RetrievalHttpClient {
 
     /**

@@ -3,15 +3,16 @@ import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MenuTreeNode } from '../../../api/auth'
 import { systemApi } from '../../../api/system'
+import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
-import DataTable from '../../../components/DataTable.vue'
+import CudxTable from '../../../components/CudxTable.vue'
 import MenuForm from './Form.vue'
 
 const authStore = useAuthStore()
 
 const menuTree = ref<MenuTreeNode[]>([])
-const tableRef = ref<InstanceType<typeof DataTable<MenuTreeNode>> | null>(null)
+const tableRef = ref<InstanceType<typeof CudxTable<MenuTreeNode>> | null>(null)
 const formRef = ref<InstanceType<typeof MenuForm> | null>(null)
 
 async function syncCurrentUserMenus() {
@@ -46,7 +47,7 @@ async function handleDelete(row: MenuTreeNode) {
     ElMessage.success('已删除，动态路由已刷新')
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      ElMessage.error(`删除失败: ${err.message || err}`)
+      showApiError(err, '删除失败')
     }
   }
 }
@@ -81,7 +82,7 @@ function typeLabel(type: string) {
       </div>
     </div>
 
-    <DataTable
+    <CudxTable
       ref="tableRef"
       :request="systemApi.listMenuTree"
       :pagination="false"
@@ -110,22 +111,22 @@ function typeLabel(type: string) {
       <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
           <AuthPermission v-if="row.permType !== 'BUTTON'" perm="sys:menu:create">
-            <el-button size="small" type="success" text @click="formRef?.openCreate(row)">
+            <el-button size="small" type="success" link @click="formRef?.openCreate(row)">
               {{ row.permType === 'DIR' ? '新增子菜单' : '新增按钮' }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:menu:edit">
-            <el-button size="small" type="primary" text @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link @click="formRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission
             v-if="row.permCode !== 'menu:system' && row.permCode !== 'menu:system:menus'"
             perm="sys:menu:delete"
           >
-            <el-button size="small" type="danger" text @click="handleDelete(row)">删除</el-button>
+            <el-button size="small" type="danger" link @click="handleDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>
-    </DataTable>
+    </CudxTable>
 
     <MenuForm ref="formRef" :menu-tree="menuTree" @submitted="handleSubmitted" />
   </main>

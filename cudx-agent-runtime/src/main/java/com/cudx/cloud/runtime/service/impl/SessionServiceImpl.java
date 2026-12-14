@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.entity.ChatSessionEntity;
 import com.cudx.cloud.runtime.mapper.ChatMessageMapper;
@@ -78,7 +79,7 @@ public class SessionServiceImpl implements SessionService {
      * @return 新建会话 ID
      */
     public UUID createSession(String title, UUID modelDefinitionId) {
-        UUID id = UUID.randomUUID();
+        UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
         ChatSessionEntity entity = new ChatSessionEntity();
         entity.setId(id);
@@ -195,7 +196,7 @@ public class SessionServiceImpl implements SessionService {
      * @return 新建消息 ID
      */
     public UUID saveMessage(UUID sessionId, String role, String content, String status) {
-        UUID id = UUID.randomUUID();
+        UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
         ChatMessageEntity entity = new ChatMessageEntity();
         entity.setId(id);

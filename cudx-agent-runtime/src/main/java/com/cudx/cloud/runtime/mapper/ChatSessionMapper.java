@@ -22,13 +22,13 @@ public interface ChatSessionMapper extends BaseMapper<ChatSessionEntity> {
                    s.is_pinned, s.pinned_at, s.created_at, s.updated_at,
                    COALESCE((SELECT SUM((m.token_usage->>'promptTokens')::bigint)
                              FROM agent_runtime.chat_message m
-                             WHERE m.session_id = s.id AND m.token_usage ? 'promptTokens'), 0) AS prompt_tokens,
+                             WHERE m.session_id = s.id AND m.token_usage->>'promptTokens' IS NOT NULL), 0) AS prompt_tokens,
                    COALESCE((SELECT SUM((m.token_usage->>'completionTokens')::bigint)
                              FROM agent_runtime.chat_message m
-                             WHERE m.session_id = s.id AND m.token_usage ? 'completionTokens'), 0) AS completion_tokens,
+                             WHERE m.session_id = s.id AND m.token_usage->>'completionTokens' IS NOT NULL), 0) AS completion_tokens,
                    COALESCE((SELECT SUM((m.token_usage->>'cachedTokens')::bigint)
                              FROM agent_runtime.chat_message m
-                             WHERE m.session_id = s.id AND m.token_usage ? 'cachedTokens'), 0) AS cached_tokens
+                             WHERE m.session_id = s.id AND m.token_usage->>'cachedTokens' IS NOT NULL), 0) AS cached_tokens
             FROM agent_runtime.chat_session s
             ORDER BY s.is_pinned DESC, s.pinned_at DESC NULLS LAST, s.updated_at DESC
             LIMIT 50

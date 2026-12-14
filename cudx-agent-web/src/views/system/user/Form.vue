@@ -2,6 +2,8 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { systemApi, type RoleItem, type SystemUserItem } from '../../../api/system'
+import { showApiError } from '../../../api/http'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{
   roles: RoleItem[]
@@ -82,7 +84,7 @@ async function handleSubmit() {
       emit('submitted', true)
     }
   } catch (err: any) {
-    ElMessage.error(`${mode.value === 'create' ? '创建' : '更新'}用户失败: ${err.message}`)
+    showApiError(err, `${mode.value === 'create' ? '创建' : '更新'}用户失败`)
   } finally {
     submitting.value = false
   }
@@ -92,7 +94,7 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <el-dialog
+  <CudxDialog
     v-model="visible"
     :title="mode === 'create' ? '新增用户' : `编辑用户：${form.username}`"
     width="480px"
@@ -140,5 +142,5 @@ defineExpose({ openCreate, openEdit })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">确定</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>

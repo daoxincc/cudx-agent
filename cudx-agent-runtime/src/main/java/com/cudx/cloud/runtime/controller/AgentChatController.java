@@ -9,6 +9,7 @@ import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
@@ -200,7 +201,7 @@ public class AgentChatController {
             @RequestHeader(value = "X-User-Roles", required = false) String userRoles,
             @RequestBody ChatStreamRequest req) {
         SseEmitter emitter = new SseEmitter(600_000L);
-        String runId = UUID.randomUUID().toString();
+        String runId = UuidV7Util.nextIdString();
         Instant receivedAt = Instant.now();
         final String auditTraceId = AuditReporter.resolveCurrentTraceId();
         final UserContext auditUser = UserContextHolder.get();

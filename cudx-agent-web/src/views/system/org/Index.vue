@@ -2,12 +2,13 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi, type OrgTreeNode } from '../../../api/system'
-import DataTable from '../../../components/DataTable.vue'
+import { showApiError } from '../../../api/http'
+import CudxTable from '../../../components/CudxTable.vue'
 import OrgForm from './Form.vue'
 
 const orgTree = ref<OrgTreeNode[]>([])
 const fullOrgTree = ref<OrgTreeNode[]>([])
-const tableRef = ref<InstanceType<typeof DataTable<OrgTreeNode>> | null>(null)
+const tableRef = ref<InstanceType<typeof CudxTable<OrgTreeNode>> | null>(null)
 const formRef = ref<InstanceType<typeof OrgForm> | null>(null)
 
 const query = reactive({
@@ -48,7 +49,7 @@ async function handleDelete(row: OrgTreeNode) {
     ElMessage.success('组织机构已删除')
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      ElMessage.error(`删除失败: ${err.message || err}`)
+      showApiError(err, '删除失败')
     }
   }
 }
@@ -69,7 +70,7 @@ async function handleDelete(row: OrgTreeNode) {
       </div>
     </div>
 
-    <DataTable
+    <CudxTable
       ref="tableRef"
       :request="systemApi.listOrgTree"
       :query="query"
@@ -125,17 +126,17 @@ async function handleDelete(row: OrgTreeNode) {
       <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:org:create">
-            <el-button size="small" type="success" text @click="formRef?.openCreate(row)">新增下级</el-button>
+            <el-button size="small" type="success" link @click="formRef?.openCreate(row)">新增下级</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:org:edit">
-            <el-button size="small" type="primary" text @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link @click="formRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:org:delete">
-            <el-button size="small" type="danger" text @click="handleDelete(row)">删除</el-button>
+            <el-button size="small" type="danger" link @click="handleDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>
-    </DataTable>
+    </CudxTable>
 
     <OrgForm ref="formRef" :org-tree="fullOrgTree" @submitted="handleSubmitted" />
   </main>

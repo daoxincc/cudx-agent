@@ -3,7 +3,9 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { MenuTreeNode } from '../../../api/auth'
 import { systemApi } from '../../../api/system'
+import { showApiError } from '../../../api/http'
 import { VIEW_COMPONENT_OPTIONS } from '../../../router/viewComponentMap'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{
   menuTree: MenuTreeNode[]
@@ -162,7 +164,7 @@ async function handleSubmit() {
     visible.value = false
     emit('submitted')
   } catch (err: any) {
-    ElMessage.error(`保存失败: ${err.message}`)
+    showApiError(err, '保存失败')
   } finally {
     submitting.value = false
   }
@@ -172,7 +174,7 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <el-dialog
+  <CudxDialog
     v-model="visible"
     :title="mode === 'create' ? '新增菜单 / 按钮权限' : `编辑：${form.permName}`"
     width="520px"
@@ -232,5 +234,5 @@ defineExpose({ openCreate, openEdit })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>

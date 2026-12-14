@@ -2,15 +2,16 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi, type RoleItem, type SystemUserItem } from '../../../api/system'
+import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
-import DataTable from '../../../components/DataTable.vue'
+import CudxTable from '../../../components/CudxTable.vue'
 import UserForm from './Form.vue'
 
 const authStore = useAuthStore()
 
 const roles = ref<RoleItem[]>([])
-const tableRef = ref<InstanceType<typeof DataTable<SystemUserItem>> | null>(null)
+const tableRef = ref<InstanceType<typeof CudxTable<SystemUserItem>> | null>(null)
 const formRef = ref<InstanceType<typeof UserForm> | null>(null)
 
 const query = reactive({
@@ -56,7 +57,7 @@ async function handleDeleteUser(user: SystemUserItem) {
     ElMessage.success('用户已删除')
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      ElMessage.error(`删除失败: ${err.message || err}`)
+      showApiError(err, '删除失败')
     }
   }
 }
@@ -81,7 +82,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <DataTable
+    <CudxTable
       ref="tableRef"
       :request="systemApi.listUsers"
       :query="query"
@@ -147,14 +148,14 @@ onMounted(async () => {
       <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:user:edit">
-            <el-button size="small" type="primary" text @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link @click="formRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission v-if="row.username !== 'admin'" perm="sys:user:delete">
-            <el-button size="small" type="danger" text @click="handleDeleteUser(row)">删除</el-button>
+            <el-button size="small" type="danger" link @click="handleDeleteUser(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>
-    </DataTable>
+    </CudxTable>
 
     <UserForm ref="formRef" :roles="roles" @submitted="handleFormSubmitted" />
   </main>

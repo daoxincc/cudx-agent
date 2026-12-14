@@ -3,19 +3,21 @@ import { reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Connection, View } from '@element-plus/icons-vue'
-import DataTable from '../../../components/DataTable.vue'
+import CudxTable from '../../../components/CudxTable.vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import CudxDialog from '../../../components/CudxDialog.vue'
 import {
   exportAgentTracesFile,
   fetchAgentTraceAudits,
   fetchSessionAuditTimeline,
   type AgentTraceAuditItem
 } from '../../../api/audit'
+import { showApiError } from '../../../api/http'
 
 defineOptions({ name: 'AuditAgentTracesView' })
 
 const route = useRoute()
-const tableRef = ref<InstanceType<typeof DataTable> | null>(null)
+const tableRef = ref<InstanceType<typeof CudxTable> | null>(null)
 const exporting = ref(false)
 const detailVisible = ref(false)
 const currentRow = ref<AgentTraceAuditItem | null>(null)
@@ -62,7 +64,7 @@ async function openTimeline(sessionId?: string | null) {
   try {
     timelineItems.value = await fetchSessionAuditTimeline(sessionId)
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载会话全链路轨迹失败')
+    showApiError(e, '加载会话全链路轨迹失败')
   } finally {
     timelineLoading.value = false
   }
@@ -74,7 +76,7 @@ async function onExport(format: 'csv' | 'json') {
     await exportAgentTracesFile(format, { ...query })
     ElMessage.success(`已导出带合规水印的 ${format.toUpperCase()} 文件`)
   } catch (e: any) {
-    ElMessage.error(e?.message || '导出失败')
+    showApiError(e, '导出失败')
   } finally {
     exporting.value = false
   }
@@ -102,7 +104,7 @@ function formatTime(val?: string | null) {
 
 <template>
   <div class="audit-page">
-    <DataTable
+    <CudxTable
       ref="tableRef"
       :request="loadAgentTraces"
       :query="query"
@@ -195,10 +197,10 @@ function formatTime(val?: string | null) {
           </el-button>
         </template>
       </el-table-column>
-    </DataTable>
+    </CudxTable>
 
     <!-- 单步审计详情弹窗 -->
-    <el-dialog v-model="detailVisible" title="Agent 审计步骤详情" width="760px" destroy-on-close>
+    <CudxDialog v-model="detailVisible" title="Agent 审计步骤详情" width="760px" destroy-on-close>
       <template v-if="currentRow">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="Session ID">{{ currentRow.sessionId || '-' }}</el-descriptions-item>
@@ -231,7 +233,7 @@ function formatTime(val?: string | null) {
           </el-descriptions-item>
         </el-descriptions>
       </template>
-    </el-dialog>
+    </CudxDialog>
 
     <!-- 会话全链路时间轴抽屉 -->
     <el-drawer v-model="timelineVisible" :title="`会话全链路审计轨迹 (${timelineSessionId})`" size="560px">

@@ -1,4 +1,4 @@
-import { buildAuthHeaders, notifyUnauthorized, request } from './http'
+import { ApiError, buildAuthHeaders, executeFetch, handleApiError, request, throwHttpError } from './http'
 
 export interface ChatSession {
   id: string
@@ -41,21 +41,23 @@ export async function streamChat(
   onEvent: (event: string, data: any) => void,
   signal?: AbortSignal
 ) {
-  const res = await fetch('/api/v1/chat/stream', {
+  const url = '/api/v1/chat/stream'
+  const res = await executeFetch(url, {
     method: 'POST',
+    timeoutMs: 0,
     headers: buildAuthHeaders({
       'Content-Type': 'application/json',
       Accept: 'text/event-stream'
     }),
     body: JSON.stringify(payload),
-    signal
+    signal,
+    errorMessage: '对话流连接失败，请稍后重试'
   })
-  if (res.status === 401) {
-    notifyUnauthorized()
-    throw new Error('登录已过期，请重新登录')
+  if (!res.ok) {
+    await throwHttpError(res, url, { errorMessage: '对话流请求失败，请稍后重试' })
   }
-  if (!res.ok || !res.body) {
-    throw new Error(`SSE stream failed: HTTP ${res.status}`)
+  if (!res.body) {
+    throw handleApiError(new ApiError('响应流为空，请稍后重试', res.status, res.status, 'SERVER', undefined, url))
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder('utf-8')

@@ -130,7 +130,6 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 || path.equals("/favicon.ico")
                 || path.startsWith("/swagger-ui/")
                 || path.startsWith("/webjars/")
-                || path.equals("/v3/api-docs")
                 || path.startsWith("/v3/api-docs/")
                 || path.endsWith("/v3/api-docs")
                 || path.contains("/v3/api-docs/");

@@ -1,9 +1,9 @@
 -- =====================================================================
--- CUDX Agent 统一数据库初始化脚本（PostgreSQL 17 + pgvector）
+-- CUDX Agent 统一数据库初始化脚本（PostgreSQL 18 + pgvector）
 -- 特性：
 --   1. 一条脚本完成全部扩展、Schema、表结构、索引及初始种子数据初始化
 --   2. 全表严格无物理外键（关联完整性由应用层事务保障）
---   3. 全表主键统一使用 PostgreSQL 内置 gen_random_uuid()（无需 uuid-ossp）
+--   3. 全表主键统一使用 PostgreSQL 18 原生内置 uuidv7()（RFC 9562 时间有序 UUIDv7）
 --   4. 全程幂等设计（IF NOT EXISTS / ON CONFLICT DO NOTHING），支持安全重复执行
 -- =====================================================================
 
@@ -25,7 +25,7 @@ CREATE SCHEMA IF NOT EXISTS audit_center;
 -- 1. platform_admin（模型供应商与模型定义）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
-    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
     name            VARCHAR(128) NOT NULL,
     provider_type   VARCHAR(32)  NOT NULL, -- OPENAI_COMPATIBLE / OLLAMA
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
 );
 
 CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
-    id                    UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                    UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id             VARCHAR(64)  NOT NULL DEFAULT 'default',
     provider_id           UUID         NOT NULL,
     model_name            VARCHAR(128) NOT NULL,
@@ -63,7 +63,7 @@ CREATE INDEX IF NOT EXISTS idx_model_def_provider
 -- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS system_admin.sys_user (
-    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
     username      VARCHAR(64)  NOT NULL UNIQUE,
     password_hash VARCHAR(256) NOT NULL,
@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_user (
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id          UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
     role_code   VARCHAR(64)  NOT NULL UNIQUE,
     role_name   VARCHAR(128) NOT NULL,
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role (
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id          UUID         PRIMARY KEY DEFAULT uuidv7(),
     perm_code   VARCHAR(128) NOT NULL UNIQUE,
     perm_name   VARCHAR(128) NOT NULL,
     perm_type   VARCHAR(32)  NOT NULL DEFAULT 'MENU', -- DIR / MENU / BUTTON
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_user_role (
-    id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    id         UUID        PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64) NOT NULL DEFAULT 'default',
     user_id    UUID        NOT NULL,
     role_code  VARCHAR(64) NOT NULL,
@@ -113,7 +113,7 @@ CREATE INDEX IF NOT EXISTS idx_sys_user_role_user
     ON system_admin.sys_user_role(tenant_id, user_id);
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
-    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
     role_code  VARCHAR(64)  NOT NULL,
     perm_code  VARCHAR(128) NOT NULL,
@@ -125,7 +125,7 @@ CREATE INDEX IF NOT EXISTS idx_sys_role_perm_role
     ON system_admin.sys_role_permission(tenant_id, role_code);
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
-    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
     role_code  VARCHAR(64)  NOT NULL,
     skill_name VARCHAR(128) NOT NULL,
@@ -138,7 +138,7 @@ CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role
     ON system_admin.sys_role_skill_grant(tenant_id, role_code);
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_org (
-    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
     org_code   VARCHAR(64)  NOT NULL UNIQUE,
     org_name   VARCHAR(128) NOT NULL,
@@ -165,7 +165,7 @@ CREATE INDEX IF NOT EXISTS idx_sys_org_leader
 -- 3. agent_runtime（会话、消息、检查点、长期记忆）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
-    id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
     user_id              VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     title                VARCHAR(256) NOT NULL DEFAULT '新对话',
@@ -186,7 +186,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_session_user
     ON agent_runtime.chat_session(tenant_id, user_id, is_pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
-    id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    id               UUID        PRIMARY KEY DEFAULT uuidv7(),
     session_id       UUID        NOT NULL,
     role             VARCHAR(32) NOT NULL, -- USER / ASSISTANT / TOOL / SYSTEM
     content          TEXT        NOT NULL DEFAULT '',
@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
 );
 
 CREATE TABLE IF NOT EXISTS agent_runtime.long_term_memory (
-    id                UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                UUID        PRIMARY KEY DEFAULT uuidv7(),
     tenant_id         VARCHAR(64) NOT NULL DEFAULT 'default',
     user_id           VARCHAR(64) NOT NULL DEFAULT 'default_user',
     agent_id          VARCHAR(64) NOT NULL DEFAULT 'default_agent',
@@ -239,7 +239,7 @@ CREATE INDEX IF NOT EXISTS idx_ltm_user_status
 -- 4. retrieval（知识库、文档文件、混合检索文档分块）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
-    id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                 UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id          VARCHAR(64)  NOT NULL DEFAULT 'default',
     user_id            VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     name               VARCHAR(128) NOT NULL,
@@ -254,7 +254,7 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
 );
 
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
-    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
     kb_id         UUID,
     session_id    UUID, -- 临时对话附件关联会话 ID（全局知识库文档为空）
     file_name     VARCHAR(256) NOT NULL,
@@ -275,7 +275,7 @@ CREATE INDEX IF NOT EXISTS idx_doc_file_session
     ON retrieval.document_file(session_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
-    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    id          UUID        PRIMARY KEY DEFAULT uuidv7(),
     kb_id       UUID,
     doc_id      UUID        NOT NULL,
     session_id  UUID,
@@ -300,7 +300,7 @@ CREATE INDEX IF NOT EXISTS idx_doc_chunk_trgm
 -- 5. audit_center（数据变更审计、Agent 全链路轨迹、实时告警、冷热归档）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS audit_center.audit_data_change (
-    id             UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id             UUID         PRIMARY KEY DEFAULT uuidv7(),
     seq_no         BIGSERIAL    UNIQUE NOT NULL,
     tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
     biz_module     VARCHAR(64)  NOT NULL,
@@ -336,7 +336,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_dc_actor
     ON audit_center.audit_data_change(actor_type, actor_name);
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
-    id               UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
+    id               UUID           PRIMARY KEY DEFAULT uuidv7(),
     seq_no           BIGSERIAL      UNIQUE NOT NULL,
     tenant_id        VARCHAR(64)    NOT NULL DEFAULT 'default',
     session_id       VARCHAR(128),
@@ -390,7 +390,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_at_step_risk
     ON audit_center.audit_agent_trace(step_type, risk_level, blocked);
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_alert (
-    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
     alert_type      VARCHAR(64)  NOT NULL,
     severity        VARCHAR(32)  NOT NULL DEFAULT 'HIGH',
@@ -410,7 +410,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_alert_status
     ON audit_center.audit_alert(status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
-    id           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id           UUID         PRIMARY KEY DEFAULT uuidv7(),
     audit_type   VARCHAR(64)  NOT NULL,
     cutoff_time  TIMESTAMPTZ  NOT NULL,
     record_count BIGINT       NOT NULL DEFAULT 0,

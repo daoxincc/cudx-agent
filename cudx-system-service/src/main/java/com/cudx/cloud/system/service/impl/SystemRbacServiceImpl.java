@@ -1,6 +1,7 @@
 package com.cudx.cloud.system.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
+import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -432,7 +433,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SysUserEntity entity = new SysUserEntity();
-        entity.setId(UUID.randomUUID());
+        entity.setId(UuidV7Util.nextId());
         entity.setTenantId(DEFAULT_TENANT);
         entity.setUsername(normalizedUsername);
         entity.setPasswordHash(PasswordHashUtil.hash(password));
@@ -565,7 +566,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         for (String rc : normalized) {
             ensureRoleExists(rc);
             SysUserRoleEntity ur = new SysUserRoleEntity();
-            ur.setId(UUID.randomUUID());
+            ur.setId(UuidV7Util.nextId());
             ur.setTenantId(DEFAULT_TENANT);
             ur.setUserId(userId);
             ur.setRoleCode(rc);
@@ -738,8 +739,8 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SysPermissionEntity entity = new SysPermissionEntity();
-        BeanUtil.copyProperties(cmd, entity);
-        entity.setId(UUID.randomUUID());
+        CudxBeanUtil.copyProperties(cmd, entity);
+        entity.setId(UuidV7Util.nextId());
         entity.setPermCode(permCode);
         entity.setPermName(permName.trim());
         entity.setPermType(permType);
@@ -760,7 +761,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         );
         if (adminBound == null || adminBound == 0) {
             SysRolePermissionEntity rp = new SysRolePermissionEntity();
-            rp.setId(UUID.randomUUID());
+            rp.setId(UuidV7Util.nextId());
             rp.setTenantId(DEFAULT_TENANT);
             rp.setRoleCode("ADMIN");
             rp.setPermCode(permCode);
@@ -1056,7 +1057,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SysRoleEntity entity = new SysRoleEntity();
-        entity.setId(UUID.randomUUID());
+        entity.setId(UuidV7Util.nextId());
         entity.setTenantId(DEFAULT_TENANT);
         entity.setRoleCode(roleCode);
         entity.setRoleName(roleName.trim());
@@ -1068,7 +1069,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
         // 新建角色默认授予基础对话菜单权限，避免登录后空白
         SysRolePermissionEntity defaultPerm = new SysRolePermissionEntity();
-        defaultPerm.setId(UUID.randomUUID());
+        defaultPerm.setId(UuidV7Util.nextId());
         defaultPerm.setTenantId(DEFAULT_TENANT);
         defaultPerm.setRoleCode(roleCode);
         defaultPerm.setPermCode("menu:chat");
@@ -1113,7 +1114,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         OffsetDateTime now = OffsetDateTime.now();
         for (String perm : normalized) {
             SysRolePermissionEntity rp = new SysRolePermissionEntity();
-            rp.setId(UUID.randomUUID());
+            rp.setId(UuidV7Util.nextId());
             rp.setTenantId(DEFAULT_TENANT);
             rp.setRoleCode(roleCode);
             rp.setPermCode(perm);
@@ -1153,7 +1154,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         OffsetDateTime now = OffsetDateTime.now();
         for (String skill : normalized) {
             SysRoleSkillGrantEntity grant = new SysRoleSkillGrantEntity();
-            grant.setId(UUID.randomUUID());
+            grant.setId(UuidV7Util.nextId());
             grant.setTenantId(DEFAULT_TENANT);
             grant.setRoleCode(roleCode);
             grant.setSkillName(skill);

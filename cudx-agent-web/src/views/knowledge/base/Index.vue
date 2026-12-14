@@ -9,6 +9,7 @@ import {
   type RagDebugHit,
   type RagDebugResponse
 } from '../../../api/kb'
+import { showApiError } from '../../../api/http'
 import KbForm from './Form.vue'
 
 const CHUNK_STRATEGY_OPTIONS = [
@@ -97,7 +98,7 @@ async function handleKbFileChange(e: Event) {
     )
     await Promise.all([refreshKbs(), selectKb(activeKbId.value)])
   } catch (err: any) {
-    ElMessage.error(err.message)
+    showApiError(err, '文档上传失败')
   } finally {
     kbUploading.value = false
     input.value = ''
@@ -112,7 +113,7 @@ async function handleViewDocChunks(doc: DocumentFile) {
   try {
     docChunks.value = await kbApi.listDocChunks(doc.id)
   } catch (err: any) {
-    ElMessage.error(`加载切片失败: ${err.message}`)
+    showApiError(err, '加载切片失败')
   } finally {
     chunkDrawerLoading.value = false
   }
@@ -141,7 +142,7 @@ async function handleRagTest() {
     ragTestResults.value = res.items || []
     ragTestMetrics.value = res.metrics || null
   } catch (err: any) {
-    ElMessage.error(`检索失败: ${err.message}`)
+    showApiError(err, '检索失败')
   } finally {
     ragTesting.value = false
   }
@@ -159,7 +160,7 @@ onMounted(async () => {
       await selectKb(knowledgeBases.value[0].id)
     }
   } catch (e: any) {
-    ElMessage.warning(`加载知识库失败: ${e.message}`)
+    showApiError(e, '加载知识库失败')
   }
 })
 </script>
@@ -223,8 +224,8 @@ onMounted(async () => {
           <el-table-column prop="chunk_count" label="切片数" width="85" />
           <el-table-column label="操作" width="160">
             <template #default="{ row }">
-              <el-button size="small" type="primary" text @click="handleViewDocChunks(row)">查看切片</el-button>
-              <el-button size="small" type="danger" text @click="handleDeleteDoc(row.id)">删除</el-button>
+              <el-button size="small" type="primary" link @click="handleViewDocChunks(row)">查看切片</el-button>
+              <el-button size="small" type="danger" link @click="handleDeleteDoc(row.id)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>

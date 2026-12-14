@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheck, Refresh, Warning, FolderOpened } from '@element-plus/icons-vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import CudxDialog from '../../../components/CudxDialog.vue'
 import {
   fetchAuditAlerts,
   fetchAuditArchives,
@@ -16,6 +17,7 @@ import {
   type AuditDashboardStats,
   type IntegrityVerifyResult
 } from '../../../api/audit'
+import { showApiError } from '../../../api/http'
 
 defineOptions({ name: 'AuditOverviewView' })
 
@@ -46,7 +48,7 @@ async function loadAll() {
     alerts.value = a.records || []
     archives.value = ar || []
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载审计概览失败')
+    showApiError(e, '加载审计概览失败')
   } finally {
     loading.value = false
   }
@@ -62,7 +64,7 @@ async function onVerifyIntegrity() {
       ElMessage.error('警告：检测到审计哈希链异常，请立即核查！')
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || '哈希链校验失败')
+    showApiError(e, '哈希链校验失败')
   } finally {
     verifying.value = false
   }
@@ -75,7 +77,7 @@ async function onRunArchive() {
     ElMessage.success('冷热分离归档任务已执行完成')
     archives.value = await fetchAuditArchives()
   } catch (e: any) {
-    ElMessage.error(e?.message || '触发归档失败')
+    showApiError(e, '触发归档失败')
   } finally {
     archiving.value = false
   }
@@ -96,7 +98,7 @@ async function submitHandleAlert() {
     handleDialogVisible.value = false
     await loadAll()
   } catch (e: any) {
-    ElMessage.error(e?.message || '处置告警失败')
+    showApiError(e, '处置告警失败')
   } finally {
     handling.value = false
   }
@@ -271,7 +273,7 @@ onMounted(loadAll)
       </el-tabs>
     </div>
 
-    <el-dialog v-model="handleDialogVisible" title="处置审计告警" width="460px" destroy-on-close>
+    <CudxDialog v-model="handleDialogVisible" title="处置审计告警" width="460px" destroy-on-close>
       <el-form :model="handleForm" label-width="88px">
         <el-form-item label="处置状态">
           <el-select v-model="handleForm.status" style="width: 100%">
@@ -288,7 +290,7 @@ onMounted(loadAll)
         <el-button @click="handleDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="handling" @click="submitHandleAlert">确认提交</el-button>
       </template>
-    </el-dialog>
+    </CudxDialog>
   </div>
 </template>
 

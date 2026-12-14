@@ -1,4 +1,4 @@
-import { buildAuthHeaders, notifyUnauthorized, request, type PageResult } from './http'
+import { downloadFile, request, type PageResult } from './http'
 
 export interface FieldDiffItem {
   field: string
@@ -199,34 +199,11 @@ export async function runAuditArchive(retentionDays?: number): Promise<AuditArch
   })
 }
 
-async function downloadExport(url: string, fallbackName: string): Promise<void> {
-  const res = await fetch(url, { headers: buildAuthHeaders() })
-  if (res.status === 401) {
-    notifyUnauthorized()
-    throw new Error('登录已过期，请重新登录')
-  }
-  if (!res.ok) {
-    throw new Error(`导出失败 (HTTP ${res.status})`)
-  }
-  const blob = await res.blob()
-  const disposition = res.headers.get('Content-Disposition') || ''
-  const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
-  const filename = match ? decodeURIComponent(match[1]) : fallbackName
-  const blobUrl = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = blobUrl
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(blobUrl)
-}
-
 export async function exportDataChangesFile(
   format: 'csv' | 'json',
   params: Record<string, unknown> = {}
 ): Promise<void> {
-  await downloadExport(
+  await downloadFile(
     `/api/v1/audit/data-changes/export${buildQuery({ ...params, format })}`,
     `data-changes.${format}`
   )
@@ -236,7 +213,7 @@ export async function exportAgentTracesFile(
   format: 'csv' | 'json',
   params: Record<string, unknown> = {}
 ): Promise<void> {
-  await downloadExport(
+  await downloadFile(
     `/api/v1/audit/agent-traces/export${buildQuery({ ...params, format })}`,
     `agent-traces.${format}`
   )

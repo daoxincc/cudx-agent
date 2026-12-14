@@ -1,3 +1,21 @@
+import {
+  ApiError,
+  handleApiError,
+  isAbortError,
+  resolveErrorKind,
+  resolveHttpErrorMessage
+} from './errorHandler'
+
+export {
+  ApiError,
+  handleApiError,
+  installGlobalErrorHandler,
+  isAbortError,
+  notifyErrorMessage,
+  showApiError,
+  type ApiErrorKind
+} from './errorHandler'
+
 export interface ApiResponse<T> {
   code: number
   message: string
@@ -11,20 +29,23 @@ export interface PageResult<T> {
   pageSize: number
 }
 
-export class ApiError extends Error {
-  readonly code: number
-  readonly status: number
-
-  constructor(message: string, code: number, status: number) {
-    super(message)
-    this.name = 'ApiError'
-    this.code = code
-    this.status = status
-  }
+export interface RequestOptions extends RequestInit {
+  /** 是否静默处理异常（不自动弹出全局错误提示，由调用方自行展示） */
+  silent?: boolean
+  /** 请求超时时间（毫秒），默认 30000；传 0 表示不限制 */
+  timeoutMs?: number
+  /** 自定义兜底错误文案 */
+  errorMessage?: string
+  /** 收到 401 时是否跳过自动退出登录回调（如登录接口本身） */
+  skipAuthRedirect?: boolean
 }
 
+const DEFAULT_TIMEOUT_MS = 30_000
 const TOKEN_STORAGE_KEY = 'cudx_access_token'
+const UNAUTHORIZED_REDIRECT_COOLDOWN_MS = 1500
+
 let unauthorizedHandler: (() => void) | null = null
+let lastUnauthorizedAt = 0
 
 export function getAccessToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY)
@@ -44,6 +65,11 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
 
 export function notifyUnauthorized() {
   setAccessToken(null)
+  const now = Date.now()
+  if (now - lastUnauthorizedAt < UNAUTHORIZED_REDIRECT_COOLDOWN_MS) {
+    return
+  }
+  lastUnauthorizedAt = now
   unauthorizedHandler?.()
 }
 
@@ -67,50 +93,195 @@ export function buildAuthHeaders(extra?: HeadersInit): Record<string, string> {
   return headers
 }
 
-export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: buildAuthHeaders({
-      'Content-Type': 'application/json',
-      ...(init?.headers as Record<string, string> | undefined)
-    })
-  })
-  if (res.status === 401 && !url.startsWith('/api/v1/auth/login')) {
-    notifyUnauthorized()
-  }
+function extractTraceId(res: Response): string | undefined {
+  return res.headers.get('X-Trace-Id') || res.headers.get('x-trace-id') || undefined
+}
+
+function syncRefreshedToken(res: Response) {
   const refreshedToken = res.headers.get('X-Refresh-Token')
   if (refreshedToken) {
     setAccessToken(refreshedToken)
   }
+}
+
+/**
+ * 统一底层 fetch 调度器：自动处理超时、网络异常、Token 续期与 401 鉴权失效。
+ */
+export async function executeFetch(url: string, options?: RequestOptions): Promise<Response> {
+  const { silent, timeoutMs = DEFAULT_TIMEOUT_MS, errorMessage, skipAuthRedirect, signal, ...fetchInit } =
+    options || {}
+
+  let timeoutController: AbortController | null = null
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null
+  let timedOut = false
+  let mergedSignal: AbortSignal | undefined = signal ?? undefined
+
+  if (timeoutMs > 0) {
+    timeoutController = new AbortController()
+    timeoutTimer = setTimeout(() => {
+      timedOut = true
+      timeoutController?.abort()
+    }, timeoutMs)
+
+    if (signal) {
+      if (signal.aborted) {
+        timeoutController.abort()
+      } else {
+        signal.addEventListener('abort', () => timeoutController?.abort(), { once: true })
+      }
+    }
+    mergedSignal = timeoutController.signal
+  }
+
+  let res: Response
+  try {
+    res = await fetch(url, {
+      ...fetchInit,
+      signal: mergedSignal
+    })
+  } catch (err) {
+    if (timedOut) {
+      throw handleApiError(
+        new ApiError(errorMessage || '请求超时，请稍后重试', 408, 408, 'TIMEOUT', undefined, url),
+        { silent }
+      )
+    }
+    if (isAbortError(err)) {
+      throw new ApiError('请求已取消', 0, 0, 'ABORT', undefined, url)
+    }
+    throw handleApiError(
+      new ApiError(
+        errorMessage || '网络连接异常，请检查网络或服务状态',
+        0,
+        0,
+        'NETWORK',
+        undefined,
+        url
+      ),
+      { silent }
+    )
+  } finally {
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer)
+    }
+  }
+
+  syncRefreshedToken(res)
+
+  if (res.status === 401 && !skipAuthRedirect && !url.startsWith('/api/v1/auth/login')) {
+    notifyUnauthorized()
+  }
+
+  return res
+}
+
+/**
+ * 解析失败响应体并抛出已统一处理的 ApiError（供普通请求、上传、下载、SSE 复用）。
+ */
+export async function throwHttpError(
+  res: Response,
+  url: string,
+  options?: Pick<RequestOptions, 'silent' | 'errorMessage'>
+): Promise<never> {
+  const traceId = extractTraceId(res)
+  let json: Partial<ApiResponse<unknown>> | null = null
+  try {
+    json = (await res.json()) as Partial<ApiResponse<unknown>>
+  } catch {
+    // 非 JSON 响应兜底（如网关 502/503 HTML 或空响应）
+  }
+  const code = typeof json?.code === 'number' ? json.code : res.status
+  const message =
+    (typeof json?.message === 'string' && json.message.trim()) ||
+    resolveHttpErrorMessage(res.status, options?.errorMessage)
+  const kind = resolveErrorKind(res.status, code)
+  throw handleApiError(new ApiError(message, code, res.status, kind, traceId, url), {
+    silent: options?.silent
+  })
+}
+
+async function parseApiJson<T>(
+  res: Response,
+  url: string,
+  options?: Pick<RequestOptions, 'silent' | 'errorMessage'>
+): Promise<T> {
+  const traceId = extractTraceId(res)
   let json: ApiResponse<T> | null = null
   try {
     json = (await res.json()) as ApiResponse<T>
   } catch {
     // 非 JSON 响应兜底
   }
+
   if (!res.ok || !json || json.code !== 0) {
-    throw new ApiError(json?.message || `HTTP ${res.status}`, json?.code ?? res.status, res.status)
+    const code = typeof json?.code === 'number' ? json.code : res.status
+    const message =
+      (typeof json?.message === 'string' && json.message.trim()) ||
+      resolveHttpErrorMessage(res.status, options?.errorMessage)
+    const kind = resolveErrorKind(res.status, code)
+    throw handleApiError(new ApiError(message, code, res.status, kind, traceId, url), {
+      silent: options?.silent
+    })
   }
+
   return json.data
 }
 
-export async function uploadFormData<T>(url: string, form: FormData): Promise<T> {
-  const res = await fetch(url, {
+export async function request<T>(url: string, options?: RequestOptions): Promise<T> {
+  const res = await executeFetch(url, {
+    ...options,
+    headers: buildAuthHeaders({
+      'Content-Type': 'application/json',
+      ...(options?.headers as Record<string, string> | undefined)
+    })
+  })
+  return parseApiJson<T>(res, url, options)
+}
+
+export async function uploadFormData<T>(
+  url: string,
+  form: FormData,
+  options?: RequestOptions
+): Promise<T> {
+  const res = await executeFetch(url, {
+    timeoutMs: 0,
+    ...options,
     method: 'POST',
-    headers: buildAuthHeaders(),
+    headers: buildAuthHeaders(options?.headers),
     body: form
   })
-  if (res.status === 401) {
-    notifyUnauthorized()
+  return parseApiJson<T>(res, url, {
+    errorMessage: '文件上传失败，请稍后重试',
+    ...options
+  })
+}
+
+export async function downloadFile(
+  url: string,
+  fallbackName: string,
+  options?: RequestOptions
+): Promise<void> {
+  const res = await executeFetch(url, {
+    timeoutMs: 0,
+    ...options,
+    headers: buildAuthHeaders(options?.headers)
+  })
+  if (!res.ok) {
+    await throwHttpError(res, url, {
+      errorMessage: '文件导出失败，请稍后重试',
+      ...options
+    })
   }
-  let json: ApiResponse<T> | null = null
-  try {
-    json = (await res.json()) as ApiResponse<T>
-  } catch {
-    // 非 JSON 响应兜底
-  }
-  if (!res.ok || !json || json.code !== 0) {
-    throw new ApiError(json?.message || `Upload failed: HTTP ${res.status}`, json?.code ?? res.status, res.status)
-  }
-  return json.data
+  const blob = await res.blob()
+  const disposition = res.headers.get('Content-Disposition') || ''
+  const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
+  const filename = match ? decodeURIComponent(match[1]) : fallbackName
+  const blobUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = blobUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(blobUrl)
 }

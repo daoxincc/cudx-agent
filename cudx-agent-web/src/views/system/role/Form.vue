@@ -2,6 +2,8 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { systemApi } from '../../../api/system'
+import { showApiError } from '../../../api/http'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
@@ -37,7 +39,7 @@ async function handleSubmit() {
     ElMessage.success('角色创建成功')
     emit('submitted')
   } catch (err: any) {
-    ElMessage.error(`创建角色失败: ${err.message}`)
+    showApiError(err, '创建角色失败')
   } finally {
     submitting.value = false
   }
@@ -47,7 +49,7 @@ defineExpose({ openCreate })
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="新增角色" width="460px">
+  <CudxDialog v-model="visible" title="新增角色" width="460px">
     <el-form :model="form" label-width="88px">
       <el-form-item label="角色编码" required>
         <el-input v-model="form.roleCode" placeholder="如 ANALYST（大写字母/数字/下划线）" />
@@ -63,5 +65,5 @@ defineExpose({ openCreate })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">创建</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>

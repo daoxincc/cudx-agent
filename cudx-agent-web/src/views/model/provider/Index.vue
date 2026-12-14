@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { modelApi, type ModelDefinition, type ModelProvider } from '../../../api/model'
+import { showApiError } from '../../../api/http'
 import ProviderForm from './ProviderForm.vue'
 import ModelForm from './ModelForm.vue'
 
@@ -16,7 +17,7 @@ async function loadData() {
     models.value = mList
     providers.value = pList
   } catch (e: any) {
-    ElMessage.warning(`加载模型配置失败: ${e.message}`)
+    showApiError(e, '加载模型配置失败')
   }
 }
 
@@ -45,7 +46,7 @@ onMounted(loadData)
       <el-table-column label="操作" width="220">
         <template #default="{ row }">
           <AuthPermission perm="model:manage">
-            <el-button v-if="row.provider_type === 'OLLAMA'" size="small" type="success" @click="handleSyncOllama(row.id)">
+            <el-button v-if="row.provider_type === 'OLLAMA'" size="small" type="success" link @click="handleSyncOllama(row.id)">
               同步本地模型
             </el-button>
           </AuthPermission>

@@ -39,7 +39,9 @@ export const authApi = {
   login: (username: string, password: string) =>
     request<LoginResult>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password }),
+      silent: true,
+      skipAuthRedirect: true
     }),
   getCurrentUser: () => request<UserProfile>('/api/v1/auth/me'),
   changePassword: (oldPassword: string, newPassword: string) =>

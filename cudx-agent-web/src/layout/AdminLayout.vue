@@ -4,9 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Expand, Fold } from '@element-plus/icons-vue'
 import { authApi } from '../api/auth'
+import { showApiError } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import { resetDynamicRoutes } from '../router'
 import SidebarMenuItem from '../components/SidebarMenuItem.vue'
+import CudxDialog from '../components/CudxDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,7 +59,7 @@ async function handleChangePassword() {
     pwdDialogVisible.value = false
     ElMessage.success('密码修改成功')
   } catch (err: any) {
-    ElMessage.error(`修改密码失败: ${err.message}`)
+    showApiError(err, '修改密码失败')
   } finally {
     pwdSubmitting.value = false
   }
@@ -144,7 +146,7 @@ function handleLogout() {
       </div>
     </div>
 
-    <el-dialog v-model="pwdDialogVisible" title="修改密码" width="420px">
+    <CudxDialog v-model="pwdDialogVisible" title="修改密码" width="420px">
       <el-form :model="pwdForm" label-width="84px">
         <el-form-item label="原密码">
           <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入原密码" />
@@ -160,7 +162,7 @@ function handleLogout() {
         <el-button @click="pwdDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="pwdSubmitting" @click="handleChangePassword">确认修改</el-button>
       </template>
-    </el-dialog>
+    </CudxDialog>
   </div>
 </template>
 

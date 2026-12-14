@@ -4,6 +4,8 @@ import { ElMessage, type ElTree } from 'element-plus'
 import type { MenuTreeNode } from '../../../api/auth'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
 import { systemApi, type RoleItem } from '../../../api/system'
+import { showApiError } from '../../../api/http'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
@@ -53,7 +55,7 @@ async function handleSubmit() {
     ElMessage.success(`已保存角色「${form.roleName}」的菜单/按钮权限与技能白名单`)
     emit('submitted')
   } catch (err: any) {
-    ElMessage.error(`保存授权失败: ${err.message}`)
+    showApiError(err, '保存授权失败')
   } finally {
     submitting.value = false
   }
@@ -63,7 +65,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`编辑角色授权：${form.roleName} (${form.roleCode})`" width="600px">
+  <CudxDialog v-model="visible" :title="`编辑角色授权：${form.roleName} (${form.roleCode})`" width="600px">
     <el-form :model="form" label-width="112px">
       <el-form-item label="菜单与按钮权限">
         <div class="perm-tree-box">
@@ -109,7 +111,7 @@ defineExpose({ open })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">保存授权</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>
 
 <style scoped>

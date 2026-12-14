@@ -2,16 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi, type PermissionItem, type RoleItem } from '../../../api/system'
+import { showApiError } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
-import DataTable from '../../../components/DataTable.vue'
+import CudxTable from '../../../components/CudxTable.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
 
 const authStore = useAuthStore()
 
 const permissions = ref<PermissionItem[]>([])
-const tableRef = ref<InstanceType<typeof DataTable<RoleItem>> | null>(null)
+const tableRef = ref<InstanceType<typeof CudxTable<RoleItem>> | null>(null)
 const roleFormRef = ref<InstanceType<typeof RoleForm> | null>(null)
 const authFormRef = ref<InstanceType<typeof RoleAuthForm> | null>(null)
 
@@ -58,7 +59,7 @@ async function handleDeleteRole(role: RoleItem) {
     ElMessage.success('角色已删除')
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      ElMessage.error(`删除角色失败: ${err.message || err}`)
+      showApiError(err, '删除角色失败')
     }
   }
 }
@@ -81,7 +82,7 @@ onMounted(loadPermissions)
       </div>
     </div>
 
-    <DataTable
+    <CudxTable
       ref="tableRef"
       :request="systemApi.listRoles"
       :pagination="false"
@@ -114,14 +115,14 @@ onMounted(loadPermissions)
       <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <AuthPermission :perm="['sys:role:edit', 'sys:role:auth', 'sys:role:manage', 'sys:skill:grant']">
-            <el-button size="small" type="primary" text @click="authFormRef?.open(row)">编辑授权</el-button>
+            <el-button size="small" type="primary" link @click="authFormRef?.open(row)">编辑授权</el-button>
           </AuthPermission>
           <AuthPermission v-if="!row.isAdmin" perm="sys:role:delete">
-            <el-button size="small" type="danger" text @click="handleDeleteRole(row)">删除</el-button>
+            <el-button size="small" type="danger" link @click="handleDeleteRole(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>
-    </DataTable>
+    </CudxTable>
 
     <RoleForm ref="roleFormRef" @submitted="handleSubmitted" />
     <RoleAuthForm ref="authFormRef" @submitted="handleSubmitted" />

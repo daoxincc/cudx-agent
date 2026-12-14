@@ -1,6 +1,6 @@
 services:
   cudx-postgres:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg18
     container_name: cudx-postgres
     restart: unless-stopped
     environment:
@@ -11,7 +11,7 @@ services:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - cudx_pg_data:/var/lib/postgresql/data
+      - cudx_pg_data:/var/lib/postgresql
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cudx} -d ${POSTGRES_DB:-cudx_agent}"]

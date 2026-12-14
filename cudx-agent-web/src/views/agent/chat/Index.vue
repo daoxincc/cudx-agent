@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { BubbleList, MentionSender, ThoughtChain } from 'vue-element-plus-x'
 import { chatApi, streamChat, type ChatSession } from '../../../api/chat'
+import { isAbortError, showApiError } from '../../../api/http'
 import { kbApi, type CitationItem, type KnowledgeBase } from '../../../api/kb'
 import { modelApi, type ModelDefinition } from '../../../api/model'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
@@ -317,7 +318,7 @@ async function handleChatAttachmentChange(e: Event) {
     pendingAttachments.value.push({ id: res.id, fileName: res.fileName, chunkCount: res.chunkCount })
     ElMessage.success(`附件「${res.fileName}」已解析就绪（${res.chunkCount} 切片）`)
   } catch (err: any) {
-    ElMessage.error(`附件上传失败: ${err.message}`)
+    showApiError(err, '附件上传失败')
   } finally {
     uploadingAttachment.value = false
     input.value = ''
@@ -466,13 +467,13 @@ async function handleSend() {
     )
   } catch (e: any) {
     assistantMsg.loading = false
-    if (e.name === 'AbortError') {
+    if (isAbortError(e)) {
       requestStatus.phase = 'cancelled'
       requestStatus.label = '已手动中止生成'
     } else {
       requestStatus.phase = 'error'
-      requestStatus.label = `请求异常: ${e.message}`
-      ElMessage.error(e.message)
+      requestStatus.label = `请求异常: ${e?.message || '未知错误'}`
+      showApiError(e, '对话请求失败')
     }
   } finally {
     assistantMsg.loading = false
@@ -492,8 +493,14 @@ async function handleStop() {
 onMounted(async () => {
   try {
     const [mList, sList, kbList, skills] = await Promise.all([
-      modelApi.listModels(),
-      chatApi.listSessions(),
+      modelApi.listModels().catch((e: any) => {
+        showApiError(e, '加载对话模型失败')
+        return []
+      }),
+      chatApi.listSessions().catch((e: any) => {
+        showApiError(e, '加载会话列表失败')
+        return []
+      }),
       kbApi.listKbs().catch(() => []),
       skillsApi.listAuthorizedSkills().catch(() => [])
     ])
@@ -512,7 +519,7 @@ onMounted(async () => {
       router.replace({ path: '/chat' })
     }
   } catch (e: any) {
-    ElMessage.warning(`加载对话工作台数据失败: ${e.message}`)
+    showApiError(e, '加载对话工作台数据失败')
   }
 })
 

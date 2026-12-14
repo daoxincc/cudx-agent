@@ -2,7 +2,9 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { systemApi, type OrgTreeNode } from '../../../api/system'
-import UserSelector from '../../../components/UserSelector.vue'
+import { showApiError } from '../../../api/http'
+import BizUserSelector from '../../../components/BizUserSelector.vue'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{
   orgTree: OrgTreeNode[]
@@ -129,7 +131,7 @@ async function handleSubmit() {
     visible.value = false
     emit('submitted')
   } catch (err: any) {
-    ElMessage.error(`保存失败: ${err.message || err}`)
+    showApiError(err, '保存失败')
   } finally {
     saving.value = false
   }
@@ -139,7 +141,7 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <el-dialog
+  <CudxDialog
     v-model="visible"
     :title="isEdit ? '编辑组织机构' : '新增组织机构'"
     width="560px"
@@ -174,7 +176,7 @@ defineExpose({ openCreate, openEdit })
 
       <div class="form-grid-2">
         <el-form-item label="负责人">
-          <UserSelector
+          <BizUserSelector
             v-model="form.leaderId"
             :initial-label="form.leaderName"
             placeholder="请选择机构负责人"
@@ -215,7 +217,7 @@ defineExpose({ openCreate, openEdit })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="saving" @click="handleSubmit">保存</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>
 
 <style scoped>

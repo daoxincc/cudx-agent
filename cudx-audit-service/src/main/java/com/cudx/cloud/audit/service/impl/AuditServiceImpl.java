@@ -1,6 +1,7 @@
 package com.cudx.cloud.audit.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
+import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.bean.copier.CopyOptions;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
@@ -148,9 +149,9 @@ public class AuditServiceImpl implements AuditService {
         String diffsJson = toJson(diffs);
 
         synchronized (dataChangeChainLock) {
-            UUID id = UUID.randomUUID();
+            UUID id = UuidV7Util.nextId();
             AuditDataChangeEntity entity = new AuditDataChangeEntity();
-            BeanUtil.copyProperties(request, entity, DATA_CHANGE_COPY_OPTIONS);
+            CudxBeanUtil.copyProperties(request, entity, DATA_CHANGE_COPY_OPTIONS);
             entity.setId(id);
             entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), "default"));
             entity.setBizModule(request.bizModule().trim());
@@ -190,10 +191,10 @@ public class AuditServiceImpl implements AuditService {
         AuditAgentTraceEntity entity;
         synchronized (agentTraceChainLock) {
             entity = new AuditAgentTraceEntity();
-            BeanUtil.copyProperties(request, entity, AGENT_TRACE_COPY_OPTIONS);
-            entity.setId(UUID.randomUUID());
+            CudxBeanUtil.copyProperties(request, entity, AGENT_TRACE_COPY_OPTIONS);
+            entity.setId(UuidV7Util.nextId());
             entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), "default"));
-            entity.setStepId(StrUtil.blankToDefault(request.stepId(), UUID.randomUUID().toString()));
+            entity.setStepId(StrUtil.blankToDefault(request.stepId(), UuidV7Util.nextIdString()));
             entity.setStepType(request.stepType().trim().toUpperCase(Locale.ROOT));
             entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
             entity.setActorName(StrUtil.blankToDefault(request.actorName(), "anonymous"));
@@ -613,8 +614,8 @@ public class AuditServiceImpl implements AuditService {
             return;
         }
         AuditAlertEntity alert = new AuditAlertEntity();
-        BeanUtil.copyProperties(cmd, alert);
-        alert.setId(UUID.randomUUID());
+        CudxBeanUtil.copyProperties(cmd, alert);
+        alert.setId(UuidV7Util.nextId());
         alert.setTenantId("default");
         alert.setStatus("OPEN");
         alert.setCreatedAt(OffsetDateTime.now());
@@ -803,7 +804,7 @@ public class AuditServiceImpl implements AuditService {
         String auditType = job.auditType();
         List<?> records = job.records();
         AuditArchiveLogEntity logEntity = new AuditArchiveLogEntity();
-        logEntity.setId(UUID.randomUUID());
+        logEntity.setId(UuidV7Util.nextId());
         logEntity.setAuditType(auditType);
         logEntity.setCutoffTime(job.cutoff());
         logEntity.setRecordCount((long) records.size());

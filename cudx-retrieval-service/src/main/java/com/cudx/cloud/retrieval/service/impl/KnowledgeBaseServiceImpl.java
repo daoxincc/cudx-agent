@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
+import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -109,10 +110,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符） */
     @Override
     public UUID createKnowledgeBase(CreateKbCommand cmd) {
-        UUID id = UUID.randomUUID();
+        UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
         KnowledgeBaseEntity entity = new KnowledgeBaseEntity();
-        BeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreNullValue(true));
+        CudxBeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreNullValue(true));
         entity.setId(id);
         entity.setTenantId("default");
         entity.setUserId("default_user");
@@ -183,7 +184,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         String overrideDelimiter = opt.getChunkDelimiter();
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "untitled.txt";
         String fileType = extractExtension(fileName);
-        UUID docId = UUID.randomUUID();
+        UUID docId = UuidV7Util.nextId();
 
         String strategy = "md".equals(fileType) || "markdown".equals(fileType) ? "MARKDOWN" : "RECURSIVE";
         String delimiter = "";
@@ -250,7 +251,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                             "parentContent", pc.parentContent()
                     ));
                     chunkMapper.insertParentChildChunk(new DocumentChunkMapper.ChunkInsertParam(
-                            UUID.randomUUID(), kbId, docId, sessionId, i, pc.childContent(), metaJson, vecLiteral));
+                            UuidV7Util.nextId(), kbId, docId, sessionId, i, pc.childContent(), metaJson, vecLiteral));
                 }
             } else {
                 List<String> chunks = parsingService.chunkText(
@@ -265,7 +266,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                         embeddedCount++;
                     }
                     chunkMapper.insertStandardChunk(new DocumentChunkMapper.ChunkInsertParam(
-                            UUID.randomUUID(), kbId, docId, sessionId, i, chunkContent, null, vecLiteral));
+                            UuidV7Util.nextId(), kbId, docId, sessionId, i, chunkContent, null, vecLiteral));
                 }
             }
 

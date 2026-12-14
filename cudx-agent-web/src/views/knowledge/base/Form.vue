@@ -2,6 +2,8 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { kbApi } from '../../../api/kb'
+import { showApiError } from '../../../api/http'
+import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{
   chunkStrategyOptions: Array<{ label: string; value: string }>
@@ -51,7 +53,7 @@ async function handleSubmit() {
     ElMessage.success('知识库已创建')
     emit('created', created.id)
   } catch (err: any) {
-    ElMessage.error(`创建失败: ${err.message}`)
+    showApiError(err, '创建失败')
   } finally {
     submitting.value = false
   }
@@ -61,7 +63,7 @@ defineExpose({ openCreate })
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="新建知识库" width="480px">
+  <CudxDialog v-model="visible" title="新建知识库" width="480px">
     <el-form :model="form" label-width="96px">
       <el-form-item label="知识库名称" required>
         <el-input v-model="form.name" placeholder="如 产品文档 / 技术规范" />
@@ -88,5 +90,5 @@ defineExpose({ openCreate })
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">创建</el-button>
     </template>
-  </el-dialog>
+  </CudxDialog>
 </template>

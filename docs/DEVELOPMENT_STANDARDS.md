@@ -49,7 +49,7 @@ com.cudx.cloud.<module>
 1. **严禁物理外键**：表结构设计中**禁止**使用 `FOREIGN KEY` / `REFERENCES`，表间级联删除与一致性约束统一在 Service 层 `@Transactional(rollbackFor = Exception.class)` 事务内维护。
 2. **主键与 Schema**：
    - 各微服务独占 Schema（如 `system_admin`、`platform_admin`、`agent_runtime`、`retrieval`、`audit_center`）；
-   - 主键统一使用 `UUID`（PostgreSQL `DEFAULT gen_random_uuid()`，严禁依赖 `uuid_generate_v4()`），MyBatis-Plus 主键策略统一 `IdType.INPUT`。
+   - 主键统一使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()` 兜底 + 应用层统一通过 `UuidV7Util.nextId()` 生成，禁止使用 `UUID.randomUUID()` 作为数据库主键），MyBatis-Plus 主键策略统一 `IdType.INPUT`。
 3. **层级树与缓存加速**：
    - 树形数据表（如组织机构 `sys_org`）必须保存 `parent_ids` 祖先路径字段（根节点为空串 `""`，前端展示为 `-`）；
    - 高频跨实体名称翻译（如负责人 `leader_id` → 用户名称）通过 Redis 批量缓存拼接返回，避免循环单条查库（N+1）。
@@ -82,7 +82,7 @@ com.cudx.cloud.<module>
    - 禁止宽泛 `catch (Throwable)` 吞掉 JVM `Error`，反射/可选依赖降级应精确捕获 `LinkageError | RuntimeException` 或 `Exception`；
    - 日志一律使用 SLF4J `{}` 占位符，禁止字符串 `+` 拼接，异常对象作为最后一个参数传入。
 7. **对象拷贝简化**：
-   - DTO / Command / Record 向 Entity 批量赋值时，优先使用 Hutool `BeanUtil.copyProperties(src, target, CopyOptions)` + `StrUtil.blankToDefault` + `ObjectUtil.defaultIfNull`；
+   - DTO / Command / Record 向 Entity 批量赋值时，统一使用 `CudxBeanUtil.copyProperties(src, target, CopyOptions)`（兼容 Java 21 `record`，禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）+ `StrUtil.blankToDefault` + `ObjectUtil.defaultIfNull`；
    - 类型不一致字段（如 `Map`/`List` 与 JSON `String`）必须在 `CopyOptions.setIgnoreProperties(...)` 中显式排除并单独赋值。
 8. **完整中文 Javadoc 注释**：
    - 所有 `interface` 方法、`record` 定义及内部方法、`impl` 业务方法、Controller 接口与核心私有辅助方法均须具备简洁准确的中文 `/** ... */` Javadoc 注释。
@@ -123,12 +123,14 @@ com.cudx.cloud.<module>
 ```text
 cudx-agent-web/src
 ├── api/                           // 按业务域拆分 API 模块（auth.ts / system.ts / audit.ts 等）
-│   └── http.ts                    // Axios 统一封装（Token 注入、X-Refresh-Token 自动刷新、错误处理）
-├── components/                    // 仅放置跨页面复用的通用基础组件
+│   ├── errorHandler.ts            // 统一接口异常处理器（ApiError 分类、状态码映射、防抖去重弹窗、全局兜底）
+│   └── http.ts                    // 统一 fetch 封装（Token 注入与续期、超时/网络异常、uploadFormData、downloadFile）
+├── components/                    // 仅放置跨页面复用的通用组件（平台基础组件 Cudx* / 通用业务组件 Biz*）
 │   ├── AuthPermission.vue         // 按钮级权限控制组件
-│   ├── DataTable.vue              // 通用数据表格（内置分页/树形/检索插槽与查询函数托管）
+│   ├── CudxDialog.vue             // 通用弹窗组件（默认禁用点击遮罩层关闭）
+│   ├── CudxTable.vue              // 通用数据表格（内置分页/树形/检索插槽与查询函数托管）
 │   ├── SidebarMenuItem.vue        // 递归侧边栏菜单项
-│   └── UserSelector.vue           // 通用选人组件
+│   └── BizUserSelector.vue        // 通用业务选人组件
 ├── layout/                        // vue-admin-template 风格主框架（侧边栏 + 顶栏 + 主内容区）
 ├── router/
 │   ├── index.ts                   // 静态路由、动态路由注册与防闪烁导航守卫
@@ -148,6 +150,7 @@ cudx-agent-web/src
 ```
 
 **强约束：**
+- 公共组件命名规范：平台无关的基础 UI 封装统一以 `Cudx` 为前缀（如 `CudxTable.vue`、`CudxDialog.vue`）；绑定具体业务领域/接口的跨页面通用业务组件统一以 `Biz` 为前缀（如 `BizUserSelector.vue`）。
 - 业务页面内的局部表单、弹窗、详情抽屉写在对应 `views/<模块>/<功能>/` 目录下（如 `Form.vue`），**不要**把仅单页使用的面板抽到 `src/components/` 中污染公共组件目录。
 - 新增菜单页面时，必须在 `src/router/viewComponentMap.ts` 中注册对应组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 字段保持一致。
 
@@ -155,20 +158,27 @@ cudx-agent-web/src
 
 1. **零全局滚动条原则**：
    - 页面整体采用 `height: 100%; display: flex; flex-direction: column; overflow: hidden;` 架构，主内容区与表格/消息列表在各自容器内部滚动，禁止出现浏览器窗口级双滚动条。
-2. **弹窗化编辑**：
-   - 新增、编辑表单统一使用 `el-dialog` 弹窗承载（详情时间轴类展示可使用 `el-drawer`），提交后自动刷新表格。
-3. **通用表格托管（`DataTable.vue`）**：
-   - 列表页统一使用 `DataTable` 组件，直接传入 `fetchApi` 查询方法与 `query` 条件对象，检索栏与工具栏通过插槽传入；
+2. **全局配置与弹窗化编辑（`CudxDialog.vue`）**：
+   - Element Plus 全局配置统一在 `App.vue` 中通过 `<el-config-provider>` 设置（语言 `zhCn`、`message`、`button` 等），禁止在 `main.ts` 中直接修改组件 `props` 原型；
+   - 新增、编辑及详情弹窗统一使用 `CudxDialog`（默认 `close-on-click-modal="false"`，详情时间轴类展示可使用 `el-drawer`），提交后自动刷新表格。
+3. **通用表格托管（`CudxTable.vue`）**：
+   - 列表页统一使用 `CudxTable` 组件，直接传入 `request` 查询方法与 `query` 条件对象，检索栏与工具栏通过插槽传入；
    - `pagination: true` 时由组件自动托管 `pageNum`/`pageSize`/`total` 分页状态，业务代码无需重复声明分页变量；
-   - `pagination: false` 且为树形数据时由组件自动适配树表展示。
-4. **选人组件复用（`UserSelector.vue`）**：
-   - 所有需要选择用户的业务字段（如组织机构负责人、审批人等）统一复用 `UserSelector`，提交保存用户 ID，列表展示由后端 Redis 缓存拼接名称返回。
+   - `pagination: false` 且为树形数据时由组件自动适配树表展示；
+   - 表格操作列中的 `<el-button>` 统一使用 `link` 属性，禁止使用 `text` 或实心按钮。
+4. **业务选人组件复用（`BizUserSelector.vue`）**：
+   - 所有需要选择用户的业务字段（如组织机构负责人、审批人等）统一复用 `BizUserSelector`，提交保存用户 ID，列表展示由后端 Redis 缓存拼接名称返回。
 5. **按需请求与防闪烁**：
    - 每个页面仅在挂载时请求自身所需接口，禁止在全局布局或根组件预加载无关模块的业务数据；
    - 已登录用户按 `F5` 刷新时，路由守卫在挂载前完成动态路由恢复，禁止出现登录页闪现。
 6. **按钮级权限控制**：
    - 所有新增、编辑、删除、授权、导出、校验、归档等操作按钮必须使用 `<AuthPermission code="...">` 包裹，禁止仅依赖角色名写死显隐逻辑。
-7. **交互细节规范**：
+7. **统一接口异常处理**：
+   - 所有接口（普通 JSON、文件上传、文件导出、SSE 流式对话）必须经由 `api/http.ts`（`request` / `uploadFormData` / `downloadFile` / `executeFetch` + `throwHttpError`）发起，统一自动处理超时、网络异常、HTTP 状态码映射、401 防抖退出登录、`X-Refresh-Token` 续期及错误防抖提示；
+   - `main.ts` 已通过 `installGlobalErrorHandler(app)` 注册全局异常兜底；
+   - 需要页面自行展示内联错误（如登录页 `<el-alert>`）时，在请求配置中传入 `silent: true`；
+   - 业务 `catch` 块中如需兜底提示，统一调用 `showApiError(err, '操作失败')`（会自动跳过已由统一拦截器提示的 `ApiError` 和用户主动 `AbortError`，杜绝重复弹窗）。
+8. **交互细节规范**：
    - 对话输入框使用 `/` 触发技能选择时，回车仅确认选中技能而不误触发发送；删除文本框中的 `/skill` 文本时自动同步清理顶部技能 Tag；技能下拉列表保持精简，不堆砌冗长描述。
 
 ---
@@ -177,10 +187,10 @@ cudx-agent-web/src
 
 在提交任意新功能前，须逐项核对以下内容：
 
-- [ ] **数据库**：无物理外键、使用 `UUID` + `gen_random_uuid()`、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`。
+- [ ] **数据库**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`。
 - [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
-- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；列表复用 `DataTable`；新增/编辑使用 `el-dialog`；仅请求当前页面所需接口。
+- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；列表复用 `CudxTable`；弹窗复用 `CudxDialog`；业务通用组件采用 `Biz` 前缀；仅请求当前页面所需接口。
 - [ ] **可观测性与构建**：`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
 
 ---
