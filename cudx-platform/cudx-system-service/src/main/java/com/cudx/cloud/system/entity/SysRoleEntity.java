@@ -24,6 +24,7 @@ public class SysRoleEntity {
     private String description;
     @TableField("is_admin")
     private Boolean admin;
+    private String dataScope;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

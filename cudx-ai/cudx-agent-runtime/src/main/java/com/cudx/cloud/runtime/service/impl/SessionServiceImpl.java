@@ -3,6 +3,9 @@ package com.cudx.cloud.runtime.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.common.security.DataScopeValidator;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.entity.ChatSessionEntity;
@@ -49,7 +52,25 @@ public class SessionServiceImpl implements SessionService {
      */
     @Override
     public List<Map<String, Object>> listSessions() {
-        return sessionMapper.selectRecentSessionsWithUsage();
+        List<Map<String, Object>> rows = sessionMapper.selectRecentSessionsWithUsage();
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated()) {
+            return rows;
+        }
+        UUID activeOrg = ctx.activeOrgUuid();
+        return rows.stream().filter(row -> {
+            String rowUser = row.get("user_id") != null ? row.get("user_id").toString() : null;
+            boolean userMatch = rowUser == null || "default_user".equals(rowUser) || ctx.userId().equals(rowUser);
+            if (!userMatch) {
+                return false;
+            }
+            if (activeOrg == null) {
+                return true;
+            }
+            Object rawOrg = row.get("org_id");
+            UUID rowOrg = rawOrg instanceof UUID u ? u : (rawOrg != null ? UUID.fromString(rawOrg.toString()) : null);
+            return rowOrg == null || activeOrg.equals(rowOrg);
+        }).toList();
     }
 
     /**
@@ -81,10 +102,12 @@ public class SessionServiceImpl implements SessionService {
     public UUID createSession(String title, UUID modelDefinitionId) {
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
+        UserContext ctx = UserContextHolder.get();
         ChatSessionEntity entity = new ChatSessionEntity();
         entity.setId(id);
-        entity.setTenantId("default");
-        entity.setUserId("default_user");
+        entity.setTenantId(ctx != null && ctx.tenantId() != null ? ctx.tenantId() : "default");
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
+        entity.setUserId(ctx != null && ctx.isAuthenticated() ? ctx.userId() : "default_user");
         entity.setTitle((title == null || title.isBlank()) ? "新对话" : title);
         entity.setModelDefinitionId(modelDefinitionId);
         entity.setWebSearchEnabled(false);

@@ -6,7 +6,10 @@ import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
 
 /**
  * 内部认证桥接控制器（仅限微服务内网调用，网关已禁止外部访问 {@code /api/v1/system/internal/**}）。
@@ -28,7 +31,7 @@ public class SystemInternalAuthController {
     }
 
     /**
-     * 按用户名查询认证凭据与权限快照（供 {@code cudx-auth-service} 内部调用）。
+     * 按用户名查询认证凭据与默认主组织权限快照（供 {@code cudx-auth-service} 内部登录调用）。
      *
      * @param username 登录用户名
      * @return 用户认证详情
@@ -39,13 +42,30 @@ public class SystemInternalAuthController {
     }
 
     /**
-     * 按用户 ID 查询完整用户画像（供 {@code cudx-auth-service} 登录响应组装）。
+     * 按用户 ID 与指定组织 ID 校验任职并加载该激活组织下的认证与权限快照（供 {@code cudx-auth-service} 切换组织与续期调用）。
      *
      * @param userId 用户主键 ID
+     * @param orgId  目标激活组织 ID（可为空，为空时回退主组织）
+     * @return 目标组织下的认证详情
+     */
+    @GetMapping("/user-id/{userId}")
+    public R<SystemRbacService.UserAuthDetails> loadUserByIdAndOrg(
+            @PathVariable("userId") UUID userId,
+            @RequestParam(value = "orgId", required = false) UUID orgId) {
+        return R.ok(rbacService.loadUserAuthByUserIdAndOrg(userId, orgId));
+    }
+
+    /**
+     * 按用户 ID 与激活组织 ID 查询完整用户画像（供 {@code cudx-auth-service} 登录/切换组织响应组装）。
+     *
+     * @param userId 用户主键 ID
+     * @param orgId  当前激活组织 ID（可为空）
      * @return 用户完整画像
      */
     @GetMapping("/profile/{userId}")
-    public R<SystemRbacService.UserProfile> getUserProfile(@PathVariable("userId") String userId) {
-        return R.ok(rbacService.getUserProfile(userId));
+    public R<SystemRbacService.UserProfile> getUserProfile(
+            @PathVariable("userId") String userId,
+            @RequestParam(value = "orgId", required = false) UUID orgId) {
+        return R.ok(rbacService.getUserProfile(userId, orgId));
     }
 }

@@ -1,12 +1,34 @@
 import { request, withEncryptFields, type PageResult } from '../utils/http'
 import type { MenuTreeNode } from './auth'
 
+export type DataScopeType = 'ALL' | 'ORG_AND_CHILD' | 'CUSTOM' | 'ORG' | 'SELF'
+
 export interface UserQueryParams {
   keyword?: string
   status?: 'ACTIVE' | 'DISABLED' | ''
   roleCode?: string
+  orgId?: string
   pageNum?: number
   pageSize?: number
+}
+
+export interface UserAssignmentItem {
+  id: string
+  orgId: string
+  orgCode: string
+  orgName: string
+  roleCode: string
+  roleName: string
+  positionTitle: string
+  primary: boolean
+  status: 'ACTIVE' | 'DISABLED'
+}
+
+export interface UserAssignmentCommand {
+  orgId: string
+  roleCode: string
+  positionTitle?: string
+  primary: boolean
 }
 
 export interface SystemUserItem {
@@ -16,6 +38,7 @@ export interface SystemUserItem {
   email: string
   status: 'ACTIVE' | 'DISABLED'
   roleCodes: string[]
+  assignments: UserAssignmentItem[]
   createdAt: string
 }
 
@@ -41,6 +64,8 @@ export interface RoleItem {
   roleName: string
   description: string
   isAdmin: boolean
+  dataScope: DataScopeType
+  customOrgIds: string[]
   permCodes: string[]
   skillNames: string[]
 }
@@ -86,6 +111,7 @@ export const systemApi = {
     if (params?.keyword && params.keyword.trim()) query.set('keyword', params.keyword.trim())
     if (params?.status) query.set('status', params.status)
     if (params?.roleCode) query.set('roleCode', params.roleCode)
+    if (params?.orgId) query.set('orgId', params.orgId)
     query.set('pageNum', String(params?.pageNum ?? 1))
     query.set('pageSize', String(params?.pageSize ?? 10))
     return request<PageResult<SystemUserItem>>(`/api/v1/system/users?${query.toString()}`)
@@ -95,7 +121,8 @@ export const systemApi = {
     password: string
     nickname: string
     email?: string
-    roleCodes: string[]
+    roleCodes?: string[]
+    assignments?: UserAssignmentCommand[]
   }) =>
     request<SystemUserItem>('/api/v1/system/users', {
       method: 'POST',
@@ -110,6 +137,11 @@ export const systemApi = {
       method: 'PUT',
       headers: withEncryptFields('newPassword'),
       body: JSON.stringify(body)
+    }),
+  updateUserAssignments: (id: string, assignments: UserAssignmentCommand[]) =>
+    request<UserAssignmentItem[]>(`/api/v1/system/users/${id}/assignments`, {
+      method: 'PUT',
+      body: JSON.stringify({ assignments })
     }),
   updateUserRoles: (id: string, roleCodes: string[]) =>
     request<string[]>(`/api/v1/system/users/${id}/roles`, {
@@ -166,8 +198,18 @@ export const systemApi = {
   deleteMenu: (id: string) => request<void>(`/api/v1/system/menus/${id}`, { method: 'DELETE' }),
 
   listRoles: () => request<RoleItem[]>('/api/v1/roles'),
-  createRole: (body: { roleCode: string; roleName: string; description?: string }) =>
-    request<RoleItem>('/api/v1/roles', { method: 'POST', body: JSON.stringify(body) }),
+  createRole: (body: {
+    roleCode: string
+    roleName: string
+    description?: string
+    dataScope?: DataScopeType
+    customOrgIds?: string[]
+  }) => request<RoleItem>('/api/v1/roles', { method: 'POST', body: JSON.stringify(body) }),
+  updateRoleDataScope: (roleCode: string, dataScope: DataScopeType, customOrgIds: string[] = []) =>
+    request<RoleItem>(`/api/v1/roles/${encodeURIComponent(roleCode)}/data-scope`, {
+      method: 'PUT',
+      body: JSON.stringify({ dataScope, customOrgIds })
+    }),
   updateRolePermissions: (roleCode: string, permCodes: string[]) =>
     request<string[]>(`/api/v1/roles/${encodeURIComponent(roleCode)}/permissions`, {
       method: 'PUT',

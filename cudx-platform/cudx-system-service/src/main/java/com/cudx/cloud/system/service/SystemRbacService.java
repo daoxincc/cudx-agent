@@ -45,18 +45,83 @@ public interface SystemRbacService {
     ) {}
 
     /**
-     * 当前登录用户完整画像信息。
+     * 用户在某个组织下的任职身份摘要（用于顶栏组织/身份切换器展示）。
+     *
+     * @param orgId         组织主键 ID
+     * @param orgCode       组织编码
+     * @param orgName       组织名称
+     * @param positionTitle 岗位/头衔
+     * @param primary       是否为主组织
+     * @param roles         在该组织下拥有的角色编码列表
+     */
+    record OrgIdentitySummary(
+            UUID orgId,
+            String orgCode,
+            String orgName,
+            String positionTitle,
+            boolean primary,
+            List<String> roles
+    ) {}
+
+    /**
+     * 用户-组织-角色任职详情展示项。
+     *
+     * @param id            任职主键 ID
+     * @param orgId         组织主键 ID
+     * @param orgCode       组织编码
+     * @param orgName       组织名称
+     * @param roleCode      角色编码
+     * @param roleName      角色名称
+     * @param positionTitle 岗位/头衔
+     * @param primary       是否为主组织任职
+     * @param status        任职状态（ACTIVE/DISABLED）
+     */
+    record UserAssignmentItem(
+            UUID id,
+            UUID orgId,
+            String orgCode,
+            String orgName,
+            String roleCode,
+            String roleName,
+            String positionTitle,
+            boolean primary,
+            String status
+    ) {}
+
+    /**
+     * 保存用户任职命令参数。
+     *
+     * @param orgId         组织主键 ID
+     * @param roleCode      角色编码
+     * @param positionTitle 岗位/头衔（可选）
+     * @param primary       是否为主组织任职
+     */
+    record UserAssignmentCommand(
+            UUID orgId,
+            String roleCode,
+            String positionTitle,
+            boolean primary
+    ) {}
+
+    /**
+     * 当前登录用户完整画像信息（严格基于当前激活组织计算角色、功能权限、技能与数据范围）。
      *
      * @param id            用户主键 ID
      * @param username      登录用户名
      * @param nickname      用户昵称
      * @param email         电子邮箱
      * @param status        账号状态
-     * @param isAdmin       是否拥有管理员角色
-     * @param roles         已绑定角色编码列表
-     * @param permissions   已授权功能权限编码列表
-     * @param allowedSkills 已授权 Agent 技能名称列表
-     * @param menus         已授权动态菜单树
+     * @param isAdmin       当前激活组织下是否拥有管理员角色
+     * @param activeOrgId   当前激活组织 ID
+     * @param activeOrgCode 当前激活组织编码
+     * @param activeOrgName 当前激活组织名称
+     * @param dataScope     当前激活组织下生效的数据权限范围
+     * @param allowedOrgIds 当前激活组织下允许访问的组织 ID 列表
+     * @param availableOrgs 用户所有可切换的有效任职组织列表
+     * @param roles         当前激活组织下已绑定角色编码列表
+     * @param permissions   当前激活组织下已授权功能权限编码列表
+     * @param allowedSkills 当前激活组织下已授权 Agent 技能名称列表
+     * @param menus         当前激活组织下已授权动态菜单树
      */
     record UserProfile(
             UUID id,
@@ -65,6 +130,12 @@ public interface SystemRbacService {
             String email,
             String status,
             boolean isAdmin,
+            UUID activeOrgId,
+            String activeOrgCode,
+            String activeOrgName,
+            String dataScope,
+            List<UUID> allowedOrgIds,
+            List<OrgIdentitySummary> availableOrgs,
             List<String> roles,
             List<String> permissions,
             List<String> allowedSkills,
@@ -85,18 +156,23 @@ public interface SystemRbacService {
     ) {}
 
     /**
-     * 仅供内部认证服务（{@code cudx-auth-service}）使用的用户认证凭据与权限快照。
+     * 仅供内部认证服务（{@code cudx-auth-service}）使用的用户认证凭据与激活组织权限快照。
      *
-     * @param id           用户主键 ID
-     * @param tenantId     租户标识
-     * @param username     登录用户名
-     * @param nickname     用户昵称
-     * @param email        电子邮箱
-     * @param passwordHash 密码哈希值
-     * @param status       账号状态（ACTIVE/DISABLED）
-     * @param isAdmin      是否为管理员
-     * @param roles        角色编码列表
-     * @param permissions  功能权限码列表
+     * @param id            用户主键 ID
+     * @param tenantId      租户标识
+     * @param username      登录用户名
+     * @param nickname      用户昵称
+     * @param email         电子邮箱
+     * @param passwordHash  密码哈希值
+     * @param status        账号状态（ACTIVE/DISABLED）
+     * @param isAdmin       当前激活组织下是否为管理员
+     * @param activeOrgId   当前激活组织 ID
+     * @param activeOrgCode 当前激活组织编码
+     * @param activeOrgName 当前激活组织名称
+     * @param dataScope     当前激活组织下的数据权限范围
+     * @param allowedOrgIds 当前激活组织下允许访问的组织 ID 列表
+     * @param roles         当前激活组织下的角色编码列表
+     * @param permissions   当前激活组织下的功能权限码列表
      */
     record UserAuthDetails(
             UUID id,
@@ -107,12 +183,17 @@ public interface SystemRbacService {
             String passwordHash,
             String status,
             boolean isAdmin,
+            UUID activeOrgId,
+            String activeOrgCode,
+            String activeOrgName,
+            String dataScope,
+            List<UUID> allowedOrgIds,
             List<String> roles,
             List<String> permissions
     ) {}
 
     /**
-     * 按用户名查询用户认证凭据与角色权限快照（供 {@code cudx-auth-service} 内部调用）。
+     * 按用户名查询用户认证凭据与默认主组织权限快照（供 {@code cudx-auth-service} 登录调用）。
      *
      * @param username 登录用户名
      * @return 用户认证详情，用户不存在时抛出 404
@@ -120,15 +201,25 @@ public interface SystemRbacService {
     UserAuthDetails loadUserAuthByUsername(String username);
 
     /**
+     * 按用户 ID 与指定目标组织校验任职并加载权限快照（供 {@code cudx-auth-service} 组织切换与续期调用）。
+     *
+     * @param userId      用户主键 ID
+     * @param targetOrgId 目标激活组织 ID（为空时回退主组织）
+     * @return 目标激活组织下的认证详情与权限快照
+     */
+    UserAuthDetails loadUserAuthByUserIdAndOrg(UUID userId, UUID targetOrgId);
+
+    /**
      * 用户列表展示项。
      *
-     * @param id        用户主键 ID
-     * @param username  登录用户名
-     * @param nickname  用户昵称
-     * @param email     电子邮箱
-     * @param status    账号状态
-     * @param roleCodes 已绑定角色编码列表
-     * @param createdAt 创建时间字符串
+     * @param id          用户主键 ID
+     * @param username    登录用户名
+     * @param nickname    用户昵称
+     * @param email       电子邮箱
+     * @param status      账号状态
+     * @param roleCodes   已绑定角色编码去重列表
+     * @param assignments 用户多组织任职列表
+     * @param createdAt   创建时间字符串
      */
     record UserItem(
             UUID id,
@@ -137,6 +228,7 @@ public interface SystemRbacService {
             String email,
             String status,
             List<String> roleCodes,
+            List<UserAssignmentItem> assignments,
             String createdAt
     ) {}
 
@@ -177,13 +269,15 @@ public interface SystemRbacService {
     /**
      * 角色详情展示项。
      *
-     * @param id          角色主键 ID
-     * @param roleCode    角色编码
-     * @param roleName    角色名称
-     * @param description 角色描述
-     * @param isAdmin     是否为管理员角色
-     * @param permCodes   已授权权限编码列表
-     * @param skillNames  已授权 Agent 技能名称列表
+     * @param id           角色主键 ID
+     * @param roleCode     角色编码
+     * @param roleName     角色名称
+     * @param description  角色描述
+     * @param isAdmin      是否为管理员角色
+     * @param dataScope    数据权限范围（ALL/ORG_AND_CHILD/CUSTOM/ORG/SELF）
+     * @param customOrgIds 自定义数据权限组织 ID 列表
+     * @param permCodes    已授权权限编码列表
+     * @param skillNames   已授权 Agent 技能名称列表
      */
     record RoleItem(
             UUID id,
@@ -191,6 +285,8 @@ public interface SystemRbacService {
             String roleName,
             String description,
             boolean isAdmin,
+            String dataScope,
+            List<UUID> customOrgIds,
             List<String> permCodes,
             List<String> skillNames
     ) {}
@@ -218,12 +314,21 @@ public interface SystemRbacService {
     LoginResult login(String username, String password);
 
     /**
-     * 按用户 ID 加载并组装当前用户完整画像。
+     * 按用户 ID 加载并组装当前用户完整画像（默认激活主组织）。
      *
      * @param userIdStr 用户 ID 字符串
      * @return 用户画像
      */
     UserProfile getUserProfile(String userIdStr);
+
+    /**
+     * 按用户 ID 与指定激活组织 ID 加载并组装当前用户完整画像。
+     *
+     * @param userIdStr   用户 ID 字符串
+     * @param activeOrgId 当前激活组织 ID（为空时回退主组织）
+     * @return 用户画像
+     */
+    UserProfile getUserProfile(String userIdStr, UUID activeOrgId);
 
     /**
      * 刷新指定用户会话，基于最新角色与权限重新签发 JWT 令牌。
@@ -245,18 +350,20 @@ public interface SystemRbacService {
     /**
      * 新增用户命令参数。
      *
-     * @param username  登录用户名
-     * @param password  初始密码
-     * @param nickname  用户昵称
-     * @param email     电子邮箱
-     * @param roleCodes 初始绑定的角色编码列表
+     * @param username    登录用户名
+     * @param password    初始密码
+     * @param nickname    用户昵称
+     * @param email       电子邮箱
+     * @param roleCodes   兼容旧版：仅传角色编码时默认挂载到当前操作人的激活组织
+     * @param assignments 推荐新版：多组织任职配置列表
      */
     record CreateUserCommand(
             String username,
             String password,
             String nickname,
             String email,
-            List<String> roleCodes
+            List<String> roleCodes,
+            List<UserAssignmentCommand> assignments
     ) {}
 
     /**
@@ -344,13 +451,22 @@ public interface SystemRbacService {
     void updateUser(UUID userId, UpdateUserCommand cmd);
 
     /**
-     * 全量替换指定用户绑定的角色集合。
+     * 全量替换指定用户绑定的角色集合（兼容旧接口：挂载至用户主组织或当前激活组织）。
      *
      * @param userId    用户 ID
      * @param roleCodes 目标角色编码列表
      * @return 规范化后生效的角色编码列表
      */
     List<String> updateUserRoles(UUID userId, List<String> roleCodes);
+
+    /**
+     * 全量替换指定用户的多组织任职配置（用户-组织-角色三元关系）。
+     *
+     * @param userId      用户 ID
+     * @param assignments 目标任职配置列表
+     * @return 生效的任职展示项列表
+     */
+    List<UserAssignmentItem> updateUserAssignments(UUID userId, List<UserAssignmentCommand> assignments);
 
     /**
      * 删除指定用户及其角色绑定并清理名称缓存。
@@ -415,14 +531,39 @@ public interface SystemRbacService {
     List<RoleItem> listRoles();
 
     /**
+     * 新增角色命令参数。
+     *
+     * @param roleCode     原始角色编码
+     * @param roleName     角色名称
+     * @param description  角色描述
+     * @param dataScope    数据权限范围（为空默认 {@code ORG_AND_CHILD}）
+     * @param customOrgIds 自定义数据权限组织 ID 列表
+     */
+    record CreateRoleCommand(
+            String roleCode,
+            String roleName,
+            String description,
+            String dataScope,
+            List<UUID> customOrgIds
+    ) {}
+
+    /**
      * 创建新角色并授予默认对话菜单权限。
      *
-     * @param rawRoleCode 原始角色编码
-     * @param roleName    角色名称
-     * @param description 角色描述
+     * @param cmd 新增角色命令
      * @return 新创建的角色信息
      */
-    RoleItem createRole(String rawRoleCode, String roleName, String description);
+    RoleItem createRole(CreateRoleCommand cmd);
+
+    /**
+     * 更新指定角色的数据权限范围及自定义组织集合。
+     *
+     * @param rawRoleCode  原始角色编码
+     * @param dataScope    目标数据权限范围
+     * @param customOrgIds 自定义组织 ID 列表（仅 {@code CUSTOM} 时保存）
+     * @return 更新后的角色信息
+     */
+    RoleItem updateRoleDataScope(String rawRoleCode, String dataScope, List<UUID> customOrgIds);
 
     /**
      * 全量替换指定角色绑定的功能权限集合。

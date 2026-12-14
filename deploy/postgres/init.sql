@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role (
     role_name   VARCHAR(128) NOT NULL,
     description TEXT         NOT NULL DEFAULT '',
     is_admin    BOOLEAN      NOT NULL DEFAULT FALSE,
+    data_scope  VARCHAR(32)  NOT NULL DEFAULT 'ORG_AND_CHILD', -- ALL / CUSTOM / ORG_AND_CHILD / ORG / SELF
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -102,17 +103,36 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS system_admin.sys_user_role (
-    id         UUID        PRIMARY KEY DEFAULT uuidv7(),
-    tenant_id  VARCHAR(64) NOT NULL DEFAULT 'default',
-    user_id    UUID        NOT NULL,
-    role_code  VARCHAR(64) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (tenant_id, user_id, role_code)
+CREATE TABLE IF NOT EXISTS system_admin.sys_user_assignment (
+    id             UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id      VARCHAR(64) NOT NULL DEFAULT 'default',
+    user_id        UUID        NOT NULL,
+    org_id         UUID        NOT NULL,
+    role_code      VARCHAR(64) NOT NULL,
+    position_title VARCHAR(64) NOT NULL DEFAULT '',
+    is_primary     BOOLEAN     NOT NULL DEFAULT FALSE,
+    status         VARCHAR(32) NOT NULL DEFAULT 'ACTIVE', -- ACTIVE / DISABLED
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, user_id, org_id, role_code)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sys_user_role_user
-    ON system_admin.sys_user_role(tenant_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_sys_assignment_user_org
+    ON system_admin.sys_user_assignment(tenant_id, user_id, org_id, status);
+CREATE INDEX IF NOT EXISTS idx_sys_assignment_org
+    ON system_admin.sys_user_assignment(tenant_id, org_id);
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_role_org_scope (
+    id         UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id  VARCHAR(64) NOT NULL DEFAULT 'default',
+    role_code  VARCHAR(64) NOT NULL,
+    org_id     UUID        NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, role_code, org_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_role_org_scope_role
+    ON system_admin.sys_role_org_scope(tenant_id, role_code);
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
     id         UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -169,6 +189,7 @@ CREATE INDEX IF NOT EXISTS idx_sys_org_leader
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
     id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id               UUID,
     user_id              VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     title                VARCHAR(256) NOT NULL DEFAULT '新对话',
     model_definition_id  UUID,
@@ -186,6 +207,8 @@ CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
 
 CREATE INDEX IF NOT EXISTS idx_chat_session_user
     ON agent_runtime.chat_session(tenant_id, user_id, is_pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_session_org
+    ON agent_runtime.chat_session(tenant_id, org_id, user_id);
 
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
     id               UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -243,6 +266,7 @@ CREATE INDEX IF NOT EXISTS idx_ltm_user_status
 CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
     id                 UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id          VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id             UUID,
     user_id            VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     name               VARCHAR(128) NOT NULL,
     description        TEXT         NOT NULL DEFAULT '',
@@ -254,6 +278,9 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
     created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_kb_tenant_org
+    ON retrieval.knowledge_base(tenant_id, org_id);
 
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -305,6 +332,7 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_data_change (
     id             UUID         PRIMARY KEY DEFAULT uuidv7(),
     seq_no         BIGSERIAL    UNIQUE NOT NULL,
     tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id         UUID,
     biz_module     VARCHAR(64)  NOT NULL,
     biz_table      VARCHAR(128) NOT NULL,
     biz_id         VARCHAR(128),
@@ -336,11 +364,14 @@ CREATE INDEX IF NOT EXISTS idx_audit_dc_biz
     ON audit_center.audit_data_change(biz_module, biz_table, biz_id);
 CREATE INDEX IF NOT EXISTS idx_audit_dc_actor
     ON audit_center.audit_data_change(actor_type, actor_name);
+CREATE INDEX IF NOT EXISTS idx_audit_dc_org
+    ON audit_center.audit_data_change(tenant_id, org_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
     id               UUID           PRIMARY KEY DEFAULT uuidv7(),
     seq_no           BIGSERIAL      UNIQUE NOT NULL,
     tenant_id        VARCHAR(64)    NOT NULL DEFAULT 'default',
+    org_id           UUID,
     session_id       VARCHAR(128),
     turn_id          VARCHAR(128),
     step_id          VARCHAR(128),
@@ -390,6 +421,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_at_session
     ON audit_center.audit_agent_trace(session_id, turn_id);
 CREATE INDEX IF NOT EXISTS idx_audit_at_step_risk
     ON audit_center.audit_agent_trace(step_type, risk_level, blocked);
+CREATE INDEX IF NOT EXISTS idx_audit_at_org
+    ON audit_center.audit_agent_trace(tenant_id, org_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_alert (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -429,6 +462,7 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
 CREATE TABLE IF NOT EXISTS file_storage.file_object (
     id             UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id         UUID,
     bucket_name    VARCHAR(128) NOT NULL,
     object_key     VARCHAR(512) NOT NULL,
     original_name  VARCHAR(255) NOT NULL,
@@ -452,6 +486,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_file_object_bucket_key
     ON file_storage.file_object (bucket_name, object_key);
 CREATE INDEX IF NOT EXISTS idx_file_object_tenant_created
     ON file_storage.file_object (tenant_id, deleted, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_file_object_org
+    ON file_storage.file_object (tenant_id, org_id, deleted, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_file_object_biz
     ON file_storage.file_object (tenant_id, biz_type, biz_id);
 CREATE INDEX IF NOT EXISTS idx_file_object_sha256
@@ -533,13 +569,13 @@ VALUES
     ('menu:audit:agent-traces', 'Agent 审计轨迹',   'MENU',   'menu:audit',           '/audit/agent-traces',  'AuditAgentTracesView', 'Aim',             TRUE, 'ACTIVE', 63)
 ON CONFLICT (perm_code) DO NOTHING;
 
--- 6.3 系统内置角色
+-- 6.3 系统内置角色（含数据权限范围）
 INSERT INTO system_admin.sys_role
-    (id, tenant_id, role_code, role_name, description, is_admin)
+    (id, tenant_id, role_code, role_name, description, is_admin, data_scope)
 VALUES
-    ('20000000-0000-0000-0000-000000000001', 'default', 'ADMIN',     '系统管理员', '拥有系统全量菜单、用户角色、菜单管理及技能赋权权限', TRUE),
-    ('20000000-0000-0000-0000-000000000002', 'default', 'DEVELOPER', '研发工程师', '可使用对话工作台、知识库及管理员已赋权的技能',       FALSE),
-    ('20000000-0000-0000-0000-000000000003', 'default', 'GUEST',     '普通用户',   '受限访客角色，仅可访问对话工作台与已赋权技能',       FALSE)
+    ('20000000-0000-0000-0000-000000000001', 'default', 'ADMIN',     '系统管理员', '拥有系统全量菜单、用户角色、菜单管理及技能赋权权限', TRUE,  'ALL'),
+    ('20000000-0000-0000-0000-000000000002', 'default', 'DEVELOPER', '研发工程师', '可使用对话工作台、知识库及管理员已赋权的技能',       FALSE, 'ORG_AND_CHILD'),
+    ('20000000-0000-0000-0000-000000000003', 'default', 'GUEST',     '普通用户',   '受限访客角色，仅可访问对话工作台与已赋权技能',       FALSE, 'SELF')
 ON CONFLICT (role_code) DO NOTHING;
 
 -- 6.4 角色与权限默认绑定（ADMIN 拥有全部内置权限）
@@ -572,12 +608,6 @@ VALUES
     ('10000000-0000-0000-0000-000000000003', 'default', 'guest', 'pbkdf2$100000$9k8LeRdiltOSKoI/3gQj6g==$fAu7q3XCQ1WfQwlot3fiGszlvnxDzrGUlTgblOlHyls=', '普通访客',   'guest@cudx.local', 'ACTIVE')
 ON CONFLICT (username) DO NOTHING;
 
-INSERT INTO system_admin.sys_user_role (tenant_id, user_id, role_code)
-SELECT 'default', u.id, v.role_code
-FROM (VALUES ('admin', 'ADMIN'), ('dev', 'DEVELOPER'), ('guest', 'GUEST')) AS v(username, role_code)
-JOIN system_admin.sys_user u ON u.tenant_id = 'default' AND u.username = v.username
-ON CONFLICT (tenant_id, user_id, role_code) DO NOTHING;
-
 -- 6.6 默认组织机构树
 INSERT INTO system_admin.sys_org
     (id, tenant_id, org_code, org_name, parent_id, parent_ids, leader_id, phone, email, sort_order, status, remark)
@@ -587,6 +617,21 @@ VALUES
     ('30000000-0000-0000-0000-000000000003', 'default', 'CUDX_RD_AI', 'AI 智能体研发部',   '30000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000001,30000000-0000-0000-0000-000000000002', (SELECT id FROM system_admin.sys_user WHERE username = 'dev'   LIMIT 1), '010-88880011', 'ai@cudx.local',  11, 'ACTIVE', '负责 Agent 与 RAG 引擎研发'),
     ('30000000-0000-0000-0000-000000000004', 'default', 'CUDX_OPS',   '运营管理中心',      '30000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001',                                   (SELECT id FROM system_admin.sys_user WHERE username = 'admin' LIMIT 1), '010-88880002', 'ops@cudx.local', 20, 'ACTIVE', '平台运营与客户支持')
 ON CONFLICT (org_code) DO NOTHING;
+
+-- 6.7 默认用户-组织-角色任职关系（支持多组织兼职与顶栏身份切换）
+INSERT INTO system_admin.sys_user_assignment
+    (tenant_id, user_id, org_id, role_code, position_title, is_primary, status)
+SELECT 'default', u.id, o.id, v.role_code, v.position_title, v.is_primary, 'ACTIVE'
+FROM (VALUES
+    ('admin', 'CUDX_HQ',    'ADMIN',     '集团系统管理员', TRUE),
+    ('admin', 'CUDX_RD',    'DEVELOPER', '兼职研发顾问',   FALSE),
+    ('dev',   'CUDX_RD',    'DEVELOPER', '研发中心架构师', TRUE),
+    ('dev',   'CUDX_RD_AI', 'DEVELOPER', 'AI 组负责人',    FALSE),
+    ('guest', 'CUDX_OPS',   'GUEST',     '运营专员',       TRUE)
+) AS v(username, org_code, role_code, position_title, is_primary)
+JOIN system_admin.sys_user u ON u.tenant_id = 'default' AND u.username = v.username
+JOIN system_admin.sys_org  o ON o.tenant_id = 'default' AND o.org_code = v.org_code
+ON CONFLICT (tenant_id, user_id, org_id, role_code) DO NOTHING;
 
 -- =====================================================================
 -- 7. auth_center（OAuth2 / OIDC 授权中心元数据，无物理外键；Token/会话存 Redis）

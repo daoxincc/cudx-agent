@@ -82,6 +82,10 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     headers.remove(AuthHeaderConstants.HEADER_USER_PERMISSIONS);
                     headers.remove(AuthHeaderConstants.HEADER_USER_ADMIN);
                     headers.remove(AuthHeaderConstants.HEADER_TENANT_ID);
+                    headers.remove(AuthHeaderConstants.HEADER_ORG_ID);
+                    headers.remove(AuthHeaderConstants.HEADER_ORG_CODE);
+                    headers.remove(AuthHeaderConstants.HEADER_DATA_SCOPE);
+                    headers.remove(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS);
                 })
                 .build();
 
@@ -114,6 +118,10 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                             .header(AuthHeaderConstants.HEADER_USER_PERMISSIONS, claims.permissionsHeaderValue())
                             .header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(claims.isAdmin()))
                             .header(AuthHeaderConstants.HEADER_TENANT_ID, claims.tenantId())
+                            .header(AuthHeaderConstants.HEADER_ORG_ID, claims.activeOrgId() != null ? claims.activeOrgId() : "")
+                            .header(AuthHeaderConstants.HEADER_ORG_CODE, claims.activeOrgCode() != null ? claims.activeOrgCode() : "")
+                            .header(AuthHeaderConstants.HEADER_DATA_SCOPE, claims.dataScope() != null ? claims.dataScope() : "")
+                            .header(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, claims.allowedOrgIdsHeaderValue())
                             .build();
                     return chain.filter(exchange.mutate().request(authedRequest).build());
                 });

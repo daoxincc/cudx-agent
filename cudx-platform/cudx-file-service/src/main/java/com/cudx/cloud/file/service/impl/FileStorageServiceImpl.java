@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditReporter;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -153,6 +155,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         FileObjectEntity entity = new FileObjectEntity();
         entity.setId(id);
         entity.setTenantId(tenantId);
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setBucketName(bucket);
         entity.setObjectKey(objectKey);
         entity.setOriginalName(originalName);
@@ -249,6 +252,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         FileObjectEntity entity = new FileObjectEntity();
         entity.setId(id);
         entity.setTenantId(tenantId);
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setBucketName(bucket);
         entity.setObjectKey(objectKey);
         entity.setOriginalName(originalName);
@@ -374,6 +378,7 @@ public class FileStorageServiceImpl implements FileStorageService {
                 .eq(FileObjectEntity::getTenantId, tenantId)
                 .eq(FileObjectEntity::getDeleted, false)
                 .orderByDesc(FileObjectEntity::getCreatedAt);
+        DataScopeHelper.apply(wrapper, FileObjectEntity::getOrgId, FileObjectEntity::getUploaderId);
 
         if (query != null) {
             if (StrUtil.isNotBlank(query.getKeyword())) {
@@ -517,6 +522,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         if (entity == null) {
             throw BusinessException.notFound("文件不存在或无权访问");
         }
+        DataScopeValidator.assertCanAccess(entity.getOrgId(), entity.getUploaderId());
         return entity;
     }
 

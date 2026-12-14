@@ -2,11 +2,11 @@
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Expand, Fold } from '@element-plus/icons-vue'
-import { authApi } from '../api/auth'
-import { getRefreshToken, showApiError } from '../utils/http'
+import { ArrowDown, Check, Expand, Fold, OfficeBuilding } from '@element-plus/icons-vue'
+import { authApi, type OrgIdentitySummary } from '../api/auth'
+import { getRefreshToken, setAccessToken, setRefreshToken, showApiError } from '../utils/http'
 import { useAuthStore } from '../stores/auth'
-import { resetDynamicRoutes } from '../router'
+import { registerDynamicRoutes, resetDynamicRoutes } from '../router'
 import SidebarMenuItem from '../components/SidebarMenuItem.vue'
 import CudxDialog from '../components/CudxDialog.vue'
 
@@ -15,7 +15,9 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const sidebarCollapsed = ref(false)
+const switchingOrg = ref(false)
 const currentUser = computed(() => authStore.currentUser)
+const availableOrgs = computed<OrgIdentitySummary[]>(() => authStore.availableOrgs)
 
 const currentBreadcrumbs = computed<string[]>(() => {
   const list = route.meta?.breadcrumbs
@@ -62,6 +64,35 @@ async function handleChangePassword() {
     showApiError(err, '修改密码失败')
   } finally {
     pwdSubmitting.value = false
+  }
+}
+
+async function handleSwitchOrg(targetOrgId: string) {
+  if (!targetOrgId || targetOrgId === currentUser.value?.activeOrgId || switchingOrg.value) {
+    return
+  }
+  switchingOrg.value = true
+  try {
+    const res = await authApi.switchOrg(targetOrgId, getRefreshToken())
+    setAccessToken(res.accessToken)
+    if (res.refreshToken) {
+      setRefreshToken(res.refreshToken)
+    }
+    authStore.setUserSession(res.user)
+    const firstMenuPath = registerDynamicRoutes(res.user.menus || [])
+    authStore.markRoutesLoaded(true)
+
+    // 校验当前路径在新激活组织下是否仍有访问权限；无权则跳转至新组织首个有权限菜单
+    const resolved = router.resolve(route.path)
+    const stillPermitted = resolved.matched.some((r) => r.path === route.path)
+    if (!stillPermitted) {
+      await router.replace(firstMenuPath)
+    }
+    ElMessage.success(`已切换至「${res.user.activeOrgName}」`)
+  } catch (err: any) {
+    showApiError(err, '切换组织身份失败')
+  } finally {
+    switchingOrg.value = false
   }
 }
 
@@ -124,6 +155,41 @@ async function handleLogout() {
         </div>
 
         <div class="navbar-right">
+          <el-dropdown
+            v-if="currentUser.activeOrgName"
+            trigger="click"
+            :disabled="switchingOrg || availableOrgs.length <= 1"
+            @command="handleSwitchOrg"
+          >
+            <div class="org-switcher" :class="{ 'is-clickable': availableOrgs.length > 1 }">
+              <el-icon :size="15" class="org-switcher-icon"><OfficeBuilding /></el-icon>
+              <span class="org-switcher-name">{{ currentUser.activeOrgName }}</span>
+              <el-icon v-if="availableOrgs.length > 1" :size="12" style="color: #64748b"><ArrowDown /></el-icon>
+            </div>
+            <template #dropdown>
+              <el-dropdown-menu class="org-switcher-menu">
+                <el-dropdown-item disabled class="org-switcher-header">切换激活组织 / 任职身份</el-dropdown-item>
+                <el-dropdown-item
+                  v-for="org in availableOrgs"
+                  :key="org.orgId"
+                  :command="org.orgId"
+                  :divided="org === availableOrgs[0]"
+                >
+                  <div class="org-option-row">
+                    <div class="org-option-main">
+                      <span class="org-option-name">{{ org.orgName }}</span>
+                      <el-tag v-if="org.primary" size="small" type="success" effect="plain">主</el-tag>
+                      <span v-if="org.positionTitle" class="org-option-title">{{ org.positionTitle }}</span>
+                    </div>
+                    <div class="org-option-meta">
+                      <span class="org-option-roles">{{ org.roles.join(' / ') }}</span>
+                      <el-icon v-if="org.orgId === currentUser.activeOrgId" color="#409eff"><Check /></el-icon>
+                    </div>
+                  </div>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <div class="navbar-roles">
             <el-tag v-for="rc in currentUser.roles" :key="rc" size="small" effect="plain">{{ rc }}</el-tag>
           </div>
@@ -147,7 +213,7 @@ async function handleLogout() {
       </header>
 
       <div class="app-main">
-        <router-view />
+        <router-view :key="currentUser.activeOrgId || 'default'" />
       </div>
     </div>
 
@@ -188,6 +254,17 @@ async function handleLogout() {
 .hamburger-container:hover { background: rgba(0, 0, 0, 0.03); }
 .app-breadcrumb { margin-left: 8px; font-size: 14px; }
 .navbar-right { display: flex; align-items: center; gap: 12px; }
+.org-switcher { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; border: 1px solid #e2e8f0; background: #f8fafc; color: #334155; font-size: 13px; transition: all 0.2s; }
+.org-switcher.is-clickable { cursor: pointer; }
+.org-switcher.is-clickable:hover { border-color: #409eff; color: #409eff; background: #ecf5ff; }
+.org-switcher-icon { color: #409eff; }
+.org-switcher-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.org-option-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 240px; }
+.org-option-main { display: flex; align-items: center; gap: 6px; }
+.org-option-name { font-weight: 500; color: #1e293b; }
+.org-option-title { font-size: 12px; color: #64748b; }
+.org-option-meta { display: flex; align-items: center; gap: 8px; }
+.org-option-roles { font-size: 11.5px; color: #94a3b8; }
 .navbar-roles { display: flex; align-items: center; gap: 6px; }
 .avatar-wrapper { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px 8px; border-radius: 6px; transition: background 0.2s; }
 .avatar-wrapper:hover { background: #f5f7fa; }

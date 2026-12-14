@@ -26,6 +26,30 @@ public interface AuthFacadeService {
     OAuth2TokenResponse refresh(String refreshToken);
 
     /**
+     * 切换当前用户的激活组织身份：校验目标组织任职后，撤销旧会话并换签新 RS256 双令牌与目标组织画像。
+     *
+     * @param cmd 切换组织命令
+     * @return 新激活组织下的双令牌与用户画像
+     */
+    OAuth2LoginResponse switchOrg(SwitchOrgCommand cmd);
+
+    /**
+     * 切换激活组织命令参数。
+     *
+     * @param userId       当前用户主键 ID
+     * @param targetOrgId  目标组织主键 ID
+     * @param accessToken  当前访问令牌（用于立即撤销旧会话）
+     * @param refreshToken 当前刷新令牌（可选）
+     */
+    record SwitchOrgCommand(
+            String userId,
+            java.util.UUID targetOrgId,
+            String accessToken,
+            String refreshToken
+    ) {
+    }
+
+    /**
      * 注销当前会话：立即撤销 Redis 中的访问令牌会话与授权记录。
      *
      * @param accessToken  当前访问令牌（可选）

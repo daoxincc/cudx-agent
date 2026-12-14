@@ -4,6 +4,7 @@ import com.cudx.cloud.auth.dto.OAuth2LoginResponse;
 import com.cudx.cloud.auth.dto.OAuth2TokenResponse;
 import com.cudx.cloud.auth.service.AuthFacadeService;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * OAuth2 认证门面控制器（提供前端工作台登录、刷新、登出撤销与管理员强制踢人接口）。
@@ -62,6 +64,15 @@ public class AuthFacadeController {
     }
 
     /**
+     * 切换激活组织请求体。
+     *
+     * @param targetOrgId  目标组织主键 ID
+     * @param refreshToken 当前刷新令牌（可选，用于一并撤销旧刷新令牌）
+     */
+    public record SwitchOrgRequest(UUID targetOrgId, String refreshToken) {
+    }
+
+    /**
      * 校验账号密码并签发标准 RS256 OAuth2 双令牌与用户画像。
      *
      * @param req 登录请求体
@@ -83,6 +94,29 @@ public class AuthFacadeController {
     @PostMapping("/refresh")
     public R<OAuth2TokenResponse> refresh(@RequestBody RefreshRequest req) {
         return R.ok(authFacadeService.refresh(req.refreshToken()));
+    }
+
+    /**
+     * 切换当前登录用户的激活组织身份，撤销旧会话并换签新 RS256 双令牌与目标组织完整画像。
+     *
+     * @param userId        网关注入的当前用户 ID
+     * @param authorization 当前 Bearer 访问令牌
+     * @param req           切换组织请求体
+     * @return 新激活组织下的双令牌与用户画像
+     */
+    @Operation(summary = "切换当前激活组织身份（换签 OAuth2 令牌）")
+    @PostMapping("/switch-org")
+    public R<OAuth2LoginResponse> switchOrg(
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody SwitchOrgRequest req
+    ) {
+        return R.ok(authFacadeService.switchOrg(new AuthFacadeService.SwitchOrgCommand(
+                userId,
+                req != null ? req.targetOrgId() : null,
+                authorization,
+                req != null ? req.refreshToken() : null
+        )));
     }
 
     /**

@@ -10,6 +10,14 @@ import CudxTable from '../../../components/CudxTable.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
 
+const DATA_SCOPE_LABEL: Record<string, { text: string; type: 'danger' | 'primary' | 'warning' | 'success' | 'info' }> = {
+  ALL: { text: '全部数据', type: 'danger' },
+  ORG_AND_CHILD: { text: '本组织及下级', type: 'primary' },
+  CUSTOM: { text: '自定义组织', type: 'warning' },
+  ORG: { text: '仅本组织', type: 'success' },
+  SELF: { text: '仅本人', type: 'info' }
+}
+
 const authStore = useAuthStore()
 
 const permissions = ref<PermissionItem[]>([])
@@ -84,9 +92,20 @@ onMounted(loadPermissions)
       row-key="id"
       error-message="加载角色列表失败"
     >
-      <el-table-column prop="roleCode" label="角色编码" width="140" />
-      <el-table-column prop="roleName" label="角色名称" width="130" />
-      <el-table-column prop="description" label="描述" min-width="180" />
+      <el-table-column prop="roleCode" label="角色编码" width="130" />
+      <el-table-column prop="roleName" label="角色名称" width="120" />
+      <el-table-column label="数据权限" width="130" align="center">
+        <template #default="{ row }">
+          <el-tag
+            size="small"
+            :type="(DATA_SCOPE_LABEL[row.dataScope] || DATA_SCOPE_LABEL.SELF).type"
+            effect="plain"
+          >
+            {{ (DATA_SCOPE_LABEL[row.dataScope] || DATA_SCOPE_LABEL.SELF).text }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="description" label="描述" min-width="160" />
       <el-table-column label="菜单与按钮权限" min-width="240">
         <template #default="{ row }">
           <div class="tag-list">

@@ -3,14 +3,19 @@ package com.cudx.cloud.auth.security;
 import com.cudx.cloud.auth.client.SystemAuthClient;
 import com.cudx.cloud.auth.dto.SystemUserAuthDTO;
 import com.cudx.cloud.common.api.R;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.UUID;
 
 /**
- * 基于 {@code cudx-system-service} 内部接口的 Spring Security 用户加载服务。
+ * 基于 {@code cudx-system-service} 内部接口的 Spring Security 用户与激活组织上下文加载服务。
  */
 @Service
 public class CudxUserDetailsService implements UserDetailsService {
@@ -27,7 +32,7 @@ public class CudxUserDetailsService implements UserDetailsService {
     }
 
     /**
-     * 根据用户名加载用户认证凭据与权限快照。
+     * 根据用户名加载用户认证凭据与默认主组织权限快照。
      *
      * @param username 登录用户名
      * @return {@link CudxUserDetails} 认证主体
@@ -44,19 +49,55 @@ public class CudxUserDetailsService implements UserDetailsService {
             if (dto == null || dto.id() == null) {
                 throw new UsernameNotFoundException("用户不存在: " + username);
             }
-            return new CudxUserDetails(new CudxUserDetails.InitSpec(
-                    dto.id().toString(),
-                    dto.tenantId(),
-                    dto.username(),
-                    dto.nickname(),
-                    dto.passwordHash(),
-                    "ACTIVE".equalsIgnoreCase(dto.status()),
-                    dto.isAdmin(),
-                    dto.roles(),
-                    dto.permissions()
-            ));
+            return toUserDetails(dto);
         } catch (HttpClientErrorException.NotFound ex) {
             throw new UsernameNotFoundException("用户不存在: " + username, ex);
+        } catch (HttpClientErrorException.Forbidden ex) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前账号未分配有效组织任职或已被禁用", ex);
         }
+    }
+
+    /**
+     * 按用户 ID 与指定目标激活组织校验任职并加载该组织的权限与数据范围快照。
+     *
+     * @param userId      用户主键 ID
+     * @param targetOrgId 目标激活组织 ID（为空时回退主组织）
+     * @return 目标激活组织下的认证主体
+     */
+    public CudxUserDetails loadUserByIdAndOrg(UUID userId, UUID targetOrgId) {
+        try {
+            R<SystemUserAuthDTO> response = systemAuthClient.loadUserByIdAndOrg(userId, targetOrgId);
+            SystemUserAuthDTO dto = response != null ? response.data() : null;
+            if (dto == null || dto.id() == null) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除");
+            }
+            return toUserDetails(dto);
+        } catch (HttpClientErrorException.Forbidden ex) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织", ex);
+        } catch (HttpClientErrorException.NotFound ex) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除", ex);
+        }
+    }
+
+    private CudxUserDetails toUserDetails(SystemUserAuthDTO dto) {
+        List<String> allowedOrgs = dto.allowedOrgIds() != null
+                ? dto.allowedOrgIds().stream().map(UUID::toString).toList()
+                : List.of();
+        return new CudxUserDetails(new CudxUserDetails.InitSpec(
+                dto.id().toString(),
+                dto.tenantId(),
+                dto.username(),
+                dto.nickname(),
+                dto.passwordHash(),
+                "ACTIVE".equalsIgnoreCase(dto.status()),
+                dto.isAdmin(),
+                dto.activeOrgId() != null ? dto.activeOrgId().toString() : "",
+                dto.activeOrgCode(),
+                dto.activeOrgName(),
+                dto.dataScope(),
+                allowedOrgs,
+                dto.roles(),
+                dto.permissions()
+        ));
     }
 }

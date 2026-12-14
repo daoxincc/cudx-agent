@@ -116,6 +116,7 @@ public class AuthorizationServerConfig {
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout",
+                                "/api/v1/auth/switch-org",
                                 "/api/v1/auth/sessions/**",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
@@ -170,6 +171,10 @@ public class AuthorizationServerConfig {
                         .claim("username", user.getUsername())
                         .claim("nickname", user.getNickname())
                         .claim("tenantId", user.getTenantId())
+                        .claim("orgId", user.getActiveOrgId())
+                        .claim("orgCode", user.getActiveOrgCode())
+                        .claim("dataScope", user.getDataScope())
+                        .claim("allowedOrgIds", String.join(",", user.getAllowedOrgIds()))
                         .claim("roles", String.join(",", user.getRoles()))
                         .claim("perms", String.join(",", user.getPermissions()))
                         .claim("admin", user.isAdmin());

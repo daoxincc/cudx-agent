@@ -10,6 +10,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   const menus = computed<MenuTreeNode[]>(() => currentUser.value?.menus || [])
   const isAdmin = computed<boolean>(() => Boolean(currentUser.value?.isAdmin))
+  const activeOrgId = computed<string>(() => currentUser.value?.activeOrgId || '')
+  const activeOrgName = computed<string>(() => currentUser.value?.activeOrgName || '')
+  const availableOrgs = computed(() => currentUser.value?.availableOrgs || [])
+  const dataScope = computed<string>(() => currentUser.value?.dataScope || 'SELF')
   const permissionSet = computed<Set<string>>(() => new Set(currentUser.value?.permissions || []))
   // 已持有本地 Token 但用户信息与动态路由尚未恢复完成时，处于会话恢复态（避免刷新时闪现登录页）
   const isRestoringSession = computed<boolean>(() => Boolean(token.value) && (!currentUser.value || !dynamicRoutesLoaded.value))
@@ -66,6 +70,10 @@ export const useAuthStore = defineStore('auth', () => {
     currentUser,
     menus,
     isAdmin,
+    activeOrgId,
+    activeOrgName,
+    availableOrgs,
+    dataScope,
     permissionSet,
     dynamicRoutesLoaded,
     isRestoringSession,

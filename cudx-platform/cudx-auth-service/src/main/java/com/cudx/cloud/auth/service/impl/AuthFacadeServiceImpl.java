@@ -40,6 +40,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 面向前端工作台的 OAuth2 认证门面服务实现。
@@ -137,7 +138,48 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         String refreshValue = authorization.getRefreshToken() != null
                 ? authorization.getRefreshToken().getToken().getTokenValue() : null;
         long expiresIn = resolveExpiresIn(accessToken);
-        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(user.getUserId());
+        UUID activeOrgUuid = parseUuidOrNull(user.getActiveOrgId());
+        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(user.getUserId(), activeOrgUuid);
+        Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
+        return new OAuth2LoginResponse(accessToken.getTokenValue(), refreshValue, "Bearer", expiresIn, profile);
+    }
+
+    /**
+     * 切换当前激活组织：校验目标组织任职，立即撤销旧会话并签发绑定新组织上下文的 RS256 双令牌与用户画像。
+     *
+     * @param cmd 切换组织命令
+     * @return 新激活组织下的双令牌与用户画像
+     */
+    @Override
+    public OAuth2LoginResponse switchOrg(SwitchOrgCommand cmd) {
+        if (cmd == null || cmd.userId() == null || cmd.userId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        if (cmd.targetOrgId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目标组织不能为空");
+        }
+        UUID userId = parseUuidOrNull(cmd.userId());
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "无效的用户身份");
+        }
+
+        CudxUserDetails targetUser = userDetailsService.loadUserByIdAndOrg(userId, cmd.targetOrgId());
+        if (!targetUser.isEnabled()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
+        }
+
+        // 立即撤销旧会话与旧刷新令牌（确保同一会话同一时刻仅以一个激活组织身份操作）
+        logout(cmd.accessToken(), cmd.refreshToken());
+
+        RegisteredClient client = loadDefaultWebClient();
+        OAuth2Authorization authorization = issueAuthorization(client, targetUser, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
+        authorizationService.save(authorization);
+
+        OAuth2AccessToken accessToken = authorization.getAccessToken().getToken();
+        String refreshValue = authorization.getRefreshToken() != null
+                ? authorization.getRefreshToken().getToken().getTokenValue() : null;
+        long expiresIn = resolveExpiresIn(accessToken);
+        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(targetUser.getUserId(), cmd.targetOrgId());
         Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
         return new OAuth2LoginResponse(accessToken.getTokenValue(), refreshValue, "Bearer", expiresIn, profile);
     }
@@ -162,8 +204,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "OAuth2 客户端不存在或已禁用");
         }
 
-        // 重新从系统服务加载最新角色与权限，确保权限变更后刷新即生效
-        CudxUserDetails latestUser = loadActiveUser(existing.getPrincipalName());
+        // 保留当前会话的激活组织 ID，并从系统服务重新拉取该组织的最新角色/功能权限/数据权限
+        CudxUserDetails latestUser = reloadUserPreservingActiveOrg(existing);
         authorizationService.remove(existing);
 
         OAuth2Authorization renewed = issueAuthorization(client, latestUser, AuthorizationGrantType.REFRESH_TOKEN);
@@ -209,6 +251,35 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     @Override
     public long kickOutUser(String userId) {
         return sessionService.revokeAllUserSessions(userId);
+    }
+
+    private CudxUserDetails reloadUserPreservingActiveOrg(OAuth2Authorization existing) {
+        UUID preservedUserId = null;
+        UUID preservedOrgId = null;
+        if (existing.getAccessToken() != null && existing.getAccessToken().getClaims() != null) {
+            Map<String, Object> claims = existing.getAccessToken().getClaims();
+            preservedUserId = parseUuidOrNull(claims.get("sub") != null ? claims.get("sub").toString() : null);
+            preservedOrgId = parseUuidOrNull(claims.get("orgId") != null ? claims.get("orgId").toString() : null);
+        }
+        if (preservedUserId != null) {
+            CudxUserDetails user = userDetailsService.loadUserByIdAndOrg(preservedUserId, preservedOrgId);
+            if (!user.isEnabled()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
+            }
+            return user;
+        }
+        return loadActiveUser(existing.getPrincipalName());
+    }
+
+    private UUID parseUuidOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**

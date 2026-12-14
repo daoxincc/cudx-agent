@@ -21,6 +21,8 @@ public class ChatSessionEntity {
     private UUID id;
     /** 租户 ID */
     private String tenantId;
+    /** 归属组织 ID */
+    private UUID orgId;
     /** 用户 ID */
     private String userId;
     /** 会话标题 */

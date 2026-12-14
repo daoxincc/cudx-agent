@@ -19,6 +19,7 @@ public class FileObjectEntity {
     private UUID id;
 
     private String tenantId;
+    private UUID orgId;
     private String bucketName;
     private String objectKey;
     private String originalName;

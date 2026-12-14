@@ -16,6 +16,15 @@ export interface MenuTreeNode {
   children: MenuTreeNode[]
 }
 
+export interface OrgIdentitySummary {
+  orgId: string
+  orgCode: string
+  orgName: string
+  positionTitle: string
+  primary: boolean
+  roles: string[]
+}
+
 export interface UserProfile {
   id: string
   username: string
@@ -23,6 +32,12 @@ export interface UserProfile {
   email: string
   status: string
   isAdmin: boolean
+  activeOrgId: string
+  activeOrgCode: string
+  activeOrgName: string
+  dataScope: string
+  allowedOrgIds: string[]
+  availableOrgs: OrgIdentitySummary[]
   roles: string[]
   permissions: string[]
   allowedSkills: string[]
@@ -63,6 +78,11 @@ export const authApi = {
       skipAuthRedirect: true
     }),
   getCurrentUser: () => request<UserProfile>('/api/v1/auth/me'),
+  switchOrg: (targetOrgId: string, refreshToken?: string | null) =>
+    request<LoginResult>('/api/v1/auth/switch-org', {
+      method: 'POST',
+      body: JSON.stringify({ targetOrgId, refreshToken: refreshToken || undefined })
+    }),
   changePassword: (oldPassword: string, newPassword: string) =>
     request<void>('/api/v1/auth/password', {
       method: 'POST',

@@ -244,6 +244,13 @@ public class OAuth2JwtVerifier {
         List<String> perms = splitCsv(safeString(claimsSet.getClaim("perms")));
         boolean admin = Boolean.TRUE.equals(claimsSet.getClaim("admin"))
                 || "true".equalsIgnoreCase(safeString(claimsSet.getClaim("admin")));
+        String orgId = safeString(claimsSet.getClaim("orgId"));
+        String orgCode = safeString(claimsSet.getClaim("orgCode"));
+        String dataScope = safeString(claimsSet.getClaim("dataScope"));
+        if (dataScope.isEmpty()) {
+            dataScope = admin ? "ALL" : "SELF";
+        }
+        List<String> allowedOrgIds = splitCsv(safeString(claimsSet.getClaim("allowedOrgIds")));
         long iat = claimsSet.getIssueTime() != null ? claimsSet.getIssueTime().toInstant().getEpochSecond() : 0L;
         long exp = claimsSet.getExpirationTime() != null ? claimsSet.getExpirationTime().toInstant().getEpochSecond() : 0L;
         return new JwtTokenUtil.JwtClaims(
@@ -255,7 +262,11 @@ public class OAuth2JwtVerifier {
                 perms,
                 admin,
                 iat,
-                exp
+                exp,
+                orgId,
+                orgCode,
+                dataScope,
+                allowedOrgIds
         );
     }
 

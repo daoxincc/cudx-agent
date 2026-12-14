@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.UUID;
+
 /**
  * 认证与当前用户会话接口。
  */
@@ -58,16 +60,26 @@ public class AuthController {
     }
 
     /**
-     * 获取当前登录用户信息（基于数据库最新角色、权限与动态菜单树）。
+     * 获取当前登录用户信息（严格基于当前激活组织的最新角色、功能权限、技能与动态菜单树）。
      *
      * @param userId 网关注入的当前用户 ID 请求头
-     * @return 当前登录用户最新画像
+     * @param orgId  网关注入的当前激活组织 ID 请求头
+     * @return 当前激活组织下的用户最新画像
      */
     @GetMapping("/me")
     public R<SystemRbacService.UserProfile> me(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
+            @RequestHeader(value = AuthHeaderConstants.HEADER_ORG_ID, required = false) String orgId
     ) {
-        return R.ok(rbacService.getUserProfile(userId));
+        UUID activeOrgId = null;
+        if (orgId != null && !orgId.isBlank()) {
+            try {
+                activeOrgId = UUID.fromString(orgId.trim());
+            } catch (IllegalArgumentException ignored) {
+                activeOrgId = null;
+            }
+        }
+        return R.ok(rbacService.getUserProfile(userId, activeOrgId));
     }
 
     /**

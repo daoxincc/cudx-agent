@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 角色、功能权限与技能授权白名单管理接口。
@@ -39,11 +40,27 @@ public class SystemRoleController {
     /**
      * 新增角色请求参数。
      *
-     * @param roleCode    角色编码
-     * @param roleName    角色名称
-     * @param description 角色描述
+     * @param roleCode     角色编码
+     * @param roleName     角色名称
+     * @param description  角色描述
+     * @param dataScope    数据权限范围（默认 ORG_AND_CHILD）
+     * @param customOrgIds 自定义数据权限组织 ID 列表
      */
-    public record CreateRoleRequest(String roleCode, String roleName, String description) {}
+    public record CreateRoleRequest(
+            String roleCode,
+            String roleName,
+            String description,
+            String dataScope,
+            List<UUID> customOrgIds
+    ) {}
+
+    /**
+     * 更新角色数据权限范围请求参数。
+     *
+     * @param dataScope    目标数据权限范围（ALL/ORG_AND_CHILD/CUSTOM/ORG/SELF）
+     * @param customOrgIds 自定义数据权限组织 ID 列表
+     */
+    public record UpdateRoleDataScopeRequest(String dataScope, List<UUID> customOrgIds) {}
 
     /**
      * 更新角色技能白名单请求参数。
@@ -86,7 +103,27 @@ public class SystemRoleController {
             @RequestBody CreateRoleRequest req
     ) {
         rbacService.requireAdminOrPermission(rolesHeader, "sys:role:create");
-        return R.ok(rbacService.createRole(req.roleCode(), req.roleName(), req.description()));
+        return R.ok(rbacService.createRole(new SystemRbacService.CreateRoleCommand(
+                req.roleCode(), req.roleName(), req.description(), req.dataScope(), req.customOrgIds()
+        )));
+    }
+
+    /**
+     * 更新指定角色的数据权限范围及自定义组织集合。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @param roleCode    目标角色编码
+     * @param req         数据权限配置请求体
+     * @return 更新后的角色信息
+     */
+    @PutMapping("/{roleCode}/data-scope")
+    public R<SystemRbacService.RoleItem> updateRoleDataScope(
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
+            @PathVariable String roleCode,
+            @RequestBody UpdateRoleDataScopeRequest req
+    ) {
+        rbacService.requireAdminOrPermission(rolesHeader, "sys:role:edit", "sys:role:auth", "sys:role:manage");
+        return R.ok(rbacService.updateRoleDataScope(roleCode, req.dataScope(), req.customOrgIds()));
     }
 
     /**

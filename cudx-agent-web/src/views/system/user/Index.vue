@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { systemApi, type RoleItem, type SystemUserItem } from '../../../api/system'
+import { systemApi, type OrgTreeNode, type RoleItem, type SystemUserItem } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
@@ -12,13 +12,15 @@ import UserForm from './Form.vue'
 const authStore = useAuthStore()
 
 const roles = ref<RoleItem[]>([])
+const orgTree = ref<OrgTreeNode[]>([])
 const tableRef = ref<InstanceType<typeof CudxTable<SystemUserItem>> | null>(null)
 const formRef = ref<InstanceType<typeof UserForm> | null>(null)
 
 const query = reactive({
   keyword: '',
   status: '' as '' | 'ACTIVE' | 'DISABLED',
-  roleCode: ''
+  roleCode: '',
+  orgId: ''
 })
 
 const roleNameMap = computed(() => {
@@ -64,7 +66,12 @@ async function handleDeleteUser(user: SystemUserItem) {
 }
 
 onMounted(async () => {
-  roles.value = await systemApi.listRoles().catch(() => [])
+  const [roleList, orgs] = await Promise.all([
+    systemApi.listRoles().catch(() => []),
+    systemApi.listOrgTree().catch(() => [])
+  ])
+  roles.value = roleList
+  orgTree.value = orgs
 })
 </script>
 
@@ -103,6 +110,19 @@ onMounted(async () => {
           <el-option label="启用" value="ACTIVE" />
           <el-option label="禁用" value="DISABLED" />
         </el-select>
+        <el-tree-select
+          v-model="query.orgId"
+          :data="orgTree"
+          node-key="id"
+          :props="{ label: 'orgName', children: 'children' }"
+          check-strictly
+          default-expand-all
+          clearable
+          filterable
+          placeholder="所属组织"
+          style="width: 190px"
+          @change="search"
+        />
         <el-select
           v-model="query.roleCode"
           placeholder="所属角色"
@@ -130,13 +150,19 @@ onMounted(async () => {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="已绑定角色" min-width="200">
+      <el-table-column label="组织与任职" min-width="260">
         <template #default="{ row }">
           <div class="tag-list">
-            <el-tag v-for="rc in row.roleCodes" :key="rc" size="small" effect="plain">
-              {{ roleNameMap[rc] ? `${roleNameMap[rc]} (${rc})` : rc }}
+            <el-tag
+              v-for="a in row.assignments || []"
+              :key="`${a.orgId}-${a.roleCode}`"
+              size="small"
+              :type="a.primary ? 'primary' : 'info'"
+              effect="plain"
+            >
+              {{ a.orgName }} · {{ roleNameMap[a.roleCode] || a.roleCode }}{{ a.primary ? ' (主)' : '' }}
             </el-tag>
-            <span v-if="!row.roleCodes || row.roleCodes.length === 0" class="muted-text">未分配</span>
+            <span v-if="!row.assignments || row.assignments.length === 0" class="muted-text">未分配</span>
           </div>
         </template>
       </el-table-column>
@@ -152,7 +178,7 @@ onMounted(async () => {
       </el-table-column>
     </CudxTable>
 
-    <UserForm ref="formRef" :roles="roles" @submitted="handleFormSubmitted" />
+    <UserForm ref="formRef" :roles="roles" :org-tree="orgTree" @submitted="handleFormSubmitted" />
   </CudxPage>
 </template>
 

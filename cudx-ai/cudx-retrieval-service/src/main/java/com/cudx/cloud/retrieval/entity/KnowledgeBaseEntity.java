@@ -20,6 +20,8 @@ public class KnowledgeBaseEntity {
     private UUID id;
     /** 租户 ID */
     private String tenantId;
+    /** 归属组织 ID */
+    private UUID orgId;
     /** 用户 ID */
     private String userId;
     /** 知识库名称 */

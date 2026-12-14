@@ -1,9 +1,22 @@
 package com.cudx.cloud.common.security;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /**
- * 当前请求的已认证用户上下文（由网关注入的统一身份与权限请求头解析生成）。
+ * 当前请求的已认证用户上下文（由网关注入的统一身份、激活组织与权限请求头解析生成）。
+ *
+ * @param userId        用户主键 ID
+ * @param username      登录用户名
+ * @param tenantId      租户标识
+ * @param roles         当前激活组织下的角色编码集合
+ * @param permissions   当前激活组织下的功能权限码集合
+ * @param admin         当前激活组织下是否具备管理员角色
+ * @param activeOrgId   当前激活组织 UUID 字符串
+ * @param activeOrgCode 当前激活组织编码
+ * @param dataScope     当前激活组织下生效的数据权限范围
+ * @param allowedOrgIds 当前激活组织下允许访问的组织 UUID 字符串集合
  */
 public record UserContext(
         String userId,
@@ -11,8 +24,26 @@ public record UserContext(
         String tenantId,
         Set<String> roles,
         Set<String> permissions,
-        boolean admin
+        boolean admin,
+        String activeOrgId,
+        String activeOrgCode,
+        DataScopeType dataScope,
+        Set<String> allowedOrgIds
 ) {
+    /**
+     * 向后兼容构造器（未携带组织与数据权限信息时默认最小权限 {@link DataScopeType#SELF}）。
+     */
+    public UserContext(
+            String userId,
+            String username,
+            String tenantId,
+            Set<String> roles,
+            Set<String> permissions,
+            boolean admin) {
+        this(userId, username, tenantId, roles, permissions, admin,
+                null, null, admin ? DataScopeType.ALL : DataScopeType.SELF, Set.of());
+    }
+
     /**
      * 判断当前上下文是否包含有效已认证用户。
      *
@@ -23,7 +54,69 @@ public record UserContext(
     }
 
     /**
-     * 判断当前用户是否具备指定权限码中的任意一项。
+     * 解析当前激活组织 ID 为 {@link UUID}，为空或非法时返回 {@code null}。
+     *
+     * @return 激活组织 UUID
+     */
+    public UUID activeOrgUuid() {
+        if (activeOrgId == null || activeOrgId.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(activeOrgId.trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 解析允许访问的组织 ID 集合为 {@link UUID} 集合。
+     *
+     * @return 允许访问的组织 UUID 集合
+     */
+    public Set<UUID> allowedOrgUuids() {
+        Set<UUID> result = new LinkedHashSet<>();
+        if (allowedOrgIds != null) {
+            for (String id : allowedOrgIds) {
+                if (id != null && !id.isBlank()) {
+                    try {
+                        result.add(UUID.fromString(id.trim()));
+                    } catch (IllegalArgumentException ignored) {
+                        // 忽略非法 UUID
+                    }
+                }
+            }
+        }
+        UUID active = activeOrgUuid();
+        if (result.isEmpty() && active != null && effectiveDataScope() != DataScopeType.SELF) {
+            result.add(active);
+        }
+        return Set.copyOf(result);
+    }
+
+    /**
+     * 获取当前有效数据权限范围（当前激活组织具备管理员身份时视为 {@link DataScopeType#ALL}）。
+     *
+     * @return 有效数据权限枚举
+     */
+    public DataScopeType effectiveDataScope() {
+        if (admin) {
+            return DataScopeType.ALL;
+        }
+        return dataScope != null ? dataScope : DataScopeType.SELF;
+    }
+
+    /**
+     * 判断当前激活组织下是否可访问本租户全部组织数据。
+     *
+     * @return 可访问全部组织返回 {@code true}
+     */
+    public boolean canAccessAllOrgs() {
+        return effectiveDataScope() == DataScopeType.ALL;
+    }
+
+    /**
+     * 判断当前激活组织下是否具备指定权限码中的任意一项。
      *
      * @param required 所需权限码列表
      * @return 具备任一权限（或入参为空）返回 {@code true}，否则返回 {@code false}
@@ -44,7 +137,7 @@ public record UserContext(
     }
 
     /**
-     * 判断当前用户是否同时具备指定的全部权限码。
+     * 判断当前激活组织下是否同时具备指定的全部权限码。
      *
      * @param required 所需权限码列表
      * @return 全部满足（或入参为空）返回 {@code true}，否则返回 {@code false}

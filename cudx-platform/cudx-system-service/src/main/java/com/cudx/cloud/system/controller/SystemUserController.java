@@ -43,18 +43,20 @@ public class SystemUserController {
     /**
      * 新增用户请求参数。
      *
-     * @param username  登录用户名
-     * @param password  初始密码
-     * @param nickname  用户昵称
-     * @param email     电子邮箱
-     * @param roleCodes 初始绑定的角色编码列表
+     * @param username    登录用户名
+     * @param password    初始密码
+     * @param nickname    用户昵称
+     * @param email       电子邮箱
+     * @param roleCodes   兼容旧版：仅传角色编码列表
+     * @param assignments 推荐新版：多组织任职配置列表
      */
     public record CreateUserRequest(
             String username,
             String password,
             String nickname,
             String email,
-            List<String> roleCodes
+            List<String> roleCodes,
+            List<SystemRbacService.UserAssignmentCommand> assignments
     ) {}
 
     /**
@@ -73,7 +75,14 @@ public class SystemUserController {
     ) {}
 
     /**
-     * 更新用户角色绑定请求参数。
+     * 更新用户多组织任职请求参数。
+     *
+     * @param assignments 目标任职列表
+     */
+    public record UpdateUserAssignmentsRequest(List<SystemRbacService.UserAssignmentCommand> assignments) {}
+
+    /**
+     * 更新用户角色绑定请求参数（兼容旧接口）。
      *
      * @param roleCodes 目标角色编码列表
      */
@@ -128,7 +137,7 @@ public class SystemUserController {
     ) {
         rbacService.requireAdminOrPermission(rolesHeader, "sys:user:create");
         return R.ok(rbacService.createUser(new SystemRbacService.CreateUserCommand(
-                req.username(), req.password(), req.nickname(), req.email(), req.roleCodes()
+                req.username(), req.password(), req.nickname(), req.email(), req.roleCodes(), req.assignments()
         )));
     }
 
@@ -154,7 +163,25 @@ public class SystemUserController {
     }
 
     /**
-     * 全量替换指定用户的角色绑定关系。
+     * 全量替换指定用户的多组织任职绑定关系（用户-组织-角色三元关系）。
+     *
+     * @param rolesHeader 当前用户角色列表请求头
+     * @param id          用户 ID
+     * @param req         多组织任职配置请求体
+     * @return 更新后的任职详情列表
+     */
+    @PutMapping("/users/{id}/assignments")
+    public R<List<SystemRbacService.UserAssignmentItem>> updateUserAssignments(
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
+            @PathVariable UUID id,
+            @RequestBody UpdateUserAssignmentsRequest req
+    ) {
+        rbacService.requireAdminOrPermission(rolesHeader, "sys:user:edit");
+        return R.ok(rbacService.updateUserAssignments(id, req.assignments()));
+    }
+
+    /**
+     * 全量替换指定用户的角色绑定关系（兼容旧接口）。
      *
      * @param rolesHeader 当前用户角色列表请求头
      * @param id          用户 ID

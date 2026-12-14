@@ -6,6 +6,10 @@ import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.dto.CitationItem;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.DataScopeValidator;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.retrieval.client.EmbeddingClient;
 import com.cudx.cloud.retrieval.client.RerankClient;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
@@ -101,22 +105,42 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.objectMapper = objectMapper;
     }
 
-    /** 查询所有知识库及其切块策略、文档/切片统计 */
+    /** 查询所有知识库及其切块策略、文档/切片统计（受当前激活组织数据权限约束） */
     @Override
     public List<Map<String, Object>> listKnowledgeBases() {
-        return kbMapper.selectKnowledgeBasesWithStats();
+        List<Map<String, Object>> all = kbMapper.selectKnowledgeBasesWithStats();
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated() || ctx.canAccessAllOrgs()) {
+            return all;
+        }
+        Set<UUID> allowedOrgs = ctx.allowedOrgUuids();
+        UUID activeOrg = ctx.activeOrgUuid();
+        DataScopeType scope = ctx.effectiveDataScope();
+        return all.stream().filter(row -> {
+            Object rawOrg = row.get("org_id");
+            UUID rowOrg = rawOrg instanceof UUID u ? u : (rawOrg != null ? UUID.fromString(rawOrg.toString()) : null);
+            String rowUser = row.get("user_id") != null ? row.get("user_id").toString() : null;
+            if (scope == DataScopeType.SELF) {
+                boolean sameUser = ctx.userId().equals(rowUser);
+                boolean sameOrg = rowOrg == null || rowOrg.equals(activeOrg);
+                return sameUser && sameOrg;
+            }
+            return rowOrg == null || allowedOrgs.contains(rowOrg);
+        }).toList();
     }
 
-    /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符） */
+    /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符，并自动归属当前激活组织） */
     @Override
     public UUID createKnowledgeBase(CreateKbCommand cmd) {
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
+        UserContext ctx = UserContextHolder.get();
         KnowledgeBaseEntity entity = new KnowledgeBaseEntity();
         CudxBeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreNullValue(true));
         entity.setId(id);
-        entity.setTenantId("default");
-        entity.setUserId("default_user");
+        entity.setTenantId(ctx != null && ctx.tenantId() != null ? ctx.tenantId() : "default");
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
+        entity.setUserId(ctx != null && ctx.isAuthenticated() ? ctx.userId() : "default_user");
         entity.setDescription(cmd.description() != null ? cmd.description() : "");
         entity.setChunkStrategy(normalizeStrategy(cmd.chunkStrategy()));
         entity.setChunkDelimiter(cmd.chunkDelimiter() != null ? cmd.chunkDelimiter() : "");
@@ -131,6 +155,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /** 更新知识库切块策略与参数 */
     @Override
     public void updateKnowledgeBaseConfig(UUID kbId, UpdateKbConfigCommand cmd) {
+        KnowledgeBaseEntity existing = kbMapper.selectById(kbId);
+        if (existing != null) {
+            DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getUserId());
+        }
         LambdaUpdateWrapper<KnowledgeBaseEntity> uw = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now());
@@ -145,6 +173,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteKnowledgeBase(UUID kbId) {
+        KnowledgeBaseEntity existing = kbMapper.selectById(kbId);
+        if (existing != null) {
+            DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getUserId());
+        }
         chunkMapper.deleteByKbId(kbId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>().eq(DocumentFileEntity::getKbId, kbId));
         kbMapper.deleteById(kbId);

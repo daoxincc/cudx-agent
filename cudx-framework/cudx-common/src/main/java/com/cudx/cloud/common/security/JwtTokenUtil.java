@@ -28,17 +28,7 @@ public final class JwtTokenUtil {
     private JwtTokenUtil() {}
 
     /**
-     * 解析后的 JWT 身份与权限声明对象。
-     *
-     * @param userId            用户唯一标识
-     * @param username          登录用户名
-     * @param nickname          用户昵称
-     * @param tenantId          所属租户标识
-     * @param roles             角色编码列表
-     * @param permissions       功能权限码列表
-     * @param isAdmin           是否为管理员
-     * @param issuedAtEpochSec  签发时间（Epoch 秒）
-     * @param expiresAtEpochSec 过期时间（Epoch 秒）
+     * 解析后的 JWT 身份、激活组织与权限声明对象。
      */
     public record JwtClaims(
             String userId,
@@ -49,8 +39,30 @@ public final class JwtTokenUtil {
             List<String> permissions,
             boolean isAdmin,
             long issuedAtEpochSec,
-            long expiresAtEpochSec
+            long expiresAtEpochSec,
+            String activeOrgId,
+            String activeOrgCode,
+            String dataScope,
+            List<String> allowedOrgIds
     ) {
+        /**
+         * 向后兼容 9 参构造器（未包含组织上下文声明）。
+         */
+        public JwtClaims(
+                String userId,
+                String username,
+                String nickname,
+                String tenantId,
+                List<String> roles,
+                List<String> permissions,
+                boolean isAdmin,
+                long issuedAtEpochSec,
+                long expiresAtEpochSec
+        ) {
+            this(userId, username, nickname, tenantId, roles, permissions, isAdmin,
+                    issuedAtEpochSec, expiresAtEpochSec, "", "", isAdmin ? "ALL" : "SELF", List.of());
+        }
+
         /**
          * 将角色列表拼接为逗号分隔的请求头字符串。
          *
@@ -67,6 +79,15 @@ public final class JwtTokenUtil {
          */
         public String permissionsHeaderValue() {
             return permissions == null || permissions.isEmpty() ? "" : String.join(",", permissions);
+        }
+
+        /**
+         * 将允许访问的组织 ID 列表拼接为逗号分隔的请求头字符串。
+         *
+         * @return 逗号分隔的组织 ID 字符串
+         */
+        public String allowedOrgIdsHeaderValue() {
+            return allowedOrgIds == null || allowedOrgIds.isEmpty() ? "" : String.join(",", allowedOrgIds);
         }
     }
 

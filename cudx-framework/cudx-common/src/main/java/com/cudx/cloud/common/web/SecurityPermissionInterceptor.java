@@ -6,6 +6,7 @@ import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -129,9 +130,24 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         }
         Set<String> roles = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_USER_ROLES), true);
         Set<String> permissions = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_USER_PERMISSIONS), false);
-        boolean admin = "true".equalsIgnoreCase(request.getHeader(AuthHeaderConstants.HEADER_USER_ADMIN))
-                || roles.contains("ADMIN");
-        return new UserContext(userId, username, tenantId, roles, permissions, admin);
+        boolean admin = "true".equalsIgnoreCase(request.getHeader(AuthHeaderConstants.HEADER_USER_ADMIN));
+        String activeOrgId = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_ORG_ID));
+        String activeOrgCode = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_ORG_CODE));
+        String rawDataScope = request.getHeader(AuthHeaderConstants.HEADER_DATA_SCOPE);
+        DataScopeType dataScope = (rawDataScope == null || rawDataScope.isBlank())
+                ? (admin ? DataScopeType.ALL : DataScopeType.SELF)
+                : DataScopeType.fromString(rawDataScope);
+        Set<String> allowedOrgIds = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS), false);
+        return new UserContext(
+                userId, username, tenantId, roles, permissions, admin,
+                activeOrgId, activeOrgCode, dataScope, allowedOrgIds);
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     /**
