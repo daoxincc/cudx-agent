@@ -28,7 +28,6 @@ public class FileObjectEntity {
     private Long sizeBytes;
     private String sha256;
     private String bizType;
-    private String bizId;
     private String accessLevel;
     private String uploadStatus;
     private String uploaderId;

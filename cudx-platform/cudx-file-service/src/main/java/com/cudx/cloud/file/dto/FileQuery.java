@@ -19,11 +19,6 @@ public class FileQuery {
     private String bizType;
 
     /**
-     * 业务单据 ID 过滤。
-     */
-    private String bizId;
-
-    /**
      * 访问级别过滤（{@code PUBLIC} / {@code PRIVATE}）。
      */
     private String accessLevel;

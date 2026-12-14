@@ -22,9 +22,11 @@ import com.cudx.cloud.file.dto.FileUploadCommand;
 import com.cudx.cloud.file.dto.PresignDownloadResponse;
 import com.cudx.cloud.file.dto.PresignUploadRequest;
 import com.cudx.cloud.file.dto.PresignUploadResponse;
+import com.cudx.cloud.file.entity.FileBizRelationEntity;
 import com.cudx.cloud.file.entity.FileObjectEntity;
 import com.cudx.cloud.file.enums.FileAccessLevel;
 import com.cudx.cloud.file.enums.FileUploadStatus;
+import com.cudx.cloud.file.mapper.FileBizRelationMapper;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.FileStorageService;
 import io.minio.BucketExistsArgs;
@@ -81,6 +83,7 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final MinioClient minioPresignClient;
     private final MinioProperties minioProperties;
     private final FileObjectMapper fileObjectMapper;
+    private final FileBizRelationMapper fileBizRelationMapper;
     private final AuditReporter auditReporter;
     private final Set<String> ensuredBuckets = ConcurrentHashMap.newKeySet();
 
@@ -98,12 +101,14 @@ public class FileStorageServiceImpl implements FileStorageService {
             @Qualifier("minioPresignClient") MinioClient minioPresignClient,
             MinioProperties minioProperties,
             FileObjectMapper fileObjectMapper,
+            FileBizRelationMapper fileBizRelationMapper,
             AuditReporter auditReporter
     ) {
         this.minioClient = minioClient;
         this.minioPresignClient = minioPresignClient;
         this.minioProperties = minioProperties;
         this.fileObjectMapper = fileObjectMapper;
+        this.fileBizRelationMapper = fileBizRelationMapper;
         this.auditReporter = auditReporter;
     }
 
@@ -168,7 +173,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setSizeBytes(file.getSize());
         entity.setSha256(sha256);
         entity.setBizType(bizType);
-        entity.setBizId(command != null ? StrUtil.trimToNull(command.getBizId()) : null);
         entity.setAccessLevel(accessLevel);
         entity.setUploadStatus(STATUS_READY);
         entity.setUploaderId(user != null ? user.userId() : null);
@@ -265,7 +269,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setSizeBytes(Math.max(declaredSize, 0L));
         entity.setSha256(sha256 != null ? sha256.toLowerCase(Locale.ROOT) : null);
         entity.setBizType(bizType);
-        entity.setBizId(StrUtil.trimToNull(request.bizId()));
         entity.setAccessLevel(accessLevel);
         entity.setUploadStatus(STATUS_UPLOADING);
         entity.setUploaderId(user != null ? user.userId() : null);
@@ -396,9 +399,6 @@ public class FileStorageServiceImpl implements FileStorageService {
             if (StrUtil.isNotBlank(query.getBizType())) {
                 wrapper.eq(FileObjectEntity::getBizType, query.getBizType().trim().toUpperCase(Locale.ROOT));
             }
-            if (StrUtil.isNotBlank(query.getBizId())) {
-                wrapper.eq(FileObjectEntity::getBizId, query.getBizId().trim());
-            }
             if (StrUtil.isNotBlank(query.getAccessLevel())) {
                 wrapper.eq(FileObjectEntity::getAccessLevel, query.getAccessLevel().trim().toUpperCase(Locale.ROOT));
             }
@@ -428,6 +428,13 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setDeleted(true);
         entity.setUpdatedAt(OffsetDateTime.now());
         fileObjectMapper.updateById(entity);
+
+        // 同步清理已软删除文件在业务关联中间表中的残留引用
+        fileBizRelationMapper.delete(
+                new LambdaQueryWrapper<FileBizRelationEntity>()
+                        .eq(FileBizRelationEntity::getTenantId, entity.getTenantId())
+                        .eq(FileBizRelationEntity::getFileId, entity.getId())
+        );
 
         // 仅当同一对象键无其他未删除记录引用时，再清理 MinIO 底层文件
         Long activeRefCount = fileObjectMapper.selectCount(
@@ -689,7 +696,6 @@ public class FileStorageServiceImpl implements FileStorageService {
                 entity.getSizeBytes(),
                 entity.getSha256(),
                 entity.getBizType(),
-                entity.getBizId(),
                 entity.getAccessLevel(),
                 entity.getUploadStatus(),
                 entity.getUploaderId(),
@@ -716,7 +722,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         map.put("contentType", entity.getContentType());
         map.put("sizeBytes", entity.getSizeBytes());
         map.put("bizType", entity.getBizType());
-        map.put("bizId", entity.getBizId());
         map.put("accessLevel", entity.getAccessLevel());
         map.put("uploadStatus", entity.getUploadStatus());
         return map;

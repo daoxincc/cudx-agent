@@ -19,7 +19,6 @@ export interface FileObjectItem {
   sizeBytes: number
   sha256?: string | null
   bizType: string
-  bizId?: string | null
   accessLevel: FileAccessLevel
   uploadStatus: FileUploadStatus
   uploaderId?: string | null
@@ -33,7 +32,6 @@ export interface FileObjectItem {
 export interface FileListParams {
   keyword?: string
   bizType?: string
-  bizId?: string
   accessLevel?: FileAccessLevel | ''
   page?: number
   pageSize?: number
@@ -41,7 +39,6 @@ export interface FileListParams {
 
 export interface FileUploadOptions {
   bizType?: string
-  bizId?: string
   accessLevel?: FileAccessLevel
   remark?: string
 }
@@ -51,7 +48,6 @@ export interface PresignUploadPayload {
   contentType?: string
   sizeBytes?: number
   bizType?: string
-  bizId?: string
   accessLevel?: FileAccessLevel
   sha256?: string
   remark?: string
@@ -98,7 +94,6 @@ export const fileApi = {
     const qs = new URLSearchParams()
     if (params?.keyword?.trim()) qs.set('keyword', params.keyword.trim())
     if (params?.bizType) qs.set('bizType', params.bizType)
-    if (params?.bizId?.trim()) qs.set('bizId', params.bizId.trim())
     if (params?.accessLevel) qs.set('accessLevel', params.accessLevel)
     if (params?.page) qs.set('page', String(params.page))
     if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
@@ -111,7 +106,6 @@ export const fileApi = {
     const form = new FormData()
     form.append('file', file)
     if (options?.bizType) form.append('bizType', options.bizType)
-    if (options?.bizId) form.append('bizId', options.bizId)
     if (options?.accessLevel) form.append('accessLevel', options.accessLevel)
     if (options?.remark) form.append('remark', options.remark)
     return uploadFormData<FileObjectItem>('/api/v1/files/upload', form)
@@ -142,7 +136,6 @@ export const fileApi = {
       contentType: file.type || 'application/octet-stream',
       sizeBytes: file.size,
       bizType: options?.bizType,
-      bizId: options?.bizId,
       accessLevel: options?.accessLevel,
       sha256,
       remark: options?.remark

@@ -14,11 +14,6 @@ public class FileUploadCommand {
     private String bizType;
 
     /**
-     * 关联业务单据 ID（可选）。
-     */
-    private String bizId;
-
-    /**
      * 访问级别（{@code PRIVATE} 私有鉴权访问 / {@code PUBLIC} 公开免登录预览），默认 {@code PRIVATE}。
      */
     private String accessLevel;

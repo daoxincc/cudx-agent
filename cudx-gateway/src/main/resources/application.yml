@@ -150,6 +150,7 @@ cudx:
     blocked-internal-paths:
       - /api/v1/audit/internal/**
       - /api/v1/system/internal/**
+      - /api/v1/files/internal/**
     # 免登录放行白名单路径（支持 Ant 通配符，可在 Nacos cudx-gateway.yaml 中覆盖维护）
     whitelist:
       - /api/v1/auth/login

@@ -16,7 +16,6 @@ import java.util.UUID;
  * @param sizeBytes    文件字节大小
  * @param sha256       文件内容 SHA-256 摘要
  * @param bizType      业务分类
- * @param bizId        关联业务单据 ID
  * @param accessLevel  访问级别（PUBLIC / PRIVATE）
  * @param uploadStatus 上传状态（UPLOADING / READY）
  * @param uploaderId   上传人用户 ID
@@ -37,7 +36,6 @@ public record FileObjectVO(
         Long sizeBytes,
         String sha256,
         String bizType,
-        String bizId,
         String accessLevel,
         String uploadStatus,
         String uploaderId,

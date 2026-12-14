@@ -471,7 +471,6 @@ CREATE TABLE IF NOT EXISTS file_storage.file_object (
     size_bytes     BIGINT       NOT NULL DEFAULT 0,
     sha256         VARCHAR(64),
     biz_type       VARCHAR(64)  NOT NULL DEFAULT 'GENERAL',
-    biz_id         VARCHAR(128),
     access_level   VARCHAR(16)  NOT NULL DEFAULT 'PRIVATE',
     upload_status  VARCHAR(16)  NOT NULL DEFAULT 'READY',
     uploader_id    VARCHAR(64),
@@ -488,11 +487,29 @@ CREATE INDEX IF NOT EXISTS idx_file_object_tenant_created
     ON file_storage.file_object (tenant_id, deleted, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_file_object_org
     ON file_storage.file_object (tenant_id, org_id, deleted, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_file_object_biz
-    ON file_storage.file_object (tenant_id, biz_type, biz_id);
+CREATE INDEX IF NOT EXISTS idx_file_object_biz_type
+    ON file_storage.file_object (tenant_id, biz_type);
 CREATE INDEX IF NOT EXISTS idx_file_object_sha256
     ON file_storage.file_object (tenant_id, sha256)
     WHERE sha256 IS NOT NULL AND deleted = FALSE;
+
+CREATE TABLE IF NOT EXISTS file_storage.file_biz_relation (
+    id          UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    file_id     UUID         NOT NULL,
+    biz_type    VARCHAR(64)  NOT NULL,
+    biz_id      VARCHAR(128) NOT NULL,
+    biz_field   VARCHAR(64)  NOT NULL DEFAULT 'DEFAULT',
+    sort_order  INT          NOT NULL DEFAULT 0,
+    created_by  VARCHAR(64),
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, biz_type, biz_id, biz_field, file_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_file_biz_rel_biz
+    ON file_storage.file_biz_relation (tenant_id, biz_type, biz_id, biz_field, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_file_biz_rel_file
+    ON file_storage.file_biz_relation (tenant_id, file_id);
 
 -- =====================================================================
 -- 6. 初始种子数据（全部幂等写入，开箱即用）

@@ -15,8 +15,6 @@ const props = withDefaults(
     mode?: 'proxy' | 'presign'
     /** 业务分类标识 */
     bizType?: string
-    /** 关联业务单据 ID */
-    bizId?: string
     /** 访问级别 */
     accessLevel?: FileAccessLevel
     /** 备注信息 */
@@ -63,7 +61,6 @@ async function handleHttpRequest(options: UploadRequestOptions) {
   try {
     const uploadOpts = {
       bizType: props.bizType,
-      bizId: props.bizId,
       accessLevel: props.accessLevel,
       remark: props.remark
     }
