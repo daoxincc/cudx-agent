@@ -11,7 +11,7 @@ import {
   fetchDataChangeAudits,
   type DataChangeAuditItem
 } from '../../../api/audit'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 
 defineOptions({ name: 'AuditDataChangesView' })
 

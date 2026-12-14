@@ -1,4 +1,4 @@
-import { request } from './http'
+import { request, withEncryptFields } from '../utils/http'
 
 export interface MenuTreeNode {
   id: string
@@ -50,6 +50,7 @@ export const authApi = {
   login: (username: string, password: string) =>
     request<LoginResult>('/api/v1/auth/login', {
       method: 'POST',
+      headers: withEncryptFields('password'),
       body: JSON.stringify({ username, password }),
       silent: true,
       skipAuthRedirect: true
@@ -65,6 +66,7 @@ export const authApi = {
   changePassword: (oldPassword: string, newPassword: string) =>
     request<void>('/api/v1/auth/password', {
       method: 'POST',
+      headers: withEncryptFields(['oldPassword', 'newPassword']),
       body: JSON.stringify({ oldPassword, newPassword })
     }),
   /** 标准 OAuth2 Authorization Code + PKCE 换取令牌 */

@@ -1,4 +1,4 @@
-import { request } from './http'
+import { request } from '../utils/http'
 
 export interface SkillSummary {
   name: string

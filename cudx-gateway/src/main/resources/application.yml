@@ -38,6 +38,7 @@ spring:
                 exposedHeaders:
                   - X-Refresh-Token
                   - X-Trace-Id
+                  - X-Crypto-Key-Invalid
                   - Content-Disposition
                 allowCredentials: true
           httpclient:

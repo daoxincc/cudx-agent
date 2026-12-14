@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi, type OrgTreeNode } from '../../../api/system'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import OrgForm from './Form.vue'

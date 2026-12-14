@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { systemApi } from '../../../api/system'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
 
 const emit = defineEmits<{

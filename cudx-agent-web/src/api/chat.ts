@@ -1,4 +1,4 @@
-import { ApiError, buildAuthHeaders, executeFetch, handleApiError, request, throwHttpError } from './http'
+import { ApiError, buildAuthHeaders, executeFetch, handleApiError, request, throwHttpError } from '../utils/http'
 
 export interface ChatSession {
   id: string

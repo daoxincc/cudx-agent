@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authApi } from '../../../api/auth'
-import { setAccessToken, setRefreshToken } from '../../../api/http'
+import { setAccessToken, setRefreshToken } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
 

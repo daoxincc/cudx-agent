@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { systemApi, type OrgTreeNode } from '../../../api/system'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import BizUserSelector from '../../../components/BizUserSelector.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
 

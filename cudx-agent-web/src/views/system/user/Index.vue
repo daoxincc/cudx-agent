@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi, type RoleItem, type SystemUserItem } from '../../../api/system'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
 import CudxPage from '../../../components/CudxPage.vue'

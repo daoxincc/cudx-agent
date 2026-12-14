@@ -9,7 +9,7 @@ import {
   type RagDebugHit,
   type RagDebugResponse
 } from '../../../api/kb'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import KbForm from './Form.vue'
 

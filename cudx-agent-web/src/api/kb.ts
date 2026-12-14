@@ -1,4 +1,4 @@
-import { request, uploadFormData } from './http'
+import { request, uploadFormData } from '../utils/http'
 
 export interface KnowledgeBase {
   id: string

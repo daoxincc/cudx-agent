@@ -1,4 +1,4 @@
-import { request, type PageResult } from './http'
+import { request, withEncryptFields, type PageResult } from '../utils/http'
 import type { MenuTreeNode } from './auth'
 
 export interface UserQueryParams {
@@ -96,11 +96,21 @@ export const systemApi = {
     nickname: string
     email?: string
     roleCodes: string[]
-  }) => request<SystemUserItem>('/api/v1/system/users', { method: 'POST', body: JSON.stringify(body) }),
+  }) =>
+    request<SystemUserItem>('/api/v1/system/users', {
+      method: 'POST',
+      headers: withEncryptFields('password'),
+      body: JSON.stringify(body)
+    }),
   updateUser: (
     id: string,
     body: { nickname?: string; email?: string; status?: 'ACTIVE' | 'DISABLED'; newPassword?: string }
-  ) => request<void>(`/api/v1/system/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  ) =>
+    request<void>(`/api/v1/system/users/${id}`, {
+      method: 'PUT',
+      headers: withEncryptFields('newPassword'),
+      body: JSON.stringify(body)
+    }),
   updateUserRoles: (id: string, roleCodes: string[]) =>
     request<string[]>(`/api/v1/system/users/${id}/roles`, {
       method: 'PUT',

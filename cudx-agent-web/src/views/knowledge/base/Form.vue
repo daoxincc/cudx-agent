@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { kbApi } from '../../../api/kb'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{

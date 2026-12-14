@@ -4,7 +4,7 @@ import { ElMessage, type ElTree } from 'element-plus'
 import type { MenuTreeNode } from '../../../api/auth'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
 import { systemApi, type RoleItem } from '../../../api/system'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
 
 const emit = defineEmits<{

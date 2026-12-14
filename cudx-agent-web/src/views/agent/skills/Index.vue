@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { skillsApi, type SkillDetail, type SkillSummary } from '../../../api/skills'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
 import CudxPage from '../../../components/CudxPage.vue'
 

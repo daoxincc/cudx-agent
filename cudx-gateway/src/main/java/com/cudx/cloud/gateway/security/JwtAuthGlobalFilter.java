@@ -124,6 +124,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         return path.equals("/api/v1/auth/login")
                 || path.equals("/api/v1/auth/refresh")
                 || path.equals("/api/v1/auth/logout")
+                || path.equals("/api/v1/crypto/public-key")
                 || path.equals("/login")
                 || path.startsWith("/oauth2/")
                 || path.startsWith("/.well-known/")

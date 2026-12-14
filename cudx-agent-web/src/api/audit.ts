@@ -1,4 +1,4 @@
-import { downloadFile, request, type PageResult } from './http'
+import { downloadFile, request, type PageResult } from '../utils/http'
 
 export interface FieldDiffItem {
   field: string

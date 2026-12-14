@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { modelApi, type ModelDefinition, type ModelProvider } from '../../../api/model'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import ProviderForm from './ProviderForm.vue'
 import ModelForm from './ModelForm.vue'

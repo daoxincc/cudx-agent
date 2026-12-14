@@ -2,7 +2,7 @@
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { setUnauthorizedHandler } from './api/http'
+import { setUnauthorizedHandler } from './utils/http'
 import { useAuthStore } from './stores/auth'
 import { resetDynamicRoutes } from './router'
 

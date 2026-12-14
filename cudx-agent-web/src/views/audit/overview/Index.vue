@@ -18,7 +18,7 @@ import {
   type AuditDashboardStats,
   type IntegrityVerifyResult
 } from '../../../api/audit'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 
 defineOptions({ name: 'AuditOverviewView' })
 

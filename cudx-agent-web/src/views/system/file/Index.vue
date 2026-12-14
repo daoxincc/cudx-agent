@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fileApi, type FileAccessLevel, type FileObjectItem } from '../../../api/file'
-import { showApiError } from '../../../api/http'
+import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'

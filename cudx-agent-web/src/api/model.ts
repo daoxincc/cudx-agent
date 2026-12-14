@@ -1,4 +1,4 @@
-import { request } from './http'
+import { request, withEncryptFields } from '../utils/http'
 
 export interface ModelDefinition {
   id: string
@@ -25,7 +25,11 @@ export interface ModelProvider {
 export const modelApi = {
   listProviders: () => request<ModelProvider[]>('/api/v1/models/providers'),
   createProvider: (body: { name: string; providerType: string; baseUrl: string; apiKey: string }) =>
-    request<{ id: string }>('/api/v1/models/providers', { method: 'POST', body: JSON.stringify(body) }),
+    request<{ id: string }>('/api/v1/models/providers', {
+      method: 'POST',
+      headers: withEncryptFields('apiKey'),
+      body: JSON.stringify(body)
+    }),
   deleteProvider: (id: string) => request<void>(`/api/v1/models/providers/${id}`, { method: 'DELETE' }),
   syncOllama: (id: string) => request<string[]>(`/api/v1/models/providers/${id}/sync-ollama`, { method: 'POST' }),
 
