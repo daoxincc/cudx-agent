@@ -40,6 +40,7 @@
         <skywalking-toolkit.version>9.4.0</skywalking-toolkit.version>
         <hutool.version>5.8.35</hutool.version>
         <minio.version>8.5.17</minio.version>
+        <p6spy.version>3.9.1</p6spy.version>
     </properties>
 
     <dependencyManagement>
@@ -140,6 +141,11 @@
                 <groupId>io.minio</groupId>
                 <artifactId>minio</artifactId>
                 <version>${minio.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p6spy</groupId>
+                <artifactId>p6spy</artifactId>
+                <version>${p6spy.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

@@ -66,8 +66,9 @@ com.cudx.cloud.<module>
    - 业务 CRUD、分页、聚合查询（`SUM` / `GROUP BY`）与 `pgvector` 向量检索统一通过 MyBatis-Plus Mapper（`LambdaQueryWrapper` / `@Select`）完成；
    - 禁止使用 `.last("LIMIT " + n)` 字符串拼接 SQL，分页与限量查询一律使用 `selectPage(new Page<>(1, n, false), wrapper)`；
    - 禁止 `SELECT *`。
-5. **开发环境 SQL 日志**：
-   - `cudx-common-mybatis` 默认配置 `Slf4jImpl`；各数据库服务在 `logback-spring.xml` 的 `<springProfile name="!prod">` 中开启 `com.cudx.cloud.<module>.mapper` 为 `DEBUG`，使 SQL 日志携带 `[服务名]` 与 `[TID:<TraceId>]`，`prod` 环境自动静默。
+5. **开发环境 SQL 日志（P6Spy）**：
+   - `cudx-common-mybatis` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；
+   - 开发环境可通过 `cudx.mybatis.p6spy.enabled=false` 按需关闭；`prod` 环境不装配 P6Spy 代理，零性能开销。
 
 ### 2.3 阿里巴巴 Java 开发手册（P3C）强制落地项
 
