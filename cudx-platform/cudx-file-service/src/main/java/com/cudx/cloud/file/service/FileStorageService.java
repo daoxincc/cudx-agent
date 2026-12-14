@@ -2,7 +2,7 @@ package com.cudx.cloud.file.service;
 
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.file.dto.FileDownloadStream;
-import com.cudx.cloud.file.dto.FileObjectVO;
+import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.file.dto.FileQuery;
 import com.cudx.cloud.file.dto.FileUploadCommand;
 import com.cudx.cloud.file.dto.PresignDownloadResponse;

@@ -23,6 +23,22 @@
             <artifactId>cudx-common-mybatis</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-platform-admin-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-retrieval-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-system-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-audit-api</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

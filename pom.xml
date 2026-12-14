@@ -99,6 +99,31 @@
                 <version>${project.version}</version>
             </dependency>
             <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-system-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-file-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-audit-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-platform-admin-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-retrieval-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
                 <version>${mybatis-plus.version}</version>

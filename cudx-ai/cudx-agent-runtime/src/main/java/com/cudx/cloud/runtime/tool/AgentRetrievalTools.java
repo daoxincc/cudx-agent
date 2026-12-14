@@ -1,6 +1,6 @@
 package com.cudx.cloud.runtime.tool;
 
-import com.cudx.cloud.common.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 

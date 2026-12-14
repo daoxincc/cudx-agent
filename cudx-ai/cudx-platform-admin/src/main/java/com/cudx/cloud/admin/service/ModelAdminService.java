@@ -1,6 +1,6 @@
 package com.cudx.cloud.admin.service;
 
-import com.cudx.cloud.common.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 
 import java.util.List;
 import java.util.Map;

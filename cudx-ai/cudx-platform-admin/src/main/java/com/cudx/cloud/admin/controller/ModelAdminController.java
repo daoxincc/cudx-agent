@@ -3,7 +3,7 @@ package com.cudx.cloud.admin.controller;
 import com.cudx.cloud.admin.enums.ModelType;
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.RequirePermission;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;

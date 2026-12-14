@@ -5,9 +5,9 @@ import com.cudx.cloud.audit.dto.DataChangeQuery;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.common.api.PageResult;
-import com.cudx.cloud.common.audit.AgentAuditEventRequest;
+import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.common.audit.AuditDiffUtil;
-import com.cudx.cloud.common.audit.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;

@@ -1,7 +1,7 @@
 package com.cudx.cloud.auth.security;
 
-import com.cudx.cloud.auth.client.SystemAuthClient;
-import com.cudx.cloud.auth.dto.SystemUserAuthDTO;
+import com.cudx.cloud.api.system.client.SystemAuthClient;
+import com.cudx.cloud.api.system.dto.SystemUserAuthDTO;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.enums.EnableStatus;
 import org.springframework.http.HttpStatus;

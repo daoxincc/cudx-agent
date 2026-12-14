@@ -1,7 +1,8 @@
 package com.cudx.cloud.runtime.security;
 
+import com.cudx.cloud.api.system.client.SystemRbacClient;
+import com.cudx.cloud.api.system.dto.AllowedSkillsPayload;
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.runtime.client.SystemRbacHttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -12,7 +13,7 @@ import java.util.Set;
 /**
  * 运行期角色技能鉴权客户端。
  * <p>
- * 通过声明式 {@link SystemRbacHttpClient} 调用 {@code cudx-system-service} 解析当前用户角色集合对应的已授权技能白名单，
+ * 通过声明式 {@link SystemRbacClient} 调用 {@code cudx-system-service} 解析当前用户角色集合对应的已授权技能白名单，
  * 采用 Fail-Closed（最小权限）策略：未传角色、角色未赋权或鉴权服务异常时均返回空集。
  */
 @Service
@@ -20,14 +21,14 @@ public class RoleSkillAuthClient {
 
     private static final Logger log = LoggerFactory.getLogger(RoleSkillAuthClient.class);
 
-    private final SystemRbacHttpClient systemClient;
+    private final SystemRbacClient systemClient;
 
     /**
      * 构造运行期角色技能鉴权客户端。
      *
      * @param systemClient 系统 RBAC 服务声明式 HTTP 客户端
      */
-    public RoleSkillAuthClient(SystemRbacHttpClient systemClient) {
+    public RoleSkillAuthClient(SystemRbacClient systemClient) {
         this.systemClient = systemClient;
     }
 
@@ -72,12 +73,12 @@ public class RoleSkillAuthClient {
             return SkillAccessScope.empty();
         }
         try {
-            R<SystemRbacHttpClient.AllowedSkillsPayload> resp =
+            R<AllowedSkillsPayload> resp =
                     systemClient.resolveAllowedSkills(rolesHeader.trim());
             if (resp == null || resp.data() == null) {
                 return SkillAccessScope.empty();
             }
-            SystemRbacHttpClient.AllowedSkillsPayload payload = resp.data();
+            AllowedSkillsPayload payload = resp.data();
             Set<String> allowed = payload.skillNames() != null
                     ? new LinkedHashSet<>(payload.skillNames())
                     : Set.of();

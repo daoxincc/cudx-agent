@@ -1,10 +1,10 @@
 package com.cudx.cloud.file.service;
 
-import com.cudx.cloud.file.dto.FileBizBatchQueryRequest;
-import com.cudx.cloud.file.dto.FileBizBindRequest;
+import com.cudx.cloud.api.file.dto.FileBizBatchQueryRequest;
+import com.cudx.cloud.api.file.dto.FileBizBindRequest;
 import com.cudx.cloud.file.dto.FileBizQueryRequest;
-import com.cudx.cloud.file.dto.FileBizRelationVO;
-import com.cudx.cloud.file.dto.FileBizUnbindRequest;
+import com.cudx.cloud.api.file.dto.FileBizRelationVO;
+import com.cudx.cloud.api.file.dto.FileBizUnbindRequest;
 
 import java.util.List;
 import java.util.Map;

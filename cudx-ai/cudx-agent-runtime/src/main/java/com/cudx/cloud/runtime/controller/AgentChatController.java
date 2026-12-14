@@ -1,12 +1,12 @@
 package com.cudx.cloud.runtime.controller;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.audit.AgentAuditEventRequest;
-import com.cudx.cloud.common.audit.AuditReporter;
+import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
+import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
 import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
-import com.cudx.cloud.common.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;

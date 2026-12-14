@@ -1,6 +1,6 @@
 package com.cudx.cloud.retrieval.service;
 
-import com.cudx.cloud.common.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
 
 import java.util.List;
 import java.util.Map;

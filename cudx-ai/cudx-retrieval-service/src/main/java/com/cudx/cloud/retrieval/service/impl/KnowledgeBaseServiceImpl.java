@@ -5,7 +5,7 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.cudx.cloud.common.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;

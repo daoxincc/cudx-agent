@@ -1,6 +1,6 @@
 package com.cudx.cloud.auth.service.impl;
 
-import com.cudx.cloud.auth.client.SystemAuthClient;
+import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.auth.dto.OAuth2LoginResponse;
 import com.cudx.cloud.auth.dto.OAuth2TokenResponse;
 import com.cudx.cloud.auth.security.CudxUserDetails;

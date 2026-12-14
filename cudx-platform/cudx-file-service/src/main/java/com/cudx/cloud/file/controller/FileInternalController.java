@@ -1,11 +1,11 @@
 package com.cudx.cloud.file.controller;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.file.dto.FileBizBatchQueryRequest;
-import com.cudx.cloud.file.dto.FileBizBindRequest;
+import com.cudx.cloud.api.file.dto.FileBizBatchQueryRequest;
+import com.cudx.cloud.api.file.dto.FileBizBindRequest;
 import com.cudx.cloud.file.dto.FileBizQueryRequest;
-import com.cudx.cloud.file.dto.FileBizRelationVO;
-import com.cudx.cloud.file.dto.FileBizUnbindRequest;
+import com.cudx.cloud.api.file.dto.FileBizRelationVO;
+import com.cudx.cloud.api.file.dto.FileBizUnbindRequest;
 import com.cudx.cloud.file.service.FileBizRelationService;
 import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.web.bind.annotation.GetMapping;

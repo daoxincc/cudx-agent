@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cudx.cloud</groupId>
+        <artifactId>cudx-ai</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>cudx-ai-api</artifactId>
+    <packaging>pom</packaging>
+    <name>cudx-ai-api</name>
+    <description>CUDX AI 核心服务层内部接口契约聚合模块（platform-admin / retrieval）</description>
+
+    <modules>
+        <module>cudx-platform-admin-api</module>
+        <module>cudx-retrieval-api</module>
+    </modules>
+</project>

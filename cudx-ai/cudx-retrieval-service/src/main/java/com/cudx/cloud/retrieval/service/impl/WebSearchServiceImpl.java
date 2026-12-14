@@ -1,6 +1,6 @@
 package com.cudx.cloud.retrieval.service.impl;
 
-import com.cudx.cloud.common.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.retrieval.service.WebSearchService;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.Jsoup;

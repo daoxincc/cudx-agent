@@ -29,9 +29,15 @@
 
 - **`cudx-framework/`**（公共基础组件层，不独立运行）：`cudx-common`、`cudx-common-mybatis`；
 - **`cudx-gateway/`**（统一入口网关，位于顶层）；
-- **`cudx-platform/`**（平台基础服务层，跨业务通用底座）：`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`；
-- **`cudx-ai/`**（AI 核心服务层）：`cudx-platform-admin`、`cudx-agent-runtime`、`cudx-retrieval-service`；
-- **`cudx-biz/`**（外围业务服务层）：承接垂直领域及自定义业务微服务，单模块构建统一使用 `mvn -pl :<artifactId> -am`。
+- **`cudx-platform/`**（平台基础服务层，跨业务通用底座）：
+  - `cudx-platform-api/`（平台底座 API 聚合：`cudx-system-api`、`cudx-file-api`、`cudx-audit-api`）；
+  - `cudx-auth-service`、`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`；
+- **`cudx-ai/`**（AI 核心服务层）：
+  - `cudx-ai-api/`（AI 核心 API 聚合：`cudx-platform-admin-api`、`cudx-retrieval-api`）；
+  - `cudx-platform-admin`、`cudx-agent-runtime`、`cudx-retrieval-service`；
+- **`cudx-biz/`**（外围业务服务层）：
+  - `cudx-biz-api/`（业务服务 API 聚合，承接后续 `cudx-xxx-api`）；
+  - 承接垂直领域及自定义业务微服务，单模块构建统一使用 `mvn -pl :<artifactId> -am`。
 
 根包名统一为 **`com.cudx.cloud`**，新增微服务须按以下标准分层（禁止使用 `api` 替代 `controller`）：
 
@@ -101,8 +107,10 @@ com.cudx.cloud.<module>
 1. **统一响应与 Jackson 3 兼容**：
    - 普通接口统一返回 `R<T>`，分页接口统一返回 `PageResult<T>`；
    - Spring Boot 4.x（Jackson 3）默认开启 `FAIL_ON_NULL_FOR_PRIMITIVES`，请求体 `record` 中所有可选布尔/数值字段必须使用包装类型（`Boolean`、`Integer`）。
-2. **内部微服务调用规范（`@HttpExchange` + `@ImportHttpServices`）**：
-   - 微服务之间的内部 HTTP 调用统一采用 Spring Framework 7 / Boot 4 原生声明式接口 **`@HttpExchange`**（`@GetExchange` / `@PostExchange` 等）并通过 **`@ImportHttpServices` + `RestClientHttpServiceGroupConfigurer`** 按服务分组注册（按需挂载 `LoadBalancerInterceptor`），禁止手写 `RestClient.post().uri(...)` 或手动 `HttpServiceProxyFactory` 样板代码；
+2. **内部微服务调用规范（域内 `*-api` + `@HttpExchange` + `@ImportHttpServices`）**：
+   - 微服务对外暴露的内部 HTTP 接口按所属领域抽离至对应的域内 API 聚合模块（`cudx-platform/cudx-platform-api/`、`cudx-ai/cudx-ai-api/`、`cudx-biz/cudx-biz-api/`），客户端接口统一放在 **`com.cudx.cloud.api.<service>.client`** 包下并标注 `@HttpExchange("http://<nacos-service-name>/...")`，跨服务 DTO 放在 **`com.cudx.cloud.api.<service>.dto`** 包下（服务提供方与调用方共享同一份 DTO，避免重复定义）；
+   - 依赖方向严格单向：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；`cudx-platform` 严禁反向依赖 `cudx-ai-api` 或 `cudx-biz-api`；
+   - `cudx-common` 中的 `ServiceClientConfig` 自动通过 `@ImportHttpServices(group = "internal-services", basePackages = "com.cudx.cloud.**.client")` 扫描并挂载 `LoadBalancerInterceptor`，调用方仅需引入对应的 `cudx-*-api` 依赖即可直接注入使用，禁止手写 `RestClient.post().uri(...)` 或手动 `HttpServiceProxyFactory` 样板代码；
    - 调用外部动态地址第三方服务（Ollama / Rerank / SearXNG / Crawl4AI）时可使用 `RestClient`。
 2. **网关过滤器链顺序**（`cudx-gateway`）：
    - `SkyWalkingTraceIdGlobalFilter`（`HIGHEST_PRECEDENCE`）：优先取 SkyWalking `TraceContext.traceId()`，未挂载 Agent 时通过 Hutool `IdUtil.getSnowflakeNextIdStr()` 生成兜底 TraceId 并写入请求头与响应头 `X-Trace-Id`；

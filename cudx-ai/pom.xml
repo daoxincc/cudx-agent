@@ -16,6 +16,7 @@
     <description>CUDX AI 核心服务层（模型治理、Agent 运行时、知识库 RAG 检索等）</description>
 
     <modules>
+        <module>cudx-ai-api</module>
         <module>cudx-platform-admin</module>
         <module>cudx-agent-runtime</module>
         <module>cudx-retrieval-service</module>

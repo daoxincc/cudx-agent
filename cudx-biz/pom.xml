@@ -16,6 +16,7 @@
     <description>CUDX 外围业务服务层（用于承接垂直领域及自定义业务微服务）</description>
 
     <modules>
+        <module>cudx-biz-api</module>
         <!-- 新增业务微服务时，在此目录创建子模块并注册 <module>cudx-xxx-service</module> -->
     </modules>
 </project>

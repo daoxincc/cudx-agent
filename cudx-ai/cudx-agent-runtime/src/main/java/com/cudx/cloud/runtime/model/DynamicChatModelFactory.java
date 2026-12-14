@@ -1,8 +1,8 @@
 package com.cudx.cloud.runtime.model;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.dto.ModelRuntimeConfig;
-import com.cudx.cloud.runtime.client.PlatformAdminHttpClient;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.client.PlatformAdminClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.ollama.OllamaChatModel;
 import org.springframework.ai.ollama.api.OllamaApi;
@@ -22,14 +22,14 @@ import java.util.UUID;
 @Service
 public class DynamicChatModelFactory {
 
-    private final PlatformAdminHttpClient adminClient;
+    private final PlatformAdminClient adminClient;
 
     /**
      * 构造动态 ChatModel 工厂。
      *
      * @param adminClient 平台控制面声明式 HTTP 客户端
      */
-    public DynamicChatModelFactory(PlatformAdminHttpClient adminClient) {
+    public DynamicChatModelFactory(PlatformAdminClient adminClient) {
         this.adminClient = adminClient;
     }
 

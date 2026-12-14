@@ -2,8 +2,8 @@ package com.cudx.cloud.audit.controller;
 
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.audit.AgentAuditEventRequest;
-import com.cudx.cloud.common.audit.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
+import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.PostMapping;

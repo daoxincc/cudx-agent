@@ -1,7 +1,7 @@
 package com.cudx.cloud.retrieval.controller;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
 import com.cudx.cloud.retrieval.service.KnowledgeBaseService;

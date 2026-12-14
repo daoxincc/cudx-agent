@@ -1,8 +1,8 @@
 package com.cudx.cloud.runtime.tool;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.dto.CitationItem;
-import com.cudx.cloud.runtime.client.RetrievalHttpClient;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.client.RetrievalClient;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -13,20 +13,20 @@ import java.util.UUID;
 /**
  * 检索微服务（{@code cudx-retrieval-service}）内部调用客户端。
  * <p>
- * 通过声明式 {@link RetrievalHttpClient} 调用知识库 Hybrid RAG、
+ * 通过声明式 {@link RetrievalClient} 调用知识库 Hybrid RAG、
  * 自托管 SearXNG 联网搜索及 Crawl4AI / Jsoup 网页正文抓取接口。
  */
 @Service
 public class RetrievalToolClient {
 
-    private final RetrievalHttpClient retrievalClient;
+    private final RetrievalClient retrievalClient;
 
     /**
      * 构造检索微服务内部调用客户端。
      *
      * @param retrievalClient 检索微服务声明式 HTTP 客户端
      */
-    public RetrievalToolClient(RetrievalHttpClient retrievalClient) {
+    public RetrievalToolClient(RetrievalClient retrievalClient) {
         this.retrievalClient = retrievalClient;
     }
 

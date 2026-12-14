@@ -1,5 +1,7 @@
 package com.cudx.cloud.file.dto;
 
+import com.cudx.cloud.api.file.dto.FileObjectVO;
+
 import java.util.UUID;
 
 /**
