@@ -1,0 +1,329 @@
+package com.cudx.cloud.auth.security;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
+import org.springframework.security.oauth2.core.OAuth2RefreshToken;
+import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationCode;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Map;
+
+/**
+ * 基于 Redis 的标准 {@link OAuth2AuthorizationService} 实现。
+ * <p>
+ * 将授权码、Access Token、Refresh Token 与 OIDC ID Token 统一持久化至 Redis（自动 TTL 过期），
+ * 并在保存/移除/撤销时实时同步 {@link OAuth2SessionService} 的 {@code jti} 活跃会话状态，供网关毫秒级校验。
+ */
+@Slf4j
+@Service
+public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationService {
+
+    private static final String KEY_AUTH_PREFIX = "cudx:oauth2:auth:";
+    private static final String KEY_STATE_PREFIX = "cudx:oauth2:state:";
+    private static final String KEY_CODE_PREFIX = "cudx:oauth2:code:";
+    private static final String KEY_ACCESS_PREFIX = "cudx:oauth2:access:";
+    private static final String KEY_REFRESH_PREFIX = "cudx:oauth2:refresh:";
+    private static final String KEY_ID_TOKEN_PREFIX = "cudx:oauth2:id_token:";
+
+    private final StringRedisTemplate redisTemplate;
+    private final OAuth2SessionService sessionService;
+    private final long defaultTtlSeconds;
+
+    /**
+     * 构造方法，注入 Redis 模板、会话管理服务与默认过期时长。
+     *
+     * @param redisTemplate     字符串 Redis 模板
+     * @param sessionService    活跃会话管理服务
+     * @param defaultTtlSeconds 授权记录默认留存时长（秒）
+     */
+    public RedisOAuth2AuthorizationService(
+            StringRedisTemplate redisTemplate,
+            OAuth2SessionService sessionService,
+            @Value("${cudx.oauth2.authorization-ttl-seconds:604800}") long defaultTtlSeconds
+    ) {
+        this.redisTemplate = redisTemplate;
+        this.sessionService = sessionService;
+        this.defaultTtlSeconds = defaultTtlSeconds;
+    }
+
+    /**
+     * 持久化 OAuth2 授权对象至 Redis 并建立各令牌索引，同时同步 {@code jti} 活跃会话状态。
+     *
+     * @param authorization OAuth2 授权对象
+     */
+    @Override
+    public void save(OAuth2Authorization authorization) {
+        if (authorization == null) {
+            return;
+        }
+        Duration ttl = resolveAuthorizationTtl(authorization);
+        String authId = authorization.getId();
+        redisTemplate.opsForValue().set(KEY_AUTH_PREFIX + authId, serialize(authorization), ttl);
+
+        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+        if (state != null && !state.isBlank()) {
+            redisTemplate.opsForValue().set(KEY_STATE_PREFIX + sha256(state), authId, Duration.ofMinutes(10));
+        }
+
+        OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
+        if (code != null) {
+            redisTemplate.opsForValue().set(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()), authId, Duration.ofMinutes(10));
+        }
+
+        OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
+        if (accessToken != null) {
+            Duration accessTtl = resolveTokenTtl(accessToken.getToken().getExpiresAt(), ttl);
+            redisTemplate.opsForValue().set(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()), authId, accessTtl);
+            syncAccessTokenSession(accessToken, authorization.getPrincipalName());
+        }
+
+        OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
+        if (refreshToken != null) {
+            Duration refreshTtl = resolveTokenTtl(refreshToken.getToken().getExpiresAt(), ttl);
+            redisTemplate.opsForValue().set(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()), authId, refreshTtl);
+        }
+
+        OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
+        if (idToken != null) {
+            Duration idTtl = resolveTokenTtl(idToken.getToken().getExpiresAt(), ttl);
+            redisTemplate.opsForValue().set(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()), authId, idTtl);
+        }
+    }
+
+    /**
+     * 从 Redis 移除指定 OAuth2 授权记录与全部索引，并立即撤销关联的 {@code jti} 活跃会话。
+     *
+     * @param authorization OAuth2 授权对象
+     */
+    @Override
+    public void remove(OAuth2Authorization authorization) {
+        if (authorization == null) {
+            return;
+        }
+        redisTemplate.delete(KEY_AUTH_PREFIX + authorization.getId());
+        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+        if (state != null && !state.isBlank()) {
+            redisTemplate.delete(KEY_STATE_PREFIX + sha256(state));
+        }
+        OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
+        if (code != null) {
+            redisTemplate.delete(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()));
+        }
+        OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
+        if (accessToken != null) {
+            redisTemplate.delete(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()));
+            revokeAccessTokenSession(accessToken);
+        }
+        OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
+        if (refreshToken != null) {
+            redisTemplate.delete(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()));
+        }
+        OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
+        if (idToken != null) {
+            redisTemplate.delete(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()));
+        }
+    }
+
+    /**
+     * 按授权 ID 从 Redis 查询授权对象。
+     *
+     * @param id 授权 ID
+     * @return OAuth2 授权对象或 {@code null}
+     */
+    @Override
+    public OAuth2Authorization findById(String id) {
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        String payload = redisTemplate.opsForValue().get(KEY_AUTH_PREFIX + id);
+        return payload != null ? deserialize(payload) : null;
+    }
+
+    /**
+     * 按令牌值与类型从 Redis 索引反查授权对象。
+     *
+     * @param token     令牌原文
+     * @param tokenType 令牌类型（可为空，为空时依次检索所有索引）
+     * @return OAuth2 授权对象或 {@code null}
+     */
+    @Override
+    public OAuth2Authorization findByToken(String token, OAuth2TokenType tokenType) {
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        String hash = sha256(token);
+        String authId;
+        if (tokenType == null) {
+            authId = firstNonNull(
+                    redisTemplate.opsForValue().get(KEY_ACCESS_PREFIX + hash),
+                    redisTemplate.opsForValue().get(KEY_REFRESH_PREFIX + hash),
+                    redisTemplate.opsForValue().get(KEY_CODE_PREFIX + hash),
+                    redisTemplate.opsForValue().get(KEY_STATE_PREFIX + hash),
+                    redisTemplate.opsForValue().get(KEY_ID_TOKEN_PREFIX + hash)
+            );
+        } else if (OAuth2ParameterNames.STATE.equals(tokenType.getValue())) {
+            authId = redisTemplate.opsForValue().get(KEY_STATE_PREFIX + hash);
+        } else if (OAuth2ParameterNames.CODE.equals(tokenType.getValue())) {
+            authId = redisTemplate.opsForValue().get(KEY_CODE_PREFIX + hash);
+        } else if (OAuth2TokenType.ACCESS_TOKEN.equals(tokenType)) {
+            authId = redisTemplate.opsForValue().get(KEY_ACCESS_PREFIX + hash);
+        } else if (OAuth2TokenType.REFRESH_TOKEN.equals(tokenType)) {
+            authId = redisTemplate.opsForValue().get(KEY_REFRESH_PREFIX + hash);
+        } else {
+            authId = redisTemplate.opsForValue().get(KEY_ID_TOKEN_PREFIX + hash);
+        }
+        return authId != null ? findById(authId) : null;
+    }
+
+    /**
+     * 将访问令牌对应的 {@code jti} 同步至 Redis 活跃会话（被撤销时立即删除）。
+     *
+     * @param accessToken   访问令牌包装对象
+     * @param principalName 默认主体标识
+     */
+    private void syncAccessTokenSession(OAuth2Authorization.Token<OAuth2AccessToken> accessToken, String principalName) {
+        Map<String, Object> claims = accessToken.getClaims();
+        if (claims == null) {
+            return;
+        }
+        Object jtiObj = claims.get("jti");
+        if (jtiObj == null) {
+            return;
+        }
+        String jti = jtiObj.toString();
+        String owner = claims.get("sub") != null ? claims.get("sub").toString() : principalName;
+        if (accessToken.isInvalidated()) {
+            sessionService.revokeSession(jti, owner);
+        } else {
+            sessionService.registerSession(jti, owner, accessToken.getToken().getExpiresAt());
+        }
+    }
+
+    /**
+     * 从访问令牌声明中提取 {@code jti} 并撤销活跃会话。
+     *
+     * @param accessToken 访问令牌包装对象
+     */
+    private void revokeAccessTokenSession(OAuth2Authorization.Token<OAuth2AccessToken> accessToken) {
+        Map<String, Object> claims = accessToken.getClaims();
+        if (claims != null && claims.get("jti") != null) {
+            String owner = claims.get("sub") != null ? claims.get("sub").toString() : null;
+            sessionService.revokeSession(claims.get("jti").toString(), owner);
+        }
+    }
+
+    /**
+     * 计算整条授权记录的最大有效留存时长。
+     *
+     * @param authorization OAuth2 授权对象
+     * @return Redis TTL 时长
+     */
+    private Duration resolveAuthorizationTtl(OAuth2Authorization authorization) {
+        Instant maxExpires = null;
+        if (authorization.getRefreshToken() != null && authorization.getRefreshToken().getToken().getExpiresAt() != null) {
+            maxExpires = authorization.getRefreshToken().getToken().getExpiresAt();
+        }
+        if (authorization.getAccessToken() != null && authorization.getAccessToken().getToken().getExpiresAt() != null) {
+            Instant accessExp = authorization.getAccessToken().getToken().getExpiresAt();
+            if (maxExpires == null || accessExp.isAfter(maxExpires)) {
+                maxExpires = accessExp;
+            }
+        }
+        return resolveTokenTtl(maxExpires, Duration.ofSeconds(defaultTtlSeconds));
+    }
+
+    /**
+     * 根据过期时间戳计算剩余 TTL，不足 60 秒时兜底保留 60 秒。
+     *
+     * @param expiresAt 过期时间
+     * @param fallback  兜底时长
+     * @return Redis TTL 时长
+     */
+    private Duration resolveTokenTtl(Instant expiresAt, Duration fallback) {
+        if (expiresAt == null) {
+            return fallback;
+        }
+        long seconds = Duration.between(Instant.now(), expiresAt).getSeconds();
+        return Duration.ofSeconds(Math.max(60L, seconds));
+    }
+
+    /**
+     * 计算令牌的 SHA-256 摘要作为 Redis 索引键后缀。
+     *
+     * @param raw 令牌原文
+     * @return 十六进制 SHA-256 摘要
+     */
+    private String sha256(String raw) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception ex) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", ex);
+        }
+    }
+
+    /**
+     * 返回首个非空字符串。
+     *
+     * @param candidates 候选字符串数组
+     * @return 首个非空值或 {@code null}
+     */
+    private String firstNonNull(String... candidates) {
+        for (String c : candidates) {
+            if (c != null && !c.isBlank()) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 将 {@link OAuth2Authorization} 序列化为 Base64 字符串。
+     *
+     * @param authorization 授权对象
+     * @return Base64 序列化串
+     */
+    private String serialize(OAuth2Authorization authorization) {
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
+             ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+            oos.writeObject(authorization);
+            return Base64.getEncoder().encodeToString(baos.toByteArray());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize OAuth2Authorization for Redis", ex);
+        }
+    }
+
+    /**
+     * 将 Base64 字符串反序列化为 {@link OAuth2Authorization}。
+     *
+     * @param encoded Base64 序列化串
+     * @return OAuth2 授权对象，反序列化异常时返回 {@code null}
+     */
+    private OAuth2Authorization deserialize(String encoded) {
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(Base64.getDecoder().decode(encoded));
+             ObjectInputStream ois = new ObjectInputStream(bais)) {
+            return (OAuth2Authorization) ois.readObject();
+        } catch (Exception ex) {
+            log.warn("Failed to deserialize OAuth2Authorization from Redis: {}", ex.getMessage());
+            return null;
+        }
+    }
+}

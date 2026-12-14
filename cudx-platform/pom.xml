@@ -16,6 +16,7 @@
     <description>CUDX 平台基础服务层（跨业务通用底座：系统权限、文件存储、审计治理等）</description>
 
     <modules>
+        <module>cudx-auth-service</module>
         <module>cudx-system-service</module>
         <module>cudx-file-service</module>
         <module>cudx-audit-service</module>

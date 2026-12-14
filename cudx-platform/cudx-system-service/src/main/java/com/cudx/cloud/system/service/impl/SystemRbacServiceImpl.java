@@ -145,6 +145,38 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     }
 
     /**
+     * 按用户名查询用户认证凭据与角色权限快照（供 {@code cudx-auth-service} 内部调用）。
+     *
+     * @param username 登录用户名
+     * @return 用户认证详情
+     */
+    @Override
+    public UserAuthDetails loadUserAuthByUsername(String username) {
+        if (username == null || username.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "用户名不能为空");
+        }
+        SysUserEntity user = userMapper.selectOne(
+                new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, username.trim())
+        );
+        if (user == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在");
+        }
+        UserProfile profile = buildUserProfile(user);
+        return new UserAuthDetails(
+                user.getId(),
+                user.getTenantId() != null ? user.getTenantId() : DEFAULT_TENANT,
+                user.getUsername(),
+                user.getNickname(),
+                user.getEmail(),
+                user.getPasswordHash(),
+                user.getStatus(),
+                profile.isAdmin(),
+                profile.roles(),
+                profile.permissions()
+        );
+    }
+
+    /**
      * 根据用户 ID 字符串查询有效用户并组装完整用户画像。
      *
      * @param userIdStr 用户 ID 字符串

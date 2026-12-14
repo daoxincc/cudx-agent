@@ -2,12 +2,10 @@ package com.cudx.cloud.gateway.security;
 
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
-import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -41,20 +39,18 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     .getBytes(StandardCharsets.UTF_8);
 
     private static final byte[] FORBIDDEN_INTERNAL_BODY =
-            "{\"code\":403,\"message\":\"禁止从外部网关直接访问内部审计上报接口\",\"data\":null}"
+            "{\"code\":403,\"message\":\"禁止从外部网关直接访问内部服务接口\",\"data\":null}"
                     .getBytes(StandardCharsets.UTF_8);
 
-    private final String jwtSecret;
+    private final OAuth2JwtVerifier jwtVerifier;
 
     /**
      * 构造网关全局 JWT 鉴权过滤器。
      *
-     * @param jwtSecret 用于校验 JWT 签名的密钥
+     * @param jwtVerifier OAuth2 RS256/JWKS + Redis 活跃会话校验器
      */
-    public JwtAuthGlobalFilter(
-            @Value("${cudx.auth.jwt-secret:" + AuthHeaderConstants.DEFAULT_JWT_SECRET + "}") String jwtSecret
-    ) {
-        this.jwtSecret = jwtSecret;
+    public JwtAuthGlobalFilter(OAuth2JwtVerifier jwtVerifier) {
+        this.jwtVerifier = jwtVerifier;
     }
 
     /**
@@ -84,8 +80,8 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 .build();
 
         String path = sanitizedRequest.getURI().getPath();
-        if (path != null && path.startsWith("/api/v1/audit/internal/")) {
-            logWarnWithTrace(exchange, "Blocked external access to internal audit endpoint: method={}, path={}",
+        if (path != null && (path.startsWith("/api/v1/audit/internal/") || path.startsWith("/api/v1/system/internal/"))) {
+            logWarnWithTrace(exchange, "Blocked external access to internal endpoint: method={}, path={}",
                     sanitizedRequest.getMethod(), path);
             return writeForbidden(exchange.getResponse());
         }
@@ -94,29 +90,31 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         }
 
         String token = extractToken(sanitizedRequest);
-        Optional<JwtTokenUtil.JwtClaims> claimsOpt = JwtTokenUtil.parseAndVerify(token, jwtSecret);
-        if (claimsOpt.isEmpty()) {
-            logWarnWithTrace(exchange, "JWT auth rejected: method={}, path={}, hasToken={}",
-                    sanitizedRequest.getMethod(), path, token != null && !token.isBlank());
-            return writeUnauthorized(exchange.getResponse());
-        }
-
-        JwtTokenUtil.JwtClaims claims = claimsOpt.get();
-        exchange.getAttributes().put(AccessLogGlobalFilter.ATTR_AUTH_USER, claims.username());
-        ServerHttpRequest authedRequest = sanitizedRequest.mutate()
-                .header(AuthHeaderConstants.HEADER_USER_ID, claims.userId())
-                .header(AuthHeaderConstants.HEADER_USER_NAME, claims.username())
-                .header(AuthHeaderConstants.HEADER_USER_ROLES, claims.rolesHeaderValue())
-                .header(AuthHeaderConstants.HEADER_USER_PERMISSIONS, claims.permissionsHeaderValue())
-                .header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(claims.isAdmin()))
-                .header(AuthHeaderConstants.HEADER_TENANT_ID, claims.tenantId())
-                .build();
-
-        return chain.filter(exchange.mutate().request(authedRequest).build());
+        return jwtVerifier.verify(token)
+                .map(Optional::of)
+                .defaultIfEmpty(Optional.empty())
+                .flatMap(claimsOpt -> {
+                    if (claimsOpt.isEmpty()) {
+                        logWarnWithTrace(exchange, "JWT auth rejected: method={}, path={}, hasToken={}",
+                                sanitizedRequest.getMethod(), path, token != null && !token.isBlank());
+                        return writeUnauthorized(exchange.getResponse());
+                    }
+                    var claims = claimsOpt.get();
+                    exchange.getAttributes().put(AccessLogGlobalFilter.ATTR_AUTH_USER, claims.username());
+                    ServerHttpRequest authedRequest = sanitizedRequest.mutate()
+                            .header(AuthHeaderConstants.HEADER_USER_ID, claims.userId())
+                            .header(AuthHeaderConstants.HEADER_USER_NAME, claims.username())
+                            .header(AuthHeaderConstants.HEADER_USER_ROLES, claims.rolesHeaderValue())
+                            .header(AuthHeaderConstants.HEADER_USER_PERMISSIONS, claims.permissionsHeaderValue())
+                            .header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(claims.isAdmin()))
+                            .header(AuthHeaderConstants.HEADER_TENANT_ID, claims.tenantId())
+                            .build();
+                    return chain.filter(exchange.mutate().request(authedRequest).build());
+                });
     }
 
     /**
-     * 判断请求路径是否位于免登录白名单中（登录、健康检查、Swagger 文档等）。
+     * 判断请求路径是否位于免登录白名单中（OAuth2 协议端点、登录刷新登出、公开文件、健康检查、Swagger 文档等）。
      *
      * @param path 请求路径
      * @return 命中白名单返回 {@code true}
@@ -124,6 +122,11 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     private boolean isWhitelisted(String path) {
         if (path == null) return false;
         return path.equals("/api/v1/auth/login")
+                || path.equals("/api/v1/auth/refresh")
+                || path.equals("/api/v1/auth/logout")
+                || path.equals("/login")
+                || path.startsWith("/oauth2/")
+                || path.startsWith("/.well-known/")
                 || path.startsWith("/api/v1/files/public/")
                 || path.startsWith("/actuator/")
                 || path.equals("/doc.html")

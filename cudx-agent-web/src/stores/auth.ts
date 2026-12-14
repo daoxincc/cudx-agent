@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { api, getAccessToken, setAccessToken, type MenuTreeNode, type UserProfile } from '../api/client'
+import { setRefreshToken } from '../api/http'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(getAccessToken())
@@ -46,6 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function clearSession() {
     setAccessToken(null)
+    setRefreshToken(null)
     token.value = null
     currentUser.value = null
     dynamicRoutesLoaded.value = false

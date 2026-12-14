@@ -1,0 +1,54 @@
+server:
+  port: ${AUTH_PORT:8098}
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: cudx-auth-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-auth-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=auth_center
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  oauth2:
+    issuer: ${CUDX_OAUTH2_ISSUER:http://localhost:8090}
+    default-web-client-id: ${CUDX_OAUTH2_WEB_CLIENT_ID:cudx-web}
+    authorization-ttl-seconds: ${CUDX_OAUTH2_AUTH_TTL_SECONDS:604800}
+  openapi:
+    title: CUDX 认证授权中心 API
+    description: 标准 OAuth2 / OIDC 授权服务器（RS256 JWKS、Redis 令牌与在线会话管理）
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

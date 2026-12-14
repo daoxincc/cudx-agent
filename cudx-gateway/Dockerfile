@@ -16,6 +16,7 @@ COPY cudx-framework/cudx-common/pom.xml ./cudx-framework/cudx-common/
 COPY cudx-framework/cudx-common-mybatis/pom.xml ./cudx-framework/cudx-common-mybatis/
 COPY cudx-gateway/pom.xml ./cudx-gateway/
 COPY cudx-platform/pom.xml ./cudx-platform/
+COPY cudx-platform/cudx-auth-service/pom.xml ./cudx-platform/cudx-auth-service/
 COPY cudx-platform/cudx-system-service/pom.xml ./cudx-platform/cudx-system-service/
 COPY cudx-platform/cudx-file-service/pom.xml ./cudx-platform/cudx-file-service/
 COPY cudx-platform/cudx-audit-service/pom.xml ./cudx-platform/cudx-audit-service/

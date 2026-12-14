@@ -58,21 +58,16 @@ public class AuthController {
     }
 
     /**
-     * 获取当前登录用户信息并在响应头刷新最新 JWT 令牌。
+     * 获取当前登录用户信息（基于数据库最新角色、权限与动态菜单树）。
      *
-     * @param userId   网关注入的当前用户 ID 请求头
-     * @param response HTTP 响应对象，用于回写 {@code X-Refresh-Token} 响应头
+     * @param userId 网关注入的当前用户 ID 请求头
      * @return 当前登录用户最新画像
      */
     @GetMapping("/me")
     public R<SystemRbacService.UserProfile> me(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
-            jakarta.servlet.http.HttpServletResponse response
+            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId
     ) {
-        SystemRbacService.LoginResult refreshed = rbacService.refreshSession(userId);
-        // 通过响应头自动同步包含最新角色与权限的 JWT，避免权限变更后刷新页面仍携带旧 Token 触发 403
-        response.setHeader("X-Refresh-Token", refreshed.accessToken());
-        return R.ok(refreshed.user());
+        return R.ok(rbacService.getUserProfile(userId));
     }
 
     /**

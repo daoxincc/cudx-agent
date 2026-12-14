@@ -1,0 +1,32 @@
+package com.cudx.cloud.auth.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * OAuth2 用户授权同意记录实体（对应 {@code auth_center.oauth2_authorization_consent}）。
+ */
+@Data
+@TableName("auth_center.oauth2_authorization_consent")
+public class OAuth2AuthorizationConsentEntity {
+
+    @TableId(type = IdType.INPUT)
+    private UUID id;
+
+    @TableField("registered_client_id")
+    private String registeredClientId;
+
+    @TableField("principal_name")
+    private String principalName;
+
+    private String authorities;
+
+    @TableField("created_at")
+    private OffsetDateTime createdAt;
+}

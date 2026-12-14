@@ -3,7 +3,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authApi } from '../../../api/auth'
-import { setAccessToken } from '../../../api/http'
+import { setAccessToken, setRefreshToken } from '../../../api/http'
 import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
 
@@ -27,6 +27,7 @@ async function handleLogin() {
   try {
     const result = await authApi.login(form.username.trim(), form.password)
     setAccessToken(result.accessToken)
+    setRefreshToken(result.refreshToken || null)
     authStore.setUserSession(result.user)
     const firstPath = registerDynamicRoutes(result.user.menus || [])
     authStore.markRoutesLoaded(true)

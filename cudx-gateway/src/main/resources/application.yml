@@ -7,6 +7,13 @@ spring:
   config:
     import:
       - optional:nacos:cudx-gateway.yaml?group=CUDX_COMMON
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
   cloud:
     compatibility-verifier:
       enabled: false
@@ -46,10 +53,14 @@ spring:
               uri: lb://cudx-platform-admin
               predicates:
                 - Path=/api/v1/models/**,/api/v1/skills/**,/api/v1/prompts/**
+            - id: cudx-auth-service
+              uri: lb://cudx-auth-service
+              predicates:
+                - Path=/oauth2/**,/.well-known/**,/login,/userinfo,/api/v1/auth/login,/api/v1/auth/refresh,/api/v1/auth/logout,/api/v1/auth/sessions/**
             - id: cudx-system-service
               uri: lb://cudx-system-service
               predicates:
-                - Path=/api/v1/auth/**,/api/v1/system/**,/api/v1/roles/**
+                - Path=/api/v1/auth/me,/api/v1/auth/password,/api/v1/system/**,/api/v1/roles/**
             - id: cudx-mcp-hub
               uri: lb://cudx-mcp-hub
               predicates:
@@ -67,6 +78,12 @@ spring:
               predicates:
                 - Path=/api/v1/files/**
             # OpenAPI 3 / Knife4j 网关聚合文档路由
+            - id: openapi-auth-service
+              uri: lb://cudx-auth-service
+              predicates:
+                - Path=/cudx-auth-service/v3/api-docs,/cudx-auth-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
             - id: openapi-system-service
               uri: lb://cudx-system-service
               predicates:
@@ -110,6 +127,8 @@ springdoc:
     tags-sorter: alpha
     operations-sorter: alpha
     urls:
+      - name: 认证授权中心 (cudx-auth-service)
+        url: /cudx-auth-service/v3/api-docs
       - name: 系统管理服务 (cudx-system-service)
         url: /cudx-system-service/v3/api-docs
       - name: 平台管理服务 (cudx-platform-admin)

@@ -90,7 +90,8 @@ flowchart LR
 
 | 模块 | 端口 | Schema | 职责 |
 | :--- | :---: | :--- | :--- |
-| `cudx-gateway` | `8090` | - | Spring Cloud Gateway 统一网关、JWT 鉴权与伪造头剥离、真实 IP / TraceId 透传、访问日志、WebFlux 全局异常处理、Knife4j 聚合文档、SSE 无缓冲透传 |
+| `cudx-gateway` | `8090` | - | Spring Cloud Gateway 统一网关、RS256 JWKS 验签 + Redis 活跃会话校验、真实 IP / TraceId 透传、访问日志、WebFlux 全局异常处理、Knife4j 聚合文档、SSE 无缓冲透传 |
+| `cudx-auth-service` | `8098` | `auth_center` | 标准 OAuth2 / OIDC 授权中心（Spring Security 7）：`authorization_code` (PKCE) / `refresh_token` / `client_credentials` / 密码模式、RS256 JWKS、Redis 令牌与在线会话撤销 |
 | `cudx-system-service` | `8095` | `system_admin` | 用户管理、角色授权、菜单与按钮权限树、角色技能赋权、组织机构树、JWT 认证、Redis 用户名缓存 |
 | `cudx-platform-admin` | `8091` | `platform_admin` | OpenAI 兼容 / 本地 Ollama 供应商与模型定义管理、Ollama 能力自动探测同步、运行期模型配置下发 |
 | `cudx-agent-runtime` | `8092` | `agent_runtime` | Agent 执行引擎、多轮对话上下文窗口、SSE 流式输出与思考过程分离、会话管理、受控技能与工具调用 |
@@ -162,12 +163,13 @@ mvn -B clean install -DskipTests
 随后按顺序启动各微服务（IDE 启动或 `java -jar`）：
 
 1. `CudxSystemApplication` (`8095`)
-2. `CudxAuditApplication` (`8096`)
-3. `CudxFileApplication` (`8097`)
-4. `CudxPlatformAdminApplication` (`8091`)
-5. `CudxRetrievalApplication` (`8093`)
-6. `CudxAgentRuntimeApplication` (`8092`)
-7. `CudxGatewayApplication` (`8090`)
+2. `CudxAuthApplication` (`8098`)
+3. `CudxAuditApplication` (`8096`)
+4. `CudxFileApplication` (`8097`)
+5. `CudxPlatformAdminApplication` (`8091`)
+6. `CudxRetrievalApplication` (`8093`)
+7. `CudxAgentRuntimeApplication` (`8092`)
+8. `CudxGatewayApplication` (`8090`)
 
 > - **聚合接口文档（Knife4j）**：`http://localhost:8090/doc.html`
 > - **开发模式（默认）**：控制台打印 MyBatis-Plus SQL 调试日志。
@@ -199,6 +201,7 @@ pnpm run dev
 
 ```bash
 docker build -f cudx-gateway/Dockerfile -t cudx-gateway:latest .
+docker build -f cudx-platform/cudx-auth-service/Dockerfile -t cudx-auth-service:latest .
 docker build -f cudx-platform/cudx-system-service/Dockerfile -t cudx-system-service:latest .
 docker build -f cudx-platform/cudx-audit-service/Dockerfile -t cudx-audit-service:latest .
 docker build -f cudx-platform/cudx-file-service/Dockerfile -t cudx-file-service:latest .
@@ -248,6 +251,7 @@ cudx-agent/
 │   └── cudx-common-mybatis/           # 公共 MyBatis-Plus Starter（PostgreSQL 分页 / UUID / SQL 日志）
 ├── cudx-gateway/                      # 统一网关（JWT / TraceId / RealIP / AccessLog / WebFlux 全局异常处理）
 ├── cudx-platform/                     # 平台基础服务层（跨业务通用底座）
+│   ├── cudx-auth-service/             # 标准 OAuth2 / OIDC 授权中心（RS256 JWKS + Redis 令牌与会话撤销）
 │   ├── cudx-system-service/           # 系统管理与 RBAC（用户 / 角色 / 菜单 / 组织机构 / 技能授权）
 │   ├── cudx-file-service/             # 统一文件存储服务（MinIO 中转上传 / 预签名直传秒传 / 元数据治理）
 │   └── cudx-audit-service/            # 合规审计中心（数据变更 Diff / Agent 轨迹 / 告警 / 归档导出）

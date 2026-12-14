@@ -85,6 +85,41 @@ public interface SystemRbacService {
     ) {}
 
     /**
+     * 仅供内部认证服务（{@code cudx-auth-service}）使用的用户认证凭据与权限快照。
+     *
+     * @param id           用户主键 ID
+     * @param tenantId     租户标识
+     * @param username     登录用户名
+     * @param nickname     用户昵称
+     * @param email        电子邮箱
+     * @param passwordHash 密码哈希值
+     * @param status       账号状态（ACTIVE/DISABLED）
+     * @param isAdmin      是否为管理员
+     * @param roles        角色编码列表
+     * @param permissions  功能权限码列表
+     */
+    record UserAuthDetails(
+            UUID id,
+            String tenantId,
+            String username,
+            String nickname,
+            String email,
+            String passwordHash,
+            String status,
+            boolean isAdmin,
+            List<String> roles,
+            List<String> permissions
+    ) {}
+
+    /**
+     * 按用户名查询用户认证凭据与角色权限快照（供 {@code cudx-auth-service} 内部调用）。
+     *
+     * @param username 登录用户名
+     * @return 用户认证详情，用户不存在时抛出 404
+     */
+    UserAuthDetails loadUserAuthByUsername(String username);
+
+    /**
      * 用户列表展示项。
      *
      * @param id        用户主键 ID

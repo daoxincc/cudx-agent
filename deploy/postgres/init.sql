@@ -21,6 +21,7 @@ CREATE SCHEMA IF NOT EXISTS agent_runtime;
 CREATE SCHEMA IF NOT EXISTS retrieval;
 CREATE SCHEMA IF NOT EXISTS audit_center;
 CREATE SCHEMA IF NOT EXISTS file_storage;
+CREATE SCHEMA IF NOT EXISTS auth_center;
 
 -- =====================================================================
 -- 1. platform_admin（模型供应商与模型定义）
@@ -586,5 +587,79 @@ VALUES
     ('30000000-0000-0000-0000-000000000003', 'default', 'CUDX_RD_AI', 'AI 智能体研发部',   '30000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000001,30000000-0000-0000-0000-000000000002', (SELECT id FROM system_admin.sys_user WHERE username = 'dev'   LIMIT 1), '010-88880011', 'ai@cudx.local',  11, 'ACTIVE', '负责 Agent 与 RAG 引擎研发'),
     ('30000000-0000-0000-0000-000000000004', 'default', 'CUDX_OPS',   '运营管理中心',      '30000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001',                                   (SELECT id FROM system_admin.sys_user WHERE username = 'admin' LIMIT 1), '010-88880002', 'ops@cudx.local', 20, 'ACTIVE', '平台运营与客户支持')
 ON CONFLICT (org_code) DO NOTHING;
+
+-- =====================================================================
+-- 7. auth_center（OAuth2 / OIDC 授权中心元数据，无物理外键；Token/会话存 Redis）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS auth_center.oauth2_registered_client (
+    id                            UUID          PRIMARY KEY DEFAULT uuidv7(),
+    client_id                     VARCHAR(100)  NOT NULL,
+    client_id_issued_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    client_secret                 VARCHAR(200),
+    client_secret_expires_at      TIMESTAMPTZ,
+    client_name                   VARCHAR(200)  NOT NULL,
+    client_authentication_methods VARCHAR(1000) NOT NULL,
+    authorization_grant_types     VARCHAR(1000) NOT NULL,
+    redirect_uris                 VARCHAR(2000),
+    post_logout_redirect_uris     VARCHAR(2000),
+    scopes                        VARCHAR(1000) NOT NULL,
+    access_token_ttl_seconds      INTEGER       NOT NULL DEFAULT 7200,
+    refresh_token_ttl_seconds     INTEGER       NOT NULL DEFAULT 604800,
+    require_proof_key             BOOLEAN       NOT NULL DEFAULT FALSE,
+    require_authorization_consent BOOLEAN       NOT NULL DEFAULT FALSE,
+    enabled                       BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_registered_client_id
+    ON auth_center.oauth2_registered_client (client_id);
+
+CREATE TABLE IF NOT EXISTS auth_center.oauth2_authorization_consent (
+    id                   UUID          PRIMARY KEY DEFAULT uuidv7(),
+    registered_client_id VARCHAR(100)  NOT NULL,
+    principal_name       VARCHAR(200)  NOT NULL,
+    authorities          VARCHAR(1000) NOT NULL,
+    created_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_consent_client_principal
+    ON auth_center.oauth2_authorization_consent (registered_client_id, principal_name);
+
+-- 7.1 默认 OAuth2 客户端种子数据
+INSERT INTO auth_center.oauth2_registered_client
+    (id, client_id, client_secret, client_name, client_authentication_methods, authorization_grant_types,
+     redirect_uris, post_logout_redirect_uris, scopes, access_token_ttl_seconds, refresh_token_ttl_seconds,
+     require_proof_key, require_authorization_consent, enabled)
+VALUES
+    ('40000000-0000-0000-0000-000000000001',
+     'cudx-web',
+     '{noop}cudx-web-secret',
+     'CUDX Agent Web 工作台',
+     'none,client_secret_basic,client_secret_post',
+     'authorization_code,refresh_token,urn:ietf:params:oauth:grant-type:password',
+     'http://localhost:5173/oauth2/callback,http://localhost:8090/oauth2/callback',
+     'http://localhost:5173/login',
+     'openid,profile,cudx.all',
+     7200,
+     604800,
+     FALSE,
+     FALSE,
+     TRUE),
+    ('40000000-0000-0000-0000-000000000002',
+     'cudx-service-client',
+     '{noop}cudx-service-secret',
+     'CUDX 内部及第三方机密客户端',
+     'client_secret_basic,client_secret_post',
+     'client_credentials,refresh_token',
+     '',
+     '',
+     'cudx.internal,cudx.all',
+     7200,
+     604800,
+     FALSE,
+     FALSE,
+     TRUE)
+ON CONFLICT (client_id) DO NOTHING;
 
 COMMIT;

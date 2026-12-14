@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Expand, Fold } from '@element-plus/icons-vue'
 import { authApi } from '../api/auth'
-import { showApiError } from '../api/http'
+import { getRefreshToken, showApiError } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import { resetDynamicRoutes } from '../router'
 import SidebarMenuItem from '../components/SidebarMenuItem.vue'
@@ -65,7 +65,12 @@ async function handleChangePassword() {
   }
 }
 
-function handleLogout() {
+async function handleLogout() {
+  try {
+    await authApi.logout(getRefreshToken())
+  } catch {
+    // 即使网络异常也继续清理本地会话
+  }
   resetDynamicRoutes()
   authStore.clearSession()
   router.replace('/login')

@@ -38,14 +38,18 @@ export interface RequestOptions extends RequestInit {
   errorMessage?: string
   /** 收到 401 时是否跳过自动退出登录回调（如登录接口本身） */
   skipAuthRedirect?: boolean
+  /** 内部标记：是否已通过 Refresh Token 自动重试过一次 */
+  _retried?: boolean
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const TOKEN_STORAGE_KEY = 'cudx_access_token'
+const REFRESH_TOKEN_STORAGE_KEY = 'cudx_refresh_token'
 const UNAUTHORIZED_REDIRECT_COOLDOWN_MS = 1500
 
 let unauthorizedHandler: (() => void) | null = null
 let lastUnauthorizedAt = 0
+let activeRefreshPromise: Promise<string | null> | null = null
 
 export function getAccessToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY)
@@ -59,18 +63,72 @@ export function setAccessToken(token: string | null) {
   }
 }
 
+export function getRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
+}
+
+export function setRefreshToken(token: string | null) {
+  if (token) {
+    localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token)
+  } else {
+    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
+  }
+}
+
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   unauthorizedHandler = fn
 }
 
 export function notifyUnauthorized() {
   setAccessToken(null)
+  setRefreshToken(null)
   const now = Date.now()
   if (now - lastUnauthorizedAt < UNAUTHORIZED_REDIRECT_COOLDOWN_MS) {
     return
   }
   lastUnauthorizedAt = now
   unauthorizedHandler?.()
+}
+
+/**
+ * 使用 OAuth2 Refresh Token 单飞无感续期（并发 401 共用同一个刷新请求）。
+ */
+async function tryRefreshOAuth2Token(): Promise<string | null> {
+  const refreshToken = getRefreshToken()
+  if (!refreshToken) {
+    return null
+  }
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = (async () => {
+      try {
+        const res = await fetch('/api/v1/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken })
+        })
+        if (!res.ok) {
+          return null
+        }
+        const json = (await res.json()) as ApiResponse<{
+          accessToken?: string
+          refreshToken?: string
+        }>
+        if (!json || json.code !== 0 || !json.data?.accessToken) {
+          return null
+        }
+        setAccessToken(json.data.accessToken)
+        if (json.data.refreshToken) {
+          setRefreshToken(json.data.refreshToken)
+        }
+        return json.data.accessToken
+      } catch {
+        return null
+      } finally {
+        activeRefreshPromise = null
+      }
+    })()
+  }
+  return activeRefreshPromise
 }
 
 export function buildAuthHeaders(extra?: HeadersInit): Record<string, string> {
@@ -108,7 +166,7 @@ function syncRefreshedToken(res: Response) {
  * 统一底层 fetch 调度器：自动处理超时、网络异常、Token 续期与 401 鉴权失效。
  */
 export async function executeFetch(url: string, options?: RequestOptions): Promise<Response> {
-  const { silent, timeoutMs = DEFAULT_TIMEOUT_MS, errorMessage, skipAuthRedirect, signal, ...fetchInit } =
+  const { silent, timeoutMs = DEFAULT_TIMEOUT_MS, errorMessage, skipAuthRedirect, _retried, signal, ...fetchInit } =
     options || {}
 
   let timeoutController: AbortController | null = null
@@ -168,7 +226,26 @@ export async function executeFetch(url: string, options?: RequestOptions): Promi
 
   syncRefreshedToken(res)
 
-  if (res.status === 401 && !skipAuthRedirect && !url.startsWith('/api/v1/auth/login')) {
+  const canSilentRefresh =
+    res.status === 401 &&
+    !skipAuthRedirect &&
+    !_retried &&
+    !url.startsWith('/api/v1/auth/login') &&
+    !url.startsWith('/api/v1/auth/refresh') &&
+    !url.startsWith('/api/v1/auth/logout')
+
+  if (canSilentRefresh) {
+    const newToken = await tryRefreshOAuth2Token()
+    if (newToken) {
+      const retryHeaders = buildAuthHeaders(fetchInit.headers)
+      return executeFetch(url, {
+        ...options,
+        headers: retryHeaders,
+        _retried: true
+      })
+    }
+    notifyUnauthorized()
+  } else if (res.status === 401 && !skipAuthRedirect && !url.startsWith('/api/v1/auth/login')) {
     notifyUnauthorized()
   }
 

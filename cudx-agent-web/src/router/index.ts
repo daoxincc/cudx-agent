@@ -5,6 +5,7 @@ import { resolveViewComponent } from './viewComponentMap'
 
 const AdminLayout = () => import('../layout/AdminLayout.vue')
 const LoginPage = () => import('../views/auth/login/Index.vue')
+const OAuth2CallbackPage = () => import('../views/auth/callback/Index.vue')
 
 const staticRoutes: RouteRecordRaw[] = [
   {
@@ -12,6 +13,12 @@ const staticRoutes: RouteRecordRaw[] = [
     name: 'Login',
     component: LoginPage,
     meta: { title: '登录', public: true }
+  },
+  {
+    path: '/oauth2/callback',
+    name: 'OAuth2Callback',
+    component: OAuth2CallbackPage,
+    meta: { title: 'OAuth2 回调', public: true }
   }
 ]
 

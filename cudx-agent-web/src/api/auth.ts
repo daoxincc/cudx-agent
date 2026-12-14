@@ -31,8 +31,19 @@ export interface UserProfile {
 
 export interface LoginResult {
   accessToken: string
+  refreshToken?: string
+  tokenType?: string
   expiresIn: number
   user: UserProfile
+}
+
+export interface OAuth2StandardTokenResponse {
+  access_token: string
+  refresh_token?: string
+  token_type: string
+  expires_in: number
+  scope?: string
+  id_token?: string
 }
 
 export const authApi = {
@@ -43,10 +54,36 @@ export const authApi = {
       silent: true,
       skipAuthRedirect: true
     }),
+  logout: (refreshToken?: string | null) =>
+    request<void>('/api/v1/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: refreshToken || undefined }),
+      silent: true,
+      skipAuthRedirect: true
+    }),
   getCurrentUser: () => request<UserProfile>('/api/v1/auth/me'),
   changePassword: (oldPassword: string, newPassword: string) =>
     request<void>('/api/v1/auth/password', {
       method: 'POST',
       body: JSON.stringify({ oldPassword, newPassword })
+    }),
+  /** 标准 OAuth2 Authorization Code + PKCE 换取令牌 */
+  exchangeAuthorizationCode: async (code: string, codeVerifier: string, redirectUri: string) => {
+    const body = new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: 'cudx-web',
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: codeVerifier
     })
+    const res = await fetch('/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    })
+    if (!res.ok) {
+      throw new Error(`OAuth2 授权码换取令牌失败 (HTTP ${res.status})`)
+    }
+    return (await res.json()) as OAuth2StandardTokenResponse
+  }
 }
