@@ -15,8 +15,11 @@ import {
   Menu as MenuIcon,
   Monitor,
   OfficeBuilding,
+  Operation,
+  Opportunity,
   Setting,
   Tickets,
+  Timer,
   User
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
@@ -44,8 +47,11 @@ const ICON_MAP: Record<string, Component> = {
   Menu: MenuIcon,
   Monitor,
   OfficeBuilding,
+  Operation,
+  Opportunity,
   Setting,
   Tickets,
+  Timer,
   User
 }
 

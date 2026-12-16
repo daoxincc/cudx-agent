@@ -2,15 +2,30 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Expand, Fold } from '@element-plus/icons-vue'
 import { BubbleList, MentionSender, ThoughtChain } from 'vue-element-plus-x'
 import { chatApi, streamChat, type ChatSession } from '../../../api/chat'
 import { isAbortError, showApiError } from '../../../utils/http'
 import { kbApi, type CitationItem, type KnowledgeBase } from '../../../api/kb'
 import { modelApi, type ModelDefinition } from '../../../api/model'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
+import { useChatDrawerStore } from '../../../stores/chatDrawer'
+
+const props = withDefaults(
+  defineProps<{
+    /** 是否以全局浮窗抽屉嵌入模式运行 */
+    embedded?: boolean
+  }>(),
+  {
+    embedded: false
+  }
+)
 
 const route = useRoute()
 const router = useRouter()
+const chatDrawerStore = useChatDrawerStore()
+const sessionPanelVisible = ref(true)
+const workspaceReady = ref(false)
 
 const LAST_MODEL_STORAGE_KEY = 'cudx_agent_last_model_id'
 
@@ -490,6 +505,31 @@ async function handleStop() {
   isStreaming.value = false
 }
 
+function applyPendingSkill(skillName?: string | null) {
+  if (!skillName) return
+  if (authorizedSkills.value.some((s) => s.name === skillName)) {
+    if (!selectedSkills.value.includes(skillName)) {
+      selectedSkills.value.push(skillName)
+    }
+    ElMessage.success(`已在对话中激活技能「${skillName}」`)
+  }
+}
+
+watch(isStreaming, (streaming) => {
+  if (props.embedded) {
+    chatDrawerStore.setStreaming(streaming)
+  }
+})
+
+watch(
+  () => chatDrawerStore.pendingSkill,
+  (skill) => {
+    if (props.embedded && workspaceReady.value && skill) {
+      applyPendingSkill(chatDrawerStore.consumePendingSkill())
+    }
+  }
+)
+
 onMounted(async () => {
   try {
     const [mList, sList, kbList, skills] = await Promise.all([
@@ -509,14 +549,16 @@ onMounted(async () => {
     knowledgeBases.value = kbList
     authorizedSkills.value = skills
     selectedModelId.value = resolvePreferredChatModelId()
+    workspaceReady.value = true
 
-    const preselectedSkill = typeof route.query.skill === 'string' ? route.query.skill : ''
-    if (preselectedSkill && skills.some((s) => s.name === preselectedSkill)) {
-      if (!selectedSkills.value.includes(preselectedSkill)) {
-        selectedSkills.value.push(preselectedSkill)
+    if (props.embedded) {
+      applyPendingSkill(chatDrawerStore.consumePendingSkill())
+    } else {
+      const preselectedSkill = typeof route.query.skill === 'string' ? route.query.skill : ''
+      if (preselectedSkill) {
+        applyPendingSkill(preselectedSkill)
+        router.replace({ path: '/chat' })
       }
-      ElMessage.success(`已在对话中激活技能「${preselectedSkill}」`)
-      router.replace({ path: '/chat' })
     }
   } catch (e: any) {
     showApiError(e, '加载对话工作台数据失败')
@@ -525,12 +567,15 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   abortController?.abort()
+  if (props.embedded) {
+    chatDrawerStore.setStreaming(false)
+  }
 })
 </script>
 
 <template>
-  <div class="chat-workspace">
-    <aside class="session-panel">
+  <div class="chat-workspace" :class="{ 'is-embedded': embedded }">
+    <aside v-show="!embedded || sessionPanelVisible" class="session-panel">
       <el-button type="primary" style="width: 100%; margin-bottom: 12px" @click="createNewSession">+ 新建对话</el-button>
       <div
         v-for="s in sessions"
@@ -558,7 +603,21 @@ onBeforeUnmount(() => {
 
     <main class="chat-main">
       <header class="chat-header">
-        <span>通用自主 Agent 工作台</span>
+        <div class="chat-header-left">
+          <el-tooltip
+            v-if="embedded"
+            :content="sessionPanelVisible ? '收起历史会话' : '展开历史会话'"
+            placement="bottom"
+          >
+            <el-button
+              text
+              circle
+              :icon="sessionPanelVisible ? Fold : Expand"
+              @click="sessionPanelVisible = !sessionPanelVisible"
+            />
+          </el-tooltip>
+          <span>{{ embedded ? '当前对话' : '通用自主 Agent 工作台' }}</span>
+        </div>
         <div style="display: flex; align-items: center; gap: 10px">
           <el-select v-model="selectedModelId" placeholder="选择对话模型" style="width: 260px" @change="handleModelChange">
             <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name} [${m.provider_type}]`" :value="m.id" />
@@ -715,6 +774,9 @@ onBeforeUnmount(() => {
 .session-more:hover { background: rgba(0, 0, 0, 0.08); color: #111827; }
 .chat-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .chat-header { height: 52px; flex-shrink: 0; border-bottom: 1px solid #e5e7eb; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; font-weight: 600; color: #1e293b; }
+.chat-header-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-workspace.is-embedded .session-panel { width: 224px; }
+.chat-workspace.is-embedded .chat-header { height: 48px; padding: 0 14px; }
 .chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; }
 .thinking-wrapper { margin-bottom: 10px; }
 .thinking-trigger { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; border: 1px solid #e2e8f0; background: #f8fafc; color: #475569; font-size: 12.5px; cursor: pointer; transition: all 0.15s; }

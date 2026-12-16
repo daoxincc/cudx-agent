@@ -4,6 +4,7 @@ import { useAuthStore } from '../stores/auth'
 import LayoutSidebar from './components/LayoutSidebar.vue'
 import LayoutHeader from './components/LayoutHeader.vue'
 import LayoutMain from './components/LayoutMain.vue'
+import BizChatFloat from '../components/BizChatFloat.vue'
 
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.currentUser)
@@ -18,6 +19,8 @@ const sidebarCollapsed = ref(false)
       <LayoutHeader :collapsed="sidebarCollapsed" @toggle-collapse="sidebarCollapsed = !sidebarCollapsed" />
       <LayoutMain />
     </div>
+
+    <BizChatFloat />
   </div>
 </template>
 

@@ -1,0 +1,246 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { ChatDotRound, Close, FullScreen, ScaleToOriginal } from '@element-plus/icons-vue'
+import { useAuthStore } from '../stores/auth'
+import { useChatDrawerStore } from '../stores/chatDrawer'
+import CudxDrawer from './CudxDrawer.vue'
+
+defineOptions({ name: 'BizChatFloat' })
+
+const ChatWorkspace = defineAsyncComponent(() => import('../views/agent/chat/Index.vue'))
+
+const authStore = useAuthStore()
+const chatDrawerStore = useChatDrawerStore()
+
+const canUseChat = computed(() => authStore.hasPermission('menu:chat'))
+// 首次打开后再懒挂载对话工作台；后续关闭抽屉仅隐藏，保留会话记录与流式状态
+const hasMountedWorkspace = ref(false)
+
+watch(
+  () => chatDrawerStore.visible,
+  (open) => {
+    if (open && !hasMountedWorkspace.value) {
+      hasMountedWorkspace.value = true
+    }
+  },
+  { immediate: true }
+)
+
+// 切换组织或退出登录时，重置抽屉挂载态以便重新按当前身份加载会话
+watch(
+  () => [authStore.currentUser?.id, authStore.activeOrgId],
+  ([userId, orgId], [prevUserId, prevOrgId]) => {
+    if (userId !== prevUserId || orgId !== prevOrgId) {
+      chatDrawerStore.reset()
+      hasMountedWorkspace.value = false
+    }
+  }
+)
+
+const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080px, 92vw)'))
+</script>
+
+<template>
+  <template v-if="canUseChat">
+    <transition name="chat-fab-fade">
+      <el-tooltip
+        v-show="!chatDrawerStore.visible"
+        :content="chatDrawerStore.isStreaming ? 'AI 正在生成回复，点击查看' : '打开 AI 对话工作台'"
+        placement="left"
+      >
+        <el-button
+          type="primary"
+          round
+          size="large"
+          :icon="ChatDotRound"
+          class="biz-chat-fab"
+          :class="{ 'is-streaming': chatDrawerStore.isStreaming }"
+          aria-label="打开 AI 对话工作台"
+          @click="chatDrawerStore.open()"
+        >
+          <span>AI 助手</span>
+          <span v-if="chatDrawerStore.isStreaming" class="biz-chat-fab__pulse" />
+        </el-button>
+      </el-tooltip>
+    </transition>
+
+    <CudxDrawer
+      v-model="chatDrawerStore.visible"
+      class="biz-chat-drawer"
+      :size="drawerSize"
+      :destroy-on-close="false"
+      :close-on-click-modal="true"
+      :show-close="false"
+    >
+      <template #header>
+        <div class="biz-chat-drawer__header">
+          <div class="biz-chat-drawer__title">
+            <span class="biz-chat-drawer__badge">
+              <el-icon :size="16"><ChatDotRound /></el-icon>
+            </span>
+            <span>AI 对话工作台</span>
+            <span v-if="chatDrawerStore.isStreaming" class="biz-chat-drawer__streaming-tag">
+              <span class="biz-chat-drawer__streaming-dot" />
+              生成中
+            </span>
+          </div>
+          <div class="biz-chat-drawer__actions">
+            <el-tooltip :content="chatDrawerStore.expanded ? '还原窗口大小' : '全屏展开'" placement="bottom">
+              <el-button
+                text
+                circle
+                :icon="chatDrawerStore.expanded ? ScaleToOriginal : FullScreen"
+                @click="chatDrawerStore.toggleExpand()"
+              />
+            </el-tooltip>
+            <el-tooltip content="收起工作台（保留当前对话）" placement="bottom">
+              <el-button text circle :icon="Close" @click="chatDrawerStore.close()" />
+            </el-tooltip>
+          </div>
+        </div>
+      </template>
+
+      <div class="biz-chat-drawer__body">
+        <ChatWorkspace v-if="hasMountedWorkspace" embedded />
+      </div>
+    </CudxDrawer>
+  </template>
+</template>
+
+<style scoped>
+.biz-chat-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1500;
+  height: 46px;
+  padding: 0 20px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 10px 24px -6px rgba(64, 158, 255, 0.5), 0 4px 10px -2px rgba(15, 23, 42, 0.14);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.biz-chat-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px -6px rgba(64, 158, 255, 0.6), 0 6px 14px -2px rgba(15, 23, 42, 0.18);
+}
+
+.biz-chat-fab:active {
+  transform: translateY(0);
+}
+
+.biz-chat-fab__pulse {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--el-color-success);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 0 rgba(103, 194, 58, 0.7);
+  animation: chat-fab-pulse 1.5s infinite;
+}
+
+.chat-fab-fade-enter-active,
+.chat-fab-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.chat-fab-fade-enter-from,
+.chat-fab-fade-leave-to {
+  opacity: 0;
+  transform: scale(0.88) translateY(8px);
+}
+
+.biz-chat-drawer__header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.biz-chat-drawer__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.biz-chat-drawer__badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.biz-chat-drawer__streaming-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.biz-chat-drawer__streaming-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3b82f6;
+  animation: chat-fab-pulse 1.2s infinite;
+}
+
+.biz-chat-drawer__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.biz-chat-drawer__body {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+@keyframes chat-fab-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(59, 130, 246, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+  }
+}
+</style>
+
+<style>
+.biz-chat-drawer .el-drawer__header {
+  padding: 12px 16px;
+}
+
+.biz-chat-drawer .el-drawer__body {
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>

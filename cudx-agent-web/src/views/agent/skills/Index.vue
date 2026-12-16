@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ChatDotRound, Key, Refresh, View } from '@element-plus/icons-vue'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
 import { useAuthStore } from '../../../stores/auth'
+import { useChatDrawerStore } from '../../../stores/chatDrawer'
 import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
@@ -13,6 +14,7 @@ defineOptions({ name: 'AgentSkillsView' })
 
 const router = useRouter()
 const authStore = useAuthStore()
+const chatDrawerStore = useChatDrawerStore()
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
 
 const currentUser = computed(() => authStore.currentUser)
@@ -40,7 +42,7 @@ async function refreshAuthorizedAssets() {
 }
 
 function handleUseSkillInChat(name: string) {
-  router.push({ path: '/chat', query: { skill: name } })
+  chatDrawerStore.open({ skill: name })
 }
 
 onMounted(refreshAuthorizedAssets)

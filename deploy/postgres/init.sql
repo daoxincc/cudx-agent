@@ -537,18 +537,20 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
 VALUES
-    ('menu:chat',               '对话工作台',       'MENU',   '',                     '/chat',                'ChatView',             'ChatDotRound',    TRUE, 'ACTIVE', 10),
+    ('menu:chat',               '对话工作台',       'MENU',   '',                     '/chat',                'ChatView',             'ChatDotRound',    FALSE, 'ACTIVE', 10),
 
-    ('menu:knowledge',          '知识库管理',       'MENU',   '',                     '/kb',                  'KbView',               'Collection',      TRUE, 'ACTIVE', 20),
-    ('kb:create',               '新建知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 21),
-    ('kb:manage',               '知识库文档维护',   'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 22),
-    ('kb:delete',               '删除知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 23),
+    ('menu:ai',                 'AI 中心',          'DIR',    '',                     '/ai',                  'Layout',               'Opportunity',     TRUE, 'ACTIVE', 20),
 
-    ('menu:skills',             '技能中心',         'MENU',   '',                     '/skills',              'SkillsView',           'MagicStick',      TRUE, 'ACTIVE', 30),
-    ('sys:skill:grant',         '角色技能赋权',     'BUTTON', 'menu:skills',          '',                     '',                     '',                TRUE, 'ACTIVE', 31),
+    ('menu:knowledge',          '知识库管理',       'MENU',   'menu:ai',              '/kb',                  'KbView',               'Collection',      TRUE, 'ACTIVE', 21),
+    ('kb:create',               '新建知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 211),
+    ('kb:manage',               '知识库文档维护',   'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 212),
+    ('kb:delete',               '删除知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 213),
 
-    ('menu:models',             '模型管理',         'MENU',   '',                     '/models',              'ModelsView',           'Cpu',             TRUE, 'ACTIVE', 40),
-    ('model:manage',            '模型供应商配置',   'BUTTON', 'menu:models',          '',                     '',                     '',                TRUE, 'ACTIVE', 41),
+    ('menu:skills',             '技能中心',         'MENU',   'menu:ai',              '/skills',              'SkillsView',           'MagicStick',      TRUE, 'ACTIVE', 22),
+    ('sys:skill:grant',         '角色技能赋权',     'BUTTON', 'menu:skills',          '',                     '',                     '',                TRUE, 'ACTIVE', 221),
+
+    ('menu:models',             '模型管理',         'MENU',   'menu:ai',              '/models',              'ModelsView',           'Cpu',             TRUE, 'ACTIVE', 23),
+    ('model:manage',            '模型供应商配置',   'BUTTON', 'menu:models',          '',                     '',                     '',                TRUE, 'ACTIVE', 231),
 
     ('menu:system',             '系统管理',         'DIR',    '',                     '/system',              'Layout',               'Setting',         TRUE, 'ACTIVE', 50),
 
@@ -608,6 +610,7 @@ ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 VALUES
     ('default', 'DEVELOPER', 'menu:chat'),
+    ('default', 'DEVELOPER', 'menu:ai'),
     ('default', 'DEVELOPER', 'menu:knowledge'),
     ('default', 'DEVELOPER', 'kb:create'),
     ('default', 'DEVELOPER', 'kb:manage'),
@@ -615,6 +618,7 @@ VALUES
     ('default', 'DEVELOPER', 'sys:file:upload'),
     ('default', 'DEVELOPER', 'sys:file:download'),
     ('default', 'GUEST',     'menu:chat'),
+    ('default', 'GUEST',     'menu:ai'),
     ('default', 'GUEST',     'menu:skills')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
