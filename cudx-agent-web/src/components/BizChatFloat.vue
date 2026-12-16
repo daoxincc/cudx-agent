@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 import { ChatDotRound, Close, FullScreen, ScaleToOriginal } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import { useChatDrawerStore } from '../stores/chatDrawer'
@@ -9,12 +9,160 @@ defineOptions({ name: 'BizChatFloat' })
 
 const ChatWorkspace = defineAsyncComponent(() => import('../views/agent/chat/Index.vue'))
 
+const FAB_POS_STORAGE_KEY = 'cudx_chat_fab_pos'
+const EDGE_MARGIN = 12
+const DRAG_THRESHOLD = 5
+
 const authStore = useAuthStore()
 const chatDrawerStore = useChatDrawerStore()
 
 const canUseChat = computed(() => authStore.hasPermission('menu:chat'))
 // 首次打开后再懒挂载对话工作台；后续关闭抽屉仅隐藏，保留会话记录与流式状态
 const hasMountedWorkspace = ref(false)
+
+const fabRef = ref<{ $el?: HTMLElement } | null>(null)
+const fabPos = ref<{ x: number; y: number } | null>(null)
+const isDragging = ref(false)
+
+let pointerId: number | null = null
+let dragStartX = 0
+let dragStartY = 0
+let originX = 0
+let originY = 0
+let fabWidth = 116
+let fabHeight = 46
+let movedOverThreshold = false
+let suppressNextClick = false
+
+function clampPos(x: number, y: number, width = fabWidth, height = fabHeight) {
+  const maxX = Math.max(EDGE_MARGIN, window.innerWidth - width - EDGE_MARGIN)
+  const maxY = Math.max(EDGE_MARGIN, window.innerHeight - height - EDGE_MARGIN)
+  return {
+    x: Math.min(Math.max(EDGE_MARGIN, Math.round(x)), maxX),
+    y: Math.min(Math.max(EDGE_MARGIN, Math.round(y)), maxY)
+  }
+}
+
+function loadSavedPos() {
+  try {
+    const raw = localStorage.getItem(FAB_POS_STORAGE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+      const rect = fabRef.value?.$el?.getBoundingClientRect()
+      if (rect && rect.width > 0 && rect.height > 0) {
+        fabWidth = rect.width
+        fabHeight = rect.height
+      }
+      fabPos.value = clampPos(parsed.x, parsed.y)
+    }
+  } catch {
+    localStorage.removeItem(FAB_POS_STORAGE_KEY)
+  }
+}
+
+function savePos(pos: { x: number; y: number }) {
+  try {
+    localStorage.setItem(FAB_POS_STORAGE_KEY, JSON.stringify(pos))
+  } catch {
+    // 忽略本地存储空间不足或禁用场景
+  }
+}
+
+function handlePointerDown(event: PointerEvent) {
+  if (event.button !== 0) return
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  fabWidth = rect.width || fabWidth
+  fabHeight = rect.height || fabHeight
+
+  pointerId = event.pointerId
+  dragStartX = event.clientX
+  dragStartY = event.clientY
+  originX = rect.left
+  originY = rect.top
+  movedOverThreshold = false
+
+  window.addEventListener('pointermove', handlePointerMove)
+  window.addEventListener('pointerup', handlePointerUp)
+  window.addEventListener('pointercancel', handlePointerUp)
+}
+
+function handlePointerMove(event: PointerEvent) {
+  if (pointerId !== null && event.pointerId !== pointerId) return
+  const dx = event.clientX - dragStartX
+  const dy = event.clientY - dragStartY
+  if (!movedOverThreshold && Math.hypot(dx, dy) < DRAG_THRESHOLD) {
+    return
+  }
+  movedOverThreshold = true
+  isDragging.value = true
+  fabPos.value = clampPos(originX + dx, originY + dy)
+}
+
+function handlePointerUp(event: PointerEvent) {
+  if (pointerId !== null && event.pointerId !== pointerId) return
+  cleanupDragListeners()
+  if (movedOverThreshold && fabPos.value) {
+    savePos(fabPos.value)
+    suppressNextClick = true
+    window.setTimeout(() => {
+      suppressNextClick = false
+    }, 0)
+  }
+  isDragging.value = false
+  pointerId = null
+}
+
+function cleanupDragListeners() {
+  window.removeEventListener('pointermove', handlePointerMove)
+  window.removeEventListener('pointerup', handlePointerUp)
+  window.removeEventListener('pointercancel', handlePointerUp)
+}
+
+function handleWindowResize() {
+  if (!fabPos.value) return
+  const rect = fabRef.value?.$el?.getBoundingClientRect()
+  if (rect && rect.width > 0 && rect.height > 0) {
+    fabWidth = rect.width
+    fabHeight = rect.height
+  }
+  fabPos.value = clampPos(fabPos.value.x, fabPos.value.y)
+}
+
+function handleFabClick() {
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
+  chatDrawerStore.open()
+}
+
+const fabStyle = computed<CSSProperties>(() => {
+  if (!fabPos.value) return {}
+  return {
+    left: `${fabPos.value.x}px`,
+    top: `${fabPos.value.y}px`,
+    right: 'auto',
+    bottom: 'auto'
+  }
+})
+
+const tooltipPlacement = computed<'left' | 'right'>(() => {
+  if (!fabPos.value) return 'left'
+  return fabPos.value.x + fabWidth / 2 < window.innerWidth / 2 ? 'right' : 'left'
+})
+
+onMounted(() => {
+  loadSavedPos()
+  window.addEventListener('resize', handleWindowResize)
+})
+
+onBeforeUnmount(() => {
+  cleanupDragListeners()
+  window.removeEventListener('resize', handleWindowResize)
+})
 
 watch(
   () => chatDrawerStore.visible,
@@ -45,18 +193,22 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
     <transition name="chat-fab-fade">
       <el-tooltip
         v-show="!chatDrawerStore.visible"
-        :content="chatDrawerStore.isStreaming ? 'AI 正在生成回复，点击查看' : '打开 AI 对话工作台'"
-        placement="left"
+        :disabled="isDragging"
+        :content="chatDrawerStore.isStreaming ? 'AI 正在生成回复，点击查看（可拖拽移动）' : '打开 AI 对话工作台（可拖拽移动）'"
+        :placement="tooltipPlacement"
       >
         <el-button
+          ref="fabRef"
           type="primary"
           round
           size="large"
           :icon="ChatDotRound"
           class="biz-chat-fab"
-          :class="{ 'is-streaming': chatDrawerStore.isStreaming }"
+          :class="{ 'is-streaming': chatDrawerStore.isStreaming, 'is-dragging': isDragging }"
+          :style="fabStyle"
           aria-label="打开 AI 对话工作台"
-          @click="chatDrawerStore.open()"
+          @pointerdown="handlePointerDown"
+          @click="handleFabClick"
         >
           <span>AI 助手</span>
           <span v-if="chatDrawerStore.isStreaming" class="biz-chat-fab__pulse" />
@@ -117,6 +269,9 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
   padding: 0 20px;
   font-size: 14px;
   font-weight: 600;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   box-shadow: 0 10px 24px -6px rgba(64, 158, 255, 0.5), 0 4px 10px -2px rgba(15, 23, 42, 0.14);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
@@ -128,6 +283,13 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
 
 .biz-chat-fab:active {
   transform: translateY(0);
+}
+
+.biz-chat-fab.is-dragging {
+  cursor: grabbing;
+  transition: none;
+  transform: scale(1.03);
+  box-shadow: 0 18px 34px -6px rgba(64, 158, 255, 0.65), 0 8px 18px -2px rgba(15, 23, 42, 0.22);
 }
 
 .biz-chat-fab__pulse {
