@@ -472,7 +472,10 @@ export async function executeFetch(url: string, options?: RequestOptions): Promi
   if (res.status === 401 && canAttemptSilentRefresh(url, { skipAuthRedirect, _retried })) {
     const newToken = await tryRefreshOAuth2Token()
     if (newToken) {
-      const retryHeaders = buildAuthHeaders(fetchInit.headers)
+      const normalized = normalizeHeaders(fetchInit.headers)
+      delete normalized.Authorization
+      delete normalized.authorization
+      const retryHeaders = buildAuthHeaders(normalized)
       return executeFetch(url, {
         ...options,
         headers: retryHeaders,

@@ -13,6 +13,7 @@ export const useAuthStore = defineStore('auth', () => {
   const activeOrgId = computed<string>(() => currentUser.value?.activeOrgId || '')
   const activeOrgName = computed<string>(() => currentUser.value?.activeOrgName || '')
   const availableOrgs = computed(() => currentUser.value?.availableOrgs || [])
+  const hasActiveOrg = computed<boolean>(() => Boolean(activeOrgId.value) && availableOrgs.value.length > 0)
   const dataScope = computed<string>(() => currentUser.value?.dataScope || 'SELF')
   const permissionSet = computed<Set<string>>(() => new Set(currentUser.value?.permissions || []))
   // 已持有本地 Token 但用户信息与动态路由尚未恢复完成时，处于会话恢复态（避免刷新时闪现登录页）
@@ -73,6 +74,7 @@ export const useAuthStore = defineStore('auth', () => {
     activeOrgId,
     activeOrgName,
     availableOrgs,
+    hasActiveOrg,
     dataScope,
     permissionSet,
     dynamicRoutesLoaded,

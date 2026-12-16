@@ -45,14 +45,16 @@ public class SystemInternalAuthController {
      * 按用户 ID 与指定组织 ID 校验任职并加载该激活组织下的认证与权限快照（供 {@code cudx-auth-service} 切换组织与续期调用）。
      *
      * @param userId 用户主键 ID
-     * @param orgId  目标激活组织 ID（可为空，为空时回退主组织）
+     * @param orgId  目标激活组织 ID（可为空，为空时优先恢复上次激活组织，其次回退首个有效组织）
+     * @param strict 是否严格校验目标组织存在有效任职（切换组织时为 {@code true} 并持久化上次激活组织）
      * @return 目标组织下的认证详情
      */
     @GetMapping("/user-id/{userId}")
     public R<SystemRbacService.UserAuthDetails> loadUserByIdAndOrg(
             @PathVariable("userId") UUID userId,
-            @RequestParam(value = "orgId", required = false) UUID orgId) {
-        return R.ok(rbacService.loadUserAuthByUserIdAndOrg(userId, orgId));
+            @RequestParam(value = "orgId", required = false) UUID orgId,
+            @RequestParam(value = "strict", defaultValue = "false") boolean strict) {
+        return R.ok(rbacService.loadUserAuthByUserIdAndOrg(userId, orgId, strict));
     }
 
     /**

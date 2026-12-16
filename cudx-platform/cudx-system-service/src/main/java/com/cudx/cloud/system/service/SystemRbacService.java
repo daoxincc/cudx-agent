@@ -207,7 +207,7 @@ public interface SystemRbacService {
      * @param targetOrgId 目标激活组织 ID（为空时回退主组织）
      * @return 目标激活组织下的认证详情与权限快照
      */
-    UserAuthDetails loadUserAuthByUserIdAndOrg(UUID userId, UUID targetOrgId);
+    UserAuthDetails loadUserAuthByUserIdAndOrg(UUID userId, UUID targetOrgId, boolean strict);
 
     /**
      * 用户列表展示项。

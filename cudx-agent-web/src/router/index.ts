@@ -6,6 +6,7 @@ import { resolveViewComponent } from './viewComponentMap'
 const AdminLayout = () => import('../layout/AdminLayout.vue')
 const LoginPage = () => import('../views/auth/login/Index.vue')
 const OAuth2CallbackPage = () => import('../views/auth/callback/Index.vue')
+const NoOrgPage = () => import('../views/auth/no-org/Index.vue')
 
 const staticRoutes: RouteRecordRaw[] = [
   {
@@ -84,6 +85,20 @@ export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
   }
 
   walk(menus || [], [])
+
+  // 当用户尚未分配有效组织机构或无任何可见菜单时，注册空态提示页，避免无限重定向或报错
+  if (childRoutes.length === 0) {
+    firstMenuPath = '/no-org'
+    childRoutes.push({
+      path: '/no-org',
+      name: 'dyn_no_org',
+      component: NoOrgPage,
+      meta: {
+        title: '未分配组织机构',
+        breadcrumbs: ['组织提示']
+      }
+    })
+  }
 
   router.addRoute({
     path: '/',

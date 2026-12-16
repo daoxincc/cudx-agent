@@ -59,8 +59,8 @@ function addAssignmentRow() {
 }
 
 function removeAssignmentRow(index: number) {
-  if (form.assignments.length <= 1) {
-    return ElMessage.warning('至少保留一条组织任职关系')
+  if (mode.value === 'create' && form.assignments.length <= 1) {
+    return ElMessage.warning('新建用户时请至少配置一条组织任职关系')
   }
   const removed = form.assignments.splice(index, 1)[0]
   if (removed?.primary && form.assignments.length > 0) {
@@ -105,15 +105,17 @@ function openEdit(user: SystemUserItem) {
     }))
   } else {
     form.assignments = []
-    addAssignmentRow()
   }
   visible.value = true
 }
 
 function validateAssignments(): UserAssignmentCommand[] | null {
   if (form.assignments.length === 0) {
-    ElMessage.warning('请至少配置一条组织任职关系')
-    return null
+    if (mode.value === 'create') {
+      ElMessage.warning('请至少配置一条组织任职关系')
+      return null
+    }
+    return []
   }
   for (let i = 0; i < form.assignments.length; i++) {
     const row = form.assignments[i]

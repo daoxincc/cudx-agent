@@ -163,7 +163,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "无效的用户身份");
         }
 
-        CudxUserDetails targetUser = userDetailsService.loadUserByIdAndOrg(userId, cmd.targetOrgId());
+        CudxUserDetails targetUser = userDetailsService.loadUserByIdAndOrg(userId, cmd.targetOrgId(), true);
         if (!targetUser.isEnabled()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
         }
@@ -262,7 +262,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             preservedOrgId = parseUuidOrNull(claims.get("orgId") != null ? claims.get("orgId").toString() : null);
         }
         if (preservedUserId != null) {
-            CudxUserDetails user = userDetailsService.loadUserByIdAndOrg(preservedUserId, preservedOrgId);
+            CudxUserDetails user = userDetailsService.loadUserByIdAndOrg(preservedUserId, preservedOrgId, false);
             if (!user.isEnabled()) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
             }

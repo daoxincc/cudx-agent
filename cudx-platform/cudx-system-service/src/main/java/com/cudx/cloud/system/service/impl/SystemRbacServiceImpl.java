@@ -174,13 +174,17 @@ public class SystemRbacServiceImpl implements SystemRbacService {
 
     /**
      * 按用户 ID 与目标组织 ID 校验任职并加载该激活组织的权限与数据范围快照。
+     * <p>
+     * 当 {@code strict = true}（显式切换组织）且校验通过时，持久化更新 {@code sys_user.last_active_org_id}，
+     * 使该用户下次重新登录时默认恢复退出前的激活组织。
      *
      * @param userId      用户主键 ID
-     * @param targetOrgId 目标激活组织 ID（为空时回退主组织）
+     * @param targetOrgId 目标激活组织 ID（为空时优先恢复上次激活组织，其次回退首个有效组织）
+     * @param strict      是否严格校验目标组织存在有效任职
      * @return 目标激活组织下的认证详情
      */
     @Override
-    public UserAuthDetails loadUserAuthByUserIdAndOrg(UUID userId, UUID targetOrgId) {
+    public UserAuthDetails loadUserAuthByUserIdAndOrg(UUID userId, UUID targetOrgId, boolean strict) {
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
         }
@@ -191,7 +195,31 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (!EnableStatus.isActive(user.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用");
         }
-        return toUserAuthDetails(user, buildUserProfile(user, targetOrgId, targetOrgId != null));
+        UserProfile profile = buildUserProfile(user, targetOrgId, strict && targetOrgId != null);
+        if (strict && profile.activeOrgId() != null) {
+            persistLastActiveOrg(user, profile.activeOrgId());
+        }
+        return toUserAuthDetails(user, profile);
+    }
+
+    /**
+     * 持久化用户的上次激活组织 ID（仅在值发生变化时执行更新）。
+     *
+     * @param user        用户实体
+     * @param activeOrgId 新的激活组织 ID（可为 {@code null}）
+     */
+    private void persistLastActiveOrg(SysUserEntity user, UUID activeOrgId) {
+        if (java.util.Objects.equals(user.getLastActiveOrgId(), activeOrgId)) {
+            return;
+        }
+        userMapper.update(
+                null,
+                new LambdaUpdateWrapper<SysUserEntity>()
+                        .eq(SysUserEntity::getId, user.getId())
+                        .set(SysUserEntity::getLastActiveOrgId, activeOrgId)
+                        .set(SysUserEntity::getUpdatedAt, OffsetDateTime.now())
+        );
+        user.setLastActiveOrgId(activeOrgId);
     }
 
     private UserAuthDetails toUserAuthDetails(SysUserEntity user, UserProfile profile) {
@@ -323,7 +351,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                         .orderByAsc(SysUserAssignmentEntity::getCreatedAt)
         );
         if (rawAssignments.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前账号未分配任何组织任职，请联系管理员配置");
+            if (strictMatch) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织");
+            }
+            persistLastActiveOrg(user, null);
+            return buildEmptyOrgUserProfile(user);
         }
 
         Set<UUID> orgIds = rawAssignments.stream().map(SysUserAssignmentEntity::getOrgId).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
@@ -334,7 +366,11 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             }
         }
         if (activeOrgMap.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前账号所属组织均已停用，请联系管理员");
+            if (strictMatch) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织");
+            }
+            persistLastActiveOrg(user, null);
+            return buildEmptyOrgUserProfile(user);
         }
 
         Map<UUID, List<SysUserAssignmentEntity>> byOrg = new LinkedHashMap<>();
@@ -378,8 +414,15 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             effectiveOrgId = requestedOrgId;
         } else if (requestedOrgId != null && strictMatch) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织");
+        } else if (user.getLastActiveOrgId() != null && byOrg.containsKey(user.getLastActiveOrgId())) {
+            // 优先恢复用户退出登录前最后一次激活的组织
+            effectiveOrgId = user.getLastActiveOrgId();
         } else {
-            effectiveOrgId = primaryOrgId != null ? primaryOrgId : availableOrgs.get(0).orgId();
+            // 首次登录或上次激活组织已被管理员撤除/停用：默认降级为已有有效组织的第一个（已按主组织与创建时间排序）
+            effectiveOrgId = availableOrgs.get(0).orgId();
+            if (user.getLastActiveOrgId() != null) {
+                persistLastActiveOrg(user, effectiveOrgId);
+            }
         }
 
         SysOrgEntity activeOrg = activeOrgMap.get(effectiveOrgId);
@@ -410,6 +453,33 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 permissions,
                 skillScope.skillNames(),
                 menus
+        );
+    }
+
+    /**
+     * 构造无有效组织任职时的空态用户画像，避免登录或刷新会话报错，交由前端展示“请联系管理员分配组织机构”提示。
+     *
+     * @param user 系统用户实体
+     * @return 无组织空态用户画像
+     */
+    private UserProfile buildEmptyOrgUserProfile(SysUserEntity user) {
+        return new UserProfile(
+                user.getId(),
+                user.getUsername(),
+                user.getNickname(),
+                user.getEmail() != null ? user.getEmail() : "",
+                user.getStatus(),
+                false,
+                null,
+                "",
+                "",
+                DataScopeType.SELF.name(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of()
         );
     }
 
@@ -955,7 +1025,16 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             throw new IllegalArgumentException("用户不存在");
         }
         if (assignments == null || assignments.isEmpty()) {
-            throw new IllegalArgumentException("请至少为用户配置一条组织任职关系");
+            if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername())) {
+                throw new IllegalArgumentException("内置系统管理员账号必须至少保留一条 ADMIN 角色任职");
+            }
+            userAssignmentMapper.delete(
+                    new LambdaQueryWrapper<SysUserAssignmentEntity>()
+                            .eq(SysUserAssignmentEntity::getTenantId, DEFAULT_TENANT)
+                            .eq(SysUserAssignmentEntity::getUserId, userId)
+            );
+            persistLastActiveOrg(existing, null);
+            return List.of();
         }
 
         // 规范化与去重 (orgId, roleCode)
@@ -1013,6 +1092,14 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             row.setUpdatedAt(now);
             userAssignmentMapper.insert(row);
             inserted.add(row);
+        }
+        // 若管理员撤除了用户上次激活的组织，清理 last_active_org_id，下次登录自动降级为首个有效组织
+        if (existing.getLastActiveOrgId() != null) {
+            boolean stillAssigned = inserted.stream()
+                    .anyMatch(row -> existing.getLastActiveOrgId().equals(row.getOrgId()));
+            if (!stillAssigned) {
+                persistLastActiveOrg(existing, null);
+            }
         }
         return buildAssignmentItemMap(inserted).getOrDefault(userId, List.of());
     }

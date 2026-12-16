@@ -169,7 +169,9 @@ async function handleLogout() {
         </template>
       </el-dropdown>
 
-      <div class="navbar-roles">
+      <el-tag v-else type="warning" effect="plain" size="small">未分配组织</el-tag>
+
+      <div v-if="currentUser.roles && currentUser.roles.length > 0" class="navbar-roles">
         <el-tag v-for="rc in currentUser.roles" :key="rc" size="small" effect="plain">{{ rc }}</el-tag>
       </div>
 

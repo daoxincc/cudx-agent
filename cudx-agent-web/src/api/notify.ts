@@ -1,4 +1,4 @@
-import { executeFetch, request, type PageResult } from '../utils/http'
+import { buildAuthHeaders, executeFetch, request, type PageResult } from '../utils/http'
 
 export interface NoticeInboxItem {
   recipientRecordId: string
@@ -90,7 +90,9 @@ export async function subscribeNotifyStream(
 ) {
   const resp = await executeFetch('/api/v1/notify/stream', {
     method: 'GET',
-    headers: { Accept: 'text/event-stream' },
+    timeoutMs: 0,
+    silent: true,
+    headers: buildAuthHeaders({ Accept: 'text/event-stream' }),
     signal
   })
   if (!resp.ok || !resp.body) {

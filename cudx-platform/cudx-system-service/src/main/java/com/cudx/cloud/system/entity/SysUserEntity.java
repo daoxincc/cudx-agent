@@ -23,6 +23,7 @@ public class SysUserEntity {
     private String nickname;
     private String email;
     private String status;
+    private UUID lastActiveOrgId;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

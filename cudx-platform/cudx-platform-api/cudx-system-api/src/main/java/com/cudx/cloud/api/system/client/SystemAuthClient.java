@@ -30,12 +30,14 @@ public interface SystemAuthClient {
      *
      * @param userId 用户主键 ID
      * @param orgId  目标组织 ID（可为空）
+     * @param strict 是否严格校验目标组织必须存在有效任职（切换组织时传 {@code true} 并持久化上次激活组织；续期时传 {@code false} 允许降级）
      * @return 目标激活组织下的用户认证信息
      */
     @GetExchange("/user-id/{userId}")
     R<SystemUserAuthDTO> loadUserByIdAndOrg(
             @PathVariable("userId") UUID userId,
-            @RequestParam(value = "orgId", required = false) UUID orgId
+            @RequestParam(value = "orgId", required = false) UUID orgId,
+            @RequestParam(value = "strict", defaultValue = "false") boolean strict
     );
 
     /**

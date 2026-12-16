@@ -66,15 +66,16 @@ CREATE INDEX IF NOT EXISTS idx_model_def_provider
 -- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS system_admin.sys_user (
-    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
-    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
-    username      VARCHAR(64)  NOT NULL UNIQUE,
-    password_hash VARCHAR(256) NOT NULL,
-    nickname      VARCHAR(128) NOT NULL,
-    email         VARCHAR(128) NOT NULL DEFAULT '',
-    status        VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE / DISABLED
-    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id                 UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id          VARCHAR(64)  NOT NULL DEFAULT 'default',
+    username           VARCHAR(64)  NOT NULL UNIQUE,
+    password_hash      VARCHAR(256) NOT NULL,
+    nickname           VARCHAR(128) NOT NULL,
+    email              VARCHAR(128) NOT NULL DEFAULT '',
+    status             VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE / DISABLED
+    last_active_org_id UUID,                                   -- 上次激活的组织机构 ID（切换组织持久化，重登优先恢复）
+    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role (

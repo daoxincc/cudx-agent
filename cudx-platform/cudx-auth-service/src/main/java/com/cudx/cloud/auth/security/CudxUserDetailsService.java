@@ -62,12 +62,13 @@ public class CudxUserDetailsService implements UserDetailsService {
      * 按用户 ID 与指定目标激活组织校验任职并加载该组织的权限与数据范围快照。
      *
      * @param userId      用户主键 ID
-     * @param targetOrgId 目标激活组织 ID（为空时回退主组织）
+     * @param targetOrgId 目标激活组织 ID（为空时优先恢复上次激活组织，其次回退首个有效组织）
+     * @param strict      是否严格校验目标组织存在有效任职（切换组织时传 {@code true} 并持久化上次激活组织；续期传 {@code false} 允许降级）
      * @return 目标激活组织下的认证主体
      */
-    public CudxUserDetails loadUserByIdAndOrg(UUID userId, UUID targetOrgId) {
+    public CudxUserDetails loadUserByIdAndOrg(UUID userId, UUID targetOrgId, boolean strict) {
         try {
-            R<SystemUserAuthDTO> response = systemAuthClient.loadUserByIdAndOrg(userId, targetOrgId);
+            R<SystemUserAuthDTO> response = systemAuthClient.loadUserByIdAndOrg(userId, targetOrgId, strict);
             SystemUserAuthDTO dto = response != null ? response.data() : null;
             if (dto == null || dto.id() == null) {
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除");

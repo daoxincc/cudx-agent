@@ -141,7 +141,6 @@ function formatTime(val?: string | null) {
         />
       </template>
 
-      <el-table-column prop="seqNo" label="#" width="70" />
       <el-table-column prop="createdAt" label="变更时间" width="170">
         <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
       </el-table-column>
