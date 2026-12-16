@@ -4,6 +4,8 @@ import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeInboxItemVO;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeTargetType;
+import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -42,22 +44,26 @@ public class NotifyController {
     private final NotifyService notifyService;
     private final NoticeSender noticeSender;
     private final NotifySseHub sseHub;
+    private final SystemAuthClient systemAuthClient;
 
     /**
-     * 构造方法，注入站内信业务服务、异步发送门面与 SSE 推送中心。
+     * 构造方法，注入站内信业务服务、异步发送门面、SSE 推送中心与系统用户客户端。
      *
-     * @param notifyService 站内信核心业务服务
-     * @param noticeSender  可插拔异步发送器（Redis Stream / MQ / HTTP）
-     * @param sseHub        SSE 实时推送中心
+     * @param notifyService    站内信核心业务服务
+     * @param noticeSender     可插拔异步发送器（Redis Stream / MQ / HTTP）
+     * @param sseHub           SSE 实时推送中心
+     * @param systemAuthClient 系统内部用户客户端（用于全员广播展开收件人）
      */
     public NotifyController(
             NotifyService notifyService,
             NoticeSender noticeSender,
-            NotifySseHub sseHub
+            NotifySseHub sseHub,
+            SystemAuthClient systemAuthClient
     ) {
         this.notifyService = notifyService;
         this.noticeSender = noticeSender;
         this.sseHub = sseHub;
+        this.systemAuthClient = systemAuthClient;
     }
 
     /**
@@ -141,9 +147,7 @@ public class NotifyController {
         if (request == null || request.title() == null || request.title().isBlank()) {
             throw new BusinessException(400, "通知标题不能为空");
         }
-        List<String> targets = (request.recipientIds() != null && !request.recipientIds().isEmpty())
-                ? request.recipientIds()
-                : List.of(user.userId());
+        List<String> targets = resolveRecipientIds(user, request);
         UUID activeOrgId = null;
         if (user.activeOrgId() != null && !user.activeOrgId().isBlank()) {
             try {
@@ -184,6 +188,34 @@ public class NotifyController {
         UserContext user = requireUser();
         long unreadCount = notifyService.countUnread(user.tenantId(), user.userId());
         return sseHub.subscribe(user.tenantId(), user.userId(), unreadCount);
+    }
+
+    /**
+     * 按发送范围解析实际目标收件人 ID 列表（支持指定用户与全员活跃用户）。
+     *
+     * @param user    当前操作人上下文
+     * @param request 管理员发信请求体
+     * @return 去重后的接收人 ID 列表
+     */
+    private List<String> resolveRecipientIds(UserContext user, AdminSendNoticeRequest request) {
+        NoticeTargetType targetType = NoticeTargetType.fromString(request.targetType());
+        if (targetType == NoticeTargetType.ALL) {
+            R<List<String>> res = systemAuthClient.listActiveUserIds(user.tenantId());
+            List<String> allIds = (res != null && res.data() != null)
+                    ? res.data().stream().filter(id -> id != null && !id.isBlank()).distinct().toList()
+                    : List.of();
+            if (allIds.isEmpty()) {
+                throw new BusinessException(400, "当前租户下暂无可接收通知的启用状态用户");
+            }
+            return allIds;
+        }
+        List<String> specified = request.recipientIds() != null
+                ? request.recipientIds().stream().filter(id -> id != null && !id.isBlank()).map(String::trim).distinct().toList()
+                : List.of();
+        if (specified.isEmpty()) {
+            throw new BusinessException(400, "请至少选择一位接收用户");
+        }
+        return specified;
     }
 
     /**

@@ -42,7 +42,7 @@
 
 ### 4. 标准 OAuth2 / OIDC 认证、多组织任职 RBAC 与字段级加解密
 - **标准 OAuth2 / OIDC 授权中心**：基于 Spring Security 7 独立建设 `cudx-auth-service`，支持 `authorization_code`（PKCE）、`refresh_token`、`client_credentials` 及前端兼容登录；采用 **RS256 非对称签名 + JWKS 公钥发现**，结合 Redis 托管令牌与在线会话状态，支持单点即时登出与管理员强制踢下线；前端内置双 Token 静默无感刷新与 `/oauth2/callback` PKCE 回调页。
-- **身份/组织切换模式与五级数据权限**：引入 `sys_user_assignment`（用户 × 组织 × 角色/岗位）任职模型与 `sys_role_org_scope`，支持一人多组织任职并在顶栏通过 `POST /api/v1/auth/switch-org` 实时切换激活组织（立即撤销旧 `jti` 并重签绑定目标组织的 RS256 Token）；功能权限与五级数据权限（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）按激活组织精确生效，并随网关可信头零 RPC 透传至各下游微服务。
+- **身份/组织切换模式与五级数据权限**：引入 `sys_user_assignment`（用户 × 组织 × 角色/岗位）任职模型与 `sys_role_org_scope`，支持一人多组织任职并在顶栏通过 `POST /api/v1/auth/switch-org` 实时切换激活组织（立即撤销旧 `jti` 并重签绑定目标组织的 RS256 Token，同时持久化 `last_active_org_id` 以便下次登录默认恢复；若原组织被撤销则自动回退至首个有效组织，无组织时平滑引导至 `/no-org` 提示页）；功能权限与五级数据权限（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）按激活组织精确生效，并随网关可信头零 RPC 透传至各下游微服务。
 - **统一字段级请求加解密**：前端基于 Axios 拦截器与 Web Crypto API（`RSA-OAEP-256`，超长明文自动切换 `RSA-OAEP + AES-256-GCM` 混合加密），接口仅需声明 `X-Encrypt-Fields` 请求头即可自动加密敏感字段（密码、API Key 等）；网关层基于 Redis 共享密钥对自动透明解密并在密钥轮转时自动重试，下游业务代码零感知。
 - **动态路由、组织树与受控技能隔离**：完整覆盖用户、角色、菜单树、按钮权限与多级组织树（`parent_ids` 祖先路径 + Redis 负责人名称缓存）；按角色粒度对 Agent 技能赋权，前端对终端用户完全屏蔽 Nacos 等底层基础设施细节。
 
@@ -50,12 +50,12 @@
 - **统一文件中心（MinIO）**：独立 `cudx-file-service` 提供服务端中转上传、预签名 PUT 客户端直传与 SHA-256 秒传、预签名下载、公开文件免登录预览与元数据治理；内置 `file_biz_relation` 业务关联中间表与内部声明式 `FileBizRelationClient`（支持增量绑定、全量替换、解绑、单查与批量防 N+1 查询）。
 - **可插拔站内信通知中心（Redis Stream + SSE）**：独立 `cudx-notify-service`（`8099`）与 `cudx-notify-api` 提供传输层解耦的 `NoticeSender` 抽象，默认基于 **Redis Stream**（`XADD` / `XREADGROUP` / `XACK` 消费组 + `biz_event_id` 幂等去重）异步削峰，支持一键降级为 `@HttpExchange` 同步直连，并预留无缝切换 RocketMQ / RabbitMQ / Kafka 扩展点；结合 **SSE 长连接** 与 **Redis Pub/Sub 跨实例广播**，在前端顶栏 `BizNotifyBell` 实现实时未读数推送、通知弹窗、抽屉收件箱与定向发送（支持按用户 / 组织 / 角色 / 全员投递）。
 - **防篡改审计存储**：采用 Append-Only（仅追加）设计与 SHA-256 哈希链校验，屏蔽常规增删改入口，支持冷热归档与带水印的 CSV/JSON 合规导出。
-- **数据变更审计**：记录核心业务表变更前后快照、前端字段级 Diff 高亮、敏感字段自动脱敏，并与 `trace_id` / 客户端 IP / 操作主体绑定。
+- **数据变更审计（AOP 极简注解 + MyBatis SQL 拦截联动）**：业务方法只需标注 `@DataChangeAudit("变更原因")` 即可按需启用，未标注方法拦截器直接零开销跳过；底层 `AuditSqlCaptureInterceptor` 自动提取业务表名、操作类型、主键、影响行数及脱敏后的完整执行 SQL（脱敏词表外置至 `cudx.audit.sanitizer.*` 配置），高敏操作支持 `snapshot = true` 在同一事务内按需补采变更前后行快照与字段级 Diff，事务 `afterCommit` 后经虚拟线程异步上报并绑定 `trace_id` / 客户端 IP / 操作主体。
 - **Agent 全链路轨迹**：按 `session_id → turn_id → step_id` 追踪推理过程、工具/MCP 调用、模型 Token 消耗与成本、Prompt 与 ToolCall 双入口风险分级、护栏拦截及实时异常告警。
 
 ### 6. 生产级工程与可观测性
 - **多级 Maven 分层与域内 API 契约解耦**：后端按 `cudx-framework`（基础组件）/ `cudx-gateway`（统一网关）/ `cudx-platform`（平台底座）/ `cudx-ai`（AI 核心）/ `cudx-biz`（外围业务扩展）清晰分层，三大业务域各自内聚 `cudx-platform-api`、`cudx-ai-api`、`cudx-biz-api` 契约聚合模块（共 **25 个 Maven 模块**），严格锁死单向依赖方向；采用 Maven CI-Friendly `${revision}` + `flatten-maven-plugin` 统一管理全模块版本号。
-- **统一公共 Starter 与 P6Spy SQL 日志**：沉淀 `cudx-common` 与 `cudx-common-mybatis`，统一响应封装、全局异常处理（Servlet + WebFlux）、五级数据权限辅助器（`DataScopeHelper` / `DataScopeValidator`）、分页与 UUID 类型处理；开发态通过 `@Profile("!prod")` 注入 **P6Spy 3.9** 无侵入输出完整参数与执行耗时的 SQL 日志，生产态零代理开销。
+- **统一公共 Starter、全栈东八区与 P6Spy SQL 日志**：沉淀 `cudx-common` 与 `cudx-common-mybatis`，统一响应封装、全局异常处理（含 Servlet SSE 断连静默保护 + WebFlux）、全局 `Asia/Shanghai` 东八区时区与 Jackson 3 / PostgreSQL `TIMESTAMPTZ` 统一 `+08:00` 处理、配置化审计脱敏（`cudx.audit.sanitizer.*`）、五级数据权限辅助器（`DataScopeHelper` / `DataScopeValidator`）、分页、`UUID` 类型处理与 `AuditSqlCaptureInterceptor`；开发态通过 `@Profile("!prod")` 注入 **P6Spy 3.9** 无侵入输出完整参数与执行耗时的 SQL 日志，生产态零代理开销。
 - **声明式服务调用与外置配置化网关**：内部微服务间全面采用 Spring Framework 7 原生 `@HttpExchange` + `@ImportHttpServices`（统一扫描 `com.cudx.cloud.**.client` 并自动挂载 LoadBalancer）；网关请求白名单与内网禁止路径完全外置到 `cudx.auth.whitelist` / `cudx.auth.blocked-internal-paths` 配置。
 - **现代 PostgreSQL 18 实践**：全库零物理外键，全量 **8 个 Schema / 27 张表**统一采用 PostgreSQL 18 原生 `uuidv7()` 与应用层 `UuidV7Util` 时间有序主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化。
 - **规范化前端工作台**：布局拆分为 `LayoutSidebar` / `LayoutHeader` / `LayoutMain` 并内置 `fade-transform` 路由切换动画；沉淀 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 平台组件与 `BizUserSelector`、`BizNotifyBell` 业务组件，全站采用零全局滚动条 Flex 架构。
@@ -119,14 +119,14 @@ flowchart LR
 | `cudx-auth-service` | `8098` | `auth_center` | 标准 OAuth2 / OIDC 授权中心（Spring Security 7）：`authorization_code` (PKCE) / `refresh_token` / `client_credentials` / 密码模式、RS256 JWKS、在线组织切换重签（`switch-org`）与 Redis 令牌撤销 |
 | `cudx-system-service` | `8095` | `system_admin` | 用户管理、多组织岗位任职（`sys_user_assignment`）、角色功能与五级数据权限（`sys_role_org_scope`）、动态菜单与按钮权限树、角色技能赋权、组织机构树、Redis 用户名缓存 |
 | `cudx-file-service` | `8097` | `file_storage` | 基于 MinIO 的统一对象存储服务：服务端中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开文件免登录预览、文件元数据与业务单据关联（`file_biz_relation`）治理 |
-| `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更 Diff 审计、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
-| `cudx-notify-service` | `8099` | `notify_center` | 站内信通知中心：Redis Stream 消费组异步消费（预留 MQ 切换）、`biz_event_id` 幂等去重、多维度收件人展开、SSE 实时推送 + Redis Pub/Sub 跨实例广播、收件箱已读/删除治理 |
+| `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更（脱敏执行 SQL / 影响行数 / 可选前后快照与字段 Diff）审计、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
+| `cudx-notify-service` | `8099` | `notify_center` | 站内信通知中心：Redis Stream 消费组异步消费（预留 MQ 切换）、`biz_event_id` 幂等去重、多维度收件人展开（支持指定用户 / 全体成员）、SSE 实时推送 + Redis Pub/Sub 跨实例广播、收件箱已读/删除治理 |
 | `cudx-platform-admin` | `8091` | `platform_admin` | OpenAI 兼容 / 本地 Ollama 供应商与模型定义管理、Ollama 能力自动探测同步、运行期模型配置下发 |
 | `cudx-agent-runtime` | `8092` | `agent_runtime` | Agent 执行引擎、多轮对话上下文窗口、按激活组织隔离的会话持久化、SSE 流式输出与思考过程分离、受控技能与工具调用 |
 | `cudx-retrieval-service` | `8093` | `retrieval` | 知识库管理（按数据权限隔离）、多格式文档解析与切块、`pgvector` + `tsvector`/`pg_trgm` 混合检索、SearXNG/Crawl4AI 联网检索 |
-| `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部接口契约聚合层：含 `cudx-system-api`、`cudx-file-api`、`cudx-audit-api`、`cudx-notify-api`、`cudx-platform-admin-api`、`cudx-retrieval-api`，统一托管 `@HttpExchange` 声明式客户端、可插拔 `NoticeSender` 与跨服务 DTO |
-| `cudx-common` | - | - | 统一响应（`R`、`PageResult`）、全局异常、鉴权与权限拦截、数据权限校验、加解密头与公共枚举常量、双入口风险评估、`UuidV7Util`、`CudxBeanUtil`、`CudxTraceIdConverter`、OpenAPI 自动装配 |
-| `cudx-common-mybatis` | - | - | 公共持久层 Starter（PostgreSQL 分页拦截器、`DataScopeHelper` 数据权限查询辅助、`UUID` 类型处理器、`@Profile("!prod")` P6Spy 完整 SQL + 耗时日志） |
+| `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部接口契约聚合层：含 `cudx-system-api`、`cudx-file-api`、`cudx-audit-api`（含 `@DataChangeAudit` 注解与 AOP 切面）、`cudx-notify-api`、`cudx-platform-admin-api`、`cudx-retrieval-api`，统一托管 `@HttpExchange` 声明式客户端、可插拔 `NoticeSender` 与跨服务 DTO |
+| `cudx-common` | - | - | 统一响应（`R`、`PageResult`）、全局异常（含 SSE 保护）、鉴权与权限拦截、数据权限校验、全局东八区与配置化审计脱敏（`AuditSanitizer`）、`AuditSqlCaptureContext`、公共枚举常量、双入口风险评估、`UuidV7Util`、`CudxBeanUtil`、`CudxTraceIdConverter`、OpenAPI 自动装配 |
+| `cudx-common-mybatis` | - | - | 公共持久层 Starter（PostgreSQL 分页拦截器、`AuditSqlCaptureInterceptor` 数据变更 SQL 自动采集、`DataScopeHelper` 数据权限查询辅助、`UUID` / 东八区 `OffsetDateTime` 类型处理器、HikariCP 时区初始化、`@Profile("!prod")` P6Spy 完整 SQL + 耗时日志） |
 | `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 前端工作台（拆分式 Layout + 路由过渡动画、Axios 自动字段加密、顶栏组织切换与 `BizNotifyBell` 实时站内信、双 Token 无感刷新、OAuth2 PKCE 回调与 `Cudx*` / `Biz*` 通用组件） |
 
 ### 基础设施端口一览
@@ -277,8 +277,8 @@ docker run -d --name cudx-system-service -p 8095:8095 \
 ```text
 cudx-agent/
 ├── cudx-framework/                    # 公共基础组件层（仅作为公共依赖库，不独立启动）
-│   ├── cudx-common/                   # 公共契约、鉴权、数据权限校验、枚举常量、UuidV7Util、CudxBeanUtil、TraceId 转换器
-│   └── cudx-common-mybatis/           # 公共 MyBatis-Plus Starter（PostgreSQL 分页 / DataScopeHelper / UUID / P6Spy SQL 日志）
+│   ├── cudx-common/                   # 公共契约、鉴权、东八区时区、配置化审计脱敏、SQL 采集上下文、UuidV7Util、TraceId 转换器
+│   └── cudx-common-mybatis/           # 公共 MyBatis-Plus Starter（PG 分页 / AuditSqlCaptureInterceptor / DataScopeHelper / UUID & 时区 / P6Spy）
 ├── cudx-gateway/                      # 统一网关（RS256 JWKS / RSA 字段解密 / 外置白名单 / TraceId / RealIP / WebFlux 异常处理）
 ├── cudx-platform/                     # 平台基础服务层（跨业务通用底座）
 │   ├── cudx-platform-api/             # 平台底座内部 API 聚合（cudx-system-api / cudx-file-api / cudx-audit-api / cudx-notify-api）

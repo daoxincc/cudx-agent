@@ -5,8 +5,8 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
-import com.cudx.cloud.common.audit.AuditActionType;
-import com.cudx.cloud.api.audit.AuditReporter;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.audit.context.DataChangeAuditContext;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
@@ -84,32 +84,29 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final MinioProperties minioProperties;
     private final FileObjectMapper fileObjectMapper;
     private final FileBizRelationMapper fileBizRelationMapper;
-    private final AuditReporter auditReporter;
     private final Set<String> ensuredBuckets = ConcurrentHashMap.newKeySet();
 
     /**
      * 构造文件存储服务实现类。
      *
-     * @param minioClient        服务端内部直连 MinIO 客户端
-     * @param minioPresignClient 面向浏览器签发预签名 URL 的 MinIO 客户端
-     * @param minioProperties    MinIO 配置属性
-     * @param fileObjectMapper   文件元数据 Mapper
-     * @param auditReporter      统一审计异步上报器
+     * @param minioClient           服务端内部直连 MinIO 客户端
+     * @param minioPresignClient    面向浏览器签发预签名 URL 的 MinIO 客户端
+     * @param minioProperties       MinIO 配置属性
+     * @param fileObjectMapper      文件元数据 Mapper
+     * @param fileBizRelationMapper 文件与业务关联 Mapper
      */
     public FileStorageServiceImpl(
             @Qualifier("minioClient") MinioClient minioClient,
             @Qualifier("minioPresignClient") MinioClient minioPresignClient,
             MinioProperties minioProperties,
             FileObjectMapper fileObjectMapper,
-            FileBizRelationMapper fileBizRelationMapper,
-            AuditReporter auditReporter
+            FileBizRelationMapper fileBizRelationMapper
     ) {
         this.minioClient = minioClient;
         this.minioPresignClient = minioPresignClient;
         this.minioProperties = minioProperties;
         this.fileObjectMapper = fileObjectMapper;
         this.fileBizRelationMapper = fileBizRelationMapper;
-        this.auditReporter = auditReporter;
     }
 
     /**
@@ -117,6 +114,7 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("上传文件至 MinIO")
     public FileObjectVO upload(MultipartFile file, FileUploadCommand command) {
         if (file == null || file.isEmpty()) {
             throw BusinessException.badRequest("上传文件不能为空");
@@ -183,7 +181,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setUpdatedAt(now);
         fileObjectMapper.insert(entity);
 
-        reportAudit(AuditActionType.CREATE.name(), null, entity, "上传文件至 MinIO");
         return toVO(entity);
     }
 
@@ -287,9 +284,11 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("确认预签名直传文件完成")
     public FileObjectVO confirmPresignedUpload(UUID fileId) {
         FileObjectEntity entity = requireTenantFile(fileId);
         if (STATUS_READY.equals(entity.getUploadStatus())) {
+            DataChangeAuditContext.skip();
             return toVO(entity);
         }
         try {
@@ -306,7 +305,6 @@ public class FileStorageServiceImpl implements FileStorageService {
             entity.setUploadStatus(STATUS_READY);
             entity.setUpdatedAt(OffsetDateTime.now());
             fileObjectMapper.updateById(entity);
-            reportAudit("CREATE", null, entity, "确认预签名直传文件完成");
             return toVO(entity);
         } catch (Exception ex) {
             log.warn("MinIO statObject failed during confirm: fileId={}, bucket={}, objectKey={}",
@@ -422,6 +420,7 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除对象存储文件", snapshot = true)
     public void deleteFile(UUID fileId) {
         FileObjectEntity entity = requireTenantFile(fileId);
 
@@ -456,8 +455,6 @@ public class FileStorageServiceImpl implements FileStorageService {
                         entity.getBucketName(), entity.getObjectKey(), ex);
             }
         }
-
-        reportAudit(AuditActionType.DELETE.name(), entity, null, "删除对象存储文件");
     }
 
     /**
@@ -705,55 +702,5 @@ public class FileStorageServiceImpl implements FileStorageService {
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
-    }
-
-    /**
-     * 构造用于审计上报的数据快照。
-     *
-     * @param entity 文件元数据实体
-     * @return 字段快照 Map
-     */
-    private Map<String, Object> toAuditMap(FileObjectEntity entity) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("id", entity.getId());
-        map.put("bucketName", entity.getBucketName());
-        map.put("objectKey", entity.getObjectKey());
-        map.put("originalName", entity.getOriginalName());
-        map.put("contentType", entity.getContentType());
-        map.put("sizeBytes", entity.getSizeBytes());
-        map.put("bizType", entity.getBizType());
-        map.put("accessLevel", entity.getAccessLevel());
-        map.put("uploadStatus", entity.getUploadStatus());
-        return map;
-    }
-
-    /**
-     * 异步上报文件元数据变更至审计中心。
-     *
-     * @param action 操作类型（CREATE / DELETE）
-     * @param before 变更前实体（新增时为 {@code null}）
-     * @param after  变更后实体（删除时为 {@code null}）
-     * @param reason 变更原因
-     */
-    private void reportAudit(
-            String action,
-            FileObjectEntity before,
-            FileObjectEntity after,
-            String reason
-    ) {
-        FileObjectEntity target = after != null ? after : before;
-        if (target == null || target.getId() == null) {
-            return;
-        }
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "file-storage",
-                "file_storage.file_object",
-                target.getId().toString(),
-                action,
-                before != null ? toAuditMap(before) : null,
-                after != null ? toAuditMap(after) : null,
-                reason,
-                null
-        ));
     }
 }

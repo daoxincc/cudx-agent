@@ -435,6 +435,14 @@ public interface SystemRbacService {
     List<UserOption> listUserOptions(String keyword, List<UUID> ids, String status, int limit);
 
     /**
+     * 查询指定租户下全部启用状态用户的 ID 字符串列表（供内部微服务全员通知展开使用）。
+     *
+     * @param tenantId 租户 ID（为空时默认使用 default）
+     * @return 启用状态用户 ID 列表
+     */
+    List<String> listActiveUserIds(String tenantId);
+
+    /**
      * 创建新用户、绑定初始角色并同步用户名称缓存与审计日志。
      *
      * @param cmd 新增用户命令

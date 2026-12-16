@@ -166,6 +166,8 @@ public class AuditServiceImpl implements AuditService {
             entity.setBeforeData(beforeJson);
             entity.setAfterData(afterJson);
             entity.setChangedFields(diffsJson);
+            entity.setExecutedSql(AuditSanitizer.truncate(request.executedSql(), 8000));
+            entity.setAffectedRows(request.affectedRows());
             entity.setPrevHash(latestDataChangeHash());
             entity.setRecordHash(computeDataChangeHash(entity));
             entity.setArchived(false);
@@ -1001,6 +1003,7 @@ public class AuditServiceImpl implements AuditService {
                 e.getAction(), e.getActorType(), e.getActorId(), e.getActorName(), e.getActorRole(),
                 e.getTraceId(), e.getSessionId(), e.getClientIp(), e.getRequestUri(),
                 fromJsonMap(e.getBeforeData()), fromJsonMap(e.getAfterData()), fromJsonDiffs(e.getChangedFields()),
+                e.getExecutedSql(), e.getAffectedRows(),
                 e.getReason(), e.getTicketNo(), e.getPrevHash(), e.getRecordHash(), e.getArchived(), e.getCreatedAt()
         );
     }

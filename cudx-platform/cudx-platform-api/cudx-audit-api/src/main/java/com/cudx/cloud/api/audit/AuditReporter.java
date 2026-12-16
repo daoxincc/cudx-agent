@@ -52,10 +52,12 @@ public class AuditReporter implements AutoCloseable {
      * @param bizTable   业务表名
      * @param bizId      业务主键 ID
      * @param action     操作类型
-     * @param beforeData 变更前数据
-     * @param afterData  变更后数据
-     * @param reason     变更原因
-     * @param ticketNo   关联工单号
+     * @param beforeData   变更前数据
+     * @param afterData    变更后数据
+     * @param executedSql  脱敏后的执行 SQL
+     * @param affectedRows 影响行数
+     * @param reason       变更原因
+     * @param ticketNo     关联工单号
      */
     public record DataChangeCommand(
             String bizModule,
@@ -64,9 +66,26 @@ public class AuditReporter implements AutoCloseable {
             String action,
             Map<String, Object> beforeData,
             Map<String, Object> afterData,
+            String executedSql,
+            Integer affectedRows,
             String reason,
             String ticketNo
     ) {
+        /**
+         * 兼容无 SQL 场景的便捷构造方法。
+         */
+        public DataChangeCommand(
+                String bizModule,
+                String bizTable,
+                String bizId,
+                String action,
+                Map<String, Object> beforeData,
+                Map<String, Object> afterData,
+                String reason,
+                String ticketNo
+        ) {
+            this(bizModule, bizTable, bizId, action, beforeData, afterData, null, null, reason, ticketNo);
+        }
     }
 
     /**
@@ -117,6 +136,8 @@ public class AuditReporter implements AutoCloseable {
                 sanitizedBefore,
                 sanitizedAfter,
                 diffs,
+                AuditSanitizer.truncate(cmd.executedSql(), 8000),
+                cmd.affectedRows(),
                 cmd.reason(),
                 cmd.ticketNo()
         );

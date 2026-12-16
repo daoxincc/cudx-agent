@@ -12,6 +12,7 @@ import {
 import { showApiError } from '../utils/http'
 import CudxDrawer from './CudxDrawer.vue'
 import CudxDialog from './CudxDialog.vue'
+import BizUserSelector from './BizUserSelector.vue'
 
 defineOptions({ name: 'BizNotifyBell' })
 
@@ -33,7 +34,9 @@ const sendForm = reactive({
   content: '',
   category: 'SYSTEM',
   level: 'INFO',
-  linkUrl: ''
+  linkUrl: '',
+  targetType: 'USER' as 'USER' | 'ALL',
+  recipientIds: [] as string[]
 })
 
 let streamAbort: AbortController | null = null
@@ -152,6 +155,8 @@ function openSendDialog() {
   sendForm.category = 'SYSTEM'
   sendForm.level = 'INFO'
   sendForm.linkUrl = ''
+  sendForm.targetType = 'USER'
+  sendForm.recipientIds = []
   sendDialogVisible.value = true
 }
 
@@ -159,17 +164,22 @@ async function submitSendNotice() {
   if (!sendForm.title.trim()) {
     return ElMessage.warning('请输入通知标题')
   }
+  if (sendForm.targetType === 'USER' && sendForm.recipientIds.length === 0) {
+    return ElMessage.warning('请至少选择一位接收用户，或切换为“全体成员”')
+  }
   sending.value = true
   try {
-    await notifyApi.sendNotice({
+    const res = await notifyApi.sendNotice({
       title: sendForm.title.trim(),
       content: sendForm.content.trim(),
       category: sendForm.category,
       level: sendForm.level,
-      linkUrl: sendForm.linkUrl.trim() || undefined
+      linkUrl: sendForm.linkUrl.trim() || undefined,
+      targetType: sendForm.targetType,
+      recipientIds: sendForm.targetType === 'USER' ? sendForm.recipientIds : undefined
     })
     sendDialogVisible.value = false
-    ElMessage.success('通知已投递至消息队列')
+    ElMessage.success(`通知已投递至消息队列（共 ${res?.recipientCount ?? 0} 位接收人）`)
   } catch (err: any) {
     showApiError(err, '发送通知失败')
   } finally {
@@ -320,8 +330,24 @@ onBeforeUnmount(() => {
       </template>
     </CudxDrawer>
 
-    <CudxDialog v-model="sendDialogVisible" title="发送站内信通知" width="480px">
+    <CudxDialog v-model="sendDialogVisible" title="发送站内信通知" width="520px">
       <el-form :model="sendForm" label-width="84px">
+        <el-form-item label="发送范围" required>
+          <el-radio-group v-model="sendForm.targetType">
+            <el-radio value="USER">指定用户</el-radio>
+            <el-radio value="ALL">全体成员</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="sendForm.targetType === 'USER'" label="接收用户" required>
+          <BizUserSelector
+            v-model="sendForm.recipientIds"
+            multiple
+            placeholder="请选择接收用户（支持按姓名/账号搜索多选）"
+          />
+        </el-form-item>
+        <el-form-item v-else label="投递说明">
+          <span class="send-scope-hint">将向当前租户下的全体启用状态用户实时推送该站内信</span>
+        </el-form-item>
         <el-form-item label="通知标题" required>
           <el-input v-model="sendForm.title" maxlength="100" placeholder="请输入通知标题" />
         </el-form-item>
@@ -490,6 +516,11 @@ onBeforeUnmount(() => {
 
 .notify-total {
   font-size: 12px;
+  color: #64748b;
+}
+
+.send-scope-hint {
+  font-size: 12.5px;
   color: #64748b;
 }
 </style>

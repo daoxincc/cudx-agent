@@ -15,7 +15,7 @@ spring:
     import:
       - optional:nacos:cudx-file-service.yaml?group=CUDX_COMMON
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=file_storage
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=file_storage&options=-c%20TimeZone=Asia/Shanghai
     username: ${POSTGRES_USER:cudx}
     password: ${POSTGRES_PASSWORD:cudx123456}
   cloud:
@@ -32,6 +32,28 @@ spring:
         file-extension: yaml
 
 cudx:
+  audit:
+    sanitizer:
+      secret-keywords:
+        - password
+        - passwd
+        - pwd
+        - secret
+        - apikey
+        - api_key
+        - token
+        - authorization
+        - privatekey
+        - private_key
+        - credential
+      phone-keywords:
+        - phone
+        - mobile
+        - tel
+        - telephone
+      email-keywords:
+        - email
+        - mail
   minio:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://localhost:9000}

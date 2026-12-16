@@ -6,8 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
-import com.cudx.cloud.common.audit.AuditActionType;
-import com.cudx.cloud.api.audit.AuditReporter;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
@@ -76,7 +75,6 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     private final SysRoleSkillGrantMapper roleSkillGrantMapper;
     private final SysRoleOrgScopeMapper roleOrgScopeMapper;
     private final UserNameCacheService userNameCacheService;
-    private final AuditReporter auditReporter;
     private final String jwtSecret;
     private final long tokenTtlSeconds;
 
@@ -93,7 +91,6 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             SysRoleSkillGrantMapper roleSkillGrantMapper,
             SysRoleOrgScopeMapper roleOrgScopeMapper,
             UserNameCacheService userNameCacheService,
-            AuditReporter auditReporter,
             @Value("${cudx.auth.jwt-secret}") String jwtSecret,
             @Value("${cudx.auth.token-ttl-seconds:86400}") long tokenTtlSeconds
     ) {
@@ -106,7 +103,6 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         this.roleSkillGrantMapper = roleSkillGrantMapper;
         this.roleOrgScopeMapper = roleOrgScopeMapper;
         this.userNameCacheService = userNameCacheService;
-        this.auditReporter = auditReporter;
         this.jwtSecret = jwtSecret;
         this.tokenTtlSeconds = tokenTtlSeconds;
     }
@@ -721,6 +717,28 @@ public class SystemRbacServiceImpl implements SystemRbacService {
      * @param limit   返回条数上限（自动限制在 1~100）
      * @return 脱敏用户下拉选项列表
      */
+    /**
+     * 查询指定租户下全部启用状态用户的 ID 字符串列表（供内部微服务全员通知展开使用）。
+     *
+     * @param tenantId 租户 ID（为空时默认使用 default）
+     * @return 启用状态用户 ID 列表
+     */
+    @Override
+    public List<String> listActiveUserIds(String tenantId) {
+        String effectiveTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : DEFAULT_TENANT;
+        return userMapper.selectList(
+                        new LambdaQueryWrapper<SysUserEntity>()
+                                .select(SysUserEntity::getId)
+                                .eq(SysUserEntity::getTenantId, effectiveTenant)
+                                .eq(SysUserEntity::getStatus, EnableStatus.ACTIVE.name())
+                ).stream()
+                .map(SysUserEntity::getId)
+                .filter(java.util.Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+    }
+
     @Override
     public List<UserOption> listUserOptions(String keyword, List<UUID> ids, String status, int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), 100);
@@ -838,6 +856,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新增用户")
     public UserItem createUser(CreateUserCommand cmd) {
         String username = cmd.username();
         String password = cmd.password();
@@ -889,10 +908,6 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         }
 
         List<String> assignedRoles = savedAssignments.stream().map(UserAssignmentItem::roleCode).distinct().toList();
-        Map<String, Object> afterUser = toUserSnapshot(entity, assignedRoles);
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "system", "sys_user", entity.getId().toString(),
-                AuditActionType.CREATE.name(), null, afterUser, "新增用户", null));
         return new UserItem(
                 entity.getId(), normalizedUsername, entity.getNickname(),
                 entity.getEmail(), EnableStatus.ACTIVE.name(), assignedRoles, savedAssignments, now.toString()
@@ -907,6 +922,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "编辑用户信息", snapshot = true)
     public void updateUser(UUID userId, UpdateUserCommand cmd) {
         String nickname = cmd.nickname();
         String email = cmd.email();
@@ -944,35 +960,6 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (nickname != null && !nickname.isBlank()) {
             userNameCacheService.putUserName(userId, nickname.trim());
         }
-        SysUserEntity updated = userMapper.selectById(userId);
-        Map<String, Object> beforeSnap = toUserSnapshot(existing, null);
-        Map<String, Object> afterSnap = toUserSnapshot(updated, null);
-        if (newPassword != null && !newPassword.isBlank()) {
-            afterSnap.put("password", newPassword);
-        }
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "system", "sys_user", userId.toString(),
-                AuditActionType.UPDATE.name(), beforeSnap, afterSnap, "编辑用户信息", null));
-    }
-
-    /**
-     * 将用户实体及可选角色列表转换为用于审计日志记录的字段快照。
-     *
-     * @param u     系统用户实体
-     * @param roles 关联角色列表（为空时不写入快照）
-     * @return 关键业务字段快照 Map，实体为空时返回 {@code null}
-     */
-    private Map<String, Object> toUserSnapshot(SysUserEntity u, List<String> roles) {
-        if (u == null) return null;
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("username", u.getUsername());
-        map.put("nickname", u.getNickname());
-        map.put("email", u.getEmail());
-        map.put("status", u.getStatus());
-        if (roles != null) {
-            map.put("roles", roles);
-        }
-        return map;
     }
 
     /**

@@ -350,6 +350,8 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_data_change (
     before_data    TEXT,
     after_data     TEXT,
     changed_fields TEXT,
+    executed_sql   TEXT,
+    affected_rows  INTEGER,
     reason         VARCHAR(512),
     ticket_no      VARCHAR(128),
     prev_hash      VARCHAR(64)  NOT NULL,

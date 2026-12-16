@@ -12,8 +12,8 @@ import com.cudx.cloud.admin.enums.ModelType;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
-import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
@@ -35,7 +35,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     private final ModelProviderMapper providerMapper;
     private final ModelDefinitionMapper definitionMapper;
-    private final AuditReporter auditReporter;
     private final RestClient restClient;
 
     /**
@@ -43,14 +42,11 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      *
      * @param providerMapper   模型供应商 Mapper
      * @param definitionMapper 模型定义 Mapper
-     * @param auditReporter    审计上报组件
      */
     public ModelAdminServiceImpl(ModelProviderMapper providerMapper,
-                                 ModelDefinitionMapper definitionMapper,
-                                 AuditReporter auditReporter) {
+                                 ModelDefinitionMapper definitionMapper) {
         this.providerMapper = providerMapper;
         this.definitionMapper = definitionMapper;
-        this.auditReporter = auditReporter;
         this.restClient = RestClient.create();
     }
 
@@ -71,6 +67,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * @param apiKey       访问密钥（Ollama 可为空）
      * @return 新建供应商 ID
      */
+    @DataChangeAudit("新增模型供应商")
     public UUID createProvider(String name, String providerType, String baseUrl, String apiKey) {
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
@@ -86,9 +83,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         providerMapper.insert(entity);
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "platform", "model_provider", id.toString(),
-                "CREATE", null, toProviderSnapshot(entity), "新增模型供应商", null));
         return id;
     }
 
@@ -96,16 +90,11 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * 删除指定模型供应商，并在应用层事务内级联清理其名下的模型定义。
      */
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除模型供应商及关联模型", snapshot = true)
     public void deleteProvider(UUID providerId) {
-        ModelProviderEntity existing = providerMapper.selectById(providerId);
         definitionMapper.delete(new LambdaQueryWrapper<ModelDefinitionEntity>()
                 .eq(ModelDefinitionEntity::getProviderId, providerId));
         providerMapper.deleteById(providerId);
-        if (existing != null) {
-            auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                    "platform", "model_provider", providerId.toString(),
-                    "DELETE", toProviderSnapshot(existing), null, "删除模型供应商及关联模型", null));
-        }
     }
 
     /**
@@ -120,6 +109,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * 新增模型定义；若设为默认模型，会自动取消同用途下的其他默认标记。
      */
     @Override
+    @DataChangeAudit("新增模型配置")
     public UUID createModel(CreateModelCommand cmd) {
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
@@ -138,58 +128,15 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         definitionMapper.insert(entity);
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "platform", "model_definition", id.toString(),
-                "CREATE", null, toModelSnapshot(entity), "新增模型配置", null));
         return id;
     }
 
     /**
      * 删除指定模型定义。
      */
+    @DataChangeAudit(value = "删除模型配置", snapshot = true)
     public void deleteModel(UUID modelId) {
-        ModelDefinitionEntity existing = definitionMapper.selectById(modelId);
         definitionMapper.deleteById(modelId);
-        if (existing != null) {
-            auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                    "platform", "model_definition", modelId.toString(),
-                    "DELETE", toModelSnapshot(existing), null, "删除模型配置", null));
-        }
-    }
-
-    /**
-     * 将模型供应商实体转换为审计快照 Map。
-     *
-     * @param e 模型供应商实体
-     * @return 供应商关键字段快照
-     */
-    private Map<String, Object> toProviderSnapshot(ModelProviderEntity e) {
-        Map<String, Object> map = new java.util.LinkedHashMap<>();
-        map.put("name", e.getName());
-        map.put("providerType", e.getProviderType());
-        map.put("baseUrl", e.getBaseUrl());
-        map.put("apiKey", e.getApiKey());
-        map.put("enabled", e.getEnabled());
-        return map;
-    }
-
-    /**
-     * 将模型定义实体转换为审计快照 Map。
-     *
-     * @param e 模型定义实体
-     * @return 模型定义关键字段快照
-     */
-    private Map<String, Object> toModelSnapshot(ModelDefinitionEntity e) {
-        Map<String, Object> map = new java.util.LinkedHashMap<>();
-        map.put("providerId", e.getProviderId() != null ? e.getProviderId().toString() : null);
-        map.put("modelName", e.getModelName());
-        map.put("displayName", e.getDisplayName());
-        map.put("modelType", e.getModelType());
-        map.put("supportsToolCalling", e.getSupportsToolCalling());
-        map.put("supportsThinking", e.getSupportsThinking());
-        map.put("isDefault", e.getDefaultModel());
-        map.put("enabled", e.getEnabled());
-        return map;
     }
 
     /**

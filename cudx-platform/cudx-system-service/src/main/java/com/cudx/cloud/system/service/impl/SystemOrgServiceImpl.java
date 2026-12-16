@@ -5,8 +5,8 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.cudx.cloud.common.audit.AuditActionType;
-import com.cudx.cloud.api.audit.AuditReporter;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.audit.context.DataChangeAuditContext;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -41,23 +41,19 @@ public class SystemOrgServiceImpl implements SystemOrgService {
 
     private final SysOrgMapper orgMapper;
     private final UserNameCacheService userNameCacheService;
-    private final AuditReporter auditReporter;
 
     /**
-     * 构造方法，注入组织机构 Mapper、用户名称缓存服务与审计上报器。
+     * 构造方法，注入组织机构 Mapper 与用户名称缓存服务。
      *
      * @param orgMapper            组织机构 Mapper
      * @param userNameCacheService 用户名称缓存服务
-     * @param auditReporter        数据变更审计上报器
      */
     public SystemOrgServiceImpl(
             SysOrgMapper orgMapper,
-            UserNameCacheService userNameCacheService,
-            AuditReporter auditReporter
+            UserNameCacheService userNameCacheService
     ) {
         this.orgMapper = orgMapper;
         this.userNameCacheService = userNameCacheService;
-        this.auditReporter = auditReporter;
     }
 
     /**
@@ -130,6 +126,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新增组织机构")
     public OrgTreeNode createOrg(SaveOrgCommand cmd) {
         if (!StringUtils.hasText(cmd.orgCode())) {
             throw BusinessException.badRequest("机构编码不能为空");
@@ -170,9 +167,6 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         orgMapper.insert(entity);
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "system", "sys_org", entity.getId().toString(),
-                AuditActionType.CREATE.name(), null, toOrgSnapshot(entity), "新增组织机构", null));
 
         Map<UUID, String> leaderNameMap = entity.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(entity.getLeaderId()))
@@ -189,6 +183,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("编辑组织机构")
     public OrgTreeNode updateOrg(UUID id, SaveOrgCommand cmd) {
         SysOrgEntity existing = orgMapper.selectById(id);
         if (existing == null) {
@@ -255,9 +250,6 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         }
 
         SysOrgEntity updated = orgMapper.selectById(id);
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "system", "sys_org", id.toString(),
-                AuditActionType.UPDATE.name(), toOrgSnapshot(existing), toOrgSnapshot(updated), "编辑组织机构", null));
         Map<UUID, String> leaderNameMap = updated.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(updated.getLeaderId()))
                 : Map.of();
@@ -271,9 +263,11 @@ public class SystemOrgServiceImpl implements SystemOrgService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除组织机构", snapshot = true)
     public void deleteOrg(UUID id) {
         SysOrgEntity existing = orgMapper.selectById(id);
         if (existing == null) {
+            DataChangeAuditContext.skip();
             return;
         }
         String selfPath = appendPath(existing.getParentIds(), id);
@@ -285,32 +279,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         }
         orgMapper.delete(new LambdaQueryWrapper<SysOrgEntity>()
                 .in(SysOrgEntity::getId, idsToDelete));
-        auditReporter.recordDataChange(new AuditReporter.DataChangeCommand(
-                "system", "sys_org", id.toString(),
-                AuditActionType.DELETE.name(), toOrgSnapshot(existing), null,
-                "删除组织机构（含 " + descendants.size() + " 个子机构）", null));
-    }
-
-    /**
-     * 将组织机构实体转换为用于审计日志记录的字段快照。
-     *
-     * @param e 组织机构实体
-     * @return 关键业务字段快照 Map，实体为空时返回 {@code null}
-     */
-    private Map<String, Object> toOrgSnapshot(SysOrgEntity e) {
-        if (e == null) return null;
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("orgCode", e.getOrgCode());
-        map.put("orgName", e.getOrgName());
-        map.put("parentId", e.getParentId() != null ? e.getParentId().toString() : null);
-        map.put("parentIds", e.getParentIds());
-        map.put("leaderId", e.getLeaderId() != null ? e.getLeaderId().toString() : null);
-        map.put("phone", e.getPhone());
-        map.put("email", e.getEmail());
-        map.put("sortOrder", e.getSortOrder());
-        map.put("status", e.getStatus());
-        map.put("remark", e.getRemark());
-        return map;
+        DataChangeAuditContext.putReason("删除组织机构（含 " + descendants.size() + " 个子机构）");
     }
 
     /**

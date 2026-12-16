@@ -11,7 +11,7 @@ spring:
     import:
       - optional:nacos:cudx-system-service.yaml?group=CUDX_COMMON
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=system_admin
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=system_admin&options=-c%20TimeZone=Asia/Shanghai
     username: ${POSTGRES_USER:cudx}
     password: ${POSTGRES_PASSWORD:cudx123456}
   data:
@@ -35,6 +35,28 @@ spring:
         file-extension: yaml
 
 cudx:
+  audit:
+    sanitizer:
+      secret-keywords:
+        - password
+        - passwd
+        - pwd
+        - secret
+        - apikey
+        - api_key
+        - token
+        - authorization
+        - privatekey
+        - private_key
+        - credential
+      phone-keywords:
+        - phone
+        - mobile
+        - tel
+        - telephone
+      email-keywords:
+        - email
+        - mail
   auth:
     jwt-secret: ${CUDX_JWT_SECRET:cudx-agent-platform-jwt-secret-key-2026-please-override-in-prod}
     token-ttl-seconds: ${CUDX_JWT_TTL_SECONDS:86400}

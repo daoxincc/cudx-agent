@@ -32,6 +32,7 @@ export interface AdminSendNoticePayload {
   category?: string
   level?: string
   linkUrl?: string
+  targetType: 'USER' | 'ALL'
   recipientIds?: string[]
 }
 

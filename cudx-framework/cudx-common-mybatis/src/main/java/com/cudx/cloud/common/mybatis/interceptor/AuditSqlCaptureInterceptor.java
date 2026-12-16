@@ -1,0 +1,488 @@
+package com.cudx.cloud.common.mybatis.interceptor;
+
+import cn.hutool.core.bean.BeanUtil;
+import com.cudx.cloud.common.audit.AuditActionType;
+import com.cudx.cloud.common.audit.AuditSanitizer;
+import com.cudx.cloud.common.audit.AuditSqlCaptureContext;
+import lombok.extern.slf4j.Slf4j;
+import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.statement.Statement;
+import net.sf.jsqlparser.statement.delete.Delete;
+import net.sf.jsqlparser.statement.insert.Insert;
+import net.sf.jsqlparser.statement.update.Update;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.ParameterMapping;
+import org.apache.ibatis.mapping.ParameterMode;
+import org.apache.ibatis.mapping.SqlCommandType;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.reflection.MetaObject;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.type.TypeHandlerRegistry;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.time.OffsetDateTime;
+import java.time.temporal.TemporalAccessor;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * MyBatis 数据变更 SQL 自动采集拦截器（与 {@code @DataChangeAudit} AOP 切面联动）。
+ * <p>
+ * 工作特性：
+ * <ul>
+ *     <li><b>零开销守卫</b>：仅当 {@link AuditSqlCaptureContext#isActive()} 为 {@code true} 时才介入解析，未标注解的普通写操作直接透传；</li>
+ *     <li><b>自动提取元数据</b>：自动从 SQL 解析业务表名（跳过 {@code audit_center.*} 防递归）、操作类型（CREATE / UPDATE / DELETE）、业务主键与影响行数；</li>
+ *     <li><b>完整 SQL 脱敏</b>：按 MyBatis 参数绑定规则还原可读 SQL，并对密码、密钥、Token、手机号、邮箱等敏感字段自动脱敏；</li>
+ *     <li><b>按需行快照</b>：仅当 {@code @DataChangeAudit(snapshot = true)} 时，在同一事务连接内自动抓取 {@code beforeData} / {@code afterData}（上限 50 行防全表拖垮）。</li>
+ * </ul>
+ */
+@Slf4j
+@Intercepts({
+        @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class})
+})
+public class AuditSqlCaptureInterceptor implements Interceptor {
+
+    private static final int MAX_SNAPSHOT_ROWS = 50;
+    private static final Pattern TABLE_FALLBACK_PATTERN = Pattern.compile(
+            "(?i)\\b(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+([\\w.\"`]+)"
+    );
+    private static final Pattern COLUMN_BEFORE_PARAM_PATTERN = Pattern.compile(
+            "(?i)([\\w\"`]+)\\s*=\\s*$"
+    );
+    private static final Pattern WHERE_ID_PATTERN = Pattern.compile(
+            "(?i)\\bWHERE\\b.*?\\bid\\s*=\\s*'?([0-9a-fA-F\\-]{8,64}|\\d+)'?"
+    );
+
+    @Override
+    public Object intercept(Invocation invocation) throws Throwable {
+        AuditSqlCaptureContext.CaptureSession session = AuditSqlCaptureContext.current();
+        if (session == null || session.isSkipped()) {
+            return invocation.proceed();
+        }
+
+        MappedStatement ms = (MappedStatement) invocation.getArgs()[0];
+        Object parameterObject = invocation.getArgs()[1];
+        SqlCommandType commandType = ms.getSqlCommandType();
+        if (commandType != SqlCommandType.INSERT
+                && commandType != SqlCommandType.UPDATE
+                && commandType != SqlCommandType.DELETE) {
+            return invocation.proceed();
+        }
+
+        BoundSql boundSql = ms.getBoundSql(parameterObject);
+        String rawSql = normalizeSql(boundSql.getSql());
+        ParsedSqlMeta meta = parseSqlMeta(rawSql);
+        if (meta.tableName == null || meta.tableName.toLowerCase(Locale.ROOT).startsWith("audit_center.")) {
+            return invocation.proceed();
+        }
+
+        List<ParamEntry> params = extractParameters(ms.getConfiguration(), boundSql, parameterObject);
+        Executor executor = (Executor) invocation.getTarget();
+
+        Map<String, Object> beforeData = null;
+        if (session.isSnapshot() && (commandType == SqlCommandType.UPDATE || commandType == SqlCommandType.DELETE)) {
+            beforeData = querySnapshotSafe(executor, meta, params);
+        }
+
+        Object result = invocation.proceed();
+        int affectedRows = result instanceof Number n ? n.intValue() : 0;
+
+        try {
+            Map<String, Object> afterData = null;
+            if (session.isSnapshot()) {
+                if (commandType == SqlCommandType.INSERT) {
+                    afterData = extractInsertSnapshot(parameterObject);
+                } else if (commandType == SqlCommandType.UPDATE && affectedRows > 0) {
+                    afterData = querySnapshotSafe(executor, meta, params);
+                }
+            }
+
+            String sanitizedSql = renderSanitizedSql(rawSql, params, meta.insertColumns);
+            String bizId = resolveBizId(parameterObject, sanitizedSql, beforeData, afterData);
+            String action = mapAction(commandType);
+
+            AuditSqlCaptureContext.addChange(new AuditSqlCaptureContext.CapturedSqlChange(
+                    meta.tableName,
+                    action,
+                    bizId,
+                    sanitizedSql,
+                    affectedRows,
+                    beforeData,
+                    afterData
+            ));
+        } catch (Exception ex) {
+            log.warn("Failed to capture SQL audit record for table {}: {}", meta.tableName, ex.getMessage());
+        }
+
+        return result;
+    }
+
+    /**
+     * 解析 SQL 语法树，提取表名、WHERE 条件与 INSERT 列名列表；语法不兼容时回退正则提取表名。
+     */
+    private ParsedSqlMeta parseSqlMeta(String sql) {
+        try {
+            Statement stmt = CCJSqlParserUtil.parse(sql);
+            if (stmt instanceof Insert insert) {
+                String table = cleanIdentifier(insert.getTable().getFullyQualifiedName());
+                List<String> cols = insert.getColumns() != null
+                        ? insert.getColumns().stream().map(c -> cleanIdentifier(c.getColumnName())).toList()
+                        : List.of();
+                return new ParsedSqlMeta(table, null, -1, cols);
+            }
+            if (stmt instanceof Update update) {
+                String table = cleanIdentifier(update.getTable().getFullyQualifiedName());
+                Expression where = update.getWhere();
+                int whereParamOffset = computeWhereParamOffset(sql);
+                return new ParsedSqlMeta(table, where != null ? where.toString() : null, whereParamOffset, List.of());
+            }
+            if (stmt instanceof Delete delete) {
+                String table = cleanIdentifier(delete.getTable().getFullyQualifiedName());
+                Expression where = delete.getWhere();
+                int whereParamOffset = computeWhereParamOffset(sql);
+                return new ParsedSqlMeta(table, where != null ? where.toString() : null, whereParamOffset, List.of());
+            }
+        } catch (Exception ex) {
+            log.debug("JSqlParser failed, fallback to regex table extraction: {}", ex.getMessage());
+        }
+        Matcher matcher = TABLE_FALLBACK_PATTERN.matcher(sql);
+        String fallbackTable = matcher.find() ? cleanIdentifier(matcher.group(1)) : null;
+        return new ParsedSqlMeta(fallbackTable, null, -1, List.of());
+    }
+
+    /**
+     * 按 MyBatis 参数映射规则提取所有 {@code ?} 占位符对应的属性名与真实值。
+     */
+    private List<ParamEntry> extractParameters(Configuration configuration, BoundSql boundSql, Object parameterObject) {
+        List<ParameterMapping> mappings = boundSql.getParameterMappings();
+        if (mappings == null || mappings.isEmpty()) {
+            return List.of();
+        }
+        TypeHandlerRegistry typeHandlerRegistry = configuration.getTypeHandlerRegistry();
+        MetaObject metaObject = parameterObject == null ? null : configuration.newMetaObject(parameterObject);
+        List<ParamEntry> entries = new ArrayList<>(mappings.size());
+
+        for (ParameterMapping pm : mappings) {
+            if (pm.getMode() == ParameterMode.OUT) {
+                continue;
+            }
+            String propertyName = pm.getProperty();
+            Object value;
+            if (boundSql.hasAdditionalParameter(propertyName)) {
+                value = boundSql.getAdditionalParameter(propertyName);
+            } else if (parameterObject == null) {
+                value = null;
+            } else if (typeHandlerRegistry.hasTypeHandler(parameterObject.getClass())) {
+                value = parameterObject;
+            } else {
+                value = metaObject != null && metaObject.hasGetter(propertyName)
+                        ? metaObject.getValue(propertyName)
+                        : null;
+            }
+            entries.add(new ParamEntry(propertyName, value));
+        }
+        return entries;
+    }
+
+    /**
+     * 将参数值脱敏后回填至 SQL 的 {@code ?} 占位符，生成完整可读的脱敏 SQL。
+     */
+    private String renderSanitizedSql(String sql, List<ParamEntry> params, List<String> insertColumns) {
+        if (params.isEmpty()) {
+            return sql;
+        }
+        StringBuilder sb = new StringBuilder(sql.length() + params.size() * 16);
+        int paramIdx = 0;
+        boolean inSingleQuote = false;
+
+        for (int i = 0; i < sql.length(); i++) {
+            char ch = sql.charAt(i);
+            if (ch == '\'') {
+                inSingleQuote = !inSingleQuote;
+                sb.append(ch);
+                continue;
+            }
+            if (ch == '?' && !inSingleQuote && paramIdx < params.size()) {
+                ParamEntry entry = params.get(paramIdx);
+                String columnHint = resolveColumnHint(sql, i, paramIdx, entry.propertyName, insertColumns);
+                Object sanitized = AuditSanitizer.sanitizeFieldValue(columnHint, entry.value);
+                sb.append(formatSqlLiteral(sanitized));
+                paramIdx++;
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 推断当前 {@code ?} 占位符对应的列名或属性名，用于触发 {@link AuditSanitizer} 敏感脱敏。
+     */
+    private String resolveColumnHint(
+            String sql,
+            int placeholderPos,
+            int paramIdx,
+            String propertyName,
+            List<String> insertColumns
+    ) {
+        if (insertColumns != null && paramIdx < insertColumns.size()) {
+            return insertColumns.get(paramIdx);
+        }
+        int lookbackStart = Math.max(0, placeholderPos - 64);
+        String prefix = sql.substring(lookbackStart, placeholderPos);
+        Matcher matcher = COLUMN_BEFORE_PARAM_PATTERN.matcher(prefix);
+        if (matcher.find()) {
+            return cleanIdentifier(matcher.group(1));
+        }
+        if (propertyName != null) {
+            int dot = propertyName.lastIndexOf('.');
+            return dot >= 0 ? propertyName.substring(dot + 1) : propertyName;
+        }
+        return "";
+    }
+
+    /**
+     * 在当前事务连接内按原 SQL 的 {@code WHERE} 条件查询变更前/后行快照（受 {@link #MAX_SNAPSHOT_ROWS} 上限保护）。
+     */
+    private Map<String, Object> querySnapshotSafe(Executor executor, ParsedSqlMeta meta, List<ParamEntry> params) {
+        if (meta.whereClause == null || meta.whereClause.isBlank() || meta.whereParamOffset < 0) {
+            return null;
+        }
+        int wherePlaceholderCount = countPlaceholders(meta.whereClause);
+        if (meta.whereParamOffset + wherePlaceholderCount > params.size()) {
+            return null;
+        }
+        String selectSql = "SELECT * FROM " + meta.tableName + " WHERE " + meta.whereClause + " LIMIT " + MAX_SNAPSHOT_ROWS;
+        try {
+            Connection conn = executor.getTransaction().getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(selectSql)) {
+                for (int i = 0; i < wherePlaceholderCount; i++) {
+                    Object rawVal = params.get(meta.whereParamOffset + i).value;
+                    ps.setObject(i + 1, rawVal);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<Map<String, Object>> rows = readResultSet(rs);
+                    if (rows.isEmpty()) {
+                        return null;
+                    }
+                    if (rows.size() == 1) {
+                        return rows.getFirst();
+                    }
+                    Map<String, Object> multi = new LinkedHashMap<>();
+                    multi.put("count", rows.size());
+                    multi.put("rows", rows);
+                    return multi;
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Optional snapshot query skipped for {}: {}", meta.tableName, ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 从 {@link ResultSet} 读取脱敏后的行数据列表。
+     */
+    private List<Map<String, Object>> readResultSet(ResultSet rs) throws Exception {
+        ResultSetMetaData metaData = rs.getMetaData();
+        int colCount = metaData.getColumnCount();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        while (rs.next()) {
+            Map<String, Object> row = new LinkedHashMap<>(colCount);
+            for (int i = 1; i <= colCount; i++) {
+                String colName = metaData.getColumnLabel(i);
+                Object val = rs.getObject(i);
+                if (val instanceof UUID u) {
+                    val = u.toString();
+                } else if (val instanceof TemporalAccessor) {
+                    val = val.toString();
+                }
+                row.put(colName, val);
+            }
+            rows.add(AuditSanitizer.sanitizeMap(row));
+        }
+        return rows;
+    }
+
+    /**
+     * 对 {@code INSERT} 语句将实体参数直接转换为脱敏快照 Map。
+     */
+    private Map<String, Object> extractInsertSnapshot(Object parameterObject) {
+        if (parameterObject == null
+                || parameterObject instanceof Map<?, ?>
+                || parameterObject instanceof Collection<?>
+                || parameterObject instanceof CharSequence
+                || parameterObject instanceof Number
+                || parameterObject instanceof UUID) {
+            return null;
+        }
+        try {
+            Map<String, Object> raw = BeanUtil.beanToMap(parameterObject, new LinkedHashMap<>(), false, false);
+            return AuditSanitizer.sanitizeMap(raw);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 自动推断业务主键 ID：优先取参数对象 {@code id}，其次取快照 {@code id}，最后从 SQL {@code WHERE id = ...} 提取。
+     */
+    private String resolveBizId(
+            Object parameterObject,
+            String sanitizedSql,
+            Map<String, Object> beforeData,
+            Map<String, Object> afterData
+    ) {
+        Object fromParam = extractIdFromParam(parameterObject);
+        if (fromParam != null) {
+            return fromParam.toString();
+        }
+        if (afterData != null && afterData.get("id") != null) {
+            return afterData.get("id").toString();
+        }
+        if (beforeData != null && beforeData.get("id") != null) {
+            return beforeData.get("id").toString();
+        }
+        Matcher matcher = WHERE_ID_PATTERN.matcher(sanitizedSql);
+        if (matcher.find()) {
+            return matcher.group(1);
+        }
+        return null;
+    }
+
+    private Object extractIdFromParam(Object param) {
+        if (param == null) {
+            return null;
+        }
+        if (param instanceof UUID || param instanceof Number || param instanceof String) {
+            return param;
+        }
+        if (param instanceof Map<?, ?> map) {
+            if (map.get("id") != null) {
+                return map.get("id");
+            }
+            Object et = map.get("et");
+            if (et != null) {
+                return extractIdFromParam(et);
+            }
+            return null;
+        }
+        try {
+            return BeanUtil.getFieldValue(param, "id");
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private int computeWhereParamOffset(String sql) {
+        int whereIdx = lastTopLevelWhereIndex(sql);
+        if (whereIdx < 0) {
+            return -1;
+        }
+        return countPlaceholders(sql.substring(0, whereIdx));
+    }
+
+    private int lastTopLevelWhereIndex(String sql) {
+        String upper = sql.toUpperCase(Locale.ROOT);
+        int depth = 0;
+        boolean inQuote = false;
+        int lastIdx = -1;
+        for (int i = 0; i <= upper.length() - 5; i++) {
+            char ch = upper.charAt(i);
+            if (ch == '\'') {
+                inQuote = !inQuote;
+                continue;
+            }
+            if (inQuote) {
+                continue;
+            }
+            if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth = Math.max(0, depth - 1);
+            } else if (depth == 0 && upper.startsWith("WHERE", i)) {
+                boolean leftOk = i == 0 || !Character.isLetterOrDigit(upper.charAt(i - 1));
+                boolean rightOk = i + 5 >= upper.length() || !Character.isLetterOrDigit(upper.charAt(i + 5));
+                if (leftOk && rightOk) {
+                    lastIdx = i;
+                }
+            }
+        }
+        return lastIdx;
+    }
+
+    private int countPlaceholders(String fragment) {
+        int count = 0;
+        boolean inQuote = false;
+        for (int i = 0; i < fragment.length(); i++) {
+            char ch = fragment.charAt(i);
+            if (ch == '\'') {
+                inQuote = !inQuote;
+            } else if (ch == '?' && !inQuote) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private String formatSqlLiteral(Object value) {
+        if (value == null) {
+            return "NULL";
+        }
+        if (value instanceof Number || value instanceof Boolean) {
+            return value.toString();
+        }
+        if (value instanceof OffsetDateTime odt) {
+            return "'" + odt + "'";
+        }
+        String text = value.toString().replace("'", "''");
+        if (text.length() > 500) {
+            text = text.substring(0, 500) + "...";
+        }
+        return "'" + text + "'";
+    }
+
+    private String mapAction(SqlCommandType type) {
+        return switch (type) {
+            case INSERT -> AuditActionType.CREATE.name();
+            case UPDATE -> AuditActionType.UPDATE.name();
+            case DELETE -> AuditActionType.DELETE.name();
+            default -> AuditActionType.UPDATE.name();
+        };
+    }
+
+    private String normalizeSql(String sql) {
+        return sql == null ? "" : sql.replaceAll("\\s+", " ").trim();
+    }
+
+    private String cleanIdentifier(String raw) {
+        return raw == null ? null : raw.replace("\"", "").replace("`", "").trim();
+    }
+
+    private record ParamEntry(String propertyName, Object value) {
+    }
+
+    private record ParsedSqlMeta(
+            String tableName,
+            String whereClause,
+            int whereParamOffset,
+            List<String> insertColumns
+    ) {
+    }
+}

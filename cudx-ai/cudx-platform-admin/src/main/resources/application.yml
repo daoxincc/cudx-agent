@@ -11,7 +11,7 @@ spring:
     import:
       - optional:nacos:cudx-platform-admin.yaml?group=CUDX_COMMON
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=platform_admin
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=platform_admin&options=-c%20TimeZone=Asia/Shanghai
     username: ${POSTGRES_USER:cudx}
     password: ${POSTGRES_PASSWORD:cudx123456}
   cloud:
@@ -36,6 +36,28 @@ mybatis-plus:
       id-type: input
 
 cudx:
+  audit:
+    sanitizer:
+      secret-keywords:
+        - password
+        - passwd
+        - pwd
+        - secret
+        - apikey
+        - api_key
+        - token
+        - authorization
+        - privatekey
+        - private_key
+        - credential
+      phone-keywords:
+        - phone
+        - mobile
+        - tel
+        - telephone
+      email-keywords:
+        - email
+        - mail
   openapi:
     title: CUDX 平台管理服务 API
     description: 模型提供商、模型配置与平台基础元数据管理接口文档

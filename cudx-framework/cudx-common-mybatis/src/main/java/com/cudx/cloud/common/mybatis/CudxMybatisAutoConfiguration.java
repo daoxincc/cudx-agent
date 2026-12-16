@@ -4,9 +4,12 @@ import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.cudx.cloud.common.mybatis.handler.PostgresOffsetDateTimeTypeHandler;
 import com.cudx.cloud.common.mybatis.handler.PostgresUuidTypeHandler;
+import com.cudx.cloud.common.mybatis.interceptor.AuditSqlCaptureInterceptor;
 import com.cudx.cloud.common.mybatis.p6spy.CudxP6DataSource;
 import com.p6spy.engine.spy.P6DataSource;
+import com.zaxxer.hikari.HikariDataSource;
 import org.apache.ibatis.logging.slf4j.Slf4jImpl;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -18,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
 
 import javax.sql.DataSource;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
@@ -49,6 +53,17 @@ public class CudxMybatisAutoConfiguration {
     }
 
     /**
+     * 注册数据变更 SQL 自动采集拦截器（仅在标注 {@code @DataChangeAudit} 的方法调用期间激活，平时零开销）。
+     *
+     * @return SQL 审计采集拦截器实例
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuditSqlCaptureInterceptor auditSqlCaptureInterceptor() {
+        return new AuditSqlCaptureInterceptor();
+    }
+
+    /**
      * 注册 MyBatis 全局配置定制器：开启下划线转驼峰、默认 Slf4j 日志及 PostgreSQL UUID 类型处理器。
      *
      * @return 配置定制器回调
@@ -63,6 +78,31 @@ public class CudxMybatisAutoConfiguration {
             }
             configuration.getTypeHandlerRegistry()
                     .register(UUID.class, new PostgresUuidTypeHandler());
+            configuration.getTypeHandlerRegistry()
+                    .register(OffsetDateTime.class, new PostgresOffsetDateTimeTypeHandler());
+        };
+    }
+
+    /**
+     * 为 HikariCP 数据源自动注入东八区会话初始化 SQL（{@code SET TIME ZONE 'Asia/Shanghai'}），
+     * 确保数据库会话级时间函数（如 {@code CURRENT_DATE}、{@code DATE_TRUNC}）与业务东八区一致。
+     *
+     * @return 数据源连接时区初始化后置处理器
+     */
+    @Bean
+    @ConditionalOnClass(HikariDataSource.class)
+    public static BeanPostProcessor cudxHikariTimeZoneBeanPostProcessor() {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessBeforeInitialization(Object bean, String beanName) throws BeansException {
+                if (bean instanceof HikariDataSource hikari) {
+                    String initSql = hikari.getConnectionInitSql();
+                    if (initSql == null || initSql.isBlank()) {
+                        hikari.setConnectionInitSql("SET TIME ZONE 'Asia/Shanghai'");
+                    }
+                }
+                return bean;
+            }
         };
     }
 

@@ -2,17 +2,21 @@ package com.cudx.cloud.common.web;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,31 +30,59 @@ public class CommonGlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(CommonGlobalExceptionHandler.class);
 
     /**
+     * 处理异步/SSE 长连接超时或客户端主动断开异常（如浏览器刷新、关闭标签页、SSE 超时重连），静默忽略避免刷屏。
+     *
+     * @param ex 异步请求超时或连接不可用异常
+     */
+    @ExceptionHandler({AsyncRequestTimeoutException.class, AsyncRequestNotUsableException.class})
+    public void handleAsyncDisconnect(Exception ex) {
+        log.debug("Async/SSE connection closed or timed out: {}", ex.getMessage());
+    }
+
+    /**
      * 处理业务异常并按其携带的业务码与 HTTP 状态码返回标准响应。
      *
-     * @param ex 业务异常
-     * @return 标准失败响应实体
+     * @param ex       业务异常
+     * @param response 当前 HTTP 响应
+     * @return 标准失败响应实体（若已进入 SSE 流或响应已提交则返回 {@code null}）
      */
     @ExceptionHandler(BusinessException.class)
-    public ResponseEntity<R<Void>> handleBusiness(BusinessException ex) {
+    public ResponseEntity<R<Void>> handleBusiness(BusinessException ex, HttpServletResponse response) {
         HttpStatus status = HttpStatus.resolve(ex.getHttpStatus());
         if (status == null) {
             status = HttpStatus.BAD_REQUEST;
         }
-        return ResponseEntity.status(status).body(R.fail(ex.getCode(), ex.getMessage()));
+        if (isEventStreamOrCommitted(response)) {
+            if (!response.isCommitted()) {
+                response.setStatus(status.value());
+            }
+            return null;
+        }
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(R.fail(ex.getCode(), ex.getMessage()));
     }
 
     /**
      * 处理 Spring {@link ResponseStatusException} 并转换为标准响应。
      *
-     * @param ex HTTP 状态异常
-     * @return 标准失败响应实体
+     * @param ex       HTTP 状态异常
+     * @param response 当前 HTTP 响应
+     * @return 标准失败响应实体（若已进入 SSE 流或响应已提交则返回 {@code null}）
      */
     @ExceptionHandler(ResponseStatusException.class)
-    public ResponseEntity<R<Void>> handleResponseStatus(ResponseStatusException ex) {
+    public ResponseEntity<R<Void>> handleResponseStatus(ResponseStatusException ex, HttpServletResponse response) {
+        if (isEventStreamOrCommitted(response)) {
+            if (!response.isCommitted()) {
+                response.setStatus(ex.getStatusCode().value());
+            }
+            return null;
+        }
         int code = ex.getStatusCode().value();
         String message = ex.getReason() != null && !ex.getReason().isBlank() ? ex.getReason() : ex.getMessage();
-        return ResponseEntity.status(ex.getStatusCode()).body(R.fail(code, message));
+        return ResponseEntity.status(ex.getStatusCode())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(R.fail(code, message));
     }
 
     /**
@@ -65,7 +97,9 @@ public class CommonGlobalExceptionHandler {
                 .findFirst()
                 .map(err -> err.getField() + ": " + err.getDefaultMessage())
                 .orElse("请求参数校验失败");
-        return ResponseEntity.badRequest().body(R.fail(400, message));
+        return ResponseEntity.badRequest()
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(R.fail(400, message));
     }
 
     /**
@@ -82,19 +116,47 @@ public class CommonGlobalExceptionHandler {
     })
     public ResponseEntity<R<Void>> handleBadRequest(Exception ex) {
         String message = ex instanceof IllegalArgumentException ? ex.getMessage() : "请求参数格式不正确";
-        return ResponseEntity.badRequest().body(R.fail(400, message));
+        return ResponseEntity.badRequest()
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(R.fail(400, message));
     }
 
     /**
      * 兜底处理未捕获的系统异常并记录错误日志，避免向客户端泄露堆栈信息。
+     * <p>
+     * 若当前请求已进入 {@code text/event-stream}（SSE）或响应已提交，不再尝试写入 JSON 响应体，
+     * 避免触发 {@code HttpMessageNotWritableException}。
      *
-     * @param ex 未预期异常
-     * @return 500 失败响应实体
+     * @param ex       未预期异常
+     * @param response 当前 HTTP 响应
+     * @return 500 失败响应实体（SSE/已提交场景返回 {@code null}）
      */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<R<Void>> handleUnexpected(Exception ex) {
+    public ResponseEntity<R<Void>> handleUnexpected(Exception ex, HttpServletResponse response) {
+        if (isEventStreamOrCommitted(response)) {
+            log.debug("SSE/committed response terminated with exception: {}", ex.getMessage());
+            return null;
+        }
         log.error("Unhandled exception", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(R.fail(500, "服务内部异常，请稍后重试"));
+    }
+
+    /**
+     * 判断当前 HTTP 响应是否已提交或已预设为 SSE（{@code text/event-stream}）。
+     *
+     * @param response HTTP 响应对象
+     * @return 若为 SSE 或已提交则返回 {@code true}
+     */
+    private boolean isEventStreamOrCommitted(HttpServletResponse response) {
+        if (response == null) {
+            return false;
+        }
+        if (response.isCommitted()) {
+            return true;
+        }
+        String contentType = response.getContentType();
+        return contentType != null && contentType.startsWith(MediaType.TEXT_EVENT_STREAM_VALUE);
     }
 }

@@ -2,3 +2,5 @@ com.cudx.cloud.common.web.CommonWebAutoConfiguration
 com.cudx.cloud.common.web.LoadBalancerHttpServiceCompatAutoConfiguration
 com.cudx.cloud.common.openapi.CommonOpenApiAutoConfiguration
 com.cudx.cloud.common.config.ServiceClientConfig
+com.cudx.cloud.common.config.CudxTimeZoneAutoConfiguration
+com.cudx.cloud.common.config.CudxAuditSanitizerAutoConfiguration

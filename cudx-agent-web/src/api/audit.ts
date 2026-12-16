@@ -26,6 +26,8 @@ export interface DataChangeAuditItem {
   beforeData?: Record<string, unknown> | null
   afterData?: Record<string, unknown> | null
   changedFields: FieldDiffItem[]
+  executedSql?: string | null
+  affectedRows?: number | null
   reason?: string | null
   ticketNo?: string | null
   prevHash: string

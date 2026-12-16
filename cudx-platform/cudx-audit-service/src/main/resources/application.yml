@@ -11,7 +11,7 @@ spring:
     import:
       - optional:nacos:cudx-audit-service.yaml?group=CUDX_COMMON
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=audit_center
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=audit_center&options=-c%20TimeZone=Asia/Shanghai
     username: ${POSTGRES_USER:cudx}
     password: ${POSTGRES_PASSWORD:cudx123456}
   cloud:
@@ -38,6 +38,27 @@ cudx:
       tool-failure-threshold: ${AUDIT_TOOL_FAIL_THRESHOLD:5}
       guardrail-window-minutes: ${AUDIT_GUARDRAIL_WINDOW_MIN:10}
       guardrail-threshold: ${AUDIT_GUARDRAIL_THRESHOLD:3}
+    sanitizer:
+      secret-keywords:
+        - password
+        - passwd
+        - pwd
+        - secret
+        - apikey
+        - api_key
+        - token
+        - authorization
+        - privatekey
+        - private_key
+        - credential
+      phone-keywords:
+        - phone
+        - mobile
+        - tel
+        - telephone
+      email-keywords:
+        - email
+        - mail
   openapi:
     title: CUDX 审计中心服务 API
     description: 数据变更审计、Agent 全链路审计、防篡改哈希链校验、实时异常告警与合规导出接口文档

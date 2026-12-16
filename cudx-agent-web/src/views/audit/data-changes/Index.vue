@@ -189,13 +189,13 @@ function formatTime(val?: string | null) {
       <el-table-column prop="reason" label="变更原因" min-width="140" show-overflow-tooltip />
       <el-table-column label="详情" width="95" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link size="small" :icon="View" @click="openDetail(row)">Diff 详情</el-button>
+          <el-button type="primary" link size="small" :icon="View" @click="openDetail(row)">查看详情</el-button>
         </template>
       </el-table-column>
     </CudxTable>
 
-    <!-- 字段级 Diff 与快照对比抽屉 -->
-    <CudxDrawer v-model="detailVisible" title="数据变更 Diff 详情（敏感字段已脱敏）" size="820px">
+    <!-- 执行 SQL、字段级 Diff 与快照对比抽屉 -->
+    <CudxDrawer v-model="detailVisible" title="数据变更详情（敏感字段已脱敏）" size="820px">
       <template v-if="currentRow">
         <el-descriptions :column="3" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="业务表">{{ currentRow.bizModule }}.{{ currentRow.bizTable }}</el-descriptions-item>
@@ -220,44 +220,59 @@ function formatTime(val?: string | null) {
           </el-descriptions-item>
         </el-descriptions>
 
-        <div class="section-title">字段级变更高亮 Diff</div>
-        <div class="diff-table-wrap">
-          <table class="diff-table">
-            <thead>
-              <tr>
-                <th style="width: 180px">字段名</th>
-                <th style="width: 100px">变更类型</th>
-                <th>变更前 (Before)</th>
-                <th>变更后 (After)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="item in currentRow.changedFields"
-                :key="item.field"
-                :class="diffRowClass(item.changeType)"
-              >
-                <td class="mono">{{ item.field }}</td>
-                <td>{{ item.changeType }}</td>
-                <td class="mono break-all">{{ formatVal(item.beforeValue) }}</td>
-                <td class="mono break-all">{{ formatVal(item.afterValue) }}</td>
-              </tr>
-              <tr v-if="!currentRow.changedFields || currentRow.changedFields.length === 0">
-                <td colspan="4" style="text-align: center; color: #9ca3af">无字段差异</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <template v-if="currentRow.executedSql">
+          <div class="section-header">
+            <span class="section-title" style="margin: 0">执行 SQL（敏感参数已脱敏）</span>
+            <el-tag v-if="currentRow.affectedRows !== null && currentRow.affectedRows !== undefined" size="small" type="info" effect="plain">
+              影响行数：{{ currentRow.affectedRows }}
+            </el-tag>
+          </div>
+          <pre class="sql-box mono">{{ currentRow.executedSql }}</pre>
+        </template>
 
-        <div class="snapshot-grid">
-          <div>
-            <div class="section-title">操作前完整快照 (before_data)</div>
-            <pre class="json-box">{{ currentRow.beforeData ? JSON.stringify(currentRow.beforeData, null, 2) : 'null' }}</pre>
+        <template v-if="currentRow.beforeData || currentRow.afterData || (currentRow.changedFields && currentRow.changedFields.length > 0)">
+          <div class="section-title">字段级变更高亮 Diff</div>
+          <div class="diff-table-wrap">
+            <table class="diff-table">
+              <thead>
+                <tr>
+                  <th style="width: 180px">字段名</th>
+                  <th style="width: 100px">变更类型</th>
+                  <th>变更前 (Before)</th>
+                  <th>变更后 (After)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="item in currentRow.changedFields"
+                  :key="item.field"
+                  :class="diffRowClass(item.changeType)"
+                >
+                  <td class="mono">{{ item.field }}</td>
+                  <td>{{ item.changeType }}</td>
+                  <td class="mono break-all">{{ formatVal(item.beforeValue) }}</td>
+                  <td class="mono break-all">{{ formatVal(item.afterValue) }}</td>
+                </tr>
+                <tr v-if="!currentRow.changedFields || currentRow.changedFields.length === 0">
+                  <td colspan="4" style="text-align: center; color: #9ca3af">无字段差异</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div>
-            <div class="section-title">操作后完整快照 (after_data)</div>
-            <pre class="json-box">{{ currentRow.afterData ? JSON.stringify(currentRow.afterData, null, 2) : 'null' }}</pre>
+
+          <div class="snapshot-grid">
+            <div>
+              <div class="section-title">操作前完整快照 (before_data)</div>
+              <pre class="json-box">{{ currentRow.beforeData ? JSON.stringify(currentRow.beforeData, null, 2) : 'null' }}</pre>
+            </div>
+            <div>
+              <div class="section-title">操作后完整快照 (after_data)</div>
+              <pre class="json-box">{{ currentRow.afterData ? JSON.stringify(currentRow.afterData, null, 2) : 'null' }}</pre>
+            </div>
           </div>
+        </template>
+        <div v-else-if="currentRow.executedSql" class="sql-only-hint">
+          本次变更采用轻量 SQL 审计模式，未开启变更前后行快照对比。
         </div>
       </template>
       <template #footer>
@@ -337,5 +352,33 @@ function formatTime(val?: string | null) {
   font-size: 12px;
   max-height: 200px;
   overflow: auto;
+}
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 6px;
+}
+.sql-box {
+  margin: 0;
+  padding: 10px 12px;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 180px;
+  overflow: auto;
+}
+.sql-only-hint {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #64748b;
 }
 </style>

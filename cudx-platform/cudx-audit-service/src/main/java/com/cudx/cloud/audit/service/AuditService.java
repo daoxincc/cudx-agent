@@ -42,6 +42,8 @@ public interface AuditService {
             Map<String, Object> beforeData,
             Map<String, Object> afterData,
             List<AuditDiffUtil.FieldDiff> changedFields,
+            String executedSql,
+            Integer affectedRows,
             String reason,
             String ticketNo,
             String prevHash,

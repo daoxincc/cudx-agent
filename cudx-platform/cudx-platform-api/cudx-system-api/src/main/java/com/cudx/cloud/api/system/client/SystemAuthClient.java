@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -51,5 +52,16 @@ public interface SystemAuthClient {
     R<Map<String, Object>> getUserProfile(
             @PathVariable("userId") String userId,
             @RequestParam(value = "orgId", required = false) UUID orgId
+    );
+
+    /**
+     * 查询指定租户下全部启用状态用户的 ID 列表（供通知中心等平台服务全员广播展开使用）。
+     *
+     * @param tenantId 租户 ID（为空时默认 default）
+     * @return 活跃用户 ID 字符串列表
+     */
+    @GetExchange("/active-user-ids")
+    R<List<String>> listActiveUserIds(
+            @RequestParam(value = "tenantId", required = false) String tenantId
     );
 }

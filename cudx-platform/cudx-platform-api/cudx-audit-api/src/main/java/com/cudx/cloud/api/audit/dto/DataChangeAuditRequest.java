@@ -24,6 +24,8 @@ import java.util.Map;
  * @param beforeData    变更前数据快照
  * @param afterData     变更后数据快照
  * @param changedFields 字段级变更明细列表
+ * @param executedSql   脱敏后的执行 SQL
+ * @param affectedRows  影响行数
  * @param reason        变更原因
  * @param ticketNo      关联工单号
  */
@@ -44,6 +46,8 @@ public record DataChangeAuditRequest(
         Map<String, Object> beforeData,
         Map<String, Object> afterData,
         List<AuditDiffUtil.FieldDiff> changedFields,
+        String executedSql,
+        Integer affectedRows,
         String reason,
         String ticketNo
 ) {

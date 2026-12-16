@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -69,5 +70,17 @@ public class SystemInternalAuthController {
             @PathVariable("userId") String userId,
             @RequestParam(value = "orgId", required = false) UUID orgId) {
         return R.ok(rbacService.getUserProfile(userId, orgId));
+    }
+
+    /**
+     * 查询指定租户下全部启用状态用户的 ID 列表（供站内信通知中心全员发送展开收件人使用）。
+     *
+     * @param tenantId 租户 ID（为空时默认 default）
+     * @return 活跃用户 ID 字符串列表
+     */
+    @GetMapping("/active-user-ids")
+    public R<List<String>> listActiveUserIds(
+            @RequestParam(value = "tenantId", required = false) String tenantId) {
+        return R.ok(rbacService.listActiveUserIds(tenantId));
     }
 }
