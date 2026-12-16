@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.scheduler;
 
 import cn.hutool.core.util.IdUtil;
+import com.cudx.cloud.api.job.config.CudxJobExecutorMetadataPostProcessor;
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.dto.JobExecuteRequest;
 import com.cudx.cloud.api.job.dto.JobHandlerMeta;
@@ -159,11 +160,17 @@ public class JobDispatcher {
             if (instances == null || instances.isEmpty()) {
                 continue;
             }
-            List<String> addresses = instances.stream()
+            List<ServiceInstance> executorInstances = instances.stream()
+                    .filter(this::isJobExecutorInstance)
+                    .toList();
+            if (executorInstances.isEmpty()) {
+                continue;
+            }
+            List<String> addresses = executorInstances.stream()
                     .map(i -> i.getHost() + ":" + i.getPort())
                     .toList();
-            List<JobHandlerMeta> handlers = fetchHandlers(instances.get(0));
-            result.add(new ExecutorServiceVO(service, instances.size(), addresses, handlers));
+            List<JobHandlerMeta> handlers = fetchHandlers(executorInstances.get(0));
+            result.add(new ExecutorServiceVO(service, executorInstances.size(), addresses, handlers));
         }
         result.sort(Comparator.comparing(ExecutorServiceVO::serviceName));
         return result;
@@ -420,6 +427,20 @@ public class JobDispatcher {
         } catch (IllegalArgumentException ex) {
             return JobRouteStrategy.ROUND_ROBIN;
         }
+    }
+
+    /**
+     * 判断服务实例是否通过注册元数据声明已启用定时任务执行器端点。
+     *
+     * @param instance 服务实例
+     * @return {@code true} 表示支持 {@code /api/v1/job-executor/**}
+     */
+    private boolean isJobExecutorInstance(ServiceInstance instance) {
+        Map<String, String> metadata = instance.getMetadata();
+        if (metadata == null || metadata.isEmpty()) {
+            return false;
+        }
+        return "true".equalsIgnoreCase(metadata.get(CudxJobExecutorMetadataPostProcessor.EXECUTOR_METADATA_KEY));
     }
 
     private List<JobHandlerMeta> fetchHandlers(ServiceInstance instance) {
