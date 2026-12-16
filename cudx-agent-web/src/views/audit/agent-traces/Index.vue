@@ -3,8 +3,8 @@ import { reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Connection, View } from '@element-plus/icons-vue'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import {
   exportAgentTracesFile,
@@ -103,18 +103,40 @@ function formatTime(val?: string | null) {
 </script>
 
 <template>
-  <div class="audit-page">
+  <CudxPage title="Agent 审计轨迹" subtitle="按会话、轮次与步骤追踪推理过程、工具/MCP 调用、Token 成本、风险分级与安全护栏拦截">
+    <template #actions>
+      <AuthPermission perm="audit:export">
+        <el-button :icon="Download" :loading="exporting" @click="onExport('csv')">导出 CSV</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON</el-button>
+      </AuthPermission>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+    </template>
+
     <CudxTable
       ref="tableRef"
       :request="loadAgentTraces"
       :query="query"
-      :pagination="true"
+      row-key="id"
       error-message="加载 Agent 审计轨迹失败"
     >
-      <template #search="{ search, reset }">
-        <el-input v-model="query.sessionId" placeholder="Session ID" clearable style="width: 170px" @keyup.enter="search" />
-        <el-input v-model="query.traceId" placeholder="TraceId 精准检索" clearable style="width: 190px" @keyup.enter="search" />
-        <el-select v-model="query.stepType" placeholder="步骤类型" clearable style="width: 145px" @change="search">
+      <template #search="{ search }">
+        <el-input
+          v-model="query.sessionId"
+          placeholder="Session ID"
+          clearable
+          style="width: 170px"
+          @keyup.enter="search"
+          @clear="search"
+        />
+        <el-input
+          v-model="query.traceId"
+          placeholder="TraceId 精准检索"
+          clearable
+          style="width: 190px"
+          @keyup.enter="search"
+          @clear="search"
+        />
+        <el-select v-model="query.stepType" placeholder="步骤类型" clearable style="width: 155px" @change="search">
           <el-option label="用户输入 (USER_INPUT)" value="USER_INPUT" />
           <el-option label="模型调用 (LLM_CALL)" value="LLM_CALL" />
           <el-option label="工具调用 (TOOL_CALL)" value="TOOL_CALL" />
@@ -133,16 +155,14 @@ function formatTime(val?: string | null) {
           <el-option label="已拦截" value="true" />
           <el-option label="未拦截" value="false" />
         </el-select>
-        <el-input v-model="query.modelName" placeholder="模型名称" clearable style="width: 130px" @keyup.enter="search" />
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
-      </template>
-
-      <template #toolbar>
-        <AuthPermission code="audit:export">
-          <el-button :icon="Download" :loading="exporting" @click="onExport('csv')">导出 CSV（带水印）</el-button>
-          <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON（带水印）</el-button>
-        </AuthPermission>
+        <el-input
+          v-model="query.modelName"
+          placeholder="模型名称"
+          clearable
+          style="width: 135px"
+          @keyup.enter="search"
+          @clear="search"
+        />
       </template>
 
       <el-table-column prop="seqNo" label="#" width="65" />
@@ -261,20 +281,10 @@ function formatTime(val?: string | null) {
         <el-empty v-else description="暂无该会话的审计轨迹" />
       </div>
     </el-drawer>
-  </div>
+  </CudxPage>
 </template>
 
 <style scoped>
-.audit-page {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-  padding: 16px;
-  box-sizing: border-box;
-}
 .json-box {
   margin: 0;
   padding: 8px;

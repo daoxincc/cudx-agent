@@ -3,7 +3,6 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheck, Refresh, Warning, FolderOpened } from '@element-plus/icons-vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import {
@@ -132,17 +131,17 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <CudxPage plain title="审计概览与治理看板">
+  <CudxPage title="审计概览与治理看板">
     <template #subtitle>
       Append-Only 不可篡改审计 · 实时异常告警 · 冷热分离归档（热数据保留 {{ stats?.hotRetentionDays ?? 90 }} 天）
     </template>
     <template #actions>
-      <AuthPermission code="audit:integrity:verify">
+      <AuthPermission perm="audit:integrity:verify">
         <el-button type="primary" plain :icon="CircleCheck" :loading="verifying" @click="onVerifyIntegrity">
           防篡改哈希链校验
         </el-button>
       </AuthPermission>
-      <AuthPermission code="audit:archive:run">
+      <AuthPermission perm="audit:archive:run">
         <el-button type="warning" plain :icon="FolderOpened" :loading="archiving" @click="onRunArchive">
           执行冷热归档
         </el-button>
@@ -229,7 +228,7 @@ onMounted(loadAll)
             </el-table-column>
             <el-table-column label="操作" width="110" fixed="right">
               <template #default="{ row }">
-                <AuthPermission code="audit:alert:handle">
+                <AuthPermission perm="audit:alert:handle">
                   <el-button
                     v-if="row.status === 'OPEN' || row.status === 'ACKNOWLEDGED'"
                     type="primary"
@@ -300,9 +299,9 @@ onMounted(loadAll)
   flex-shrink: 0;
 }
 .stat-card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
   padding: 14px 16px;
 }
 .danger-card {
@@ -311,7 +310,7 @@ onMounted(loadAll)
 }
 .stat-label {
   font-size: 12px;
-  color: #6b7280;
+  color: #64748b;
 }
 .stat-value {
   font-size: 24px;
@@ -321,7 +320,7 @@ onMounted(loadAll)
 }
 .stat-sub {
   font-size: 12px;
-  color: #6b7280;
+  color: #64748b;
 }
 .integrity-banner {
   flex-shrink: 0;
@@ -334,10 +333,6 @@ onMounted(loadAll)
 .table-section {
   flex: 1;
   min-height: 0;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 12px;
   display: flex;
   flex-direction: column;
   overflow: hidden;

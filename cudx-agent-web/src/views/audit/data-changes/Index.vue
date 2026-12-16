@@ -3,8 +3,8 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, View } from '@element-plus/icons-vue'
+import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import {
   exportDataChangesFile,
@@ -81,23 +81,39 @@ function formatTime(val?: string | null) {
 </script>
 
 <template>
-  <div class="audit-page">
+  <CudxPage title="数据变更日志" subtitle="记录核心业务表变更前后快照、字段级 Diff 高亮与防篡改 SHA-256 哈希校验">
+    <template #actions>
+      <AuthPermission perm="audit:export">
+        <el-button :icon="Download" :loading="exporting" @click="onExport('csv')">导出 CSV</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON</el-button>
+      </AuthPermission>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+    </template>
+
     <CudxTable
       ref="tableRef"
       :request="loadDataChanges"
       :query="query"
-      :pagination="true"
+      row-key="id"
       error-message="加载数据变更审计日志失败"
     >
-      <template #search="{ search, reset }">
+      <template #search="{ search }">
         <el-select v-model="query.bizModule" placeholder="业务模块" clearable style="width: 130px" @change="search">
           <el-option label="系统管理" value="system" />
+          <el-option label="文件存储" value="file-storage" />
           <el-option label="平台管理" value="platform" />
           <el-option label="知识库" value="retrieval" />
           <el-option label="Agent" value="agent" />
         </el-select>
-        <el-input v-model="query.bizTable" placeholder="数据表名" clearable style="width: 140px" @keyup.enter="search" />
-        <el-select v-model="query.action" placeholder="动作类型" clearable style="width: 120px" @change="search">
+        <el-input
+          v-model="query.bizTable"
+          placeholder="数据表名"
+          clearable
+          style="width: 145px"
+          @keyup.enter="search"
+          @clear="search"
+        />
+        <el-select v-model="query.action" placeholder="动作类型" clearable style="width: 135px" @change="search">
           <el-option label="新增 (CREATE)" value="CREATE" />
           <el-option label="修改 (UPDATE)" value="UPDATE" />
           <el-option label="删除 (DELETE)" value="DELETE" />
@@ -107,17 +123,22 @@ function formatTime(val?: string | null) {
           <el-option label="Agent" value="AGENT" />
           <el-option label="系统任务" value="SYSTEM" />
         </el-select>
-        <el-input v-model="query.actorName" placeholder="操作人" clearable style="width: 130px" @keyup.enter="search" />
-        <el-input v-model="query.traceId" placeholder="TraceId 精准检索" clearable style="width: 210px" @keyup.enter="search" />
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
-      </template>
-
-      <template #toolbar>
-        <AuthPermission code="audit:export">
-          <el-button :icon="Download" :loading="exporting" @click="onExport('csv')">导出 CSV（带水印）</el-button>
-          <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON（带水印）</el-button>
-        </AuthPermission>
+        <el-input
+          v-model="query.actorName"
+          placeholder="操作人"
+          clearable
+          style="width: 130px"
+          @keyup.enter="search"
+          @clear="search"
+        />
+        <el-input
+          v-model="query.traceId"
+          placeholder="TraceId 精准检索"
+          clearable
+          style="width: 210px"
+          @keyup.enter="search"
+          @clear="search"
+        />
       </template>
 
       <el-table-column prop="seqNo" label="#" width="70" />
@@ -241,20 +262,10 @@ function formatTime(val?: string | null) {
         </div>
       </template>
     </CudxDialog>
-  </div>
+  </CudxPage>
 </template>
 
 <style scoped>
-.audit-page {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-  padding: 16px;
-  box-sizing: border-box;
-}
 .field-chip {
   margin-right: 4px;
 }
