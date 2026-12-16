@@ -14,6 +14,8 @@ import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.service.SystemOrgService;
 import com.cudx.cloud.system.service.UserNameCacheService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -37,6 +39,7 @@ import java.util.UUID;
 @Service
 public class SystemOrgServiceImpl implements SystemOrgService {
 
+    private static final Logger log = LoggerFactory.getLogger(SystemOrgServiceImpl.class);
     private static final String DEFAULT_TENANT = TenantConstants.DEFAULT_TENANT;
 
     private final SysOrgMapper orgMapper;
@@ -435,8 +438,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
             if (!trimmed.isEmpty()) {
                 try {
                     list.add(UUID.fromString(trimmed));
-                } catch (IllegalArgumentException ignored) {
-                    // ignore malformed segment
+                } catch (IllegalArgumentException ex) {
+                    log.warn("Ignored malformed org parentId segment '{}' in parentIds '{}'", trimmed, parentIds);
                 }
             }
         }

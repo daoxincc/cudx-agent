@@ -146,8 +146,8 @@ public class NotifySseHub {
             for (SseEmitter emitter : emitters) {
                 try {
                     emitter.complete();
-                } catch (Exception ignored) {
-                    // ignore shutdown error
+                } catch (Exception ex) {
+                    log.debug("Failed to complete SSE emitter during shutdown: {}", ex.getMessage());
                 }
             }
         }

@@ -451,7 +451,8 @@ public class JobDispatcher {
                     .retrieve()
                     .body(R_HANDLERS_TYPE);
             return resp != null && resp.data() != null ? resp.data() : Collections.emptyList();
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.warn("Failed to fetch job handlers from executor {}: {}", instance.getUri(), ex.getMessage());
             return Collections.emptyList();
         }
     }

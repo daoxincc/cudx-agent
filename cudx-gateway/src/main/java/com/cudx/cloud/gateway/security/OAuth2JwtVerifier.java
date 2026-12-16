@@ -86,6 +86,7 @@ public class OAuth2JwtVerifier {
         try {
             signedJwt = SignedJWT.parse(token);
         } catch (Exception ex) {
+            log.debug("Failed to parse Bearer JWT token: {}", ex.getMessage());
             return Mono.empty();
         }
 

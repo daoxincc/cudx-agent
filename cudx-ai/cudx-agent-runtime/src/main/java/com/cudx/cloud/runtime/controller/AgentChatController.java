@@ -731,7 +731,9 @@ public class AgentChatController {
                     return n.longValue();
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("Failed to extract cachedTokens via reflection from {}: {}",
+                    nativeUsage.getClass().getName(), ex.getMessage());
         }
         return 0L;
     }
@@ -798,7 +800,8 @@ public class AgentChatController {
     private void sendEvent(SseEmitter emitter, String event, Object data) {
         try {
             emitter.send(SseEmitter.event().name(event).data(data));
-        } catch (IOException ignored) {
+        } catch (IOException ex) {
+            log.debug("Failed to send SSE event '{}' (client may have disconnected): {}", event, ex.getMessage());
         }
     }
 

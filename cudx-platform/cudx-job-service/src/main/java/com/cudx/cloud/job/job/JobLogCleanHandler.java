@@ -4,6 +4,8 @@ import com.cudx.cloud.api.job.annotation.CudxJob;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.job.service.JobLogService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
@@ -14,6 +16,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Component
 public class JobLogCleanHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(JobLogCleanHandler.class);
 
     private final JobLogService jobLogService;
     private final ObjectMapper objectMapper;
@@ -53,8 +57,8 @@ public class JobLogCleanHandler {
             if (node != null && node.has("retentionDays") && node.get("retentionDays").asInt(0) > 0) {
                 return node.get("retentionDays").asInt();
             }
-        } catch (Exception ignored) {
-            // 忽略非 JSON 参数，回退默认保留天数
+        } catch (Exception ex) {
+            log.warn("Failed to parse jobLogCleanJob param as JSON, fallback to 30 days. param={}", param, ex);
         }
         return 30;
     }

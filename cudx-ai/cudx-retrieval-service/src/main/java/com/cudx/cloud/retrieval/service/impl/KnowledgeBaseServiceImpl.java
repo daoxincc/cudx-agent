@@ -584,7 +584,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 sb.append(String.format("%02x", b));
             }
             return sb.toString();
-        } catch (Exception e) {
+        } catch (Exception ex) {
+            log.warn("Failed to compute SHA-256 digest: {}", ex.getMessage(), ex);
             return "";
         }
     }

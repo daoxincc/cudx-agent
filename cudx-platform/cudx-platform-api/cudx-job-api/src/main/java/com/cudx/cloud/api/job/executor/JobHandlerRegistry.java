@@ -50,6 +50,7 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             try {
                 bean = applicationContext.getBean(beanName);
             } catch (Exception ex) {
+                log.debug("Skip scanning @CudxJob on bean '{}' because getBean failed: {}", beanName, ex.getMessage());
                 continue;
             }
             Class<?> targetClass = AopUtils.getTargetClass(bean);
@@ -60,7 +61,9 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
                         (MethodIntrospector.MetadataLookup<CudxJob>) method ->
                                 AnnotatedElementUtils.findMergedAnnotation(method, CudxJob.class)
                 );
-            } catch (Throwable ex) {
+            } catch (LinkageError | RuntimeException ex) {
+                log.debug("Skip introspecting @CudxJob methods on bean '{}' ({}): {}",
+                        beanName, targetClass.getName(), ex.getMessage());
                 continue;
             }
             if (annotatedMethods.isEmpty()) {

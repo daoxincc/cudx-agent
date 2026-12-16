@@ -399,6 +399,7 @@ public class NotifyServiceImpl implements NotifyService {
         try {
             return objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
         } catch (Exception ex) {
+            log.warn("Failed to deserialize notice extra metadata: {}", ex.getMessage(), ex);
             return Collections.emptyMap();
         }
     }

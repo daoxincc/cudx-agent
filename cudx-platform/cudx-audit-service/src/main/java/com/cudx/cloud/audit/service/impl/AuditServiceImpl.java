@@ -1028,6 +1028,7 @@ public class AuditServiceImpl implements AuditService {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
+            log.warn("Failed to serialize audit object to JSON: {}", ex.getMessage(), ex);
             return null;
         }
     }
@@ -1042,6 +1043,7 @@ public class AuditServiceImpl implements AuditService {
         try {
             return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(value);
         } catch (Exception ex) {
+            log.warn("Failed to serialize audit object to pretty JSON: {}", ex.getMessage(), ex);
             return "{}";
         }
     }
@@ -1057,6 +1059,7 @@ public class AuditServiceImpl implements AuditService {
         try {
             return objectMapper.readValue(json, MAP_TYPE);
         } catch (Exception ex) {
+            log.warn("Failed to deserialize audit JSON to map: {}", ex.getMessage(), ex);
             return null;
         }
     }
@@ -1072,6 +1075,7 @@ public class AuditServiceImpl implements AuditService {
         try {
             return objectMapper.readValue(json, DIFF_LIST_TYPE);
         } catch (Exception ex) {
+            log.warn("Failed to deserialize audit JSON diffs: {}", ex.getMessage(), ex);
             return List.of();
         }
     }
