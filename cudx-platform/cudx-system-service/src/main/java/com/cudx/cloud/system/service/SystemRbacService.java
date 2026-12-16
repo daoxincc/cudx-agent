@@ -21,6 +21,8 @@ public interface SystemRbacService {
      * @param parentCode 父级权限编码
      * @param routePath  前端路由路径
      * @param component  前端组件名称
+     * @param linkType   链接类型（INTERNAL/IFRAME/EXTERNAL）
+     * @param linkUrl    外链地址（http/https）
      * @param icon       菜单图标名称
      * @param visible    是否在侧边栏可见
      * @param status     状态（ACTIVE/DISABLED）
@@ -36,6 +38,8 @@ public interface SystemRbacService {
             String parentCode,
             String routePath,
             String component,
+            String linkType,
+            String linkUrl,
             String icon,
             boolean visible,
             String status,
@@ -390,6 +394,8 @@ public interface SystemRbacService {
      * @param parentCode 父级权限编码
      * @param routePath  前端路由路径
      * @param component  前端组件名称
+     * @param linkType   链接类型（INTERNAL/IFRAME/EXTERNAL）
+     * @param linkUrl    外链地址（http/https）
      * @param icon       图标名称
      * @param visible    是否可见
      * @param status     状态（ACTIVE/DISABLED）
@@ -402,6 +408,8 @@ public interface SystemRbacService {
             String parentCode,
             String routePath,
             String component,
+            String linkType,
+            String linkUrl,
             String icon,
             boolean visible,
             String status,

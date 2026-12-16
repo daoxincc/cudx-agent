@@ -1262,13 +1262,13 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         String permType = normalizeMenuType(rawPermType);
         String status = normalizeStatus(rawStatus);
         String pCode = parentCode != null ? parentCode.trim() : "";
-        String path = routePath != null ? routePath.trim() : "";
-        String comp = component != null ? component.trim() : "";
         String iconName = icon != null ? icon.trim() : "";
+        ResolvedMenuLink resolvedLink = resolveMenuLink(permType, permCode, cmd);
+        String path = resolvedLink.routePath();
+        String comp = resolvedLink.component();
+        String linkType = resolvedLink.linkType();
+        String linkUrl = resolvedLink.linkUrl();
 
-        if (PermissionType.MENU.name().equals(permType) && path.isBlank()) {
-            throw new IllegalArgumentException("菜单类型必须填写路由路径（如 /analytics）");
-        }
         Long dup = permissionMapper.selectCount(
                 new LambdaQueryWrapper<SysPermissionEntity>().eq(SysPermissionEntity::getPermCode, permCode)
         );
@@ -1286,6 +1286,8 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         entity.setParentCode(pCode);
         entity.setRoutePath(path);
         entity.setComponent(comp);
+        entity.setLinkType(linkType);
+        entity.setLinkUrl(linkUrl);
         entity.setIcon(iconName);
         entity.setStatus(status);
         entity.setCreatedAt(now);
@@ -1308,7 +1310,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             rolePermissionMapper.insert(rp);
         }
 
-        return new MenuTreeNode(entity.getId(), permCode, entity.getPermName(), permType, pCode, path, comp, iconName, visible, status, sortOrder, List.of(), List.of());
+        return new MenuTreeNode(entity.getId(), permCode, entity.getPermName(), permType, pCode, path, comp, linkType, linkUrl, iconName, visible, status, sortOrder, List.of(), List.of());
     }
 
     /**
@@ -1343,9 +1345,12 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (existing.getPermCode().equals(pCode)) {
             throw new IllegalArgumentException("父级节点不能是自身");
         }
-        String path = routePath != null ? routePath.trim() : "";
-        String comp = component != null ? component.trim() : "";
         String iconName = icon != null ? icon.trim() : "";
+        ResolvedMenuLink resolvedLink = resolveMenuLink(permType, existing.getPermCode(), cmd);
+        String path = resolvedLink.routePath();
+        String comp = resolvedLink.component();
+        String linkType = resolvedLink.linkType();
+        String linkUrl = resolvedLink.linkUrl();
 
         permissionMapper.update(
                 null,
@@ -1356,13 +1361,15 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                         .set(SysPermissionEntity::getParentCode, pCode)
                         .set(SysPermissionEntity::getRoutePath, path)
                         .set(SysPermissionEntity::getComponent, comp)
+                        .set(SysPermissionEntity::getLinkType, linkType)
+                        .set(SysPermissionEntity::getLinkUrl, linkUrl)
                         .set(SysPermissionEntity::getIcon, iconName)
                         .set(SysPermissionEntity::getVisible, visible)
                         .set(SysPermissionEntity::getStatus, status)
                         .set(SysPermissionEntity::getSortOrder, sortOrder)
         );
 
-        return new MenuTreeNode(id, existing.getPermCode(), permName.trim(), permType, pCode, path, comp, iconName, visible, status, sortOrder, List.of(), List.of());
+        return new MenuTreeNode(id, existing.getPermCode(), permName.trim(), permType, pCode, path, comp, linkType, linkUrl, iconName, visible, status, sortOrder, List.of(), List.of());
     }
 
     /**
@@ -1481,6 +1488,8 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 row.getParentCode() != null ? row.getParentCode() : "",
                 row.getRoutePath() != null ? row.getRoutePath() : "",
                 row.getComponent() != null ? row.getComponent() : "",
+                normalizeLinkType(row.getLinkType()),
+                row.getLinkUrl() != null ? row.getLinkUrl() : "",
                 row.getIcon() != null ? row.getIcon() : "",
                 !Boolean.FALSE.equals(row.getVisible()),
                 row.getStatus() != null ? row.getStatus() : EnableStatus.ACTIVE.name(),
@@ -1488,6 +1497,63 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 buttons,
                 children
         );
+    }
+
+    private record ResolvedMenuLink(String linkType, String linkUrl, String routePath, String component) {}
+
+    /**
+     * 校验并解析菜单外链配置（支持内部页面、系统内嵌 iframe 与新窗口打开）。
+     *
+     * @param permType 规范化后的节点类型
+     * @param permCode 权限编码
+     * @param cmd      保存菜单命令
+     * @return 解析后的外链与路由配置
+     */
+    private ResolvedMenuLink resolveMenuLink(String permType, String permCode, SaveMenuCommand cmd) {
+        String path = cmd.routePath() != null ? cmd.routePath().trim() : "";
+        String comp = cmd.component() != null ? cmd.component().trim() : "";
+        if (!PermissionType.MENU.name().equals(permType)) {
+            return new ResolvedMenuLink("INTERNAL", "", path, comp);
+        }
+        String linkType = normalizeLinkType(cmd.linkType());
+        String linkUrl = cmd.linkUrl() != null ? cmd.linkUrl().trim() : "";
+        if ("INTERNAL".equals(linkType)) {
+            if (path.isBlank()) {
+                throw new IllegalArgumentException("内部菜单必须填写路由路径（如 /analytics）");
+            }
+            return new ResolvedMenuLink("INTERNAL", "", path, comp);
+        }
+        if (linkUrl.isBlank()) {
+            throw new IllegalArgumentException("外链菜单必须填写目标地址（以 http:// 或 https:// 开头）");
+        }
+        String lowerUrl = linkUrl.toLowerCase(Locale.ROOT);
+        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) {
+            throw new IllegalArgumentException("外链地址仅支持 http:// 或 https:// 协议");
+        }
+        if ("IFRAME".equals(linkType)) {
+            String effectivePath = path.isBlank()
+                    ? "/ext/" + permCode.replaceAll("[^a-zA-Z0-9_-]", "-")
+                    : (path.startsWith("/") ? path : "/" + path);
+            return new ResolvedMenuLink("IFRAME", linkUrl, effectivePath, "IframeView");
+        }
+        return new ResolvedMenuLink("EXTERNAL", linkUrl, "", "");
+    }
+
+    /**
+     * 规范化菜单链接类型，仅允许 {@code INTERNAL}、{@code IFRAME} 或 {@code EXTERNAL}。
+     *
+     * @param raw 原始链接类型字符串
+     * @return 规范化后的大写链接类型
+     */
+    private String normalizeLinkType(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "INTERNAL";
+        }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if ("IFRAME".equals(normalized) || "EXTERNAL".equals(normalized)) {
+            return normalized;
+        }
+        return "INTERNAL";
     }
 
     /**

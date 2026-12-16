@@ -56,27 +56,37 @@ export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
   function walk(nodes: MenuTreeNode[], parentBreadcrumbs: string[]) {
     for (const node of nodes) {
       const currentCrumbs = [...parentBreadcrumbs, node.permName]
-      if (node.permType === 'MENU' && node.routePath) {
-        const normalizedPath = node.routePath.startsWith('/') ? node.routePath : `/${node.routePath}`
-        if (!foundFirst) {
-          firstMenuPath = normalizedPath
-          foundFirst = true
-        }
-        const routeName = `dyn_${node.permCode.replace(/[^a-zA-Z0-9_]/g, '_')}`
-        const componentKey = node.component || 'CustomDynamicView'
-        childRoutes.push({
-          path: normalizedPath,
-          name: routeName,
-          component: resolveViewComponent(componentKey),
-          meta: {
-            title: node.permName,
-            icon: node.icon,
-            permCode: node.permCode,
-            componentKey,
-            breadcrumbs: currentCrumbs,
-            buttons: node.buttons || []
+      if (node.permType === 'MENU') {
+        const linkType = node.linkType || 'INTERNAL'
+        // 新窗口外链菜单直接通过侧边栏打开外部页面，不注册前端路由
+        if (linkType !== 'EXTERNAL') {
+          const rawPath =
+            node.routePath || (linkType === 'IFRAME' ? `/ext/${node.permCode.replace(/[^a-zA-Z0-9_-]/g, '-')}` : '')
+          if (rawPath) {
+            const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+            if (!foundFirst) {
+              firstMenuPath = normalizedPath
+              foundFirst = true
+            }
+            const routeName = `dyn_${node.permCode.replace(/[^a-zA-Z0-9_]/g, '_')}`
+            const componentKey = linkType === 'IFRAME' ? 'IframeView' : node.component || 'CustomDynamicView'
+            childRoutes.push({
+              path: normalizedPath,
+              name: routeName,
+              component: resolveViewComponent(componentKey),
+              meta: {
+                title: node.permName,
+                icon: node.icon,
+                permCode: node.permCode,
+                componentKey,
+                linkType,
+                linkUrl: node.linkUrl || '',
+                breadcrumbs: currentCrumbs,
+                buttons: node.buttons || []
+              }
+            })
           }
-        })
+        }
       }
       if (node.children && node.children.length > 0) {
         walk(node.children, currentCrumbs)

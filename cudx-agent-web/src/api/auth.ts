@@ -1,5 +1,7 @@
 import { request, withEncryptFields } from '../utils/http'
 
+export type MenuLinkType = 'INTERNAL' | 'IFRAME' | 'EXTERNAL'
+
 export interface MenuTreeNode {
   id: string
   permCode: string
@@ -8,6 +10,8 @@ export interface MenuTreeNode {
   parentCode: string
   routePath: string
   component: string
+  linkType?: MenuLinkType
+  linkUrl?: string
   icon: string
   visible: boolean
   status: 'ACTIVE' | 'DISABLED'

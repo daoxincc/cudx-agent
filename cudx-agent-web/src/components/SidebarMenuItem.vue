@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpened,
   Key,
+  Link,
   List,
   MagicStick,
   Menu as MenuIcon,
@@ -42,6 +43,7 @@ const ICON_MAP: Record<string, Component> = {
   Folder,
   FolderOpened,
   Key,
+  Link,
   List,
   MagicStick,
   Menu: MenuIcon,
@@ -75,8 +77,11 @@ function resolveIcon(name?: string): Component {
     <SidebarMenuItem v-for="child in item.children" :key="child.id" :item="child" />
   </el-sub-menu>
 
-  <el-menu-item v-else-if="item.permType === 'MENU'" :index="item.routePath">
-    <el-icon><component :is="resolveIcon(item.icon)" /></el-icon>
+  <el-menu-item
+    v-else-if="item.permType === 'MENU'"
+    :index="item.linkType === 'EXTERNAL' ? `external:${item.permCode}` : item.routePath || `/ext/${item.permCode.replace(/[^a-zA-Z0-9_-]/g, '-')}`"
+  >
+    <el-icon><component :is="resolveIcon(item.icon || (item.linkType && item.linkType !== 'INTERNAL' ? 'Link' : undefined))" /></el-icon>
     <template #title>{{ item.permName }}</template>
   </el-menu-item>
 </template>

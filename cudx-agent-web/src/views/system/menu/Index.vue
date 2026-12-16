@@ -54,15 +54,23 @@ async function handleDelete(row: MenuTreeNode) {
   }
 }
 
-function typeTagColor(type: string) {
-  if (type === 'DIR') return 'warning'
-  if (type === 'MENU') return 'primary'
+function typeTagColor(row: MenuTreeNode) {
+  if (row.permType === 'DIR') return 'warning'
+  if (row.permType === 'MENU') {
+    if (row.linkType === 'IFRAME') return 'success'
+    if (row.linkType === 'EXTERNAL') return 'info'
+    return 'primary'
+  }
   return 'info'
 }
 
-function typeLabel(type: string) {
-  if (type === 'DIR') return '目录'
-  if (type === 'MENU') return '菜单'
+function typeLabel(row: MenuTreeNode) {
+  if (row.permType === 'DIR') return '目录'
+  if (row.permType === 'MENU') {
+    if (row.linkType === 'IFRAME') return '内嵌外链'
+    if (row.linkType === 'EXTERNAL') return '外链跳转'
+    return '菜单'
+  }
   return '按钮'
 }
 </script>
@@ -88,13 +96,18 @@ function typeLabel(type: string) {
       @loaded="(rows) => (menuTree = rows)"
     >
       <el-table-column prop="permName" label="菜单 / 按钮名称" min-width="200" />
-      <el-table-column label="类型" width="84" align="center">
+      <el-table-column label="类型" width="96" align="center">
         <template #default="{ row }">
-          <el-tag :type="typeTagColor(row.permType)" size="small">{{ typeLabel(row.permType) }}</el-tag>
+          <el-tag :type="typeTagColor(row)" size="small">{{ typeLabel(row) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="permCode" label="权限标识" min-width="180" />
-      <el-table-column prop="routePath" label="路由路径" min-width="140" />
+      <el-table-column label="路由 / 外链地址" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.linkType && row.linkType !== 'INTERNAL'">{{ row.linkUrl }}</span>
+          <span v-else>{{ row.routePath }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="component" label="组件标识" min-width="150" />
       <el-table-column prop="icon" label="图标" width="120" />
       <el-table-column prop="sortOrder" label="排序" width="76" align="center" />

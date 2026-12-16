@@ -1,5 +1,5 @@
 import { request, withEncryptFields, type PageResult } from '../utils/http'
-import type { MenuTreeNode } from './auth'
+import type { MenuLinkType, MenuTreeNode } from './auth'
 
 export type DataScopeType = 'ALL' | 'ORG_AND_CHILD' | 'CUSTOM' | 'ORG' | 'SELF'
 
@@ -176,6 +176,8 @@ export const systemApi = {
     parentCode?: string
     routePath?: string
     component?: string
+    linkType?: MenuLinkType
+    linkUrl?: string
     icon?: string
     visible?: boolean
     status?: 'ACTIVE' | 'DISABLED'
@@ -189,6 +191,8 @@ export const systemApi = {
       parentCode?: string
       routePath?: string
       component?: string
+      linkType?: MenuLinkType
+      linkUrl?: string
       icon?: string
       visible?: boolean
       status?: 'ACTIVE' | 'DISABLED'

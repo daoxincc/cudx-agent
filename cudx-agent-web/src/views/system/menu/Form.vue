@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { MenuTreeNode } from '../../../api/auth'
+import type { MenuLinkType, MenuTreeNode } from '../../../api/auth'
 import { systemApi } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import { VIEW_COMPONENT_OPTIONS } from '../../../router/viewComponentMap'
@@ -25,6 +25,8 @@ const form = reactive({
   permName: '',
   permType: 'MENU' as 'DIR' | 'MENU' | 'BUTTON',
   parentCode: '',
+  linkType: 'INTERNAL' as MenuLinkType,
+  linkUrl: '',
   routePath: '',
   component: '',
   icon: 'Menu',
@@ -38,6 +40,7 @@ const ICON_OPTIONS = [
   'Collection',
   'MagicStick',
   'Cpu',
+  'Opportunity',
   'Setting',
   'User',
   'Key',
@@ -46,7 +49,10 @@ const ICON_OPTIONS = [
   'Document',
   'Folder',
   'FolderOpened',
-  'List'
+  'List',
+  'Link',
+  'Timer',
+  'Operation'
 ]
 
 const COMPONENT_OPTIONS = VIEW_COMPONENT_OPTIONS
@@ -79,6 +85,8 @@ function openCreate(parent?: MenuTreeNode) {
   form.id = ''
   form.permCode = ''
   form.permName = ''
+  form.linkType = 'INTERNAL'
+  form.linkUrl = ''
   if (!parent) {
     form.permType = 'MENU'
     form.parentCode = ''
@@ -113,6 +121,8 @@ function openEdit(row: MenuTreeNode) {
   form.permName = row.permName
   form.permType = row.permType
   form.parentCode = row.parentCode || ''
+  form.linkType = row.linkType || 'INTERNAL'
+  form.linkUrl = row.linkUrl || ''
   form.routePath = row.routePath || ''
   form.component = row.component || ''
   form.icon = row.icon || ''
@@ -129,9 +139,32 @@ async function handleSubmit() {
   if (mode.value === 'create' && !form.permCode.trim()) {
     return ElMessage.warning('请填写权限标识')
   }
-  if (form.permType === 'MENU' && !form.routePath.trim()) {
-    return ElMessage.warning('菜单类型请填写路由路径（如 /analytics）')
+  if (form.permType === 'MENU') {
+    if (form.linkType === 'INTERNAL') {
+      if (!form.routePath.trim()) {
+        return ElMessage.warning('内部菜单请填写路由路径（如 /analytics）')
+      }
+    } else {
+      const url = form.linkUrl.trim()
+      if (!url) {
+        return ElMessage.warning('外链菜单请填写目标地址')
+      }
+      if (!/^https?:\/\//i.test(url)) {
+        return ElMessage.warning('外链地址必须以 http:// 或 https:// 开头')
+      }
+    }
   }
+  const effectiveLinkType: MenuLinkType = form.permType === 'MENU' ? form.linkType : 'INTERNAL'
+  const effectiveLinkUrl = form.permType === 'MENU' && form.linkType !== 'INTERNAL' ? form.linkUrl.trim() : ''
+  const effectiveRoutePath =
+    form.permType === 'BUTTON' || effectiveLinkType === 'EXTERNAL' ? '' : form.routePath.trim()
+  const effectiveComponent =
+    form.permType === 'BUTTON' || effectiveLinkType === 'EXTERNAL'
+      ? ''
+      : effectiveLinkType === 'IFRAME'
+        ? 'IframeView'
+        : form.component.trim()
+
   submitting.value = true
   try {
     if (mode.value === 'create') {
@@ -140,8 +173,10 @@ async function handleSubmit() {
         permName: form.permName.trim(),
         permType: form.permType,
         parentCode: form.parentCode,
-        routePath: form.permType === 'BUTTON' ? '' : form.routePath.trim(),
-        component: form.permType === 'BUTTON' ? '' : form.component.trim(),
+        routePath: effectiveRoutePath,
+        component: effectiveComponent,
+        linkType: effectiveLinkType,
+        linkUrl: effectiveLinkUrl,
         icon: form.permType === 'BUTTON' ? '' : form.icon.trim(),
         visible: form.visible,
         status: form.status,
@@ -153,8 +188,10 @@ async function handleSubmit() {
         permName: form.permName.trim(),
         permType: form.permType,
         parentCode: form.parentCode,
-        routePath: form.permType === 'BUTTON' ? '' : form.routePath.trim(),
-        component: form.permType === 'BUTTON' ? '' : form.component.trim(),
+        routePath: effectiveRoutePath,
+        component: effectiveComponent,
+        linkType: effectiveLinkType,
+        linkUrl: effectiveLinkUrl,
         icon: form.permType === 'BUTTON' ? '' : form.icon.trim(),
         visible: form.visible,
         status: form.status,
@@ -204,10 +241,30 @@ defineExpose({ openCreate, openEdit })
         />
       </el-form-item>
       <template v-if="form.permType !== 'BUTTON'">
-        <el-form-item label="路由路径" :required="form.permType === 'MENU'">
-          <el-input v-model="form.routePath" placeholder="如 /audit 或 /system/audit" />
+        <el-form-item v-if="form.permType === 'MENU'" label="打开方式" required>
+          <el-radio-group v-model="form.linkType">
+            <el-radio value="INTERNAL">内部页面</el-radio>
+            <el-radio value="IFRAME">系统内嵌 (iframe)</el-radio>
+            <el-radio value="EXTERNAL">新窗口打开</el-radio>
+          </el-radio-group>
         </el-form-item>
-        <el-form-item label="页面组件">
+        <el-form-item v-if="form.permType === 'MENU' && form.linkType !== 'INTERNAL'" label="外链地址" required>
+          <el-input v-model="form.linkUrl" placeholder="请输入以 http:// 或 https:// 开头的完整地址" />
+          <div v-if="form.linkType === 'IFRAME'" class="form-item-tip">
+            将在当前系统主区域内嵌打开；若目标站点禁止 iframe 嵌入（X-Frame-Options），可切换为「新窗口打开」
+          </div>
+        </el-form-item>
+        <el-form-item
+          v-if="form.permType === 'DIR' || form.linkType !== 'EXTERNAL'"
+          label="路由路径"
+          :required="form.permType === 'MENU' && form.linkType === 'INTERNAL'"
+        >
+          <el-input
+            v-model="form.routePath"
+            :placeholder="form.linkType === 'IFRAME' ? '选填，留空将自动生成 /ext/xxx' : '如 /audit 或 /system/audit'"
+          />
+        </el-form-item>
+        <el-form-item v-if="form.permType === 'DIR' || form.linkType === 'INTERNAL'" label="页面组件">
           <el-select v-model="form.component" filterable allow-create default-first-option style="width: 100%">
             <el-option v-for="c in COMPONENT_OPTIONS" :key="c.value" :label="c.label" :value="c.value" />
           </el-select>
@@ -237,3 +294,12 @@ defineExpose({ openCreate, openEdit })
     </template>
   </CudxDialog>
 </template>
+
+<style scoped>
+.form-item-tip {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #6b7280;
+}
+</style>

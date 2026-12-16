@@ -25,6 +25,7 @@ export const VIEW_COMPONENT_MAP: Record<string, () => Promise<RouteComponent>> =
   AuditAgentTracesView: () => import('../views/audit/agent-traces/Index.vue'),
   JobListView: () => import('../views/jobs/list/Index.vue'),
   JobLogsView: () => import('../views/jobs/logs/Index.vue'),
+  IframeView: () => import('../views/common/iframe/Index.vue'),
   CustomDynamicView: () => import('../views/common/dynamic/Index.vue')
 }
 
@@ -48,6 +49,7 @@ export const VIEW_COMPONENT_OPTIONS: ViewComponentOption[] = [
   { label: 'AuditAgentTracesView（Agent 审计轨迹）', value: 'AuditAgentTracesView' },
   { label: 'JobListView（定时任务列表）', value: 'JobListView' },
   { label: 'JobLogsView（定时任务执行日志）', value: 'JobLogsView' },
+  { label: 'IframeView（外链内嵌页）', value: 'IframeView' },
   { label: 'CustomDynamicView（动态扩展页）', value: 'CustomDynamicView' }
 ]
 

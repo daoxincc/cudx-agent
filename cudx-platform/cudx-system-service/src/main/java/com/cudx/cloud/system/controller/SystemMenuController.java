@@ -45,6 +45,8 @@ public class SystemMenuController {
      * @param parentCode 父级权限编码
      * @param routePath  前端路由路径
      * @param component  前端视图组件名
+     * @param linkType   链接类型（INTERNAL/IFRAME/EXTERNAL）
+     * @param linkUrl    外链地址（http/https）
      * @param icon       菜单图标名称
      * @param visible    是否可见
      * @param status     状态（ACTIVE/DISABLED）
@@ -57,6 +59,8 @@ public class SystemMenuController {
             String parentCode,
             String routePath,
             String component,
+            String linkType,
+            String linkUrl,
             String icon,
             Boolean visible,
             String status,
@@ -120,7 +124,7 @@ public class SystemMenuController {
     private SystemRbacService.SaveMenuCommand toSaveMenuCommand(SaveMenuRequest req) {
         return new SystemRbacService.SaveMenuCommand(
                 req.permCode(), req.permName(), req.permType(), req.parentCode(),
-                req.routePath(), req.component(), req.icon(),
+                req.routePath(), req.component(), req.linkType(), req.linkUrl(), req.icon(),
                 req.visible() == null || req.visible(),
                 req.status(), req.sortOrder() != null ? req.sortOrder() : 0
         );

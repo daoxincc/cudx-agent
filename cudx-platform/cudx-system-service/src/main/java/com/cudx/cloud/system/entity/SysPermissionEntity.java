@@ -23,6 +23,8 @@ public class SysPermissionEntity {
     private String parentCode;
     private String routePath;
     private String component;
+    private String linkType;
+    private String linkUrl;
     private String icon;
     private Boolean visible;
     private String status;

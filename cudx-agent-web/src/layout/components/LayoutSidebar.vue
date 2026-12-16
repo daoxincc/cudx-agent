@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import type { MenuTreeNode } from '../../api/auth'
 import { useAuthStore } from '../../stores/auth'
 import SidebarMenuItem from '../../components/SidebarMenuItem.vue'
 
@@ -11,9 +12,30 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-function handleMenuSelect(path: string) {
-  if (path && path !== route.path) {
-    router.push(path)
+function findMenuByPermCode(nodes: MenuTreeNode[], permCode: string): MenuTreeNode | null {
+  for (const node of nodes) {
+    if (node.permCode === permCode) return node
+    if (node.children && node.children.length > 0) {
+      const found = findMenuByPermCode(node.children, permCode)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function handleMenuSelect(index: string) {
+  if (!index) return
+  if (index.startsWith('external:')) {
+    const permCode = index.slice('external:'.length)
+    const target = findMenuByPermCode(authStore.menus, permCode)
+    const url = target?.linkUrl?.trim() || ''
+    if (/^https?:\/\//i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+    return
+  }
+  if (index !== route.path) {
+    router.push(index)
   }
 }
 </script>

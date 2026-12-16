@@ -92,18 +92,20 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role (
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
-    id          UUID         PRIMARY KEY DEFAULT uuidv7(),
-    perm_code   VARCHAR(128) NOT NULL UNIQUE,
-    perm_name   VARCHAR(128) NOT NULL,
-    perm_type   VARCHAR(32)  NOT NULL DEFAULT 'MENU', -- DIR / MENU / BUTTON
-    parent_code VARCHAR(128) NOT NULL DEFAULT '',
-    route_path  VARCHAR(128) NOT NULL DEFAULT '',
-    component   VARCHAR(128) NOT NULL DEFAULT '',
-    icon        VARCHAR(64)  NOT NULL DEFAULT '',
-    visible     BOOLEAN      NOT NULL DEFAULT TRUE,
-    status      VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
-    sort_order  INT          NOT NULL DEFAULT 0,
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id          UUID          PRIMARY KEY DEFAULT uuidv7(),
+    perm_code   VARCHAR(128)  NOT NULL UNIQUE,
+    perm_name   VARCHAR(128)  NOT NULL,
+    perm_type   VARCHAR(32)   NOT NULL DEFAULT 'MENU', -- DIR / MENU / BUTTON
+    parent_code VARCHAR(128)  NOT NULL DEFAULT '',
+    route_path  VARCHAR(128)  NOT NULL DEFAULT '',
+    component   VARCHAR(128)  NOT NULL DEFAULT '',
+    link_type   VARCHAR(16)   NOT NULL DEFAULT 'INTERNAL', -- INTERNAL / IFRAME / EXTERNAL
+    link_url    VARCHAR(1024) NOT NULL DEFAULT '',
+    icon        VARCHAR(64)   NOT NULL DEFAULT '',
+    visible     BOOLEAN       NOT NULL DEFAULT TRUE,
+    status      VARCHAR(32)   NOT NULL DEFAULT 'ACTIVE',
+    sort_order  INT           NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_user_assignment (
