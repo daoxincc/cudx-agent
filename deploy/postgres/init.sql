@@ -23,6 +23,7 @@ CREATE SCHEMA IF NOT EXISTS audit_center;
 CREATE SCHEMA IF NOT EXISTS file_storage;
 CREATE SCHEMA IF NOT EXISTS auth_center;
 CREATE SCHEMA IF NOT EXISTS notify_center;
+CREATE SCHEMA IF NOT EXISTS job_center;
 
 -- =====================================================================
 -- 1. platform_admin（模型供应商与模型定义）
@@ -783,5 +784,163 @@ ON CONFLICT (perm_code) DO NOTHING;
 INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 VALUES ('default', 'ADMIN', 'sys:notify:send')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- =====================================================================
+-- 9. job_center（分布式定时任务调度中心，无物理外键）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS job_center.job_info (
+    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id            UUID,
+    owner_user_id     UUID,
+    job_code          VARCHAR(100) NOT NULL,
+    job_name          VARCHAR(128) NOT NULL,
+    job_group         VARCHAR(64)  NOT NULL DEFAULT 'platform',      -- platform / ai / biz
+    executor_type     VARCHAR(20)  NOT NULL DEFAULT 'BEAN',          -- BEAN / HTTP
+    service_name      VARCHAR(100),                                  -- Nacos 微服务名（BEAN 模式）
+    handler_name      VARCHAR(256) NOT NULL,                         -- @CudxJob 名称 或 HTTP URL
+    job_param         TEXT         NOT NULL DEFAULT '',              -- JSON 执行参数
+    schedule_type     VARCHAR(20)  NOT NULL DEFAULT 'CRON',          -- CRON / FIX_RATE / ONCE
+    schedule_conf     VARCHAR(128) NOT NULL,                         -- Cron 表达式 / 固定秒数 / 执行时间
+    route_strategy    VARCHAR(32)  NOT NULL DEFAULT 'ROUND_ROBIN',   -- ROUND_ROBIN / RANDOM / FIRST / FAILOVER / SHARDING_BROADCAST
+    block_strategy    VARCHAR(32)  NOT NULL DEFAULT 'DISCARD_LATER', -- DISCARD_LATER / SERIAL / COVER_EARLY
+    misfire_strategy  VARCHAR(32)  NOT NULL DEFAULT 'IGNORE',        -- IGNORE / FIRE_ONCE_NOW
+    timeout_seconds   INTEGER      NOT NULL DEFAULT 60,
+    retry_count       INTEGER      NOT NULL DEFAULT 0,
+    alarm_user_ids    TEXT         NOT NULL DEFAULT '',              -- 逗号分隔的用户 UUID，失败/超时发送站内信告警
+    status            SMALLINT     NOT NULL DEFAULT 0,               -- 0=暂停 / 1=运行中
+    last_trigger_time TIMESTAMPTZ,
+    next_trigger_time TIMESTAMPTZ,
+    remark            VARCHAR(500) NOT NULL DEFAULT '',
+    created_by        VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_by        VARCHAR(64)  NOT NULL DEFAULT 'system',
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    deleted           BOOLEAN      NOT NULL DEFAULT FALSE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_job_info_code
+    ON job_center.job_info (tenant_id, job_code)
+    WHERE deleted = FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_job_info_scan
+    ON job_center.job_info (status, next_trigger_time)
+    WHERE deleted = FALSE;
+
+CREATE TABLE IF NOT EXISTS job_center.job_log (
+    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+    job_id            UUID         NOT NULL,
+    job_code          VARCHAR(100) NOT NULL,
+    job_name          VARCHAR(128) NOT NULL,
+    trigger_type      VARCHAR(20)  NOT NULL DEFAULT 'CRON',          -- CRON / MANUAL / RETRY / API
+    trigger_user_id   UUID,
+    trace_id          VARCHAR(64),
+    executor_address  VARCHAR(255),
+    handler_name      VARCHAR(256),
+    job_param         TEXT,
+    shard_index       INTEGER      NOT NULL DEFAULT 0,
+    shard_total       INTEGER      NOT NULL DEFAULT 1,
+    retry_attempt     INTEGER      NOT NULL DEFAULT 0,
+    trigger_time      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    trigger_status    VARCHAR(20)  NOT NULL DEFAULT 'PENDING',       -- PENDING / SUCCESS / FAILED
+    trigger_msg       TEXT,
+    handle_start_time TIMESTAMPTZ,
+    handle_end_time   TIMESTAMPTZ,
+    duration_ms       BIGINT,
+    handle_status     VARCHAR(20)  NOT NULL DEFAULT 'WAITING',       -- WAITING / RUNNING / SUCCESS / FAILED / TIMEOUT / KILLED
+    handle_msg        TEXT,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_log_job_time
+    ON job_center.job_log (job_id, trigger_time DESC);
+
+CREATE INDEX IF NOT EXISTS idx_job_log_status_time
+    ON job_center.job_log (handle_status, trigger_time);
+
+CREATE TABLE IF NOT EXISTS job_center.job_scheduler_lock (
+    lock_name    VARCHAR(64) PRIMARY KEY,
+    locked_until TIMESTAMPTZ NOT NULL,
+    locked_by    VARCHAR(128) NOT NULL
+);
+
+-- 9.1 定时任务独立一级菜单与按钮权限种子数据
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+VALUES
+    ('menu:jobs',        '定时任务',     'DIR',    '',               '/jobs',      '',            'Timer',     TRUE, 'ACTIVE', 65),
+    ('menu:jobs:list',   '任务列表',     'MENU',   'menu:jobs',      '/jobs/list', 'JobListView', 'Operation', TRUE, 'ACTIVE', 651),
+    ('job:info:create',  '新增任务',     'BUTTON', 'menu:jobs:list', '',           '',            '',          TRUE, 'ACTIVE', 6511),
+    ('job:info:update',  '编辑任务',     'BUTTON', 'menu:jobs:list', '',           '',            '',          TRUE, 'ACTIVE', 6512),
+    ('job:info:delete',  '删除任务',     'BUTTON', 'menu:jobs:list', '',           '',            '',          TRUE, 'ACTIVE', 6513),
+    ('job:info:toggle',  '启停任务',     'BUTTON', 'menu:jobs:list', '',           '',            '',          TRUE, 'ACTIVE', 6514),
+    ('job:info:trigger', '手动触发任务', 'BUTTON', 'menu:jobs:list', '',           '',            '',          TRUE, 'ACTIVE', 6515),
+    ('menu:jobs:logs',   '执行日志',     'MENU',   'menu:jobs',      '/jobs/logs', 'JobLogsView', 'Document',  TRUE, 'ACTIVE', 652),
+    ('job:log:kill',     '终止任务',     'BUTTON', 'menu:jobs:logs', '',           '',            '',          TRUE, 'ACTIVE', 6521),
+    ('job:log:clean',    '清理执行日志', 'BUTTON', 'menu:jobs:logs', '',           '',            '',          TRUE, 'ACTIVE', 6522)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code LIKE 'menu:jobs%' OR perm_code LIKE 'job:%'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- 9.2 内置平台级示范定时任务种子数据
+INSERT INTO job_center.job_info
+    (id, tenant_id, org_id, owner_user_id, job_code, job_name, job_group, executor_type, service_name, handler_name,
+     job_param, schedule_type, schedule_conf, route_strategy, block_strategy, misfire_strategy,
+     timeout_seconds, retry_count, alarm_user_ids, status, next_trigger_time, remark, created_by, updated_by)
+VALUES
+    ('50000000-0000-0000-0000-000000000001',
+     'default',
+     '30000000-0000-0000-0000-000000000001',
+     '10000000-0000-0000-0000-000000000001',
+     'audit_cold_hot_archive',
+     '审计数据冷热分离归档',
+     'platform',
+     'BEAN',
+     'cudx-audit-service',
+     'auditColdHotArchiveJob',
+     '{"retentionDays":90}',
+     'CRON',
+     '0 30 2 * * ?',
+     'FAILOVER',
+     'DISCARD_LATER',
+     'IGNORE',
+     300,
+     1,
+     '10000000-0000-0000-0000-000000000001',
+     1,
+     NOW() + INTERVAL '1 hour',
+     '每日凌晨 02:30 将超过保留期的审计热数据归档至冷表（替代原本地 @Scheduled）',
+     'system',
+     'system'),
+    ('50000000-0000-0000-0000-000000000002',
+     'default',
+     '30000000-0000-0000-0000-000000000001',
+     '10000000-0000-0000-0000-000000000001',
+     'job_log_clean',
+     '清理过期定时任务执行日志',
+     'platform',
+     'BEAN',
+     'cudx-job-service',
+     'jobLogCleanJob',
+     '{"retentionDays":30}',
+     'CRON',
+     '0 30 3 * * ?',
+     'ROUND_ROBIN',
+     'DISCARD_LATER',
+     'IGNORE',
+     120,
+     0,
+     '10000000-0000-0000-0000-000000000001',
+     1,
+     NOW() + INTERVAL '2 hour',
+     '每日凌晨 03:30 清理超过保留天数的定时任务历史执行日志',
+     'system',
+     'system')
+ON CONFLICT (id) DO NOTHING;
 
 COMMIT;

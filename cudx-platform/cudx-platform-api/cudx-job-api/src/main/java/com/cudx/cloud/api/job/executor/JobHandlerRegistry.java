@@ -1,0 +1,163 @@
+package com.cudx.cloud.api.job.executor;
+
+import com.cudx.cloud.api.job.annotation.CudxJob;
+import com.cudx.cloud.api.job.dto.JobHandlerMeta;
+import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.model.JobResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextAware;
+import org.springframework.core.MethodIntrospector;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.util.StringUtils;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * {@link CudxJob} 任务处理器注册表。
+ * <p>
+ * 在所有单例 Bean 初始化完成后自动扫描容器内标注了 {@link CudxJob} 的公有方法并缓存调用元数据。
+ */
+public class JobHandlerRegistry implements ApplicationContextAware, SmartInitializingSingleton {
+
+    private static final Logger log = LoggerFactory.getLogger(JobHandlerRegistry.class);
+
+    private ApplicationContext applicationContext;
+    private final Map<String, RegisteredJobHandler> handlers = new ConcurrentHashMap<>();
+
+    @Override
+    public void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
+        this.applicationContext = applicationContext;
+    }
+
+    @Override
+    public void afterSingletonsInstantiated() {
+        if (applicationContext == null) {
+            return;
+        }
+        String[] beanNames = applicationContext.getBeanDefinitionNames();
+        for (String beanName : beanNames) {
+            Object bean;
+            try {
+                bean = applicationContext.getBean(beanName);
+            } catch (Exception ex) {
+                continue;
+            }
+            Class<?> targetClass = AopUtils.getTargetClass(bean);
+            Map<Method, CudxJob> annotatedMethods;
+            try {
+                annotatedMethods = MethodIntrospector.selectMethods(
+                        targetClass,
+                        (MethodIntrospector.MetadataLookup<CudxJob>) method ->
+                                AnnotatedElementUtils.findMergedAnnotation(method, CudxJob.class)
+                );
+            } catch (Throwable ex) {
+                continue;
+            }
+            if (annotatedMethods.isEmpty()) {
+                continue;
+            }
+            for (Map.Entry<Method, CudxJob> entry : annotatedMethods.entrySet()) {
+                registerMethod(bean, targetClass, entry.getKey(), entry.getValue());
+            }
+        }
+        if (!handlers.isEmpty()) {
+            log.info("Registered {} @CudxJob handler(s): {}", handlers.size(), handlers.keySet());
+        }
+    }
+
+    private void registerMethod(Object bean, Class<?> targetClass, Method method, CudxJob annotation) {
+        String name = annotation.value() != null ? annotation.value().trim() : "";
+        if (!StringUtils.hasText(name)) {
+            throw new IllegalStateException("@CudxJob value must not be blank on "
+                    + targetClass.getName() + "#" + method.getName());
+        }
+        Class<?>[] paramTypes = method.getParameterTypes();
+        if (paramTypes.length > 1 || (paramTypes.length == 1 && !JobContext.class.isAssignableFrom(paramTypes[0]))) {
+            throw new IllegalStateException("@CudxJob method must have 0 parameter or 1 JobContext parameter: "
+                    + targetClass.getName() + "#" + method.getName());
+        }
+        method.setAccessible(true);
+        RegisteredJobHandler existing = handlers.putIfAbsent(
+                name,
+                new RegisteredJobHandler(name, annotation.description(), bean, targetClass.getName(), method, paramTypes.length == 1)
+        );
+        if (existing != null) {
+            throw new IllegalStateException("Duplicate @CudxJob handler name '" + name + "' found in "
+                    + existing.beanClass() + " and " + targetClass.getName());
+        }
+    }
+
+    /**
+     * 按处理器名称查找已注册的处理器。
+     *
+     * @param handlerName 处理器名称
+     * @return 已注册处理器，未找到返回 {@code null}
+     */
+    public RegisteredJobHandler get(String handlerName) {
+        return handlerName != null ? handlers.get(handlerName.trim()) : null;
+    }
+
+    /**
+     * 获取当前微服务已注册的所有处理器元数据清单。
+     *
+     * @return 按名称升序排列的元数据列表
+     */
+    public List<JobHandlerMeta> listMeta() {
+        return handlers.values().stream()
+                .map(h -> new JobHandlerMeta(h.handlerName(), h.description(), h.beanClass(), h.method().getName()))
+                .sorted(Comparator.comparing(JobHandlerMeta::handlerName))
+                .toList();
+    }
+
+    /**
+     * 已注册的任务处理器包装记录。
+     */
+    public record RegisteredJobHandler(
+            String handlerName,
+            String description,
+            Object bean,
+            String beanClass,
+            Method method,
+            boolean acceptsContext
+    ) {
+        /**
+         * 反射执行目标处理器方法，并将返回值统一转换为 {@link JobResult}。
+         *
+         * @param context 执行上下文
+         * @return 标准化执行结果
+         * @throws Exception 业务方法抛出的底层异常
+         */
+        public JobResult invoke(JobContext context) throws Exception {
+            Object rawResult;
+            try {
+                rawResult = acceptsContext ? method.invoke(bean, context) : method.invoke(bean);
+            } catch (InvocationTargetException ex) {
+                Throwable target = ex.getTargetException();
+                if (target instanceof Exception e) {
+                    throw e;
+                }
+                if (target instanceof Error err) {
+                    throw err;
+                }
+                throw new RuntimeException(target);
+            }
+            if (rawResult instanceof JobResult jr) {
+                return jr;
+            }
+            if (rawResult instanceof String str) {
+                return JobResult.success(str);
+            }
+            return JobResult.success();
+        }
+    }
+}

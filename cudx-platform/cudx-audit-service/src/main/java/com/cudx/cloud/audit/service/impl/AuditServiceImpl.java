@@ -33,7 +33,6 @@ import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -449,18 +448,6 @@ public class AuditServiceImpl implements AuditService {
         return archiveLogMapper.selectList(
                 new LambdaQueryWrapper<AuditArchiveLogEntity>().orderByDesc(AuditArchiveLogEntity::getCreatedAt)
         );
-    }
-
-    /**
-     * 每日凌晨 02:30 定时触发审计冷热分离归档任务。
-     */
-    @Scheduled(cron = "0 30 2 * * ?")
-    public void scheduledArchive() {
-        try {
-            runArchive(hotRetentionDays, "scheduled-job");
-        } catch (Exception ex) {
-            log.error("Scheduled audit archive failed: {}", ex.getMessage(), ex);
-        }
     }
 
     /**

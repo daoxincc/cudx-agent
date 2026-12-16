@@ -1,0 +1,81 @@
+server:
+  port: ${JOB_PORT:8100}
+
+spring:
+  application:
+    name: cudx-job-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-job-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=job_center&options=-c%20TimeZone=Asia/Shanghai
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  job:
+    executor:
+      enabled: true
+      access-token: ${CUDX_JOB_ACCESS_TOKEN:cudx-job-internal-token-2026}
+    scheduler:
+      enabled: ${CUDX_JOB_SCHEDULER_ENABLED:true}
+      pre-read-seconds: 5
+      batch-size: 100
+      timeout-check-seconds: 30
+  notify:
+    transport: ${NOTIFY_TRANSPORT:redis}
+  audit:
+    sanitizer:
+      secret-keywords:
+        - password
+        - passwd
+        - pwd
+        - secret
+        - token
+        - apikey
+        - api_key
+        - access_key
+        - private_key
+        - authorization
+        - credential
+      phone-keywords:
+        - phone
+        - mobile
+        - tel
+      email-keywords:
+        - email
+        - mail
+  openapi:
+    title: CUDX 分布式定时任务中心 API
+    description: 平台级轻量分布式定时任务调度中心，支持 Cron/固定频率/一次性调度、Nacos 实例发现与路由、执行日志与失败站内信告警
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

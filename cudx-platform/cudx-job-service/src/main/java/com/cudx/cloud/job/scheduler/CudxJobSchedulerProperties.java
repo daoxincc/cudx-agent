@@ -1,0 +1,34 @@
+package com.cudx.cloud.job.scheduler;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+/**
+ * 定时任务调度引擎配置属性（{@code cudx.job.scheduler.*}）。
+ */
+@Data
+@Component
+@ConfigurationProperties(prefix = "cudx.job.scheduler")
+public class CudxJobSchedulerProperties {
+
+    /**
+     * 是否开启本实例的自动调度扫描（默认开启）。
+     */
+    private boolean enabled = true;
+
+    /**
+     * 预读时间窗口（秒），提前抢占未来 N 秒内到期的任务。
+     */
+    private int preReadSeconds = 5;
+
+    /**
+     * 单次预读最大抢占任务数。
+     */
+    private int batchSize = 100;
+
+    /**
+     * 超时日志巡检周期（秒）。
+     */
+    private int timeoutCheckSeconds = 30;
+}

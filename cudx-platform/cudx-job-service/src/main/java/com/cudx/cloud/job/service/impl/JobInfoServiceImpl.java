@@ -1,0 +1,276 @@
+package com.cudx.cloud.job.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.job.dto.ExecutorServiceVO;
+import com.cudx.cloud.job.dto.JobInfoQuery;
+import com.cudx.cloud.job.dto.JobInfoSaveRequest;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.enums.JobExecutorType;
+import com.cudx.cloud.job.mapper.JobInfoMapper;
+import com.cudx.cloud.job.scheduler.JobDispatcher;
+import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
+import com.cudx.cloud.job.service.JobInfoService;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * 定时任务定义管理业务实现。
+ */
+@Service
+public class JobInfoServiceImpl implements JobInfoService {
+
+    private final JobInfoMapper jobInfoMapper;
+    private final ScheduleTimeCalculator timeCalculator;
+    private final JobDispatcher dispatcher;
+
+    /**
+     * 构造定时任务管理服务。
+     *
+     * @param jobInfoMapper  任务定义 Mapper
+     * @param timeCalculator 触发时间计算器
+     * @param dispatcher     任务分发器
+     */
+    public JobInfoServiceImpl(
+            JobInfoMapper jobInfoMapper,
+            ScheduleTimeCalculator timeCalculator,
+            JobDispatcher dispatcher
+    ) {
+        this.jobInfoMapper = jobInfoMapper;
+        this.timeCalculator = timeCalculator;
+        this.dispatcher = dispatcher;
+    }
+
+    @Override
+    public PageResult<JobInfoEntity> page(JobInfoQuery query) {
+        JobInfoQuery q = query != null ? query : new JobInfoQuery();
+        long current = Math.max(1L, q.getPage());
+        long size = Math.min(100L, Math.max(1L, q.getSize()));
+
+        LambdaQueryWrapper<JobInfoEntity> wrapper = new LambdaQueryWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getTenantId, currentTenant())
+                .eq(StringUtils.hasText(q.getJobGroup()), JobInfoEntity::getJobGroup, q.getJobGroup())
+                .eq(StringUtils.hasText(q.getServiceName()), JobInfoEntity::getServiceName, q.getServiceName())
+                .eq(q.getStatus() != null, JobInfoEntity::getStatus, q.getStatus())
+                .and(StringUtils.hasText(q.getKeyword()), w -> w
+                        .like(JobInfoEntity::getJobName, q.getKeyword().trim())
+                        .or().like(JobInfoEntity::getJobCode, q.getKeyword().trim())
+                        .or().like(JobInfoEntity::getHandlerName, q.getKeyword().trim()))
+                .orderByDesc(JobInfoEntity::getCreatedAt);
+
+        Page<JobInfoEntity> page = jobInfoMapper.selectPage(new Page<>(current, size), wrapper);
+        return PageResult.of(page.getRecords(), page.getTotal(), current, size);
+    }
+
+    @Override
+    public JobInfoEntity getById(UUID id) {
+        JobInfoEntity entity = jobInfoMapper.selectById(id);
+        if (entity == null) {
+            throw BusinessException.notFound("定时任务不存在");
+        }
+        return entity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新增定时任务")
+    public JobInfoEntity create(JobInfoSaveRequest request) {
+        validateRequest(request);
+        String tenantId = currentTenant();
+        String code = request.getJobCode().trim();
+        long exists = jobInfoMapper.selectCount(new LambdaQueryWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getTenantId, tenantId)
+                .eq(JobInfoEntity::getJobCode, code));
+        if (exists > 0) {
+            throw BusinessException.badRequest("任务编码已存在：" + code);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        UserContext user = UserContextHolder.get();
+
+        JobInfoEntity entity = new JobInfoEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(tenantId);
+        entity.setOrgId(user != null ? user.activeOrgUuid() : null);
+        entity.setOwnerUserId(parseUuid(user != null ? user.userId() : null));
+        applyFields(entity, request);
+        entity.setStatus(request.getStatus() != null && request.getStatus() == 1 ? 1 : 0);
+        entity.setNextTriggerTime(entity.getStatus() == 1
+                ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
+                : null);
+        String operator = currentUsername();
+        entity.setCreatedBy(operator);
+        entity.setUpdatedBy(operator);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        entity.setDeleted(false);
+
+        jobInfoMapper.insert(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "编辑定时任务", snapshot = true)
+    public JobInfoEntity update(UUID id, JobInfoSaveRequest request) {
+        validateRequest(request);
+        JobInfoEntity entity = getById(id);
+        String code = request.getJobCode().trim();
+        if (!code.equals(entity.getJobCode())) {
+            long exists = jobInfoMapper.selectCount(new LambdaQueryWrapper<JobInfoEntity>()
+                    .eq(JobInfoEntity::getTenantId, entity.getTenantId())
+                    .eq(JobInfoEntity::getJobCode, code)
+                    .ne(JobInfoEntity::getId, id));
+            if (exists > 0) {
+                throw BusinessException.badRequest("任务编码已被占用：" + code);
+            }
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        applyFields(entity, request);
+        if (request.getStatus() != null) {
+            entity.setStatus(request.getStatus() == 1 ? 1 : 0);
+        }
+        entity.setNextTriggerTime(entity.getStatus() != null && entity.getStatus() == 1
+                ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
+                : null);
+        entity.setUpdatedBy(currentUsername());
+        entity.setUpdatedAt(now);
+
+        jobInfoMapper.updateById(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除定时任务", snapshot = true)
+    public void delete(UUID id) {
+        getById(id);
+        jobInfoMapper.deleteById(id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("启动定时任务")
+    public JobInfoEntity start(UUID id) {
+        JobInfoEntity entity = getById(id);
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime next = timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now);
+        if (next == null) {
+            throw BusinessException.badRequest("当前调度配置不存在未来可触发时间，无法启动");
+        }
+        entity.setStatus(1);
+        entity.setNextTriggerTime(next);
+        entity.setUpdatedBy(currentUsername());
+        entity.setUpdatedAt(now);
+        jobInfoMapper.updateById(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("暂停定时任务")
+    public JobInfoEntity stop(UUID id) {
+        JobInfoEntity entity = getById(id);
+        entity.setStatus(0);
+        entity.setNextTriggerTime(null);
+        entity.setUpdatedBy(currentUsername());
+        entity.setUpdatedAt(OffsetDateTime.now());
+        jobInfoMapper.updateById(entity);
+        return entity;
+    }
+
+    @Override
+    public UUID triggerOnce(UUID id, String overrideParam) {
+        JobInfoEntity entity = getById(id);
+        UserContext user = UserContextHolder.get();
+        UUID triggerUserId = parseUuid(user != null ? user.userId() : null);
+        return dispatcher.dispatch(entity, "MANUAL", overrideParam, triggerUserId, 0);
+    }
+
+    @Override
+    public List<OffsetDateTime> previewNextTimes(String scheduleType, String scheduleConf, int count) {
+        return timeCalculator.previewNextTimes(scheduleType, scheduleConf, count);
+    }
+
+    @Override
+    public List<ExecutorServiceVO> listExecutors() {
+        return dispatcher.discoverExecutors();
+    }
+
+    private void validateRequest(JobInfoSaveRequest request) {
+        if (request == null) {
+            throw BusinessException.badRequest("请求参数不能为空");
+        }
+        String execType = StringUtils.hasText(request.getExecutorType())
+                ? request.getExecutorType().trim().toUpperCase(Locale.ROOT)
+                : JobExecutorType.BEAN.name();
+        if (JobExecutorType.BEAN.name().equals(execType) && !StringUtils.hasText(request.getServiceName())) {
+            throw BusinessException.badRequest("BEAN 模式下目标微服务名称不能为空");
+        }
+        if (JobExecutorType.HTTP.name().equals(execType)
+                && (!StringUtils.hasText(request.getHandlerName())
+                || !(request.getHandlerName().startsWith("http://") || request.getHandlerName().startsWith("https://")))) {
+            throw BusinessException.badRequest("HTTP 模式下处理器必须填写以 http:// 或 https:// 开头的目标 URL");
+        }
+        timeCalculator.validate(request.getScheduleType(), request.getScheduleConf());
+    }
+
+    private void applyFields(JobInfoEntity entity, JobInfoSaveRequest req) {
+        entity.setJobCode(req.getJobCode().trim());
+        entity.setJobName(req.getJobName().trim());
+        entity.setJobGroup(StringUtils.hasText(req.getJobGroup()) ? req.getJobGroup().trim() : "platform");
+        entity.setExecutorType(StringUtils.hasText(req.getExecutorType())
+                ? req.getExecutorType().trim().toUpperCase(Locale.ROOT) : "BEAN");
+        entity.setServiceName(StringUtils.hasText(req.getServiceName()) ? req.getServiceName().trim() : null);
+        entity.setHandlerName(req.getHandlerName().trim());
+        entity.setJobParam(req.getJobParam() != null ? req.getJobParam().trim() : "");
+        entity.setScheduleType(StringUtils.hasText(req.getScheduleType())
+                ? req.getScheduleType().trim().toUpperCase(Locale.ROOT) : "CRON");
+        entity.setScheduleConf(req.getScheduleConf().trim());
+        entity.setRouteStrategy(StringUtils.hasText(req.getRouteStrategy())
+                ? req.getRouteStrategy().trim().toUpperCase(Locale.ROOT) : "ROUND_ROBIN");
+        entity.setBlockStrategy(StringUtils.hasText(req.getBlockStrategy())
+                ? req.getBlockStrategy().trim().toUpperCase(Locale.ROOT) : "DISCARD_LATER");
+        entity.setMisfireStrategy(StringUtils.hasText(req.getMisfireStrategy())
+                ? req.getMisfireStrategy().trim().toUpperCase(Locale.ROOT) : "IGNORE");
+        entity.setTimeoutSeconds(req.getTimeoutSeconds() != null && req.getTimeoutSeconds() > 0 ? req.getTimeoutSeconds() : 60);
+        entity.setRetryCount(req.getRetryCount() != null && req.getRetryCount() >= 0 ? req.getRetryCount() : 0);
+        entity.setAlarmUserIds(req.getAlarmUserIds() != null ? req.getAlarmUserIds().trim() : "");
+        entity.setRemark(req.getRemark() != null ? req.getRemark().trim() : "");
+    }
+
+    private String currentTenant() {
+        UserContext user = UserContextHolder.get();
+        return user != null && StringUtils.hasText(user.tenantId()) ? user.tenantId() : TenantConstants.DEFAULT_TENANT;
+    }
+
+    private String currentUsername() {
+        UserContext user = UserContextHolder.get();
+        return user != null && StringUtils.hasText(user.username()) ? user.username() : "system";
+    }
+
+    private UUID parseUuid(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+}

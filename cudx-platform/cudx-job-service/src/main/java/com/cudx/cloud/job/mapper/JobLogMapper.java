@@ -1,0 +1,48 @@
+package com.cudx.cloud.job.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * 定时任务执行日志数据访问层。
+ */
+@Mapper
+public interface JobLogMapper extends BaseMapper<JobLogEntity> {
+
+    /**
+     * 查询所有已超出任务配置超时时间仍处于 WAITING / RUNNING 的日志记录。
+     *
+     * @param now 当前时间
+     * @return 超时日志列表
+     */
+    @Select("""
+            SELECT l.id, l.tenant_id, l.job_id, l.job_code, l.job_name, l.trigger_type,
+                   l.trigger_user_id, l.trace_id, l.executor_address, l.handler_name, l.job_param,
+                   l.shard_index, l.shard_total, l.retry_attempt, l.trigger_time, l.trigger_status,
+                   l.trigger_msg, l.handle_start_time, l.handle_end_time, l.duration_ms,
+                   l.handle_status, l.handle_msg, l.created_at
+            FROM job_center.job_log l
+            LEFT JOIN job_center.job_info j ON j.id = l.job_id
+            WHERE l.handle_status IN ('WAITING', 'RUNNING')
+              AND l.trigger_time + make_interval(secs => GREATEST(COALESCE(j.timeout_seconds, 60), 10) + 15) < #{now}
+            ORDER BY l.trigger_time ASC
+            LIMIT 100
+            """)
+    List<JobLogEntity> selectTimedOutLogs(@Param("now") OffsetDateTime now);
+
+    /**
+     * 按截止时间清理历史执行日志。
+     *
+     * @param cutoff 截止时间（早于此时间的记录将被删除）
+     * @return 删除记录条数
+     */
+    @Delete("DELETE FROM job_center.job_log WHERE trigger_time < #{cutoff}")
+    int deleteBefore(@Param("cutoff") OffsetDateTime cutoff);
+}

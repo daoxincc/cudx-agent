@@ -1,0 +1,61 @@
+package com.cudx.cloud.job.job;
+
+import com.cudx.cloud.api.job.annotation.CudxJob;
+import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.model.JobResult;
+import com.cudx.cloud.job.service.JobLogService;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 定时任务中心内置处理器：定期清理超过保留天数的历史执行日志。
+ */
+@Component
+public class JobLogCleanHandler {
+
+    private final JobLogService jobLogService;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 构造执行日志清理处理器。
+     *
+     * @param jobLogService 执行日志服务
+     * @param objectMapper  JSON 解析器
+     */
+    public JobLogCleanHandler(JobLogService jobLogService, ObjectMapper objectMapper) {
+        this.jobLogService = jobLogService;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 清理超过保留天数的定时任务执行日志（支持 JSON 参数 {@code {"retentionDays": 30}}）。
+     *
+     * @param context 任务执行上下文
+     * @return 执行结果摘要
+     */
+    @CudxJob(value = "jobLogCleanJob", description = "定期清理超过保留天数的定时任务历史执行日志")
+    public JobResult cleanExpiredLogs(JobContext context) {
+        int retentionDays = parseRetentionDays(context.getParam());
+        context.log("开始清理 {} 天前的定时任务执行日志", retentionDays);
+        int deleted = jobLogService.cleanBeforeDays(retentionDays);
+        context.log("历史执行日志清理完成，共删除 {} 条记录", deleted);
+        return JobResult.success("清理完成，共删除 " + deleted + " 条过期执行日志（保留最近 " + retentionDays + " 天）");
+    }
+
+    private int parseRetentionDays(String param) {
+        if (!StringUtils.hasText(param)) {
+            return 30;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(param);
+            if (node != null && node.has("retentionDays") && node.get("retentionDays").asInt(0) > 0) {
+                return node.get("retentionDays").asInt();
+            }
+        } catch (Exception ignored) {
+            // 忽略非 JSON 参数，回退默认保留天数
+        }
+        return 30;
+    }
+}

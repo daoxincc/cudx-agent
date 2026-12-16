@@ -22,6 +22,8 @@ export const VIEW_COMPONENT_MAP: Record<string, () => Promise<RouteComponent>> =
   AuditOverviewView: () => import('../views/audit/overview/Index.vue'),
   AuditDataChangesView: () => import('../views/audit/data-changes/Index.vue'),
   AuditAgentTracesView: () => import('../views/audit/agent-traces/Index.vue'),
+  JobListView: () => import('../views/jobs/list/Index.vue'),
+  JobLogsView: () => import('../views/jobs/logs/Index.vue'),
   CustomDynamicView: () => import('../views/common/dynamic/Index.vue')
 }
 
@@ -42,6 +44,8 @@ export const VIEW_COMPONENT_OPTIONS: ViewComponentOption[] = [
   { label: 'AuditOverviewView（审计概览）', value: 'AuditOverviewView' },
   { label: 'AuditDataChangesView（数据变更日志）', value: 'AuditDataChangesView' },
   { label: 'AuditAgentTracesView（Agent 审计轨迹）', value: 'AuditAgentTracesView' },
+  { label: 'JobListView（定时任务列表）', value: 'JobListView' },
+  { label: 'JobLogsView（定时任务执行日志）', value: 'JobLogsView' },
   { label: 'CustomDynamicView（动态扩展页）', value: 'CustomDynamicView' }
 ]
 

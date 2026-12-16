@@ -1,0 +1,437 @@
+package com.cudx.cloud.job.scheduler;
+
+import cn.hutool.core.util.IdUtil;
+import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
+import com.cudx.cloud.api.job.dto.JobExecuteRequest;
+import com.cudx.cloud.api.job.dto.JobHandlerMeta;
+import com.cudx.cloud.api.job.dto.JobKillRequest;
+import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.job.dto.ExecutorServiceVO;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.enums.JobExecutorType;
+import com.cudx.cloud.job.enums.JobHandleStatus;
+import com.cudx.cloud.job.enums.JobRouteStrategy;
+import com.cudx.cloud.job.mapper.JobLogMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.cloud.client.ServiceInstance;
+import org.springframework.cloud.client.discovery.DiscoveryClient;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 定时任务执行分发器。
+ * <p>
+ * 负责结合 Nacos {@link DiscoveryClient} 按路由策略选取目标健康实例，
+ * 下发 {@code BEAN}（{@code @CudxJob}）或 {@code HTTP} 任务请求，并记录初始执行日志。
+ */
+@Component
+public class JobDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(JobDispatcher.class);
+    private static final ParameterizedTypeReference<R<String>> R_STRING_TYPE = new ParameterizedTypeReference<>() {};
+    private static final ParameterizedTypeReference<R<Boolean>> R_BOOLEAN_TYPE = new ParameterizedTypeReference<>() {};
+    private static final ParameterizedTypeReference<R<List<JobHandlerMeta>>> R_HANDLERS_TYPE = new ParameterizedTypeReference<>() {};
+
+    private final DiscoveryClient discoveryClient;
+    private final JobLogMapper jobLogMapper;
+    private final CudxJobExecutorProperties executorProperties;
+    private final JobAlarmService alarmService;
+    private final RestClient directRestClient;
+    private final Map<UUID, AtomicInteger> roundRobinCounters = new ConcurrentHashMap<>();
+
+    /**
+     * 构造任务执行分发器。
+     *
+     * @param discoveryClient    Nacos 服务发现客户端
+     * @param jobLogMapper       任务日志 Mapper
+     * @param executorProperties 执行器内部鉴权配置
+     * @param alarmService       失败告警服务
+     */
+    public JobDispatcher(
+            DiscoveryClient discoveryClient,
+            JobLogMapper jobLogMapper,
+            CudxJobExecutorProperties executorProperties,
+            JobAlarmService alarmService
+    ) {
+        this.discoveryClient = discoveryClient;
+        this.jobLogMapper = jobLogMapper;
+        this.executorProperties = executorProperties;
+        this.alarmService = alarmService;
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(5));
+        factory.setReadTimeout(Duration.ofSeconds(15));
+        this.directRestClient = RestClient.builder().requestFactory(factory).build();
+    }
+
+    /**
+     * 触发一次定时任务执行（支持自动路由、分片广播、手动覆盖参数与重试计数）。
+     *
+     * @param job           任务定义
+     * @param triggerType   触发方式（CRON / MANUAL / RETRY）
+     * @param overrideParam 临时覆盖参数（为空则使用任务默认参数）
+     * @param triggerUserId 手动触发操作人（自动调度时为空）
+     * @param retryAttempt  当前重试次数（首次为 0）
+     * @return 生成的首条执行日志 ID
+     */
+    public UUID dispatch(
+            JobInfoEntity job,
+            String triggerType,
+            String overrideParam,
+            UUID triggerUserId,
+            int retryAttempt
+    ) {
+        String effectiveParam = StringUtils.hasText(overrideParam) ? overrideParam : job.getJobParam();
+        String executorType = StringUtils.hasText(job.getExecutorType())
+                ? job.getExecutorType().trim().toUpperCase(Locale.ROOT)
+                : JobExecutorType.BEAN.name();
+
+        if (JobExecutorType.HTTP.name().equals(executorType)) {
+            return dispatchHttpJob(job, triggerType, effectiveParam, triggerUserId, retryAttempt);
+        }
+        return dispatchBeanJob(job, triggerType, effectiveParam, triggerUserId, retryAttempt);
+    }
+
+    /**
+     * 向指定执行器实例发送任务终止指令。
+     *
+     * @param jobLog 执行日志记录
+     * @return 远端是否确认中断
+     */
+    public boolean killRemote(JobLogEntity jobLog) {
+        if (jobLog == null || !StringUtils.hasText(jobLog.getExecutorAddress())
+                || !jobLog.getExecutorAddress().startsWith("http")) {
+            return false;
+        }
+        try {
+            String url = jobLog.getExecutorAddress() + "/api/v1/job-executor/kill";
+            R<Boolean> resp = directRestClient.post()
+                    .uri(url)
+                    .header("X-Job-Token", executorProperties.getAccessToken())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new JobKillRequest(jobLog.getJobId(), jobLog.getId()))
+                    .retrieve()
+                    .body(R_BOOLEAN_TYPE);
+            return resp != null && Boolean.TRUE.equals(resp.data());
+        } catch (Exception ex) {
+            log.warn("Failed to kill remote job logId={} at {}: {}",
+                    jobLog.getId(), jobLog.getExecutorAddress(), ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 从 Nacos 发现全部在线微服务并探测其已注册的 {@code @CudxJob} 处理器清单。
+     *
+     * @return 在线执行器视图列表
+     */
+    public List<ExecutorServiceVO> discoverExecutors() {
+        List<String> services = discoveryClient.getServices();
+        if (services == null || services.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ExecutorServiceVO> result = new ArrayList<>();
+        for (String service : services) {
+            if (!StringUtils.hasText(service) || "cudx-gateway".equalsIgnoreCase(service)) {
+                continue;
+            }
+            List<ServiceInstance> instances = discoveryClient.getInstances(service);
+            if (instances == null || instances.isEmpty()) {
+                continue;
+            }
+            List<String> addresses = instances.stream()
+                    .map(i -> i.getHost() + ":" + i.getPort())
+                    .toList();
+            List<JobHandlerMeta> handlers = fetchHandlers(instances.get(0));
+            result.add(new ExecutorServiceVO(service, instances.size(), addresses, handlers));
+        }
+        result.sort(Comparator.comparing(ExecutorServiceVO::serviceName));
+        return result;
+    }
+
+    private UUID dispatchBeanJob(
+            JobInfoEntity job,
+            String triggerType,
+            String param,
+            UUID triggerUserId,
+            int retryAttempt
+    ) {
+        List<ServiceInstance> instances = StringUtils.hasText(job.getServiceName())
+                ? discoveryClient.getInstances(job.getServiceName().trim())
+                : Collections.emptyList();
+
+        if (instances == null || instances.isEmpty()) {
+            JobLogEntity failedLog = initLog(job, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+            failedLog.setTriggerStatus("FAILED");
+            failedLog.setTriggerMsg("Nacos 中未发现服务 [" + job.getServiceName() + "] 的可用健康实例");
+            failedLog.setHandleStatus(JobHandleStatus.FAILED.name());
+            failedLog.setHandleMsg(failedLog.getTriggerMsg());
+            failedLog.setHandleEndTime(OffsetDateTime.now());
+            failedLog.setDurationMs(0L);
+            jobLogMapper.insert(failedLog);
+            alarmService.sendFailureAlarm(job, failedLog, failedLog.getTriggerMsg());
+            return failedLog.getId();
+        }
+
+        JobRouteStrategy strategy = parseRouteStrategy(job.getRouteStrategy());
+        if (strategy == JobRouteStrategy.SHARDING_BROADCAST) {
+            int total = instances.size();
+            UUID firstLogId = null;
+            for (int i = 0; i < total; i++) {
+                UUID id = sendToSingleInstance(job, instances.get(i), triggerType, param, triggerUserId, retryAttempt, i, total);
+                if (firstLogId == null) {
+                    firstLogId = id;
+                }
+            }
+            return firstLogId;
+        }
+
+        if (strategy == JobRouteStrategy.FAILOVER) {
+            return dispatchWithFailover(job, instances, triggerType, param, triggerUserId, retryAttempt);
+        }
+
+        ServiceInstance target = selectSingleInstance(job.getId(), instances, strategy);
+        return sendToSingleInstance(job, target, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+    }
+
+    private UUID dispatchWithFailover(
+            JobInfoEntity job,
+            List<ServiceInstance> instances,
+            String triggerType,
+            String param,
+            UUID triggerUserId,
+            int retryAttempt
+    ) {
+        JobLogEntity logEntity = initLog(job, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+        jobLogMapper.insert(logEntity);
+
+        StringBuilder errorTrace = new StringBuilder();
+        for (ServiceInstance instance : instances) {
+            String baseUrl = instance.getUri().toString();
+            try {
+                String ack = postRunRequest(baseUrl, job, logEntity, param, 0, 1);
+                logEntity.setExecutorAddress(baseUrl);
+                logEntity.setTriggerStatus("SUCCESS");
+                logEntity.setTriggerMsg("FAILOVER 命中节点 " + baseUrl + "：" + ack);
+                jobLogMapper.updateById(logEntity);
+                return logEntity.getId();
+            } catch (Exception ex) {
+                errorTrace.append("[").append(baseUrl).append("] ").append(ex.getMessage()).append("; ");
+            }
+        }
+
+        String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均触发失败：" + errorTrace;
+        logEntity.setTriggerStatus("FAILED");
+        logEntity.setTriggerMsg(finalErr);
+        logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
+        logEntity.setHandleMsg(finalErr);
+        logEntity.setHandleEndTime(OffsetDateTime.now());
+        logEntity.setDurationMs(0L);
+        jobLogMapper.updateById(logEntity);
+        alarmService.sendFailureAlarm(job, logEntity, finalErr);
+        return logEntity.getId();
+    }
+
+    private UUID sendToSingleInstance(
+            JobInfoEntity job,
+            ServiceInstance instance,
+            String triggerType,
+            String param,
+            UUID triggerUserId,
+            int retryAttempt,
+            int shardIndex,
+            int shardTotal
+    ) {
+        String baseUrl = instance.getUri().toString();
+        JobLogEntity logEntity = initLog(job, triggerType, param, triggerUserId, retryAttempt, shardIndex, shardTotal);
+        logEntity.setExecutorAddress(baseUrl);
+        jobLogMapper.insert(logEntity);
+
+        try {
+            String ack = postRunRequest(baseUrl, job, logEntity, param, shardIndex, shardTotal);
+            logEntity.setTriggerStatus("SUCCESS");
+            logEntity.setTriggerMsg(ack);
+            jobLogMapper.updateById(logEntity);
+        } catch (Exception ex) {
+            String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
+            log.warn("Job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), err);
+            logEntity.setTriggerStatus("FAILED");
+            logEntity.setTriggerMsg(err);
+            logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
+            logEntity.setHandleMsg(err);
+            logEntity.setHandleEndTime(OffsetDateTime.now());
+            logEntity.setDurationMs(0L);
+            jobLogMapper.updateById(logEntity);
+            alarmService.sendFailureAlarm(job, logEntity, err);
+        }
+        return logEntity.getId();
+    }
+
+    private String postRunRequest(
+            String baseUrl,
+            JobInfoEntity job,
+            JobLogEntity logEntity,
+            String param,
+            int shardIndex,
+            int shardTotal
+    ) {
+        JobExecuteRequest req = new JobExecuteRequest(
+                job.getId(),
+                logEntity.getId(),
+                job.getJobCode(),
+                job.getHandlerName(),
+                param,
+                shardIndex,
+                shardTotal,
+                job.getTimeoutSeconds() != null ? job.getTimeoutSeconds() : 60,
+                job.getBlockStrategy(),
+                logEntity.getTraceId()
+        );
+        R<String> resp = directRestClient.post()
+                .uri(baseUrl + "/api/v1/job-executor/run")
+                .header("X-Job-Token", executorProperties.getAccessToken())
+                .header("X-Trace-Id", logEntity.getTraceId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(req)
+                .retrieve()
+                .body(R_STRING_TYPE);
+        if (resp == null || resp.code() != 0) {
+            throw new IllegalStateException(resp != null ? resp.message() : "执行器返回空响应");
+        }
+        return StringUtils.hasText(resp.data()) ? resp.data() : "已受理";
+    }
+
+    private UUID dispatchHttpJob(
+            JobInfoEntity job,
+            String triggerType,
+            String param,
+            UUID triggerUserId,
+            int retryAttempt
+    ) {
+        JobLogEntity logEntity = initLog(job, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+        logEntity.setExecutorAddress(job.getHandlerName());
+        logEntity.setHandleStartTime(OffsetDateTime.now());
+        jobLogMapper.insert(logEntity);
+
+        long startMs = System.currentTimeMillis();
+        try {
+            String responseBody = directRestClient.post()
+                    .uri(job.getHandlerName())
+                    .header("X-Trace-Id", logEntity.getTraceId())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(StringUtils.hasText(param) ? param : "{}")
+                    .retrieve()
+                    .body(String.class);
+            OffsetDateTime end = OffsetDateTime.now();
+            logEntity.setTriggerStatus("SUCCESS");
+            logEntity.setTriggerMsg("HTTP POST 调度成功");
+            logEntity.setHandleStatus(JobHandleStatus.SUCCESS.name());
+            logEntity.setHandleEndTime(end);
+            logEntity.setDurationMs(System.currentTimeMillis() - startMs);
+            logEntity.setHandleMsg(responseBody != null && responseBody.length() > 4000
+                    ? responseBody.substring(0, 4000) + "... [响应已截断]"
+                    : (responseBody != null ? responseBody : "HTTP 200 OK"));
+            jobLogMapper.updateById(logEntity);
+        } catch (Exception ex) {
+            OffsetDateTime end = OffsetDateTime.now();
+            String err = "HTTP 任务调用失败：" + ex.getMessage();
+            logEntity.setTriggerStatus("FAILED");
+            logEntity.setTriggerMsg(err);
+            logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
+            logEntity.setHandleEndTime(end);
+            logEntity.setDurationMs(System.currentTimeMillis() - startMs);
+            logEntity.setHandleMsg(err);
+            jobLogMapper.updateById(logEntity);
+            alarmService.sendFailureAlarm(job, logEntity, err);
+        }
+        return logEntity.getId();
+    }
+
+    private JobLogEntity initLog(
+            JobInfoEntity job,
+            String triggerType,
+            String param,
+            UUID triggerUserId,
+            int retryAttempt,
+            int shardIndex,
+            int shardTotal
+    ) {
+        JobLogEntity entity = new JobLogEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(StringUtils.hasText(job.getTenantId()) ? job.getTenantId() : TenantConstants.DEFAULT_TENANT);
+        entity.setJobId(job.getId());
+        entity.setJobCode(job.getJobCode());
+        entity.setJobName(job.getJobName());
+        entity.setTriggerType(triggerType);
+        entity.setTriggerUserId(triggerUserId);
+        entity.setTraceId(IdUtil.getSnowflakeNextIdStr());
+        entity.setHandlerName(job.getHandlerName());
+        entity.setJobParam(param);
+        entity.setShardIndex(shardIndex);
+        entity.setShardTotal(shardTotal);
+        entity.setRetryAttempt(retryAttempt);
+        entity.setTriggerTime(OffsetDateTime.now());
+        entity.setTriggerStatus("PENDING");
+        entity.setHandleStatus(JobHandleStatus.WAITING.name());
+        entity.setCreatedAt(OffsetDateTime.now());
+        return entity;
+    }
+
+    private ServiceInstance selectSingleInstance(UUID jobId, List<ServiceInstance> instances, JobRouteStrategy strategy) {
+        if (instances.size() == 1 || strategy == JobRouteStrategy.FIRST) {
+            return instances.get(0);
+        }
+        if (strategy == JobRouteStrategy.RANDOM) {
+            return instances.get(ThreadLocalRandom.current().nextInt(instances.size()));
+        }
+        int idx = Math.floorMod(
+                roundRobinCounters.computeIfAbsent(jobId, k -> new AtomicInteger(0)).getAndIncrement(),
+                instances.size()
+        );
+        return instances.get(idx);
+    }
+
+    private JobRouteStrategy parseRouteStrategy(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return JobRouteStrategy.ROUND_ROBIN;
+        }
+        try {
+            return JobRouteStrategy.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return JobRouteStrategy.ROUND_ROBIN;
+        }
+    }
+
+    private List<JobHandlerMeta> fetchHandlers(ServiceInstance instance) {
+        try {
+            R<List<JobHandlerMeta>> resp = directRestClient.get()
+                    .uri(instance.getUri().toString() + "/api/v1/job-executor/handlers")
+                    .header("X-Job-Token", executorProperties.getAccessToken())
+                    .retrieve()
+                    .body(R_HANDLERS_TYPE);
+            return resp != null && resp.data() != null ? resp.data() : Collections.emptyList();
+        } catch (Exception ignored) {
+            return Collections.emptyList();
+        }
+    }
+}
