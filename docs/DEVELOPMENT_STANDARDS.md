@@ -95,6 +95,7 @@ com.cudx.cloud.<module>
 6. **异常与日志规范**：
    - 禁止 `System.out`、`System.err`、`e.printStackTrace()`；
    - 禁止宽泛 `catch (Throwable)` 吞掉 JVM `Error`，反射/可选依赖降级应精确捕获 `LinkageError | RuntimeException` 或 `Exception`；
+   - **严禁空 `catch` 块及无日志静默吞异常**：任何 `catch` 块若未向上重新抛出异常，必须按场景输出合适级别的 SLF4J 日志（业务/解析/远程调用回退用 `log.warn`，客户端断连/可选反射探测等预期降级用 `log.debug`），禁止仅留空块或只写注释忽略异常；
    - 日志一律使用 SLF4J `{}` 占位符，禁止字符串 `+` 拼接，异常对象作为最后一个参数传入。
 7. **对象拷贝简化**：
    - DTO / Command / Record 向 Entity 批量赋值时，统一使用 `CudxBeanUtil.copyProperties(src, target, CopyOptions)`（兼容 Java 21 `record`，禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）+ `StrUtil.blankToDefault` + `ObjectUtil.defaultIfNull`；
@@ -206,7 +207,7 @@ cudx-agent-web/src
 在提交任意新功能前，须逐项核对以下内容：
 
 - [ ] **数据库**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`。
-- [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
+- [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；无空 `catch` 与无日志静默吞异常；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
 - [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；管理页容器与页头复用 `CudxPage`；列表复用 `CudxTable`；弹窗复用 `CudxDialog`；文件上传复用 `CudxUpload`；业务通用组件采用 `Biz` 前缀；仅请求当前页面所需接口。
 - [ ] **可观测性与构建**：`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
