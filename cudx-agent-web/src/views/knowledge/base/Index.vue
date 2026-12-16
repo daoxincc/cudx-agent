@@ -11,6 +11,7 @@ import {
 } from '../../../api/kb'
 import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
 import KbForm from './Form.vue'
 
 const CHUNK_STRATEGY_OPTIONS = [
@@ -287,7 +288,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-drawer v-model="chunkDrawerVisible" :title="chunkDrawerTitle" size="50%">
+    <CudxDrawer v-model="chunkDrawerVisible" :title="chunkDrawerTitle" size="50%">
       <div v-if="chunkDrawerLoading" style="color: #64748b">正在加载切片详情...</div>
       <div v-else-if="docChunks.length === 0" style="color: #94a3b8">该文档暂无切片</div>
       <div v-else class="chunk-drawer-list">
@@ -311,7 +312,10 @@ onMounted(async () => {
           </details>
         </div>
       </div>
-    </el-drawer>
+      <template #footer>
+        <el-button @click="chunkDrawerVisible = false">关闭</el-button>
+      </template>
+    </CudxDrawer>
 
     <KbForm ref="kbFormRef" :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS" @created="handleKbCreated" />
   </CudxPage>

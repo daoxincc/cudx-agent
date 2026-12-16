@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import { Download, Connection, View } from '@element-plus/icons-vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
-import CudxDialog from '../../../components/CudxDialog.vue'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
 import {
   exportAgentTracesFile,
   fetchAgentTraceAudits,
@@ -219,8 +219,8 @@ function formatTime(val?: string | null) {
       </el-table-column>
     </CudxTable>
 
-    <!-- 单步审计详情弹窗 -->
-    <CudxDialog v-model="detailVisible" title="Agent 审计步骤详情" width="760px" destroy-on-close>
+    <!-- 单步审计详情抽屉 -->
+    <CudxDrawer v-model="detailVisible" title="Agent 审计步骤详情" size="720px">
       <template v-if="currentRow">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="Session ID">{{ currentRow.sessionId || '-' }}</el-descriptions-item>
@@ -253,10 +253,13 @@ function formatTime(val?: string | null) {
           </el-descriptions-item>
         </el-descriptions>
       </template>
-    </CudxDialog>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
+    </CudxDrawer>
 
     <!-- 会话全链路时间轴抽屉 -->
-    <el-drawer v-model="timelineVisible" :title="`会话全链路审计轨迹 (${timelineSessionId})`" size="560px">
+    <CudxDrawer v-model="timelineVisible" :title="`会话全链路审计轨迹 (${timelineSessionId})`" size="580px">
       <div v-loading="timelineLoading" class="timeline-wrap">
         <el-timeline v-if="timelineItems.length > 0">
           <el-timeline-item
@@ -280,7 +283,10 @@ function formatTime(val?: string | null) {
         </el-timeline>
         <el-empty v-else description="暂无该会话的审计轨迹" />
       </div>
-    </el-drawer>
+      <template #footer>
+        <el-button @click="timelineVisible = false">关闭</el-button>
+      </template>
+    </CudxDrawer>
   </CudxPage>
 </template>
 

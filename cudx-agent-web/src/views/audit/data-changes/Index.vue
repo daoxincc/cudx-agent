@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import { Download, View } from '@element-plus/icons-vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
-import CudxDialog from '../../../components/CudxDialog.vue'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
 import {
   exportDataChangesFile,
   fetchDataChangeAudits,
@@ -195,8 +195,8 @@ function formatTime(val?: string | null) {
       </el-table-column>
     </CudxTable>
 
-    <!-- 字段级 Diff 与快照对比弹窗 -->
-    <CudxDialog v-model="detailVisible" title="数据变更 Diff 详情（敏感字段已脱敏）" width="860px" destroy-on-close>
+    <!-- 字段级 Diff 与快照对比抽屉 -->
+    <CudxDrawer v-model="detailVisible" title="数据变更 Diff 详情（敏感字段已脱敏）" size="820px">
       <template v-if="currentRow">
         <el-descriptions :column="3" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="业务表">{{ currentRow.bizModule }}.{{ currentRow.bizTable }}</el-descriptions-item>
@@ -261,7 +261,10 @@ function formatTime(val?: string | null) {
           </div>
         </div>
       </template>
-    </CudxDialog>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
+    </CudxDrawer>
   </CudxPage>
 </template>
 

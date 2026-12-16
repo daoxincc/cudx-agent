@@ -6,6 +6,7 @@ import { skillsApi, type SkillDetail, type SkillSummary } from '../../../api/ski
 import { showApiError } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
 import CudxPage from '../../../components/CudxPage.vue'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -97,7 +98,7 @@ onMounted(refreshAuthorizedAssets)
       </el-table>
     </template>
 
-    <el-drawer v-model="skillDrawerVisible" :title="activeSkillDetail ? `技能详情: ${activeSkillDetail.name}` : '技能详情'" size="50%">
+    <CudxDrawer v-model="skillDrawerVisible" :title="activeSkillDetail ? `技能详情: ${activeSkillDetail.name}` : '技能详情'" size="50%">
       <div v-if="skillDrawerLoading" style="color: #64748b">正在加载技能规范...</div>
       <template v-else-if="activeSkillDetail">
         <div v-if="activeSkillDetail.resourceFiles.length > 0" style="margin-bottom: 12px">
@@ -106,7 +107,10 @@ onMounted(refreshAuthorizedAssets)
         </div>
         <pre class="skill-md-preview">{{ activeSkillDetail.skillMdContent }}</pre>
       </template>
-    </el-drawer>
+      <template #footer>
+        <el-button @click="skillDrawerVisible = false">关闭</el-button>
+      </template>
+    </CudxDrawer>
   </CudxPage>
 </template>
 

@@ -6,6 +6,7 @@ import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
 import CudxUpload from '../../../components/CudxUpload.vue'
 
 const BIZ_TYPE_OPTIONS = [
@@ -282,10 +283,10 @@ async function handleDelete(row: FileObjectItem) {
       </template>
     </CudxDialog>
 
-    <CudxDialog
+    <CudxDrawer
       v-model="previewDialogVisible"
       :title="previewFile ? `文件预览 - ${previewFile.originalName}` : '文件预览'"
-      width="620px"
+      size="620px"
     >
       <div v-loading="previewLoading" class="preview-body">
         <div v-if="previewUrl && isImage(previewFile)" class="preview-image-wrap">
@@ -307,7 +308,7 @@ async function handleDelete(row: FileObjectItem) {
       <template #footer>
         <el-button @click="previewDialogVisible = false">关闭</el-button>
       </template>
-    </CudxDialog>
+    </CudxDrawer>
   </CudxPage>
 </template>
 
