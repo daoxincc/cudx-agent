@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
@@ -121,16 +122,16 @@ async function handleDelete(row: OrgTreeNode) {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="210" fixed="right">
+      <el-table-column label="操作" width="245" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:org:create">
-            <el-button size="small" type="success" link @click="formRef?.openCreate(row)">新增下级</el-button>
+            <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">新增下级</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:org:edit">
-            <el-button size="small" type="primary" link @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:org:delete">
-            <el-button size="small" type="danger" link @click="handleDelete(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

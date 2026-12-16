@@ -183,7 +183,7 @@ cudx-agent-web/src
    - 列表页统一使用 `CudxTable` 组件，直接传入 `request` 查询方法与 `query` 条件对象，检索栏与工具栏通过插槽传入；
    - `pagination: true` 时由组件自动托管 `pageNum`/`pageSize`/`total` 分页状态，业务代码无需重复声明分页变量；
    - `pagination: false` 且为树形数据时由组件自动适配树表展示；
-   - 表格操作列中的 `<el-button>` 统一使用 `link` 属性，禁止使用 `text` 或实心按钮。
+   - 表格操作列中的 `<el-button>` 统一使用 `link` 属性，禁止使用 `text` 或实心按钮；且**必须通过 `:icon` 属性搭配语义化的 `@element-plus/icons-vue` 图标**（如：新增/下级 `Plus`、编辑 `Edit`、删除 `Delete`、查看详情 `View`、授权 `Key`、执行/启停 `CaretRight` / `VideoPlay` / `VideoPause`、下载 `Download` 等），并按按钮数量预留足够列宽避免换行。
 4. **业务选人组件复用（`BizUserSelector.vue`）**：
    - 所有需要选择用户的业务字段（如组织机构负责人、审批人等）统一复用 `BizUserSelector`，提交保存用户 ID，列表展示由后端 Redis 缓存拼接名称返回。
 5. **按需请求与防闪烁**：

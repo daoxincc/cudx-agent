@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import type { MenuTreeNode } from '../../../api/auth'
 import { systemApi } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
@@ -104,21 +105,21 @@ function typeLabel(type: string) {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="210" fixed="right">
+      <el-table-column label="操作" width="250" fixed="right">
         <template #default="{ row }">
           <AuthPermission v-if="row.permType !== 'BUTTON'" perm="sys:menu:create">
-            <el-button size="small" type="success" link @click="formRef?.openCreate(row)">
+            <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">
               {{ row.permType === 'DIR' ? '新增子菜单' : '新增按钮' }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:menu:edit">
-            <el-button size="small" type="primary" link @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission
             v-if="row.permCode !== 'menu:system' && row.permCode !== 'menu:system:menus'"
             perm="sys:menu:delete"
           >
-            <el-button size="small" type="danger" link @click="handleDelete(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

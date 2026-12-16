@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { ArrowDown, ArrowUp, Delete, Plus, Search, Upload, View } from '@element-plus/icons-vue'
 import {
   kbApi,
-  type DocumentChunkItem,
   type DocumentFile,
   type KnowledgeBase,
   type RagDebugHit,
   type RagDebugResponse
 } from '../../../api/kb'
 import { showApiError } from '../../../utils/http'
+import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
+import CudxTable from '../../../components/CudxTable.vue'
 import KbForm from './Form.vue'
+import ChunkDrawer from './ChunkDrawer.vue'
+
+defineOptions({ name: 'KnowledgeBaseView' })
 
 const CHUNK_STRATEGY_OPTIONS = [
   { label: '智能递归分块（推荐）', value: 'RECURSIVE' },
@@ -25,7 +29,9 @@ const CHUNK_STRATEGY_OPTIONS = [
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const activeKbId = ref<string | null>(null)
 const kbDocs = ref<DocumentFile[]>([])
+const kbDocsLoading = ref(false)
 const kbFormRef = ref<InstanceType<typeof KbForm> | null>(null)
+const chunkDrawerRef = ref<InstanceType<typeof ChunkDrawer> | null>(null)
 
 const uploadChunkConfig = reactive({
   chunkStrategy: 'RECURSIVE',
@@ -35,11 +41,6 @@ const uploadChunkConfig = reactive({
 })
 const kbUploading = ref(false)
 const kbFileInputRef = ref<HTMLInputElement | null>(null)
-
-const chunkDrawerVisible = ref(false)
-const chunkDrawerTitle = ref('')
-const chunkDrawerLoading = ref(false)
-const docChunks = ref<DocumentChunkItem[]>([])
 
 const ragTestQuery = ref('')
 const ragTestTopK = ref(5)
@@ -63,7 +64,12 @@ async function selectKb(id: string) {
     uploadChunkConfig.chunkSize = target.chunk_size || 800
     uploadChunkConfig.chunkOverlap = target.chunk_overlap ?? 120
   }
-  kbDocs.value = await kbApi.listKbDocs(id)
+  kbDocsLoading.value = true
+  try {
+    kbDocs.value = await kbApi.listKbDocs(id)
+  } finally {
+    kbDocsLoading.value = false
+  }
 }
 
 async function handleKbCreated(id: string) {
@@ -104,20 +110,6 @@ async function handleKbFileChange(e: Event) {
   } finally {
     kbUploading.value = false
     input.value = ''
-  }
-}
-
-async function handleViewDocChunks(doc: DocumentFile) {
-  chunkDrawerTitle.value = `${doc.file_name}（共 ${doc.chunk_count} 个切片）`
-  chunkDrawerVisible.value = true
-  chunkDrawerLoading.value = true
-  docChunks.value = []
-  try {
-    docChunks.value = await kbApi.listDocChunks(doc.id)
-  } catch (err: any) {
-    showApiError(err, '加载切片失败')
-  } finally {
-    chunkDrawerLoading.value = false
   }
 }
 
@@ -168,10 +160,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <CudxPage scrollable title="私有化知识库（Hybrid RAG：pgvector + 全文混合检索 + Rerank）">
+  <CudxPage scrollable title="私有化知识库（Hybrid RAG：向量 + 全文混合检索 + Rerank）">
     <template #actions>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
-        <el-button type="primary" @click="kbFormRef?.openCreate()">+ 新建知识库</el-button>
+        <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">新建知识库</el-button>
       </AuthPermission>
     </template>
 
@@ -189,7 +181,9 @@ onMounted(async () => {
             <div class="kb-meta">{{ kb.chunk_strategy || 'RECURSIVE' }} · {{ kb.doc_count }} 文档 · {{ kb.total_chunks }} 切片</div>
           </div>
           <AuthPermission :perm="['kb:delete', 'kb:manage']">
-            <el-button size="small" type="danger" text @click.stop="handleDeleteKb(kb.id)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click.stop="handleDeleteKb(kb.id)">
+              删除
+            </el-button>
           </AuthPermission>
         </div>
         <div v-if="knowledgeBases.length === 0" class="kb-empty">暂无知识库，请先新建或确认检索服务已启动</div>
@@ -214,22 +208,37 @@ onMounted(async () => {
           <el-button size="small" @click="handleSaveKbChunkConfig">保存默认</el-button>
           <div style="margin-left: auto">
             <input ref="kbFileInputRef" type="file" accept=".pdf,.md,.txt,.html,.json,.csv,.yaml,.yml,.java,.py,.ts" style="display: none" @change="handleKbFileChange" />
-            <el-button size="small" type="primary" :loading="kbUploading" @click="kbFileInputRef?.click()">上传文档并索引</el-button>
+            <el-button size="small" type="primary" :icon="Upload" :loading="kbUploading" @click="kbFileInputRef?.click()">
+              上传文档并索引
+            </el-button>
           </div>
         </div>
 
-        <el-table v-if="activeKbId" :data="kbDocs" border style="margin-bottom: 20px">
-          <el-table-column prop="file_name" label="文件名" />
-          <el-table-column prop="file_type" label="类型" width="80" />
-          <el-table-column prop="parse_status" label="状态" width="90" />
-          <el-table-column prop="chunk_count" label="切片数" width="85" />
-          <el-table-column label="操作" width="160">
-            <template #default="{ row }">
-              <el-button size="small" type="primary" link @click="handleViewDocChunks(row)">查看切片</el-button>
-              <el-button size="small" type="danger" link @click="handleDeleteDoc(row.id)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+        <div v-if="activeKbId" class="kb-docs-table">
+          <CudxTable
+            :data="kbDocs"
+            :loading="kbDocsLoading"
+            :pagination="false"
+            :show-search-actions="false"
+            height="auto"
+            row-key="id"
+          >
+            <el-table-column prop="file_name" label="文件名" />
+            <el-table-column prop="file_type" label="类型" width="80" />
+            <el-table-column prop="parse_status" label="状态" width="90" />
+            <el-table-column prop="chunk_count" label="切片数" width="85" />
+            <el-table-column label="操作" width="185">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" link :icon="View" @click="chunkDrawerRef?.open(row)">
+                  查看切片
+                </el-button>
+                <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteDoc(row.id)">
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
+          </CudxTable>
+        </div>
 
         <div v-if="activeKbId" class="rag-test-box">
           <div class="rag-test-header">
@@ -253,7 +262,7 @@ onMounted(async () => {
           </div>
           <div style="display: flex; gap: 8px; margin: 12px 0">
             <el-input v-model="ragTestQuery" placeholder="输入测试问题验证向量 + 关键词 + Rerank 召回效果..." @keyup.enter="handleRagTest" />
-            <el-button type="primary" :loading="ragTesting" @click="handleRagTest">检索测试</el-button>
+            <el-button type="primary" :icon="Search" :loading="ragTesting" @click="handleRagTest">检索测试</el-button>
           </div>
           <div v-if="ragTestMetrics" class="rag-metrics-bar">
             <span>总耗时 <strong>{{ ragTestMetrics.totalMs }}ms</strong></span>
@@ -274,7 +283,13 @@ onMounted(async () => {
                 <span class="score-pill">语义 {{ formatPercent(r.vectorScore) }}</span>
                 <span class="score-pill">RRF {{ formatPercent(r.rrfScore) }}</span>
                 <span v-if="r.rerankScore !== null" class="score-pill rerank">Rerank {{ formatPercent(r.rerankScore) }}</span>
-                <el-button size="small" type="primary" text @click="expandedHitIds[r.id] = !expandedHitIds[r.id]">
+                <el-button
+                  size="small"
+                  type="primary"
+                  link
+                  :icon="expandedHitIds[r.id] ? ArrowUp : ArrowDown"
+                  @click="expandedHitIds[r.id] = !expandedHitIds[r.id]"
+                >
                   {{ expandedHitIds[r.id] ? '收起全文' : '展开全文' }}
                 </el-button>
               </div>
@@ -288,35 +303,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <CudxDrawer v-model="chunkDrawerVisible" :title="chunkDrawerTitle" size="50%">
-      <div v-if="chunkDrawerLoading" style="color: #64748b">正在加载切片详情...</div>
-      <div v-else-if="docChunks.length === 0" style="color: #94a3b8">该文档暂无切片</div>
-      <div v-else class="chunk-drawer-list">
-        <div v-for="c in docChunks" :key="c.id" class="chunk-card">
-          <div class="chunk-card-head">
-            <strong>
-              切片 #{{ c.chunk_index + 1 }}
-              <span v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_index !== null && c.parent_index !== undefined" class="score-pill parent-tag" style="margin-left: 6px">
-                所属父块 #{{ c.parent_index + 1 }}
-              </span>
-            </strong>
-            <div style="display: flex; gap: 8px; align-items: center">
-              <span class="score-pill">{{ c.char_count }} 字</span>
-              <span class="score-pill" :class="c.has_embedding ? 'primary' : ''">{{ c.has_embedding ? '已向量化' : '仅全文索引' }}</span>
-            </div>
-          </div>
-          <div class="chunk-card-body">{{ c.content }}</div>
-          <details v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_content" class="parent-preview">
-            <summary>查看所属父块全文（{{ c.parent_content.length }} 字）</summary>
-            <div class="parent-preview-body">{{ c.parent_content }}</div>
-          </details>
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="chunkDrawerVisible = false">关闭</el-button>
-      </template>
-    </CudxDrawer>
-
+    <ChunkDrawer ref="chunkDrawerRef" />
     <KbForm ref="kbFormRef" :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS" @created="handleKbCreated" />
   </CudxPage>
 </template>
@@ -330,6 +317,7 @@ onMounted(async () => {
 .kb-meta { font-size: 12px; color: #6b7280; margin-top: 2px; }
 .kb-empty { font-size: 13px; color: #9ca3af; padding: 16px 0; }
 .kb-content { flex: 1; min-width: 0; }
+.kb-docs-table { margin-bottom: 20px; }
 .rag-test-box { padding: 14px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; }
 .chunk-config-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; margin-bottom: 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; }
 .chunk-config-title { font-size: 13px; font-weight: 600; color: #334155; }
@@ -348,12 +336,5 @@ onMounted(async () => {
 .score-pill.rerank { background: #ede9fe; color: #6d28d9; font-weight: 600; }
 .score-pill.parent-tag { background: #fef3c7; color: #b45309; font-weight: 600; }
 .matched-child-box { margin-bottom: 8px; padding: 6px 10px; border-radius: 6px; background: #fffbeb; border-left: 3px solid #f59e0b; font-size: 12px; color: #78350f; line-height: 1.5; }
-.parent-preview { margin-top: 8px; font-size: 12px; color: #475569; }
-.parent-preview summary { cursor: pointer; color: #2563eb; font-weight: 500; user-select: none; }
-.parent-preview-body { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: #ffffff; border: 1px solid #e2e8f0; white-space: pre-wrap; line-height: 1.6; }
 .rag-hit-body { font-size: 13px; color: #475569; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
-.chunk-drawer-list { display: flex; flex-direction: column; gap: 10px; }
-.chunk-card { padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; background: #f8fafc; }
-.chunk-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; color: #1e293b; }
-.chunk-card-body { font-size: 13px; color: #334155; white-space: pre-wrap; word-break: break-word; line-height: 1.65; }
 </style>

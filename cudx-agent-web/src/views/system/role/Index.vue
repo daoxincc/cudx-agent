@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Key } from '@element-plus/icons-vue'
 import { systemApi, type PermissionItem, type RoleItem } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
@@ -126,13 +127,13 @@ onMounted(loadPermissions)
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="185" fixed="right">
         <template #default="{ row }">
           <AuthPermission :perm="['sys:role:edit', 'sys:role:auth', 'sys:role:manage', 'sys:skill:grant']">
-            <el-button size="small" type="primary" link @click="authFormRef?.open(row)">编辑授权</el-button>
+            <el-button size="small" type="primary" link :icon="Key" @click="authFormRef?.open(row)">编辑授权</el-button>
           </AuthPermission>
           <AuthPermission v-if="!row.isAdmin" perm="sys:role:delete">
-            <el-button size="small" type="danger" link @click="handleDeleteRole(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteRole(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

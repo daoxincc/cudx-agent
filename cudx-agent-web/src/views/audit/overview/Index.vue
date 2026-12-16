@@ -2,14 +2,15 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { CircleCheck, Refresh, Warning, FolderOpened } from '@element-plus/icons-vue'
+import { CircleCheck, Edit, FolderOpened, Refresh, Warning } from '@element-plus/icons-vue'
 import CudxPage from '../../../components/CudxPage.vue'
-import CudxDialog from '../../../components/CudxDialog.vue'
+import CudxTable from '../../../components/CudxTable.vue'
+import AuthPermission from '../../../components/AuthPermission.vue'
+import AlertHandleDialog from './AlertHandleDialog.vue'
 import {
   fetchAuditAlerts,
   fetchAuditArchives,
   fetchAuditDashboard,
-  handleAuditAlert,
   runAuditArchive,
   verifyAuditIntegrity,
   type AuditAlertItem,
@@ -22,6 +23,7 @@ import { showApiError } from '../../../utils/http'
 defineOptions({ name: 'AuditOverviewView' })
 
 const router = useRouter()
+const alertHandleDialogRef = ref<InstanceType<typeof AlertHandleDialog> | null>(null)
 const loading = ref(false)
 const verifying = ref(false)
 const archiving = ref(false)
@@ -30,11 +32,6 @@ const integrity = ref<IntegrityVerifyResult | null>(null)
 const alerts = ref<AuditAlertItem[]>([])
 const archives = ref<AuditArchiveLogItem[]>([])
 const activeTab = ref<'alerts' | 'archives'>('alerts')
-
-const handleDialogVisible = ref(false)
-const currentAlert = ref<AuditAlertItem | null>(null)
-const handleForm = ref({ status: 'ACKNOWLEDGED', comment: '' })
-const handling = ref(false)
 
 async function loadAll() {
   loading.value = true
@@ -80,27 +77,6 @@ async function onRunArchive() {
     showApiError(e, '触发归档失败')
   } finally {
     archiving.value = false
-  }
-}
-
-function openHandleDialog(row: AuditAlertItem) {
-  currentAlert.value = row
-  handleForm.value = { status: 'RESOLVED', comment: '' }
-  handleDialogVisible.value = true
-}
-
-async function submitHandleAlert() {
-  if (!currentAlert.value) return
-  handling.value = true
-  try {
-    await handleAuditAlert(currentAlert.value.id, handleForm.value)
-    ElMessage.success('告警状态已更新')
-    handleDialogVisible.value = false
-    await loadAll()
-  } catch (e: any) {
-    showApiError(e, '处置告警失败')
-  } finally {
-    handling.value = false
   }
 }
 
@@ -197,7 +173,14 @@ onMounted(loadAll)
           <template #label>
             <span class="tab-label"><el-icon><Warning /></el-icon> 实时异常告警 ({{ alerts.length }})</span>
           </template>
-          <el-table :data="alerts" border stripe height="100%" v-loading="loading">
+          <CudxTable
+            :data="alerts"
+            :loading="loading"
+            :pagination="false"
+            :show-search-actions="false"
+            stripe
+            row-key="id"
+          >
             <el-table-column prop="createdAt" label="触发时间" width="170">
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
@@ -226,7 +209,7 @@ onMounted(loadAll)
                 <el-tag :type="statusTagType(row.status)" size="small">{{ row.status }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="110" fixed="right">
+            <el-table-column label="操作" width="120" fixed="right">
               <template #default="{ row }">
                 <AuthPermission perm="audit:alert:handle">
                   <el-button
@@ -234,7 +217,8 @@ onMounted(loadAll)
                     type="primary"
                     link
                     size="small"
-                    @click="openHandleDialog(row)"
+                    :icon="Edit"
+                    @click="alertHandleDialogRef?.open(row)"
                   >
                     处置
                   </el-button>
@@ -242,11 +226,18 @@ onMounted(loadAll)
                 </AuthPermission>
               </template>
             </el-table-column>
-          </el-table>
+          </CudxTable>
         </el-tab-pane>
 
         <el-tab-pane name="archives" label="冷热分离归档记录">
-          <el-table :data="archives" border stripe height="100%" v-loading="loading">
+          <CudxTable
+            :data="archives"
+            :loading="loading"
+            :pagination="false"
+            :show-search-actions="false"
+            stripe
+            row-key="id"
+          >
             <el-table-column prop="createdAt" label="执行时间" width="170">
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
@@ -265,29 +256,12 @@ onMounted(loadAll)
                 </el-tag>
               </template>
             </el-table-column>
-          </el-table>
+          </CudxTable>
         </el-tab-pane>
       </el-tabs>
     </div>
 
-    <CudxDialog v-model="handleDialogVisible" title="处置审计告警" width="460px" destroy-on-close>
-      <el-form :model="handleForm" label-width="88px">
-        <el-form-item label="处置状态">
-          <el-select v-model="handleForm.status" style="width: 100%">
-            <el-option label="已确认 (ACKNOWLEDGED)" value="ACKNOWLEDGED" />
-            <el-option label="已解决 (RESOLVED)" value="RESOLVED" />
-            <el-option label="已忽略 (IGNORED)" value="IGNORED" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="处置说明">
-          <el-input v-model="handleForm.comment" type="textarea" :rows="3" placeholder="请输入核查结论或处置意见" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="handleDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="handling" @click="submitHandleAlert">确认提交</el-button>
-      </template>
-    </CudxDialog>
+    <AlertHandleDialog ref="alertHandleDialogRef" @submitted="loadAll" />
   </CudxPage>
 </template>
 

@@ -943,4 +943,101 @@ VALUES
      'system')
 ON CONFLICT (id) DO NOTHING;
 
+-- =====================================================================
+-- 10. system_admin 数据字典管理（sys_dict_type / sys_dict_item，无物理外键）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS system_admin.sys_dict_type (
+    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+    dict_code       VARCHAR(100) NOT NULL,
+    dict_name       VARCHAR(128) NOT NULL,
+    status          VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE',   -- ACTIVE / DISABLED
+    system_built_in BOOLEAN      NOT NULL DEFAULT FALSE,
+    remark          VARCHAR(500) NOT NULL DEFAULT '',
+    created_by      VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_by      VARCHAR(64)  NOT NULL DEFAULT 'system',
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    deleted         BOOLEAN      NOT NULL DEFAULT FALSE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_dict_type_code
+    ON system_admin.sys_dict_type (tenant_id, dict_code)
+    WHERE deleted = FALSE;
+
+CREATE TABLE IF NOT EXISTS system_admin.sys_dict_item (
+    id          UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+    dict_code   VARCHAR(100) NOT NULL,
+    item_label  VARCHAR(128) NOT NULL,
+    item_value  VARCHAR(128) NOT NULL,
+    tag_type    VARCHAR(20)  NOT NULL DEFAULT '',             -- primary / success / warning / danger / info / ''
+    css_class   VARCHAR(64)  NOT NULL DEFAULT '',
+    is_default  BOOLEAN      NOT NULL DEFAULT FALSE,
+    sort_order  INTEGER      NOT NULL DEFAULT 0,
+    status      VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE',       -- ACTIVE / DISABLED
+    remark      VARCHAR(500) NOT NULL DEFAULT '',
+    created_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    deleted     BOOLEAN      NOT NULL DEFAULT FALSE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_dict_item_val
+    ON system_admin.sys_dict_item (tenant_id, dict_code, item_value)
+    WHERE deleted = FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_sys_dict_item_code
+    ON system_admin.sys_dict_item (tenant_id, dict_code, sort_order)
+    WHERE deleted = FALSE;
+
+-- 10.1 字典管理菜单与按钮权限（挂载在系统管理 menu:system 下）
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+VALUES
+    ('menu:system:dicts', '字典管理',     'MENU',   'menu:system',       '/system/dicts', 'SystemDictsView', 'Collection', TRUE, 'ACTIVE', 56),
+    ('sys:dict:create',   '新增字典',     'BUTTON', 'menu:system:dicts', '',              '',                '',           TRUE, 'ACTIVE', 561),
+    ('sys:dict:edit',     '编辑字典',     'BUTTON', 'menu:system:dicts', '',              '',                '',           TRUE, 'ACTIVE', 562),
+    ('sys:dict:delete',   '删除字典',     'BUTTON', 'menu:system:dicts', '',              '',                '',           TRUE, 'ACTIVE', 563),
+    ('sys:dict:refresh',  '刷新字典缓存', 'BUTTON', 'menu:system:dicts', '',              '',                '',           TRUE, 'ACTIVE', 564)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code = 'menu:system:dicts' OR perm_code LIKE 'sys:dict:%'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- 10.2 内置平台字典类型与字典项种子数据
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000001', 'default', 'sys_common_status', '通用状态',     'ACTIVE', TRUE, '系统通用启停状态枚举', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000002', 'default', 'sys_notice_level',  '站内信级别',   'ACTIVE', TRUE, '站内信消息严重级别',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000003', 'default', 'job_group',         '定时任务分组', 'ACTIVE', TRUE, '分布式定时任务业务分组', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000004', 'default', 'audit_risk_level',  '审计风险等级', 'ACTIVE', TRUE, '安全审计风险等级分类', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000001', 'default', 'sys_common_status', '启用', 'ACTIVE',   'success', TRUE,  10, 'ACTIVE', '正常启用状态', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000002', 'default', 'sys_common_status', '停用', 'DISABLED', 'danger',  FALSE, 20, 'ACTIVE', '已停用状态',   'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000011', 'default', 'sys_notice_level',  '通知', 'INFO',     'info',    TRUE,  10, 'ACTIVE', '普通消息通知', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000012', 'default', 'sys_notice_level',  '成功', 'SUCCESS',  'success', FALSE, 20, 'ACTIVE', '操作成功提示', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000013', 'default', 'sys_notice_level',  '警告', 'WARNING',  'warning', FALSE, 30, 'ACTIVE', '告警提醒消息', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000014', 'default', 'sys_notice_level',  '严重', 'ERROR',    'danger',  FALSE, 40, 'ACTIVE', '严重错误告警', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000021', 'default', 'job_group',         '平台', 'platform', 'primary', TRUE,  10, 'ACTIVE', '平台基础定时任务', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000022', 'default', 'job_group',         'AI',   'ai',       'success', FALSE, 20, 'ACTIVE', '智能体与检索任务', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000023', 'default', 'job_group',         '业务', 'biz',      'warning', FALSE, 30, 'ACTIVE', '业务扩展定时任务', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000031', 'default', 'audit_risk_level',  '低风险', 'LOW',      'info',    TRUE,  10, 'ACTIVE', '常规操作', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000032', 'default', 'audit_risk_level',  '中风险', 'MEDIUM',   'warning', FALSE, 20, 'ACTIVE', '需关注操作', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000033', 'default', 'audit_risk_level',  '高风险', 'HIGH',     'danger',  FALSE, 30, 'ACTIVE', '敏感高危操作', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000034', 'default', 'audit_risk_level',  '极高危', 'CRITICAL', 'danger',  FALSE, 40, 'ACTIVE', '严重越权或破坏性操作', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
 COMMIT;

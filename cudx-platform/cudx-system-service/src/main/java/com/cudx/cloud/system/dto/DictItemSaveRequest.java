@@ -1,0 +1,31 @@
+package com.cudx.cloud.system.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
+
+/**
+ * 新增或编辑字典数据项请求体。
+ */
+@Data
+public class DictItemSaveRequest {
+
+    @NotBlank(message = "字典标签不能为空")
+    private String itemLabel;
+
+    @NotBlank(message = "字典键值不能为空")
+    private String itemValue;
+
+    /** Element Plus Tag 样式类型：primary / success / warning / danger / info / '' */
+    private String tagType = "";
+
+    private String cssClass = "";
+
+    private Boolean isDefault = false;
+
+    private Integer sortOrder = 0;
+
+    /** ACTIVE / DISABLED */
+    private String status = "ACTIVE";
+
+    private String remark = "";
+}

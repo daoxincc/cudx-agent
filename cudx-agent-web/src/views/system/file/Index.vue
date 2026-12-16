@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Download, Refresh, Upload, View } from '@element-plus/icons-vue'
 import { fileApi, type FileAccessLevel, type FileObjectItem } from '../../../api/file'
 import { showApiError } from '../../../utils/http'
+import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import CudxUpload from '../../../components/CudxUpload.vue'
+import UploadForm from './UploadForm.vue'
+import PreviewDrawer from './PreviewDrawer.vue'
+
+defineOptions({ name: 'SystemFilesView' })
 
 const BIZ_TYPE_OPTIONS = [
   { label: '通用文件 (GENERAL)', value: 'GENERAL' },
@@ -18,25 +21,14 @@ const BIZ_TYPE_OPTIONS = [
 ]
 
 const tableRef = ref<InstanceType<typeof CudxTable<FileObjectItem>> | null>(null)
+const uploadFormRef = ref<InstanceType<typeof UploadForm> | null>(null)
+const previewDrawerRef = ref<InstanceType<typeof PreviewDrawer> | null>(null)
 
 const query = reactive({
   keyword: '',
   bizType: '',
   accessLevel: '' as '' | FileAccessLevel
 })
-
-const uploadDialogVisible = ref(false)
-const uploadConfig = reactive({
-  mode: 'proxy' as 'proxy' | 'presign',
-  bizType: 'GENERAL',
-  accessLevel: 'PRIVATE' as FileAccessLevel,
-  remark: ''
-})
-
-const previewDialogVisible = ref(false)
-const previewLoading = ref(false)
-const previewFile = ref<FileObjectItem | null>(null)
-const previewUrl = ref('')
 
 function formatBytes(bytes?: number) {
   if (!bytes || bytes <= 0) return '0 B'
@@ -51,51 +43,8 @@ function formatTime(iso?: string) {
   return new Date(iso).toLocaleString('zh-CN', { hour12: false })
 }
 
-function isImage(file: FileObjectItem | null) {
-  if (!file) return false
-  return (file.contentType || '').toLowerCase().startsWith('image/')
-}
-
-function openUploadDialog() {
-  uploadConfig.remark = ''
-  uploadDialogVisible.value = true
-}
-
-async function handleUploaded(file: FileObjectItem) {
-  ElMessage.success(`文件「${file.originalName}」上传成功`)
+async function handleUploaded() {
   await tableRef.value?.reload()
-}
-
-async function handlePreview(row: FileObjectItem) {
-  previewFile.value = row
-  previewUrl.value = ''
-  previewDialogVisible.value = true
-  if (row.publicUrl) {
-    previewUrl.value = row.publicUrl
-    return
-  }
-  previewLoading.value = true
-  try {
-    const res = await fileApi.getPresignedDownloadUrl(row.id)
-    previewUrl.value = res.downloadUrl
-  } catch (err) {
-    showApiError(err, '获取预览链接失败')
-  } finally {
-    previewLoading.value = false
-  }
-}
-
-async function copyPreviewUrl() {
-  if (!previewUrl.value) return
-  try {
-    const fullUrl = previewUrl.value.startsWith('http')
-      ? previewUrl.value
-      : `${window.location.origin}${previewUrl.value}`
-    await navigator.clipboard.writeText(fullUrl)
-    ElMessage.success('访问链接已复制到剪贴板')
-  } catch {
-    ElMessage.warning('复制失败，请手动复制输入框中的链接')
-  }
 }
 
 async function handleDownload(row: FileObjectItem) {
@@ -127,13 +76,13 @@ async function handleDelete(row: FileObjectItem) {
 <template>
   <CudxPage
     title="文件管理"
-    subtitle="基于 MinIO 的统一对象存储中心，支持中转上传、预签名直传与文件元数据治理"
+    subtitle="统一对象存储与文件管理中心，支持服务端中转、预签名直传与文件元数据治理"
   >
     <template #actions>
       <AuthPermission perm="sys:file:upload">
-        <el-button type="primary" @click="openUploadDialog">+ 上传文件</el-button>
+        <el-button type="primary" :icon="Upload" @click="uploadFormRef?.open()">上传文件</el-button>
       </AuthPermission>
-      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
     </template>
 
     <CudxTable
@@ -223,92 +172,41 @@ async function handleDelete(row: FileObjectItem) {
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="190" fixed="right">
+      <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:file:download">
-            <el-button link type="primary" :disabled="row.uploadStatus !== 'READY'" @click="handlePreview(row)">
+            <el-button
+              link
+              type="primary"
+              :icon="View"
+              :disabled="row.uploadStatus !== 'READY'"
+              @click="previewDrawerRef?.open(row)"
+            >
               预览/链接
             </el-button>
-            <el-button link type="primary" :disabled="row.uploadStatus !== 'READY'" @click="handleDownload(row)">
+            <el-button
+              link
+              type="primary"
+              :icon="Download"
+              :disabled="row.uploadStatus !== 'READY'"
+              @click="handleDownload(row)"
+            >
               下载
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:file:delete">
-            <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+            <el-button link type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>
     </CudxTable>
 
-    <CudxDialog v-model="uploadDialogVisible" title="上传文件至 MinIO" width="540px">
-      <el-form label-width="88px" style="margin-bottom: 12px">
-        <el-form-item label="上传模式">
-          <el-radio-group v-model="uploadConfig.mode">
-            <el-radio value="proxy">服务端中转</el-radio>
-            <el-radio value="presign">MinIO 预签名直传（支持秒传）</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="业务分类">
-          <el-select v-model="uploadConfig.bizType" style="width: 100%">
-            <el-option
-              v-for="item in BIZ_TYPE_OPTIONS"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="访问级别">
-          <el-radio-group v-model="uploadConfig.accessLevel">
-            <el-radio value="PRIVATE">私有（需鉴权/临时链接）</el-radio>
-            <el-radio value="PUBLIC">公开（免登录预览）</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="uploadConfig.remark" placeholder="可选：记录文件用途" clearable />
-        </el-form-item>
-      </el-form>
-
-      <CudxUpload
-        :mode="uploadConfig.mode"
-        :biz-type="uploadConfig.bizType"
-        :access-level="uploadConfig.accessLevel"
-        :remark="uploadConfig.remark"
-        multiple
-        @uploaded="handleUploaded"
-      />
-
-      <template #footer>
-        <el-button @click="uploadDialogVisible = false">关闭</el-button>
-      </template>
-    </CudxDialog>
-
-    <CudxDrawer
-      v-model="previewDialogVisible"
-      :title="previewFile ? `文件预览 - ${previewFile.originalName}` : '文件预览'"
-      size="620px"
-    >
-      <div v-loading="previewLoading" class="preview-body">
-        <div v-if="previewUrl && isImage(previewFile)" class="preview-image-wrap">
-          <el-image :src="previewUrl" fit="contain" style="max-height: 360px; width: 100%" />
-        </div>
-        <el-descriptions v-if="previewFile" :column="2" border size="small">
-          <el-descriptions-item label="存储桶">{{ previewFile.bucketName }}</el-descriptions-item>
-          <el-descriptions-item label="大小">{{ formatBytes(previewFile.sizeBytes) }}</el-descriptions-item>
-          <el-descriptions-item label="对象键" :span="2">{{ previewFile.objectKey }}</el-descriptions-item>
-          <el-descriptions-item v-if="previewFile.sha256" label="SHA-256" :span="2">
-            <span class="mono-text">{{ previewFile.sha256 }}</span>
-          </el-descriptions-item>
-        </el-descriptions>
-        <div v-if="previewUrl" class="preview-link-row">
-          <el-input :model-value="previewUrl" readonly />
-          <el-button type="primary" @click="copyPreviewUrl">复制链接</el-button>
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="previewDialogVisible = false">关闭</el-button>
-      </template>
-    </CudxDrawer>
+    <UploadForm
+      ref="uploadFormRef"
+      :biz-type-options="BIZ_TYPE_OPTIONS"
+      @uploaded="handleUploaded"
+    />
+    <PreviewDrawer ref="previewDrawerRef" />
   </CudxPage>
 </template>
 
@@ -330,33 +228,5 @@ async function handleDelete(row: FileObjectItem) {
 .file-mime {
   font-size: 12px;
   color: #9ca3af;
-}
-
-.preview-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 120px;
-}
-
-.preview-image-wrap {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
-  padding: 12px;
-}
-
-.preview-link-row {
-  display: flex;
-  gap: 8px;
-}
-
-.mono-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  word-break: break-all;
 }
 </style>

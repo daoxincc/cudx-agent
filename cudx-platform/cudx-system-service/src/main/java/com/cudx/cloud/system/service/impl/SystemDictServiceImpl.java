@@ -1,0 +1,565 @@
+package com.cudx.cloud.system.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.system.dto.DictItemVO;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.system.dto.DictItemSaveRequest;
+import com.cudx.cloud.system.dto.DictTypeQuery;
+import com.cudx.cloud.system.dto.DictTypeSaveRequest;
+import com.cudx.cloud.system.dto.DictTypeVO;
+import com.cudx.cloud.system.entity.SysDictItemEntity;
+import com.cudx.cloud.system.entity.SysDictTypeEntity;
+import com.cudx.cloud.system.mapper.SysDictItemMapper;
+import com.cudx.cloud.system.mapper.SysDictTypeMapper;
+import com.cudx.cloud.system.service.SystemDictService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * 系统数据字典管理与 Redis 缓存业务实现。
+ */
+@Service
+public class SystemDictServiceImpl implements SystemDictService {
+
+    private static final Logger log = LoggerFactory.getLogger(SystemDictServiceImpl.class);
+    private static final String CACHE_KEY_PREFIX = "cudx:dict:";
+    private static final Duration CACHE_TTL = Duration.ofHours(24);
+    private static final String STATUS_ACTIVE = "ACTIVE";
+    private static final String STATUS_DISABLED = "DISABLED";
+    private static final TypeReference<List<DictItemVO>> ITEM_LIST_TYPE = new TypeReference<>() {};
+
+    private final SysDictTypeMapper dictTypeMapper;
+    private final SysDictItemMapper dictItemMapper;
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 构造数据字典业务实现。
+     *
+     * @param dictTypeMapper        字典类型 Mapper
+     * @param dictItemMapper        字典项 Mapper
+     * @param redisTemplateProvider Redis 模板提供者
+     * @param objectMapper          JSON 序列化器
+     */
+    public SystemDictServiceImpl(
+            SysDictTypeMapper dictTypeMapper,
+            SysDictItemMapper dictItemMapper,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            ObjectMapper objectMapper
+    ) {
+        this.dictTypeMapper = dictTypeMapper;
+        this.dictItemMapper = dictItemMapper;
+        this.redisTemplateProvider = redisTemplateProvider;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public PageResult<DictTypeVO> pageTypes(DictTypeQuery query) {
+        DictTypeQuery q = query != null ? query : new DictTypeQuery();
+        long current = Math.max(1L, q.getPageNum());
+        long size = Math.min(100L, Math.max(1L, q.getPageSize()));
+        String tenantId = currentTenant();
+
+        LambdaQueryWrapper<SysDictTypeEntity> wrapper = new LambdaQueryWrapper<SysDictTypeEntity>()
+                .eq(SysDictTypeEntity::getTenantId, tenantId)
+                .eq(StringUtils.hasText(q.getStatus()), SysDictTypeEntity::getStatus, normalizeStatusNullable(q.getStatus()))
+                .and(StringUtils.hasText(q.getKeyword()), w -> w
+                        .like(SysDictTypeEntity::getDictName, q.getKeyword().trim())
+                        .or().like(SysDictTypeEntity::getDictCode, q.getKeyword().trim()))
+                .orderByDesc(SysDictTypeEntity::getSystemBuiltIn)
+                .orderByAsc(SysDictTypeEntity::getDictCode);
+
+        Page<SysDictTypeEntity> page = dictTypeMapper.selectPage(new Page<>(current, size), wrapper);
+        List<SysDictTypeEntity> records = page.getRecords();
+        if (records.isEmpty()) {
+            return PageResult.of(List.of(), page.getTotal(), current, size);
+        }
+
+        List<String> codes = records.stream().map(SysDictTypeEntity::getDictCode).toList();
+        Map<String, Long> countMap = dictItemMapper.selectList(
+                        new LambdaQueryWrapper<SysDictItemEntity>()
+                                .select(SysDictItemEntity::getDictCode)
+                                .eq(SysDictItemEntity::getTenantId, tenantId)
+                                .in(SysDictItemEntity::getDictCode, codes))
+                .stream()
+                .collect(Collectors.groupingBy(SysDictItemEntity::getDictCode, Collectors.counting()));
+
+        List<DictTypeVO> voList = records.stream()
+                .map(entity -> toTypeVO(entity, countMap.getOrDefault(entity.getDictCode(), 0L)))
+                .toList();
+        return PageResult.of(voList, page.getTotal(), current, size);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新增字典类型")
+    public DictTypeVO createType(DictTypeSaveRequest request) {
+        String tenantId = currentTenant();
+        String code = normalizeCode(request.getDictCode());
+        String name = request.getDictName().trim();
+
+        long exists = dictTypeMapper.selectCount(new LambdaQueryWrapper<SysDictTypeEntity>()
+                .eq(SysDictTypeEntity::getTenantId, tenantId)
+                .eq(SysDictTypeEntity::getDictCode, code));
+        if (exists > 0) {
+            throw BusinessException.badRequest("字典编码已存在：" + code);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String operator = currentUsername();
+        SysDictTypeEntity entity = new SysDictTypeEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(tenantId);
+        entity.setDictCode(code);
+        entity.setDictName(name);
+        entity.setStatus(normalizeStatus(request.getStatus()));
+        entity.setSystemBuiltIn(false);
+        entity.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
+        entity.setCreatedBy(operator);
+        entity.setUpdatedBy(operator);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        entity.setDeleted(false);
+
+        dictTypeMapper.insert(entity);
+        evictCache(tenantId, code);
+        return toTypeVO(entity, 0L);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("编辑字典类型")
+    public DictTypeVO updateType(UUID id, DictTypeSaveRequest request) {
+        String tenantId = currentTenant();
+        SysDictTypeEntity existing = requireType(tenantId, id);
+        String oldCode = existing.getDictCode();
+        String newCode = normalizeCode(request.getDictCode());
+
+        if (!Objects.equals(oldCode, newCode)) {
+            if (Boolean.TRUE.equals(existing.getSystemBuiltIn())) {
+                throw BusinessException.badRequest("系统内置字典禁止修改字典编码");
+            }
+            long duplicate = dictTypeMapper.selectCount(new LambdaQueryWrapper<SysDictTypeEntity>()
+                    .eq(SysDictTypeEntity::getTenantId, tenantId)
+                    .eq(SysDictTypeEntity::getDictCode, newCode)
+                    .ne(SysDictTypeEntity::getId, id));
+            if (duplicate > 0) {
+                throw BusinessException.badRequest("字典编码已存在：" + newCode);
+            }
+            // 级联更新子字典项的 dict_code
+            dictItemMapper.update(null, new LambdaUpdateWrapper<SysDictItemEntity>()
+                    .eq(SysDictItemEntity::getTenantId, tenantId)
+                    .eq(SysDictItemEntity::getDictCode, oldCode)
+                    .set(SysDictItemEntity::getDictCode, newCode)
+                    .set(SysDictItemEntity::getUpdatedBy, currentUsername())
+                    .set(SysDictItemEntity::getUpdatedAt, OffsetDateTime.now()));
+        }
+
+        existing.setDictCode(newCode);
+        existing.setDictName(request.getDictName().trim());
+        existing.setStatus(normalizeStatus(request.getStatus()));
+        existing.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
+        existing.setUpdatedBy(currentUsername());
+        existing.setUpdatedAt(OffsetDateTime.now());
+        dictTypeMapper.updateById(existing);
+
+        evictCache(tenantId, oldCode);
+        if (!Objects.equals(oldCode, newCode)) {
+            evictCache(tenantId, newCode);
+        }
+        long itemCount = countItems(tenantId, newCode);
+        return toTypeVO(existing, itemCount);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("级联删除字典类型")
+    public long deleteTypeCascade(UUID id) {
+        String tenantId = currentTenant();
+        SysDictTypeEntity existing = requireType(tenantId, id);
+        if (Boolean.TRUE.equals(existing.getSystemBuiltIn())) {
+            throw BusinessException.badRequest("系统内置字典禁止删除：" + existing.getDictCode());
+        }
+        String code = existing.getDictCode();
+        long itemCount = countItems(tenantId, code);
+        if (itemCount > 0) {
+            dictItemMapper.delete(new LambdaQueryWrapper<SysDictItemEntity>()
+                    .eq(SysDictItemEntity::getTenantId, tenantId)
+                    .eq(SysDictItemEntity::getDictCode, code));
+        }
+        dictTypeMapper.deleteById(id);
+        evictCache(tenantId, code);
+        return itemCount;
+    }
+
+    @Override
+    public List<SysDictItemEntity> listItems(String dictCode, String keyword, String status) {
+        if (!StringUtils.hasText(dictCode)) {
+            return List.of();
+        }
+        String tenantId = currentTenant();
+        String code = dictCode.trim();
+        return dictItemMapper.selectList(new LambdaQueryWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, code)
+                .eq(StringUtils.hasText(status), SysDictItemEntity::getStatus, normalizeStatusNullable(status))
+                .and(StringUtils.hasText(keyword), w -> w
+                        .like(SysDictItemEntity::getItemLabel, keyword.trim())
+                        .or().like(SysDictItemEntity::getItemValue, keyword.trim()))
+                .orderByAsc(SysDictItemEntity::getSortOrder)
+                .orderByAsc(SysDictItemEntity::getCreatedAt));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新增字典项")
+    public SysDictItemEntity createItem(String dictCode, DictItemSaveRequest request) {
+        String tenantId = currentTenant();
+        String code = normalizeCode(dictCode);
+        requireTypeByCode(tenantId, code);
+
+        String itemValue = request.getItemValue().trim();
+        long duplicate = dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, code)
+                .eq(SysDictItemEntity::getItemValue, itemValue));
+        if (duplicate > 0) {
+            throw BusinessException.badRequest("当前字典下已存在相同键值：" + itemValue);
+        }
+
+        boolean isDefault = Boolean.TRUE.equals(request.getIsDefault());
+        if (isDefault) {
+            clearDefaultFlag(tenantId, code, null);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String operator = currentUsername();
+        SysDictItemEntity entity = new SysDictItemEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(tenantId);
+        entity.setDictCode(code);
+        entity.setItemLabel(request.getItemLabel().trim());
+        entity.setItemValue(itemValue);
+        entity.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
+        entity.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
+        entity.setIsDefault(isDefault);
+        entity.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
+        entity.setStatus(normalizeStatus(request.getStatus()));
+        entity.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
+        entity.setCreatedBy(operator);
+        entity.setUpdatedBy(operator);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        entity.setDeleted(false);
+
+        dictItemMapper.insert(entity);
+        evictCache(tenantId, code);
+        return entity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("编辑字典项")
+    public SysDictItemEntity updateItem(UUID id, DictItemSaveRequest request) {
+        String tenantId = currentTenant();
+        SysDictItemEntity existing = dictItemMapper.selectById(id);
+        if (existing == null || !Objects.equals(tenantId, existing.getTenantId())) {
+            throw BusinessException.notFound("字典项不存在");
+        }
+        String code = existing.getDictCode();
+        String newValue = request.getItemValue().trim();
+        if (!Objects.equals(existing.getItemValue(), newValue)) {
+            long duplicate = dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
+                    .eq(SysDictItemEntity::getTenantId, tenantId)
+                    .eq(SysDictItemEntity::getDictCode, code)
+                    .eq(SysDictItemEntity::getItemValue, newValue)
+                    .ne(SysDictItemEntity::getId, id));
+            if (duplicate > 0) {
+                throw BusinessException.badRequest("当前字典下已存在相同键值：" + newValue);
+            }
+        }
+
+        boolean isDefault = Boolean.TRUE.equals(request.getIsDefault());
+        if (isDefault) {
+            clearDefaultFlag(tenantId, code, id);
+        }
+
+        existing.setItemLabel(request.getItemLabel().trim());
+        existing.setItemValue(newValue);
+        existing.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
+        existing.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
+        existing.setIsDefault(isDefault);
+        existing.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
+        existing.setStatus(normalizeStatus(request.getStatus()));
+        existing.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
+        existing.setUpdatedBy(currentUsername());
+        existing.setUpdatedAt(OffsetDateTime.now());
+
+        dictItemMapper.updateById(existing);
+        evictCache(tenantId, code);
+        return existing;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("删除字典项")
+    public void deleteItem(UUID id) {
+        String tenantId = currentTenant();
+        SysDictItemEntity existing = dictItemMapper.selectById(id);
+        if (existing == null || !Objects.equals(tenantId, existing.getTenantId())) {
+            throw BusinessException.notFound("字典项不存在");
+        }
+        dictItemMapper.deleteById(id);
+        evictCache(tenantId, existing.getDictCode());
+    }
+
+    @Override
+    public List<DictItemVO> listActiveItems(String tenantId, String dictCode) {
+        if (!StringUtils.hasText(dictCode)) {
+            return List.of();
+        }
+        String resolvedTenant = StringUtils.hasText(tenantId) ? tenantId.trim() : currentTenant();
+        String code = dictCode.trim();
+        List<DictItemVO> cached = readCache(resolvedTenant, code);
+        if (cached != null) {
+            return cached;
+        }
+        List<DictItemVO> loaded = loadActiveItemsFromDb(resolvedTenant, code);
+        writeCache(resolvedTenant, code, loaded);
+        return loaded;
+    }
+
+    @Override
+    public Map<String, List<DictItemVO>> batchListActiveItems(String tenantId, List<String> dictCodes) {
+        if (dictCodes == null || dictCodes.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        String resolvedTenant = StringUtils.hasText(tenantId) ? tenantId.trim() : currentTenant();
+        Map<String, List<DictItemVO>> result = new LinkedHashMap<>();
+        for (String rawCode : dictCodes) {
+            if (StringUtils.hasText(rawCode)) {
+                String code = rawCode.trim();
+                result.putIfAbsent(code, listActiveItems(resolvedTenant, code));
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public int refreshCache() {
+        String tenantId = currentTenant();
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                Set<String> keys = redis.keys(CACHE_KEY_PREFIX + tenantId + ":*");
+                if (keys != null && !keys.isEmpty()) {
+                    redis.delete(keys);
+                }
+            } catch (Exception ex) {
+                log.warn("Failed to clear dict cache keys for tenant={}: {}", tenantId, ex.getMessage());
+            }
+        }
+        List<SysDictTypeEntity> activeTypes = dictTypeMapper.selectList(
+                new LambdaQueryWrapper<SysDictTypeEntity>()
+                        .eq(SysDictTypeEntity::getTenantId, tenantId)
+                        .eq(SysDictTypeEntity::getStatus, STATUS_ACTIVE));
+        for (SysDictTypeEntity type : activeTypes) {
+            List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode());
+            writeCache(tenantId, type.getDictCode(), items);
+        }
+        return activeTypes.size();
+    }
+
+    private List<DictItemVO> loadActiveItemsFromDb(String tenantId, String dictCode) {
+        SysDictTypeEntity type = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
+                .eq(SysDictTypeEntity::getTenantId, tenantId)
+                .eq(SysDictTypeEntity::getDictCode, dictCode));
+        if (type == null || !STATUS_ACTIVE.equalsIgnoreCase(type.getStatus())) {
+            return List.of();
+        }
+        List<SysDictItemEntity> items = dictItemMapper.selectList(new LambdaQueryWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, dictCode)
+                .eq(SysDictItemEntity::getStatus, STATUS_ACTIVE)
+                .orderByAsc(SysDictItemEntity::getSortOrder)
+                .orderByAsc(SysDictItemEntity::getCreatedAt));
+        List<DictItemVO> result = new ArrayList<>(items.size());
+        for (SysDictItemEntity item : items) {
+            result.add(new DictItemVO(
+                    item.getDictCode(),
+                    item.getItemLabel(),
+                    item.getItemValue(),
+                    item.getTagType() != null ? item.getTagType() : "",
+                    item.getCssClass() != null ? item.getCssClass() : "",
+                    Boolean.TRUE.equals(item.getIsDefault()),
+                    item.getSortOrder() != null ? item.getSortOrder() : 0
+            ));
+        }
+        return result;
+    }
+
+    private void clearDefaultFlag(String tenantId, String dictCode, UUID excludeId) {
+        LambdaUpdateWrapper<SysDictItemEntity> wrapper = new LambdaUpdateWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, dictCode)
+                .eq(SysDictItemEntity::getIsDefault, true)
+                .set(SysDictItemEntity::getIsDefault, false);
+        if (excludeId != null) {
+            wrapper.ne(SysDictItemEntity::getId, excludeId);
+        }
+        dictItemMapper.update(null, wrapper);
+    }
+
+    private SysDictTypeEntity requireType(String tenantId, UUID id) {
+        SysDictTypeEntity entity = dictTypeMapper.selectById(id);
+        if (entity == null || !Objects.equals(tenantId, entity.getTenantId())) {
+            throw BusinessException.notFound("字典类型不存在");
+        }
+        return entity;
+    }
+
+    private SysDictTypeEntity requireTypeByCode(String tenantId, String dictCode) {
+        SysDictTypeEntity entity = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
+                .eq(SysDictTypeEntity::getTenantId, tenantId)
+                .eq(SysDictTypeEntity::getDictCode, dictCode));
+        if (entity == null) {
+            throw BusinessException.notFound("字典类型不存在：" + dictCode);
+        }
+        return entity;
+    }
+
+    private long countItems(String tenantId, String dictCode) {
+        return dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, dictCode));
+    }
+
+    private DictTypeVO toTypeVO(SysDictTypeEntity entity, long itemCount) {
+        return new DictTypeVO(
+                entity.getId(),
+                entity.getTenantId(),
+                entity.getDictCode(),
+                entity.getDictName(),
+                entity.getStatus(),
+                Boolean.TRUE.equals(entity.getSystemBuiltIn()),
+                itemCount,
+                entity.getRemark(),
+                entity.getCreatedBy(),
+                entity.getCreatedAt(),
+                entity.getUpdatedBy(),
+                entity.getUpdatedAt()
+        );
+    }
+
+    private List<DictItemVO> readCache(String tenantId, String dictCode) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis == null) {
+            return null;
+        }
+        try {
+            String raw = redis.opsForValue().get(cacheKey(tenantId, dictCode));
+            if (raw == null) {
+                return null;
+            }
+            return objectMapper.readValue(raw, ITEM_LIST_TYPE);
+        } catch (Exception ex) {
+            log.warn("Failed to read dict cache for {}: {}", dictCode, ex.getMessage());
+            return null;
+        }
+    }
+
+    private void writeCache(String tenantId, String dictCode, List<DictItemVO> items) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis == null) {
+            return;
+        }
+        try {
+            String json = objectMapper.writeValueAsString(items != null ? items : List.of());
+            redis.opsForValue().set(cacheKey(tenantId, dictCode), json, CACHE_TTL);
+        } catch (Exception ex) {
+            log.warn("Failed to write dict cache for {}: {}", dictCode, ex.getMessage());
+        }
+    }
+
+    private void evictCache(String tenantId, String dictCode) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis == null) {
+            return;
+        }
+        try {
+            redis.delete(cacheKey(tenantId, dictCode));
+        } catch (Exception ex) {
+            log.warn("Failed to evict dict cache for {}: {}", dictCode, ex.getMessage());
+        }
+    }
+
+    private String cacheKey(String tenantId, String dictCode) {
+        return CACHE_KEY_PREFIX + tenantId + ":" + dictCode;
+    }
+
+    private String normalizeCode(String code) {
+        if (!StringUtils.hasText(code)) {
+            throw BusinessException.badRequest("字典编码不能为空");
+        }
+        return code.trim();
+    }
+
+    private String normalizeStatus(String status) {
+        if (!StringUtils.hasText(status)) {
+            return STATUS_ACTIVE;
+        }
+        String upper = status.trim().toUpperCase(Locale.ROOT);
+        if (!STATUS_ACTIVE.equals(upper) && !STATUS_DISABLED.equals(upper)) {
+            throw BusinessException.badRequest("无效的字典状态：" + status);
+        }
+        return upper;
+    }
+
+    private String normalizeStatusNullable(String status) {
+        return StringUtils.hasText(status) ? status.trim().toUpperCase(Locale.ROOT) : null;
+    }
+
+    private String currentTenant() {
+        UserContext user = UserContextHolder.get();
+        if (user != null && StringUtils.hasText(user.tenantId())) {
+            return user.tenantId();
+        }
+        return TenantConstants.DEFAULT_TENANT;
+    }
+
+    private String currentUsername() {
+        UserContext user = UserContextHolder.get();
+        if (user != null && StringUtils.hasText(user.username())) {
+            return user.username();
+        }
+        return "system";
+    }
+}

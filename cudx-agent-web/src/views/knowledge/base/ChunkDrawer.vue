@@ -1,0 +1,139 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
+import { kbApi, type DocumentChunkItem, type DocumentFile } from '../../../api/kb'
+import { showApiError } from '../../../utils/http'
+
+const visible = ref(false)
+const title = ref('')
+const loading = ref(false)
+const chunks = ref<DocumentChunkItem[]>([])
+
+async function open(doc: DocumentFile) {
+  title.value = `${doc.file_name}（共 ${doc.chunk_count} 个切片）`
+  visible.value = true
+  loading.value = true
+  chunks.value = []
+  try {
+    chunks.value = await kbApi.listDocChunks(doc.id)
+  } catch (err: any) {
+    showApiError(err, '加载切片失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+defineExpose({ open })
+</script>
+
+<template>
+  <CudxDrawer v-model="visible" :title="title" size="50%">
+    <div v-if="loading" style="color: #64748b">正在加载切片详情...</div>
+    <div v-else-if="chunks.length === 0" style="color: #94a3b8">该文档暂无切片</div>
+    <div v-else class="chunk-drawer-list">
+      <div v-for="c in chunks" :key="c.id" class="chunk-card">
+        <div class="chunk-card-head">
+          <strong>
+            切片 #{{ c.chunk_index + 1 }}
+            <span
+              v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_index !== null && c.parent_index !== undefined"
+              class="score-pill parent-tag"
+              style="margin-left: 6px"
+            >
+              所属父块 #{{ c.parent_index + 1 }}
+            </span>
+          </strong>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <span class="score-pill">{{ c.char_count }} 字</span>
+            <span class="score-pill" :class="c.has_embedding ? 'primary' : ''">
+              {{ c.has_embedding ? '已向量化' : '仅全文索引' }}
+            </span>
+          </div>
+        </div>
+        <div class="chunk-card-body">{{ c.content }}</div>
+        <details v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_content" class="parent-preview">
+          <summary>查看所属父块全文（{{ c.parent_content.length }} 字）</summary>
+          <div class="parent-preview-body">{{ c.parent_content }}</div>
+        </details>
+      </div>
+    </div>
+    <template #footer>
+      <el-button @click="visible = false">关闭</el-button>
+    </template>
+  </CudxDrawer>
+</template>
+
+<style scoped>
+.chunk-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chunk-card {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.chunk-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.chunk-card-body {
+  font-size: 13px;
+  color: #334155;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.65;
+}
+
+.score-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.score-pill.primary {
+  background: #dcfce7;
+  color: #15803d;
+  font-weight: 600;
+}
+
+.score-pill.parent-tag {
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 600;
+}
+
+.parent-preview {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.parent-preview summary {
+  cursor: pointer;
+  color: #2563eb;
+  font-weight: 500;
+  user-select: none;
+}
+
+.parent-preview-body {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+</style>

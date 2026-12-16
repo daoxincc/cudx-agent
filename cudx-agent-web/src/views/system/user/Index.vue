@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Edit } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode, type RoleItem, type SystemUserItem } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import { useAuthStore } from '../../../stores/auth'
@@ -166,13 +167,13 @@ onMounted(async () => {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:user:edit">
-            <el-button size="small" type="primary" link @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission v-if="row.username !== 'admin'" perm="sys:user:delete">
-            <el-button size="small" type="danger" link @click="handleDeleteUser(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteUser(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>
