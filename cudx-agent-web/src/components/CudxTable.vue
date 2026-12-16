@@ -262,21 +262,32 @@ async function removeAndReload(deletedCount = 1) {
   await reload(false)
 }
 
-function handlePaginationChange(currentPage: number, pageSize: number) {
-  const sizeChanged = pageSize !== resolvedPageSize.value
-  const nextPage = sizeChanged ? 1 : currentPage
+function handleCurrentChange(currentPage: number) {
+  if (currentPage === resolvedPageNum.value) {
+    return
+  }
+  innerPageNum.value = currentPage
+  emit('update:pageNum', currentPage)
+  emit('page-change', currentPage)
+  emit('change', { pageNum: currentPage, pageSize: resolvedPageSize.value })
+  if (isManaged.value) {
+    void fetchData()
+  }
+}
 
-  if (sizeChanged) {
-    innerPageSize.value = pageSize
-    emit('update:pageSize', pageSize)
-    emit('size-change', pageSize)
+function handleSizeChange(pageSize: number) {
+  if (pageSize === resolvedPageSize.value) {
+    return
   }
-  if (nextPage !== resolvedPageNum.value) {
-    innerPageNum.value = nextPage
-    emit('update:pageNum', nextPage)
-    emit('page-change', nextPage)
+  innerPageSize.value = pageSize
+  emit('update:pageSize', pageSize)
+  emit('size-change', pageSize)
+  if (resolvedPageNum.value !== 1) {
+    innerPageNum.value = 1
+    emit('update:pageNum', 1)
+    emit('page-change', 1)
   }
-  emit('change', { pageNum: nextPage, pageSize })
+  emit('change', { pageNum: 1, pageSize })
   if (isManaged.value) {
     void fetchData()
   }
@@ -328,23 +339,25 @@ defineExpose({
     </div>
 
     <!-- 表格主体 -->
-    <div class="data-table-body">
-      <el-table
-        ref="tableRef"
-        v-loading="resolvedLoading"
-        :data="resolvedData"
-        :border="border"
-        :height="height"
-        :row-key="resolvedRowKey"
-        :tree-props="resolvedTreeProps"
-        :default-expand-all="resolvedDefaultExpandAll"
-        v-bind="$attrs"
-      >
-        <slot />
-        <template v-if="slots.empty" #empty>
-          <slot name="empty" />
-        </template>
-      </el-table>
+    <div class="data-table-body" :class="{ 'is-auto-height': height === '100%' }">
+      <div :class="height === '100%' ? 'data-table-body-inner' : 'data-table-body-static'">
+        <el-table
+          ref="tableRef"
+          v-loading="resolvedLoading"
+          :data="resolvedData"
+          :border="border"
+          :height="height"
+          :row-key="resolvedRowKey"
+          :tree-props="resolvedTreeProps"
+          :default-expand-all="resolvedDefaultExpandAll"
+          v-bind="$attrs"
+        >
+          <slot />
+          <template v-if="slots.empty" #empty>
+            <slot name="empty" />
+          </template>
+        </el-table>
+      </div>
     </div>
 
     <!-- 分页栏 -->
@@ -357,7 +370,8 @@ defineExpose({
           :page-sizes="pageSizes"
           background
           :layout="paginationLayout"
-          @change="handlePaginationChange"
+          @current-change="handleCurrentChange"
+          @size-change="handleSizeChange"
         />
       </slot>
     </div>
@@ -368,6 +382,7 @@ defineExpose({
 .data-table {
   flex: 1;
   min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -417,6 +432,20 @@ defineExpose({
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.data-table-body.is-auto-height {
+  position: relative;
+  height: 0;
+}
+
+.data-table-body-inner {
+  position: absolute;
+  inset: 0;
+}
+
+.data-table-body-static {
+  width: 100%;
 }
 
 .data-table-pagination {

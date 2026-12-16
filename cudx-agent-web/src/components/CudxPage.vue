@@ -51,6 +51,7 @@ const slots = useSlots()
 .cudx-page {
   flex: 1;
   min-height: 0;
+  height: calc(100% - 32px);
   max-height: calc(100% - 32px);
   margin: 16px;
   padding: 20px 24px;
@@ -66,6 +67,7 @@ const slots = useSlots()
 
 .cudx-page.is-plain {
   margin: 0;
+  height: 100%;
   max-height: 100%;
   background: transparent;
   border-radius: 0;
