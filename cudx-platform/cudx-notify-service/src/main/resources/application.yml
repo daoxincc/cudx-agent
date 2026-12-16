@@ -1,0 +1,52 @@
+server:
+  port: ${NOTIFY_PORT:8099}
+
+spring:
+  application:
+    name: cudx-notify-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-notify-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=notify_center
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  notify:
+    transport: ${NOTIFY_TRANSPORT:redis}
+    consumer-enabled: ${NOTIFY_CONSUMER_ENABLED:true}
+  openapi:
+    title: CUDX 消息通知中心 API
+    description: 统一站内信与实时通知服务，支持 Redis Stream 异步队列消费（可无缝切换 MQ）、幂等落库与 SSE 实时推送
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

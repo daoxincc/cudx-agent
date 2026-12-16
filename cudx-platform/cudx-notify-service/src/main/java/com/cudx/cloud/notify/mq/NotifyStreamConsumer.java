@@ -1,0 +1,186 @@
+package com.cudx.cloud.notify.mq;
+
+import com.cudx.cloud.api.notify.NotifyStreamConstants;
+import com.cudx.cloud.api.notify.config.NotifyTransportProperties;
+import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.notify.service.NotifyService;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 基于 Redis Stream 消费组的异步站内信消费者。
+ * <p>
+ * 使用虚拟线程轮询 {@code XREADGROUP} 拉取通知消息，落库与 SSE 广播成功后执行 {@code XACK}；
+ * 后续若整体切换至 RocketMQ / RabbitMQ / Kafka，只需关闭 {@code cudx.notify.consumer-enabled=false} 并启用对应 MQ Listener。
+ */
+@Slf4j
+@Component
+@ConditionalOnProperty(prefix = "cudx.notify", name = "consumer-enabled", havingValue = "true", matchIfMissing = true)
+public class NotifyStreamConsumer {
+
+    private final StringRedisTemplate redisTemplate;
+    private final NotifyService notifyService;
+    private final ObjectMapper objectMapper;
+    private final NotifyTransportProperties properties;
+    private final String consumerName;
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("cudx-notify-stream-consumer-", 0).factory()
+    );
+
+    /**
+     * 构造 Redis Stream 通知消费者。
+     *
+     * @param redisTemplate Redis 字符串模板
+     * @param notifyService 站内信核心业务服务
+     * @param objectMapper  Jackson 序列化器
+     * @param properties    通知传输配置属性
+     * @param appName       当前应用名（用于拼装唯一消费者名）
+     */
+    public NotifyStreamConsumer(
+            StringRedisTemplate redisTemplate,
+            NotifyService notifyService,
+            ObjectMapper objectMapper,
+            NotifyTransportProperties properties,
+            @Value("${spring.application.name:cudx-notify-service}") String appName
+    ) {
+        this.redisTemplate = redisTemplate;
+        this.notifyService = notifyService;
+        this.objectMapper = objectMapper;
+        this.properties = properties;
+        this.consumerName = appName + "-" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /**
+     * 服务启动后拉起异步消费线程。
+     */
+    @PostConstruct
+    public void start() {
+        if (running.compareAndSet(false, true)) {
+            executor.submit(this::consumeLoop);
+        }
+    }
+
+    /**
+     * 持续消费 Redis Stream 消息并确认 ACK，异常时自动退避重试避免忙等。
+     */
+    @SuppressWarnings("unchecked")
+    private void consumeLoop() {
+        String streamKey = properties.getStreamKey();
+        String group = NotifyStreamConstants.CONSUMER_GROUP;
+        ensureGroupExists(streamKey, group);
+
+        log.info("Started Redis Stream notice consumer [group={}, consumer={}, stream={}]",
+                group, consumerName, streamKey);
+
+        StreamReadOptions readOptions = StreamReadOptions.empty()
+                .count(20)
+                .block(Duration.ofSeconds(2));
+
+        while (running.get() && !Thread.currentThread().isInterrupted()) {
+            try {
+                List<MapRecord<String, Object, Object>> records = redisTemplate.opsForStream().read(
+                        Consumer.from(group, consumerName),
+                        readOptions,
+                        StreamOffset.create(streamKey, ReadOffset.lastConsumed())
+                );
+                if (records == null || records.isEmpty()) {
+                    continue;
+                }
+                for (MapRecord<String, Object, Object> record : records) {
+                    handleRecord(streamKey, group, record);
+                }
+            } catch (Exception ex) {
+                if (!running.get()) {
+                    break;
+                }
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                if (msg.contains("NOGROUP")) {
+                    ensureGroupExists(streamKey, group);
+                } else {
+                    log.warn("Redis Stream notice consumer error (will retry): {}", msg);
+                    sleepQuietly(3000L);
+                }
+            }
+        }
+    }
+
+    /**
+     * 处理单条 Stream 消息并执行 ACK。
+     *
+     * @param streamKey Stream Key
+     * @param group     消费组名
+     * @param record    拉取到的 Stream 记录
+     */
+    private void handleRecord(String streamKey, String group, MapRecord<String, Object, Object> record) {
+        try {
+            Object rawPayload = record.getValue().get(NotifyStreamConstants.PAYLOAD_FIELD);
+            if (rawPayload != null) {
+                NoticeSendCommand command = objectMapper.readValue(String.valueOf(rawPayload), NoticeSendCommand.class);
+                notifyService.persistAndDispatch(command);
+            }
+            redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
+        } catch (Exception ex) {
+            log.error("Failed to process notice stream record [id={}]: {}", record.getId(), ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * 幂等创建 Redis Stream 与消费组（已存在则忽略 BUSYGROUP）。
+     *
+     * @param streamKey Stream Key
+     * @param group     消费组名
+     */
+    private void ensureGroupExists(String streamKey, String group) {
+        try {
+            redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.latest(), group);
+            log.info("Created Redis Stream consumer group [{}] on stream [{}]", group, streamKey);
+        } catch (Exception ex) {
+            String msg = ex.getMessage();
+            if (msg == null || !msg.contains("BUSYGROUP")) {
+                log.debug("Ensure Redis Stream group [{}] result: {}", group, msg);
+            }
+        }
+    }
+
+    /**
+     * 静默休眠指定毫秒数用于异常退避。
+     *
+     * @param millis 休眠毫秒数
+     */
+    private void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 停机时优雅停止消费线程并释放资源。
+     */
+    @PreDestroy
+    public void stop() {
+        running.set(false);
+        executor.shutdownNow();
+    }
+}

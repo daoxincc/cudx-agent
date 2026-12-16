@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="cudx-notify-service"/>
+    <springProperty scope="context" name="LOG_DIR" source="cudx.logging.dir" defaultValue="./logs"/>
+    <springProperty scope="context" name="LOG_MAX_HISTORY" source="cudx.logging.max-history" defaultValue="365"/>
+    <springProperty scope="context" name="LOG_TOTAL_SIZE_CAP" source="cudx.logging.total-size-cap" defaultValue="20GB"/>
+
+    <conversionRule conversionWord="tid"
+                    converterClass="com.cudx.cloud.common.logging.CudxTraceIdConverter"/>
+
+    <property name="CONSOLE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %highlight(%-5level) %magenta([${APP_NAME:-cudx-notify-service}]) %yellow([%tid]) %cyan([%15.15t]) %boldBlue(%-40.40logger{39}) : %msg%n"/>
+    <property name="FILE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [${APP_NAME:-cudx-notify-service}] [%tid] [%thread] %logger{50} : %msg%n"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <logger name="com.alibaba.nacos" level="WARN"/>
+    <logger name="com.cudx.cloud" level="INFO"/>
+
+    <springProfile name="!prod">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="prod">
+        <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${LOG_DIR:-./logs}/${APP_NAME:-cudx-notify-service}/${APP_NAME:-cudx-notify-service}.log</file>
+            <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+                <fileNamePattern>${LOG_DIR:-./logs}/${APP_NAME:-cudx-notify-service}/archive/${APP_NAME:-cudx-notify-service}.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+                <maxHistory>${LOG_MAX_HISTORY:-365}</maxHistory>
+                <totalSizeCap>${LOG_TOTAL_SIZE_CAP:-20GB}</totalSizeCap>
+                <cleanHistoryOnStart>true</cleanHistoryOnStart>
+            </rollingPolicy>
+            <encoder>
+                <pattern>${FILE_PATTERN}</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+
+        <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${LOG_DIR:-./logs}/${APP_NAME:-cudx-notify-service}/${APP_NAME:-cudx-notify-service}-error.log</file>
+            <filter class="ch.qos.logback.classic.filter.LevelFilter">
+                <level>ERROR</level>
+                <onMatch>ACCEPT</onMatch>
+                <onMismatch>DENY</onMismatch>
+            </filter>
+            <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+                <fileNamePattern>${LOG_DIR:-./logs}/${APP_NAME:-cudx-notify-service}/archive/${APP_NAME:-cudx-notify-service}-error.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+                <maxHistory>${LOG_MAX_HISTORY:-365}</maxHistory>
+                <totalSizeCap>${LOG_TOTAL_SIZE_CAP:-20GB}</totalSizeCap>
+                <cleanHistoryOnStart>true</cleanHistoryOnStart>
+            </rollingPolicy>
+            <encoder>
+                <pattern>${FILE_PATTERN}</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+
+        <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
+            <queueSize>1024</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <appender-ref ref="FILE"/>
+        </appender>
+
+        <appender name="ASYNC_ERROR_FILE" class="ch.qos.logback.classic.AsyncAppender">
+            <queueSize>512</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <appender-ref ref="ERROR_FILE"/>
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="ASYNC_FILE"/>
+            <appender-ref ref="ASYNC_ERROR_FILE"/>
+        </root>
+    </springProfile>
+
+</configuration>

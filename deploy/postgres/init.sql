@@ -22,6 +22,7 @@ CREATE SCHEMA IF NOT EXISTS retrieval;
 CREATE SCHEMA IF NOT EXISTS audit_center;
 CREATE SCHEMA IF NOT EXISTS file_storage;
 CREATE SCHEMA IF NOT EXISTS auth_center;
+CREATE SCHEMA IF NOT EXISTS notify_center;
 
 -- =====================================================================
 -- 1. platform_admin（模型供应商与模型定义）
@@ -723,5 +724,61 @@ VALUES
      FALSE,
      TRUE)
 ON CONFLICT (client_id) DO NOTHING;
+
+-- =====================================================================
+-- 8. notify_center（统一站内信与消息通知中心，无物理外键）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS notify_center.notify_message (
+    id           UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id    VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id       UUID,
+    biz_event_id VARCHAR(128),
+    category     VARCHAR(32)  NOT NULL DEFAULT 'SYSTEM', -- SYSTEM / AUDIT_ALERT / APPROVAL / AGENT_TASK / SECURITY
+    level        VARCHAR(16)  NOT NULL DEFAULT 'INFO',   -- INFO / WARNING / URGENT
+    channel      VARCHAR(32)  NOT NULL DEFAULT 'INBOX',  -- INBOX（预留 EMAIL / WEBHOOK）
+    title        VARCHAR(200) NOT NULL,
+    content      TEXT         NOT NULL DEFAULT '',
+    biz_type     VARCHAR(64),
+    biz_id       VARCHAR(128),
+    link_url     VARCHAR(512),
+    sender_id    VARCHAR(64),
+    sender_name  VARCHAR(128) NOT NULL DEFAULT '系统通知',
+    extra_json   TEXT         NOT NULL DEFAULT '{}',
+    created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_notify_message_event
+    ON notify_center.notify_message (tenant_id, biz_event_id)
+    WHERE biz_event_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_notify_message_biz
+    ON notify_center.notify_message (tenant_id, biz_type, biz_id);
+
+CREATE TABLE IF NOT EXISTS notify_center.notify_recipient (
+    id           UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id    VARCHAR(64)  NOT NULL DEFAULT 'default',
+    message_id   UUID         NOT NULL,
+    recipient_id VARCHAR(64)  NOT NULL,
+    is_read      BOOLEAN      NOT NULL DEFAULT FALSE,
+    read_at      TIMESTAMPTZ,
+    deleted      BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_notify_recipient_msg_user
+    ON notify_center.notify_recipient (tenant_id, message_id, recipient_id);
+
+CREATE INDEX IF NOT EXISTS idx_notify_recipient_inbox
+    ON notify_center.notify_recipient (tenant_id, recipient_id, deleted, is_read, created_at DESC);
+
+-- 8.1 管理员站内信发送按钮权限种子数据
+INSERT INTO system_admin.sys_permission (id, perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+VALUES
+    ('10000000-0000-0000-0000-000000000060', 'sys:notify:send', '发送站内信', 'BUTTON', 'dir:system', '', '', '', TRUE, 'ACTIVE', 60)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+VALUES ('default', 'ADMIN', 'sys:notify:send')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
 COMMIT;

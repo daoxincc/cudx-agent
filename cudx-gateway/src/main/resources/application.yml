@@ -78,6 +78,12 @@ spring:
               uri: lb://cudx-file-service
               predicates:
                 - Path=/api/v1/files/**
+            - id: cudx-notify-service
+              uri: lb://cudx-notify-service
+              predicates:
+                - Path=/api/v1/notify/**
+              filters:
+                - SetResponseHeader=X-Accel-Buffering, no
             # OpenAPI 3 / Knife4j 网关聚合文档路由
             - id: openapi-auth-service
               uri: lb://cudx-auth-service
@@ -121,6 +127,12 @@ spring:
                 - Path=/cudx-file-service/v3/api-docs,/cudx-file-service/v3/api-docs/**
               filters:
                 - StripPrefix=1
+            - id: openapi-notify-service
+              uri: lb://cudx-notify-service
+              predicates:
+                - Path=/cudx-notify-service/v3/api-docs,/cudx-notify-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
 
 springdoc:
   swagger-ui:
@@ -142,6 +154,8 @@ springdoc:
         url: /cudx-audit-service/v3/api-docs
       - name: 文件存储服务 (cudx-file-service)
         url: /cudx-file-service/v3/api-docs
+      - name: 消息通知中心 (cudx-notify-service)
+        url: /cudx-notify-service/v3/api-docs
 
 cudx:
   auth:
@@ -151,6 +165,7 @@ cudx:
       - /api/v1/audit/internal/**
       - /api/v1/system/internal/**
       - /api/v1/files/internal/**
+      - /api/v1/notify/internal/**
     # 免登录放行白名单路径（支持 Ant 通配符，可在 Nacos cudx-gateway.yaml 中覆盖维护）
     whitelist:
       - /api/v1/auth/login

@@ -8,6 +8,7 @@ import { getRefreshToken, setAccessToken, setRefreshToken, showApiError } from '
 import { useAuthStore } from '../../stores/auth'
 import { registerDynamicRoutes, resetDynamicRoutes } from '../../router'
 import CudxDialog from '../../components/CudxDialog.vue'
+import BizNotifyBell from '../../components/BizNotifyBell.vue'
 
 defineProps<{
   collapsed: boolean
@@ -171,6 +172,8 @@ async function handleLogout() {
       <div class="navbar-roles">
         <el-tag v-for="rc in currentUser.roles" :key="rc" size="small" effect="plain">{{ rc }}</el-tag>
       </div>
+
+      <BizNotifyBell />
 
       <el-dropdown trigger="click" @command="handleUserDropdown">
         <div class="avatar-wrapper">

@@ -21,5 +21,6 @@
         <module>cudx-system-service</module>
         <module>cudx-file-service</module>
         <module>cudx-audit-service</module>
+        <module>cudx-notify-service</module>
     </modules>
 </project>
