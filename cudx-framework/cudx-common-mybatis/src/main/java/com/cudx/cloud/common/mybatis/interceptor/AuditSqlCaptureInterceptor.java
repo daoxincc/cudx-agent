@@ -62,9 +62,6 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
     private static final Pattern TABLE_FALLBACK_PATTERN = Pattern.compile(
             "(?i)\\b(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+([\\w.\"`]+)"
     );
-    private static final Pattern COLUMN_BEFORE_PARAM_PATTERN = Pattern.compile(
-            "(?i)([\\w\"`]+)\\s*=\\s*$"
-    );
     private static final Pattern WHERE_ID_PATTERN = Pattern.compile(
             "(?i)\\bWHERE\\b.*?\\bid\\s*=\\s*'?([0-9a-fA-F\\-]{8,64}|\\d+)'?"
     );
@@ -252,15 +249,44 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         }
         int lookbackStart = Math.max(0, ctx.placeholderPos() - 64);
         String prefix = ctx.sql().substring(lookbackStart, ctx.placeholderPos());
-        Matcher matcher = COLUMN_BEFORE_PARAM_PATTERN.matcher(prefix);
-        if (matcher.find()) {
-            return cleanIdentifier(matcher.group(1));
+        String colBeforeEq = extractColumnBeforeEquals(prefix);
+        if (!colBeforeEq.isEmpty()) {
+            return cleanIdentifier(colBeforeEq);
         }
         if (ctx.propertyName() != null) {
             int dot = ctx.propertyName().lastIndexOf('.');
             return dot >= 0 ? ctx.propertyName().substring(dot + 1) : ctx.propertyName();
         }
         return "";
+    }
+
+    /**
+     * 线性倒序扫描前缀文本末尾的 {@code <column> =} 模式，避免正则回溯。
+     *
+     * @param prefix 占位符前的 SQL 片段
+     * @return 提取到的列名（未命中返回空串）
+     */
+    private String extractColumnBeforeEquals(String prefix) {
+        int i = prefix.length() - 1;
+        while (i >= 0 && Character.isWhitespace(prefix.charAt(i))) {
+            i--;
+        }
+        if (i < 0 || prefix.charAt(i) != '=') {
+            return "";
+        }
+        i--;
+        while (i >= 0 && Character.isWhitespace(prefix.charAt(i))) {
+            i--;
+        }
+        int end = i + 1;
+        while (i >= 0 && isSqlIdentChar(prefix.charAt(i))) {
+            i--;
+        }
+        return end > i + 1 ? prefix.substring(i + 1, end) : "";
+    }
+
+    private boolean isSqlIdentChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '"' || c == '`';
     }
 
     /**

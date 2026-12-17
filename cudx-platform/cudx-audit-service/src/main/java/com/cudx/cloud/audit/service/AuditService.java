@@ -11,8 +11,10 @@ import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -145,7 +147,34 @@ public interface AuditService {
             String filename,
             String contentType,
             byte[] content
-    ) {}
+    ) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof ExportPayload other)) {
+                return false;
+            }
+            return Objects.equals(filename, other.filename)
+                    && Objects.equals(contentType, other.contentType)
+                    && Arrays.equals(content, other.content);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(filename, contentType);
+            result = 31 * result + Arrays.hashCode(content);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "ExportPayload[filename=" + filename
+                    + ", contentType=" + contentType
+                    + ", contentLength=" + (content != null ? content.length : 0) + "]";
+        }
+    }
 
     /**
      * 追加写入数据变更审计记录并计算哈希链。

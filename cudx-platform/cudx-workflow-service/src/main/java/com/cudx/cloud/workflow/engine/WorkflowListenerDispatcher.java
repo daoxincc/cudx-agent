@@ -11,6 +11,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowListenerFailurePolicy;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerTargetType;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerEvent;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerHandlerMeta;
+import com.cudx.cloud.api.workflow.listener.WorkflowListenerMetadataPostProcessor;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -20,6 +21,7 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;
 import com.cudx.cloud.workflow.mapper.WfListenerLogMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.core.ParameterizedTypeReference;
@@ -142,7 +144,7 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 获取当前注册中心中可用的业务微服务名称列表。
+     * 获取当前注册中心中已接入工作流监听器 SDK 的业务微服务名称列表。
      *
      * @return 排序后的微服务名列表
      */
@@ -150,6 +152,7 @@ public class WorkflowListenerDispatcher {
         try {
             return discoveryClient.getServices().stream()
                     .filter(s -> s != null && !s.isBlank() && !"cudx-gateway".equalsIgnoreCase(s))
+                    .filter(this::hasWorkflowListenerInstance)
                     .sorted()
                     .toList();
         } catch (Exception ex) {
@@ -159,7 +162,7 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 拉取目标微服务中通过 {@code @WorkflowListener} 注册的监听器元数据列表（未接入的服务优雅返回空列表）。
+     * 拉取目标微服务中通过 {@code @WorkflowListener} 注册的监听器元数据列表（未接入的服务直接返回空列表，不发起无效探测）。
      *
      * @param serviceName 目标微服务名
      * @return 监听器元数据列表
@@ -168,9 +171,15 @@ public class WorkflowListenerDispatcher {
         if (serviceName == null || serviceName.isBlank()) {
             return List.of();
         }
+        String normalizedService = serviceName.trim();
+        if (!hasWorkflowListenerInstance(normalizedService)) {
+            log.debug("Service '{}' has no instance declaring workflow listener capability; skipping handler fetch",
+                    normalizedService);
+            return List.of();
+        }
         try {
             RestClient client = loadBalancedRestClientBuilder.clone()
-                    .baseUrl("http://" + serviceName.trim())
+                    .baseUrl("http://" + normalizedService)
                     .build();
             R<List<WorkflowListenerHandlerMeta>> resp = client.get()
                     .uri("/api/v1/workflow-listener/handlers")
@@ -179,9 +188,42 @@ public class WorkflowListenerDispatcher {
             return (resp != null && resp.data() != null) ? resp.data() : List.of();
         } catch (Exception ex) {
             log.debug("Service '{}' does not expose workflow listener handlers or is unreachable: {}",
-                    serviceName, ex.getMessage());
+                    normalizedService, ex.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * 判断目标微服务是否存在已通过服务发现元数据声明支持工作流监听器的健康实例。
+     *
+     * @param serviceName 目标微服务名
+     * @return {@code true} 表示支持 {@code /api/v1/workflow-listener/**}
+     */
+    private boolean hasWorkflowListenerInstance(String serviceName) {
+        try {
+            List<ServiceInstance> instances = discoveryClient.getInstances(serviceName);
+            if (instances == null || instances.isEmpty()) {
+                return false;
+            }
+            return instances.stream().anyMatch(this::isWorkflowListenerInstance);
+        } catch (Exception ex) {
+            log.debug("Failed to inspect discovery metadata for service '{}': {}", serviceName, ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 判断服务实例是否通过注册元数据声明已启用工作流业务监听器端点。
+     *
+     * @param instance 服务实例
+     * @return {@code true} 表示支持 {@code /api/v1/workflow-listener/**}
+     */
+    private boolean isWorkflowListenerInstance(ServiceInstance instance) {
+        Map<String, String> metadata = instance.getMetadata();
+        if (metadata == null || metadata.isEmpty()) {
+            return false;
+        }
+        return "true".equalsIgnoreCase(metadata.get(WorkflowListenerMetadataPostProcessor.LISTENER_METADATA_KEY));
     }
 
     /**

@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
 @Service
 public class DocumentParsingServiceImpl implements DocumentParsingService {
 
-    private static final Pattern MD_HEADING_PATTERN = Pattern.compile("^(#{1,6})\\s+(.+)$");
+    private static final Pattern MD_HEADING_PATTERN = Pattern.compile("^(#{1,6})[ \\t]++([^\\r\\n]++)$");
     private static final List<String> RECURSIVE_SEPARATORS = List.of("\n\n", "\n", "。", "！", "？", ". ", "! ", "? ", "；", ";", "，", ", ");
 
     /**
@@ -366,10 +366,25 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         if (input == null) {
             return "";
         }
-        return input.replace("\r\n", "\n")
-                .replace("\r", "\n")
-                .replaceAll("[ \\t]+\n", "\n")
-                .replaceAll("\n{3,}", "\n\n")
-                .trim();
+        String normalized = input.replace("\r\n", "\n").replace("\r", "\n");
+        String[] rawLines = normalized.split("\n", -1);
+        StringBuilder sb = new StringBuilder(normalized.length());
+        int consecutiveBlank = 0;
+        for (int i = 0; i < rawLines.length; i++) {
+            String trimmedRight = rawLines[i].stripTrailing();
+            if (trimmedRight.isEmpty()) {
+                consecutiveBlank++;
+                if (consecutiveBlank <= 1) {
+                    sb.append('\n');
+                }
+            } else {
+                consecutiveBlank = 0;
+                sb.append(trimmedRight);
+                if (i < rawLines.length - 1) {
+                    sb.append('\n');
+                }
+            }
+        }
+        return sb.toString().trim();
     }
 }

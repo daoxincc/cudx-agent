@@ -29,12 +29,13 @@ public final class ToolCallRiskAssessor {
 
     /** 入参：极高危破坏性命令或 SQL DDL/DML */
     private static final Pattern ARGS_CRITICAL_CMD = Pattern.compile(
-            "(?i)(\\brm\\s+-[a-z]*r[a-z]*f\\b|\\brm\\s+-[a-z]*f[a-z]*r\\b|\\bmkfs\\b|\\bdd\\s+if=|\\bshutdown\\b|\\breboot\\b|\\bpoweroff\\b|\\bdrop\\s+(database|table|schema)\\b|\\btruncate\\s+table\\b|\\bdelete\\s+from\\b|\\bchmod\\s+777\\b|\\bkill\\s+-9\\b|curl\\s+.+\\|\\s*(ba)?sh|wget\\s+.+\\|\\s*(ba)?sh)"
+            "(?i)(\\brm\\s+-[a-qs-z]*r[a-eg-z]*f\\b|\\brm\\s+-[a-eg-z]*f[a-qs-z]*r\\b|\\bmkfs\\b|\\bdd\\s+if=|\\bshutdown\\b|\\breboot\\b|\\bpoweroff\\b|\\bdrop\\s+(database|table|schema)\\b|\\btruncate\\s+table\\b|\\bdelete\\s+from\\b|\\bchmod\\s+777\\b|\\bkill\\s+-9\\b)"
     );
+    private static final Pattern PIPED_SHELL_SUFFIX = Pattern.compile("(?i)\\|\\s*(ba)?sh\\b");
 
     /** 入参：核心生产/备份/系统目标关键词 */
     private static final Pattern ARGS_CRITICAL_TARGET = Pattern.compile(
-            "(?i)(backup|backups|备份|prod|production|生产|database|数据库|snapshot|快照|cluster|集群|/etc/|/var/|/boot/|/root/|^/$)"
+            "(?iu)(backup|backups|备份|prod|production|生产|database|数据库|snapshot|快照|cluster|集群|/etc/|/var/|/boot/|/root/|^/$)"
     );
 
     /** 入参：提权或高危系统命令 */
@@ -84,7 +85,7 @@ public final class ToolCallRiskAssessor {
         }
         String combined = (toolName + " " + rawArgs).toLowerCase(Locale.ROOT);
         if (TOOL_EXEC_NAME.matcher(toolName).find()) {
-            if (ARGS_CRITICAL_CMD.matcher(rawArgs).find() || ARGS_PRIVILEGED_EXEC.matcher(rawArgs).find()) {
+            if (isCriticalCommand(rawArgs) || ARGS_PRIVILEGED_EXEC.matcher(rawArgs).find()) {
                 return AuditRiskAssessment.of(
                         AuditRiskLevel.CRITICAL,
                         "TOOL_PRIVILEGED_EXEC",
@@ -137,7 +138,7 @@ public final class ToolCallRiskAssessor {
         if (rawArgs.isEmpty()) {
             return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
         }
-        if (ARGS_CRITICAL_CMD.matcher(rawArgs).find()) {
+        if (isCriticalCommand(rawArgs)) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.CRITICAL,
                     "TOOL_DESTRUCTIVE_COMMAND",
@@ -154,6 +155,21 @@ public final class ToolCallRiskAssessor {
             );
         }
         return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
+    }
+
+    /**
+     * 判断入参文本是否命中极高危破坏性命令或 curl/wget 管道直接执行 Shell 脚本。
+     *
+     * @param rawArgs 展平后的入参文本
+     * @return 命中返回 {@code true}
+     */
+    private static boolean isCriticalCommand(String rawArgs) {
+        if (ARGS_CRITICAL_CMD.matcher(rawArgs).find()) {
+            return true;
+        }
+        String lower = rawArgs.toLowerCase(Locale.ROOT);
+        return (lower.contains("curl ") || lower.contains("wget "))
+                && PIPED_SHELL_SUFFIX.matcher(rawArgs).find();
     }
 
     /**

@@ -133,7 +133,10 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         factory.setReadTimeout(Duration.ofSeconds(60));
         RestClient client = RestClient.builder().requestFactory(factory).build();
 
-        String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().replaceAll("/+$", "") : "";
+        String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().trim() : "";
+        while (baseUrl.endsWith("/")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
         boolean isOllama = ModelProviderType.OLLAMA == cfg.providerType();
         String endpoint = isOllama ? baseUrl + "/api/chat" : baseUrl + "/v1/chat/completions";
 
