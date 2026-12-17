@@ -1,5 +1,7 @@
 package com.cudx.cloud.api.audit.dto;
 
+import com.cudx.cloud.common.audit.AuditActionType;
+import com.cudx.cloud.common.audit.AuditActorType;
 import com.cudx.cloud.common.audit.AuditDiffUtil;
 
 import java.util.List;
@@ -12,7 +14,7 @@ import java.util.Map;
  * @param bizModule     业务模块标识
  * @param bizTable      业务表名
  * @param bizId         业务主键 ID
- * @param action        操作类型（CREATE / UPDATE / DELETE 等）
+ * @param action        操作类型（CREATE / UPDATE / DELETE）
  * @param actorType     操作人类型（USER / SYSTEM）
  * @param actorId       操作人 ID
  * @param actorName     操作人名称
@@ -34,8 +36,8 @@ public record DataChangeAuditRequest(
         String bizModule,
         String bizTable,
         String bizId,
-        String action,
-        String actorType,
+        AuditActionType action,
+        AuditActorType actorType,
         String actorId,
         String actorName,
         String actorRole,

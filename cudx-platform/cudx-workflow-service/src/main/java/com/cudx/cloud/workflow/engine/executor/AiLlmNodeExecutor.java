@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -67,7 +68,7 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         }
         boolean outputJson = Boolean.TRUE.equals(config.get("outputJson"));
 
-        LlmInvokeResult invokeResult = "OLLAMA".equalsIgnoreCase(modelConfig.providerType())
+        LlmInvokeResult invokeResult = ModelProviderType.OLLAMA == modelConfig.providerType()
                 ? invokeOllama(modelConfig, systemPrompt, userPrompt)
                 : invokeOpenAiCompatible(modelConfig, systemPrompt, userPrompt);
 

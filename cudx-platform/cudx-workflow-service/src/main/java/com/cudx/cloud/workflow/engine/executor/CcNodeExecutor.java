@@ -2,7 +2,9 @@ package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -73,7 +75,7 @@ public class CcNodeExecutor implements NodeExecutor {
             record.setNodeId(context.node().id());
             record.setUserId(uid);
             record.setUserName(uname);
-            record.setIsRead(false);
+            record.setRead(false);
             record.setCreatedAt(now);
             ccRecordMapper.insert(record);
         }
@@ -94,9 +96,9 @@ public class CcNodeExecutor implements NodeExecutor {
                     instance.getTenantId(),
                     instance.getOrgId(),
                     "wf-cc-" + instance.getId() + "-" + System.currentTimeMillis(),
-                    "WORKFLOW_CC",
-                    "INFO",
-                    NoticeChannel.INBOX.name(),
+                    NoticeCategory.APPROVAL,
+                    NoticeLevel.INFO,
+                    NoticeChannel.INBOX,
                     "流程抄送：" + instance.getTitle(),
                     "流程【" + instance.getFlowName() + " - " + nodeLabel + "】抄送给您，发起人：" + instance.getStarterName(),
                     userIds,

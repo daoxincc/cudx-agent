@@ -1,5 +1,7 @@
 package com.cudx.cloud.api.job.dto;
 
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -15,7 +17,7 @@ import java.util.UUID;
  */
 public record JobCallbackRequest(
         UUID logId,
-        String handleStatus,
+        JobHandleStatus handleStatus,
         String handleMsg,
         OffsetDateTime handleStartTime,
         OffsetDateTime handleEndTime,

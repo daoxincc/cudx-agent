@@ -67,10 +67,10 @@ public class AuditServiceImpl implements AuditService {
     private static final DateTimeFormatter FILE_TS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final CopyOptions DATA_CHANGE_COPY_OPTIONS = CopyOptions.create()
             .setIgnoreNullValue(true)
-            .setIgnoreProperties("beforeData", "afterData", "changedFields");
+            .setIgnoreProperties("action", "actorType", "beforeData", "afterData", "changedFields");
     private static final CopyOptions AGENT_TRACE_COPY_OPTIONS = CopyOptions.create()
             .setIgnoreNullValue(true)
-            .setIgnoreProperties("toolArgs", "modelParams");
+            .setIgnoreProperties("riskLevel", "status", "toolArgs", "modelParams");
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<AuditDiffUtil.FieldDiff>> DIFF_LIST_TYPE = new TypeReference<>() {};
 
@@ -136,7 +136,7 @@ public class AuditServiceImpl implements AuditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public UUID recordDataChange(DataChangeAuditRequest request) {
-        if (request == null || !hasText(request.bizModule()) || !hasText(request.bizTable()) || !hasText(request.action())) {
+        if (request == null || !hasText(request.bizModule()) || !hasText(request.bizTable()) || request.action() == null) {
             throw BusinessException.badRequest("数据变更审计缺少必填字段（bizModule / bizTable / action）");
         }
 
@@ -158,8 +158,8 @@ public class AuditServiceImpl implements AuditService {
             entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
             entity.setBizModule(request.bizModule().trim());
             entity.setBizTable(request.bizTable().trim());
-            entity.setAction(request.action().trim().toUpperCase(Locale.ROOT));
-            entity.setActorType(StrUtil.blankToDefault(request.actorType(), AuditActorType.USER.name()).toUpperCase(Locale.ROOT));
+            entity.setAction(request.action().name());
+            entity.setActorType((request.actorType() != null ? request.actorType() : AuditActorType.USER).name());
             entity.setActorName(StrUtil.blankToDefault(request.actorName(), "system"));
             entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
             entity.setBeforeData(beforeJson);
@@ -203,8 +203,8 @@ public class AuditServiceImpl implements AuditService {
             entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
             entity.setActorName(StrUtil.blankToDefault(request.actorName(), "anonymous"));
             entity.setAgentName(StrUtil.blankToDefault(request.agentName(), "cudx-agent"));
-            entity.setRiskLevel(StrUtil.blankToDefault(request.riskLevel(), AuditRiskLevel.LOW.name()).toUpperCase(Locale.ROOT));
-            entity.setStatus(AuditStatus.fromString(request.status()).name());
+            entity.setRiskLevel((request.riskLevel() != null ? request.riskLevel() : AuditRiskLevel.LOW).name());
+            entity.setStatus((request.status() != null ? request.status() : AuditStatus.SUCCESS).name());
             entity.setToolArgs(toolArgsJson);
             entity.setModelParams(modelParamsJson);
             entity.setToolResult(AuditSanitizer.truncate(request.toolResult(), 4000));

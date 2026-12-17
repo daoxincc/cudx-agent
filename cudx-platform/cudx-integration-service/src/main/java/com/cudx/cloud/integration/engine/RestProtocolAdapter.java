@@ -51,7 +51,7 @@ public class RestProtocolAdapter implements ProtocolAdapter {
                 : "POST";
         HttpMethod method = HttpMethod.valueOf(methodStr);
 
-        String requestUrl = buildUrl(system.getBaseUrl(), endpoint.getPath(), endpoint.getQueryTemplate(), ctx.auth().queryParams(), params);
+        String requestUrl = buildUrl(ctx, params);
         Map<String, String> headers = buildHeaders(endpoint, ctx.auth().headers(), ctx.extraHeaders(), params);
         String renderedBody = TemplateRenderUtil.render(endpoint.getBodyTemplate(), params);
 
@@ -100,13 +100,11 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         }
     }
 
-    private String buildUrl(
-            String baseUrl,
-            String pathTemplate,
-            String queryTemplateJson,
-            Map<String, String> authQuery,
-            Map<String, Object> params
-    ) {
+    private String buildUrl(ProtocolExecutionContext ctx, Map<String, Object> params) {
+        String baseUrl = ctx.system().getBaseUrl();
+        String pathTemplate = ctx.endpoint().getPath();
+        String queryTemplateJson = ctx.endpoint().getQueryTemplate();
+        Map<String, String> authQuery = ctx.auth().queryParams();
         String cleanBase = baseUrl != null ? baseUrl.trim() : "";
         String renderedPath = TemplateRenderUtil.render(pathTemplate, params).trim();
         String fullUrl;

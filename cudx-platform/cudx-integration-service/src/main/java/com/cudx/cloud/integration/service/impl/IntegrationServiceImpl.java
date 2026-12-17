@@ -300,7 +300,7 @@ public class IntegrationServiceImpl implements IntegrationService {
             if (sys != null) {
                 result.add(new IntegrationEndpointSummary(
                         ep.getId(), sys.getId(), sys.getSystemCode(), sys.getSystemName(),
-                        ep.getEndpointCode(), ep.getEndpointName(), ep.getProtocol(),
+                        ep.getEndpointCode(), ep.getEndpointName(), IntegrationProtocol.parseOrDefault(ep.getProtocol()),
                         ep.getHttpMethod(), ep.getPath()
                 ));
             }
@@ -531,7 +531,7 @@ public class IntegrationServiceImpl implements IntegrationService {
                 logId,
                 execResult.success(),
                 execResult.statusCode(),
-                protocol.name(),
+                protocol,
                 execResult.durationMs(),
                 execResult.responseBody(),
                 execResult.extractedData(),

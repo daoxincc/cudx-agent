@@ -1,6 +1,6 @@
 package com.cudx.cloud.admin.controller;
 
-import com.cudx.cloud.admin.enums.ModelType;
+import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;

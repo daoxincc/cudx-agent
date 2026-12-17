@@ -208,15 +208,16 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         // 同租户 + 同访问级别命中 SHA-256 秒传复用，避免重复占用对象存储空间
         if (sha256 != null) {
-            FileObjectEntity existed = fileObjectMapper.selectOne(
+            List<FileObjectEntity> existedList = fileObjectMapper.selectPage(
+                    new Page<>(1, 1, false),
                     new LambdaQueryWrapper<FileObjectEntity>()
                             .eq(FileObjectEntity::getTenantId, tenantId)
                             .eq(FileObjectEntity::getSha256, sha256.toLowerCase(Locale.ROOT))
                             .eq(FileObjectEntity::getAccessLevel, accessLevel)
                             .eq(FileObjectEntity::getUploadStatus, STATUS_READY)
                             .eq(FileObjectEntity::getDeleted, false)
-                            .last("LIMIT 1")
-            );
+            ).getRecords();
+            FileObjectEntity existed = existedList.isEmpty() ? null : existedList.get(0);
             if (existed != null) {
                 FileObjectVO existedVO = toVO(existed);
                 return new PresignUploadResponse(

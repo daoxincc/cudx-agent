@@ -1,5 +1,8 @@
 package com.cudx.cloud.api.notify.dto;
 
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
+
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
@@ -26,8 +29,8 @@ import java.util.UUID;
 public record NoticeInboxItemVO(
         UUID recipientRecordId,
         UUID messageId,
-        String category,
-        String level,
+        NoticeCategory category,
+        NoticeLevel level,
         String title,
         String content,
         String bizType,

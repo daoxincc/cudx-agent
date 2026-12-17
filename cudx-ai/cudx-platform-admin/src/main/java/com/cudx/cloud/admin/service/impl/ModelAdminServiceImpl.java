@@ -7,8 +7,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
 import com.cudx.cloud.admin.entity.ModelProviderEntity;
-import com.cudx.cloud.admin.enums.ModelProviderType;
-import com.cudx.cloud.admin.enums.ModelType;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
+import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
@@ -249,12 +249,12 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 id,
                 providerId,
                 row.get("provider_name") != null ? String.valueOf(row.get("provider_name")) : null,
-                row.get("provider_type") != null ? String.valueOf(row.get("provider_type")) : null,
+                ModelProviderType.parseOrDefault(row.get("provider_type") != null ? String.valueOf(row.get("provider_type")) : null),
                 row.get("base_url") != null ? String.valueOf(row.get("base_url")) : null,
                 row.get("api_key") != null ? String.valueOf(row.get("api_key")) : null,
                 row.get("model_name") != null ? String.valueOf(row.get("model_name")) : null,
                 row.get("display_name") != null ? String.valueOf(row.get("display_name")) : null,
-                row.get("model_type") != null ? String.valueOf(row.get("model_type")) : null,
+                ModelType.parseOrDefault(row.get("model_type") != null ? String.valueOf(row.get("model_type")) : null),
                 Boolean.TRUE.equals(row.get("supports_tool_calling")),
                 Boolean.TRUE.equals(row.get("supports_thinking")),
                 contextWindow,

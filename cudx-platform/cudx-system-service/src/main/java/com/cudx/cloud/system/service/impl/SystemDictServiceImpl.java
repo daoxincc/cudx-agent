@@ -270,7 +270,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         entity.setItemValue(itemValue);
         entity.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
         entity.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
-        entity.setIsDefault(isDefault);
+        entity.setDefaultItem(isDefault);
         entity.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
         entity.setStatus(normalizeStatus(request.getStatus()));
         entity.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
@@ -316,7 +316,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         existing.setItemValue(newValue);
         existing.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
         existing.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
-        existing.setIsDefault(isDefault);
+        existing.setDefaultItem(isDefault);
         existing.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
         existing.setStatus(normalizeStatus(request.getStatus()));
         existing.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
@@ -419,7 +419,7 @@ public class SystemDictServiceImpl implements SystemDictService {
                     item.getItemValue(),
                     item.getTagType() != null ? item.getTagType() : "",
                     item.getCssClass() != null ? item.getCssClass() : "",
-                    Boolean.TRUE.equals(item.getIsDefault()),
+                    Boolean.TRUE.equals(item.getDefaultItem()),
                     item.getSortOrder() != null ? item.getSortOrder() : 0
             ));
         }
@@ -430,8 +430,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         LambdaUpdateWrapper<SysDictItemEntity> wrapper = new LambdaUpdateWrapper<SysDictItemEntity>()
                 .eq(SysDictItemEntity::getTenantId, tenantId)
                 .eq(SysDictItemEntity::getDictCode, dictCode)
-                .eq(SysDictItemEntity::getIsDefault, true)
-                .set(SysDictItemEntity::getIsDefault, false);
+                .eq(SysDictItemEntity::getDefaultItem, true)
+                .set(SysDictItemEntity::getDefaultItem, false);
         if (excludeId != null) {
             wrapper.ne(SysDictItemEntity::getId, excludeId);
         }

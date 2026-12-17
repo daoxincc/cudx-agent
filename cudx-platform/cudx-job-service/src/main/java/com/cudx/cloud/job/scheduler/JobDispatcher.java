@@ -13,7 +13,9 @@ import com.cudx.cloud.job.dto.ExecutorServiceVO;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.enums.JobExecutorType;
-import com.cudx.cloud.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import org.slf4j.Logger;
@@ -86,31 +88,49 @@ public class JobDispatcher {
     }
 
     /**
-     * 触发一次定时任务执行（支持自动路由、分片广播、手动覆盖参数与重试计数）。
+     * 定时任务调度请求上下文。
      *
      * @param job           任务定义
      * @param triggerType   触发方式（CRON / MANUAL / RETRY）
      * @param overrideParam 临时覆盖参数（为空则使用任务默认参数）
      * @param triggerUserId 手动触发操作人（自动调度时为空）
      * @param retryAttempt  当前重试次数（首次为 0）
-     * @return 生成的首条执行日志 ID
      */
-    public UUID dispatch(
+    public record DispatchCommand(
             JobInfoEntity job,
-            String triggerType,
+            JobTriggerType triggerType,
             String overrideParam,
             UUID triggerUserId,
             int retryAttempt
     ) {
-        String effectiveParam = StringUtils.hasText(overrideParam) ? overrideParam : job.getJobParam();
+    }
+
+    /**
+     * 分片参数。
+     */
+    private record ShardSpec(int shardIndex, int shardTotal) {
+        static final ShardSpec SINGLE = new ShardSpec(0, 1);
+    }
+
+    /**
+     * 触发一次定时任务执行（支持自动路由、分片广播、手动覆盖参数与重试计数）。
+     *
+     * @param command 调度请求上下文
+     * @return 生成的首条执行日志 ID
+     */
+    public UUID dispatch(DispatchCommand command) {
+        JobInfoEntity job = command.job();
+        String effectiveParam = StringUtils.hasText(command.overrideParam()) ? command.overrideParam() : job.getJobParam();
+        DispatchCommand resolved = new DispatchCommand(
+                job, command.triggerType(), effectiveParam, command.triggerUserId(), command.retryAttempt());
         String executorType = StringUtils.hasText(job.getExecutorType())
                 ? job.getExecutorType().trim().toUpperCase(Locale.ROOT)
                 : JobExecutorType.BEAN.name();
 
         if (JobExecutorType.HTTP.name().equals(executorType)) {
-            return dispatchHttpJob(job, triggerType, effectiveParam, triggerUserId, retryAttempt);
+            return dispatchHttpJob(resolved);
         }
-        return dispatchBeanJob(job, triggerType, effectiveParam, triggerUserId, retryAttempt);
+        return dispatchBeanJob(resolved);
     }
 
     /**
@@ -176,19 +196,14 @@ public class JobDispatcher {
         return result;
     }
 
-    private UUID dispatchBeanJob(
-            JobInfoEntity job,
-            String triggerType,
-            String param,
-            UUID triggerUserId,
-            int retryAttempt
-    ) {
+    private UUID dispatchBeanJob(DispatchCommand cmd) {
+        JobInfoEntity job = cmd.job();
         List<ServiceInstance> instances = StringUtils.hasText(job.getServiceName())
                 ? discoveryClient.getInstances(job.getServiceName().trim())
                 : Collections.emptyList();
 
         if (instances == null || instances.isEmpty()) {
-            JobLogEntity failedLog = initLog(job, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+            JobLogEntity failedLog = initLog(cmd, ShardSpec.SINGLE);
             failedLog.setTriggerStatus("FAILED");
             failedLog.setTriggerMsg("Nacos 中未发现服务 [" + job.getServiceName() + "] 的可用健康实例");
             failedLog.setHandleStatus(JobHandleStatus.FAILED.name());
@@ -205,7 +220,7 @@ public class JobDispatcher {
             int total = instances.size();
             UUID firstLogId = null;
             for (int i = 0; i < total; i++) {
-                UUID id = sendToSingleInstance(job, instances.get(i), triggerType, param, triggerUserId, retryAttempt, i, total);
+                UUID id = sendToSingleInstance(cmd, instances.get(i), new ShardSpec(i, total));
                 if (firstLogId == null) {
                     firstLogId = id;
                 }
@@ -214,35 +229,30 @@ public class JobDispatcher {
         }
 
         if (strategy == JobRouteStrategy.FAILOVER) {
-            return dispatchWithFailover(job, instances, triggerType, param, triggerUserId, retryAttempt);
+            return dispatchWithFailover(cmd, instances);
         }
 
         ServiceInstance target = selectSingleInstance(job.getId(), instances, strategy);
-        return sendToSingleInstance(job, target, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+        return sendToSingleInstance(cmd, target, ShardSpec.SINGLE);
     }
 
-    private UUID dispatchWithFailover(
-            JobInfoEntity job,
-            List<ServiceInstance> instances,
-            String triggerType,
-            String param,
-            UUID triggerUserId,
-            int retryAttempt
-    ) {
-        JobLogEntity logEntity = initLog(job, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+    private UUID dispatchWithFailover(DispatchCommand cmd, List<ServiceInstance> instances) {
+        JobInfoEntity job = cmd.job();
+        JobLogEntity logEntity = initLog(cmd, ShardSpec.SINGLE);
         jobLogMapper.insert(logEntity);
 
         StringBuilder errorTrace = new StringBuilder();
         for (ServiceInstance instance : instances) {
             String baseUrl = instance.getUri().toString();
             try {
-                String ack = postRunRequest(baseUrl, job, logEntity, param, 0, 1);
+                String ack = postRunRequest(baseUrl, cmd, logEntity, ShardSpec.SINGLE);
                 logEntity.setExecutorAddress(baseUrl);
                 logEntity.setTriggerStatus("SUCCESS");
                 logEntity.setTriggerMsg("FAILOVER 命中节点 " + baseUrl + "：" + ack);
                 jobLogMapper.updateById(logEntity);
                 return logEntity.getId();
             } catch (Exception ex) {
+                log.warn("FAILOVER node {} failed for jobCode={}: {}", baseUrl, job.getJobCode(), ex.getMessage());
                 errorTrace.append("[").append(baseUrl).append("] ").append(ex.getMessage()).append("; ");
             }
         }
@@ -259,23 +269,15 @@ public class JobDispatcher {
         return logEntity.getId();
     }
 
-    private UUID sendToSingleInstance(
-            JobInfoEntity job,
-            ServiceInstance instance,
-            String triggerType,
-            String param,
-            UUID triggerUserId,
-            int retryAttempt,
-            int shardIndex,
-            int shardTotal
-    ) {
+    private UUID sendToSingleInstance(DispatchCommand cmd, ServiceInstance instance, ShardSpec shard) {
+        JobInfoEntity job = cmd.job();
         String baseUrl = instance.getUri().toString();
-        JobLogEntity logEntity = initLog(job, triggerType, param, triggerUserId, retryAttempt, shardIndex, shardTotal);
+        JobLogEntity logEntity = initLog(cmd, shard);
         logEntity.setExecutorAddress(baseUrl);
         jobLogMapper.insert(logEntity);
 
         try {
-            String ack = postRunRequest(baseUrl, job, logEntity, param, shardIndex, shardTotal);
+            String ack = postRunRequest(baseUrl, cmd, logEntity, shard);
             logEntity.setTriggerStatus("SUCCESS");
             logEntity.setTriggerMsg(ack);
             jobLogMapper.updateById(logEntity);
@@ -294,24 +296,18 @@ public class JobDispatcher {
         return logEntity.getId();
     }
 
-    private String postRunRequest(
-            String baseUrl,
-            JobInfoEntity job,
-            JobLogEntity logEntity,
-            String param,
-            int shardIndex,
-            int shardTotal
-    ) {
+    private String postRunRequest(String baseUrl, DispatchCommand cmd, JobLogEntity logEntity, ShardSpec shard) {
+        JobInfoEntity job = cmd.job();
         JobExecuteRequest req = new JobExecuteRequest(
                 job.getId(),
                 logEntity.getId(),
                 job.getJobCode(),
                 job.getHandlerName(),
-                param,
-                shardIndex,
-                shardTotal,
+                cmd.overrideParam(),
+                shard.shardIndex(),
+                shard.shardTotal(),
                 job.getTimeoutSeconds() != null ? job.getTimeoutSeconds() : 60,
-                job.getBlockStrategy(),
+                JobBlockStrategy.parseOrDefault(job.getBlockStrategy()),
                 logEntity.getTraceId()
         );
         R<String> resp = directRestClient.post()
@@ -328,14 +324,10 @@ public class JobDispatcher {
         return StringUtils.hasText(resp.data()) ? resp.data() : "已受理";
     }
 
-    private UUID dispatchHttpJob(
-            JobInfoEntity job,
-            String triggerType,
-            String param,
-            UUID triggerUserId,
-            int retryAttempt
-    ) {
-        JobLogEntity logEntity = initLog(job, triggerType, param, triggerUserId, retryAttempt, 0, 1);
+    private UUID dispatchHttpJob(DispatchCommand cmd) {
+        JobInfoEntity job = cmd.job();
+        String param = cmd.overrideParam();
+        JobLogEntity logEntity = initLog(cmd, ShardSpec.SINGLE);
         logEntity.setExecutorAddress(job.getHandlerName());
         logEntity.setHandleStartTime(OffsetDateTime.now());
         jobLogMapper.insert(logEntity);
@@ -362,6 +354,7 @@ public class JobDispatcher {
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
+            log.warn("HTTP job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), ex.getMessage());
             logEntity.setTriggerStatus("FAILED");
             logEntity.setTriggerMsg(err);
             logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
@@ -374,29 +367,22 @@ public class JobDispatcher {
         return logEntity.getId();
     }
 
-    private JobLogEntity initLog(
-            JobInfoEntity job,
-            String triggerType,
-            String param,
-            UUID triggerUserId,
-            int retryAttempt,
-            int shardIndex,
-            int shardTotal
-    ) {
+    private JobLogEntity initLog(DispatchCommand cmd, ShardSpec shard) {
+        JobInfoEntity job = cmd.job();
         JobLogEntity entity = new JobLogEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(StringUtils.hasText(job.getTenantId()) ? job.getTenantId() : TenantConstants.DEFAULT_TENANT);
         entity.setJobId(job.getId());
         entity.setJobCode(job.getJobCode());
         entity.setJobName(job.getJobName());
-        entity.setTriggerType(triggerType);
-        entity.setTriggerUserId(triggerUserId);
+        entity.setTriggerType((cmd.triggerType() != null ? cmd.triggerType() : JobTriggerType.CRON).name());
+        entity.setTriggerUserId(cmd.triggerUserId());
         entity.setTraceId(IdUtil.getSnowflakeNextIdStr());
         entity.setHandlerName(job.getHandlerName());
-        entity.setJobParam(param);
-        entity.setShardIndex(shardIndex);
-        entity.setShardTotal(shardTotal);
-        entity.setRetryAttempt(retryAttempt);
+        entity.setJobParam(cmd.overrideParam());
+        entity.setShardIndex(shard.shardIndex());
+        entity.setShardTotal(shard.shardTotal());
+        entity.setRetryAttempt(cmd.retryAttempt());
         entity.setTriggerTime(OffsetDateTime.now());
         entity.setTriggerStatus("PENDING");
         entity.setHandleStatus(JobHandleStatus.WAITING.name());

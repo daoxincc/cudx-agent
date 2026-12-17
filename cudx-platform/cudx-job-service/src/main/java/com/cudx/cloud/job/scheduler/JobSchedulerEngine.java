@@ -2,7 +2,8 @@ package com.cudx.cloud.job.scheduler;
 
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
-import com.cudx.cloud.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobMisfireStrategy;
 import com.cudx.cloud.job.enums.JobScheduleType;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
@@ -133,7 +134,7 @@ public class JobSchedulerEngine {
     public void scheduleRetry(JobInfoEntity job, long delaySeconds, int nextAttempt, String param) {
         triggerWheel.schedule(() -> {
             try {
-                dispatcher.dispatch(job, "RETRY", param, null, nextAttempt);
+                dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.RETRY, param, null, nextAttempt));
             } catch (Exception ex) {
                 log.error("Retry dispatch failed for jobCode={}: {}", job.getJobCode(), ex.getMessage(), ex);
             }
@@ -149,7 +150,7 @@ public class JobSchedulerEngine {
             for (PlannedTrigger item : planned) {
                 triggerWheel.schedule(() -> {
                     try {
-                        dispatcher.dispatch(item.job(), "CRON", null, null, 0);
+                        dispatcher.dispatch(new JobDispatcher.DispatchCommand(item.job(), JobTriggerType.CRON, null, null, 0));
                     } catch (Exception ex) {
                         log.error("Scheduled dispatch failed for jobCode={}: {}",
                                 item.job().getJobCode(), ex.getMessage(), ex);

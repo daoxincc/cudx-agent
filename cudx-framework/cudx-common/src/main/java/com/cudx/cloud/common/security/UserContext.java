@@ -1,5 +1,8 @@
 package com.cudx.cloud.common.security;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -30,6 +33,8 @@ public record UserContext(
         DataScopeType dataScope,
         Set<String> allowedOrgIds
 ) {
+    private static final Logger log = LoggerFactory.getLogger(UserContext.class);
+
     /**
      * 向后兼容构造器（未携带组织与数据权限信息时默认最小权限 {@link DataScopeType#SELF}）。
      */
@@ -65,6 +70,7 @@ public record UserContext(
         try {
             return UUID.fromString(activeOrgId.trim());
         } catch (IllegalArgumentException ex) {
+            log.debug("Invalid activeOrgId UUID '{}': {}", activeOrgId, ex.getMessage());
             return null;
         }
     }
@@ -81,8 +87,8 @@ public record UserContext(
                 if (id != null && !id.isBlank()) {
                     try {
                         result.add(UUID.fromString(id.trim()));
-                    } catch (IllegalArgumentException ignored) {
-                        // 忽略非法 UUID
+                    } catch (IllegalArgumentException ex) {
+                        log.debug("Skip invalid allowedOrgId UUID '{}': {}", id, ex.getMessage());
                     }
                 }
             }

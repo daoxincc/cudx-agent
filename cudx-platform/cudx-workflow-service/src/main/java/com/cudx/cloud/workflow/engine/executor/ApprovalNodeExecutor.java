@@ -2,7 +2,9 @@ package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
@@ -136,9 +138,9 @@ public class ApprovalNodeExecutor implements NodeExecutor {
                     instance.getTenantId(),
                     instance.getOrgId(),
                     "wf-task-" + instance.getId() + "-" + System.currentTimeMillis(),
-                    "APPROVAL",
-                    "INFO",
-                    NoticeChannel.INBOX.name(),
+                    NoticeCategory.APPROVAL,
+                    NoticeLevel.INFO,
+                    NoticeChannel.INBOX,
                     "待审批：" + instance.getTitle(),
                     "您有新的流程审批任务【" + instance.getFlowName() + " - " + nodeLabel + "】，发起人：" + instance.getStarterName(),
                     userIds,

@@ -11,7 +11,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.job.dto.JobLogQuery;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
-import com.cudx.cloud.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.scheduler.JobAlarmService;
@@ -101,12 +101,12 @@ public class JobLogServiceImpl implements JobLogService {
         }
         // 已是终态（SUCCESS/FAILED/TIMEOUT/KILLED）则不再被旧的 RUNNING 回调覆盖
         if (isTerminal(logEntity.getHandleStatus())
-                && JobHandleStatus.RUNNING.name().equalsIgnoreCase(request.handleStatus())) {
+                && request.handleStatus() == JobHandleStatus.RUNNING) {
             return;
         }
 
-        if (StringUtils.hasText(request.handleStatus())) {
-            logEntity.setHandleStatus(request.handleStatus().trim().toUpperCase());
+        if (request.handleStatus() != null) {
+            logEntity.setHandleStatus(request.handleStatus().name());
         }
         if (request.handleStartTime() != null) {
             logEntity.setHandleStartTime(request.handleStartTime());

@@ -2,6 +2,8 @@ package com.cudx.cloud.api.job.executor;
 
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.dto.JobExecuteRequest;
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import org.slf4j.Logger;
@@ -82,19 +84,19 @@ public class JobExecutionEngine {
             throw new IllegalArgumentException("当前服务未注册 @CudxJob 处理器：" + request.handlerName());
         }
 
-        String blockStrategy = StringUtils.hasText(request.blockStrategy())
-                ? request.blockStrategy().trim().toUpperCase()
-                : "DISCARD_LATER";
+        JobBlockStrategy blockStrategy = request.blockStrategy() != null
+                ? request.blockStrategy()
+                : JobBlockStrategy.DISCARD_LATER;
 
-        if ("DISCARD_LATER".equals(blockStrategy)) {
+        if (blockStrategy == JobBlockStrategy.DISCARD_LATER) {
             RunningTask existing = activeByJobId.get(request.jobId());
             if (existing != null && !existing.isDone()) {
                 String msg = "命中阻塞策略 DISCARD_LATER：前序任务(logId=" + existing.logId + ")仍在运行，本次调度已丢弃";
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "FAILED", msg, OffsetDateTime.now(), OffsetDateTime.now(), 0L));
+                        request.logId(), JobHandleStatus.FAILED, msg, OffsetDateTime.now(), OffsetDateTime.now(), 0L));
                 return msg;
             }
-        } else if ("COVER_EARLY".equals(blockStrategy)) {
+        } else if (blockStrategy == JobBlockStrategy.COVER_EARLY) {
             RunningTask existing = activeByJobId.get(request.jobId());
             if (existing != null && !existing.isDone()) {
                 existing.cancel("被新调度(logId=" + request.logId() + ")按 COVER_EARLY 策略覆盖终止");
@@ -142,9 +144,9 @@ public class JobExecutionEngine {
             JobExecuteRequest request,
             JobHandlerRegistry.RegisteredJobHandler handler,
             RunningTask task,
-            String blockStrategy
+            JobBlockStrategy blockStrategy
     ) {
-        ReentrantLock serialLock = "SERIAL".equals(blockStrategy)
+        ReentrantLock serialLock = blockStrategy == JobBlockStrategy.SERIAL
                 ? serialLocks.computeIfAbsent(request.jobId(), k -> new ReentrantLock())
                 : null;
         if (serialLock != null) {
@@ -158,7 +160,7 @@ public class JobExecutionEngine {
         try {
             // 通知调度中心任务已进入 RUNNING 状态
             reportQuietly(new JobCallbackRequest(
-                    request.logId(), "RUNNING", "执行器已开始运行处理器 " + request.handlerName(), startTime, null, null));
+                    request.logId(), JobHandleStatus.RUNNING, "执行器已开始运行处理器 " + request.handlerName(), startTime, null, null));
 
             if (request.timeoutSeconds() > 0) {
                 timeoutWatcher = timeoutScheduler.schedule(
@@ -174,33 +176,33 @@ public class JobExecutionEngine {
 
             if (task.timedOut) {
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "TIMEOUT", buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.TIMEOUT, buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
             } else if (task.cancelled) {
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "KILLED", buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.KILLED, buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
             } else if (result != null && result.ok()) {
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "SUCCESS", buildFinalMessage(task, result.message()), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.SUCCESS, buildFinalMessage(task, result.message()), startTime, endTime, durationMs));
             } else {
                 String failMsg = result != null ? result.message() : "处理器返回失败结果";
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "FAILED", buildFinalMessage(task, failMsg), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.FAILED, buildFinalMessage(task, failMsg), startTime, endTime, durationMs));
             }
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             OffsetDateTime endTime = OffsetDateTime.now();
             long durationMs = Math.max(0L, Duration.between(startTime, endTime).toMillis());
             if (task.timedOut) {
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "TIMEOUT", buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.TIMEOUT, buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
             } else if (task.cancelled) {
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "KILLED", buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.KILLED, buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
             } else {
                 log.error("Job handler '{}' execution failed (logId={}): {}",
                         request.handlerName(), request.logId(), ex.getMessage(), ex);
                 String errText = formatStackTrace(ex);
                 reportQuietly(new JobCallbackRequest(
-                        request.logId(), "FAILED", buildFinalMessage(task, errText), startTime, endTime, durationMs));
+                        request.logId(), JobHandleStatus.FAILED, buildFinalMessage(task, errText), startTime, endTime, durationMs));
             }
         } finally {
             if (timeoutWatcher != null) {

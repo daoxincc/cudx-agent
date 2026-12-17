@@ -1,9 +1,11 @@
 package com.cudx.cloud.system.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.time.OffsetDateTime;
@@ -26,7 +28,9 @@ public class SysDictItemEntity {
     /** Element Plus Tag 样式类型：primary / success / warning / danger / info / '' */
     private String tagType;
     private String cssClass;
-    private Boolean isDefault;
+    @TableField("is_default")
+    @JsonProperty("isDefault")
+    private Boolean defaultItem;
     private Integer sortOrder;
     /** ACTIVE / DISABLED */
     private String status;

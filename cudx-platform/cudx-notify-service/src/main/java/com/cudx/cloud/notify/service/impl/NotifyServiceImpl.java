@@ -100,12 +100,13 @@ public class NotifyServiceImpl implements NotifyService {
 
         // 基于 bizEventId 幂等防重
         if (StrUtil.isNotBlank(command.bizEventId())) {
-            NotifyMessageEntity existing = messageMapper.selectOne(
+            List<NotifyMessageEntity> existingList = messageMapper.selectPage(
+                    new Page<>(1, 1, false),
                     new LambdaQueryWrapper<NotifyMessageEntity>()
                             .eq(NotifyMessageEntity::getTenantId, tenantId)
                             .eq(NotifyMessageEntity::getBizEventId, command.bizEventId().trim())
-                            .last("LIMIT 1")
-            );
+            ).getRecords();
+            NotifyMessageEntity existing = existingList.isEmpty() ? null : existingList.get(0);
             if (existing != null) {
                 log.debug("Skip duplicate notice by bizEventId={}", command.bizEventId());
                 return existing.getId();
@@ -118,9 +119,9 @@ public class NotifyServiceImpl implements NotifyService {
         message.setTenantId(tenantId);
         message.setOrgId(command.orgId());
         message.setBizEventId(StrUtil.trimToNull(command.bizEventId()));
-        message.setCategory(normalizeEnumName(command.category(), NoticeCategory.SYSTEM.name()));
-        message.setLevel(normalizeEnumName(command.level(), NoticeLevel.INFO.name()));
-        message.setChannel(normalizeEnumName(command.channel(), NoticeChannel.INBOX.name()));
+        message.setCategory(command.category().name());
+        message.setLevel(command.level().name());
+        message.setChannel(command.channel().name());
         message.setTitle(command.title().trim());
         message.setContent(StrUtil.nullToEmpty(command.content()));
         message.setBizType(StrUtil.trimToNull(command.bizType()));
@@ -420,8 +421,8 @@ public class NotifyServiceImpl implements NotifyService {
         return new NoticeInboxItemVO(
                 rec.getId(),
                 msg.getId(),
-                msg.getCategory(),
-                msg.getLevel(),
+                NoticeCategory.parseOrDefault(msg.getCategory()),
+                NoticeLevel.parseOrDefault(msg.getLevel()),
                 msg.getTitle(),
                 msg.getContent(),
                 msg.getBizType(),

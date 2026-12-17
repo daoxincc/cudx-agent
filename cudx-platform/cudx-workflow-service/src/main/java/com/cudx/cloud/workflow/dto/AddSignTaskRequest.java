@@ -1,5 +1,7 @@
 package com.cudx.cloud.workflow.dto;
 
+import com.cudx.cloud.api.workflow.enums.AddSignMode;
+
 /**
  * 人工审批任务加签请求（支持前加签 BEFORE / 后加签 AFTER）。
  *
@@ -9,7 +11,7 @@ package com.cudx.cloud.workflow.dto;
  * @param comment  加签说明
  */
 public record AddSignTaskRequest(
-        String mode,
+        AddSignMode mode,
         String userId,
         String userName,
         String comment

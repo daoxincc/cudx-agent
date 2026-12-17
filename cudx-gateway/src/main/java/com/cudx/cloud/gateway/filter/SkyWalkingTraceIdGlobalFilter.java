@@ -1,6 +1,7 @@
 package com.cudx.cloud.gateway.filter;
 
 import cn.hutool.core.util.IdUtil;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.skywalking.apm.toolkit.trace.TraceContext;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -16,6 +17,7 @@ import reactor.core.publisher.Mono;
  * 优先使用 SkyWalking Agent 产生的真实 TraceId；若未挂载 Agent，则复用入站 X-Trace-Id 或通过 Hutool 雪花算法生成全局唯一 TraceId，
  * 统一透传至下游微服务请求头与 HTTP 响应头，支撑跨服务日志与审计链路一键关联。
  */
+@Slf4j
 @Component
 @ConditionalOnProperty(
         prefix = "cudx.observability.skywalking",
@@ -58,8 +60,8 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
             if (isValidTraceId(swTraceId)) {
                 return swTraceId;
             }
-        } catch (LinkageError | RuntimeException ignored) {
-            // SkyWalking agent not attached
+        } catch (LinkageError | RuntimeException ex) {
+            log.debug("SkyWalking TraceContext unavailable, fallback to header/snowflake: {}", ex.getMessage());
         }
         String inbound = request.getHeaders().getFirst(TRACE_ID_HEADER);
         if (isValidTraceId(inbound)) {

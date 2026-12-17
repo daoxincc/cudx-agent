@@ -1,5 +1,7 @@
 package com.cudx.cloud.workflow.dto;
 
+import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+
 import java.util.Map;
 
 /**
@@ -10,7 +12,7 @@ import java.util.Map;
  * @param formData 审批人修改后的表单数据（后端按当前节点权限白名单过滤）
  */
 public record HandleTaskRequest(
-        String action,
+        TaskHandleAction action,
         String comment,
         Map<String, Object> formData
 ) {}

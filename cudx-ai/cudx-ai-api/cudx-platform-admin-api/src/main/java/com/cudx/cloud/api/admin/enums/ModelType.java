@@ -1,4 +1,4 @@
-package com.cudx.cloud.admin.enums;
+package com.cudx.cloud.api.admin.enums;
 
 import java.util.Locale;
 
@@ -26,10 +26,11 @@ public enum ModelType {
         if (raw == null || raw.isBlank()) {
             return CHAT;
         }
-        try {
-            return ModelType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return CHAT;
+        for (ModelType item : values()) {
+            if (item.name().equals(raw.trim().toUpperCase(Locale.ROOT))) {
+                return item;
+            }
         }
+        return CHAT;
     }
 }

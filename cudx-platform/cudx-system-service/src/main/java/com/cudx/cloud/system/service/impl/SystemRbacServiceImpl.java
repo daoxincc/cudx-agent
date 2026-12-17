@@ -1100,12 +1100,13 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (ctx != null && ctx.activeOrgUuid() != null) {
             return ctx.activeOrgUuid();
         }
-        SysOrgEntity rootOrg = orgMapper.selectOne(
+        List<SysOrgEntity> rootOrgs = orgMapper.selectPage(
+                new Page<>(1, 1, false),
                 new LambdaQueryWrapper<SysOrgEntity>()
                         .eq(SysOrgEntity::getTenantId, DEFAULT_TENANT)
                         .orderByAsc(SysOrgEntity::getSortOrder)
-                        .last("LIMIT 1")
-        );
+        ).getRecords();
+        SysOrgEntity rootOrg = rootOrgs.isEmpty() ? null : rootOrgs.get(0);
         if (rootOrg == null) {
             throw new IllegalArgumentException("系统尚未初始化组织机构，请先创建组织");
         }

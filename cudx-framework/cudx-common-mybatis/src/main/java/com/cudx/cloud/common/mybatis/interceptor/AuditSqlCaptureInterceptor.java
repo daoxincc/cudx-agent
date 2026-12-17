@@ -220,7 +220,7 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
             }
             if (ch == '?' && !inSingleQuote && paramIdx < params.size()) {
                 ParamEntry entry = params.get(paramIdx);
-                String columnHint = resolveColumnHint(sql, i, paramIdx, entry.propertyName, insertColumns);
+                String columnHint = resolveColumnHint(new ColumnHintContext(sql, i, paramIdx, entry.propertyName, insertColumns));
                 Object sanitized = AuditSanitizer.sanitizeFieldValue(columnHint, entry.value);
                 sb.append(formatSqlLiteral(sanitized));
                 paramIdx++;
@@ -232,27 +232,33 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
     }
 
     /**
-     * 推断当前 {@code ?} 占位符对应的列名或属性名，用于触发 {@link AuditSanitizer} 敏感脱敏。
+     * 占位符列名推断上下文。
      */
-    private String resolveColumnHint(
+    private record ColumnHintContext(
             String sql,
             int placeholderPos,
             int paramIdx,
             String propertyName,
             List<String> insertColumns
     ) {
-        if (insertColumns != null && paramIdx < insertColumns.size()) {
-            return insertColumns.get(paramIdx);
+    }
+
+    /**
+     * 推断当前 {@code ?} 占位符对应的列名或属性名，用于触发 {@link AuditSanitizer} 敏感脱敏。
+     */
+    private String resolveColumnHint(ColumnHintContext ctx) {
+        if (ctx.insertColumns() != null && ctx.paramIdx() < ctx.insertColumns().size()) {
+            return ctx.insertColumns().get(ctx.paramIdx());
         }
-        int lookbackStart = Math.max(0, placeholderPos - 64);
-        String prefix = sql.substring(lookbackStart, placeholderPos);
+        int lookbackStart = Math.max(0, ctx.placeholderPos() - 64);
+        String prefix = ctx.sql().substring(lookbackStart, ctx.placeholderPos());
         Matcher matcher = COLUMN_BEFORE_PARAM_PATTERN.matcher(prefix);
         if (matcher.find()) {
             return cleanIdentifier(matcher.group(1));
         }
-        if (propertyName != null) {
-            int dot = propertyName.lastIndexOf('.');
-            return dot >= 0 ? propertyName.substring(dot + 1) : propertyName;
+        if (ctx.propertyName() != null) {
+            int dot = ctx.propertyName().lastIndexOf('.');
+            return dot >= 0 ? ctx.propertyName().substring(dot + 1) : ctx.propertyName();
         }
         return "";
     }

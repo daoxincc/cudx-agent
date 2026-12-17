@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -133,7 +134,7 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         RestClient client = RestClient.builder().requestFactory(factory).build();
 
         String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().replaceAll("/+$", "") : "";
-        boolean isOllama = "OLLAMA".equalsIgnoreCase(cfg.providerType());
+        boolean isOllama = ModelProviderType.OLLAMA == cfg.providerType();
         String endpoint = isOllama ? baseUrl + "/api/chat" : baseUrl + "/v1/chat/completions";
 
         Map<String, Object> body = new LinkedHashMap<>();

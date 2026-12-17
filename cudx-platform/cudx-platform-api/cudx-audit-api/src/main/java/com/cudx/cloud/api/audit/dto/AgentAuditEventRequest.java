@@ -1,5 +1,8 @@
 package com.cudx.cloud.api.audit.dto;
 
+import com.cudx.cloud.common.audit.AuditRiskLevel;
+import com.cudx.cloud.common.audit.AuditStatus;
+
 import java.math.BigDecimal;
 import java.util.Map;
 
@@ -60,7 +63,7 @@ public record AgentAuditEventRequest(
         String toolName,
         Map<String, Object> toolArgs,
         String toolResult,
-        String riskLevel,
+        AuditRiskLevel riskLevel,
         String modelName,
         String promptVersion,
         Map<String, Object> modelParams,
@@ -69,7 +72,7 @@ public record AgentAuditEventRequest(
         Integer totalTokens,
         BigDecimal estimatedCost,
         Long latencyMs,
-        String status,
+        AuditStatus status,
         String errorMessage,
         String approvalStatus,
         String approverId,

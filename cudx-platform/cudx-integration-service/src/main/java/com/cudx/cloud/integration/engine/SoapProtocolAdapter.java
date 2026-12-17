@@ -60,7 +60,7 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         Map<String, Object> params = ctx.params() != null ? ctx.params() : Map.of();
 
         String requestUrl = buildSoapUrl(system.getBaseUrl(), endpoint.getPath(), params);
-        Map<String, String> headers = buildSoapHeaders(endpoint, protocol, ctx.auth().headers(), ctx.extraHeaders(), params);
+        Map<String, String> headers = buildSoapHeaders(ctx, protocol, params);
         String renderedXml = TemplateRenderUtil.renderXml(endpoint.getBodyTemplate(), params);
 
         int timeoutMs = (endpoint.getTimeoutMs() != null && endpoint.getTimeoutMs() > 0)
@@ -84,7 +84,8 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
             String responseXml = response.getBody() != null ? response.getBody() : "";
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
 
-            return parseSoapResponse(statusCode, requestUrl, headers, renderedXml, responseXml, endpoint.getExtractRules(), durationMs);
+            return parseSoapResponse(new SoapResponseContext(
+                    statusCode, requestUrl, headers, renderedXml, responseXml, endpoint.getExtractRules(), durationMs));
         } catch (RestClientResponseException ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
             String faultMsg = extractFaultString(ex.getResponseBodyAsString());
@@ -105,7 +106,10 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         }
     }
 
-    private ProtocolExecutionResult parseSoapResponse(
+    /**
+     * SOAP 响应解析上下文。
+     */
+    private record SoapResponseContext(
             int statusCode,
             String requestUrl,
             Map<String, String> headers,
@@ -114,6 +118,16 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
             String extractRulesJson,
             long durationMs
     ) {
+    }
+
+    private ProtocolExecutionResult parseSoapResponse(SoapResponseContext ctx) {
+        int statusCode = ctx.statusCode();
+        String requestUrl = ctx.requestUrl();
+        Map<String, String> headers = ctx.headers();
+        String requestXml = ctx.requestXml();
+        String responseXml = ctx.responseXml();
+        String extractRulesJson = ctx.extractRulesJson();
+        long durationMs = ctx.durationMs();
         if (statusCode < 200 || statusCode >= 300) {
             String fault = extractFaultString(responseXml);
             return new ProtocolExecutionResult(
@@ -162,12 +176,13 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
     }
 
     private Map<String, String> buildSoapHeaders(
-            IntEndpointEntity endpoint,
+            ProtocolExecutionContext ctx,
             IntegrationProtocol protocol,
-            Map<String, String> authHeaders,
-            Map<String, String> extraHeaders,
             Map<String, Object> params
     ) {
+        IntEndpointEntity endpoint = ctx.endpoint();
+        Map<String, String> authHeaders = ctx.auth().headers();
+        Map<String, String> extraHeaders = ctx.extraHeaders();
         Map<String, String> headers = new LinkedHashMap<>();
         String defaultCt = protocol == IntegrationProtocol.SOAP_1_2 ? SOAP_1_2_CONTENT_TYPE : SOAP_1_1_CONTENT_TYPE;
         String ct = (endpoint.getContentType() != null && !endpoint.getContentType().isBlank())

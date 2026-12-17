@@ -6,9 +6,14 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
+import com.cudx.cloud.api.workflow.enums.AddSignMode;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
+import com.cudx.cloud.api.workflow.enums.RejectStrategy;
+import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
@@ -340,14 +345,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("办理工作流审批任务")
     public WfInstanceEntity handleTask(UserContext user, UUID taskId, HandleTaskRequest req) {
-        if (req == null || req.action() == null || req.action().isBlank()) {
+        if (req == null || req.action() == null) {
             throw new BusinessException(400, "审批动作不能为空");
         }
-        String action = req.action().trim().toUpperCase(Locale.ROOT);
-        if ("REJECT".equals(action)) {
+        TaskHandleAction action = req.action();
+        if (action == TaskHandleAction.REJECT) {
             throw new BusinessException(400, "审批人无权中止流程，请使用驳回（退回至指定节点）操作");
         }
-        if (!"APPROVE".equals(action)) {
+        if (action != TaskHandleAction.APPROVE) {
             throw new BusinessException(400, "审批动作仅支持 APPROVE");
         }
 
@@ -377,12 +382,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
         Map<String, Object> currentFormData = readJsonMap(instance.getFormData());
         WorkflowFormService.FormMergeResult mergeResult = workflowFormService.mergeAndValidateForApproval(
-                version.getFormSchema(),
-                graph,
-                task.getNodeId(),
-                currentFormData,
-                req.formData(),
-                "APPROVE".equals(action)
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        version.getFormSchema(),
+                        graph,
+                        task.getNodeId(),
+                        currentFormData,
+                        req.formData(),
+                        action == TaskHandleAction.APPROVE
+                )
         );
         if (!mergeResult.changes().isEmpty()) {
             instance.setFormData(writeJsonSafe(mergeResult.mergedFormData()));
@@ -497,8 +504,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         task.setHandledAt(now);
         taskMapper.updateById(task);
 
-        WfTaskEntity newTask = cloneTaskForAssignee(task, targetId, targetName, task.getSequenceOrder(),
-                WorkflowTaskStatus.PENDING.name(), now);
+        WfTaskEntity newTask = cloneTaskForAssignee(new TaskCloneSpec(
+                task, targetId, targetName, task.getSequenceOrder(), WorkflowTaskStatus.PENDING.name(), now));
         taskMapper.insert(newTask);
         notifyAssignee(newTask, "您收到一条转办审批任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，转办人：" + user.username());
     }
@@ -512,10 +519,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
         WfTaskEntity task = requirePendingTask(user, taskId);
         ensureNotStartNodeTask(task);
-        String mode = req.mode() != null ? req.mode().trim().toUpperCase(Locale.ROOT) : "BEFORE";
-        if (!"BEFORE".equals(mode) && !"AFTER".equals(mode)) {
-            throw new BusinessException(400, "加签模式仅支持 BEFORE（前加签）或 AFTER（后加签）");
-        }
+        AddSignMode mode = req.mode() != null ? req.mode() : AddSignMode.BEFORE;
 
         OffsetDateTime now = OffsetDateTime.now();
         String targetId = req.userId().trim();
@@ -523,7 +527,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 task.getTenantId(), targetId, req.userName());
         String comment = req.comment() != null ? req.comment().trim() : "";
 
-        if ("BEFORE".equals(mode)) {
+        if (mode == AddSignMode.BEFORE) {
             // 前加签：原任务挂起等待，新加签任务优先待办
             int baseOrder = task.getSequenceOrder() != null ? task.getSequenceOrder() : 1;
             task.setStatus(WorkflowTaskStatus.WAITING_TURN.name());
@@ -531,15 +535,15 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             task.setComment("前加签给 " + targetName + (comment.isBlank() ? "" : "：" + comment));
             taskMapper.updateById(task);
 
-            WfTaskEntity beforeTask = cloneTaskForAssignee(task, targetId, targetName, baseOrder,
-                    WorkflowTaskStatus.PENDING.name(), now);
+            WfTaskEntity beforeTask = cloneTaskForAssignee(new TaskCloneSpec(
+                    task, targetId, targetName, baseOrder, WorkflowTaskStatus.PENDING.name(), now));
             taskMapper.insert(beforeTask);
             notifyAssignee(beforeTask, "您收到一条前加签任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，加签人：" + user.username());
         } else {
             // 后加签：原任务保持待办，插入排在后面的等待任务
             int nextOrder = (task.getSequenceOrder() != null ? task.getSequenceOrder() : 1) + 1;
-            WfTaskEntity afterTask = cloneTaskForAssignee(task, targetId, targetName, nextOrder,
-                    WorkflowTaskStatus.WAITING_TURN.name(), now);
+            WfTaskEntity afterTask = cloneTaskForAssignee(new TaskCloneSpec(
+                    task, targetId, targetName, nextOrder, WorkflowTaskStatus.WAITING_TURN.name(), now));
             afterTask.setComment("由 " + user.username() + " 后加签" + (comment.isBlank() ? "" : "：" + comment));
             taskMapper.insert(afterTask);
         }
@@ -616,13 +620,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         if (!WorkflowInstanceStatus.FAILED.name().equals(instance.getStatus())) {
             throw new BusinessException(400, "仅执行失败（FAILED）状态的流程实例支持重试");
         }
-        WfNodeExecutionEntity failedExec = nodeExecutionMapper.selectOne(
+        List<WfNodeExecutionEntity> failedExecs = nodeExecutionMapper.selectPage(
+                new Page<>(1, 1, false),
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
                         .eq(WfNodeExecutionEntity::getStatus, "FAILED")
                         .orderByDesc(WfNodeExecutionEntity::getStartedAt)
-                        .last("LIMIT 1")
-        );
+        ).getRecords();
+        WfNodeExecutionEntity failedExec = failedExecs.isEmpty() ? null : failedExecs.get(0);
         if (failedExec == null) {
             throw new BusinessException(400, "未找到可重试的失败节点记录");
         }
@@ -638,7 +643,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         LambdaQueryWrapper<WfCcRecordEntity> wrapper = new LambdaQueryWrapper<WfCcRecordEntity>()
                 .eq(WfCcRecordEntity::getTenantId, normalizeTenant(user.tenantId()))
                 .eq(WfCcRecordEntity::getUserId, user.userId())
-                .orderByAsc(WfCcRecordEntity::getIsRead)
+                .orderByAsc(WfCcRecordEntity::getRead)
                 .orderByDesc(WfCcRecordEntity::getCreatedAt);
         if (query.keyword() != null && !query.keyword().isBlank()) {
             String kw = query.keyword().trim();
@@ -660,7 +665,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfCcRecordEntity::getTenantId, normalizeTenant(user.tenantId()))
                         .eq(WfCcRecordEntity::getUserId, user.userId())
                         .eq(WfCcRecordEntity::getId, ccId)
-                        .set(WfCcRecordEntity::getIsRead, true)
+                        .set(WfCcRecordEntity::getRead, true)
                         .set(WfCcRecordEntity::getReadAt, OffsetDateTime.now())
         );
     }
@@ -673,8 +678,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 new LambdaUpdateWrapper<WfCcRecordEntity>()
                         .eq(WfCcRecordEntity::getTenantId, normalizeTenant(user.tenantId()))
                         .eq(WfCcRecordEntity::getUserId, user.userId())
-                        .eq(WfCcRecordEntity::getIsRead, false)
-                        .set(WfCcRecordEntity::getIsRead, true)
+                        .eq(WfCcRecordEntity::getRead, false)
+                        .set(WfCcRecordEntity::getRead, true)
                         .set(WfCcRecordEntity::getReadAt, OffsetDateTime.now())
         );
     }
@@ -697,7 +702,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return task;
     }
 
-    private WfTaskEntity cloneTaskForAssignee(
+    /**
+     * 审批任务克隆参数。
+     */
+    private record TaskCloneSpec(
             WfTaskEntity origin,
             String assigneeId,
             String assigneeName,
@@ -705,6 +713,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             String status,
             OffsetDateTime now
     ) {
+    }
+
+    private WfTaskEntity cloneTaskForAssignee(TaskCloneSpec spec) {
+        WfTaskEntity origin = spec.origin();
         WfTaskEntity copy = new WfTaskEntity();
         copy.setId(UuidV7Util.nextId());
         copy.setTenantId(origin.getTenantId());
@@ -716,14 +728,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         copy.setStarterName(origin.getStarterName());
         copy.setNodeId(origin.getNodeId());
         copy.setNodeName(origin.getNodeName());
-        copy.setAssigneeId(assigneeId);
-        copy.setAssigneeName(assigneeName);
+        copy.setAssigneeId(spec.assigneeId());
+        copy.setAssigneeName(spec.assigneeName());
         copy.setApprovalMode(origin.getApprovalMode());
-        copy.setSequenceOrder(sequenceOrder);
-        copy.setStatus(status);
+        copy.setSequenceOrder(spec.sequenceOrder());
+        copy.setStatus(spec.status());
         copy.setComment("");
         copy.setDueAt(origin.getDueAt());
-        copy.setCreatedAt(now);
+        copy.setCreatedAt(spec.now());
         return copy;
     }
 
@@ -756,9 +768,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                     task.getTenantId(),
                     task.getOrgId(),
                     "wf-task-op-" + task.getId(),
-                    "APPROVAL",
-                    "INFO",
-                    NoticeChannel.INBOX.name(),
+                    NoticeCategory.APPROVAL,
+                    NoticeLevel.INFO,
+                    NoticeChannel.INBOX,
                     "待审批：" + task.getInstanceTitle(),
                     content,
                     List.of(task.getAssigneeId()),
@@ -811,9 +823,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                     instance.getTenantId(),
                     instance.getOrgId(),
                     "wf-result-" + instance.getId(),
-                    "APPROVAL",
-                    approved ? "INFO" : "WARNING",
-                    NoticeChannel.INBOX.name(),
+                    NoticeCategory.APPROVAL,
+                    approved ? NoticeLevel.INFO : NoticeLevel.WARNING,
+                    NoticeChannel.INBOX,
                     title,
                     content,
                     List.of(instance.getStarterId()),
@@ -1180,12 +1192,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         Map<String, Object> config = (currentNode != null && currentNode.config() != null)
                 ? currentNode.config()
                 : Map.of();
-        Object rawStrategy = config.get("rejectStrategy");
-        String strategy = (rawStrategy != null && !String.valueOf(rawStrategy).isBlank())
-                ? String.valueOf(rawStrategy).trim().toUpperCase(Locale.ROOT)
-                : "USER_SELECT";
+        RejectStrategy strategy = RejectStrategy.parseOrDefault(config.get("rejectStrategy"));
 
-        if ("START".equals(strategy)) {
+        if (strategy == RejectStrategy.START) {
             WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
             if (startNode == null) {
                 throw new BusinessException(400, "流程定义中未找到起始节点");
@@ -1193,11 +1202,11 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             return startNode;
         }
 
-        if ("PREVIOUS".equals(strategy)) {
+        if (strategy == RejectStrategy.PREVIOUS) {
             return resolvePreviousRejectNode(instance, graph, task);
         }
 
-        if ("SPECIFIC".equals(strategy)) {
+        if (strategy == RejectStrategy.SPECIFIC) {
             Object rawTarget = config.get("rejectTargetNodeId");
             String specificId = rawTarget != null ? String.valueOf(rawTarget).trim() : "";
             if (specificId.isBlank()) {

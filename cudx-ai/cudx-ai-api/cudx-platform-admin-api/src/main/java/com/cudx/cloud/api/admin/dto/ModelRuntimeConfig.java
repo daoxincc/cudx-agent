@@ -1,5 +1,8 @@
 package com.cudx.cloud.api.admin.dto;
 
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
+import com.cudx.cloud.api.admin.enums.ModelType;
+
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,12 +27,12 @@ public record ModelRuntimeConfig(
         UUID modelDefinitionId,
         UUID providerId,
         String providerName,
-        String providerType,
+        ModelProviderType providerType,
         String baseUrl,
         String apiKey,
         String modelName,
         String displayName,
-        String modelType,
+        ModelType modelType,
         boolean supportsToolCalling,
         boolean supportsThinking,
         int contextWindow,

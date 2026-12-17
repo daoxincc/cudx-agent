@@ -2,6 +2,9 @@ package com.cudx.cloud.job.scheduler;
 
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
+import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
@@ -78,9 +81,9 @@ public class JobAlarmService {
                     StringUtils.hasText(job.getTenantId()) ? job.getTenantId() : TenantConstants.DEFAULT_TENANT,
                     job.getOrgId(),
                     "job-alarm:" + jobLog.getId(),
-                    "AUDIT_ALERT",
-                    "WARNING",
-                    "INBOX",
+                    NoticeCategory.AUDIT_ALERT,
+                    NoticeLevel.WARNING,
+                    NoticeChannel.INBOX,
                     title,
                     content,
                     recipients,

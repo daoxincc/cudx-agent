@@ -1,5 +1,7 @@
 package com.cudx.cloud.api.integration.dto;
 
+import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+
 import java.util.Map;
 import java.util.UUID;
 
@@ -19,7 +21,7 @@ public record IntegrationInvokeResponse(
         UUID logId,
         boolean success,
         int statusCode,
-        String protocol,
+        IntegrationProtocol protocol,
         long durationMs,
         String rawBody,
         Map<String, Object> extractedData,

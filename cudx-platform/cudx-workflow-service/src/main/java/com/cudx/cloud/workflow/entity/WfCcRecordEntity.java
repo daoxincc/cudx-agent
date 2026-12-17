@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.time.OffsetDateTime;
@@ -41,7 +42,8 @@ public class WfCcRecordEntity {
     private String userName;
 
     @TableField("is_read")
-    private Boolean isRead;
+    @JsonProperty("isRead")
+    private Boolean read;
 
     @TableField("read_at")
     private OffsetDateTime readAt;

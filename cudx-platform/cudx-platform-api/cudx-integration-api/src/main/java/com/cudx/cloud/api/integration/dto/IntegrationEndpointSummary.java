@@ -1,5 +1,7 @@
 package com.cudx.cloud.api.integration.dto;
 
+import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+
 import java.util.UUID;
 
 /**
@@ -22,7 +24,7 @@ public record IntegrationEndpointSummary(
         String systemName,
         String endpointCode,
         String endpointName,
-        String protocol,
+        IntegrationProtocol protocol,
         String httpMethod,
         String path
 ) {}

@@ -2,6 +2,7 @@ package com.cudx.cloud.runtime.model;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.ollama.OllamaChatModel;
@@ -57,7 +58,7 @@ public class DynamicChatModelFactory {
      */
     public ChatModel createChatModel(ModelRuntimeConfig cfg) {
         // 1. 本地 Ollama 协议分支
-        if ("OLLAMA".equalsIgnoreCase(cfg.providerType())) {
+        if (ModelProviderType.OLLAMA == cfg.providerType()) {
             OllamaApi ollamaApi = OllamaApi.builder()
                     .baseUrl(cfg.baseUrl())
                     .build();

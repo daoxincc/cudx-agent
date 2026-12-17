@@ -176,7 +176,7 @@ public class WorkflowFormService {
     }
 
     /**
-     * 审批节点提交表单修改时，按节点权限白名单合并、校验并计算字段变更留痕。
+     * 审批节点表单合并与校验命令。
      *
      * @param formSchemaJson  发布版本的表单 Schema JSON
      * @param graph           发布版本的流程 DAG 图
@@ -184,9 +184,8 @@ public class WorkflowFormService {
      * @param currentFormData 实例当前已保存的表单数据
      * @param submitted       审批人提交的表单数据（可为 null）
      * @param validateRules   是否执行校验（同意时为 true，驳回时为 false）
-     * @return 合并后的表单数据与字段变更清单
      */
-    public FormMergeResult mergeAndValidateForApproval(
+    public record ApprovalFormMergeCommand(
             String formSchemaJson,
             WorkflowGraph graph,
             String nodeId,
@@ -194,6 +193,21 @@ public class WorkflowFormService {
             Map<String, Object> submitted,
             boolean validateRules
     ) {
+    }
+
+    /**
+     * 审批节点提交表单修改时，按节点权限白名单合并、校验并计算字段变更留痕。
+     *
+     * @param command 审批表单合并与校验命令
+     * @return 合并后的表单数据与字段变更清单
+     */
+    public FormMergeResult mergeAndValidateForApproval(ApprovalFormMergeCommand command) {
+        String formSchemaJson = command.formSchemaJson();
+        WorkflowGraph graph = command.graph();
+        String nodeId = command.nodeId();
+        Map<String, Object> currentFormData = command.currentFormData();
+        Map<String, Object> submitted = command.submitted();
+        boolean validateRules = command.validateRules();
         Map<String, Object> merged = currentFormData != null
                 ? new LinkedHashMap<>(currentFormData)
                 : new LinkedHashMap<>();

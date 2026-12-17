@@ -6,6 +6,7 @@ import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
 import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
+import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -230,9 +231,9 @@ public class AgentChatController {
                 auditTenantId, sessionId.toString(), runId, "user-input", "USER_INPUT",
                 auditTraceId, auditActorId, auditActorName, "cudx-agent",
                 null, null, null, null,
-                null, null, null, promptRisk.level().name(),
+                null, null, null, promptRisk.level(),
                 null, req.promptKey(), null,
-                0, 0, 0, java.math.BigDecimal.ZERO, 0L, "SUCCESS", null,
+                0, 0, 0, java.math.BigDecimal.ZERO, 0L, AuditStatus.SUCCESS, null,
                 null, null, null, null,
                 promptRisk.guardrailType(), false, promptRisk.detail(),
                 req.message(), null
@@ -368,9 +369,9 @@ public class AgentChatController {
                                     auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                     null, null, null, null,
                                     trimmed, Map.of("requestedSkill", trimmed, "userRoles", userRoles != null ? userRoles : ""),
-                                    null, AuditRiskLevel.HIGH.name(),
+                                    null, AuditRiskLevel.HIGH,
                                     cfg.displayName(), req.promptKey(), null,
-                                    0, 0, 0, java.math.BigDecimal.ZERO, 0L, "BLOCKED", "未授权技能调用已被拦截",
+                                    0, 0, 0, java.math.BigDecimal.ZERO, 0L, AuditStatus.BLOCKED, "未授权技能调用已被拦截",
                                     null, null, null, null,
                                     "UNAUTHORIZED_SKILL", true,
                                     "角色 [" + (userRoles != null ? userRoles : "") + "] 尝试调用未授权技能: " + trimmed,
@@ -535,11 +536,11 @@ public class AgentChatController {
                                             auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
                                             auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                             null, null, null, null,
-                                            null, null, null, AuditRiskAssessor.max(promptRisk.level(), AuditRiskLevel.MEDIUM).name(),
+                                            null, null, null, AuditRiskAssessor.max(promptRisk.level(), AuditRiskLevel.MEDIUM),
                                             cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
                                             (int) turnPromptTokens[0], (int) turnCompletionTokens[0],
                                             (int) (turnPromptTokens[0] + turnCompletionTokens[0]),
-                                            java.math.BigDecimal.ZERO, errDurationMs, "FAILED", errMsg,
+                                            java.math.BigDecimal.ZERO, errDurationMs, AuditStatus.FAILED, errMsg,
                                             null, null, null, null,
                                             promptRisk.guardrailType(), false, promptRisk.detail(),
                                             req.message(), fullText.toString()
@@ -575,10 +576,10 @@ public class AgentChatController {
                                             auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
                                             auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                             null, null, null, null,
-                                            null, null, null, promptRisk.level().name(),
+                                            null, null, null, promptRisk.level(),
                                             cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
                                             (int) turnPromptTokens[0], (int) turnCompletionTokens[0], (int) totalTk,
-                                            estCost, durationMs, "SUCCESS", null,
+                                            estCost, durationMs, AuditStatus.SUCCESS, null,
                                             null, null, null, null,
                                             promptRisk.guardrailType(), false, promptRisk.detail(),
                                             req.message(), fullText.toString()

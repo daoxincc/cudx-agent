@@ -1,5 +1,7 @@
 package com.cudx.cloud.api.job.dto;
 
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
+
 import java.util.UUID;
 
 /**
@@ -25,7 +27,7 @@ public record JobExecuteRequest(
         int shardIndex,
         int shardTotal,
         int timeoutSeconds,
-        String blockStrategy,
+        JobBlockStrategy blockStrategy,
         String traceId
 ) {
 }

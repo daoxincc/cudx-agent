@@ -1,12 +1,16 @@
 package com.cudx.cloud.workflow.job;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.job.annotation.CudxJob;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
+import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
@@ -70,13 +74,13 @@ public class WorkflowTaskTimeoutJob {
     @CudxJob(value = "workflowTaskTimeoutJob", description = "扫描超时工作流审批任务并执行催办/自动通过/自动驳回")
     public JobResult handleTimeoutTasks(JobContext context) {
         OffsetDateTime now = OffsetDateTime.now();
-        List<WfTaskEntity> overdueTasks = taskMapper.selectList(
+        List<WfTaskEntity> overdueTasks = taskMapper.selectPage(
+                new Page<>(1, 100, false),
                 new LambdaQueryWrapper<WfTaskEntity>()
                         .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
                         .isNotNull(WfTaskEntity::getDueAt)
                         .le(WfTaskEntity::getDueAt, now)
-                        .last("LIMIT 100")
-        );
+        ).getRecords();
 
         int reminded = 0;
         int autoApproved = 0;
@@ -89,12 +93,12 @@ public class WorkflowTaskTimeoutJob {
                 if ("AUTO_APPROVE".equals(action)) {
                     UserContext sysUser = buildSystemUser(task);
                     runtimeService.handleTask(sysUser, task.getId(),
-                            new HandleTaskRequest("APPROVE", "审批超时，系统自动通过", null));
+                            new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
                     autoApproved++;
                 } else if ("AUTO_REJECT".equals(action)) {
                     UserContext sysUser = buildSystemUser(task);
                     runtimeService.handleTask(sysUser, task.getId(),
-                            new HandleTaskRequest("REJECT", "审批超时，系统自动驳回", null));
+                            new HandleTaskRequest(TaskHandleAction.REJECT, "审批超时，系统自动驳回", null));
                     autoRejected++;
                 } else {
                     sendRemindNotice(task);
@@ -154,9 +158,9 @@ public class WorkflowTaskTimeoutJob {
                 task.getTenantId(),
                 task.getOrgId(),
                 "wf-remind-" + task.getId() + "-" + System.currentTimeMillis(),
-                "APPROVAL",
-                "WARNING",
-                NoticeChannel.INBOX.name(),
+                NoticeCategory.APPROVAL,
+                NoticeLevel.WARNING,
+                NoticeChannel.INBOX,
                 "审批超时催办：" + task.getInstanceTitle(),
                 "您的审批任务【" + task.getFlowName() + " - " + task.getNodeName() + "】已超期，请尽快处理。",
                 List.of(task.getAssigneeId()),

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.auth.entity.OAuth2RegisteredClientEntity;
 import com.cudx.cloud.auth.mapper.OAuth2RegisteredClientMapper;
 import com.cudx.cloud.common.util.UuidV7Util;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
@@ -24,6 +25,7 @@ import java.util.stream.Collectors;
 /**
  * 基于 MyBatis-Plus（PostgreSQL {@code auth_center.oauth2_registered_client}）的 OAuth2 客户端仓库实现。
  */
+@Slf4j
 @Repository
 public class MyBatisRegisteredClientRepository implements RegisteredClientRepository {
 
@@ -234,8 +236,8 @@ public class MyBatisRegisteredClientRepository implements RegisteredClientReposi
         if (raw != null && !raw.isBlank()) {
             try {
                 return UUID.fromString(raw.trim());
-            } catch (IllegalArgumentException ignored) {
-                // 回退生成新 UUIDv7
+            } catch (IllegalArgumentException ex) {
+                log.debug("Non-UUID OAuth2 client id '{}', fallback to UUIDv7: {}", raw, ex.getMessage());
             }
         }
         return UuidV7Util.nextId();

@@ -3,13 +3,16 @@ package com.cudx.cloud.api.audit;
 import com.cudx.cloud.api.audit.client.AuditInternalClient;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditActorType;
 import com.cudx.cloud.common.audit.AuditDiffUtil;
 import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
 import com.cudx.cloud.common.audit.AuditRiskAssessor;
+import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
+import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import lombok.extern.slf4j.Slf4j;
@@ -101,9 +104,9 @@ public class AuditReporter implements AutoCloseable {
         AuditRequestContext reqCtx = AuditRequestContextHolder.get();
 
         String tenantId = user != null && user.tenantId() != null ? user.tenantId() : "default";
-        String actorType = (user != null && user.isAuthenticated())
-                ? AuditActorType.USER.name()
-                : AuditActorType.SYSTEM.name();
+        AuditActorType actorType = (user != null && user.isAuthenticated())
+                ? AuditActorType.USER
+                : AuditActorType.SYSTEM;
         String actorId = user != null ? user.userId() : "system";
         String actorName = user != null && user.username() != null ? user.username() : "system";
         String actorRole = (user != null && user.roles() != null && !user.roles().isEmpty())
@@ -124,7 +127,7 @@ public class AuditReporter implements AutoCloseable {
                 cmd.bizModule(),
                 cmd.bizTable(),
                 cmd.bizId(),
-                cmd.action(),
+                AuditActionType.fromString(cmd.action()),
                 actorType,
                 actorId,
                 actorName,
@@ -165,9 +168,9 @@ public class AuditReporter implements AutoCloseable {
 
         // 若调用方未显式指定风险等级，按步骤类型自动走 Prompt / ToolCall 双评估入口兜底补齐
         AuditRiskAssessment autoRisk = resolveAutoRisk(raw);
-        String riskLevel = hasText(raw.riskLevel())
+        AuditRiskLevel riskLevel = raw.riskLevel() != null
                 ? raw.riskLevel()
-                : autoRisk.level().name();
+                : autoRisk.level();
         String guardrailType = hasText(raw.guardrailType()) ? raw.guardrailType() : autoRisk.guardrailType();
         String guardrailDetail = hasText(raw.guardrailDetail()) ? raw.guardrailDetail() : autoRisk.detail();
 
@@ -197,7 +200,7 @@ public class AuditReporter implements AutoCloseable {
                 raw.totalTokens(),
                 raw.estimatedCost(),
                 raw.latencyMs(),
-                hasText(raw.status()) ? raw.status() : "SUCCESS",
+                raw.status() != null ? raw.status() : AuditStatus.SUCCESS,
                 AuditSanitizer.truncate(raw.errorMessage(), 1000),
                 raw.approvalStatus(),
                 raw.approverId(),
@@ -219,7 +222,7 @@ public class AuditReporter implements AutoCloseable {
      * @return 风险评估结果
      */
     private AuditRiskAssessment resolveAutoRisk(AgentAuditEventRequest raw) {
-        if (hasText(raw.riskLevel())) {
+        if (raw.riskLevel() != null) {
             return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
         }
         String stepType = raw.stepType() != null ? raw.stepType().trim().toUpperCase() : "";
@@ -253,8 +256,8 @@ public class AuditReporter implements AutoCloseable {
             if (isValidTraceId(swTid)) {
                 return swTid;
             }
-        } catch (LinkageError | RuntimeException ignored) {
-            // SkyWalking agent not attached
+        } catch (LinkageError | RuntimeException ex) {
+            log.debug("SkyWalking TraceContext unavailable in AuditReporter: {}", ex.getMessage());
         }
         if (reqCtx != null && isValidTraceId(reqCtx.traceId())) {
             return reqCtx.traceId();

@@ -3,6 +3,7 @@ package com.cudx.cloud.job.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -198,7 +199,7 @@ public class JobInfoServiceImpl implements JobInfoService {
         JobInfoEntity entity = getById(id);
         UserContext user = UserContextHolder.get();
         UUID triggerUserId = parseUuid(user != null ? user.userId() : null);
-        return dispatcher.dispatch(entity, "MANUAL", overrideParam, triggerUserId, 0);
+        return dispatcher.dispatch(new JobDispatcher.DispatchCommand(entity, JobTriggerType.MANUAL, overrideParam, triggerUserId, 0));
     }
 
     @Override

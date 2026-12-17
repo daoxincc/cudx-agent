@@ -3,7 +3,9 @@ package com.cudx.cloud.notify.controller;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeInboxItemVO;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.notify.enums.NoticeTargetType;
 import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.common.api.PageResult;
@@ -160,9 +162,9 @@ public class NotifyController {
                 user.tenantId(),
                 activeOrgId,
                 null,
-                request.category(),
-                request.level(),
-                NoticeChannel.INBOX.name(),
+                NoticeCategory.parseOrDefault(request.category()),
+                NoticeLevel.parseOrDefault(request.level()),
+                NoticeChannel.INBOX,
                 request.title(),
                 request.content(),
                 targets,
