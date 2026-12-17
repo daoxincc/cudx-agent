@@ -1,7 +1,11 @@
 package com.cudx.cloud.workflow.engine.model;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 流程画布 DAG 完整结构定义（对应 {@code graph_json}）。
@@ -69,6 +73,32 @@ public record WorkflowGraph(
         return edges.stream()
                 .filter(e -> targetNodeId.equals(e.target()))
                 .toList();
+    }
+
+    /**
+     * 沿入边反向遍历（BFS），获取严格位于指定节点上游的全部祖先节点 ID 集合（不含自身）。
+     *
+     * @param nodeId 当前节点 ID
+     * @return 上游祖先节点 ID 集合
+     */
+    public Set<String> findAncestorNodeIds(String nodeId) {
+        Set<String> ancestors = new LinkedHashSet<>();
+        if (edges == null || nodeId == null || nodeId.isBlank()) {
+            return ancestors;
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(nodeId);
+        while (!queue.isEmpty()) {
+            String curr = queue.poll();
+            for (WorkflowEdge edge : edges) {
+                if (curr.equals(edge.target()) && edge.source() != null && !edge.source().equals(nodeId)) {
+                    if (ancestors.add(edge.source())) {
+                        queue.add(edge.source());
+                    }
+                }
+            }
+        }
+        return ancestors;
     }
 
     /**

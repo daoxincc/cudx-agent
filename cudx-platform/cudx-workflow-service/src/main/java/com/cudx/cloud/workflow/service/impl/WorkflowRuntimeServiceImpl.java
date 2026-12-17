@@ -243,7 +243,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         WorkflowGraph graph = workflowEngine.parseGraph(graphJson);
 
         Map<String, String> fieldPermissions = resolveDetailFieldPermissions(
-                user, instance, taskId, new DetailPermissionContext(formSchema, graph, tasks));
+                user, instance, taskId, new DetailPermissionContext(formSchema, graph, executions, tasks));
 
         Map<String, Object> rawFormData = readJsonMap(instance.getFormData());
         Map<String, Object> maskedFormData = workflowFormService.maskHiddenFields(rawFormData, fieldPermissions);
@@ -849,18 +849,18 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     private record DetailPermissionContext(
             String formSchema,
             WorkflowGraph graph,
+            List<WfNodeExecutionEntity> executions,
             List<WfTaskEntity> tasks
     ) {}
 
     /**
      * 按查看身份与节点解析表单字段权限：
-     * 1. 传入了当前用户（或管理员）的任务 taskId：
+     * 1. 传入了当前用户（或管理员）的任务 taskId（我的待办 / 我已处理）：
      *    - 待办（PENDING）按该节点原始权限（支持 EDIT/REQUIRED/READONLY/HIDDEN）；
      *    - 已办/历史任务按该节点可见性权限（严格保留 HIDDEN，其余降级为 READONLY）。
-     * 2. 未传 taskId（查看进度 / 抄送 / 流程监控）：
-     *    - 具备流程监控权限（管理员或 menu:workflow:instances）看全量只读；
-     *    - 发起人或抄送人按 START 节点可见性（保留 HIDDEN，其余降级为 READONLY）；
-     *    - 仅参与审批的普通用户按其最近处理的审批节点可见性（保留 HIDDEN，其余降级为 READONLY）。
+     * 2. 未传 taskId（流程查看页面：我发起的 / 抄送我的 / 流程监控）：
+     *    - 按已流转完成的历史表单节点（START / APPROVAL 且 status = COMPLETED）取字段可见/可编辑并集，全部渲染为 READONLY；
+     *      在所有历史已完成节点中均为 HIDDEN 的字段保持隐藏并脱敏。
      */
     private Map<String, String> resolveDetailFieldPermissions(
             UserContext user,
@@ -884,31 +884,52 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
         }
 
-        boolean hasMonitorPerm = isAdmin(user)
-                || (user.permissions() != null && user.permissions().contains("menu:workflow:instances"));
-        if (hasMonitorPerm) {
-            return workflowFormService.resolvePermissionNames(
-                    ctx.formSchema(), ctx.graph(), null, FieldPermission.READONLY);
-        }
+        return resolveCompletedNodesUnionPermissions(ctx);
+    }
 
-        boolean isStarter = user.userId() != null && user.userId().equals(instance.getStarterId());
-        if (!isStarter && ctx.tasks() != null) {
-            String lastTaskNodeId = null;
-            for (WfTaskEntity task : ctx.tasks()) {
-                if (user.userId() != null && user.userId().equals(task.getAssigneeId())) {
-                    lastTaskNodeId = task.getNodeId();
+    /**
+     * 计算所有历史已完成表单节点（START / APPROVAL 且 status = COMPLETED）配置为“可见/可编辑”的字段并集，
+     * 并将结果统一降级为 READONLY（未开放字段保持 HIDDEN）。
+     */
+    private Map<String, String> resolveCompletedNodesUnionPermissions(DetailPermissionContext ctx) {
+        Set<String> completedFormNodeIds = new LinkedHashSet<>();
+        if (ctx.executions() != null) {
+            for (WfNodeExecutionEntity exec : ctx.executions()) {
+                if (!"COMPLETED".equalsIgnoreCase(exec.getStatus())) {
+                    continue;
+                }
+                if (WorkflowNodeType.START.name().equalsIgnoreCase(exec.getNodeType())
+                        || WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(exec.getNodeType())) {
+                    if (exec.getNodeId() != null && !exec.getNodeId().isBlank()) {
+                        completedFormNodeIds.add(exec.getNodeId());
+                    }
                 }
             }
-            if (lastTaskNodeId != null) {
-                Map<String, String> perms = workflowFormService.resolvePermissionNames(
-                        ctx.formSchema(), ctx.graph(), lastTaskNodeId, FieldPermission.READONLY);
-                return downgradeNonHiddenToReadonly(perms);
-            }
+        }
+        if (completedFormNodeIds.isEmpty()) {
+            Map<String, String> startPerms = workflowFormService.resolveStartPermissionNames(
+                    ctx.formSchema(), ctx.graph());
+            return downgradeNonHiddenToReadonly(startPerms);
         }
 
-        Map<String, String> startPerms = workflowFormService.resolveStartPermissionNames(
-                ctx.formSchema(), ctx.graph());
-        return downgradeNonHiddenToReadonly(startPerms);
+        Map<String, String> unionPerms = new LinkedHashMap<>();
+        for (String nodeId : completedFormNodeIds) {
+            FieldPermission defaultPerm = isStartNode(ctx.graph(), nodeId)
+                    ? FieldPermission.EDIT
+                    : FieldPermission.READONLY;
+            Map<String, String> nodePerms = workflowFormService.resolvePermissionNames(
+                    ctx.formSchema(), ctx.graph(), nodeId, defaultPerm);
+            for (Map.Entry<String, String> entry : nodePerms.entrySet()) {
+                String field = entry.getKey();
+                boolean visible = !FieldPermission.HIDDEN.name().equalsIgnoreCase(entry.getValue());
+                if (visible) {
+                    unionPerms.put(field, FieldPermission.READONLY.name());
+                } else {
+                    unionPerms.putIfAbsent(field, FieldPermission.HIDDEN.name());
+                }
+            }
+        }
+        return unionPerms;
     }
 
     private Map<String, String> downgradeNonHiddenToReadonly(Map<String, String> perms) {
@@ -1164,6 +1185,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             if (specificId.equals(task.getNodeId())) {
                 throw new BusinessException(400, "驳回目标节点不能是当前审批节点自身");
             }
+            Set<String> ancestors = graph.findAncestorNodeIds(task.getNodeId());
+            if (!ancestors.contains(specificId)) {
+                throw new BusinessException(400, "配置的指定驳回节点必须是当前节点的上游节点");
+            }
             WorkflowGraph.WorkflowNode specificNode = graph.findNode(specificId);
             if (specificNode == null) {
                 throw new BusinessException(400, "配置的指定驳回节点在当前流程版本中不存在");
@@ -1171,12 +1196,16 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             return specificNode;
         }
 
-        // USER_SELECT：用户自选（若配置了 rejectSelectableNodeIds 则强制在指定范围内校验）
+        // USER_SELECT：用户自选（必须是上游已执行节点，且若配置了 rejectSelectableNodeIds 则强制在指定范围内）
         if (requestedTargetId == null || requestedTargetId.isBlank()) {
             throw new BusinessException(400, "请选择驳回退回的目标节点");
         }
         if (requestedTargetId.equals(task.getNodeId())) {
             throw new BusinessException(400, "驳回目标节点不能是当前审批节点自身");
+        }
+        Set<String> ancestors = graph.findAncestorNodeIds(task.getNodeId());
+        if (!ancestors.contains(requestedTargetId)) {
+            throw new BusinessException(400, "驳回目标只能是当前节点的上游节点");
         }
         WorkflowGraph.WorkflowNode targetNode = graph.findNode(requestedTargetId);
         if (targetNode == null) {

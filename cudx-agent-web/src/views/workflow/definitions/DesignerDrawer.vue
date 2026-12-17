@@ -552,12 +552,30 @@ async function handleSaveDraft(): Promise<boolean> {
   }
 }
 
+/** 沿连线入边反向 BFS，获取严格位于 nodeId 上游的所有祖先节点 ID（不含自身） */
+function getAncestorNodeIds(nodeId: string): Set<string> {
+  const ancestors = new Set<string>()
+  const queue: string[] = [nodeId]
+  while (queue.length > 0) {
+    const curr = queue.shift()!
+    for (const edge of edges.value) {
+      if (edge.target === curr && edge.source && edge.source !== nodeId && !ancestors.has(edge.source)) {
+        ancestors.add(edge.source)
+        queue.push(edge.source)
+      }
+    }
+  }
+  return ancestors
+}
+
 const rejectCandidateNodes = computed(() => {
   const currentId = selectedNode.value?.id
+  if (!currentId) return []
+  const ancestorIds = getAncestorNodeIds(currentId)
   const list = nodes.value
     .filter(
       (n) =>
-        n.id !== currentId &&
+        ancestorIds.has(n.id) &&
         (n.data?.nodeType === 'START' || n.data?.nodeType === 'APPROVAL')
     )
     .map((n) => ({
@@ -574,12 +592,28 @@ const rejectCandidateNodes = computed(() => {
 
 async function handlePublish() {
   if (!activeDef.value) return
-  const existingIds = new Set(nodes.value.map((n) => n.id))
   for (const n of nodes.value) {
-    if (n.data?.nodeType === 'APPROVAL' && n.data?.config?.rejectStrategy === 'SPECIFIC') {
+    if (n.data?.nodeType !== 'APPROVAL') continue
+    const strategy = n.data?.config?.rejectStrategy
+    const ancestors = getAncestorNodeIds(n.id)
+    if (strategy === 'SPECIFIC') {
       const tid = n.data.config.rejectTargetNodeId
-      if (!tid || !existingIds.has(tid)) {
-        ElMessage.warning(`审批节点「${n.data.label || n.id}」配置了“驳回到指定节点”，请先选择有效的目标节点`)
+      if (!tid || !ancestors.has(tid)) {
+        ElMessage.warning(
+          `审批节点「${n.data.label || n.id}」配置了“驳回到指定节点”，请选择有效的上游目标节点`
+        )
+        selectedNodeId.value = n.id
+        rightTab.value = 'node'
+        return
+      }
+    } else if (strategy === 'USER_SELECT' && Array.isArray(n.data?.config?.rejectSelectableNodeIds)) {
+      const invalid = (n.data.config.rejectSelectableNodeIds as string[]).filter(
+        (id) => !ancestors.has(id)
+      )
+      if (invalid.length > 0) {
+        ElMessage.warning(
+          `审批节点「${n.data.label || n.id}」的允许驳回范围包含非上游节点，请重新确认`
+        )
         selectedNodeId.value = n.id
         rightTab.value = 'node'
         return
@@ -756,11 +790,12 @@ defineExpose({ open })
                   </el-form-item>
                   <el-form-item
                     v-if="selectedNode.data.config.rejectStrategy === 'SPECIFIC'"
-                    label="指定驳回目标节点"
+                    label="指定驳回目标节点（仅限上游节点）"
                   >
                     <el-select
                       v-model="selectedNode.data.config.rejectTargetNodeId"
-                      placeholder="请选择驳回目标节点"
+                      placeholder="请选择上游驳回目标节点"
+                      no-data-text="请先在画布中连接上游节点"
                       style="width: 100%"
                     >
                       <el-option
@@ -773,7 +808,7 @@ defineExpose({ open })
                   </el-form-item>
                   <el-form-item
                     v-if="selectedNode.data.config.rejectStrategy === 'USER_SELECT'"
-                    label="允许驳回范围（留空不限，支持全部历史节点）"
+                    label="允许驳回范围（仅限上游节点，留空表示不限）"
                   >
                     <el-select
                       v-model="selectedNode.data.config.rejectSelectableNodeIds"
@@ -781,7 +816,8 @@ defineExpose({ open })
                       clearable
                       collapse-tags
                       collapse-tags-tooltip
-                      placeholder="不限（默认允许驳回至全部历史节点）"
+                      placeholder="不限（默认允许驳回至全部已走过的上游节点）"
+                      no-data-text="请先在画布中连接上游节点"
                       style="width: 100%"
                     >
                       <el-option

@@ -149,21 +149,14 @@ const returnableNodes = computed(() => {
       : []
   }
 
-  // USER_SELECT：配置了范围时严格按范围过滤；未配置时允许全部已走过的历史 START / APPROVAL 节点
-  if (selectableNodeIds.length > 0) {
-    const allowed = new Set(selectableNodeIds)
-    const list = parsedGraphNodes.value
-      .filter((n) => n.id !== currentId && allowed.has(n.id))
-      .map((n) => ({ nodeId: n.id, nodeName: n.label || n.id, nodeType: n.type }))
-    list.sort((a, b) => (a.nodeType === 'START' ? -1 : b.nodeType === 'START' ? 1 : 0))
-    return list
-  }
-
+  // USER_SELECT：仅允许本实例已走过的上游历史 START / APPROVAL 节点；若配置了范围则再取交集
+  const allowed = selectableNodeIds.length > 0 ? new Set(selectableNodeIds) : null
   const seen = new Set<string>()
   const list: Array<{ nodeId: string; nodeName: string; nodeType: string }> = []
   for (const exec of detail.value?.executions || []) {
     if (exec.nodeId === currentId) continue
     if (exec.nodeType !== 'START' && exec.nodeType !== 'APPROVAL') continue
+    if (allowed && !allowed.has(exec.nodeId)) continue
     if (!seen.has(exec.nodeId)) {
       seen.add(exec.nodeId)
       list.push({ nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType })
