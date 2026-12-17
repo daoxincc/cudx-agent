@@ -2,7 +2,7 @@
 
 # CUDX Agent
 
-**企业级微服务通用自主 AI Agent 平台**
+**企业级微服务自主 AI Agent 平台**
 
 [![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
@@ -19,90 +19,83 @@
 
 ## 项目简介
 
-**CUDX Agent** 是一套面向企业生产场景设计的微服务自主 AI Agent 平台。项目基于 **Java 21 + Spring Boot 4.2 + Spring Cloud / Alibaba 2025.1 + Spring Security 7 OAuth2 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + PostgreSQL 18 (`pgvector`) + Redis 7 + MinIO + Vue 3 (`vue-element-plus-x`)** 构建，将多模型统一治理、混合检索知识库（RAG）、实时联网搜索、受控技能（Skill）授权、标准 OAuth2/OIDC 认证中心、统一对象存储、站内信实时通知中心、精细化 RBAC 权限体系与合规级审计中心整合为开箱即用的完整产品。
+**CUDX Agent** 是一套面向企业生产场景设计的微服务自主 AI Agent 平台。项目基于 **Java 21 + Spring Boot 4.2 + Spring Cloud / Alibaba 2025.1 + Spring Security 7 OAuth2 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + PostgreSQL 18 (`pgvector`) + Redis 7 + MinIO + Vue 3 (`vue-element-plus-x` / Vue Flow)** 构建，将 **多 Agent 应用管理与版本发布、Prompt 工坊、长期语义记忆与富结构对话工作台、多模型全生命周期治理、安全异步多格式 Hybrid RAG** 与 **八大企业级平台底座**（OAuth2/OIDC 认证、多组织五级数据权限 RBAC、统一对象存储、站内信实时通知、合规防篡改审计、分布式定时任务、统一 DAG 工作流审批引擎、外部接口多协议集成中心）深度融合为开箱即用的完整产品。
 
-> 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md)。
+> 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md) 及顶层约束入口 [AGENTS.md](AGENTS.md)。
 
 ---
 
 ## 核心特性
 
-### 1. 自主 Agent 对话工作台
-- **多轮上下文与流式体验**：内置多轮对话上下文窗口、SSE 流式输出与签收回执（`ack`）、深度思考（Thinking）过程分离展示、实时中断取消。
-- **会话与模型控制**：支持会话置顶/重命名/删除、运行时动态切换对话模型、使用 `/` 快捷挂载已授权的 Agent 技能（自动同步标签与上下文）。
+### 1. 多 Agent 应用工作台、Prompt 工坊与三级记忆闭环
+- **多 Agent 应用管理与不可变发布**：控制面支持创建与配置多个垂直领域 Agent 应用（绑定对话模型、Prompt 模板版本、知识库集合、受控技能、记忆与联网开关、开场白与推荐问题），采用 **草稿编排 + 不可变版本发布** 机制，并支持按租户/组织可见性与角色白名单（`role_asset_grant`）精确授权；对话工作台顶栏可一键切换已发布 Agent 应用。
+- **Prompt 工坊**：提供 Prompt 模板目录、系统/用户提示词编辑器、`{{variable}}` 变量自动识别与在线渲染预览、不可变版本历史及一键发布/回滚。
+- **长期语义记忆与富结构落库**：激活 `long_term_memory` 与会话 `rolling_summary`，支持对话前按用户与 Agent 自动召回相关记忆、对话后异步提炼高价值偏好/事实；前端提供「我的记忆」透明可控抽屉（随时查看、编辑或遗忘）；消息流式结束时将 `thought_steps`（思考链）与 `citations`（引用来源）完整落库，刷新页面 100% 还原。
+- **流式交互体验**：内置多轮上下文窗口、SSE 签收回执（`ack`）、深度思考（Thinking）过程分离展示、实时中断取消（带归属鉴权防越权中止）、会话置顶/重命名/删除与 `/` 快捷挂载受控技能。
 
-### 2. 多模型统一接入与治理
-- **多协议兼容**：统一管理 OpenAI 兼容协议模型与本地 Ollama 服务，支持按供应商/模型维度配置默认模型与上下文窗口。
-- **能力自动探测**：一键同步本地 Ollama 模型清单并自动探测 `tools` / `thinking` / `embedding` 等能力标记，运行期统一向 Agent 引擎下发配置。
+### 2. 模型控制面全生命周期治理与单价计量
+- **全生命周期管理与静态加密**：统一纳管 OpenAI 兼容协议与本地 Ollama 供应商及模型（`CHAT` / `EMBEDDING` / `RERANK`），支持增删改查、启停开关、连通性探活（自动刷新 `UP`/`DOWN` 状态与响应延迟）、一键设为同用途默认模型；API Key 采用 **AES-256-GCM 静态加密**落库，内部配置接口迁至 `/api/v1/models/internal/**` 并由网关阻断外部访问。
+- **能力探测与单价计费**：一键同步本地 Ollama 模型清单并自动探测 `tools` / `thinking` / `embedding` 能力标记；支持配置输入/输出/缓存单价（每千 Token）、币种及 RPM/TPM 限流，运行期依据真实单价精准核算对话成本并上报审计轨迹。
 
-### 3. 混合检索知识库（RAG）与联网搜索
-- **多格式解析与切块**：支持 PDF / Markdown / TXT / HTML 文档解析，内置递归、Markdown 结构、分句、自定义分隔符等多种切块策略。
-- **RRF 混合检索**：基于 PostgreSQL 18 `pgvector` + `tsvector` + `pg_trgm` 实现语义向量与关键词倒数排名融合（RRF）检索。
-- **自托管联网搜索**：集成 SearXNG 搜索引擎与可选 Crawl4AI 无头浏览器抓取（无浏览器环境自动降级为 Jsoup）。
+### 3. 企业级安全异步 Hybrid RAG 与联网搜索
+- **多格式异步解析与动态向量模型**：基于 Apache PDFBox + Apache POI 支持 **PDF / Word (`.docx`) / Excel (`.xlsx`) / PPT (`.pptx`) / Markdown / HTML / 纯文本** 解析，提供递归、父子分块（Parent-Child）、Markdown 结构、段落/自定义分隔符、固定滑窗 5 种切片策略；知识库上传默认进入虚拟线程异步解析管线（`PENDING → PARSING → READY/FAILED`），支持联动 `cudx-file-service` 绑定原件关联，并按知识库配置动态绑定 `EMBEDDING` / `RERANK` 模型（兼容 OpenAI `/v1/embeddings` 与本地 Ollama `/api/embed`）。
+- **权限强隔离混合检索**：基于 PostgreSQL 18 `pgvector` + `tsvector` + `pg_trgm` 实现语义与关键词并行召回及 RRF 融合精排；SQL 层与 Service 层强制校验 `tenant_id` 与五级数据权限（`DataScopeValidator`），杜绝跨租户/跨组织检索越权。
+- **受控联网搜索与三重 SSRF 防护**：内置隐私聚合搜索引擎与可选无头浏览器抓取，全部外部地址、自定义 Rerank 与模型端点均通过 `UrlSafetyValidator` 执行严格 SSRF 校验并禁止重定向绕过。
 
-### 4. 标准 OAuth2 / OIDC 认证、多组织任职 RBAC 与字段级加解密
-- **标准 OAuth2 / OIDC 授权中心**：基于 Spring Security 7 独立建设 `cudx-auth-service`，支持 `authorization_code`（PKCE）、`refresh_token`、`client_credentials` 及前端兼容登录；采用 **RS256 非对称签名 + JWKS 公钥发现**，结合 Redis 托管令牌与在线会话状态，支持单点即时登出与管理员强制踢下线；前端内置双 Token 静默无感刷新与 `/oauth2/callback` PKCE 回调页。
-- **身份/组织切换模式与五级数据权限**：引入 `sys_user_assignment`（用户 × 组织 × 角色/岗位）任职模型与 `sys_role_org_scope`，支持一人多组织任职并在顶栏通过 `POST /api/v1/auth/switch-org` 实时切换激活组织（立即撤销旧 `jti` 并重签绑定目标组织的 RS256 Token，同时持久化 `last_active_org_id` 以便下次登录默认恢复；若原组织被撤销则自动回退至首个有效组织，无组织时平滑引导至 `/no-org` 提示页）；功能权限与五级数据权限（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）按激活组织精确生效，并随网关可信头零 RPC 透传至各下游微服务。
-- **统一字段级请求加解密**：前端基于 Axios 拦截器与 Web Crypto API（`RSA-OAEP-256`，超长明文自动切换 `RSA-OAEP + AES-256-GCM` 混合加密），接口仅需声明 `X-Encrypt-Fields` 请求头即可自动加密敏感字段（密码、API Key 等）；网关层基于 Redis 共享密钥对自动透明解密并在密钥轮转时自动重试，下游业务代码零感知。
-- **动态路由、组织树与受控技能隔离**：完整覆盖用户、角色、菜单树、按钮权限与多级组织树（`parent_ids` 祖先路径 + Redis 负责人名称缓存）；按角色粒度对 Agent 技能赋权，前端对终端用户完全屏蔽 Nacos 等底层基础设施细节。
+### 4. 企业级八大平台底座（`cudx-platform`）
+- **标准 OAuth2 / OIDC 认证与字段级加解密（`cudx-auth-service`）**：基于 Spring Security 7 实现 `authorization_code`（PKCE）/ `refresh_token` / `client_credentials`、RS256 + JWKS 公钥发现、Redis 在线会话托管与强踢下线；全站支持 `X-Encrypt-Fields` 声明式字段级前端加密（RSA-OAEP-256 + AES-256-GCM）与网关透明解密。
+- **多组织任职 RBAC 与五级数据权限（`cudx-system-service`）**：支持一人多组织任职（`sys_user_assignment`）与顶栏实时切换组织（`switch-org` 重签 Token），五级数据权限（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）零 RPC 透传下游；覆盖用户、角色、动态菜单/按钮树、组织机构树与系统字典。
+- **统一 DAG 工作流引擎（`cudx-workflow-service`）**：集成 Vue Flow 可视化流程设计器与动态表单，支持业务审批流（会签/或签/抄送/转办）与 AI 节点（LLM / RAG / Skill）混合编排，内置 `WorkflowEventListener` 跨服务事件监听与回调日志（`wf_listener_log`）。
+- **外部接口多协议集成中心（`cudx-integration-service`）**：统一纳管企业外部 REST / SOAP 系统接口、凭据鉴权代理与全量调用日志（`int_invoke_log`），为 Agent 调用外部业务系统提供安全通道。
+- **分布式定时任务中心（`cudx-job-service`）**：支持 Cron 表达式调度、分片/路由策略、跨服务声明式执行器发现与任务执行日志追踪。
+- **统一文件中心（`cudx-file-service`）**：基于 MinIO 提供中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开预览与业务单据关联（`FileBizRelationClient`）。
+- **可插拔站内信通知中心（`cudx-notify-service`）**：默认基于 Redis Stream 消费组异步削峰 + `biz_event_id` 幂等去重 + SSE 实时推送与 Redis Pub/Sub 跨实例广播，前端顶栏 `BizNotifyBell` 实时提醒。
+- **防篡改合规审计中心（`cudx-audit-service`）**：Append-Only 存储 + SHA-256 哈希链校验、`@DataChangeAudit` + `AuditSqlCaptureInterceptor` 自动采集脱敏 SQL 与前后快照 Diff、Agent 全链路轨迹与风险告警、冷热归档与带水印导出。
 
-### 5. 统一对象存储、站内信通知中心与合规级审计中心
-- **统一文件中心（MinIO）**：独立 `cudx-file-service` 提供服务端中转上传、预签名 PUT 客户端直传与 SHA-256 秒传、预签名下载、公开文件免登录预览与元数据治理；内置 `file_biz_relation` 业务关联中间表与内部声明式 `FileBizRelationClient`（支持增量绑定、全量替换、解绑、单查与批量防 N+1 查询）。
-- **可插拔站内信通知中心（Redis Stream + SSE）**：独立 `cudx-notify-service`（`8099`）与 `cudx-notify-api` 提供传输层解耦的 `NoticeSender` 抽象，默认基于 **Redis Stream**（`XADD` / `XREADGROUP` / `XACK` 消费组 + `biz_event_id` 幂等去重）异步削峰，支持一键降级为 `@HttpExchange` 同步直连，并预留无缝切换 RocketMQ / RabbitMQ / Kafka 扩展点；结合 **SSE 长连接** 与 **Redis Pub/Sub 跨实例广播**，在前端顶栏 `BizNotifyBell` 实现实时未读数推送、通知弹窗、抽屉收件箱与定向发送（支持按用户 / 组织 / 角色 / 全员投递）。
-- **防篡改审计存储**：采用 Append-Only（仅追加）设计与 SHA-256 哈希链校验，屏蔽常规增删改入口，支持冷热归档与带水印的 CSV/JSON 合规导出。
-- **数据变更审计（AOP 极简注解 + MyBatis SQL 拦截联动）**：业务方法只需标注 `@DataChangeAudit("变更原因")` 即可按需启用，未标注方法拦截器直接零开销跳过；底层 `AuditSqlCaptureInterceptor` 自动提取业务表名、操作类型、主键、影响行数及脱敏后的完整执行 SQL（脱敏词表外置至 `cudx.audit.sanitizer.*` 配置），高敏操作支持 `snapshot = true` 在同一事务内按需补采变更前后行快照与字段级 Diff，事务 `afterCommit` 后经虚拟线程异步上报并绑定 `trace_id` / 客户端 IP / 操作主体。
-- **Agent 全链路轨迹**：按 `session_id → turn_id → step_id` 追踪推理过程、工具/MCP 调用、模型 Token 消耗与成本、Prompt 与 ToolCall 双入口风险分级、护栏拦截及实时异常告警。
-
-### 6. 生产级工程与可观测性
-- **多级 Maven 分层与域内 API 契约解耦**：后端按 `cudx-framework`（基础组件）/ `cudx-gateway`（统一网关）/ `cudx-platform`（平台底座）/ `cudx-ai`（AI 核心）/ `cudx-biz`（外围业务扩展）清晰分层，三大业务域各自内聚 `cudx-platform-api`、`cudx-ai-api`、`cudx-biz-api` 契约聚合模块（共 **25 个 Maven 模块**），严格锁死单向依赖方向；采用 Maven CI-Friendly `${revision}` + `flatten-maven-plugin` 统一管理全模块版本号。
-- **统一公共 Starter、全栈东八区与 P6Spy SQL 日志**：沉淀 `cudx-common` 与 `cudx-common-mybatis`，统一响应封装、全局异常处理（含 Servlet SSE 断连静默保护 + WebFlux）、全局 `Asia/Shanghai` 东八区时区与 Jackson 3 / PostgreSQL `TIMESTAMPTZ` 统一 `+08:00` 处理、配置化审计脱敏（`cudx.audit.sanitizer.*`）、五级数据权限辅助器（`DataScopeHelper` / `DataScopeValidator`）、分页、`UUID` 类型处理与 `AuditSqlCaptureInterceptor`；开发态通过 `@Profile("!prod")` 注入 **P6Spy 3.9** 无侵入输出完整参数与执行耗时的 SQL 日志，生产态零代理开销。
-- **声明式服务调用与外置配置化网关**：内部微服务间全面采用 Spring Framework 7 原生 `@HttpExchange` + `@ImportHttpServices`（统一扫描 `com.cudx.cloud.**.client` 并自动挂载 LoadBalancer）；网关请求白名单与内网禁止路径完全外置到 `cudx.auth.whitelist` / `cudx.auth.blocked-internal-paths` 配置。
-- **现代 PostgreSQL 18 实践**：全库零物理外键，全量 **8 个 Schema / 27 张表**统一采用 PostgreSQL 18 原生 `uuidv7()` 与应用层 `UuidV7Util` 时间有序主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化。
-- **规范化前端工作台**：布局拆分为 `LayoutSidebar` / `LayoutHeader` / `LayoutMain` 并内置 `fade-transform` 路由切换动画；沉淀 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 平台组件与 `BizUserSelector`、`BizNotifyBell` 业务组件，全站采用零全局滚动条 Flex 架构。
-- **全链路 TraceId 与可选 SkyWalking**：网关透传真实客户端 IP 与 TraceId；挂载 SkyWalking Agent 时自动输出真实 TraceId，未挂载时自动降级为 Hutool 雪花算法 TraceId，贯穿全部微服务日志与审计记录。
+### 5. 生产级工程规范与可观测性
+- **两级 Maven 聚合与单向依赖**：全仓 **31 个 Maven 模块**，按 `cudx-framework` / `cudx-gateway` / `cudx-platform` / `cudx-ai` / `cudx-biz` 清晰分层，采用 CI-Friendly `${revision}` + `flatten-maven-plugin` 统一管理版本。
+- **公共 Starter 与全栈东八区**：`cudx-common` 与 `cudx-common-mybatis` 统一封装 `R` / `PageResult`、全局异常处理、内部 `@HttpExchange` 上下文自动透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper` 与开发态 P6Spy SQL 日志。
+- **现代 PostgreSQL 18 实践**：全库零物理外键，全量 **11 个 Schema / 47 张表**统一采用 PostgreSQL 18 原生 `uuidv7()` 与 `UuidV7Util` 主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化与增量同步。
+- **规范化前端工作台**：沉淀 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 与 `Biz*` 业务组件，全站零全局滚动条 Flex 架构，对终端用户严格屏蔽底层基础设施词汇。
 
 ---
 
 ## 系统架构
 
-采用 **「1 统一网关 + 8 平台与 AI 微服务 + 3 域内 API 契约层 + 2 公共 Starter + 1 Vue 3 工作台」** 多级分层架构：
+采用 **「1 统一网关 + 8 平台底座微服务 + 3 AI 核心微服务 + 3 域内 API 契约聚合层 + 2 公共 Starter + 1 Vue 3 工作台」** 架构：
 
 ```mermaid
 flowchart LR
-    Web["cudx-agent-web :5173<br/>Vue 3 + Element Plus X + Axios"] --> GW["cudx-gateway :8090<br/>RS256 JWKS / RSA 解密 / TraceId / RealIP / Knife4j"]
-
-    subgraph Platform["cudx-platform (平台基础服务层)"]
-        AUTH["cudx-auth-service :8098<br/>OAuth2 / OIDC / JWKS"]
-        SYS["cudx-system-service :8095<br/>RBAC / 动态菜单 / 组织机构"]
-        FILE["cudx-file-service :8097<br/>MinIO 统一文件存储"]
-        AUDIT["cudx-audit-service :8096<br/>数据审计 / Agent 轨迹 / 告警"]
-        NOTIFY["cudx-notify-service :8099<br/>站内信 / Redis Stream / SSE"]
-    end
+    Web["cudx-agent-web :5173<br/>Vue 3 + Element Plus X + Vue Flow"] --> GW["cudx-gateway :8090<br/>RS256 JWKS / RSA 解密 / 内网拦截 / TraceId / Knife4j"]
 
     subgraph AI["cudx-ai (AI 核心服务层)"]
-        ADMIN["cudx-platform-admin :8091<br/>模型供应商 / Ollama 同步"]
-        RT["cudx-agent-runtime :8092<br/>Agent 引擎 / 会话 / SSE / 技能"]
-        RAG["cudx-retrieval-service :8093<br/>知识库 / 混合检索 / 联网搜索"]
+        ADMIN["cudx-platform-admin :8091<br/>模型治理 / Agent 应用 / Prompt 工坊 / 角色资产授权"]
+        RT["cudx-agent-runtime :8092<br/>Agent 执行引擎 / 会话 / 长期记忆 / 富结构落库 / SSE"]
+        RAG["cudx-retrieval-service :8093<br/>权限隔离 Hybrid RAG / 异步多格式解析 / 联网搜索"]
     end
 
-    GW --> AUTH
-    GW --> SYS
-    GW --> FILE
-    GW --> AUDIT
-    GW --> NOTIFY
-    GW --> ADMIN
-    GW --> RT
-    GW --> RAG
+    subgraph Platform["cudx-platform (企业级平台底座)"]
+        AUTH["cudx-auth-service :8098<br/>OAuth2 / OIDC / JWKS"]
+        SYS["cudx-system-service :8095<br/>多组织 RBAC / 菜单 / 字典"]
+        FILE["cudx-file-service :8097<br/>MinIO 统一文件中心"]
+        AUDIT["cudx-audit-service :8096<br/>防篡改审计 / Agent 轨迹"]
+        NOTIFY["cudx-notify-service :8099<br/>站内信 / Redis Stream / SSE"]
+        JOB["cudx-job-service :8100<br/>分布式定时任务"]
+        WF["cudx-workflow-service :8110<br/>统一 DAG 工作流引擎"]
+        INT["cudx-integration-service :8111<br/>外部 API 多协议集成"]
+    end
 
-    AUTH -. "@HttpExchange" .-> SYS
+    GW --> AI
+    GW --> Platform
+
     RT -. "@HttpExchange" .-> ADMIN
-    RT -. "@HttpExchange" .-> SYS
     RT -. "@HttpExchange" .-> RAG
-    SYS & ADMIN & RT & RAG -. "异步上报" .-> AUDIT
-    SYS & AUDIT & RT -. "Redis Stream / MQ" .-> NOTIFY
+    RAG -. "@HttpExchange" .-> ADMIN
+    RAG -. "@HttpExchange" .-> FILE
+    AI -. "@HttpExchange / 异步上报" .-> SYS & AUDIT & NOTIFY
 
     subgraph Infra["基础设施 (Docker Compose)"]
-        PG[("PostgreSQL 18<br/>pgvector + 8 Schemas")]
+        PG[("PostgreSQL 18<br/>pgvector + 11 Schemas")]
         RD[("Redis 7<br/>Cache / Stream / PubSub")]
         NC["Nacos 3.3"]
         MINIO[("MinIO")]
@@ -115,27 +108,29 @@ flowchart LR
 
 | 模块 | 端口 | Schema | 职责 |
 | :--- | :---: | :--- | :--- |
-| `cudx-gateway` | `8090` | - | Spring Cloud Gateway 统一网关、RS256 JWKS 验签 + Redis 活跃会话校验、RSA/AES 字段级请求解密、配置化白名单与内网拦截、组织与数据权限头透传、真实 IP / TraceId、Knife4j 聚合文档、SSE 无缓冲透传 |
-| `cudx-auth-service` | `8098` | `auth_center` | 标准 OAuth2 / OIDC 授权中心（Spring Security 7）：`authorization_code` (PKCE) / `refresh_token` / `client_credentials` / 密码模式、RS256 JWKS、在线组织切换重签（`switch-org`）与 Redis 令牌撤销 |
-| `cudx-system-service` | `8095` | `system_admin` | 用户管理、多组织岗位任职（`sys_user_assignment`）、角色功能与五级数据权限（`sys_role_org_scope`）、动态菜单与按钮权限树、角色技能赋权、组织机构树、Redis 用户名缓存 |
-| `cudx-file-service` | `8097` | `file_storage` | 基于 MinIO 的统一对象存储服务：服务端中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开文件免登录预览、文件元数据与业务单据关联（`file_biz_relation`）治理 |
-| `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更（脱敏执行 SQL / 影响行数 / 可选前后快照与字段 Diff）审计、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
-| `cudx-notify-service` | `8099` | `notify_center` | 站内信通知中心：Redis Stream 消费组异步消费（预留 MQ 切换）、`biz_event_id` 幂等去重、多维度收件人展开（支持指定用户 / 全体成员）、SSE 实时推送 + Redis Pub/Sub 跨实例广播、收件箱已读/删除治理 |
-| `cudx-platform-admin` | `8091` | `platform_admin` | OpenAI 兼容 / 本地 Ollama 供应商与模型定义管理、Ollama 能力自动探测同步、运行期模型配置下发 |
-| `cudx-agent-runtime` | `8092` | `agent_runtime` | Agent 执行引擎、多轮对话上下文窗口、按激活组织隔离的会话持久化、SSE 流式输出与思考过程分离、受控技能与工具调用 |
-| `cudx-retrieval-service` | `8093` | `retrieval` | 知识库管理（按数据权限隔离）、多格式文档解析与切块、`pgvector` + `tsvector`/`pg_trgm` 混合检索、SearXNG/Crawl4AI 联网检索 |
-| `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部接口契约聚合层：含 `cudx-system-api`、`cudx-file-api`、`cudx-audit-api`（含 `@DataChangeAudit` 注解与 AOP 切面）、`cudx-notify-api`、`cudx-platform-admin-api`、`cudx-retrieval-api`，统一托管 `@HttpExchange` 声明式客户端、可插拔 `NoticeSender` 与跨服务 DTO |
-| `cudx-common` | - | - | 统一响应（`R`、`PageResult`）、全局异常（含 SSE 保护）、鉴权与权限拦截、数据权限校验、全局东八区与配置化审计脱敏（`AuditSanitizer`）、`AuditSqlCaptureContext`、公共枚举常量、双入口风险评估、`UuidV7Util`、`CudxBeanUtil`、`CudxTraceIdConverter`、OpenAPI 自动装配 |
-| `cudx-common-mybatis` | - | - | 公共持久层 Starter（PostgreSQL 分页拦截器、`AuditSqlCaptureInterceptor` 数据变更 SQL 自动采集、`DataScopeHelper` 数据权限查询辅助、`UUID` / 东八区 `OffsetDateTime` 类型处理器、HikariCP 时区初始化、`@Profile("!prod")` P6Spy 完整 SQL + 耗时日志） |
-| `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` 前端工作台（拆分式 Layout + 路由过渡动画、Axios 自动字段加密、顶栏组织切换与 `BizNotifyBell` 实时站内信、双 Token 无感刷新、OAuth2 PKCE 回调与 `Cudx*` / `Biz*` 通用组件） |
+| `cudx-gateway` | `8090` | - | Spring Cloud Gateway 统一网关、RS256 JWKS 验签 + Redis 活跃会话校验、RSA/AES 字段级请求解密、配置化白名单与内部路径阻断（`blocked-internal-paths`）、组织与数据权限头透传、Knife4j 聚合文档、SSE 无缓冲透传 |
+| `cudx-auth-service` | `8098` | `auth_center` | 标准 OAuth2 / OIDC 授权中心（Spring Security 7）：`authorization_code` (PKCE) / `refresh_token` / `client_credentials`、RS256 JWKS、在线组织切换重签（`switch-org`）与 Redis 令牌撤销 |
+| `cudx-system-service` | `8095` | `system_admin` | 用户管理、多组织任职（`sys_user_assignment`）、角色功能与五级数据权限、动态菜单与按钮权限树、角色技能赋权、组织机构树与系统字典 |
+| `cudx-file-service` | `8097` | `file_storage` | 基于 MinIO 的统一对象存储服务：中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开预览与业务单据关联治理 |
+| `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更审计（脱敏 SQL / 快照 Diff）、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
+| `cudx-notify-service` | `8099` | `notify_center` | 站内信通知中心：Redis Stream 消费组异步消费、`biz_event_id` 幂等去重、SSE 实时推送 + Redis Pub/Sub 跨实例广播 |
+| `cudx-job-service` | `8100` | `job_center` | 分布式定时任务调度中心：Cron 触发、分片/路由策略、执行器自动发现与任务执行日志 |
+| `cudx-workflow-service` | `8110` | `workflow_center` | 统一 DAG 工作流引擎：Vue Flow 审批流与 AI 节点编排、会签/或签/抄送、跨服务 `WorkflowEventListener` 回调与执行日志 |
+| `cudx-integration-service` | `8111` | `integration_center` | 外部接口集成中心：统一配置外部 REST/SOAP 端点、多鉴权方式代理调用与全量调用日志留痕 |
+| `cudx-platform-admin` | `8091` | `platform_admin` | AI 控制面：模型供应商/定义全生命周期治理（AES-256-GCM 加密、探活、单价、限流）、Agent 应用与版本发布、Prompt 工坊与不可变版本、统一角色资产授权（`role_asset_grant`） |
+| `cudx-agent-runtime` | `8092` | `agent_runtime` | AI 运行时引擎：多 Agent 配置加载、多轮上下文、SSE 流式输出与思考分离、长期语义记忆召回/提炼/管理、消息富结构落库（`thought_steps`/`citations`）、真实单价计费与受控技能/工具调用 |
+| `cudx-retrieval-service` | `8093` | `retrieval` | 企业级安全 Hybrid RAG：租户与五级数据权限强隔离检索、PDF/Office(docx/xlsx/pptx)/MD/HTML 异步解析切块、动态绑定 Embedding/Rerank 模型与受控联网搜索 |
+| `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部契约聚合层：含 `system` / `file` / `audit` / `notify` / `job` / `workflow` / `integration` / `platform-admin` / `retrieval` 共 9 个 `*-api` 模块，统一托管 `@HttpExchange` 客户端、强类型枚举与跨服务 DTO |
+| `cudx-common` / `cudx-common-mybatis` | - | - | 公共基础库与持久层 Starter（`R` / `PageResult`、鉴权与内部头透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper`、P6Spy 日志） |
+| `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` + Vue Flow 前端工作台 |
 
 ### 基础设施端口一览
 
 | 组件 | 镜像 | 默认端口 | 说明 |
 | :--- | :--- | :---: | :--- |
 | PostgreSQL 18 | `pgvector/pgvector:pg18` | `5432` | 默认库 `cudx_agent`，账号 `cudx / cudx123456` |
-| Redis 7 | `redis:7-alpine` | `6379` | AOF 持久化，用于用户名缓存、令牌会话托管、RSA 密钥共享、站内信 Redis Stream 队列与 Pub/Sub 实时广播 |
-| Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Skill Registry |
+| Redis 7 | `redis:7-alpine` | `6379` | AOF 持久化，用于缓存、令牌会话托管、RSA 密钥共享、站内信 Stream 与 Pub/Sub |
+| Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Registry |
 | MinIO | `minio/minio:latest` | `9000` / `9001` | 对象存储服务（API `9000` / 控制台 `9001`，默认账号 `cudxadmin / cudx123456`） |
 | SearXNG | `searxng/searxng:latest` | `8088` | 自托管隐私聚合搜索引擎 |
 | Crawl4AI（可选） | `unclecode/crawl4ai:latest` | `11235` | `--profile crawl` 启用，重 JS 网页抓取 |
@@ -148,11 +143,11 @@ flowchart LR
 | 类别 | 技术选型与版本 |
 | :--- | :--- |
 | **后端核心** | Java 21、Spring Boot `4.2.0`、Spring Cloud `2025.1.0`、Spring Cloud Alibaba `2025.1.0.0` |
-| **安全与认证** | Spring Security `7.2.0`（OAuth2 Authorization Server / OIDC）、Nimbus JOSE+JWT `10.9.1`（RS256 + JWKS）、RSA-OAEP-256 / AES-256-GCM 字段级加解密、Redis 在线会话托管 |
-| **AI 引擎** | Spring AI `2.1.0`、Spring AI Alibaba `2.1.0.1`、Nacos `3.3.0` AI Registry |
+| **安全与认证** | Spring Security `7.2.0`（OAuth2 / OIDC）、Nimbus JOSE+JWT `10.9.1`（RS256 + JWKS）、RSA-OAEP-256 / AES-256-GCM 加解密、SSRF 校验与 Redis 会话托管 |
+| **AI 与文档解析** | Spring AI `2.1.0`、Spring AI Alibaba `2.1.0.1`、Nacos `3.3.0` AI Registry、Apache PDFBox `3.0.4`、Apache POI `5.4.0`、Jsoup `1.18.3` |
 | **数据与存储** | PostgreSQL `18`（`pgvector` + `pg_trgm` + 原生 `uuidv7()`）、MyBatis-Plus `3.5.18.1`、P6Spy `3.9.1`、Redis `7`、MinIO `8.5.17` |
-| **前端工作台** | Vue `3.5.13`、TypeScript `5.8.2`、Vite `6.2.5`、Pinia `3.0.1`、Axios `1.22.0`、Element Plus `2.9.8`、vue-element-plus-x `1.3.0` |
-| **工程与观测** | Hutool Core `5.8.35`、Maven CI-Friendly `${revision}` + `flatten-maven-plugin`、SpringDoc `3.1.1` + Knife4j `4.5.0`、Logback（生产按天归档 365 天）、SkyWalking Toolkit `9.4.0` |
+| **前端工作台** | Vue `3.5`、TypeScript `5.8`、Vite `6`、Pinia `3`、Axios、Element Plus、`vue-element-plus-x`、Vue Flow |
+| **工程与观测** | Hutool Core `5.8.35`、Maven CI-Friendly `${revision}` + `flatten-maven-plugin`、SpringDoc + Knife4j、Logback、SkyWalking Toolkit `9.4.0` |
 
 ---
 
@@ -167,7 +162,7 @@ flowchart LR
 
 ### 1. 启动基础设施
 
-`cudx-postgres` 首次初始化时会自动执行统一幂等脚本 [deploy/postgres/init.sql](deploy/postgres/init.sql)，一次性完成扩展、**8 个 Schema、27 张表**、索引及初始种子数据（含默认账号、多组织任职关系、菜单权限、站内信发通知权限与 OAuth2 客户端）写入：
+`cudx-postgres` 首次初始化时会自动执行统一幂等脚本 [deploy/postgres/init.sql](deploy/postgres/init.sql)，一次性完成扩展、**11 个 Schema、47 张表**、索引及初始种子数据（含默认账号、多组织任职关系、菜单权限、工作流示例与 OAuth2 客户端）写入：
 
 ```bash
 cd deploy
@@ -190,20 +185,14 @@ mvn -B clean install -DskipTests
 
 随后按顺序启动各微服务（IDE 启动或 `java -jar`）：
 
-1. `CudxSystemApplication` (`8095`)
-2. `CudxAuthApplication` (`8098`)
-3. `CudxAuditApplication` (`8096`)
-4. `CudxFileApplication` (`8097`)
-5. `CudxNotifyApplication` (`8099`)
-6. `CudxPlatformAdminApplication` (`8091`)
-7. `CudxRetrievalApplication` (`8093`)
-8. `CudxAgentRuntimeApplication` (`8092`)
-9. `CudxGatewayApplication` (`8090`)
+1. 平台底座：`CudxSystemApplication` (`8095`) → `CudxAuthApplication` (`8098`) → `CudxAuditApplication` (`8096`) → `CudxFileApplication` (`8097`) → `CudxNotifyApplication` (`8099`) → `CudxJobApplication` (`8100`) → `CudxWorkflowApplication` (`8110`) → `CudxIntegrationApplication` (`8111`)
+2. AI 核心：`CudxPlatformAdminApplication` (`8091`) → `CudxRetrievalApplication` (`8093`) → `CudxAgentRuntimeApplication` (`8092`)
+3. 统一网关：`CudxGatewayApplication` (`8090`)
 
 > - **聚合接口文档（Knife4j）**：`http://localhost:8090/doc.html`
-> - **OAuth2 / OIDC 端点**（经网关暴露）：`http://localhost:8090/.well-known/openid-configuration`、`http://localhost:8090/oauth2/jwks`、`http://localhost:8090/oauth2/authorize`、`http://localhost:8090/oauth2/token`（内置客户端：`cudx-web`、`cudx-service-client`）
+> - **OAuth2 / OIDC 端点**（经网关暴露）：`http://localhost:8090/.well-known/openid-configuration`、`http://localhost:8090/oauth2/jwks`、`http://localhost:8090/oauth2/authorize`、`http://localhost:8090/oauth2/token`
 > - **开发模式（默认）**：通过 P6Spy 在控制台自动打印带完整参数与耗时的可执行 SQL 日志（含 `[TID:...]`）。
-> - **生产模式**：启动时追加 `--spring.profiles.active=prod`，启用按天切分、留存 365 天的文件日志并自动关闭 P6Spy SQL 代理。
+> - **生产模式**：启动时追加 `--spring.profiles.active=prod`，启用按天切分、留存 365 天的文件日志并自动关闭 P6Spy SQL 代理；**生产环境请务必通过环境变量覆盖** `CUDX_JWT_SECRET` 与 `CUDX_SECRET_MASTER_KEY`（`cudx.security.secret-master-key`）。
 
 ### 3. 启动前端工作台
 
@@ -245,30 +234,19 @@ docker build -f cudx-ai/cudx-retrieval-service/Dockerfile -t cudx-retrieval-serv
 镜像默认以 `SPRING_PROFILES_ACTIVE=prod` 启动，文件日志输出至容器内 `/app/logs`（按天切分、留存 365 天）：
 
 ```bash
-docker run -d --name cudx-system-service -p 8095:8095 \
+docker run -d --name cudx-platform-admin -p 8091:8091 \
   -v /data/cudx/logs:/app/logs \
   -e POSTGRES_HOST=host.docker.internal \
   -e REDIS_HOST=host.docker.internal \
   -e NACOS_SERVER_ADDR=host.docker.internal:8848 \
-  cudx-system-service:latest
+  -e CUDX_SECRET_MASTER_KEY=your-strong-32byte-master-key \
+  cudx-platform-admin:latest
 ```
 
 ### 3. 可选启用 SkyWalking 链路追踪
 
 - **默认模式（未挂载 Agent）**：网关通过 Hutool 雪花算法自动生成全链路 TraceId 并透传至下游微服务，`CudxTraceIdConverter` 自动在日志 `[TID:...]` 中打印该 TraceId，便于跨服务与审计轨迹关联检索。
-- **SkyWalking 模式**：挂载 `skywalking-agent` 目录并开启 `SKYWALKING_ENABLED=true` 后，日志 `[TID:...]` 自动切换为 SkyWalking 真实 TraceId：
-
-```bash
-docker run -d --name cudx-system-service -p 8095:8095 \
-  -v /data/cudx/logs:/app/logs \
-  -v /opt/skywalking-agent:/opt/skywalking-agent:ro \
-  -e SKYWALKING_ENABLED=true \
-  -e SW_AGENT_COLLECTOR_BACKEND_SERVICES=host.docker.internal:11800 \
-  -e POSTGRES_HOST=host.docker.internal \
-  -e REDIS_HOST=host.docker.internal \
-  -e NACOS_SERVER_ADDR=host.docker.internal:8848 \
-  cudx-system-service:latest
-```
+- **SkyWalking 模式**：挂载 `skywalking-agent` 目录并开启 `SKYWALKING_ENABLED=true` 后，日志 `[TID:...]` 自动切换为 SkyWalking 真实 TraceId。
 
 ---
 
@@ -276,37 +254,56 @@ docker run -d --name cudx-system-service -p 8095:8095 \
 
 ```text
 cudx-agent/
-├── cudx-framework/                    # 公共基础组件层（仅作为公共依赖库，不独立启动）
-│   ├── cudx-common/                   # 公共契约、鉴权、东八区时区、配置化审计脱敏、SQL 采集上下文、UuidV7Util、TraceId 转换器
-│   └── cudx-common-mybatis/           # 公共 MyBatis-Plus Starter（PG 分页 / AuditSqlCaptureInterceptor / DataScopeHelper / UUID & 时区 / P6Spy）
-├── cudx-gateway/                      # 统一网关（RS256 JWKS / RSA 字段解密 / 外置白名单 / TraceId / RealIP / WebFlux 异常处理）
-├── cudx-platform/                     # 平台基础服务层（跨业务通用底座）
-│   ├── cudx-platform-api/             # 平台底座内部 API 聚合（cudx-system-api / cudx-file-api / cudx-audit-api / cudx-notify-api）
-│   ├── cudx-auth-service/             # 标准 OAuth2 / OIDC 授权中心（RS256 JWKS + 在线组织切换 + Redis 令牌撤销）
-│   ├── cudx-system-service/           # 系统管理与多组织 RBAC（用户任职 / 角色五级数据权限 / 菜单 / 组织机构 / 技能授权）
-│   ├── cudx-file-service/             # 统一文件存储服务（MinIO 中转上传 / 预签名直传秒传 / 业务单据关联治理）
-│   ├── cudx-audit-service/            # 合规审计中心（数据变更 Diff / Agent 轨迹 / 告警 / 归档导出）
-│   └── cudx-notify-service/           # 站内信通知中心（Redis Stream 异步消费 / SSE 实时推送 / Redis Pub/Sub 广播）
+├── cudx-framework/                    # 公共基础组件层（不独立启动）
+│   ├── cudx-common/                   # 统一响应、鉴权与内部头透传、AES-GCM 加密、SSRF 校验、审计脱敏、UuidV7Util
+│   └── cudx-common-mybatis/           # MyBatis-Plus Starter（PG 分页 / JSONB & UUID 处理器 / AuditSqlCaptureInterceptor / DataScopeHelper / P6Spy）
+├── cudx-gateway/                      # 统一网关（RS256 JWKS / RSA 字段解密 / 内网路径阻断 / TraceId / Knife4j 聚合）
+├── cudx-platform/                     # 企业级平台底座服务层
+│   ├── cudx-platform-api/             # 底座内部 API 聚合（system / file / audit / notify / job / workflow / integration）
+│   ├── cudx-auth-service/             # 标准 OAuth2 / OIDC 授权中心
+│   ├── cudx-system-service/           # 多组织 RBAC、动态菜单、组织机构与字典
+│   ├── cudx-file-service/             # MinIO 统一文件存储与业务单据关联
+│   ├── cudx-audit-service/            # 防篡改数据审计、Agent 轨迹与告警导出
+│   ├── cudx-notify-service/           # Redis Stream + SSE 实时站内信通知中心
+│   ├── cudx-job-service/              # 分布式定时任务调度中心
+│   ├── cudx-workflow-service/         # 统一 DAG 审批流与 AI 节点编排引擎
+│   └── cudx-integration-service/      # 外部 REST/SOAP 接口代理与调用日志中心
 ├── cudx-ai/                           # AI 核心服务层
 │   ├── cudx-ai-api/                   # AI 核心内部 API 聚合（cudx-platform-admin-api / cudx-retrieval-api）
-│   ├── cudx-platform-admin/           # 模型供应商与模型定义管理（含 Ollama 自动发现同步）
-│   ├── cudx-agent-runtime/            # Agent 执行引擎、SSE 流式输出与按组织隔离的会话持久化
-│   └── cudx-retrieval-service/        # 知识库解析、RRF 混合检索与联网搜索
-├── cudx-biz/                          # 外围业务服务层（垂直领域与自定义业务微服务扩展目录）
-│   └── cudx-biz-api/                  # 外围业务服务内部 API 聚合（承接后续 cudx-xxx-api）
-├── cudx-agent-web/                    # Vue 3 + Element Plus X 前端工作台（拆分式 Layout / Cudx* & Biz* 组件 / Axios 加密拦截器）
+│   ├── cudx-platform-admin/           # AI 控制面（模型全生命周期治理 / Agent 应用与发布 / Prompt 工坊 / 角色资产授权）
+│   ├── cudx-agent-runtime/            # AI 运行时（多 Agent 执行 / 三级记忆 / 富结构落库 / SSE / 受控技能与工具）
+│   └── cudx-retrieval-service/        # 企业级安全 Hybrid RAG（权限强隔离 / 异步多格式解析 / 动态 Embedding / 联网搜索）
+├── cudx-biz/                          # 外围业务服务层（垂直领域微服务扩展目录）
+│   └── cudx-biz-api/                  # 外围业务内部 API 聚合
+├── cudx-agent-web/                    # Vue 3 + Element Plus X + Vue Flow 前端工作台
 ├── deploy/
 │   ├── docker-compose.yml             # PostgreSQL 18 / Redis 7 / Nacos 3.3 / MinIO / SearXNG / Crawl4AI / SkyWalking
-│   ├── postgres/init.sql              # 统一幂等数据库初始化脚本（8 Schema / 27 表 / 种子数据）
+│   ├── postgres/init.sql              # 统一幂等数据库初始化脚本（11 Schema / 47 表 / 种子数据）
 │   └── searxng/settings.yml           # SearXNG 引擎配置
-└── docs/
-    └── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
+├── docs/
+│   └── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
+└── AGENTS.md                          # AI Coding Agent 顶层强制约束入口
 ```
+
+---
+
+## 演进路线图
+
+- [x] **Phase 0**：安全与越权底座加固（模型密钥静态加密与内网隔离、三重 SSRF 防护、RAG 检索期租户/组织强隔离、会话防 IDOR、双端权限规范化）
+- [x] **Phase 1**：企业级多 Agent 核心闭环（模型编辑/探活/单价治理、安全异步多格式 RAG 与动态向量模型、多 Agent 应用与不可变版本发布、Prompt 工坊、长期语义记忆与富结构落库）
+- [ ] **Phase 2**：企业级工具与 MCP 生态 + HITL 人工审批闭环（统一工具目录、`cudx-integration-service` 外部 API 一键转 Tool、标准 MCP 运行时、高风险工具挂起审批与回调续跑）
+- [ ] **Phase 3**：可视化 Graph 编排与多 Agent 协作（Spring AI Alibaba `StateGraph` + Vue Flow AI 编排画布、Supervisor/Handoff 协作、联动 `cudx-job-service` 定时自主 Agent）
+- [ ] **Phase 4**：AI 治理完善、自动化评测（Eval）与对外开放发布（模型路由熔断、配额成本看板、评测中心、OpenAI 兼容 API 与嵌入式 Widget）
 
 ---
 
 ## 常见问题
 
-- **重新初始化数据库**：PostgreSQL 容器仅在数据卷为空时执行 `init.sql`。如需重置库表与种子数据，可在 `deploy/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
-- **从 PostgreSQL 17 升级到 PostgreSQL 18**：`pgvector/pgvector:pg18` 数据卷挂载路径已调整为 `/var/lib/postgresql`，不可直接复用旧版 PG 17 数据卷，请使用全新数据卷重新初始化。
-- **本地模型接入**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「同步模型」，即可自动拉取模型列表与能力标记并在对话工作台右上角选择使用。
+- **本地已有旧数据卷，如何增量同步最新表结构与菜单？**
+  PostgreSQL 容器仅在数据卷为空时自动执行 `init.sql`。因为 [deploy/postgres/init.sql](deploy/postgres/init.sql) 已全量支持幂等执行，可直接运行以下命令将新增表、字段与菜单权限安全同步至现有数据库（不丢数据）：
+  ```powershell
+  Get-Content -Raw -Encoding UTF8 deploy\postgres\init.sql | docker exec -i cudx-postgres psql -U cudx -d cudx_agent -v ON_ERROR_STOP=1
+  ```
+- **如何彻底重置本地数据库？**
+  在 `deploy/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
+- **本地模型接入**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「连通测试」或「同步模型」，即可自动拉取模型列表与能力标记；配置 `EMBEDDING` 模型并设为默认后，知识库建索与检索将自动使用该向量模型。
