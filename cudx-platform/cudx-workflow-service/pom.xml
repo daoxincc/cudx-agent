@@ -29,6 +29,10 @@
         </dependency>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-integration-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
             <artifactId>cudx-platform-admin-api</artifactId>
         </dependency>
         <dependency>

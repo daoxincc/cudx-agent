@@ -1,7 +1,9 @@
 package com.cudx.cloud.workflow.engine;
 
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -38,12 +40,14 @@ public class WorkflowEngine {
     private final Map<WorkflowNodeType, NodeExecutor> executorMap = new EnumMap<>(WorkflowNodeType.class);
     private final WfInstanceMapper instanceMapper;
     private final WfNodeExecutionMapper nodeExecutionMapper;
+    private final WorkflowListenerDispatcher listenerDispatcher;
     private final ObjectMapper objectMapper;
 
     public WorkflowEngine(
             List<NodeExecutor> executors,
             WfInstanceMapper instanceMapper,
             WfNodeExecutionMapper nodeExecutionMapper,
+            WorkflowListenerDispatcher listenerDispatcher,
             ObjectMapper objectMapper
     ) {
         for (NodeExecutor executor : executors) {
@@ -51,6 +55,7 @@ public class WorkflowEngine {
         }
         this.instanceMapper = instanceMapper;
         this.nodeExecutionMapper = nodeExecutionMapper;
+        this.listenerDispatcher = listenerDispatcher;
         this.objectMapper = objectMapper;
     }
 
@@ -213,6 +218,11 @@ public class WorkflowEngine {
             nodeExecutionMapper.insert(execution);
 
             try {
+                // 触发节点进入前业务监听（支持同步阻断与变量回写）
+                listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        instance, node, WorkflowListenerEventType.NODE_ENTER, null,
+                        instance.getStarterId(), instance.getStarterName(), "", variables));
+
                 NodeExecutionContext ctx = new NodeExecutionContext(instance, graph, node, execution, variables);
                 NodeExecutionResult result = executor.execute(ctx);
                 long durationMs = Math.max(0L, System.currentTimeMillis() - nodeStart.toInstant().toEpochMilli());
@@ -238,6 +248,9 @@ public class WorkflowEngine {
                     execution.setStatus("COMPLETED");
                     execution.setFinishedAt(OffsetDateTime.now());
                     nodeExecutionMapper.updateById(execution);
+                    listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                            instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
+                            instance.getStarterId(), instance.getStarterName(), "", variables));
                     if (queue.isEmpty() && waitingNodes.isEmpty()) {
                         completeInstance(instance, variables);
                         return;
@@ -246,6 +259,9 @@ public class WorkflowEngine {
                     execution.setStatus("COMPLETED");
                     execution.setFinishedAt(OffsetDateTime.now());
                     nodeExecutionMapper.updateById(execution);
+                    listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                            instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
+                            instance.getStarterId(), instance.getStarterName(), "", variables));
                     List<WorkflowGraph.WorkflowEdge> nextEdges =
                             graph.findOutgoingEdges(node.id(), result.branchHandle());
                     if (nextEdges.isEmpty() && queue.isEmpty() && waitingNodes.isEmpty()) {
@@ -256,6 +272,8 @@ public class WorkflowEngine {
                         queue.add(edge.target());
                     }
                 }
+            } catch (BusinessException ex) {
+                throw ex;
             } catch (Exception ex) {
                 log.warn("Workflow node execution failed: instanceId={}, nodeId={}, error={}",
                         instance.getId(), node.id(), ex.getMessage(), ex);

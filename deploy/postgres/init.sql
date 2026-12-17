@@ -1184,6 +1184,32 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_cc_record (
 CREATE INDEX IF NOT EXISTS idx_wf_cc_user
     ON workflow_center.wf_cc_record (tenant_id, user_id, is_read, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS workflow_center.wf_listener_log (
+    id UUID PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+    event_id VARCHAR(64) NOT NULL,
+    instance_id UUID NOT NULL,
+    node_id VARCHAR(100) NOT NULL,
+    node_name VARCHAR(128) NOT NULL DEFAULT '',
+    event_type VARCHAR(32) NOT NULL,
+    target_type VARCHAR(32) NOT NULL DEFAULT 'SERVICE',
+    target_service VARCHAR(128) NOT NULL DEFAULT '',
+    handler_code VARCHAR(128) NOT NULL DEFAULT '',
+    endpoint_code VARCHAR(128) NOT NULL DEFAULT '',
+    exec_mode VARCHAR(16) NOT NULL DEFAULT 'SYNC',
+    failure_policy VARCHAR(16) NOT NULL DEFAULT 'IGNORE',
+    status VARCHAR(16) NOT NULL DEFAULT 'SUCCESS',
+    request_payload TEXT NOT NULL DEFAULT '{}',
+    response_payload TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT NOT NULL DEFAULT '',
+    duration_ms BIGINT NOT NULL DEFAULT 0,
+    retry_count INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_listener_log_instance
+    ON workflow_center.wf_listener_log (tenant_id, instance_id, created_at DESC);
+
 -- 11.1 工作流中心一级目录、菜单与按钮权限种子数据
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)

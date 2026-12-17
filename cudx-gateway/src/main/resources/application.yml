@@ -205,6 +205,7 @@ cudx:
       - /api/v1/jobs/internal/**
       - /api/v1/job-executor/**
       - /api/v1/workflow/internal/**
+      - /api/v1/workflow-listener/**
       - /api/v1/integration/internal/**
     # 免登录放行白名单路径（支持 Ant 通配符，可在 Nacos cudx-gateway.yaml 中覆盖维护）
     whitelist:

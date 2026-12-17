@@ -42,6 +42,7 @@ import {
   type FormSchemaV2
 } from '../../../utils/workflowForm'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
+import NodeListenerConfig from '../../../components/workflow/NodeListenerConfig.vue'
 import BizParticipantSelector, {
   type FormUserFieldOption,
   type ParticipantItem,
@@ -981,6 +982,12 @@ defineExpose({ open })
                   </div>
                 </template>
               </el-form>
+
+              <!-- 节点业务监听配置（平台内部服务 / 外部接口中心联动） -->
+              <NodeListenerConfig
+                v-model="selectedNode.data.config.listeners"
+                :node-type="selectedNode.data.nodeType"
+              />
             </div>
             <el-empty v-else description="点击画布中的节点以配置属性" :image-size="68" />
           </el-tab-pane>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, Close, Plus, Switch } from '@element-plus/icons-vue'
+import { Check, Close, Plus, RefreshRight, Switch } from '@element-plus/icons-vue'
 import {
   workflowApi,
   type FieldPermission,
   type WorkflowInstanceDetail,
+  type WorkflowListenerLog,
   type WorkflowNodeExecution,
   type WorkflowTask
 } from '../../../api/workflow'
@@ -61,6 +62,36 @@ const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const editableFormData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
+const listenerLogs = ref<WorkflowListenerLog[]>([])
+const retryingListenerId = ref<string | null>(null)
+
+const LISTENER_EVENT_LABEL: Record<string, string> = {
+  NODE_ENTER: '节点进入前',
+  NODE_COMPLETE: '节点完成后',
+  TASK_CREATED: '待办生成时',
+  TASK_APPROVED: '审批同意时',
+  TASK_REJECTED: '审批驳回时'
+}
+
+async function handleRetryListenerLog(logItem: WorkflowListenerLog) {
+  retryingListenerId.value = logItem.id
+  try {
+    const updated = await workflowApi.retryListenerLog(logItem.id)
+    const idx = listenerLogs.value.findIndex((item) => item.id === logItem.id)
+    if (idx >= 0) {
+      listenerLogs.value.splice(idx, 1, updated)
+    }
+    if (updated.status === 'SUCCESS') {
+      ElMessage.success(`监听重试成功（耗时 ${updated.durationMs}ms）`)
+    } else {
+      ElMessage.warning(`监听重试仍失败：${updated.errorMessage || '未知错误'}`)
+    }
+  } catch (err: any) {
+    showApiError(err, '重试监听失败')
+  } finally {
+    retryingListenerId.value = null
+  }
+}
 
 // 高级审批弹窗状态（转办 / 加签 / 退回）
 const actionDialogVisible = ref(false)
@@ -308,6 +339,7 @@ async function open(instanceId: string, task?: WorkflowTask) {
   activeTask.value = task || null
   comment.value = ''
   detail.value = null
+  listenerLogs.value = []
   fieldPermissions.value = {}
   formSchema.value = createEmptyFormSchema()
   for (const key of Object.keys(editableFormData)) {
@@ -318,6 +350,16 @@ async function open(instanceId: string, task?: WorkflowTask) {
   try {
     const res = await workflowApi.getInstanceDetail(instanceId, task?.id)
     detail.value = res
+    if (props.showExecutionJson) {
+      workflowApi
+        .listInstanceListenerLogs(instanceId)
+        .then((logs) => {
+          listenerLogs.value = logs || []
+        })
+        .catch(() => {
+          listenerLogs.value = []
+        })
+    }
     formSchema.value = parseFormSchema(res.formSchema)
     fieldPermissions.value = res.fieldPermissions || {}
     let rawData: Record<string, any> = {}
@@ -475,6 +517,45 @@ defineExpose({ open })
               </el-tag>
             </div>
             <div v-if="task.comment" class="task-row__comment">意见：{{ task.comment }}</div>
+          </div>
+        </template>
+
+        <template v-if="props.showExecutionJson && listenerLogs.length > 0">
+          <div class="section-title">业务监听执行记录</div>
+          <div v-for="item in listenerLogs" :key="item.id" class="listener-log-card">
+            <div class="listener-log-card__top">
+              <div class="listener-log-card__meta">
+                <strong>{{ item.nodeName || item.nodeId }}</strong>
+                <el-tag size="small" type="primary" effect="plain">
+                  {{ LISTENER_EVENT_LABEL[item.eventType] || item.eventType }}
+                </el-tag>
+                <el-tag size="small" :type="item.status === 'SUCCESS' ? 'success' : 'danger'">
+                  {{ item.status === 'SUCCESS' ? '成功' : '失败' }}
+                </el-tag>
+                <el-tag size="small" type="info" effect="plain">
+                  {{ item.execMode === 'SYNC' ? '同步' : '异步' }} · {{ item.durationMs }}ms
+                </el-tag>
+                <span v-if="item.retryCount > 0" class="listener-retry-badge">已重试 {{ item.retryCount }} 次</span>
+              </div>
+              <el-button
+                v-if="item.status === 'FAILED'"
+                size="small"
+                type="warning"
+                link
+                :icon="RefreshRight"
+                :loading="retryingListenerId === item.id"
+                @click="handleRetryListenerLog(item)"
+              >
+                重试
+              </el-button>
+            </div>
+            <div class="listener-log-card__target">
+              目标：
+              <span v-if="item.targetType === 'INTEGRATION'">外部接口 [{{ item.endpointCode }}]</span>
+              <span v-else>内部服务 [{{ item.targetService }} :: {{ item.handlerCode }}]</span>
+              · {{ formatDateTime(item.createdAt) }}
+            </div>
+            <div v-if="item.errorMessage" class="exec-error">{{ item.errorMessage }}</div>
           </div>
         </template>
 
@@ -738,5 +819,37 @@ defineExpose({ open })
 .fixed-reject-hint {
   font-size: 12px;
   color: #64748b;
+}
+
+.listener-log-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #ffffff;
+}
+
+.listener-log-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.listener-log-card__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.listener-log-card__target {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.listener-retry-badge {
+  font-size: 12px;
+  color: #d97706;
 }
 </style>

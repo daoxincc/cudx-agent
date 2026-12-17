@@ -1,6 +1,7 @@
 package com.cudx.cloud.workflow;
 
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
+import com.cudx.cloud.api.integration.client.IntegrationClient;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -51,5 +52,19 @@ public class CudxWorkflowApplication {
         return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(client))
                 .build()
                 .createClient(PlatformAdminClient.class);
+    }
+
+    /**
+     * 注册声明式 IntegrationClient（用于工作流业务监听调用外部接口集成中心）。
+     *
+     * @param builder 负载均衡 RestClient 构建器
+     * @return 外部接口集成中心客户端代理
+     */
+    @Bean
+    public IntegrationClient integrationClient(@LoadBalanced RestClient.Builder builder) {
+        RestClient client = builder.clone().baseUrl("http://cudx-integration-service").build();
+        return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(client))
+                .build()
+                .createClient(IntegrationClient.class);
     }
 }

@@ -4,12 +4,14 @@ import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
+import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
@@ -33,15 +35,18 @@ public class ApprovalNodeExecutor implements NodeExecutor {
     private final WfTaskMapper taskMapper;
     private final NoticeSender noticeSender;
     private final WorkflowParticipantResolver participantResolver;
+    private final WorkflowListenerDispatcher listenerDispatcher;
 
     public ApprovalNodeExecutor(
             WfTaskMapper taskMapper,
             NoticeSender noticeSender,
-            WorkflowParticipantResolver participantResolver
+            WorkflowParticipantResolver participantResolver,
+            WorkflowListenerDispatcher listenerDispatcher
     ) {
         this.taskMapper = taskMapper;
         this.noticeSender = noticeSender;
         this.participantResolver = participantResolver;
+        this.listenerDispatcher = listenerDispatcher;
     }
 
     @Override
@@ -107,6 +112,9 @@ public class ApprovalNodeExecutor implements NodeExecutor {
 
             if (WorkflowTaskStatus.PENDING.name().equals(taskStatus)) {
                 notifiedUserIds.add(uid);
+                listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        instance, context.node(), WorkflowListenerEventType.TASK_CREATED,
+                        task.getId(), uid, uname, "", context.variables()));
             }
         }
 

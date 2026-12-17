@@ -10,6 +10,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
@@ -25,6 +26,7 @@ import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
+import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
@@ -75,6 +77,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     private final WorkflowEngine workflowEngine;
     private final WorkflowFormService workflowFormService;
     private final WorkflowParticipantResolver participantResolver;
+    private final WorkflowListenerDispatcher listenerDispatcher;
     private final NoticeSender noticeSender;
     private final ObjectMapper objectMapper;
 
@@ -88,6 +91,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             WorkflowEngine workflowEngine,
             WorkflowFormService workflowFormService,
             WorkflowParticipantResolver participantResolver,
+            WorkflowListenerDispatcher listenerDispatcher,
             NoticeSender noticeSender,
             ObjectMapper objectMapper
     ) {
@@ -100,6 +104,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         this.workflowEngine = workflowEngine;
         this.workflowFormService = workflowFormService;
         this.participantResolver = participantResolver;
+        this.listenerDispatcher = listenerDispatcher;
         this.noticeSender = noticeSender;
         this.objectMapper = objectMapper;
     }
@@ -403,6 +408,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         task.setHandledAt(now);
         taskMapper.updateById(task);
 
+        WorkflowGraph.WorkflowNode currentNode = graph.findNode(task.getNodeId());
+        if (!isStartNodeTask && currentNode != null) {
+            triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.TASK_APPROVED,
+                    new TaskListenerInput(task.getId(), user, comment));
+        }
+
         List<WfTaskEntity> siblingTasks = taskMapper.selectList(
                 new LambdaQueryWrapper<WfTaskEntity>()
                         .eq(WfTaskEntity::getNodeExecutionId, task.getNodeExecutionId())
@@ -446,6 +457,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
 
         if (nodeCompleted) {
+            if (currentNode != null) {
+                triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
+                        new TaskListenerInput(task.getId(), user, comment));
+            }
             finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now);
             workflowEngine.resumeAfterNode(instance, graph, task.getNodeId());
             WfInstanceEntity refreshed = instanceMapper.selectById(instance.getId());
@@ -558,6 +573,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         task.setComment("驳回至[" + targetLabel + "]：" + comment);
         task.setHandledAt(now);
         taskMapper.updateById(task);
+
+        WorkflowGraph.WorkflowNode currentNode = graph.findNode(task.getNodeId());
+        if (currentNode != null) {
+            triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.TASK_REJECTED,
+                    new TaskListenerInput(task.getId(), user, comment));
+        }
 
         // 作废当前实例所有未完成待办
         taskMapper.update(
@@ -1270,6 +1291,29 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         WfNodeExecutionEntity exec = nodeExecutionMapper.selectById(task.getNodeExecutionId());
         if (exec != null && WorkflowNodeType.START.name().equalsIgnoreCase(exec.getNodeType())) {
             throw new BusinessException(400, "当前为退回给发起人的重新提交任务，不支持转办、加签或再次驳回");
+        }
+    }
+
+    private record TaskListenerInput(UUID taskId, UserContext user, String comment) {}
+
+    private void triggerNodeListenerAndPersistVars(
+            WfInstanceEntity instance,
+            WorkflowGraph.WorkflowNode node,
+            WorkflowListenerEventType eventType,
+            TaskListenerInput input
+    ) {
+        Map<String, Object> variables = readJsonMap(instance.getVariables());
+        UserContext user = input.user();
+        String operatorName = (user.username() != null && !user.username().isBlank())
+                ? user.username() : user.userId();
+        Map<String, Object> writeBack = listenerDispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        instance, node, eventType, input.taskId(), user.userId(), operatorName, input.comment(), variables));
+        if (!writeBack.isEmpty()) {
+            variables.putAll(writeBack);
+            instance.setVariables(writeJsonSafe(variables));
+            instance.setUpdatedAt(OffsetDateTime.now());
+            instanceMapper.updateById(instance);
         }
     }
 

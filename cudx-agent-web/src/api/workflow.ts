@@ -293,5 +293,84 @@ export const workflowApi = {
     return request<PageResult<WorkflowCcRecord>>(`/api/v1/workflow/cc/my?${query.toString()}`)
   },
   markCcRead: (id: string) => request<void>(`/api/v1/workflow/cc/${id}/read`, { method: 'POST' }),
-  markAllCcRead: () => request<void>('/api/v1/workflow/cc/read-all', { method: 'POST' })
+  markAllCcRead: () => request<void>('/api/v1/workflow/cc/read-all', { method: 'POST' }),
+
+  // 业务监听器元数据与日志
+  listListenerServices: () => request<string[]>('/api/v1/workflow/listeners/services'),
+  listListenerHandlers: (serviceName: string) =>
+    request<WorkflowListenerHandlerMeta[]>(
+      `/api/v1/workflow/listeners/services/${encodeURIComponent(serviceName)}/handlers`
+    ),
+  listListenerIntegrationEndpoints: () =>
+    request<WorkflowIntegrationEndpointOption[]>('/api/v1/workflow/listeners/integration-endpoints'),
+  listInstanceListenerLogs: (instanceId: string) =>
+    request<WorkflowListenerLog[]>(`/api/v1/workflow/listeners/logs?instanceId=${encodeURIComponent(instanceId)}`),
+  retryListenerLog: (logId: string) =>
+    request<WorkflowListenerLog>(`/api/v1/workflow/listeners/logs/${logId}/retry`, { method: 'POST' })
+}
+
+export type WorkflowListenerEventType =
+  | 'NODE_ENTER'
+  | 'NODE_COMPLETE'
+  | 'TASK_CREATED'
+  | 'TASK_APPROVED'
+  | 'TASK_REJECTED'
+
+export type WorkflowListenerTargetType = 'SERVICE' | 'INTEGRATION'
+export type WorkflowListenerExecMode = 'SYNC' | 'ASYNC'
+export type WorkflowListenerFailurePolicy = 'BLOCK' | 'IGNORE' | 'RETRY'
+
+export interface WorkflowNodeListenerConfig {
+  id: string
+  name?: string
+  enabled: boolean
+  eventType: WorkflowListenerEventType
+  targetType: WorkflowListenerTargetType
+  targetService?: string
+  handlerCode?: string
+  endpointCode?: string
+  execMode: WorkflowListenerExecMode
+  failurePolicy: WorkflowListenerFailurePolicy
+  extraParams?: string
+}
+
+export interface WorkflowListenerHandlerMeta {
+  code: string
+  name: string
+  description: string
+}
+
+export interface WorkflowIntegrationEndpointOption {
+  id: string
+  systemId: string
+  systemCode: string
+  systemName: string
+  endpointCode: string
+  endpointName: string
+  protocol: string
+  httpMethod: string
+  path: string
+}
+
+export interface WorkflowListenerLog {
+  id: string
+  tenantId: string
+  eventId: string
+  instanceId: string
+  nodeId: string
+  nodeName: string
+  eventType: WorkflowListenerEventType
+  targetType: WorkflowListenerTargetType
+  targetService: string
+  handlerCode: string
+  endpointCode: string
+  execMode: WorkflowListenerExecMode
+  failurePolicy: WorkflowListenerFailurePolicy
+  status: 'SUCCESS' | 'FAILED'
+  requestPayload: string
+  responsePayload: string
+  errorMessage: string
+  durationMs: number
+  retryCount: number
+  createdAt: string
 }

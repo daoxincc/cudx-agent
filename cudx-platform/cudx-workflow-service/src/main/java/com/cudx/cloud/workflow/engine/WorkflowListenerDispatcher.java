@@ -1,0 +1,502 @@
+package com.cudx.cloud.workflow.engine;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.cudx.cloud.api.integration.client.IntegrationClient;
+import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerExecMode;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerFailurePolicy;
+import com.cudx.cloud.api.workflow.enums.WorkflowListenerTargetType;
+import com.cudx.cloud.api.workflow.listener.WorkflowListenerEvent;
+import com.cudx.cloud.api.workflow.listener.WorkflowListenerHandlerMeta;
+import com.cudx.cloud.api.workflow.listener.WorkflowListenerResult;
+import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfListenerLogEntity;
+import com.cudx.cloud.workflow.mapper.WfListenerLogMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.cloud.client.discovery.DiscoveryClient;
+import org.springframework.cloud.client.loadbalancer.LoadBalanced;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 工作流节点与任务业务监听器统一调度引擎。
+ * <p>
+ * 支持两类联动目标：
+ * 1. {@code SERVICE}：平台内部业务微服务（基于服务发现直连 {@code /api/v1/workflow-listener/invoke}）；
+ * 2. {@code INTEGRATION}：外部接口集成中心（调用已登记的 REST / SOAP 1.1 / SOAP 1.2 接口）。
+ * 支持同步阻塞（含业务阻断与变量回写）、异步非阻塞以及失败日志独立事务落库与手动重试。
+ */
+@Slf4j
+@Component
+public class WorkflowListenerDispatcher {
+
+    private final RestClient.Builder loadBalancedRestClientBuilder;
+    private final DiscoveryClient discoveryClient;
+    private final IntegrationClient integrationClient;
+    private final WfListenerLogMapper logMapper;
+    private final WorkflowListenerLogService logService;
+    private final ObjectMapper objectMapper;
+
+    public WorkflowListenerDispatcher(
+            @LoadBalanced RestClient.Builder loadBalancedRestClientBuilder,
+            DiscoveryClient discoveryClient,
+            IntegrationClient integrationClient,
+            WfListenerLogMapper logMapper,
+            WorkflowListenerLogService logService,
+            ObjectMapper objectMapper
+    ) {
+        this.loadBalancedRestClientBuilder = loadBalancedRestClientBuilder;
+        this.discoveryClient = discoveryClient;
+        this.integrationClient = integrationClient;
+        this.logMapper = logMapper;
+        this.logService = logService;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 触发监听器的上下文参数。
+     */
+    public record ListenerTriggerContext(
+            WfInstanceEntity instance,
+            WorkflowGraph.WorkflowNode node,
+            WorkflowListenerEventType eventType,
+            UUID taskId,
+            String operatorId,
+            String operatorName,
+            String comment,
+            Map<String, Object> variables
+    ) {}
+
+    private record ListenerSpec(
+            boolean enabled,
+            WorkflowListenerEventType eventType,
+            WorkflowListenerTargetType targetType,
+            String targetService,
+            String handlerCode,
+            String endpointCode,
+            WorkflowListenerExecMode execMode,
+            WorkflowListenerFailurePolicy failurePolicy,
+            Map<String, Object> extraParams
+    ) {}
+
+    /**
+     * 触发指定节点上匹配当前事件类型的全部启用监听器。
+     *
+     * @param ctx 触发上下文
+     * @return 同步监听器回写的变量合并映射（非空时由调用方持久化到流程实例上下文）
+     */
+    public Map<String, Object> dispatch(ListenerTriggerContext ctx) {
+        if (ctx == null || ctx.node() == null || ctx.instance() == null || ctx.eventType() == null) {
+            return Map.of();
+        }
+        List<ListenerSpec> specs = extractListeners(ctx.node(), ctx.eventType());
+        if (specs.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<String, Object> formData = readJsonMap(ctx.instance().getFormData());
+        Map<String, Object> varsSnapshot = ctx.variables() != null
+                ? new LinkedHashMap<>(ctx.variables())
+                : readJsonMap(ctx.instance().getVariables());
+        Map<String, Object> writeBackVariables = new LinkedHashMap<>();
+
+        for (ListenerSpec spec : specs) {
+            WorkflowListenerEvent event = buildEvent(ctx, spec, formData, varsSnapshot);
+            if (spec.execMode() == WorkflowListenerExecMode.ASYNC) {
+                Thread.ofVirtual().name("wf-listener-async-").start(() -> invokeAndRecord(spec, event, false));
+            } else {
+                WorkflowListenerResult result = invokeAndRecord(spec, event, true);
+                if (result.success() && result.variables() != null && !result.variables().isEmpty()) {
+                    writeBackVariables.putAll(result.variables());
+                    varsSnapshot.putAll(result.variables());
+                    if (ctx.variables() != null) {
+                        ctx.variables().putAll(result.variables());
+                    }
+                }
+                if (!result.success() && spec.failurePolicy() == WorkflowListenerFailurePolicy.BLOCK) {
+                    throw new BusinessException(400,
+                            "业务监听器拦截：" + (result.message() != null && !result.message().isBlank()
+                                    ? result.message() : "业务校验未通过"));
+                }
+            }
+        }
+        return writeBackVariables;
+    }
+
+    /**
+     * 获取当前注册中心中可用的业务微服务名称列表。
+     *
+     * @return 排序后的微服务名列表
+     */
+    public List<String> listRegisteredServices() {
+        try {
+            return discoveryClient.getServices().stream()
+                    .filter(s -> s != null && !s.isBlank() && !"cudx-gateway".equalsIgnoreCase(s))
+                    .sorted()
+                    .toList();
+        } catch (Exception ex) {
+            log.warn("Failed to list registered services from discovery client: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 拉取目标微服务中通过 {@code @WorkflowListener} 注册的监听器元数据列表（未接入的服务优雅返回空列表）。
+     *
+     * @param serviceName 目标微服务名
+     * @return 监听器元数据列表
+     */
+    public List<WorkflowListenerHandlerMeta> listServiceHandlers(String serviceName) {
+        if (serviceName == null || serviceName.isBlank()) {
+            return List.of();
+        }
+        try {
+            RestClient client = loadBalancedRestClientBuilder.clone()
+                    .baseUrl("http://" + serviceName.trim())
+                    .build();
+            R<List<WorkflowListenerHandlerMeta>> resp = client.get()
+                    .uri("/api/v1/workflow-listener/handlers")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<R<List<WorkflowListenerHandlerMeta>>>() {});
+            return (resp != null && resp.data() != null) ? resp.data() : List.of();
+        } catch (Exception ex) {
+            log.debug("Service '{}' does not expose workflow listener handlers or is unreachable: {}",
+                    serviceName, ex.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 拉取外部接口集成中心中所有启用状态的 REST / SOAP 接口摘要列表。
+     *
+     * @param tenantId 租户 ID
+     * @return 外部接口摘要列表
+     */
+    public List<IntegrationEndpointSummary> listIntegrationEndpoints(String tenantId) {
+        try {
+            R<List<IntegrationEndpointSummary>> resp = integrationClient.listEnabledEndpoints(
+                    tenantId != null && !tenantId.isBlank() ? tenantId : "default");
+            return (resp != null && resp.data() != null) ? resp.data() : List.of();
+        } catch (Exception ex) {
+            log.warn("Failed to list integration endpoints from cudx-integration-service: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 查询指定流程实例的监听器执行日志列表（按时间倒序）。
+     *
+     * @param tenantId   租户 ID
+     * @param instanceId 流程实例 ID
+     * @return 监听日志列表
+     */
+    public List<WfListenerLogEntity> listLogsByInstance(String tenantId, UUID instanceId) {
+        String safeTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        return logMapper.selectList(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, safeTenant)
+                        .eq(WfListenerLogEntity::getInstanceId, instanceId)
+                        .orderByDesc(WfListenerLogEntity::getCreatedAt)
+        );
+    }
+
+    /**
+     * 按原始事件载荷一键重试历史监听器调用记录。
+     *
+     * @param tenantId 租户 ID
+     * @param logId    历史日志 ID
+     * @return 重试后的最新日志记录
+     */
+    public WfListenerLogEntity retryLog(String tenantId, UUID logId) {
+        String safeTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        WfListenerLogEntity oldLog = logMapper.selectOne(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, safeTenant)
+                        .eq(WfListenerLogEntity::getId, logId)
+        );
+        if (oldLog == null) {
+            throw new BusinessException(404, "监听器执行日志不存在");
+        }
+        WorkflowListenerEvent event;
+        try {
+            event = objectMapper.readValue(oldLog.getRequestPayload(), WorkflowListenerEvent.class);
+        } catch (Exception ex) {
+            throw new BusinessException(400, "原始事件载荷解析失败，无法重放：" + ex.getMessage());
+        }
+        ListenerSpec spec = new ListenerSpec(
+                true,
+                WorkflowListenerEventType.parseOrNull(oldLog.getEventType()),
+                WorkflowListenerTargetType.parseOrDefault(oldLog.getTargetType()),
+                oldLog.getTargetService(),
+                oldLog.getHandlerCode(),
+                oldLog.getEndpointCode(),
+                WorkflowListenerExecMode.SYNC,
+                WorkflowListenerFailurePolicy.IGNORE,
+                event.extraParams() != null ? event.extraParams() : Map.of()
+        );
+
+        long startMs = System.currentTimeMillis();
+        WorkflowListenerResult result = executeTarget(spec, event);
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+
+        oldLog.setRetryCount((oldLog.getRetryCount() != null ? oldLog.getRetryCount() : 0) + 1);
+        oldLog.setStatus(result.success() ? "SUCCESS" : "FAILED");
+        oldLog.setResponsePayload(writeJsonSafe(result));
+        oldLog.setErrorMessage(result.success() ? "" : (result.message() != null ? result.message() : "重试失败"));
+        oldLog.setDurationMs(durationMs);
+        logService.updateInNewTransaction(oldLog);
+        return oldLog;
+    }
+
+    private WorkflowListenerResult invokeAndRecord(ListenerSpec spec, WorkflowListenerEvent event, boolean sync) {
+        long startMs = System.currentTimeMillis();
+        WorkflowListenerResult result = executeTarget(spec, event);
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+
+        WfListenerLogEntity logEntity = new WfListenerLogEntity();
+        logEntity.setId(UuidV7Util.nextId());
+        logEntity.setTenantId(event.tenantId());
+        logEntity.setEventId(event.eventId());
+        logEntity.setInstanceId(UUID.fromString(event.instanceId()));
+        logEntity.setNodeId(event.nodeId());
+        logEntity.setNodeName(event.nodeName());
+        logEntity.setEventType(event.eventType());
+        logEntity.setTargetType(spec.targetType().name());
+        logEntity.setTargetService(spec.targetService() != null ? spec.targetService() : "");
+        logEntity.setHandlerCode(spec.handlerCode() != null ? spec.handlerCode() : "");
+        logEntity.setEndpointCode(spec.endpointCode() != null ? spec.endpointCode() : "");
+        logEntity.setExecMode(sync ? WorkflowListenerExecMode.SYNC.name() : WorkflowListenerExecMode.ASYNC.name());
+        logEntity.setFailurePolicy(spec.failurePolicy().name());
+        logEntity.setStatus(result.success() ? "SUCCESS" : "FAILED");
+        logEntity.setRequestPayload(truncate(writeJsonSafe(event), 20000));
+        logEntity.setResponsePayload(truncate(writeJsonSafe(result), 20000));
+        logEntity.setErrorMessage(result.success() ? "" : truncate(result.message(), 2000));
+        logEntity.setDurationMs(durationMs);
+        logEntity.setRetryCount(0);
+        logEntity.setCreatedAt(OffsetDateTime.now());
+        try {
+            logService.saveInNewTransaction(logEntity);
+        } catch (Exception ex) {
+            log.warn("Failed to persist workflow listener log {}: {}", event.eventId(), ex.getMessage());
+        }
+        return result;
+    }
+
+    private WorkflowListenerResult executeTarget(ListenerSpec spec, WorkflowListenerEvent event) {
+        if (spec.targetType() == WorkflowListenerTargetType.INTEGRATION) {
+            return executeIntegrationEndpoint(spec, event);
+        }
+        return executeInternalService(spec, event);
+    }
+
+    private WorkflowListenerResult executeInternalService(ListenerSpec spec, WorkflowListenerEvent event) {
+        if (spec.targetService() == null || spec.targetService().isBlank()
+                || spec.handlerCode() == null || spec.handlerCode().isBlank()) {
+            return WorkflowListenerResult.fail("内部服务监听配置不完整（缺少目标服务或处理器编码）");
+        }
+        try {
+            RestClient client = loadBalancedRestClientBuilder.clone()
+                    .baseUrl("http://" + spec.targetService().trim())
+                    .build();
+            R<WorkflowListenerResult> resp = client.post()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/api/v1/workflow-listener/invoke")
+                            .queryParam("handlerCode", spec.handlerCode().trim())
+                            .build())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(event)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<R<WorkflowListenerResult>>() {});
+            if (resp == null) {
+                return WorkflowListenerResult.fail("目标服务返回空响应");
+            }
+            if (resp.code() != 200 && resp.code() != 0) {
+                return WorkflowListenerResult.fail(resp.message() != null ? resp.message() : "目标服务返回错误码 " + resp.code());
+            }
+            return resp.data() != null ? resp.data() : WorkflowListenerResult.ok();
+        } catch (Exception ex) {
+            log.warn("Workflow service listener failed: service={}, handler={}, error={}",
+                    spec.targetService(), spec.handlerCode(), ex.getMessage());
+            return WorkflowListenerResult.fail("调用内部服务[" + spec.targetService() + "]失败：" + ex.getMessage());
+        }
+    }
+
+    private WorkflowListenerResult executeIntegrationEndpoint(ListenerSpec spec, WorkflowListenerEvent event) {
+        if (spec.endpointCode() == null || spec.endpointCode().isBlank()) {
+            return WorkflowListenerResult.fail("外部接口监听配置不完整（缺少外部接口编码）");
+        }
+        try {
+            Map<String, Object> params = new LinkedHashMap<>();
+            if (event.formData() != null) {
+                params.putAll(event.formData());
+                params.put("formData", event.formData());
+            }
+            if (event.extraParams() != null) {
+                params.putAll(event.extraParams());
+            }
+            params.put("eventId", event.eventId());
+            params.put("eventType", event.eventType());
+            params.put("instanceId", event.instanceId());
+            params.put("bizKey", event.bizKey());
+            params.put("flowCode", event.flowCode());
+            params.put("flowName", event.flowName());
+            params.put("nodeId", event.nodeId());
+            params.put("nodeName", event.nodeName());
+            params.put("operatorId", event.operatorId());
+            params.put("operatorName", event.operatorName());
+            params.put("comment", event.comment());
+
+            IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
+                    event.tenantId(),
+                    spec.endpointCode().trim(),
+                    "WORKFLOW",
+                    event.instanceId(),
+                    params,
+                    Map.of()
+            );
+            R<IntegrationInvokeResponse> resp = integrationClient.invoke(invokeReq);
+            if (resp == null || resp.data() == null) {
+                return WorkflowListenerResult.fail("外部接口集成中心未返回响应数据");
+            }
+            IntegrationInvokeResponse data = resp.data();
+            if (!data.success()) {
+                return WorkflowListenerResult.fail(
+                        data.errorMessage() != null && !data.errorMessage().isBlank()
+                                ? data.errorMessage()
+                                : "外部接口调用失败（HTTP " + data.statusCode() + "）"
+                );
+            }
+            return WorkflowListenerResult.ok(data.extractedData());
+        } catch (Exception ex) {
+            log.warn("Workflow integration listener failed: endpoint={}, error={}",
+                    spec.endpointCode(), ex.getMessage());
+            return WorkflowListenerResult.fail("调用外部接口[" + spec.endpointCode() + "]失败：" + ex.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<ListenerSpec> extractListeners(WorkflowGraph.WorkflowNode node, WorkflowListenerEventType targetEvent) {
+        Object raw = node.safeConfig().get("listeners");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        List<ListenerSpec> matched = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                continue;
+            }
+            Object enabledObj = map.get("enabled");
+            boolean enabled = enabledObj == null || Boolean.TRUE.equals(enabledObj) || "true".equalsIgnoreCase(String.valueOf(enabledObj));
+            if (!enabled) {
+                continue;
+            }
+            WorkflowListenerEventType evType = WorkflowListenerEventType.parseOrNull(asString(map.get("eventType")));
+            if (evType != targetEvent) {
+                continue;
+            }
+            Map<String, Object> extraParams = parseExtraParams(map.get("extraParams"));
+            matched.add(new ListenerSpec(
+                    true,
+                    evType,
+                    WorkflowListenerTargetType.parseOrDefault(asString(map.get("targetType"))),
+                    asString(map.get("targetService")),
+                    asString(map.get("handlerCode")),
+                    asString(map.get("endpointCode")),
+                    WorkflowListenerExecMode.parseOrDefault(asString(map.get("execMode"))),
+                    WorkflowListenerFailurePolicy.parseOrDefault(asString(map.get("failurePolicy"))),
+                    extraParams
+            ));
+        }
+        return matched;
+    }
+
+    private WorkflowListenerEvent buildEvent(
+            ListenerTriggerContext ctx,
+            ListenerSpec spec,
+            Map<String, Object> formData,
+            Map<String, Object> variables
+    ) {
+        WfInstanceEntity inst = ctx.instance();
+        return new WorkflowListenerEvent(
+                UuidV7Util.nextId().toString(),
+                ctx.eventType().name(),
+                inst.getTenantId() != null ? inst.getTenantId() : "default",
+                inst.getOrgId() != null ? inst.getOrgId().toString() : "",
+                inst.getId().toString(),
+                inst.getBizKey() != null ? inst.getBizKey() : "",
+                inst.getFlowCode() != null ? inst.getFlowCode() : "",
+                inst.getFlowName() != null ? inst.getFlowName() : "",
+                ctx.node().id(),
+                ctx.node().label() != null ? ctx.node().label() : ctx.node().id(),
+                ctx.node().type() != null ? ctx.node().type() : "",
+                ctx.taskId() != null ? ctx.taskId().toString() : "",
+                ctx.operatorId() != null ? ctx.operatorId() : "",
+                ctx.operatorName() != null ? ctx.operatorName() : "",
+                ctx.comment() != null ? ctx.comment() : "",
+                formData,
+                variables,
+                spec.extraParams()
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseExtraParams(Object raw) {
+        if (raw instanceof Map<?, ?> map) {
+            return new LinkedHashMap<>((Map<String, Object>) map);
+        }
+        if (raw instanceof String json && !json.isBlank()) {
+            return readJsonMap(json);
+        }
+        return Map.of();
+    }
+
+    private Map<String, Object> readJsonMap(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
+        } catch (Exception ex) {
+            log.warn("Failed to parse workflow listener JSON map: {}", ex.getMessage());
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private String writeJsonSafe(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize workflow listener payload: {}", ex.getMessage());
+            return "{}";
+        }
+    }
+
+    private String asString(Object val) {
+        return val != null ? String.valueOf(val).trim() : "";
+    }
+
+    private String truncate(String s, int maxLen) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= maxLen ? s : s.substring(0, maxLen) + "...(truncated)";
+    }
+}
