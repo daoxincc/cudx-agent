@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cudx.cloud</groupId>
+        <artifactId>cudx-platform-api</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>cudx-workflow-api</artifactId>
+    <name>cudx-workflow-api</name>
+    <description>统一工作流引擎（业务审批流 + AI 节点编排）公共契约与枚举定义</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-common</artifactId>
+        </dependency>
+    </dependencies>
+</project>

@@ -1,0 +1,372 @@
+<script setup lang="ts">
+import { ArrowDown, ArrowUp, CopyDocument, Delete } from '@element-plus/icons-vue'
+import { WIDGET_LABELS, type FormItem, type FormWidgetType } from '../../../utils/workflowForm'
+
+defineOptions({
+  name: 'FormDesignerCanvasNode'
+})
+
+const props = defineProps<{
+  items: FormItem[]
+  selectedId: string | null
+  activeContainerId: string | null
+  containerId: string
+}>()
+
+const emit = defineEmits<{
+  (e: 'select', id: string): void
+  (e: 'activate-container', containerId: string): void
+  (e: 'move', containerId: string, index: number, delta: -1 | 1): void
+  (e: 'duplicate', containerId: string, index: number): void
+  (e: 'remove', containerId: string, index: number): void
+  (e: 'drop-widget', payload: { widget: FormWidgetType; containerId: string; targetIndex?: number }): void
+  (e: 'drop-move', payload: { itemId: string; containerId: string; targetIndex?: number }): void
+}>()
+
+function onItemDragStart(event: DragEvent, item: FormItem) {
+  event.stopPropagation()
+  event.dataTransfer?.setData('application/x-wf-move-id', item.id)
+  event.dataTransfer?.setData('text/plain', item.id)
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+  }
+}
+
+function onContainerDragOver(event: DragEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: number) {
+  event.preventDefault()
+  event.stopPropagation()
+  const widget = event.dataTransfer?.getData('application/x-wf-widget') as FormWidgetType | undefined
+  if (widget) {
+    emit('drop-widget', { widget, containerId: targetContainerId, targetIndex })
+    return
+  }
+  const moveId = event.dataTransfer?.getData('application/x-wf-move-id')
+  if (moveId) {
+    emit('drop-move', { itemId: moveId, containerId: targetContainerId, targetIndex })
+  }
+}
+</script>
+
+<template>
+  <div class="designer-node-list">
+    <div
+      v-for="(item, idx) in items"
+      :key="item.id"
+      class="designer-item"
+      :class="{ 'is-selected': selectedId === item.id, 'is-layout': item.widget === 'GRID' || item.widget === 'SECTION' }"
+      draggable="true"
+      @dragstart="onItemDragStart($event, item)"
+      @dragover="onContainerDragOver"
+      @drop="onDropInto($event, containerId, idx)"
+      @click.stop="emit('select', item.id)"
+    >
+      <div class="designer-item__bar">
+        <span class="designer-item__badge">{{ WIDGET_LABELS[item.widget] || item.widget }}</span>
+        <span v-if="'field' in item" class="designer-item__field">{{ item.field }}</span>
+        <div class="designer-item__actions" @click.stop>
+          <el-button
+            link
+            size="small"
+            :icon="ArrowUp"
+            :disabled="idx === 0"
+            title="上移"
+            @click="emit('move', containerId, idx, -1)"
+          />
+          <el-button
+            link
+            size="small"
+            :icon="ArrowDown"
+            :disabled="idx === items.length - 1"
+            title="下移"
+            @click="emit('move', containerId, idx, 1)"
+          />
+          <el-button
+            link
+            size="small"
+            :icon="CopyDocument"
+            title="复制"
+            @click="emit('duplicate', containerId, idx)"
+          />
+          <el-button
+            link
+            type="danger"
+            size="small"
+            :icon="Delete"
+            title="删除"
+            @click="emit('remove', containerId, idx)"
+          />
+        </div>
+      </div>
+
+      <!-- 分割线 -->
+      <div v-if="item.widget === 'DIVIDER'" class="designer-item__content">
+        <el-divider content-position="left" style="margin: 8px 0">{{ item.label || '分割标题' }}</el-divider>
+      </div>
+
+      <!-- 分组区块 -->
+      <div v-else-if="item.widget === 'SECTION'" class="designer-section">
+        <div class="designer-section__header">
+          <strong>{{ item.label || '分组信息' }}</strong>
+          <span v-if="item.description" class="designer-section__desc">{{ item.description }}</span>
+        </div>
+        <div
+          class="designer-dropzone"
+          :class="{ 'is-active': activeContainerId === item.id }"
+          @click.stop="emit('activate-container', item.id)"
+          @dragover="onContainerDragOver"
+          @drop="onDropInto($event, item.id)"
+        >
+          <FormDesignerCanvasNode
+            v-if="item.children.length > 0"
+            :items="item.children"
+            :selected-id="selectedId"
+            :active-container-id="activeContainerId"
+            :container-id="item.id"
+            @select="emit('select', $event)"
+            @activate-container="emit('activate-container', $event)"
+            @move="(cid, i, d) => emit('move', cid, i, d)"
+            @duplicate="(cid, i) => emit('duplicate', cid, i)"
+            @remove="(cid, i) => emit('remove', cid, i)"
+            @drop-widget="emit('drop-widget', $event)"
+            @drop-move="emit('drop-move', $event)"
+          />
+          <div v-else class="designer-dropzone__empty">
+            拖拽或选中此区域后点击左侧控件添加到分组中
+          </div>
+        </div>
+      </div>
+
+      <!-- 24 栅格分栏 -->
+      <div v-else-if="item.widget === 'GRID'" class="designer-grid">
+        <el-row :gutter="item.gutter ?? 12">
+          <el-col v-for="(col, colIdx) in item.cols" :key="col.id" :span="col.span || 12">
+            <div
+              class="designer-grid-col"
+              :class="{ 'is-active': activeContainerId === col.id }"
+              @click.stop="emit('activate-container', col.id)"
+              @dragover="onContainerDragOver"
+              @drop="onDropInto($event, col.id)"
+            >
+              <div class="designer-grid-col__tag">列 {{ colIdx + 1 }}（span={{ col.span }}）</div>
+              <FormDesignerCanvasNode
+                v-if="col.children.length > 0"
+                :items="col.children"
+                :selected-id="selectedId"
+                :active-container-id="activeContainerId"
+                :container-id="col.id"
+                @select="emit('select', $event)"
+                @activate-container="emit('activate-container', $event)"
+                @move="(cid, i, d) => emit('move', cid, i, d)"
+                @duplicate="(cid, i) => emit('duplicate', cid, i)"
+                @remove="(cid, i) => emit('remove', cid, i)"
+                @drop-widget="emit('drop-widget', $event)"
+                @drop-move="emit('drop-move', $event)"
+              />
+              <div v-else class="designer-dropzone__empty">拖入控件</div>
+            </div>
+          </el-col>
+        </el-row>
+      </div>
+
+      <!-- 字段控件预览 -->
+      <div v-else class="designer-field-preview">
+        <div class="designer-field-preview__label">
+          <span v-if="item.rules?.required" class="req-star">*</span>
+          <span>{{ item.label }}</span>
+        </div>
+        <div class="designer-field-preview__control">
+          <el-input
+            v-if="item.widget === 'INPUT'"
+            :placeholder="item.placeholder || '单行文本'"
+            disabled
+            size="small"
+          />
+          <el-input
+            v-else-if="item.widget === 'TEXTAREA'"
+            type="textarea"
+            :rows="2"
+            :placeholder="item.placeholder || '多行文本'"
+            disabled
+            size="small"
+          />
+          <el-input-number
+            v-else-if="item.widget === 'NUMBER'"
+            :placeholder="item.placeholder || '数字'"
+            disabled
+            size="small"
+            style="width: 100%"
+          />
+          <el-select
+            v-else-if="item.widget === 'SELECT' || item.widget === 'DICT_SELECT' || item.widget === 'USER_SELECT'"
+            :placeholder="item.placeholder || WIDGET_LABELS[item.widget]"
+            disabled
+            size="small"
+            style="width: 100%"
+          />
+          <el-radio-group v-else-if="item.widget === 'RADIO'" disabled size="small">
+            <el-radio v-for="opt in (item.options || []).slice(0, 3)" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </el-radio>
+          </el-radio-group>
+          <el-checkbox-group v-else-if="item.widget === 'CHECKBOX'" disabled size="small">
+            <el-checkbox v-for="opt in (item.options || []).slice(0, 3)" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </el-checkbox>
+          </el-checkbox-group>
+          <el-switch v-else-if="item.widget === 'SWITCH'" disabled size="small" />
+          <el-date-picker
+            v-else-if="item.widget === 'DATE'"
+            :placeholder="item.placeholder || '选择日期'"
+            disabled
+            size="small"
+            style="width: 100%"
+          />
+          <el-date-picker
+            v-else-if="item.widget === 'DATERANGE'"
+            type="daterange"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            disabled
+            size="small"
+            style="width: 100%"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.designer-node-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.designer-item {
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 8px 10px;
+  cursor: grab;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.designer-item:hover {
+  border-color: #93c5fd;
+}
+
+.designer-item.is-selected {
+  border: 1.5px solid #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.designer-item.is-layout {
+  background: #f8fafc;
+}
+
+.designer-item__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.designer-item__badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #2563eb;
+  background: #eff6ff;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.designer-item__field {
+  font-size: 11px;
+  color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
+.designer-item__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.designer-section__header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.designer-section__desc {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.designer-dropzone,
+.designer-grid-col {
+  min-height: 62px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 8px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.designer-dropzone.is-active,
+.designer-grid-col.is-active {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.designer-grid-col__tag {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-bottom: 6px;
+}
+
+.designer-dropzone__empty {
+  font-size: 12px;
+  color: #94a3b8;
+  text-align: center;
+  padding: 14px 6px;
+}
+
+.designer-field-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.designer-field-preview__label {
+  width: 96px;
+  flex-shrink: 0;
+  font-size: 12.5px;
+  color: #334155;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.req-star {
+  color: #ef4444;
+  margin-right: 2px;
+}
+
+.designer-field-preview__control {
+  flex: 1;
+  min-width: 0;
+  pointer-events: none;
+}
+</style>

@@ -1,0 +1,257 @@
+package com.cudx.cloud.workflow.engine;
+
+import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * CUDX 统一 DAG 工作流核心推进引擎。
+ * <p>
+ * 按有向图拓扑顺序依次调度各 {@link NodeExecutor}，支持自动节点连续推进、人工审批节点挂起与唤醒、
+ * 上下文变量持久化以及最大步数防环保护。
+ */
+@Slf4j
+@Component
+public class WorkflowEngine {
+
+    private static final int MAX_EXECUTION_STEPS = 50;
+
+    private final Map<WorkflowNodeType, NodeExecutor> executorMap = new EnumMap<>(WorkflowNodeType.class);
+    private final WfInstanceMapper instanceMapper;
+    private final WfNodeExecutionMapper nodeExecutionMapper;
+    private final ObjectMapper objectMapper;
+
+    public WorkflowEngine(
+            List<NodeExecutor> executors,
+            WfInstanceMapper instanceMapper,
+            WfNodeExecutionMapper nodeExecutionMapper,
+            ObjectMapper objectMapper
+    ) {
+        for (NodeExecutor executor : executors) {
+            executorMap.put(executor.supportedType(), executor);
+        }
+        this.instanceMapper = instanceMapper;
+        this.nodeExecutionMapper = nodeExecutionMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 解析流程定义 JSON 为内存 DAG 图对象。
+     *
+     * @param graphJson 流程图 JSON 字符串
+     * @return DAG 图对象
+     */
+    public WorkflowGraph parseGraph(String graphJson) {
+        if (graphJson == null || graphJson.isBlank()) {
+            return new WorkflowGraph(List.of(), List.of());
+        }
+        return objectMapper.readValue(graphJson, WorkflowGraph.class);
+    }
+
+    /**
+     * 从起始节点启动流程实例推进。
+     *
+     * @param instance 流程实例
+     * @param graph    流程 DAG 图
+     */
+    public void start(WfInstanceEntity instance, WorkflowGraph graph) {
+        WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
+        if (startNode == null) {
+            failInstance(instance, "流程定义缺少起始节点（START）");
+            return;
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(startNode.id());
+        advance(instance, graph, queue);
+    }
+
+    /**
+     * 在指定人工审批节点通过后，从其下游后继节点继续推进流程。
+     *
+     * @param instance        流程实例
+     * @param graph           流程 DAG 图
+     * @param completedNodeId 刚刚完成的人工节点 ID
+     */
+    public void resumeAfterNode(WfInstanceEntity instance, WorkflowGraph graph, String completedNodeId) {
+        List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(completedNodeId, null);
+        if (nextEdges.isEmpty()) {
+            completeInstance(instance, readVariables(instance.getVariables()));
+            return;
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        for (WorkflowGraph.WorkflowEdge edge : nextEdges) {
+            queue.add(edge.target());
+        }
+        advance(instance, graph, queue);
+    }
+
+    private void advance(WfInstanceEntity instance, WorkflowGraph graph, Deque<String> queue) {
+        Map<String, Object> variables = readVariables(instance.getVariables());
+        List<String> waitingNodes = new ArrayList<>();
+        int steps = 0;
+
+        while (!queue.isEmpty()) {
+            if (++steps > MAX_EXECUTION_STEPS) {
+                failInstance(instance, "流程执行步数超过上限（" + MAX_EXECUTION_STEPS + "），请检查连线是否存在死循环");
+                return;
+            }
+            String nodeId = queue.poll();
+            WorkflowGraph.WorkflowNode node = graph.findNode(nodeId);
+            if (node == null) {
+                failInstance(instance, "未找到节点定义: " + nodeId);
+                return;
+            }
+
+            WorkflowNodeType nodeType = parseNodeType(node.type());
+            NodeExecutor executor = executorMap.get(nodeType);
+            if (executor == null) {
+                failInstance(instance, "暂不支持的节点类型: " + node.type() + "（Phase 2 将扩展支持）");
+                return;
+            }
+
+            OffsetDateTime nodeStart = OffsetDateTime.now();
+            WfNodeExecutionEntity execution = new WfNodeExecutionEntity();
+            execution.setId(UuidV7Util.nextId());
+            execution.setTenantId(instance.getTenantId());
+            execution.setInstanceId(instance.getId());
+            execution.setNodeId(node.id());
+            execution.setNodeName(node.label() != null ? node.label() : node.id());
+            execution.setNodeType(nodeType.name());
+            execution.setStatus("RUNNING");
+            execution.setInputData(writeJsonSafe(variables));
+            execution.setOutputData("{}");
+            execution.setTokenUsage("{}");
+            execution.setDurationMs(0L);
+            execution.setStartedAt(nodeStart);
+            nodeExecutionMapper.insert(execution);
+
+            try {
+                NodeExecutionContext ctx = new NodeExecutionContext(instance, graph, node, execution, variables);
+                NodeExecutionResult result = executor.execute(ctx);
+                long durationMs = Math.max(0L, System.currentTimeMillis() - nodeStart.toInstant().toEpochMilli());
+
+                Map<String, Object> output = result.output() != null ? result.output() : Map.of();
+                if (!output.isEmpty() && nodeType != WorkflowNodeType.START) {
+                    variables.put(node.id(), output);
+                }
+
+                execution.setOutputData(writeJsonSafe(output));
+                execution.setTokenUsage(writeJsonSafe(result.tokenUsage()));
+                execution.setDurationMs(durationMs);
+
+                if (result.action() == NodeExecutionResult.Action.WAIT_HUMAN) {
+                    execution.setStatus("WAITING");
+                    nodeExecutionMapper.updateById(execution);
+                    waitingNodes.add(node.id());
+                } else if (result.action() == NodeExecutionResult.Action.COMPLETE_WORKFLOW) {
+                    execution.setStatus("COMPLETED");
+                    execution.setFinishedAt(OffsetDateTime.now());
+                    nodeExecutionMapper.updateById(execution);
+                    completeInstance(instance, variables);
+                    return;
+                } else {
+                    execution.setStatus("COMPLETED");
+                    execution.setFinishedAt(OffsetDateTime.now());
+                    nodeExecutionMapper.updateById(execution);
+                    List<WorkflowGraph.WorkflowEdge> nextEdges =
+                            graph.findOutgoingEdges(node.id(), result.branchHandle());
+                    if (nextEdges.isEmpty() && queue.isEmpty() && waitingNodes.isEmpty()) {
+                        completeInstance(instance, variables);
+                        return;
+                    }
+                    for (WorkflowGraph.WorkflowEdge edge : nextEdges) {
+                        queue.add(edge.target());
+                    }
+                }
+            } catch (Exception ex) {
+                log.warn("Workflow node execution failed: instanceId={}, nodeId={}, error={}",
+                        instance.getId(), node.id(), ex.getMessage(), ex);
+                long durationMs = Math.max(0L, System.currentTimeMillis() - nodeStart.toInstant().toEpochMilli());
+                execution.setStatus("FAILED");
+                execution.setDurationMs(durationMs);
+                execution.setErrorMessage(ex.getMessage());
+                execution.setFinishedAt(OffsetDateTime.now());
+                nodeExecutionMapper.updateById(execution);
+                failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + ex.getMessage());
+                return;
+            }
+        }
+
+        if (!waitingNodes.isEmpty()) {
+            instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+            instance.setCurrentNodeIds(writeJsonSafe(waitingNodes));
+            instance.setVariables(writeJsonSafe(variables));
+            instance.setUpdatedAt(OffsetDateTime.now());
+            instanceMapper.updateById(instance);
+        } else {
+            completeInstance(instance, variables);
+        }
+    }
+
+    private void completeInstance(WfInstanceEntity instance, Map<String, Object> variables) {
+        OffsetDateTime now = OffsetDateTime.now();
+        instance.setStatus(WorkflowInstanceStatus.COMPLETED.name());
+        instance.setCurrentNodeIds("[]");
+        instance.setVariables(writeJsonSafe(variables));
+        instance.setFinishedAt(now);
+        instance.setUpdatedAt(now);
+        instanceMapper.updateById(instance);
+    }
+
+    private void failInstance(WfInstanceEntity instance, String errorMessage) {
+        OffsetDateTime now = OffsetDateTime.now();
+        instance.setStatus(WorkflowInstanceStatus.FAILED.name());
+        instance.setCurrentNodeIds("[]");
+        instance.setErrorMessage(errorMessage);
+        instance.setFinishedAt(now);
+        instance.setUpdatedAt(now);
+        instanceMapper.updateById(instance);
+    }
+
+    private WorkflowNodeType parseNodeType(String raw) {
+        try {
+            return WorkflowNodeType.valueOf(raw.trim().toUpperCase());
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("未知的节点类型: " + raw);
+        }
+    }
+
+    private Map<String, Object> readVariables(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
+        } catch (Exception ex) {
+            log.warn("Failed to parse workflow instance variables JSON: {}", ex.getMessage());
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private String writeJsonSafe(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize workflow JSON payload: {}", ex.getMessage());
+            return "{}";
+        }
+    }
+}

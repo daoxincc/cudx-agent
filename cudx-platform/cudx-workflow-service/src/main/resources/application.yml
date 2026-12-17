@@ -1,0 +1,51 @@
+server:
+  port: ${WORKFLOW_PORT:8110}
+
+spring:
+  application:
+    name: cudx-workflow-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-workflow-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=workflow_center&options=-c%20TimeZone=Asia/Shanghai
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  notify:
+    transport: ${NOTIFY_TRANSPORT:redis}
+  openapi:
+    title: CUDX 统一工作流引擎 API
+    description: 融合业务审批流与 AI 节点编排的统一 DAG 工作流中心，支持可视化流程设计、版本管理、单签/会签/或签、条件分支与大模型节点执行
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

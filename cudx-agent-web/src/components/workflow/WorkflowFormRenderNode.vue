@@ -1,0 +1,265 @@
+<script setup lang="ts">
+import type { FieldPermission } from '../../api/workflow'
+import {
+  getEffectivePermission,
+  type FormFieldItem,
+  type FormItem
+} from '../../utils/workflowForm'
+import BizDictSelect from '../BizDictSelect.vue'
+import BizUserSelector from '../BizUserSelector.vue'
+
+defineOptions({
+  name: 'WorkflowFormRenderNode'
+})
+
+const props = withDefaults(
+  defineProps<{
+    items: FormItem[]
+    model: Record<string, any>
+    permissions?: Record<string, FieldPermission>
+    defaultPermission?: FieldPermission
+    readonlyAll?: boolean
+    defaultGutter?: number
+  }>(),
+  {
+    defaultPermission: 'EDIT',
+    readonlyAll: false,
+    defaultGutter: 16
+  }
+)
+
+function permOf(field: string): FieldPermission {
+  return getEffectivePermission(field, props.permissions, props.defaultPermission, props.readonlyAll)
+}
+
+function isDisabled(item: FormFieldItem): boolean {
+  return permOf(item.field) === 'READONLY'
+}
+
+function hasVisibleChildren(list: FormItem[]): boolean {
+  for (const child of list) {
+    if (child.widget === 'DIVIDER') return true
+    if (child.widget === 'SECTION') {
+      if (hasVisibleChildren(child.children || [])) return true
+    } else if (child.widget === 'GRID') {
+      for (const col of child.cols || []) {
+        if (hasVisibleChildren(col.children || [])) return true
+      }
+    } else if (permOf(child.field) !== 'HIDDEN') {
+      return true
+    }
+  }
+  return false
+}
+</script>
+
+<template>
+  <template v-for="item in items" :key="item.id">
+    <el-divider v-if="item.widget === 'DIVIDER'" content-position="left" class="wf-form-divider">
+      {{ item.label }}
+    </el-divider>
+
+    <div
+      v-else-if="item.widget === 'SECTION' && hasVisibleChildren(item.children || [])"
+      class="wf-form-section"
+    >
+      <div class="wf-form-section__header">
+        <span class="wf-form-section__title">{{ item.label || '分组信息' }}</span>
+        <span v-if="item.description" class="wf-form-section__desc">{{ item.description }}</span>
+      </div>
+      <div class="wf-form-section__body">
+        <WorkflowFormRenderNode
+          :items="item.children || []"
+          :model="model"
+          :permissions="permissions"
+          :default-permission="defaultPermission"
+          :readonly-all="readonlyAll"
+          :default-gutter="defaultGutter"
+        />
+      </div>
+    </div>
+
+    <el-row
+      v-else-if="item.widget === 'GRID' && hasVisibleChildren([item])"
+      :gutter="item.gutter ?? defaultGutter"
+      class="wf-form-grid"
+    >
+      <el-col v-for="col in item.cols" :key="col.id" :span="col.span || 12">
+        <WorkflowFormRenderNode
+          :items="col.children || []"
+          :model="model"
+          :permissions="permissions"
+          :default-permission="defaultPermission"
+          :readonly-all="readonlyAll"
+          :default-gutter="defaultGutter"
+        />
+      </el-col>
+    </el-row>
+
+    <el-form-item
+      v-else-if="item.widget !== 'SECTION' && item.widget !== 'GRID' && permOf(item.field) !== 'HIDDEN'"
+      :label="item.label"
+      :prop="item.field"
+    >
+      <el-input-number
+        v-if="item.widget === 'NUMBER'"
+        v-model="model[item.field]"
+        :disabled="isDisabled(item)"
+        :precision="item.props?.precision"
+        :min="item.props?.min"
+        :max="item.props?.max"
+        :step="item.props?.step ?? 1"
+        :placeholder="item.placeholder"
+        controls-position="right"
+        style="width: 100%"
+      />
+
+      <el-input
+        v-else-if="item.widget === 'TEXTAREA'"
+        v-model="model[item.field]"
+        type="textarea"
+        :rows="item.props?.rows || 3"
+        :disabled="isDisabled(item)"
+        :maxlength="item.rules?.maxLength || undefined"
+        :show-word-limit="Boolean(item.rules?.maxLength)"
+        :placeholder="item.placeholder"
+      />
+
+      <el-select
+        v-else-if="item.widget === 'SELECT'"
+        v-model="model[item.field]"
+        :disabled="isDisabled(item)"
+        :multiple="Boolean(item.multiple)"
+        clearable
+        filterable
+        :placeholder="item.placeholder || '请选择'"
+        style="width: 100%"
+      >
+        <el-option
+          v-for="opt in item.options || []"
+          :key="opt.value"
+          :label="opt.label"
+          :value="opt.value"
+        />
+      </el-select>
+
+      <el-radio-group
+        v-else-if="item.widget === 'RADIO'"
+        v-model="model[item.field]"
+        :disabled="isDisabled(item)"
+      >
+        <el-radio v-for="opt in item.options || []" :key="opt.value" :value="opt.value">
+          {{ opt.label }}
+        </el-radio>
+      </el-radio-group>
+
+      <el-checkbox-group
+        v-else-if="item.widget === 'CHECKBOX'"
+        v-model="model[item.field]"
+        :disabled="isDisabled(item)"
+      >
+        <el-checkbox v-for="opt in item.options || []" :key="opt.value" :value="opt.value">
+          {{ opt.label }}
+        </el-checkbox>
+      </el-checkbox-group>
+
+      <el-switch
+        v-else-if="item.widget === 'SWITCH'"
+        v-model="model[item.field]"
+        :disabled="isDisabled(item)"
+      />
+
+      <el-date-picker
+        v-else-if="item.widget === 'DATE'"
+        v-model="model[item.field]"
+        :type="item.props?.type || 'date'"
+        :value-format="item.props?.valueFormat || 'YYYY-MM-DD'"
+        :disabled="isDisabled(item)"
+        :placeholder="item.placeholder || '请选择日期'"
+        style="width: 100%"
+      />
+
+      <el-date-picker
+        v-else-if="item.widget === 'DATERANGE'"
+        v-model="model[item.field]"
+        type="daterange"
+        :value-format="item.props?.valueFormat || 'YYYY-MM-DD'"
+        :disabled="isDisabled(item)"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        style="width: 100%"
+      />
+
+      <BizDictSelect
+        v-else-if="item.widget === 'DICT_SELECT'"
+        v-model="model[item.field]"
+        :code="item.dictCode || ''"
+        :multiple="Boolean(item.multiple)"
+        :disabled="isDisabled(item)"
+        :placeholder="item.placeholder || '请选择字典项'"
+        style="width: 100%"
+      />
+
+      <BizUserSelector
+        v-else-if="item.widget === 'USER_SELECT'"
+        v-model="model[item.field]"
+        :multiple="Boolean(item.multiple)"
+        :disabled="isDisabled(item)"
+        :placeholder="item.placeholder || '请选择人员'"
+        style="width: 100%"
+      />
+
+      <el-input
+        v-else
+        v-model="model[item.field]"
+        :disabled="isDisabled(item)"
+        :maxlength="item.rules?.maxLength || undefined"
+        :show-word-limit="Boolean(item.rules?.maxLength)"
+        :placeholder="item.placeholder"
+      />
+    </el-form-item>
+  </template>
+</template>
+
+<style scoped>
+.wf-form-divider {
+  margin: 12px 0 18px;
+}
+
+.wf-form-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.wf-form-section__header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.wf-form-section__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.wf-form-section__desc {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.wf-form-section__body {
+  padding: 14px 14px 2px;
+  background: #ffffff;
+}
+
+.wf-form-grid {
+  width: 100%;
+}
+</style>

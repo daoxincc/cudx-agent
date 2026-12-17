@@ -1,0 +1,793 @@
+<script setup lang="ts">
+import { computed, markRaw, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Check, Delete, Plus, Upload } from '@element-plus/icons-vue'
+import { VueFlow, type Connection, type Edge, type Node } from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import { Controls } from '@vue-flow/controls'
+import { MiniMap } from '@vue-flow/minimap'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
+import '@vue-flow/minimap/dist/style.css'
+import {
+  workflowApi,
+  type FieldPermission,
+  type WorkflowConditionBranch,
+  type WorkflowDefinition,
+  type WorkflowGraphData,
+  type WorkflowNodeType
+} from '../../../api/workflow'
+import { modelApi, type ModelDefinition } from '../../../api/model'
+import { showApiError } from '../../../utils/http'
+import {
+  createEmptyFormSchema,
+  FIELD_PERMISSION_OPTIONS,
+  flattenFormFields,
+  parseFormSchema,
+  type FormSchemaV2
+} from '../../../utils/workflowForm'
+import CudxDrawer from '../../../components/CudxDrawer.vue'
+import BizUserSelector from '../../../components/BizUserSelector.vue'
+import FlowNodeCard from './FlowNodeCard.vue'
+import WorkflowFormDesigner from './WorkflowFormDesigner.vue'
+
+const emit = defineEmits<{
+  (e: 'saved'): void
+}>()
+
+const nodeTypes = {
+  workflowNode: markRaw(FlowNodeCard) as any
+}
+
+const visible = ref(false)
+const saving = ref(false)
+const publishing = ref(false)
+const activeDef = ref<WorkflowDefinition | null>(null)
+const designMode = ref<'flow' | 'form'>('flow')
+const nodes = ref<Node[]>([])
+const edges = ref<Edge[]>([])
+const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
+const selectedNodeId = ref<string | null>(null)
+const rightTab = ref<'node' | 'perm'>('node')
+const chatModels = ref<ModelDefinition[]>([])
+
+const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedNodeId.value) || null)
+const allFormFields = computed(() => flattenFormFields(formSchema.value))
+const canConfigFieldPerm = computed(
+  () => selectedNode.value?.data?.nodeType === 'START' || selectedNode.value?.data?.nodeType === 'APPROVAL'
+)
+const defaultPermForSelectedNode = computed<FieldPermission>(() =>
+  selectedNode.value?.data?.nodeType === 'START' ? 'EDIT' : 'READONLY'
+)
+
+const PALETTE_ITEMS: Array<{ type: WorkflowNodeType; label: string; desc: string }> = [
+  { type: 'APPROVAL', label: '人工审批', desc: '单签/会签/或签/依次审批' },
+  { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 推理与 JSON 结构化输出' },
+  { type: 'CONDITION', label: '条件分支', desc: '按表单或 AI 输出分流' },
+  { type: 'END', label: '结束节点', desc: '流程归档终点' }
+]
+
+async function open(def: WorkflowDefinition) {
+  activeDef.value = def
+  designMode.value = 'flow'
+  selectedNodeId.value = null
+  rightTab.value = 'node'
+  visible.value = true
+
+  try {
+    const [latest, models] = await Promise.all([
+      workflowApi.getDefinition(def.id),
+      modelApi.listModels().catch(() => [])
+    ])
+    activeDef.value = latest
+    chatModels.value = models.filter((m) => m.enabled !== false && (!m.model_type || m.model_type === 'CHAT'))
+    loadGraphAndForm(latest.draftGraph, latest.draftForm)
+  } catch (err: any) {
+    showApiError(err, '加载流程画布失败')
+  }
+}
+
+function loadGraphAndForm(graphJson: string, formJson: string) {
+  let parsedGraph: WorkflowGraphData = { nodes: [], edges: [] }
+  try {
+    parsedGraph = JSON.parse(graphJson || '{"nodes":[],"edges":[]}')
+  } catch {
+    parsedGraph = { nodes: [], edges: [] }
+  }
+  nodes.value = (parsedGraph.nodes || []).map((n) => ({
+    id: n.id,
+    type: 'workflowNode',
+    position: n.position || { x: 120, y: 160 },
+    data: {
+      nodeType: n.type,
+      label: n.label,
+      config: n.config ? JSON.parse(JSON.stringify(n.config)) : {}
+    }
+  }))
+  edges.value = (parsedGraph.edges || []).map((e) => ({
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.sourceHandle || undefined,
+    label: e.label || undefined,
+    animated: true
+  }))
+
+  formSchema.value = parseFormSchema(formJson)
+}
+
+function addNode(type: WorkflowNodeType) {
+  const id = `${type.toLowerCase()}_${Date.now().toString(36).slice(-4)}`
+  const offset = nodes.value.length * 36
+  const defaultConfig: Record<string, any> =
+    type === 'APPROVAL'
+      ? { approvalMode: 'ANY', assigneeIds: [], assigneeNames: [] }
+      : type === 'AI_LLM'
+        ? {
+            modelDefinitionId: '',
+            systemPrompt: '你是企业智能审批助手，请分析上下文并输出结构化结论。',
+            userPrompt: '申请信息：{{start.summary}}',
+            outputJson: true
+          }
+        : type === 'CONDITION'
+          ? {
+              branches: [
+                { id: `b_${Date.now().toString(36).slice(-3)}`, label: '条件1', expression: 'start.amount', operator: 'GTE', value: '10000' },
+                { id: 'b_default', label: '默认分支', isDefault: true }
+              ]
+            }
+          : {}
+  const labelMap: Record<WorkflowNodeType, string> = {
+    START: '开始',
+    END: '结束',
+    APPROVAL: '人工审批',
+    CONDITION: '条件分支',
+    AI_LLM: 'AI 大模型'
+  }
+  nodes.value = [
+    ...nodes.value,
+    {
+      id,
+      type: 'workflowNode',
+      position: { x: 240 + (offset % 320), y: 120 + (offset % 200) },
+      data: {
+        nodeType: type,
+        label: labelMap[type],
+        config: defaultConfig
+      }
+    }
+  ]
+  selectedNodeId.value = id
+  rightTab.value = 'node'
+}
+
+function handleConnect(conn: Connection) {
+  if (!conn.source || !conn.target || conn.source === conn.target) return
+  const exists = edges.value.some(
+    (e) =>
+      e.source === conn.source &&
+      e.target === conn.target &&
+      (e.sourceHandle || '') === (conn.sourceHandle || '')
+  )
+  if (exists) return
+  const sourceNode = nodes.value.find((n) => n.id === conn.source)
+  let edgeLabel: string | undefined
+  if (sourceNode?.data?.nodeType === 'CONDITION' && conn.sourceHandle) {
+    const branch = (sourceNode.data.config?.branches || []).find((b: WorkflowConditionBranch) => b.id === conn.sourceHandle)
+    edgeLabel = branch?.label
+  }
+  edges.value = [
+    ...edges.value,
+    {
+      id: `e_${conn.source}_${conn.target}_${Date.now().toString(36).slice(-3)}`,
+      source: conn.source,
+      target: conn.target,
+      sourceHandle: conn.sourceHandle || undefined,
+      label: edgeLabel,
+      animated: true
+    }
+  ]
+}
+
+function handleNodeClick(event: { node: Node }) {
+  selectedNodeId.value = event.node.id
+  rightTab.value = 'node'
+}
+
+function handleDeleteSelectedNode() {
+  if (!selectedNode.value) return
+  if (selectedNode.value.data.nodeType === 'START') {
+    return ElMessage.warning('开始节点不可删除')
+  }
+  const targetId = selectedNode.value.id
+  nodes.value = nodes.value.filter((n) => n.id !== targetId)
+  edges.value = edges.value.filter((e) => e.source !== targetId && e.target !== targetId)
+  selectedNodeId.value = null
+}
+
+function addConditionBranch() {
+  if (!selectedNode.value) return
+  const cfg = selectedNode.value.data.config
+  if (!Array.isArray(cfg.branches)) cfg.branches = []
+  const newBranch: WorkflowConditionBranch = {
+    id: `b_${Date.now().toString(36).slice(-4)}`,
+    label: `分支 ${cfg.branches.length + 1}`,
+    expression: 'start.amount',
+    operator: 'GTE',
+    value: ''
+  }
+  const defaultIdx = cfg.branches.findIndex((b: WorkflowConditionBranch) => b.isDefault)
+  if (defaultIdx >= 0) {
+    cfg.branches.splice(defaultIdx, 0, newBranch)
+  } else {
+    cfg.branches.push(newBranch)
+  }
+}
+
+function removeConditionBranch(idx: number) {
+  if (!selectedNode.value) return
+  const cfg = selectedNode.value.data.config
+  const removed = cfg.branches[idx]
+  if (removed?.isDefault) {
+    return ElMessage.warning('默认分支不可删除')
+  }
+  cfg.branches.splice(idx, 1)
+  edges.value = edges.value.filter(
+    (e) => !(e.source === selectedNode.value?.id && e.sourceHandle === removed.id)
+  )
+}
+
+function getNodeFieldPermission(field: string): FieldPermission {
+  if (!selectedNode.value) return 'READONLY'
+  const map = selectedNode.value.data.config?.fieldPermissions as Record<string, FieldPermission> | undefined
+  return map?.[field] || defaultPermForSelectedNode.value
+}
+
+function setNodeFieldPermission(field: string, perm: FieldPermission) {
+  if (!selectedNode.value) return
+  if (!selectedNode.value.data.config) selectedNode.value.data.config = {}
+  if (!selectedNode.value.data.config.fieldPermissions) {
+    selectedNode.value.data.config.fieldPermissions = {}
+  }
+  selectedNode.value.data.config.fieldPermissions[field] = perm
+}
+
+function setAllNodeFieldPermissions(perm: FieldPermission) {
+  if (!selectedNode.value) return
+  if (!selectedNode.value.data.config) selectedNode.value.data.config = {}
+  const next: Record<string, FieldPermission> = {}
+  for (const f of allFormFields.value) {
+    next[f.field] = perm
+  }
+  selectedNode.value.data.config.fieldPermissions = next
+}
+
+function serializeGraph(): string {
+  const payload: WorkflowGraphData = {
+    nodes: nodes.value.map((n) => ({
+      id: n.id,
+      type: n.data.nodeType,
+      label: n.data.label,
+      position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+      config: n.data.config || {}
+    })),
+    edges: edges.value.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle || undefined,
+      label: typeof e.label === 'string' ? e.label : undefined
+    }))
+  }
+  return JSON.stringify(payload)
+}
+
+async function handleSaveDraft(): Promise<boolean> {
+  if (!activeDef.value) return false
+  saving.value = true
+  try {
+    const updated = await workflowApi.saveGraph(activeDef.value.id, {
+      draftGraph: serializeGraph(),
+      draftForm: JSON.stringify(formSchema.value)
+    })
+    activeDef.value = updated
+    ElMessage.success('画布与表单草稿已保存')
+    emit('saved')
+    return true
+  } catch (err: any) {
+    showApiError(err, '保存草稿失败')
+    return false
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handlePublish() {
+  if (!activeDef.value) return
+  const ok = await handleSaveDraft()
+  if (!ok) return
+  publishing.value = true
+  try {
+    const published = await workflowApi.publishDefinition(activeDef.value.id)
+    activeDef.value = published
+    ElMessage.success(`已发布 v${published.currentVersion} 版本，现在可前往「发起流程」使用`)
+    emit('saved')
+  } catch (err: any) {
+    showApiError(err, '发布失败')
+  } finally {
+    publishing.value = false
+  }
+}
+
+defineExpose({ open })
+</script>
+
+<template>
+  <CudxDrawer
+    v-model="visible"
+    size="100%"
+    class="wf-designer-drawer"
+    :close-on-click-modal="false"
+    :destroy-on-close="true"
+  >
+    <template #header>
+      <div class="designer-header">
+        <div class="designer-header__title">
+          <span>流程与表单设计：{{ activeDef?.flowName }}</span>
+          <el-tag size="small" type="info">{{ activeDef?.flowCode }}</el-tag>
+          <el-tag v-if="activeDef?.currentVersion" size="small" type="success">
+            当前版本 v{{ activeDef.currentVersion }}
+          </el-tag>
+        </div>
+        <div class="designer-header__switch">
+          <el-radio-group v-model="designMode" size="small">
+            <el-radio-button value="flow">流程画布</el-radio-button>
+            <el-radio-button value="form">表单设计 ({{ allFormFields.length }})</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="designer-header__actions">
+          <el-button :icon="Check" :loading="saving" @click="handleSaveDraft">保存草稿</el-button>
+          <AuthPermission perm="wf:def:publish">
+            <el-button type="primary" :icon="Upload" :loading="publishing" @click="handlePublish">
+              保存并发布
+            </el-button>
+          </AuthPermission>
+        </div>
+      </div>
+    </template>
+
+    <div v-if="designMode === 'form'" class="form-designer-shell">
+      <WorkflowFormDesigner :schema="formSchema" />
+    </div>
+
+    <div v-else class="designer-shell">
+      <!-- 左侧节点组件面板 -->
+      <aside class="designer-palette">
+        <div class="palette-title">添加编排节点</div>
+        <div
+          v-for="item in PALETTE_ITEMS"
+          :key="item.type"
+          class="palette-item"
+          @click="addNode(item.type)"
+        >
+          <div class="palette-item__name">+ {{ item.label }}</div>
+          <div class="palette-item__desc">{{ item.desc }}</div>
+        </div>
+        <div class="palette-tip">
+          提示：拖拽节点右端圆点连接到下一个节点的左端圆点即可完成编排；选中连线按 Delete / Backspace 可删除。
+        </div>
+      </aside>
+
+      <!-- 中间 Vue Flow 自由连线画布 -->
+      <main class="designer-canvas">
+        <VueFlow
+          v-model:nodes="nodes"
+          v-model:edges="edges"
+          :node-types="nodeTypes"
+          :default-viewport="{ zoom: 0.95, x: 40, y: 40 }"
+          fit-view-on-init
+          @connect="handleConnect"
+          @node-click="handleNodeClick"
+          @pane-click="selectedNodeId = null"
+        >
+          <Background pattern-color="#cbd5e1" :gap="18" />
+          <Controls />
+          <MiniMap />
+        </VueFlow>
+      </main>
+
+      <!-- 右侧属性配置与发起表单面板 -->
+      <aside class="designer-inspector">
+        <el-tabs v-model="rightTab" class="inspector-tabs">
+          <el-tab-pane label="节点属性" name="node">
+            <div v-if="selectedNode" class="inspector-body">
+              <div class="inspector-node-bar">
+                <el-tag size="small">{{ selectedNode.data.nodeType }}</el-tag>
+                <el-button
+                  v-if="selectedNode.data.nodeType !== 'START'"
+                  type="danger"
+                  link
+                  size="small"
+                  :icon="Delete"
+                  @click="handleDeleteSelectedNode"
+                >
+                  删除节点
+                </el-button>
+              </div>
+              <el-form label-position="top" size="small">
+                <el-form-item label="节点名称">
+                  <el-input v-model="selectedNode.data.label" />
+                </el-form-item>
+
+                <!-- 人工审批节点配置 -->
+                <template v-if="selectedNode.data.nodeType === 'APPROVAL'">
+                  <el-form-item label="审批方式">
+                    <el-radio-group v-model="selectedNode.data.config.approvalMode">
+                      <el-radio value="ANY">或签 / 单签</el-radio>
+                      <el-radio value="ALL">会签（全票）</el-radio>
+                      <el-radio value="SEQUENTIAL">依次审批</el-radio>
+                    </el-radio-group>
+                  </el-form-item>
+                  <el-form-item label="审批人（可多选）">
+                    <BizUserSelector
+                      v-model="selectedNode.data.config.assigneeIds"
+                      multiple
+                      placeholder="请选择审批人"
+                    />
+                  </el-form-item>
+                  <el-form-item label="超时提醒（小时，选填）">
+                    <el-input-number v-model="selectedNode.data.config.timeoutHours" :min="0" :max="720" />
+                  </el-form-item>
+                </template>
+
+                <!-- AI 大模型节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'AI_LLM'">
+                  <el-form-item label="对话模型（留空使用平台默认模型）">
+                    <el-select v-model="selectedNode.data.config.modelDefinitionId" clearable placeholder="平台默认对话模型" style="width: 100%">
+                      <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="System Prompt（角色设定）">
+                    <el-input v-model="selectedNode.data.config.systemPrompt" type="textarea" :rows="4" />
+                  </el-form-item>
+                  <el-form-item label="User Prompt（支持 {{start.字段}} 引用）">
+                    <el-input v-model="selectedNode.data.config.userPrompt" type="textarea" :rows="4" />
+                  </el-form-item>
+                  <el-form-item label="结构化 JSON 输出（自动解析字段供下游分支判断）">
+                    <el-switch v-model="selectedNode.data.config.outputJson" />
+                  </el-form-item>
+                </template>
+
+                <!-- 条件分支节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'CONDITION'">
+                  <div class="branch-header">
+                    <span>分支规则列表</span>
+                    <el-button type="primary" link size="small" :icon="Plus" @click="addConditionBranch">添加分支</el-button>
+                  </div>
+                  <div
+                    v-for="(branch, idx) in selectedNode.data.config.branches"
+                    :key="branch.id"
+                    class="branch-card"
+                  >
+                    <div class="branch-card__top">
+                      <el-input v-model="branch.label" size="small" placeholder="分支名称" />
+                      <el-button
+                        v-if="!branch.isDefault"
+                        type="danger"
+                        link
+                        size="small"
+                        :icon="Delete"
+                        @click="removeConditionBranch(idx)"
+                      />
+                    </div>
+                    <template v-if="!branch.isDefault">
+                      <el-input v-model="branch.expression" size="small" placeholder="变量路径，如 start.amount 或 ai_1.riskLevel" />
+                      <div class="branch-card__expr">
+                        <el-select v-model="branch.operator" size="small" style="width: 110px">
+                          <el-option label="等于" value="EQ" />
+                          <el-option label="不等于" value="NE" />
+                          <el-option label="大于" value="GT" />
+                          <el-option label="大于等于" value="GTE" />
+                          <el-option label="小于" value="LT" />
+                          <el-option label="小于等于" value="LTE" />
+                          <el-option label="包含" value="CONTAINS" />
+                          <el-option label="非空" value="NOT_EMPTY" />
+                        </el-select>
+                        <el-input v-model="branch.value" size="small" placeholder="期望值" />
+                      </div>
+                    </template>
+                    <div v-else class="branch-default-tip">未命中上述任何条件时自动走此默认分支</div>
+                  </div>
+                </template>
+              </el-form>
+            </div>
+            <el-empty v-else description="点击画布中的节点以配置属性" :image-size="68" />
+          </el-tab-pane>
+
+          <el-tab-pane label="表单权限" name="perm">
+            <div v-if="!selectedNode" class="inspector-body">
+              <el-empty description="请先在画布中选中「开始」或「人工审批」节点" :image-size="60" />
+            </div>
+            <div v-else-if="!canConfigFieldPerm" class="inspector-body">
+              <el-empty description="仅「开始」与「人工审批」节点支持配置字段显隐与编辑权限" :image-size="60" />
+            </div>
+            <div v-else-if="allFormFields.length === 0" class="inspector-body">
+              <el-empty description="尚未配置任何表单字段" :image-size="60">
+                <el-button type="primary" size="small" @click="designMode = 'form'">前往表单设计</el-button>
+              </el-empty>
+            </div>
+            <div v-else class="inspector-body">
+              <div class="perm-tip">
+                当前节点：<strong>{{ selectedNode.data.label }}</strong>（未显式配置的字段默认
+                {{ defaultPermForSelectedNode === 'EDIT' ? '可修改' : '只读' }}）
+              </div>
+              <div class="perm-batch-bar">
+                <span>批量设置：</span>
+                <el-button link type="primary" size="small" @click="setAllNodeFieldPermissions('EDIT')">全可改</el-button>
+                <el-button link type="info" size="small" @click="setAllNodeFieldPermissions('READONLY')">全只读</el-button>
+                <el-button link type="warning" size="small" @click="setAllNodeFieldPermissions('HIDDEN')">全隐藏</el-button>
+              </div>
+              <div v-for="field in allFormFields" :key="field.id" class="perm-row">
+                <div class="perm-row__meta">
+                  <span class="perm-row__label" :title="field.label">{{ field.label }}</span>
+                  <span class="perm-row__code">{{ field.field }}</span>
+                </div>
+                <el-select
+                  :model-value="getNodeFieldPermission(field.field)"
+                  size="small"
+                  style="width: 108px"
+                  @update:model-value="(val: FieldPermission) => setNodeFieldPermission(field.field, val)"
+                >
+                  <el-option
+                    v-for="opt in FIELD_PERMISSION_OPTIONS"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+              </div>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
+      </aside>
+    </div>
+  </CudxDrawer>
+</template>
+
+<style scoped>
+.designer-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.designer-header__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.designer-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.designer-shell {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.designer-palette {
+  width: 210px;
+  flex-shrink: 0;
+  border-right: 1px solid #e2e8f0;
+  background: #ffffff;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.palette-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.palette-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.palette-item:hover {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+.palette-item__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.palette-item__desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.palette-tip {
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #64748b;
+}
+
+.designer-canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.designer-inspector {
+  width: 340px;
+  flex-shrink: 0;
+  border-left: 1px solid #e2e8f0;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.inspector-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector-tabs :deep(.el-tabs__header) {
+  margin: 0;
+  padding: 0 14px;
+}
+
+.inspector-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.inspector-body {
+  padding: 14px;
+}
+
+.inspector-node-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.branch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 10px;
+}
+
+.branch-card {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.branch-card__top,
+.branch-card__expr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.branch-default-tip {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.form-designer-shell {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  padding: 12px;
+  background: #f1f5f9;
+  box-sizing: border-box;
+}
+
+.perm-tip {
+  font-size: 12px;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  line-height: 1.5;
+}
+
+.perm-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #64748b;
+  margin-bottom: 10px;
+}
+
+.perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  margin-bottom: 8px;
+}
+
+.perm-row__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.perm-row__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1e293b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.perm-row__code {
+  font-size: 11px;
+  color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+</style>
+
+<style>
+.wf-designer-drawer .el-drawer__body {
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>

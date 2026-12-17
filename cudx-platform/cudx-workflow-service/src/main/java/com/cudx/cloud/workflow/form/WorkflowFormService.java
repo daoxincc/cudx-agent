@@ -1,0 +1,471 @@
+package com.cudx.cloud.workflow.form;
+
+import com.cudx.cloud.api.workflow.enums.FieldPermission;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+
+/**
+ * 工作流自定义表单解析、节点权限计算、服务端校验、脱敏与变更对比服务。
+ * <p>
+ * 同时兼容 v2 栅格排版树形 Schema 与 v1 平铺字段数组，确保发起与审批阶段字段权限严格受控。
+ */
+@Slf4j
+@Component
+public class WorkflowFormService {
+
+    private static final String CONFIG_KEY_FIELD_PERMISSIONS = "fieldPermissions";
+
+    private final ObjectMapper objectMapper;
+
+    public WorkflowFormService(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 审批节点表单合并与变更比对结果。
+     *
+     * @param mergedFormData 合并后的最新表单数据
+     * @param changes        本次审批产生的字段变更清单
+     */
+    public record FormMergeResult(
+            Map<String, Object> mergedFormData,
+            List<FormFieldChange> changes
+    ) {}
+
+    /**
+     * 从表单 Schema JSON 中递归提取全部业务字段定义（兼容 v1 数组与 v2 布局树）。
+     *
+     * @param formSchemaJson 表单 Schema JSON
+     * @return 按展示顺序排列的字段定义列表
+     */
+    public List<FormFieldDef> extractFieldDefs(String formSchemaJson) {
+        List<FormFieldDef> result = new ArrayList<>();
+        if (formSchemaJson == null || formSchemaJson.isBlank()) {
+            return result;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(formSchemaJson);
+            if (root == null || root.isNull()) {
+                return result;
+            }
+            if (root.isArray()) {
+                for (JsonNode item : root) {
+                    collectLegacyField(item, result);
+                }
+            } else if (root.isObject()) {
+                JsonNode items = root.get("items");
+                if (items != null && items.isArray()) {
+                    collectV2Items(items, result);
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to parse workflow form schema JSON: {}", ex.getMessage());
+        }
+        return result;
+    }
+
+    /**
+     * 计算指定节点的完整字段权限映射。
+     *
+     * @param graph       流程 DAG 图
+     * @param nodeId      目标节点 ID（可为 null，为 null 时全部使用默认权限）
+     * @param fields      表单字段定义列表
+     * @param defaultPerm 未显式配置时的默认权限
+     * @return 字段标识 -> 有效权限映射
+     */
+    public Map<String, FieldPermission> resolveNodePermissions(
+            WorkflowGraph graph,
+            String nodeId,
+            List<FormFieldDef> fields,
+            FieldPermission defaultPerm
+    ) {
+        Map<String, String> rawPerms = extractRawNodePermissions(graph, nodeId);
+        Map<String, FieldPermission> resolved = new LinkedHashMap<>();
+        for (FormFieldDef def : fields) {
+            FieldPermission perm = FieldPermission.parseOrDefault(rawPerms.get(def.field()), defaultPerm);
+            resolved.put(def.field(), perm);
+        }
+        return resolved;
+    }
+
+    /**
+     * 解析开始节点的字段权限映射（未配置字段默认可编辑）。
+     *
+     * @param formSchemaJson 表单 Schema JSON
+     * @param graph          流程 DAG 图
+     * @return 字段标识 -> 权限名称映射
+     */
+    public Map<String, String> resolveStartPermissionNames(String formSchemaJson, WorkflowGraph graph) {
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        WorkflowGraph.WorkflowNode startNode = graph != null ? graph.findStartNode() : null;
+        String startNodeId = startNode != null ? startNode.id() : null;
+        Map<String, FieldPermission> perms = resolveNodePermissions(graph, startNodeId, fields, FieldPermission.EDIT);
+        return toNameMap(perms);
+    }
+
+    /**
+     * 解析指定节点的字段权限名称映射（用于返回给前端渲染器）。
+     *
+     * @param formSchemaJson 表单 Schema JSON
+     * @param graph          流程 DAG 图
+     * @param nodeId         节点 ID（为空时视为只读查看态）
+     * @param defaultPerm    未配置时的默认权限
+     * @return 字段标识 -> 权限名称映射
+     */
+    public Map<String, String> resolvePermissionNames(
+            String formSchemaJson,
+            WorkflowGraph graph,
+            String nodeId,
+            FieldPermission defaultPerm
+    ) {
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        Map<String, FieldPermission> perms = resolveNodePermissions(graph, nodeId, fields, defaultPerm);
+        return toNameMap(perms);
+    }
+
+    /**
+     * 发起流程时按开始节点权限白名单过滤并执行服务端表单校验。
+     *
+     * @param formSchemaJson 发布版本的表单 Schema JSON
+     * @param graph          发布版本的流程 DAG 图
+     * @param submitted      前端提交的原始表单数据
+     * @return 经过权限过滤与校验后的安全表单数据
+     */
+    public Map<String, Object> filterAndValidateForStart(
+            String formSchemaJson,
+            WorkflowGraph graph,
+            Map<String, Object> submitted
+    ) {
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        Map<String, Object> safeInput = submitted != null ? submitted : Map.of();
+        if (fields.isEmpty()) {
+            return new LinkedHashMap<>(safeInput);
+        }
+
+        WorkflowGraph.WorkflowNode startNode = graph != null ? graph.findStartNode() : null;
+        String startNodeId = startNode != null ? startNode.id() : null;
+        Map<String, FieldPermission> perms = resolveNodePermissions(graph, startNodeId, fields, FieldPermission.EDIT);
+
+        Map<String, Object> sanitized = new LinkedHashMap<>();
+        for (FormFieldDef def : fields) {
+            FieldPermission perm = perms.getOrDefault(def.field(), FieldPermission.EDIT);
+            if (!perm.isWritable()) {
+                continue;
+            }
+            Object val = safeInput.get(def.field());
+            validateFieldValue(def, perm, val);
+            if (safeInput.containsKey(def.field())) {
+                sanitized.put(def.field(), val);
+            }
+        }
+        return sanitized;
+    }
+
+    /**
+     * 审批节点提交表单修改时，按节点权限白名单合并、校验并计算字段变更留痕。
+     *
+     * @param formSchemaJson  发布版本的表单 Schema JSON
+     * @param graph           发布版本的流程 DAG 图
+     * @param nodeId          当前审批节点 ID
+     * @param currentFormData 实例当前已保存的表单数据
+     * @param submitted       审批人提交的表单数据（可为 null）
+     * @param validateRules   是否执行校验（同意时为 true，驳回时为 false）
+     * @return 合并后的表单数据与字段变更清单
+     */
+    public FormMergeResult mergeAndValidateForApproval(
+            String formSchemaJson,
+            WorkflowGraph graph,
+            String nodeId,
+            Map<String, Object> currentFormData,
+            Map<String, Object> submitted,
+            boolean validateRules
+    ) {
+        Map<String, Object> merged = currentFormData != null
+                ? new LinkedHashMap<>(currentFormData)
+                : new LinkedHashMap<>();
+        List<FormFieldChange> changes = new ArrayList<>();
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        if (fields.isEmpty()) {
+            return new FormMergeResult(merged, changes);
+        }
+
+        Map<String, FieldPermission> perms = resolveNodePermissions(graph, nodeId, fields, FieldPermission.READONLY);
+        boolean hasSubmission = submitted != null && !submitted.isEmpty();
+
+        for (FormFieldDef def : fields) {
+            FieldPermission perm = perms.getOrDefault(def.field(), FieldPermission.READONLY);
+            if (!perm.isWritable()) {
+                continue;
+            }
+            Object oldVal = merged.get(def.field());
+            Object effectiveVal = hasSubmission && submitted.containsKey(def.field())
+                    ? submitted.get(def.field())
+                    : oldVal;
+
+            if (validateRules) {
+                validateFieldValue(def, perm, effectiveVal);
+            }
+            if (hasSubmission && submitted.containsKey(def.field()) && !isEquivalent(oldVal, effectiveVal)) {
+                merged.put(def.field(), effectiveVal);
+                changes.add(new FormFieldChange(def.field(), def.label(), oldVal, effectiveVal));
+            }
+        }
+        return new FormMergeResult(merged, changes);
+    }
+
+    /**
+     * 根据字段权限对表单数据进行脱敏，移除所有 HIDDEN 权限字段。
+     *
+     * @param formData    原始表单数据
+     * @param permissions 权限名称映射
+     * @return 脱敏后的表单数据副本
+     */
+    public Map<String, Object> maskHiddenFields(Map<String, Object> formData, Map<String, String> permissions) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (formData == null || formData.isEmpty()) {
+            return result;
+        }
+        for (Map.Entry<String, Object> entry : formData.entrySet()) {
+            String perm = permissions != null ? permissions.get(entry.getKey()) : null;
+            if (!FieldPermission.HIDDEN.name().equalsIgnoreCase(perm)) {
+                result.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return result;
+    }
+
+    private void validateFieldValue(FormFieldDef def, FieldPermission perm, Object val) {
+        boolean mustFill = perm == FieldPermission.REQUIRED || def.required();
+        boolean empty = isEmptyValue(val);
+        if (mustFill && empty) {
+            String msg = (def.requiredMessage() != null && !def.requiredMessage().isBlank())
+                    ? def.requiredMessage()
+                    : "请填写「" + def.label() + "」";
+            throw new BusinessException(400, msg);
+        }
+        if (empty) {
+            return;
+        }
+
+        if ("NUMBER".equalsIgnoreCase(def.widget())) {
+            double num = parseNumber(val, def.label());
+            if (def.min() != null && num < def.min()) {
+                throw new BusinessException(400, "「" + def.label() + "」不能小于 " + def.min());
+            }
+            if (def.max() != null && num > def.max()) {
+                throw new BusinessException(400, "「" + def.label() + "」不能大于 " + def.max());
+            }
+            return;
+        }
+
+        if (val instanceof CharSequence seq) {
+            String str = seq.toString().trim();
+            if (def.minLength() != null && str.length() < def.minLength()) {
+                throw new BusinessException(400, "「" + def.label() + "」长度不能少于 " + def.minLength() + " 个字符");
+            }
+            if (def.maxLength() != null && str.length() > def.maxLength()) {
+                throw new BusinessException(400, "「" + def.label() + "」长度不能超过 " + def.maxLength() + " 个字符");
+            }
+            if (def.pattern() != null && !def.pattern().isBlank()) {
+                try {
+                    if (!Pattern.compile(def.pattern()).matcher(str).matches()) {
+                        String msg = (def.patternMessage() != null && !def.patternMessage().isBlank())
+                                ? def.patternMessage()
+                                : "「" + def.label() + "」格式不正确";
+                        throw new BusinessException(400, msg);
+                    }
+                } catch (PatternSyntaxException ex) {
+                    log.warn("Invalid regex pattern on workflow form field {}: {}", def.field(), ex.getMessage());
+                }
+            }
+        }
+    }
+
+    private double parseNumber(Object val, String label) {
+        if (val instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return Double.parseDouble(String.valueOf(val).trim());
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(400, "「" + label + "」必须为有效数字");
+        }
+    }
+
+    private boolean isEmptyValue(Object val) {
+        if (val == null) {
+            return true;
+        }
+        if (val instanceof CharSequence seq) {
+            return seq.toString().trim().isEmpty();
+        }
+        if (val instanceof Collection<?> col) {
+            return col.isEmpty();
+        }
+        if (val instanceof Map<?, ?> map) {
+            return map.isEmpty();
+        }
+        return false;
+    }
+
+    private boolean isEquivalent(Object a, Object b) {
+        if (Objects.equals(a, b)) {
+            return true;
+        }
+        if (isEmptyValue(a) && isEmptyValue(b)) {
+            return true;
+        }
+        if (a instanceof Number n1 && b instanceof Number n2) {
+            return Double.compare(n1.doubleValue(), n2.doubleValue()) == 0;
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, String> extractRawNodePermissions(WorkflowGraph graph, String nodeId) {
+        if (graph == null || nodeId == null || nodeId.isBlank()) {
+            return Map.of();
+        }
+        WorkflowGraph.WorkflowNode node = graph.findNode(nodeId);
+        if (node == null || node.config() == null) {
+            return Map.of();
+        }
+        Object raw = node.config().get(CONFIG_KEY_FIELD_PERMISSIONS);
+        if (!(raw instanceof Map<?, ?> map)) {
+            return Map.of();
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                result.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+            }
+        }
+        return result;
+    }
+
+    private void collectV2Items(JsonNode items, List<FormFieldDef> target) {
+        for (JsonNode item : items) {
+            if (item == null || !item.isObject()) {
+                continue;
+            }
+            String widget = text(item, "widget", "").toUpperCase(Locale.ROOT);
+            if ("GRID".equals(widget)) {
+                JsonNode cols = item.get("cols");
+                if (cols != null && cols.isArray()) {
+                    for (JsonNode col : cols) {
+                        JsonNode colChildren = col.get("children");
+                        if (colChildren != null && colChildren.isArray()) {
+                            collectV2Items(colChildren, target);
+                        }
+                    }
+                }
+            } else if ("SECTION".equals(widget)) {
+                JsonNode children = item.get("children");
+                if (children != null && children.isArray()) {
+                    collectV2Items(children, target);
+                }
+            } else if ("DIVIDER".equals(widget)) {
+                continue;
+            } else {
+                String field = text(item, "field", "");
+                if (field.isBlank()) {
+                    continue;
+                }
+                String label = text(item, "label", field);
+                JsonNode rules = item.get("rules");
+                boolean required = rules != null && rules.path("required").asBoolean(false);
+                String requiredMsg = rules != null ? text(rules, "requiredMessage", "") : "";
+                Integer minLen = rules != null ? nullableInt(rules.get("minLength")) : null;
+                Integer maxLen = rules != null ? nullableInt(rules.get("maxLength")) : null;
+                Double min = rules != null ? nullableDouble(rules.get("min")) : null;
+                Double max = rules != null ? nullableDouble(rules.get("max")) : null;
+                String pattern = rules != null ? text(rules, "pattern", "") : "";
+                String patternMsg = rules != null ? text(rules, "patternMessage", "") : "";
+                target.add(new FormFieldDef(
+                        field, label, widget.isBlank() ? "INPUT" : widget,
+                        required, requiredMsg, minLen, maxLen, min, max, pattern, patternMsg));
+            }
+        }
+    }
+
+    private void collectLegacyField(JsonNode item, List<FormFieldDef> target) {
+        if (item == null || !item.isObject()) {
+            return;
+        }
+        String field = text(item, "field", "");
+        if (field.isBlank()) {
+            return;
+        }
+        String label = text(item, "label", field);
+        String legacyType = text(item, "type", "text").toLowerCase(Locale.ROOT);
+        String widget = switch (legacyType) {
+            case "number" -> "NUMBER";
+            case "textarea" -> "TEXTAREA";
+            case "select" -> "SELECT";
+            default -> "INPUT";
+        };
+        boolean required = item.path("required").asBoolean(false);
+        target.add(new FormFieldDef(field, label, widget, required, "", null, null, null, null, "", ""));
+    }
+
+    private Map<String, String> toNameMap(Map<String, FieldPermission> perms) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (Map.Entry<String, FieldPermission> entry : perms.entrySet()) {
+            map.put(entry.getKey(), entry.getValue().name());
+        }
+        return map;
+    }
+
+    private String text(JsonNode node, String key, String defaultValue) {
+        JsonNode child = node.get(key);
+        if (child == null || child.isNull()) {
+            return defaultValue;
+        }
+        String str = child.asText();
+        return str != null ? str.trim() : defaultValue;
+    }
+
+    private Integer nullableInt(JsonNode node) {
+        if (node == null || node.isNull() || node.asText().isBlank()) {
+            return null;
+        }
+        return node.isNumber() ? node.asInt() : parseIntSafe(node.asText());
+    }
+
+    private Double nullableDouble(JsonNode node) {
+        if (node == null || node.isNull() || node.asText().isBlank()) {
+            return null;
+        }
+        return node.isNumber() ? node.asDouble() : parseDoubleSafe(node.asText());
+    }
+
+    private Integer parseIntSafe(String raw) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private Double parseDoubleSafe(String raw) {
+        try {
+            return Double.parseDouble(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+}

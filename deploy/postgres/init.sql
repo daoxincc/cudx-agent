@@ -24,6 +24,7 @@ CREATE SCHEMA IF NOT EXISTS file_storage;
 CREATE SCHEMA IF NOT EXISTS auth_center;
 CREATE SCHEMA IF NOT EXISTS notify_center;
 CREATE SCHEMA IF NOT EXISTS job_center;
+CREATE SCHEMA IF NOT EXISTS workflow_center;
 
 -- =====================================================================
 -- 1. platform_admin（模型供应商与模型定义）
@@ -1045,5 +1046,235 @@ VALUES
     ('61000000-0000-0000-0000-000000000033', 'default', 'audit_risk_level',  '高风险', 'HIGH',     'danger',  FALSE, 30, 'ACTIVE', '敏感高危操作', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000034', 'default', 'audit_risk_level',  '极高危', 'CRITICAL', 'danger',  FALSE, 40, 'ACTIVE', '严重越权或破坏性操作', 'system', 'system')
 ON CONFLICT (id) DO NOTHING;
+
+-- =====================================================================
+-- 11. workflow_center（统一 DAG 工作流引擎：业务审批流 + AI 节点编排，无物理外键）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS workflow_center.wf_definition (
+    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id          UUID,
+    flow_code       VARCHAR(100) NOT NULL,
+    flow_name       VARCHAR(128) NOT NULL,
+    category        VARCHAR(64)  NOT NULL DEFAULT 'APPROVAL', -- APPROVAL / AI_PIPELINE / HYBRID
+    icon            VARCHAR(64)  NOT NULL DEFAULT 'Share',
+    description     VARCHAR(500) NOT NULL DEFAULT '',
+    current_version INTEGER      NOT NULL DEFAULT 1,
+    draft_graph     JSONB        NOT NULL DEFAULT '{"nodes":[],"edges":[]}'::jsonb,
+    draft_form      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    status          VARCHAR(20)  NOT NULL DEFAULT 'DRAFT',    -- DRAFT / PUBLISHED / DISABLED
+    created_by      VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_by      VARCHAR(64)  NOT NULL DEFAULT 'system',
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    deleted         BOOLEAN      NOT NULL DEFAULT FALSE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_definition_code
+    ON workflow_center.wf_definition (tenant_id, flow_code)
+    WHERE deleted = FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_wf_definition_status
+    ON workflow_center.wf_definition (tenant_id, status, deleted);
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_definition_version (
+    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+    definition_id UUID         NOT NULL,
+    version       INTEGER      NOT NULL,
+    graph_json    JSONB        NOT NULL DEFAULT '{"nodes":[],"edges":[]}'::jsonb,
+    form_schema   JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    published_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
+    published_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_def_version
+    ON workflow_center.wf_definition_version (definition_id, version);
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_instance (
+    id               UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id        VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id           UUID,
+    definition_id    UUID         NOT NULL,
+    version          INTEGER      NOT NULL,
+    flow_code        VARCHAR(100) NOT NULL,
+    flow_name        VARCHAR(128) NOT NULL,
+    title            VARCHAR(256) NOT NULL,
+    biz_key          VARCHAR(128) NOT NULL DEFAULT '',
+    starter_id       VARCHAR(64)  NOT NULL,
+    starter_name     VARCHAR(128) NOT NULL DEFAULT '',
+    status           VARCHAR(32)  NOT NULL DEFAULT 'RUNNING', -- RUNNING / WAITING_HUMAN / COMPLETED / REJECTED / CANCELLED / FAILED
+    current_node_ids JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    form_data        JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    variables        JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    error_message    TEXT,
+    started_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    finished_at      TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_instance_starter
+    ON workflow_center.wf_instance (tenant_id, starter_id, started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wf_instance_status
+    ON workflow_center.wf_instance (tenant_id, status, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_node_execution (
+    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+    instance_id   UUID         NOT NULL,
+    node_id       VARCHAR(100) NOT NULL,
+    node_name     VARCHAR(128) NOT NULL DEFAULT '',
+    node_type     VARCHAR(32)  NOT NULL, -- START / END / APPROVAL / CONDITION / AI_LLM / ...
+    status        VARCHAR(32)  NOT NULL DEFAULT 'RUNNING', -- RUNNING / WAITING / COMPLETED / REJECTED / FAILED / CANCELLED
+    input_data    JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    output_data   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    token_usage   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    duration_ms   BIGINT       NOT NULL DEFAULT 0,
+    error_message TEXT,
+    started_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    finished_at   TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_node_exec_inst
+    ON workflow_center.wf_node_execution (instance_id, started_at ASC);
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_task (
+    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id            UUID,
+    instance_id       UUID         NOT NULL,
+    node_execution_id UUID         NOT NULL,
+    flow_name         VARCHAR(128) NOT NULL DEFAULT '',
+    instance_title    VARCHAR(256) NOT NULL DEFAULT '',
+    starter_name      VARCHAR(128) NOT NULL DEFAULT '',
+    node_id           VARCHAR(100) NOT NULL,
+    node_name         VARCHAR(128) NOT NULL DEFAULT '',
+    assignee_id       VARCHAR(64)  NOT NULL,
+    assignee_name     VARCHAR(128) NOT NULL DEFAULT '',
+    approval_mode     VARCHAR(32)  NOT NULL DEFAULT 'ANY',     -- ANY / ALL / SEQUENTIAL
+    sequence_order    INTEGER      NOT NULL DEFAULT 0,
+    status            VARCHAR(32)  NOT NULL DEFAULT 'PENDING', -- PENDING / WAITING_TURN / APPROVED / REJECTED / TRANSFERRED / CANCELLED
+    comment           TEXT         NOT NULL DEFAULT '',
+    due_at            TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    handled_at        TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_task_assignee
+    ON workflow_center.wf_task (tenant_id, assignee_id, status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wf_task_instance
+    ON workflow_center.wf_task (instance_id, node_execution_id);
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_cc_record (
+    id             UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+    instance_id    UUID         NOT NULL,
+    node_id        VARCHAR(100) NOT NULL,
+    flow_name      VARCHAR(128) NOT NULL DEFAULT '',
+    instance_title VARCHAR(256) NOT NULL DEFAULT '',
+    user_id        VARCHAR(64)  NOT NULL,
+    user_name      VARCHAR(128) NOT NULL DEFAULT '',
+    is_read        BOOLEAN      NOT NULL DEFAULT FALSE,
+    read_at        TIMESTAMPTZ,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_cc_user
+    ON workflow_center.wf_cc_record (tenant_id, user_id, is_read, created_at DESC);
+
+-- 11.1 工作流中心一级目录、菜单与按钮权限种子数据
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
+VALUES
+    ('menu:workflow',             '工作流中心', 'DIR',    '',                         '/workflow',             'Layout',                  'INTERNAL', '', 'Share',           TRUE, 'ACTIVE', 45),
+    ('menu:workflow:definitions', '流程设计',   'MENU',   'menu:workflow',            '/workflow/definitions', 'WorkflowDefinitionsView', 'INTERNAL', '', 'Connection',      TRUE, 'ACTIVE', 451),
+    ('wf:def:create',             '新增流程',   'BUTTON', 'menu:workflow:definitions','',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4511),
+    ('wf:def:edit',               '编辑流程',   'BUTTON', 'menu:workflow:definitions','',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4512),
+    ('wf:def:publish',            '发布流程',   'BUTTON', 'menu:workflow:definitions','',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4513),
+    ('wf:def:delete',             '删除流程',   'BUTTON', 'menu:workflow:definitions','',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4514),
+    ('menu:workflow:start',       '发起流程',   'MENU',   'menu:workflow',            '/workflow/start',       'WorkflowStartView',       'INTERNAL', '', 'Promotion',       TRUE, 'ACTIVE', 452),
+    ('wf:instance:start',         '提交发起',   'BUTTON', 'menu:workflow:start',      '',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4521),
+    ('menu:workflow:tasks',       '我的待办',   'MENU',   'menu:workflow',            '/workflow/tasks',       'WorkflowTasksView',       'INTERNAL', '', 'Finished',        TRUE, 'ACTIVE', 453),
+    ('wf:task:handle',            '审批办理',   'BUTTON', 'menu:workflow:tasks',      '',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4531),
+    ('menu:workflow:instances',   '流程监控',   'MENU',   'menu:workflow',            '/workflow/instances',   'WorkflowInstancesView',   'INTERNAL', '', 'DataBoard',       TRUE, 'ACTIVE', 454),
+    ('wf:instance:terminate',     '终止实例',   'BUTTON', 'menu:workflow:instances',  '',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4541)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code LIKE 'menu:workflow%' OR perm_code LIKE 'wf:%'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+VALUES
+    ('default', 'DEVELOPER', 'menu:workflow'),
+    ('default', 'DEVELOPER', 'menu:workflow:start'),
+    ('default', 'DEVELOPER', 'wf:instance:start'),
+    ('default', 'DEVELOPER', 'menu:workflow:tasks'),
+    ('default', 'DEVELOPER', 'wf:task:handle'),
+    ('default', 'GUEST',     'menu:workflow'),
+    ('default', 'GUEST',     'menu:workflow:start'),
+    ('default', 'GUEST',     'wf:instance:start'),
+    ('default', 'GUEST',     'menu:workflow:tasks'),
+    ('default', 'GUEST',     'wf:task:handle')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- 11.2 内置示范流程：采购智能审批流（演示 START -> AI_LLM -> CONDITION -> APPROVAL -> END 全链路）
+INSERT INTO workflow_center.wf_definition
+    (id, tenant_id, org_id, flow_code, flow_name, category, icon, description, current_version, draft_graph, draft_form, status, created_by, updated_by)
+VALUES (
+    '70000000-0000-0000-0000-000000000001',
+    'default',
+    '30000000-0000-0000-0000-000000000001',
+    'smart_purchase_approval',
+    '采购智能审批流',
+    'HYBRID',
+    'Share',
+    '融合 AI 初审风险评估 + 条件金额分流 + 人工审批的标准示范流程',
+    1,
+    '{
+      "nodes": [
+        {"id": "start_1", "type": "START", "label": "发起采购申请", "position": {"x": 80, "y": 180}, "config": {}},
+        {"id": "ai_1", "type": "AI_LLM", "label": "AI 合规与风险初审", "position": {"x": 320, "y": 180}, "config": {"modelDefinitionId": "", "systemPrompt": "你是企业采购合规审查专家。请评估采购申请的风险等级（LOW 或 HIGH），并给出简短审阅建议。严格返回 JSON：{\"riskLevel\":\"LOW|HIGH\",\"summary\":\"审阅摘要\"}。", "userPrompt": "采购物品：{{start.itemName}}\n预算金额：{{start.amount}} 元\n申请理由：{{start.reason}}", "outputJson": true}},
+        {"id": "cond_1", "type": "CONDITION", "label": "金额与风险分流", "position": {"x": 580, "y": 180}, "config": {"branches": [{"id": "b_high", "label": "高额或高风险", "expression": "start.amount", "operator": "GTE", "value": "10000"}, {"id": "b_default", "label": "常规采购", "isDefault": true}]}},
+        {"id": "approve_high", "type": "APPROVAL", "label": "高管与研发会签", "position": {"x": 860, "y": 80}, "config": {"approvalMode": "ALL", "assigneeIds": ["10000000-0000-0000-0000-000000000001", "10000000-0000-0000-0000-000000000002"], "assigneeNames": ["系统管理员", "研发工程师"]}},
+        {"id": "approve_low", "type": "APPROVAL", "label": "主管快速审批", "position": {"x": 860, "y": 280}, "config": {"approvalMode": "ANY", "assigneeIds": ["10000000-0000-0000-0000-000000000001"], "assigneeNames": ["系统管理员"]}},
+        {"id": "end_1", "type": "END", "label": "流程归档", "position": {"x": 1140, "y": 180}, "config": {}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "start_1", "target": "ai_1"},
+        {"id": "e2", "source": "ai_1", "target": "cond_1"},
+        {"id": "e3", "source": "cond_1", "target": "approve_high", "sourceHandle": "b_high", "label": "金额>=10000"},
+        {"id": "e4", "source": "cond_1", "target": "approve_low", "sourceHandle": "b_default", "label": "常规采购"},
+        {"id": "e5", "source": "approve_high", "target": "end_1"},
+        {"id": "e6", "source": "approve_low", "target": "end_1"}
+      ]
+    }'::jsonb,
+    '[
+      {"field": "itemName", "label": "采购物品名称", "type": "text", "required": true, "placeholder": "如：GPU 训练服务器"},
+      {"field": "amount", "label": "预算金额（元）", "type": "number", "required": true, "placeholder": "如：15000"},
+      {"field": "reason", "label": "申请理由", "type": "textarea", "required": true, "placeholder": "请说明采购用途与必要性"}
+    ]'::jsonb,
+    'PUBLISHED',
+    'system',
+    'system'
+) ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO workflow_center.wf_definition_version
+    (id, tenant_id, definition_id, version, graph_json, form_schema, published_by)
+SELECT
+    '71000000-0000-0000-0000-000000000001',
+    tenant_id,
+    id,
+    1,
+    draft_graph,
+    draft_form,
+    'system'
+FROM workflow_center.wf_definition
+WHERE id = '70000000-0000-0000-0000-000000000001'
+ON CONFLICT (definition_id, version) DO NOTHING;
 
 COMMIT;

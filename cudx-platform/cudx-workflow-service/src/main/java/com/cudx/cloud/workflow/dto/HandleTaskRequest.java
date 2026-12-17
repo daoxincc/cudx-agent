@@ -1,0 +1,16 @@
+package com.cudx.cloud.workflow.dto;
+
+import java.util.Map;
+
+/**
+ * 人工审批任务办理请求（同意 / 驳回，支持提交当前节点可修改的表单字段）。
+ *
+ * @param action   审批动作（APPROVE / REJECT）
+ * @param comment  审批意见
+ * @param formData 审批人修改后的表单数据（后端按当前节点权限白名单过滤）
+ */
+public record HandleTaskRequest(
+        String action,
+        String comment,
+        Map<String, Object> formData
+) {}

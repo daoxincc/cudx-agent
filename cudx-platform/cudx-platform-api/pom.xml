@@ -21,5 +21,6 @@
         <module>cudx-audit-api</module>
         <module>cudx-notify-api</module>
         <module>cudx-job-api</module>
+        <module>cudx-workflow-api</module>
     </modules>
 </project>
