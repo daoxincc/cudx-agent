@@ -1,7 +1,6 @@
 ---
 trigger: glob
-globs:
-  - "cudx-agent-web/**"
+globs: "cudx-agent-web/**"
 description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus / pnpm / Cudx* & Biz* 组件）
 ---
 

@@ -1,9 +1,6 @@
 ---
 trigger: glob
-globs:
-  - "**/*.java"
-  - "**/pom.xml"
-  - "deploy/postgres/**"
+globs: "**/*.java, **/pom.xml, deploy/postgres/**"
 description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-Plus / P3C / PostgreSQL 18）
 ---
 
