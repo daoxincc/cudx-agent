@@ -1,0 +1,678 @@
+package com.cudx.cloud.integration.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
+import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
+import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.integration.dto.EndpointDebugRequest;
+import com.cudx.cloud.integration.dto.IntegrationEndpointQuery;
+import com.cudx.cloud.integration.dto.IntegrationEndpointSaveRequest;
+import com.cudx.cloud.integration.dto.IntegrationLogQuery;
+import com.cudx.cloud.integration.dto.IntegrationSystemSaveRequest;
+import com.cudx.cloud.integration.dto.IntegrationSystemVO;
+import com.cudx.cloud.integration.engine.AuthResolver;
+import com.cudx.cloud.integration.engine.ProtocolAdapter;
+import com.cudx.cloud.integration.engine.ProtocolExecutionContext;
+import com.cudx.cloud.integration.engine.ProtocolExecutionResult;
+import com.cudx.cloud.integration.engine.SecretCryptoService;
+import com.cudx.cloud.integration.entity.IntEndpointEntity;
+import com.cudx.cloud.integration.entity.IntInvokeLogEntity;
+import com.cudx.cloud.integration.entity.IntSystemEntity;
+import com.cudx.cloud.integration.mapper.IntEndpointMapper;
+import com.cudx.cloud.integration.mapper.IntInvokeLogMapper;
+import com.cudx.cloud.integration.mapper.IntSystemMapper;
+import com.cudx.cloud.integration.service.IntegrationService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClient;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 外部接口管理与多协议集成中心核心实现。
+ */
+@Slf4j
+@Service
+public class IntegrationServiceImpl implements IntegrationService {
+
+    private static final String STATUS_ENABLED = "ENABLED";
+
+    private final IntSystemMapper systemMapper;
+    private final IntEndpointMapper endpointMapper;
+    private final IntInvokeLogMapper logMapper;
+    private final SecretCryptoService cryptoService;
+    private final AuthResolver authResolver;
+    private final List<ProtocolAdapter> protocolAdapters;
+    private final ObjectMapper objectMapper;
+
+    public IntegrationServiceImpl(
+            IntSystemMapper systemMapper,
+            IntEndpointMapper endpointMapper,
+            IntInvokeLogMapper logMapper,
+            SecretCryptoService cryptoService,
+            AuthResolver authResolver,
+            List<ProtocolAdapter> protocolAdapters,
+            ObjectMapper objectMapper
+    ) {
+        this.systemMapper = systemMapper;
+        this.endpointMapper = endpointMapper;
+        this.logMapper = logMapper;
+        this.cryptoService = cryptoService;
+        this.authResolver = authResolver;
+        this.protocolAdapters = protocolAdapters;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public List<IntegrationSystemVO> listSystems(UserContext user, String keyword) {
+        String tenantId = normalizeTenant(user.tenantId());
+        LambdaQueryWrapper<IntSystemEntity> wrapper = new LambdaQueryWrapper<IntSystemEntity>()
+                .eq(IntSystemEntity::getTenantId, tenantId)
+                .orderByAsc(IntSystemEntity::getCreatedAt);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim();
+            wrapper.and(w -> w.like(IntSystemEntity::getSystemCode, kw)
+                    .or()
+                    .like(IntSystemEntity::getSystemName, kw)
+                    .or()
+                    .like(IntSystemEntity::getBaseUrl, kw));
+        }
+        List<IntSystemEntity> systems = systemMapper.selectList(wrapper);
+        List<IntEndpointEntity> endpoints = endpointMapper.selectList(
+                new LambdaQueryWrapper<IntEndpointEntity>().eq(IntEndpointEntity::getTenantId, tenantId)
+        );
+        Map<UUID, Long> countMap = new LinkedHashMap<>();
+        for (IntEndpointEntity ep : endpoints) {
+            countMap.merge(ep.getSystemId(), 1L, Long::sum);
+        }
+        List<IntegrationSystemVO> result = new ArrayList<>(systems.size());
+        for (IntSystemEntity sys : systems) {
+            result.add(toSystemVO(sys, countMap.getOrDefault(sys.getId(), 0L)));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("创建外部系统连接器")
+    public IntegrationSystemVO createSystem(UserContext user, IntegrationSystemSaveRequest req) {
+        validateSystemRequest(req);
+        String tenantId = normalizeTenant(user.tenantId());
+        String code = req.systemCode().trim();
+        Long exists = systemMapper.selectCount(
+                new LambdaQueryWrapper<IntSystemEntity>()
+                        .eq(IntSystemEntity::getTenantId, tenantId)
+                        .eq(IntSystemEntity::getSystemCode, code)
+        );
+        if (exists != null && exists > 0) {
+            throw new BusinessException(400, "外部系统编码已存在：" + code);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        IntSystemEntity entity = new IntSystemEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(tenantId);
+        entity.setSystemCode(code);
+        entity.setSystemName(req.systemName().trim());
+        entity.setBaseUrl(req.baseUrl().trim());
+        entity.setDefaultProtocol(IntegrationProtocol.parseOrDefault(req.defaultProtocol()).name());
+        entity.setAuthType(IntegrationAuthType.parseOrDefault(req.authType()).name());
+        entity.setAuthConfigEnc(cryptoService.encryptConfig(req.authConfig()));
+        entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? req.timeoutMs() : 15000);
+        entity.setDescription(req.description() != null ? req.description().trim() : "");
+        entity.setStatus(normalizeStatus(req.status()));
+        entity.setCreatedBy(operatorName(user));
+        entity.setCreatedAt(now);
+        entity.setUpdatedBy(operatorName(user));
+        entity.setUpdatedAt(now);
+        entity.setDeleted(false);
+        systemMapper.insert(entity);
+        return toSystemVO(entity, 0L);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("更新外部系统连接器")
+    public IntegrationSystemVO updateSystem(UserContext user, UUID id, IntegrationSystemSaveRequest req) {
+        validateSystemRequest(req);
+        String tenantId = normalizeTenant(user.tenantId());
+        IntSystemEntity existing = requireSystem(tenantId, id);
+
+        String code = req.systemCode().trim();
+        Long dup = systemMapper.selectCount(
+                new LambdaQueryWrapper<IntSystemEntity>()
+                        .eq(IntSystemEntity::getTenantId, tenantId)
+                        .eq(IntSystemEntity::getSystemCode, code)
+                        .ne(IntSystemEntity::getId, id)
+        );
+        if (dup != null && dup > 0) {
+            throw new BusinessException(400, "外部系统编码已被其他记录占用：" + code);
+        }
+
+        Map<String, Object> oldPlain = cryptoService.decryptConfig(existing.getAuthConfigEnc());
+        Map<String, Object> mergedPlain = cryptoService.mergeSecretFields(oldPlain, req.authConfig());
+
+        existing.setSystemCode(code);
+        existing.setSystemName(req.systemName().trim());
+        existing.setBaseUrl(req.baseUrl().trim());
+        existing.setDefaultProtocol(IntegrationProtocol.parseOrDefault(req.defaultProtocol()).name());
+        existing.setAuthType(IntegrationAuthType.parseOrDefault(req.authType()).name());
+        existing.setAuthConfigEnc(cryptoService.encryptConfig(mergedPlain));
+        existing.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? req.timeoutMs() : 15000);
+        existing.setDescription(req.description() != null ? req.description().trim() : "");
+        existing.setStatus(normalizeStatus(req.status()));
+        existing.setUpdatedBy(operatorName(user));
+        existing.setUpdatedAt(OffsetDateTime.now());
+        systemMapper.updateById(existing);
+        authResolver.evictToken(id);
+
+        Long epCount = endpointMapper.selectCount(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, tenantId)
+                        .eq(IntEndpointEntity::getSystemId, id)
+        );
+        return toSystemVO(existing, epCount != null ? epCount : 0L);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("删除外部系统连接器")
+    public void deleteSystem(UserContext user, UUID id) {
+        String tenantId = normalizeTenant(user.tenantId());
+        requireSystem(tenantId, id);
+        Long epCount = endpointMapper.selectCount(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, tenantId)
+                        .eq(IntEndpointEntity::getSystemId, id)
+        );
+        if (epCount != null && epCount > 0) {
+            throw new BusinessException(400, "该外部系统下仍存在 " + epCount + " 个接口定义，请先删除对应接口");
+        }
+        systemMapper.deleteById(id);
+        authResolver.evictToken(id);
+    }
+
+    @Override
+    public Map<String, Object> testSystemConnection(UserContext user, UUID id) {
+        IntSystemEntity system = requireSystem(normalizeTenant(user.tenantId()), id);
+        authResolver.evictToken(id);
+        long startMs = System.currentTimeMillis();
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            AuthResolver.ResolvedAuth auth = authResolver.resolve(system);
+            IntegrationAuthType authType = IntegrationAuthType.parseOrDefault(system.getAuthType());
+            if (authType == IntegrationAuthType.OAUTH2_CLIENT) {
+                result.put("success", true);
+                result.put("message", "OAuth2 客户端凭证校验通过，已成功获取访问令牌");
+                result.put("durationMs", System.currentTimeMillis() - startMs);
+                return result;
+            }
+            SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+            factory.setConnectTimeout(Duration.ofSeconds(5));
+            factory.setReadTimeout(Duration.ofSeconds(8));
+            RestClient client = RestClient.builder().requestFactory(factory).build();
+            RestClient.RequestHeadersSpec<?> spec = client.head().uri(system.getBaseUrl());
+            auth.headers().forEach(spec::header);
+            int status = spec.exchange((req, resp) -> resp.getStatusCode().value());
+            result.put("success", true);
+            result.put("statusCode", status);
+            result.put("message", "目标地址连通正常（HTTP " + status + "）");
+            result.put("durationMs", System.currentTimeMillis() - startMs);
+            return result;
+        } catch (Exception ex) {
+            log.warn("Test system connection failed for {}: {}", system.getSystemCode(), ex.getMessage());
+            result.put("success", false);
+            result.put("message", "连接测试失败：" + ex.getMessage());
+            result.put("durationMs", System.currentTimeMillis() - startMs);
+            return result;
+        }
+    }
+
+    @Override
+    public PageResult<IntEndpointEntity> pageEndpoints(UserContext user, IntegrationEndpointQuery query) {
+        String tenantId = normalizeTenant(user.tenantId());
+        LambdaQueryWrapper<IntEndpointEntity> wrapper = new LambdaQueryWrapper<IntEndpointEntity>()
+                .eq(IntEndpointEntity::getTenantId, tenantId)
+                .orderByDesc(IntEndpointEntity::getUpdatedAt);
+        if (query.systemId() != null) {
+            wrapper.eq(IntEndpointEntity::getSystemId, query.systemId());
+        }
+        if (query.protocol() != null && !query.protocol().isBlank()) {
+            wrapper.eq(IntEndpointEntity::getProtocol, query.protocol().trim().toUpperCase(Locale.ROOT));
+        }
+        if (query.keyword() != null && !query.keyword().isBlank()) {
+            String kw = query.keyword().trim();
+            wrapper.and(w -> w.like(IntEndpointEntity::getEndpointCode, kw)
+                    .or()
+                    .like(IntEndpointEntity::getEndpointName, kw)
+                    .or()
+                    .like(IntEndpointEntity::getPath, kw));
+        }
+        Page<IntEndpointEntity> page = endpointMapper.selectPage(
+                new Page<>(query.safePageNum(), query.safePageSize()), wrapper);
+        return PageResult.of(page.getRecords(), page.getTotal(), query.safePageNum(), query.safePageSize());
+    }
+
+    @Override
+    public List<IntegrationEndpointSummary> listEnabledEndpoints(String tenantId) {
+        String safeTenant = normalizeTenant(tenantId);
+        List<IntSystemEntity> systems = systemMapper.selectList(
+                new LambdaQueryWrapper<IntSystemEntity>()
+                        .eq(IntSystemEntity::getTenantId, safeTenant)
+                        .eq(IntSystemEntity::getStatus, STATUS_ENABLED)
+        );
+        Map<UUID, IntSystemEntity> sysMap = new LinkedHashMap<>();
+        for (IntSystemEntity sys : systems) {
+            sysMap.put(sys.getId(), sys);
+        }
+        if (sysMap.isEmpty()) {
+            return List.of();
+        }
+        List<IntEndpointEntity> endpoints = endpointMapper.selectList(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, safeTenant)
+                        .eq(IntEndpointEntity::getStatus, STATUS_ENABLED)
+                        .in(IntEndpointEntity::getSystemId, sysMap.keySet())
+                        .orderByAsc(IntEndpointEntity::getEndpointCode)
+        );
+        List<IntegrationEndpointSummary> result = new ArrayList<>(endpoints.size());
+        for (IntEndpointEntity ep : endpoints) {
+            IntSystemEntity sys = sysMap.get(ep.getSystemId());
+            if (sys != null) {
+                result.add(new IntegrationEndpointSummary(
+                        ep.getId(), sys.getId(), sys.getSystemCode(), sys.getSystemName(),
+                        ep.getEndpointCode(), ep.getEndpointName(), ep.getProtocol(),
+                        ep.getHttpMethod(), ep.getPath()
+                ));
+            }
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("创建外部接口定义")
+    public IntEndpointEntity createEndpoint(UserContext user, IntegrationEndpointSaveRequest req) {
+        validateEndpointRequest(req);
+        String tenantId = normalizeTenant(user.tenantId());
+        requireSystem(tenantId, req.systemId());
+
+        String code = req.endpointCode().trim();
+        Long exists = endpointMapper.selectCount(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, tenantId)
+                        .eq(IntEndpointEntity::getEndpointCode, code)
+        );
+        if (exists != null && exists > 0) {
+            throw new BusinessException(400, "外部接口编码已存在：" + code);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        IntEndpointEntity entity = new IntEndpointEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(tenantId);
+        applyEndpointFields(entity, req);
+        entity.setCreatedBy(operatorName(user));
+        entity.setCreatedAt(now);
+        entity.setUpdatedBy(operatorName(user));
+        entity.setUpdatedAt(now);
+        entity.setDeleted(false);
+        endpointMapper.insert(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("更新外部接口定义")
+    public IntEndpointEntity updateEndpoint(UserContext user, UUID id, IntegrationEndpointSaveRequest req) {
+        validateEndpointRequest(req);
+        String tenantId = normalizeTenant(user.tenantId());
+        IntEndpointEntity existing = requireEndpoint(tenantId, id);
+        requireSystem(tenantId, req.systemId());
+
+        String code = req.endpointCode().trim();
+        Long dup = endpointMapper.selectCount(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, tenantId)
+                        .eq(IntEndpointEntity::getEndpointCode, code)
+                        .ne(IntEndpointEntity::getId, id)
+        );
+        if (dup != null && dup > 0) {
+            throw new BusinessException(400, "外部接口编码已被其他记录占用：" + code);
+        }
+
+        applyEndpointFields(existing, req);
+        existing.setUpdatedBy(operatorName(user));
+        existing.setUpdatedAt(OffsetDateTime.now());
+        endpointMapper.updateById(existing);
+        return existing;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("删除外部接口定义")
+    public void deleteEndpoint(UserContext user, UUID id) {
+        requireEndpoint(normalizeTenant(user.tenantId()), id);
+        endpointMapper.deleteById(id);
+    }
+
+    @Override
+    public IntegrationInvokeResponse debugEndpoint(UserContext user, UUID endpointId, EndpointDebugRequest req) {
+        String tenantId = normalizeTenant(user.tenantId());
+        IntEndpointEntity endpoint = requireEndpoint(tenantId, endpointId);
+        IntSystemEntity system = requireSystem(tenantId, endpoint.getSystemId());
+        IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
+                tenantId,
+                endpoint.getEndpointCode(),
+                "DEBUG",
+                endpointId.toString(),
+                req != null && req.params() != null ? req.params() : Map.of(),
+                req != null && req.extraHeaders() != null ? req.extraHeaders() : Map.of()
+        );
+        return executeAndLog(system, endpoint, invokeReq, operatorName(user));
+    }
+
+    @Override
+    public IntegrationInvokeResponse invoke(IntegrationInvokeRequest request, String operator) {
+        if (request == null || request.endpointCode() == null || request.endpointCode().isBlank()) {
+            throw new BusinessException(400, "外部接口编码不能为空");
+        }
+        String tenantId = normalizeTenant(request.tenantId());
+        IntEndpointEntity endpoint = endpointMapper.selectOne(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, tenantId)
+                        .eq(IntEndpointEntity::getEndpointCode, request.endpointCode().trim())
+        );
+        if (endpoint == null) {
+            throw new BusinessException(404, "外部接口不存在：" + request.endpointCode());
+        }
+        if (!STATUS_ENABLED.equalsIgnoreCase(endpoint.getStatus())) {
+            throw new BusinessException(400, "外部接口已停用：" + endpoint.getEndpointCode());
+        }
+        IntSystemEntity system = requireSystem(tenantId, endpoint.getSystemId());
+        if (!STATUS_ENABLED.equalsIgnoreCase(system.getStatus())) {
+            throw new BusinessException(400, "所属外部系统已停用：" + system.getSystemCode());
+        }
+        return executeAndLog(system, endpoint, request, operator != null ? operator : "system");
+    }
+
+    @Override
+    public PageResult<IntInvokeLogEntity> pageLogs(UserContext user, IntegrationLogQuery query) {
+        String tenantId = normalizeTenant(user.tenantId());
+        LambdaQueryWrapper<IntInvokeLogEntity> wrapper = new LambdaQueryWrapper<IntInvokeLogEntity>()
+                .eq(IntInvokeLogEntity::getTenantId, tenantId)
+                .orderByDesc(IntInvokeLogEntity::getCreatedAt);
+        if (query.protocol() != null && !query.protocol().isBlank()) {
+            wrapper.eq(IntInvokeLogEntity::getProtocol, query.protocol().trim().toUpperCase(Locale.ROOT));
+        }
+        if (query.callerModule() != null && !query.callerModule().isBlank()) {
+            wrapper.eq(IntInvokeLogEntity::getCallerModule, query.callerModule().trim().toUpperCase(Locale.ROOT));
+        }
+        if (query.success() != null) {
+            wrapper.eq(IntInvokeLogEntity::getSuccess, query.success());
+        }
+        if (query.keyword() != null && !query.keyword().isBlank()) {
+            String kw = query.keyword().trim();
+            wrapper.and(w -> w.like(IntInvokeLogEntity::getSystemCode, kw)
+                    .or()
+                    .like(IntInvokeLogEntity::getEndpointCode, kw)
+                    .or()
+                    .like(IntInvokeLogEntity::getEndpointName, kw)
+                    .or()
+                    .like(IntInvokeLogEntity::getRequestUrl, kw));
+        }
+        Page<IntInvokeLogEntity> page = logMapper.selectPage(
+                new Page<>(query.safePageNum(), query.safePageSize()), wrapper);
+        return PageResult.of(page.getRecords(), page.getTotal(), query.safePageNum(), query.safePageSize());
+    }
+
+    @Override
+    public IntegrationInvokeResponse retryLog(UserContext user, UUID logId) {
+        String tenantId = normalizeTenant(user.tenantId());
+        IntInvokeLogEntity oldLog = logMapper.selectOne(
+                new LambdaQueryWrapper<IntInvokeLogEntity>()
+                        .eq(IntInvokeLogEntity::getTenantId, tenantId)
+                        .eq(IntInvokeLogEntity::getId, logId)
+        );
+        if (oldLog == null) {
+            throw new BusinessException(404, "调用日志不存在");
+        }
+        Map<String, Object> params = readJsonMap(oldLog.getRequestParams());
+        IntegrationInvokeRequest retryReq = new IntegrationInvokeRequest(
+                tenantId,
+                oldLog.getEndpointCode(),
+                "RETRY",
+                oldLog.getCallerRefId(),
+                params,
+                Map.of()
+        );
+        return invoke(retryReq, operatorName(user));
+    }
+
+    private IntegrationInvokeResponse executeAndLog(
+            IntSystemEntity system,
+            IntEndpointEntity endpoint,
+            IntegrationInvokeRequest request,
+            String operator
+    ) {
+        IntegrationProtocol protocol = IntegrationProtocol.parseOrDefault(endpoint.getProtocol());
+        ProtocolAdapter adapter = protocolAdapters.stream()
+                .filter(a -> a.supports(protocol))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(400, "暂不支持的协议类型：" + protocol));
+
+        ProtocolExecutionResult execResult;
+        try {
+            AuthResolver.ResolvedAuth auth = authResolver.resolve(system);
+            ProtocolExecutionContext ctx = new ProtocolExecutionContext(
+                    system, endpoint, auth,
+                    request.params() != null ? request.params() : Map.of(),
+                    request.extraHeaders() != null ? request.extraHeaders() : Map.of()
+            );
+            execResult = adapter.execute(ctx);
+        } catch (Exception ex) {
+            log.warn("Integration invoke failed before protocol call for {}: {}", endpoint.getEndpointCode(), ex.getMessage());
+            execResult = new ProtocolExecutionResult(
+                    false, 0, system.getBaseUrl(), endpoint.getHttpMethod(),
+                    Map.of(), "", "", Map.of(),
+                    ex.getMessage() != null ? ex.getMessage() : "鉴权或调用准备失败", 0L
+            );
+        }
+
+        UUID logId = UuidV7Util.nextId();
+        IntInvokeLogEntity logEntity = new IntInvokeLogEntity();
+        logEntity.setId(logId);
+        logEntity.setTenantId(system.getTenantId());
+        logEntity.setSystemId(system.getId());
+        logEntity.setSystemCode(system.getSystemCode());
+        logEntity.setEndpointId(endpoint.getId());
+        logEntity.setEndpointCode(endpoint.getEndpointCode());
+        logEntity.setEndpointName(endpoint.getEndpointName());
+        logEntity.setProtocol(protocol.name());
+        logEntity.setCallerModule(request.callerModule() != null && !request.callerModule().isBlank()
+                ? request.callerModule().trim().toUpperCase(Locale.ROOT)
+                : "INTERNAL");
+        logEntity.setCallerRefId(request.callerRefId() != null ? request.callerRefId() : "");
+        logEntity.setRequestUrl(truncate(execResult.requestUrl(), 1000));
+        logEntity.setHttpMethod(execResult.httpMethod() != null ? execResult.httpMethod() : "POST");
+        logEntity.setRequestHeaders(writeJsonSafe(cryptoService.maskHeaders(execResult.requestHeaders())));
+        logEntity.setRequestBody(truncate(execResult.requestBody(), 20000));
+        logEntity.setRequestParams(writeJsonSafe(request.params() != null ? request.params() : Map.of()));
+        logEntity.setStatusCode(execResult.statusCode());
+        logEntity.setResponseBody(truncate(execResult.responseBody(), 30000));
+        logEntity.setExtractedData(writeJsonSafe(execResult.extractedData() != null ? execResult.extractedData() : Map.of()));
+        logEntity.setSuccess(execResult.success());
+        logEntity.setErrorMessage(truncate(execResult.errorMessage(), 2000));
+        logEntity.setDurationMs(execResult.durationMs());
+        logEntity.setCreatedBy(operator);
+        logEntity.setCreatedAt(OffsetDateTime.now());
+        logMapper.insert(logEntity);
+
+        return new IntegrationInvokeResponse(
+                logId,
+                execResult.success(),
+                execResult.statusCode(),
+                protocol.name(),
+                execResult.durationMs(),
+                execResult.responseBody(),
+                execResult.extractedData(),
+                execResult.errorMessage()
+        );
+    }
+
+    private void applyEndpointFields(IntEndpointEntity entity, IntegrationEndpointSaveRequest req) {
+        IntegrationProtocol protocol = IntegrationProtocol.parseOrDefault(req.protocol());
+        entity.setSystemId(req.systemId());
+        entity.setEndpointCode(req.endpointCode().trim());
+        entity.setEndpointName(req.endpointName().trim());
+        entity.setProtocol(protocol.name());
+        entity.setHttpMethod(protocol == IntegrationProtocol.REST
+                ? (req.httpMethod() != null && !req.httpMethod().isBlank() ? req.httpMethod().trim().toUpperCase(Locale.ROOT) : "POST")
+                : "POST");
+        entity.setPath(req.path() != null ? req.path().trim() : "");
+        entity.setSoapAction(req.soapAction() != null ? req.soapAction().trim() : "");
+        entity.setContentType(req.contentType() != null ? req.contentType().trim() : "");
+        entity.setHeadersTemplate(req.headersTemplate() != null && !req.headersTemplate().isBlank() ? req.headersTemplate().trim() : "{}");
+        entity.setQueryTemplate(req.queryTemplate() != null && !req.queryTemplate().isBlank() ? req.queryTemplate().trim() : "{}");
+        entity.setBodyTemplate(req.bodyTemplate() != null ? req.bodyTemplate() : "");
+        entity.setSuccessRule(req.successRule() != null && !req.successRule().isBlank() ? req.successRule().trim() : "{}");
+        entity.setExtractRules(req.extractRules() != null && !req.extractRules().isBlank() ? req.extractRules().trim() : "{}");
+        entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? req.timeoutMs() : 0);
+        entity.setDescription(req.description() != null ? req.description().trim() : "");
+        entity.setStatus(normalizeStatus(req.status()));
+    }
+
+    private void validateSystemRequest(IntegrationSystemSaveRequest req) {
+        if (req == null || req.systemCode() == null || req.systemCode().isBlank()) {
+            throw new BusinessException(400, "外部系统编码不能为空");
+        }
+        if (req.systemName() == null || req.systemName().isBlank()) {
+            throw new BusinessException(400, "外部系统名称不能为空");
+        }
+        if (req.baseUrl() == null || req.baseUrl().isBlank()
+                || (!req.baseUrl().trim().startsWith("http://") && !req.baseUrl().trim().startsWith("https://"))) {
+            throw new BusinessException(400, "基础地址必须以 http:// 或 https:// 开头");
+        }
+    }
+
+    private void validateEndpointRequest(IntegrationEndpointSaveRequest req) {
+        if (req == null || req.systemId() == null) {
+            throw new BusinessException(400, "请选择所属外部系统");
+        }
+        if (req.endpointCode() == null || req.endpointCode().isBlank()) {
+            throw new BusinessException(400, "接口编码不能为空");
+        }
+        if (req.endpointName() == null || req.endpointName().isBlank()) {
+            throw new BusinessException(400, "接口名称不能为空");
+        }
+    }
+
+    private IntSystemEntity requireSystem(String tenantId, UUID id) {
+        IntSystemEntity entity = systemMapper.selectOne(
+                new LambdaQueryWrapper<IntSystemEntity>()
+                        .eq(IntSystemEntity::getTenantId, tenantId)
+                        .eq(IntSystemEntity::getId, id)
+        );
+        if (entity == null) {
+            throw new BusinessException(404, "外部系统连接器不存在");
+        }
+        return entity;
+    }
+
+    private IntEndpointEntity requireEndpoint(String tenantId, UUID id) {
+        IntEndpointEntity entity = endpointMapper.selectOne(
+                new LambdaQueryWrapper<IntEndpointEntity>()
+                        .eq(IntEndpointEntity::getTenantId, tenantId)
+                        .eq(IntEndpointEntity::getId, id)
+        );
+        if (entity == null) {
+            throw new BusinessException(404, "外部接口定义不存在");
+        }
+        return entity;
+    }
+
+    private IntegrationSystemVO toSystemVO(IntSystemEntity entity, Long endpointCount) {
+        Map<String, Object> maskedAuth = cryptoService.maskConfig(
+                cryptoService.decryptConfig(entity.getAuthConfigEnc()));
+        return new IntegrationSystemVO(
+                entity.getId(),
+                entity.getTenantId(),
+                entity.getSystemCode(),
+                entity.getSystemName(),
+                entity.getBaseUrl(),
+                entity.getDefaultProtocol(),
+                entity.getAuthType(),
+                maskedAuth,
+                entity.getTimeoutMs(),
+                entity.getDescription(),
+                entity.getStatus(),
+                endpointCount,
+                entity.getCreatedBy(),
+                entity.getCreatedAt(),
+                entity.getUpdatedBy(),
+                entity.getUpdatedAt()
+        );
+    }
+
+    private Map<String, Object> readJsonMap(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
+        } catch (Exception ex) {
+            log.warn("Failed to parse integration JSON map: {}", ex.getMessage());
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private String writeJsonSafe(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize integration JSON: {}", ex.getMessage());
+            return "{}";
+        }
+    }
+
+    private String truncate(String s, int maxLen) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= maxLen ? s : s.substring(0, maxLen) + "...(truncated)";
+    }
+
+    private String normalizeStatus(String status) {
+        return "DISABLED".equalsIgnoreCase(status) ? "DISABLED" : STATUS_ENABLED;
+    }
+
+    private String normalizeTenant(String tenantId) {
+        return (tenantId == null || tenantId.isBlank()) ? "default" : tenantId.trim();
+    }
+
+    private String operatorName(UserContext user) {
+        if (user == null) {
+            return "system";
+        }
+        return (user.username() != null && !user.username().isBlank()) ? user.username() : user.userId();
+    }
+}

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cudx.cloud</groupId>
+        <artifactId>cudx-platform-api</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>cudx-integration-api</artifactId>
+    <name>cudx-integration-api</name>
+    <description>外部接口管理与多协议集成中心公共契约（REST / SOAP 1.1 / SOAP 1.2）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+        </dependency>
+    </dependencies>
+</project>

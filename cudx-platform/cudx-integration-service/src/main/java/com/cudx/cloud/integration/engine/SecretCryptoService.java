@@ -1,0 +1,187 @@
+package com.cudx.cloud.integration.engine;
+
+import com.cudx.cloud.common.exception.BusinessException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 外部系统敏感鉴权凭证加解密与脱敏服务（AES-256-GCM）。
+ */
+@Slf4j
+@Component
+public class SecretCryptoService {
+
+    public static final String MASK_PLACEHOLDER = "******";
+
+    private static final int GCM_IV_LENGTH = 12;
+    private static final int GCM_TAG_BITS = 128;
+    private static final Set<String> SECRET_KEYS = Set.of(
+            "apiKey", "token", "password", "clientSecret"
+    );
+
+    private final SecretKeySpec keySpec;
+    private final ObjectMapper objectMapper;
+    private final SecureRandom secureRandom = new SecureRandom();
+
+    public SecretCryptoService(
+            @Value("${cudx.integration.secret-key:cudx-integration-secret-key-2026-please-override}") String secretKey,
+            ObjectMapper objectMapper
+    ) {
+        this.objectMapper = objectMapper;
+        this.keySpec = deriveKey(secretKey);
+    }
+
+    /**
+     * 加密鉴权配置 Map 为 Base64 密文。
+     *
+     * @param config 鉴权配置明文 Map
+     * @return 密文字符串（空配置返回空串）
+     */
+    public String encryptConfig(Map<String, Object> config) {
+        if (config == null || config.isEmpty()) {
+            return "";
+        }
+        try {
+            String json = objectMapper.writeValueAsString(config);
+            byte[] iv = new byte[GCM_IV_LENGTH];
+            secureRandom.nextBytes(iv);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, keySpec, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            byte[] encrypted = cipher.doFinal(json.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + encrypted.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(encrypted, 0, combined, iv.length, encrypted.length);
+            return Base64.getEncoder().encodeToString(combined);
+        } catch (Exception ex) {
+            log.error("Failed to encrypt integration auth config: {}", ex.getMessage(), ex);
+            throw new BusinessException(500, "鉴权凭证加密失败");
+        }
+    }
+
+    /**
+     * 解密密文为鉴权配置 Map。
+     *
+     * @param cipherText Base64 密文
+     * @return 解密后的配置 Map
+     */
+    public Map<String, Object> decryptConfig(String cipherText) {
+        if (cipherText == null || cipherText.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            byte[] combined = Base64.getDecoder().decode(cipherText);
+            if (combined.length <= GCM_IV_LENGTH) {
+                return new LinkedHashMap<>();
+            }
+            byte[] iv = new byte[GCM_IV_LENGTH];
+            byte[] encrypted = new byte[combined.length - GCM_IV_LENGTH];
+            System.arraycopy(combined, 0, iv, 0, GCM_IV_LENGTH);
+            System.arraycopy(combined, GCM_IV_LENGTH, encrypted, 0, encrypted.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, keySpec, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            byte[] plain = cipher.doFinal(encrypted);
+            return objectMapper.readValue(
+                    new String(plain, StandardCharsets.UTF_8),
+                    new TypeReference<LinkedHashMap<String, Object>>() {}
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to decrypt integration auth config: {}", ex.getMessage());
+            return new LinkedHashMap<>();
+        }
+    }
+
+    /**
+     * 对返回给前端的鉴权配置进行敏感字段脱敏。
+     *
+     * @param raw 解密后的明文配置
+     * @return 脱敏后的配置 Map
+     */
+    public Map<String, Object> maskConfig(Map<String, Object> raw) {
+        Map<String, Object> masked = new LinkedHashMap<>();
+        if (raw == null) {
+            return masked;
+        }
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            String key = entry.getKey();
+            Object val = entry.getValue();
+            if (SECRET_KEYS.contains(key) && val != null && !String.valueOf(val).isBlank()) {
+                masked.put(key, MASK_PLACEHOLDER);
+            } else {
+                masked.put(key, val);
+            }
+        }
+        return masked;
+    }
+
+    /**
+     * 更新鉴权配置时，对前端传回的脱敏占位符 {@code ******} 自动保留原有真实密钥。
+     *
+     * @param existing 旧的明文配置
+     * @param incoming 前端提交的新配置
+     * @return 合并后的明文配置
+     */
+    public Map<String, Object> mergeSecretFields(Map<String, Object> existing, Map<String, Object> incoming) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (incoming == null) {
+            return merged;
+        }
+        for (Map.Entry<String, Object> entry : incoming.entrySet()) {
+            String key = entry.getKey();
+            Object val = entry.getValue();
+            if (SECRET_KEYS.contains(key) && MASK_PLACEHOLDER.equals(val) && existing != null && existing.containsKey(key)) {
+                merged.put(key, existing.get(key));
+            } else {
+                merged.put(key, val);
+            }
+        }
+        return merged;
+    }
+
+    /**
+     * 对出站请求头进行脱敏，防止日志落库泄露凭证。
+     *
+     * @param headers 原始请求头
+     * @return 脱敏后的请求头副本
+     */
+    public Map<String, String> maskHeaders(Map<String, String> headers) {
+        Map<String, String> masked = new LinkedHashMap<>();
+        if (headers == null) {
+            return masked;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            String k = entry.getKey();
+            String lower = k != null ? k.toLowerCase() : "";
+            if (lower.contains("authorization") || lower.contains("token")
+                    || lower.contains("secret") || lower.contains("api-key") || lower.contains("apikey")) {
+                masked.put(k, MASK_PLACEHOLDER);
+            } else {
+                masked.put(k, entry.getValue());
+            }
+        }
+        return masked;
+    }
+
+    private SecretKeySpec deriveKey(String rawKey) {
+        try {
+            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+            byte[] keyBytes = sha256.digest(rawKey.getBytes(StandardCharsets.UTF_8));
+            return new SecretKeySpec(keyBytes, "AES");
+        } catch (Exception ex) {
+            throw new IllegalStateException("Unable to derive AES-256 key", ex);
+        }
+    }
+}

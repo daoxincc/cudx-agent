@@ -92,6 +92,10 @@ spring:
               uri: lb://cudx-workflow-service
               predicates:
                 - Path=/api/v1/workflow/**
+            - id: cudx-integration-service
+              uri: lb://cudx-integration-service
+              predicates:
+                - Path=/api/v1/integration/**
             # OpenAPI 3 / Knife4j 网关聚合文档路由
             - id: openapi-auth-service
               uri: lb://cudx-auth-service
@@ -153,6 +157,12 @@ spring:
                 - Path=/cudx-workflow-service/v3/api-docs,/cudx-workflow-service/v3/api-docs/**
               filters:
                 - StripPrefix=1
+            - id: openapi-integration-service
+              uri: lb://cudx-integration-service
+              predicates:
+                - Path=/cudx-integration-service/v3/api-docs,/cudx-integration-service/v3/api-docs/**
+              filters:
+                - StripPrefix=1
 
 springdoc:
   swagger-ui:
@@ -180,6 +190,8 @@ springdoc:
         url: /cudx-job-service/v3/api-docs
       - name: 统一工作流引擎 (cudx-workflow-service)
         url: /cudx-workflow-service/v3/api-docs
+      - name: 外部接口集成中心 (cudx-integration-service)
+        url: /cudx-integration-service/v3/api-docs
 
 cudx:
   auth:
@@ -193,6 +205,7 @@ cudx:
       - /api/v1/jobs/internal/**
       - /api/v1/job-executor/**
       - /api/v1/workflow/internal/**
+      - /api/v1/integration/internal/**
     # 免登录放行白名单路径（支持 Ant 通配符，可在 Nacos cudx-gateway.yaml 中覆盖维护）
     whitelist:
       - /api/v1/auth/login

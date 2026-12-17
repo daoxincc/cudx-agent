@@ -24,5 +24,6 @@
         <module>cudx-notify-service</module>
         <module>cudx-job-service</module>
         <module>cudx-workflow-service</module>
+        <module>cudx-integration-service</module>
     </modules>
 </project>

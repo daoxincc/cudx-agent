@@ -1,0 +1,52 @@
+server:
+  port: ${INTEGRATION_PORT:8111}
+
+spring:
+  application:
+    name: cudx-integration-service
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import:
+      - optional:nacos:cudx-integration-service.yaml?group=CUDX_COMMON
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=integration_center&options=-c%20TimeZone=Asia/Shanghai
+    username: ${POSTGRES_USER:cudx}
+    password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        file-extension: yaml
+
+cudx:
+  integration:
+    # 外部系统敏感鉴权凭证 AES-256-GCM 加密主密钥（生产环境请通过环境变量覆盖）
+    secret-key: ${INTEGRATION_SECRET_KEY:cudx-integration-secret-key-2026-please-override}
+  openapi:
+    title: CUDX 外部接口管理与多协议集成中心 API
+    description: 统一维护外部系统连接器（含鉴权凭证加密与 OAuth2 Token 自动刷新）、多协议接口定义（REST / SOAP 1.1 / SOAP 1.2）、在线调试与出站调用审计日志
+    version: 0.1.0
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input

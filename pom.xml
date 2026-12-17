@@ -135,6 +135,11 @@
             </dependency>
             <dependency>
                 <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-integration-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cudx.cloud</groupId>
                 <artifactId>cudx-platform-admin-api</artifactId>
                 <version>${project.version}</version>
             </dependency>
