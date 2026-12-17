@@ -5,10 +5,13 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.http.MediaType;
@@ -66,8 +69,9 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         String userInput = expressionResolver.render(inputTpl, context.variables());
         String modelDefId = asString(config.get("modelDefinitionId")).trim();
 
-        String skillInstruction = fetchSkillInstruction(skillName);
-        ModelRuntimeConfig modelConfig = resolveModelConfig(modelDefId);
+        String tenantId = resolveTenantId(context.instance());
+        String skillInstruction = fetchSkillInstruction(skillName, context.instance());
+        ModelRuntimeConfig modelConfig = resolveModelConfig(modelDefId, tenantId);
 
         String systemPrompt = "你正在工作流引擎中执行企业技能【" + skillName + "】。请严格遵循以下技能规范并输出清晰结论：\n\n"
                 + skillInstruction;
@@ -83,15 +87,25 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output, tokenUsage);
     }
 
-    private String fetchSkillInstruction(String skillName) {
+    private String fetchSkillInstruction(String skillName, WfInstanceEntity instance) {
         try {
-            String raw = agentRuntimeClient.get()
+            String tenantId = resolveTenantId(instance);
+            String userId = (instance != null && instance.getStarterId() != null && !instance.getStarterId().isBlank())
+                    ? instance.getStarterId() : "workflow-engine";
+            String userName = (instance != null && instance.getStarterName() != null && !instance.getStarterName().isBlank())
+                    ? instance.getStarterName() : userId;
+            RestClient.RequestHeadersSpec<?> req = agentRuntimeClient.get()
                     .uri("/api/v1/ai-registry/skills/{name}", skillName)
-                    .header("X-User-Roles", "ADMIN")
-                    .retrieve()
-                    .body(String.class);
+                    .header(AuthHeaderConstants.HEADER_USER_ID, userId)
+                    .header(AuthHeaderConstants.HEADER_USER_NAME, userName)
+                    .header(AuthHeaderConstants.HEADER_TENANT_ID, tenantId)
+                    .header(AuthHeaderConstants.HEADER_USER_PERMISSIONS, "menu:skills,sys:skill:grant");
+            if (instance != null && instance.getOrgId() != null) {
+                req = req.header(AuthHeaderConstants.HEADER_ORG_ID, instance.getOrgId().toString());
+            }
+            String raw = req.retrieve().body(String.class);
             JsonNode data = objectMapper.readTree(raw).path("data");
-            String instruction = data.path("instruction").asText("");
+            String instruction = data.path("skillMdContent").asText(data.path("instruction").asText(""));
             if (!instruction.isBlank()) {
                 return instruction;
             }
@@ -104,15 +118,22 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         }
     }
 
-    private ModelRuntimeConfig resolveModelConfig(String modelDefId) {
+    private ModelRuntimeConfig resolveModelConfig(String modelDefId, String tenantId) {
         UUID modelUuid = parseUuid(modelDefId);
         R<ModelRuntimeConfig> resp = modelUuid != null
-                ? platformAdminClient.getRuntimeConfig(modelUuid)
-                : platformAdminClient.getDefaultRuntimeConfig();
+                ? platformAdminClient.getRuntimeConfig(modelUuid, tenantId)
+                : platformAdminClient.getDefaultRuntimeConfig(tenantId);
         if (resp == null || resp.code() != 0 || resp.data() == null) {
             throw new IllegalStateException("无法获取可用的 AI 模型配置");
         }
         return resp.data();
+    }
+
+    private String resolveTenantId(WfInstanceEntity instance) {
+        if (instance != null && instance.getTenantId() != null && !instance.getTenantId().isBlank()) {
+            return instance.getTenantId().trim();
+        }
+        return TenantConstants.DEFAULT_TENANT;
     }
 
     private UUID parseUuid(String raw) {

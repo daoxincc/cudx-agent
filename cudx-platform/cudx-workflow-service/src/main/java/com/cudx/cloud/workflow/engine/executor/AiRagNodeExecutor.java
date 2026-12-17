@@ -1,10 +1,16 @@
 package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.http.MediaType;
@@ -68,9 +74,11 @@ public class AiRagNodeExecutor implements NodeExecutor {
         payload.put("topK", topK);
         payload.put("enableRerank", enableRerank);
 
-        String rawResponse = retrievalClient.post()
+        RestClient.RequestBodySpec req = retrievalClient.post()
                 .uri("/api/v1/search/docs")
-                .contentType(MediaType.APPLICATION_JSON)
+                .contentType(MediaType.APPLICATION_JSON);
+        attachIdentityHeaders(req, context.instance());
+        String rawResponse = req
                 .body(payload)
                 .retrieve()
                 .body(String.class);
@@ -137,5 +145,51 @@ public class AiRagNodeExecutor implements NodeExecutor {
 
     private String asString(Object raw) {
         return raw != null ? String.valueOf(raw) : "";
+    }
+
+    /**
+     * 为检索请求附加当前用户或流程实例的租户与组织数据权限请求头，确保满足下游强鉴权要求。
+     *
+     * @param req      下游检索 HTTP 请求构建器
+     * @param instance 当前流程实例
+     */
+    private void attachIdentityHeaders(RestClient.RequestBodySpec req, WfInstanceEntity instance) {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx != null && ctx.isAuthenticated()) {
+            req.header(AuthHeaderConstants.HEADER_USER_ID, ctx.userId());
+            if (ctx.username() != null && !ctx.username().isBlank()) {
+                req.header(AuthHeaderConstants.HEADER_USER_NAME, ctx.username());
+            }
+            if (ctx.tenantId() != null && !ctx.tenantId().isBlank()) {
+                req.header(AuthHeaderConstants.HEADER_TENANT_ID, ctx.tenantId());
+            }
+            req.header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(ctx.admin()));
+            if (ctx.activeOrgId() != null && !ctx.activeOrgId().isBlank()) {
+                req.header(AuthHeaderConstants.HEADER_ORG_ID, ctx.activeOrgId());
+            }
+            if (ctx.dataScope() != null) {
+                req.header(AuthHeaderConstants.HEADER_DATA_SCOPE, ctx.dataScope().name());
+            }
+            if (ctx.allowedOrgIds() != null && !ctx.allowedOrgIds().isEmpty()) {
+                req.header(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, String.join(",", ctx.allowedOrgIds()));
+            }
+            return;
+        }
+        String tenantId = (instance != null && instance.getTenantId() != null && !instance.getTenantId().isBlank())
+                ? instance.getTenantId().trim()
+                : TenantConstants.DEFAULT_TENANT;
+        String starterId = (instance != null && instance.getStarterId() != null && !instance.getStarterId().isBlank())
+                ? instance.getStarterId()
+                : "workflow-engine";
+        req.header(AuthHeaderConstants.HEADER_USER_ID, starterId);
+        req.header(AuthHeaderConstants.HEADER_TENANT_ID, tenantId);
+        if (instance != null && instance.getOrgId() != null) {
+            String orgId = instance.getOrgId().toString();
+            req.header(AuthHeaderConstants.HEADER_ORG_ID, orgId);
+            req.header(AuthHeaderConstants.HEADER_DATA_SCOPE, DataScopeType.ORG.name());
+            req.header(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, orgId);
+        } else {
+            req.header(AuthHeaderConstants.HEADER_DATA_SCOPE, DataScopeType.SELF.name());
+        }
     }
 }

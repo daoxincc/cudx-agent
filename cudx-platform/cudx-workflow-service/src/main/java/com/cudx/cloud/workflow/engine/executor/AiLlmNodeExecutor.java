@@ -5,6 +5,7 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
@@ -59,7 +60,11 @@ public class AiLlmNodeExecutor implements NodeExecutor {
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
         UUID modelId = parseUuid(config.get("modelDefinitionId"));
-        ModelRuntimeConfig modelConfig = resolveModelConfig(modelId);
+        String tenantId = (context.instance() != null && context.instance().getTenantId() != null
+                && !context.instance().getTenantId().isBlank())
+                ? context.instance().getTenantId().trim()
+                : TenantConstants.DEFAULT_TENANT;
+        ModelRuntimeConfig modelConfig = resolveModelConfig(modelId, tenantId);
 
         String systemPrompt = expressionResolver.render(stringVal(config.get("systemPrompt")), context.variables());
         String userPrompt = expressionResolver.render(stringVal(config.get("userPrompt")), context.variables());
@@ -91,10 +96,10 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output, tokenUsage);
     }
 
-    private ModelRuntimeConfig resolveModelConfig(UUID modelId) {
+    private ModelRuntimeConfig resolveModelConfig(UUID modelId, String tenantId) {
         R<ModelRuntimeConfig> resp = modelId != null
-                ? platformAdminClient.getRuntimeConfig(modelId)
-                : platformAdminClient.getDefaultRuntimeConfig();
+                ? platformAdminClient.getRuntimeConfig(modelId, tenantId)
+                : platformAdminClient.getDefaultRuntimeConfig(tenantId);
         if (resp == null || resp.code() != 0 || resp.data() == null) {
             throw new IllegalStateException("无法从模型管理服务获取可用的对话模型配置，请先在模型管理中启用默认对话模型");
         }
