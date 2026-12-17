@@ -622,12 +622,4 @@ public interface SystemRbacService {
      * @return 权限编码列表
      */
     List<String> resolvePermissionsForRoles(List<String> rawRoles);
-
-    /**
-     * 实时校验请求头中角色是否具备任一所需权限，不满足时抛出 403 异常。
-     *
-     * @param rolesHeader         逗号分隔的角色编码请求头
-     * @param requiredPermissions 允许放行的候选权限编码集合
-     */
-    void requireAdminOrPermission(String rolesHeader, String... requiredPermissions);
 }

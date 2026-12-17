@@ -1,7 +1,7 @@
 package com.cudx.cloud.system.controller;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.service.SystemRbacService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -70,48 +69,39 @@ public class SystemMenuController {
     /**
      * 获取完整菜单与按钮权限树（供菜单管理页及角色授权树形勾选使用）。
      *
-     * @param rolesHeader 当前用户角色列表请求头
      * @return 完整菜单与按钮权限树
      */
+    @RequirePermission({"menu:system:menus", "sys:menu:manage", "sys:role:manage", "sys:role:auth"})
     @GetMapping
-    public R<List<SystemRbacService.MenuTreeNode>> listMenuTree(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader
-    ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "menu:system:menus", "sys:menu:manage", "sys:role:manage", "sys:role:auth");
+    public R<List<SystemRbacService.MenuTreeNode>> listMenuTree() {
         return R.ok(rbacService.listFullMenuTree());
     }
 
     /**
      * 新增菜单或按钮权限节点。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param req         新增菜单请求体
+     * @param req 新增菜单请求体
      * @return 新创建的菜单树节点
      */
+    @RequirePermission("sys:menu:create")
     @PostMapping
-    public R<SystemRbacService.MenuTreeNode> createMenu(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
-            @RequestBody SaveMenuRequest req
-    ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:menu:create");
+    public R<SystemRbacService.MenuTreeNode> createMenu(@RequestBody SaveMenuRequest req) {
         return R.ok(rbacService.createMenu(toSaveMenuCommand(req)));
     }
 
     /**
      * 更新指定菜单或按钮权限节点。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param id          菜单权限节点 ID
-     * @param req         更新菜单请求体
+     * @param id  菜单权限节点 ID
+     * @param req 更新菜单请求体
      * @return 更新后的菜单树节点
      */
+    @RequirePermission("sys:menu:edit")
     @PutMapping("/{id}")
     public R<SystemRbacService.MenuTreeNode> updateMenu(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
             @PathVariable UUID id,
             @RequestBody SaveMenuRequest req
     ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:menu:edit");
         return R.ok(rbacService.updateMenu(id, toSaveMenuCommand(req)));
     }
 
@@ -133,16 +123,12 @@ public class SystemMenuController {
     /**
      * 删除指定菜单或按钮权限节点及其所有子节点。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param id          菜单权限节点 ID
+     * @param id 菜单权限节点 ID
      * @return 空结果响应
      */
+    @RequirePermission("sys:menu:delete")
     @DeleteMapping("/{id}")
-    public R<Void> deleteMenu(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
-            @PathVariable UUID id
-    ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:menu:delete");
+    public R<Void> deleteMenu(@PathVariable UUID id) {
         rbacService.deleteMenu(id);
         return R.ok(null);
     }

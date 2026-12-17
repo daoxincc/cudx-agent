@@ -2,6 +2,7 @@ package com.cudx.cloud.system.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.service.SystemRbacService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -79,30 +80,23 @@ public class SystemRoleController {
     /**
      * 查询所有角色及其已绑定的功能权限和技能白名单。
      *
-     * @param rolesHeader 当前用户角色列表请求头
      * @return 角色列表
      */
+    @RequirePermission({"menu:system:roles", "menu:system:users", "sys:role:manage", "sys:user:manage", "sys:skill:grant"})
     @GetMapping
-    public R<List<SystemRbacService.RoleItem>> listRoles(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader
-    ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "menu:system:roles", "menu:system:users", "sys:role:manage", "sys:user:manage", "sys:skill:grant");
+    public R<List<SystemRbacService.RoleItem>> listRoles() {
         return R.ok(rbacService.listRoles());
     }
 
     /**
      * 新增系统角色。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param req         新增角色请求体
+     * @param req 新增角色请求体
      * @return 新创建的角色信息
      */
+    @RequirePermission("sys:role:create")
     @PostMapping
-    public R<SystemRbacService.RoleItem> createRole(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
-            @RequestBody CreateRoleRequest req
-    ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:role:create");
+    public R<SystemRbacService.RoleItem> createRole(@RequestBody CreateRoleRequest req) {
         return R.ok(rbacService.createRole(new SystemRbacService.CreateRoleCommand(
                 req.roleCode(), req.roleName(), req.description(), req.dataScope(), req.customOrgIds()
         )));
@@ -111,72 +105,62 @@ public class SystemRoleController {
     /**
      * 更新指定角色的数据权限范围及自定义组织集合。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param roleCode    目标角色编码
-     * @param req         数据权限配置请求体
+     * @param roleCode 目标角色编码
+     * @param req      数据权限配置请求体
      * @return 更新后的角色信息
      */
+    @RequirePermission({"sys:role:edit", "sys:role:auth", "sys:role:manage"})
     @PutMapping("/{roleCode}/data-scope")
     public R<SystemRbacService.RoleItem> updateRoleDataScope(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
             @PathVariable String roleCode,
             @RequestBody UpdateRoleDataScopeRequest req
     ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:role:edit", "sys:role:auth", "sys:role:manage");
         return R.ok(rbacService.updateRoleDataScope(roleCode, req.dataScope(), req.customOrgIds()));
     }
 
     /**
      * 全量替换指定角色的功能与菜单权限集合。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param roleCode    目标角色编码
-     * @param req         权限编码集合请求体
+     * @param roleCode 目标角色编码
+     * @param req      权限编码集合请求体
      * @return 更新后的权限编码列表
      */
+    @RequirePermission({"sys:role:edit", "sys:role:auth", "sys:role:manage"})
     @PutMapping("/{roleCode}/permissions")
     public R<List<String>> updateRolePermissions(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
             @PathVariable String roleCode,
             @RequestBody UpdateRolePermissionsRequest req
     ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:role:edit", "sys:role:auth", "sys:role:manage");
         return R.ok(rbacService.updateRolePermissions(roleCode, req.permCodes()));
     }
 
     /**
      * 全量替换指定角色可使用的 Agent 技能白名单。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param operator    操作人用户名请求头
-     * @param roleCode    目标角色编码
-     * @param req         技能名称集合请求体
+     * @param operator 操作人用户名请求头
+     * @param roleCode 目标角色编码
+     * @param req      技能名称集合请求体
      * @return 更新后的技能名称列表
      */
+    @RequirePermission({"sys:skill:grant", "sys:role:edit", "sys:role:auth"})
     @PutMapping("/{roleCode}/skills")
     public R<List<String>> updateRoleSkills(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_NAME, required = false) String operator,
             @PathVariable String roleCode,
             @RequestBody UpdateRoleSkillsRequest req
     ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:skill:grant", "sys:role:edit", "sys:role:auth");
         return R.ok(rbacService.updateRoleSkills(roleCode, req.skillNames(), operator));
     }
 
     /**
      * 删除指定角色及其关联的用户绑定、权限与技能授权记录。
      *
-     * @param rolesHeader 当前用户角色列表请求头
-     * @param roleCode    目标角色编码
+     * @param roleCode 目标角色编码
      * @return 空结果响应
      */
+    @RequirePermission("sys:role:delete")
     @DeleteMapping("/{roleCode}")
-    public R<Void> deleteRole(
-            @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ROLES, required = false) String rolesHeader,
-            @PathVariable String roleCode
-    ) {
-        rbacService.requireAdminOrPermission(rolesHeader, "sys:role:delete");
+    public R<Void> deleteRole(@PathVariable String roleCode) {
         rbacService.deleteRole(roleCode);
         return R.ok(null);
     }

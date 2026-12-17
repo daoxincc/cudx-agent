@@ -1954,29 +1954,6 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     }
 
     /**
-     * 实时查询数据库校验请求头角色是否具备候选权限之一，无权时抛出 403 异常。
-     *
-     * @param rolesHeader         逗号分隔的角色编码请求头
-     * @param requiredPermissions 允许放行的候选权限编码集合
-     */
-    public void requireAdminOrPermission(String rolesHeader, String... requiredPermissions) {
-        List<String> roles = normalizeRoles(rolesHeader != null ? List.of(rolesHeader) : List.of());
-        if (roles.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权执行此操作");
-        }
-        // 严格按数据库实时角色权限表校验（含 ADMIN 角色），确保在角色授权中取消权限后即时生效
-        if (requiredPermissions != null && requiredPermissions.length > 0) {
-            List<String> perms = resolvePermissionsForRoles(roles);
-            for (String req : requiredPermissions) {
-                if (req != null && !req.isBlank() && perms.contains(req)) {
-                    return;
-                }
-            }
-        }
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "权限不足：当前角色缺少所需操作权限");
-    }
-
-    /**
      * 校验指定角色编码在默认租户下是否存在，不存在时抛出非法参数异常。
      *
      * @param roleCode 规范化后的角色编码
