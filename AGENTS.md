@@ -1,0 +1,94 @@
+# CUDX Agent 开发规范与 AI Agent 强制约束
+
+本文件是 **CUDX Agent** 工程面向所有 AI Coding Agent 的顶层强制约束入口。
+**唯一完整规范源（Single Source of Truth）**：[`docs/DEVELOPMENT_STANDARDS.md`](docs/DEVELOPMENT_STANDARDS.md)。
+
+> **强制前置要求**：在新增功能、修改接口、重构页面或调整数据库结构前，必须先遵循本文件红线，并按需核对 `docs/DEVELOPMENT_STANDARDS.md` 对应章节；交付前必须完成自检与编译验证。
+
+---
+
+## 1. 技术栈基线与工程地图
+
+| 层面 | 技术选型 |
+| :--- | :--- |
+| 后端 | Java 21、Spring Boot 4.2.0、Spring Cloud 2025.1.0、Spring Cloud Alibaba 2025.1.0.0、MyBatis-Plus 3.5.18.1、Jackson 3（`tools.jackson.*`） |
+| AI & 存储 | Spring AI 2.1.0、Spring AI Alibaba 2.1.0.1、PostgreSQL 18（`pgvector` / `tsvector` / `pg_trgm`）、Redis |
+| 前端 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x`、Vue Flow、**统一使用 `pnpm`** |
+
+**Maven 两级聚合结构**（严禁将新微服务平铺在根目录）：
+- `cudx-framework/`：`cudx-common`、`cudx-common-mybatis`
+- `cudx-gateway/`：统一入口网关（WebFlux，**严禁引入 `cudx-common-mybatis`**）
+- `cudx-platform/`：
+  - `cudx-platform-api/`：`cudx-system-api`、`cudx-file-api`、`cudx-audit-api`、`cudx-job-api`、`cudx-notify-api`、`cudx-workflow-api`、`cudx-integration-api`
+  - 服务：`cudx-auth-service`、`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`、`cudx-job-service`、`cudx-notify-service`、`cudx-workflow-service`、`cudx-integration-service`
+- `cudx-ai/`：
+  - `cudx-ai-api/`：`cudx-platform-admin-api`、`cudx-retrieval-api`
+  - 服务：`cudx-platform-admin`、`cudx-agent-runtime`、`cudx-retrieval-service`
+- `cudx-biz/`：`cudx-biz-api/` 及垂直业务微服务
+- `cudx-agent-web/`：前端工程
+
+---
+
+## 2. 跨端零容忍红线
+
+1. **禁止 POC 思维**：不写硬编码绕过逻辑（如管理员硬编码放行）、不留死代码和临时兜底接口。
+2. **基础设施隐身原则**：严禁在前端 UI 文案、提示词、工具描述、思考过程或报错信息中向终端用户暴露 `Nacos`、`MinIO`、`Redis`、`pgvector`、`SkyWalking`、内部微服务地址等底层设施名称。
+3. **双端强鉴权**：所有受控能力必须同时落实前端 `<AuthPermission code="...">` 与后端 `@RequirePermission("...")`（外部不可达的内部接口必须在网关 `blocked-internal-paths` 拦截）。
+4. **单向依赖方向**：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；**严禁 `cudx-platform` 反向依赖 `cudx-ai-api` 或 `cudx-biz-api`**。
+5. **前后端分流细则**：
+   - 修改后端 Java / POM / SQL 时，必须严格遵守 `.agents/rules/backend-java.md`；
+   - 修改前端 Vue / TS 时，必须严格遵守 `.agents/rules/frontend-vue.md`。
+
+---
+
+## 3. 核心规范速查（高频踩坑项）
+
+### 后端（详见 `.agents/rules/backend-java.md`）
+- **包结构**：`com.cudx.cloud.<module>`（`controller` / `service/impl` / `mapper` / `entity` / `dto` / `client` / `config`），禁止用 `api` 替代 `controller`。
+- **数据库**：**严禁物理外键**；主键统一用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()` + `IdType.INPUT`）；表结构与种子数据同步至 `deploy/postgres/init.sql`；禁止 `SELECT *` 与 `.last("LIMIT ...")`。
+- **P3C 强制项**：方法参数 **≤ 4 个**；`@Transactional(rollbackFor = Exception.class)`；Entity 布尔字段严禁 `is` 前缀；**严禁通配符导入 `import *`**；**严禁空 `catch` 或无日志静默吞异常**；禁止 `catch (Throwable)`；全量中文 Javadoc。
+- **契约与工具**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`。
+
+### 前端（详见 `.agents/rules/frontend-vue.md`）
+- **标准组件强约束**：管理页统一使用 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 及 `Biz*` 业务组件（`BizUserSelector`、`BizParticipantSelector`、`BizDictSelect` / `Tag` / `Radio` / `CheckBox` 等），严禁在业务页重复造轮子。
+- **布局与交互**：严格零全局滚动条；表格操作列 `<el-button>` 统一用 `link` 且**必须配语义化 `:icon`**；日期时间统一走 `src/utils/date.ts`；接口统一走 `src/api/http.ts`，错误提示用 `showApiError`；仅用 `pnpm` 管理依赖。
+- **路由与菜单**：新增菜单页必须同步登记 `cudx-agent-web/src/router/viewComponentMap.ts` 与 `deploy/postgres/init.sql` 的 `sys_permission`。
+
+---
+
+## 4. 验证命令与交付自检
+
+### 必须通过的构建验证
+- **后端单模块编译**（推荐，快）：
+  ```powershell
+  mvn -B test-compile -DskipTests -pl <module-path> -am
+  ```
+- **后端全量编译**：
+  ```powershell
+  mvn -B clean compile
+  ```
+- **前端生产构建**：
+  ```powershell
+  pnpm --dir cudx-agent-web run build
+  ```
+
+### 交付前必查清单
+- [ ] 数据库无物理外键、使用 `UUIDv7`、DDL 与菜单/权限种子数据已同步 `deploy/postgres/init.sql`
+- [ ] 后端无 `import *`、无空 `catch`、方法参数 ≤ 4、`@Transactional(rollbackFor = Exception.class)`、关键写操作已接入审计、中文 Javadoc 完整
+- [ ] 前后端双端权限标识一致，前端页面使用 `CudxPage` / `CudxTable` / `CudxDialog` / `CudxDrawer`、表格 `link` 按钮均带 `:icon`、日期格式化走 `src/utils/date.ts`、无底层设施词汇泄露
+- [ ] 对应后端 `mvn` 与前端 `pnpm run build` 均零错误通过
+
+---
+
+## 5. Git 提交规范
+
+统一使用**中文 Conventional Commits**：
+
+```text
+<type>: <简明中文标题>
+
+- <核心变更点 1>
+- <核心变更点 2>
+```
+
+常用 `<type>`：`feat`、`fix`、`refactor`、`docs`、`build`、`chore`。

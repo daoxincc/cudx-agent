@@ -1,0 +1,36 @@
+---
+trigger: glob
+globs:
+  - "cudx-agent-web/**"
+description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus / pnpm / Cudx* & Biz* 组件）
+---
+
+# 前端开发强制规范（Vue 3 + TypeScript + Element Plus）
+
+完整规范见 `docs/DEVELOPMENT_STANDARDS.md` 第三章。编辑 `cudx-agent-web/` 下任何文件时必须严格执行以下规则：
+
+## 1. 目录与命名强约束
+- **包管理器**：统一使用 `pnpm`，严禁使用 `npm` 或 `yarn`。
+- **页面目录**：严格按 `src/views/<模块>/<功能>/Index.vue`（及同目录局部 `Form.vue` / `*Drawer.vue` / `*Dialog.vue`）组织；**禁止**将仅单页使用的局部弹窗/抽屉塞入 `src/components/`。
+- **公共组件命名**：
+  - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；
+  - 跨页通用业务组件以 `Biz` 为前缀：`BizUserSelector.vue`、`BizParticipantSelector.vue`、`BizDictSelect.vue`、`BizDictTag.vue`、`BizDictRadio.vue`、`BizDictCheckBox.vue`、`BizChatFloat.vue`、`BizNotifyBell.vue`。
+- **菜单路由映射**：新增菜单页面必须在 `src/router/viewComponentMap.ts` 注册组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 完全一致。
+
+## 2. 布局、组件与交互强约束
+- **零全局滚动条**：页面保持 `height: 100%; display: flex; flex-direction: column; overflow: hidden;`，滚动仅发生在表格或内容容器内部。
+- **统一页头容器（`CudxPage`）**：管理类页面必须用 `CudxPage` 包裹（表格页默认不滚动，看板/卡片流页传 `scrollable` / `plain`），禁止重复手写页头样式。
+- **统一数据表格（`CudxTable`）**：
+  - 列表页必须复用 `CudxTable`，传入 `request` 与 `query`，分页/树表由组件自动托管；
+  - **操作列按钮硬性要求**：统一使用 `<el-button link ...>`（禁止 `text` 或实心按钮），且**必须搭配语义化 `@element-plus/icons-vue` `:icon` 属性**（如 `Plus` / `Edit` / `Delete` / `View` / `Key` / `VideoPlay` / `VideoPause` / `Download` / `RefreshRight` 等），按按钮数量预留足够列宽避免换行。
+- **统一弹窗与抽屉**：新增/编辑弹窗统一复用 `CudxDialog`（默认禁用点击遮罩关闭）；侧滑详情/设计器统一复用 `CudxDrawer`；文件上传复用 `CudxUpload`。
+- **业务组件与工具复用**：
+  - 选人/选参与者分别复用 `BizUserSelector` / `BizParticipantSelector`；
+  - 字典渲染与选择复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox`；
+  - **日期时间格式化**：统一使用 `src/utils/date.ts` 工具函数，禁止在各页面散落手写 `replace('T', ' ')` 或临时日期格式化逻辑。
+
+## 3. 权限、接口异常与文案红线
+- **按钮级权限**：所有新增、编辑、删除、授权、导出、执行、重试、归档等操作按钮必须用 `<AuthPermission code="...">` 包裹，严禁按角色名硬编码显隐。
+- **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/api/http.ts`；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
+- **按需请求**：页面仅在挂载时请求自身所需数据，禁止在全局布局预加载无关模块数据。
+- **基础设施隐身**：所有页面标题、提示语、占位符、弹窗文案、报错信息**严禁出现** `Nacos`、`MinIO`、`Redis`、`pgvector`、`SkyWalking` 等底层基础设施名称。
