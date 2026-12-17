@@ -1,0 +1,179 @@
+package com.cudx.cloud.workflow.engine.executor;
+
+import com.cudx.cloud.api.admin.client.PlatformAdminClient;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.workflow.engine.NodeExecutionContext;
+import com.cudx.cloud.workflow.engine.NodeExecutionResult;
+import com.cudx.cloud.workflow.engine.NodeExecutor;
+import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.cloud.client.loadbalancer.LoadBalanced;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * AI 技能执行节点（AI_SKILL）。
+ * <p>
+ * 从 {@code cudx-agent-runtime} 技能中心加载指定已上线技能的指令规范，结合流程上下文渲染输入并调用对话模型执行。
+ */
+@Slf4j
+@Component
+public class AiSkillNodeExecutor implements NodeExecutor {
+
+    private final RestClient agentRuntimeClient;
+    private final PlatformAdminClient platformAdminClient;
+    private final TemplateExpressionResolver expressionResolver;
+    private final ObjectMapper objectMapper;
+
+    public AiSkillNodeExecutor(
+            @LoadBalanced RestClient.Builder builder,
+            PlatformAdminClient platformAdminClient,
+            TemplateExpressionResolver expressionResolver,
+            ObjectMapper objectMapper
+    ) {
+        this.agentRuntimeClient = builder.baseUrl("http://cudx-agent-runtime").build();
+        this.platformAdminClient = platformAdminClient;
+        this.expressionResolver = expressionResolver;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public WorkflowNodeType supportedType() {
+        return WorkflowNodeType.AI_SKILL;
+    }
+
+    @Override
+    public NodeExecutionResult execute(NodeExecutionContext context) {
+        Map<String, Object> config = context.node().safeConfig();
+        String skillName = asString(config.get("skillName")).trim();
+        if (skillName.isBlank()) {
+            throw new IllegalArgumentException("AI 技能节点未配置技能名称（skillName）");
+        }
+        String inputTpl = asString(config.get("inputTemplate"));
+        String userInput = expressionResolver.render(inputTpl, context.variables());
+        String modelDefId = asString(config.get("modelDefinitionId")).trim();
+
+        String skillInstruction = fetchSkillInstruction(skillName);
+        ModelRuntimeConfig modelConfig = resolveModelConfig(modelDefId);
+
+        String systemPrompt = "你正在工作流引擎中执行企业技能【" + skillName + "】。请严格遵循以下技能规范并输出清晰结论：\n\n"
+                + skillInstruction;
+        String finalUserPrompt = userInput.isBlank() ? "请根据技能规范执行分析。" : userInput;
+
+        Map<String, Object> llmResult = invokeModel(modelConfig, systemPrompt, finalUserPrompt);
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("skillName", skillName);
+        output.put("modelName", modelConfig.modelName());
+        output.put("content", llmResult.getOrDefault("content", ""));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> tokenUsage = (Map<String, Object>) llmResult.getOrDefault("tokenUsage", Map.of());
+        return NodeExecutionResult.continueWith(output, tokenUsage);
+    }
+
+    private String fetchSkillInstruction(String skillName) {
+        try {
+            String raw = agentRuntimeClient.get()
+                    .uri("/api/v1/ai-registry/skills/{name}", skillName)
+                    .header("X-User-Roles", "ADMIN")
+                    .retrieve()
+                    .body(String.class);
+            JsonNode data = objectMapper.readTree(raw).path("data");
+            String instruction = data.path("instruction").asText("");
+            if (!instruction.isBlank()) {
+                return instruction;
+            }
+            String desc = data.path("description").asText("");
+            return desc.isBlank() ? "执行技能：" + skillName : desc;
+        } catch (Exception ex) {
+            log.warn("Failed to load skill [{}] from cudx-agent-runtime, fallback to name: {}",
+                    skillName, ex.getMessage());
+            return "执行技能：" + skillName;
+        }
+    }
+
+    private ModelRuntimeConfig resolveModelConfig(String modelDefId) {
+        UUID modelUuid = parseUuid(modelDefId);
+        R<ModelRuntimeConfig> resp = modelUuid != null
+                ? platformAdminClient.getRuntimeConfig(modelUuid)
+                : platformAdminClient.getDefaultRuntimeConfig();
+        if (resp == null || resp.code() != 0 || resp.data() == null) {
+            throw new IllegalStateException("无法获取可用的 AI 模型配置");
+        }
+        return resp.data();
+    }
+
+    private UUID parseUuid(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException ex) {
+            log.warn("Invalid modelDefinitionId UUID in AI_SKILL node: {}", raw);
+            return null;
+        }
+    }
+
+    private Map<String, Object> invokeModel(ModelRuntimeConfig cfg, String systemPrompt, String userPrompt) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(10));
+        factory.setReadTimeout(Duration.ofSeconds(60));
+        RestClient client = RestClient.builder().requestFactory(factory).build();
+
+        String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().replaceAll("/+$", "") : "";
+        boolean isOllama = "OLLAMA".equalsIgnoreCase(cfg.providerType());
+        String endpoint = isOllama ? baseUrl + "/api/chat" : baseUrl + "/v1/chat/completions";
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", cfg.modelName());
+        body.put("stream", false);
+        body.put("messages", List.of(
+                Map.of("role", "system", "content", systemPrompt),
+                Map.of("role", "user", "content", userPrompt)
+        ));
+
+        RestClient.RequestBodySpec spec = client.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON);
+        if (!isOllama && cfg.apiKey() != null && !cfg.apiKey().isBlank()) {
+            spec.header("Authorization", "Bearer " + cfg.apiKey().trim());
+        }
+        String raw = spec.body(body).retrieve().body(String.class);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            JsonNode root = objectMapper.readTree(raw);
+            String content = isOllama
+                    ? root.path("message").path("content").asText("")
+                    : root.path("choices").path(0).path("message").path("content").asText("");
+            result.put("content", content);
+
+            Map<String, Object> usage = new LinkedHashMap<>();
+            if (!isOllama && root.has("usage")) {
+                usage.put("promptTokens", root.path("usage").path("prompt_tokens").asInt(0));
+                usage.put("completionTokens", root.path("usage").path("completion_tokens").asInt(0));
+                usage.put("totalTokens", root.path("usage").path("total_tokens").asInt(0));
+            }
+            result.put("tokenUsage", usage);
+        } catch (Exception ex) {
+            log.warn("Failed to parse AI_SKILL model response: {}", ex.getMessage());
+            result.put("content", raw != null ? raw : "");
+            result.put("tokenUsage", Map.of());
+        }
+        return result;
+    }
+
+    private String asString(Object raw) {
+        return raw != null ? String.valueOf(raw) : "";
+    }
+}

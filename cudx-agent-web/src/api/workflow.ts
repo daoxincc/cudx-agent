@@ -1,6 +1,16 @@
 import { request, type PageResult } from '../utils/http'
 
-export type WorkflowNodeType = 'START' | 'END' | 'APPROVAL' | 'CONDITION' | 'AI_LLM'
+export type WorkflowNodeType =
+  | 'START'
+  | 'END'
+  | 'APPROVAL'
+  | 'CONDITION'
+  | 'AI_LLM'
+  | 'AI_RAG'
+  | 'AI_SKILL'
+  | 'CC'
+  | 'PARALLEL'
+  | 'HTTP'
 export type ApprovalMode = 'ANY' | 'ALL' | 'SEQUENTIAL'
 export type WorkflowCategory = 'APPROVAL' | 'AI_PIPELINE' | 'HYBRID'
 export type WorkflowDefinitionStatus = 'DRAFT' | 'PUBLISHED' | 'DISABLED'
@@ -127,6 +137,19 @@ export interface WorkflowTask {
   handledAt?: string
 }
 
+export interface WorkflowCcRecord {
+  id: string
+  instanceId: string
+  flowName: string
+  instanceTitle: string
+  nodeId: string
+  userId: string
+  userName: string
+  isRead: boolean
+  readAt?: string
+  createdAt: string
+}
+
 export interface WorkflowStartMeta {
   definitionId: string
   flowCode: string
@@ -226,6 +249,8 @@ export const workflowApi = {
       method: 'POST',
       body: JSON.stringify({ reason: reason || '' })
     }),
+  retryFailedInstance: (id: string) =>
+    request<WorkflowInstance>(`/api/v1/workflow/instances/${id}/retry`, { method: 'POST' }),
   pageMyTasks: (params?: { mode?: 'TODO' | 'DONE'; keyword?: string; pageNum?: number; pageSize?: number }) => {
     const query = new URLSearchParams()
     query.set('mode', params?.mode || 'TODO')
@@ -241,5 +266,32 @@ export const workflowApi = {
     request<WorkflowInstance>(`/api/v1/workflow/tasks/${id}/handle`, {
       method: 'POST',
       body: JSON.stringify(body)
-    })
+    }),
+  transferTask: (id: string, body: { targetUserId: string; targetUserName?: string; comment?: string }) =>
+    request<void>(`/api/v1/workflow/tasks/${id}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  addSignTask: (
+    id: string,
+    body: { mode: 'BEFORE' | 'AFTER'; userId: string; userName?: string; comment?: string }
+  ) =>
+    request<void>(`/api/v1/workflow/tasks/${id}/add-sign`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  returnTask: (id: string, body: { targetNodeId: string; comment?: string }) =>
+    request<WorkflowInstance>(`/api/v1/workflow/tasks/${id}/return`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  pageMyCc: (params?: { keyword?: string; pageNum?: number; pageSize?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.keyword?.trim()) query.set('keyword', params.keyword.trim())
+    query.set('pageNum', String(params?.pageNum ?? 1))
+    query.set('pageSize', String(params?.pageSize ?? 10))
+    return request<PageResult<WorkflowCcRecord>>(`/api/v1/workflow/cc/my?${query.toString()}`)
+  },
+  markCcRead: (id: string) => request<void>(`/api/v1/workflow/cc/${id}/read`, { method: 'POST' }),
+  markAllCcRead: () => request<void>('/api/v1/workflow/cc/read-all', { method: 'POST' })
 }

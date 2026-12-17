@@ -62,9 +62,14 @@ const defaultPermForSelectedNode = computed<FieldPermission>(() =>
 )
 
 const PALETTE_ITEMS: Array<{ type: WorkflowNodeType; label: string; desc: string }> = [
-  { type: 'APPROVAL', label: '人工审批', desc: '单签/会签/或签/依次审批' },
-  { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 推理与 JSON 结构化输出' },
+  { type: 'APPROVAL', label: '人工审批', desc: '单签/会签/或签/依次/超时' },
+  { type: 'CC', label: '抄送节点', desc: '站内信抄送并记录抄送单' },
   { type: 'CONDITION', label: '条件分支', desc: '按表单或 AI 输出分流' },
+  { type: 'PARALLEL', label: '并行网关', desc: '多路并行分叉与汇聚等待' },
+  { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 推理与 JSON 输出' },
+  { type: 'AI_RAG', label: 'AI 知识检索', desc: '知识库混合检索生成上下文' },
+  { type: 'AI_SKILL', label: 'AI 技能执行', desc: '加载技能中心规范执行任务' },
+  { type: 'HTTP', label: 'HTTP 调用', desc: '外部/内部 Webhook 接口调用' },
   { type: 'END', label: '结束节点', desc: '流程归档终点' }
 ]
 
@@ -122,7 +127,7 @@ function addNode(type: WorkflowNodeType) {
   const offset = nodes.value.length * 36
   const defaultConfig: Record<string, any> =
     type === 'APPROVAL'
-      ? { approvalMode: 'ANY', assigneeIds: [], assigneeNames: [] }
+      ? { approvalMode: 'ANY', passRatio: 100, timeoutAction: 'REMIND', assigneeIds: [], assigneeNames: [] }
       : type === 'AI_LLM'
         ? {
             modelDefinitionId: '',
@@ -130,20 +135,50 @@ function addNode(type: WorkflowNodeType) {
             userPrompt: '申请信息：{{start.summary}}',
             outputJson: true
           }
-        : type === 'CONDITION'
+        : type === 'AI_RAG'
           ? {
-              branches: [
-                { id: `b_${Date.now().toString(36).slice(-3)}`, label: '条件1', expression: 'start.amount', operator: 'GTE', value: '10000' },
-                { id: 'b_default', label: '默认分支', isDefault: true }
-              ]
+              queryTemplate: '{{start.summary}}',
+              kbIds: [],
+              topK: 5,
+              enableRerank: false
             }
-          : {}
+          : type === 'AI_SKILL'
+            ? {
+                skillName: '',
+                modelDefinitionId: '',
+                inputTemplate: '请结合申请信息执行分析：{{start.summary}}'
+              }
+            : type === 'CC'
+              ? { ccUserIds: [], ccUserNames: [] }
+              : type === 'PARALLEL'
+                ? { mode: 'FORK', joinStrategy: 'ALL' }
+                : type === 'HTTP'
+                  ? {
+                      method: 'POST',
+                      url: '',
+                      timeoutSeconds: 15,
+                      headers: '{}',
+                      bodyTemplate: '{"title":"{{start.summary}}"}'
+                    }
+                  : type === 'CONDITION'
+                    ? {
+                        branches: [
+                          { id: `b_${Date.now().toString(36).slice(-3)}`, label: '条件1', expression: 'start.amount', operator: 'GTE', value: '10000' },
+                          { id: 'b_default', label: '默认分支', isDefault: true }
+                        ]
+                      }
+                    : {}
   const labelMap: Record<WorkflowNodeType, string> = {
     START: '开始',
     END: '结束',
     APPROVAL: '人工审批',
     CONDITION: '条件分支',
-    AI_LLM: 'AI 大模型'
+    AI_LLM: 'AI 大模型',
+    AI_RAG: 'AI 知识检索',
+    AI_SKILL: 'AI 技能执行',
+    CC: '抄送节点',
+    PARALLEL: '并行网关',
+    HTTP: 'HTTP 调用'
   }
   nodes.value = [
     ...nodes.value,
@@ -429,6 +464,9 @@ defineExpose({ open })
                       <el-radio value="SEQUENTIAL">依次审批</el-radio>
                     </el-radio-group>
                   </el-form-item>
+                  <el-form-item v-if="selectedNode.data.config.approvalMode === 'ALL'" label="会签通过比例（%，默认 100 全票通过）">
+                    <el-input-number v-model="selectedNode.data.config.passRatio" :min="1" :max="100" />
+                  </el-form-item>
                   <el-form-item label="审批人（可多选）">
                     <BizUserSelector
                       v-model="selectedNode.data.config.assigneeIds"
@@ -436,8 +474,94 @@ defineExpose({ open })
                       placeholder="请选择审批人"
                     />
                   </el-form-item>
-                  <el-form-item label="超时提醒（小时，选填）">
+                  <el-form-item label="超时时长（小时，0 表示不限）">
                     <el-input-number v-model="selectedNode.data.config.timeoutHours" :min="0" :max="720" />
+                  </el-form-item>
+                  <el-form-item v-if="selectedNode.data.config.timeoutHours > 0" label="超时自动动作">
+                    <el-select v-model="selectedNode.data.config.timeoutAction" style="width: 100%">
+                      <el-option label="发送催办站内信" value="REMIND" />
+                      <el-option label="超时自动通过" value="AUTO_APPROVE" />
+                      <el-option label="超时自动驳回" value="AUTO_REJECT" />
+                    </el-select>
+                  </el-form-item>
+                </template>
+
+                <!-- 抄送节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'CC'">
+                  <el-form-item label="抄送人员（可多选）">
+                    <BizUserSelector
+                      v-model="selectedNode.data.config.ccUserIds"
+                      multiple
+                      placeholder="请选择抄送接收人"
+                    />
+                  </el-form-item>
+                </template>
+
+                <!-- 并行网关配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'PARALLEL'">
+                  <el-form-item label="网关模式">
+                    <el-radio-group v-model="selectedNode.data.config.mode">
+                      <el-radio value="FORK">并行分叉（Fork）</el-radio>
+                      <el-radio value="JOIN">并行汇聚（Join）</el-radio>
+                    </el-radio-group>
+                  </el-form-item>
+                  <el-form-item v-if="selectedNode.data.config.mode === 'JOIN'" label="汇聚等待策略">
+                    <el-radio-group v-model="selectedNode.data.config.joinStrategy">
+                      <el-radio value="ALL">全部上游分支到达后继续</el-radio>
+                      <el-radio value="ANY">任一上游分支到达即继续</el-radio>
+                    </el-radio-group>
+                  </el-form-item>
+                </template>
+
+                <!-- AI 知识检索节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'AI_RAG'">
+                  <el-form-item label="检索查询模板（支持 {{start.字段}}）">
+                    <el-input v-model="selectedNode.data.config.queryTemplate" type="textarea" :rows="3" />
+                  </el-form-item>
+                  <el-form-item label="召回条数（Top-K）">
+                    <el-input-number v-model="selectedNode.data.config.topK" :min="1" :max="20" />
+                  </el-form-item>
+                  <el-form-item label="启用精排（Rerank）">
+                    <el-switch v-model="selectedNode.data.config.enableRerank" />
+                  </el-form-item>
+                </template>
+
+                <!-- AI 技能节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'AI_SKILL'">
+                  <el-form-item label="技能名称（技能中心已上线技能编码）">
+                    <el-input v-model="selectedNode.data.config.skillName" placeholder="如 contract-audit" />
+                  </el-form-item>
+                  <el-form-item label="对话模型（留空使用默认模型）">
+                    <el-select v-model="selectedNode.data.config.modelDefinitionId" clearable placeholder="平台默认对话模型" style="width: 100%">
+                      <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="输入参数模板（支持 {{start.字段}}）">
+                    <el-input v-model="selectedNode.data.config.inputTemplate" type="textarea" :rows="4" />
+                  </el-form-item>
+                </template>
+
+                <!-- HTTP 调用节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'HTTP'">
+                  <el-form-item label="请求方法">
+                    <el-select v-model="selectedNode.data.config.method" style="width: 100%">
+                      <el-option label="POST" value="POST" />
+                      <el-option label="GET" value="GET" />
+                      <el-option label="PUT" value="PUT" />
+                      <el-option label="DELETE" value="DELETE" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="请求 URL（支持变量模板）">
+                    <el-input v-model="selectedNode.data.config.url" placeholder="https://example.com/webhook" />
+                  </el-form-item>
+                  <el-form-item label="超时时间（秒）">
+                    <el-input-number v-model="selectedNode.data.config.timeoutSeconds" :min="1" :max="120" />
+                  </el-form-item>
+                  <el-form-item label="请求头 JSON（选填）">
+                    <el-input v-model="selectedNode.data.config.headers" type="textarea" :rows="2" placeholder='{"X-Token":"xxx"}' />
+                  </el-form-item>
+                  <el-form-item v-if="selectedNode.data.config.method !== 'GET'" label="请求体 JSON 模板">
+                    <el-input v-model="selectedNode.data.config.bodyTemplate" type="textarea" :rows="4" />
                   </el-form-item>
                 </template>
 

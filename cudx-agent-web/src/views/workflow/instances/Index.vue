@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CircleClose, Refresh, View } from '@element-plus/icons-vue'
+import { CircleClose, Refresh, RefreshRight, View } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowInstance } from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
@@ -39,6 +39,23 @@ async function fetchInstances(params: { pageNum: number; pageSize: number }) {
     pageNum: params.pageNum,
     pageSize: params.pageSize
   })
+}
+
+async function handleRetry(row: WorkflowInstance) {
+  try {
+    await ElMessageBox.confirm(`确定从失败节点重新执行流程实例「${row.title}」吗？`, '失败重试', {
+      type: 'warning',
+      confirmButtonText: '确定重试',
+      cancelButtonText: '取消'
+    })
+    await workflowApi.retryFailedInstance(row.id)
+    ElMessage.success('已触发失败节点重试')
+    await tableRef.value?.reload()
+  } catch (err: any) {
+    if (err !== 'cancel' && err !== 'close') {
+      showApiError(err, '重试失败')
+    }
+  }
 }
 
 async function handleTerminate(row: WorkflowInstance) {
@@ -100,6 +117,16 @@ async function handleTerminate(row: WorkflowInstance) {
         <template #default="{ row }">
           <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
             轨迹详情
+          </el-button>
+          <el-button
+            v-if="row.status === 'FAILED'"
+            size="small"
+            type="warning"
+            link
+            :icon="RefreshRight"
+            @click="handleRetry(row)"
+          >
+            重试
           </el-button>
           <AuthPermission
             v-if="row.status === 'RUNNING' || row.status === 'WAITING_HUMAN'"

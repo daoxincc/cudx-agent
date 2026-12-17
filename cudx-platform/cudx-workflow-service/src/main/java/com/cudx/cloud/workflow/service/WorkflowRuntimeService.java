@@ -2,11 +2,15 @@ package com.cudx.cloud.workflow.service;
 
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
+import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
+import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 
@@ -91,4 +95,65 @@ public interface WorkflowRuntimeService {
      * @return 更新后的流程实例
      */
     WfInstanceEntity handleTask(UserContext user, UUID taskId, HandleTaskRequest req);
+
+    /**
+     * 转办审批任务给指定目标人。
+     *
+     * @param user   当前审批人上下文
+     * @param taskId 任务 ID
+     * @param req    转办请求
+     */
+    void transferTask(UserContext user, UUID taskId, TransferTaskRequest req);
+
+    /**
+     * 对审批任务执行前加签或后加签。
+     *
+     * @param user   当前审批人上下文
+     * @param taskId 任务 ID
+     * @param req    加签请求
+     */
+    void addSignTask(UserContext user, UUID taskId, AddSignTaskRequest req);
+
+    /**
+     * 将审批任务退回至流程历史已执行过的指定节点。
+     *
+     * @param user   当前审批人上下文
+     * @param taskId 任务 ID
+     * @param req    退回请求
+     * @return 退回并重新推进后的流程实例
+     */
+    WfInstanceEntity returnTask(UserContext user, UUID taskId, ReturnTaskRequest req);
+
+    /**
+     * 对执行失败（FAILED）的流程实例从失败节点手动重试。
+     *
+     * @param user       操作人上下文
+     * @param instanceId 实例 ID
+     * @return 重试后的流程实例
+     */
+    WfInstanceEntity retryFailedInstance(UserContext user, UUID instanceId);
+
+    /**
+     * 分页查询抄送给当前用户的流程记录。
+     *
+     * @param user  当前用户上下文
+     * @param query 分页与筛选条件
+     * @return 抄送记录分页结果
+     */
+    PageResult<WfCcRecordEntity> pageMyCc(UserContext user, WorkflowPageQuery query);
+
+    /**
+     * 标记单条抄送记录为已读。
+     *
+     * @param user 当前用户上下文
+     * @param ccId 抄送记录 ID
+     */
+    void markCcRead(UserContext user, UUID ccId);
+
+    /**
+     * 将当前用户的全部未读抄送记录标记为已读。
+     *
+     * @param user 当前用户上下文
+     */
+    void markAllCcRead(UserContext user);
 }

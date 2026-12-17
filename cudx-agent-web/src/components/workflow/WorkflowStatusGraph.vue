@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { computed, markRaw } from 'vue'
+import { VueFlow, type Edge, type Node } from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import type { WorkflowGraphData, WorkflowNodeExecution } from '../../api/workflow'
+import FlowNodeCard from '../../views/workflow/definitions/FlowNodeCard.vue'
+
+defineOptions({
+  name: 'WorkflowStatusGraph'
+})
+
+const props = defineProps<{
+  graphJson: string
+  executions: WorkflowNodeExecution[]
+}>()
+
+const nodeTypes = {
+  workflowNode: markRaw(FlowNodeCard) as any
+}
+
+const latestExecStatusMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const exec of props.executions || []) {
+    map[exec.nodeId] = exec.status
+  }
+  return map
+})
+
+const parsedGraph = computed<WorkflowGraphData>(() => {
+  try {
+    return JSON.parse(props.graphJson || '{"nodes":[],"edges":[]}')
+  } catch {
+    return { nodes: [], edges: [] }
+  }
+})
+
+const flowNodes = computed<Node[]>(() =>
+  (parsedGraph.value.nodes || []).map((n) => ({
+    id: n.id,
+    type: 'workflowNode',
+    position: n.position || { x: 100, y: 100 },
+    draggable: false,
+    selectable: false,
+    connectable: false,
+    data: {
+      nodeType: n.type,
+      label: n.label,
+      config: n.config || {},
+      execStatus: latestExecStatusMap.value[n.id] || ''
+    }
+  }))
+)
+
+const flowEdges = computed<Edge[]>(() =>
+  (parsedGraph.value.edges || []).map((e) => ({
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.sourceHandle || undefined,
+    label: e.label || undefined,
+    animated: latestExecStatusMap.value[e.source] === 'COMPLETED'
+  }))
+)
+</script>
+
+<template>
+  <div class="wf-status-graph">
+    <div class="wf-status-graph__legend">
+      <span class="legend-item"><i class="dot dot--done" />已完成</span>
+      <span class="legend-item"><i class="dot dot--wait" />待审批</span>
+      <span class="legend-item"><i class="dot dot--run" />运行中</span>
+      <span class="legend-item"><i class="dot dot--fail" />失败 / 驳回</span>
+      <span class="legend-item"><i class="dot dot--idle" />未执行</span>
+    </div>
+    <div class="wf-status-graph__canvas">
+      <VueFlow
+        :nodes="flowNodes"
+        :edges="flowEdges"
+        :node-types="nodeTypes"
+        :nodes-draggable="false"
+        :nodes-connectable="false"
+        :elements-selectable="false"
+        fit-view-on-init
+      >
+        <Background pattern-color="#cbd5e1" :gap="18" />
+      </VueFlow>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.wf-status-graph {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.wf-status-graph__legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot--done {
+  background: #10b981;
+}
+
+.dot--wait {
+  background: #f59e0b;
+}
+
+.dot--run {
+  background: #3b82f6;
+}
+
+.dot--fail {
+  background: #ef4444;
+}
+
+.dot--idle {
+  background: #cbd5e1;
+}
+
+.wf-status-graph__canvas {
+  height: 260px;
+  width: 100%;
+}
+</style>

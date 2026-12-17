@@ -15,13 +15,17 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
+import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -29,6 +33,7 @@ import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.form.FormFieldChange;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
+import com.cudx.cloud.workflow.mapper.WfCcRecordMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
@@ -62,6 +67,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     private final WfInstanceMapper instanceMapper;
     private final WfNodeExecutionMapper nodeExecutionMapper;
     private final WfTaskMapper taskMapper;
+    private final WfCcRecordMapper ccRecordMapper;
     private final WorkflowEngine workflowEngine;
     private final WorkflowFormService workflowFormService;
     private final NoticeSender noticeSender;
@@ -73,6 +79,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             WfInstanceMapper instanceMapper,
             WfNodeExecutionMapper nodeExecutionMapper,
             WfTaskMapper taskMapper,
+            WfCcRecordMapper ccRecordMapper,
             WorkflowEngine workflowEngine,
             WorkflowFormService workflowFormService,
             NoticeSender noticeSender,
@@ -83,6 +90,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         this.instanceMapper = instanceMapper;
         this.nodeExecutionMapper = nodeExecutionMapper;
         this.taskMapper = taskMapper;
+        this.ccRecordMapper = ccRecordMapper;
         this.workflowEngine = workflowEngine;
         this.workflowFormService = workflowFormService;
         this.noticeSender = noticeSender;
@@ -398,21 +406,36 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
         ApprovalMode mode = parseApprovalMode(task.getApprovalMode());
         boolean nodeCompleted = false;
-        if (mode == ApprovalMode.ANY) {
+        // 优先检查是否存在由“前加签 / 后加签”产生的待唤醒任务
+        WfTaskEntity nextWaitingTurn = siblingTasks.stream()
+                .filter(t -> WorkflowTaskStatus.WAITING_TURN.name().equals(t.getStatus()))
+                .min(Comparator.comparingInt(WfTaskEntity::getSequenceOrder))
+                .orElse(null);
+
+        if (mode == ApprovalMode.SEQUENTIAL) {
+            if (nextWaitingTurn != null) {
+                activateNextTurnTask(nextWaitingTurn, instance);
+            } else {
+                nodeCompleted = true;
+            }
+        } else if (nextWaitingTurn != null) {
+            // 非依次审批但存在加签产生的后续任务，唤醒之
+            activateNextTurnTask(nextWaitingTurn, instance);
+        } else if (mode == ApprovalMode.ANY) {
             cancelRemainingTasks(siblingTasks, task.getId(), now);
             nodeCompleted = true;
         } else if (mode == ApprovalMode.ALL) {
-            nodeCompleted = siblingTasks.stream()
-                    .allMatch(t -> WorkflowTaskStatus.APPROVED.name().equals(t.getStatus()));
-        } else if (mode == ApprovalMode.SEQUENTIAL) {
-            WfTaskEntity nextTurn = siblingTasks.stream()
-                    .filter(t -> WorkflowTaskStatus.WAITING_TURN.name().equals(t.getStatus()))
-                    .min(Comparator.comparingInt(WfTaskEntity::getSequenceOrder))
-                    .orElse(null);
-            if (nextTurn != null) {
-                nextTurn.setStatus(WorkflowTaskStatus.PENDING.name());
-                taskMapper.updateById(nextTurn);
-            } else {
+            int passRatio = resolvePassRatio(graph, task.getNodeId());
+            List<WfTaskEntity> validTasks = siblingTasks.stream()
+                    .filter(t -> !WorkflowTaskStatus.TRANSFERRED.name().equals(t.getStatus())
+                            && !WorkflowTaskStatus.CANCELLED.name().equals(t.getStatus()))
+                    .toList();
+            long approvedCount = validTasks.stream()
+                    .filter(t -> WorkflowTaskStatus.APPROVED.name().equals(t.getStatus()))
+                    .count();
+            int totalCount = Math.max(1, validTasks.size());
+            if (approvedCount * 100 >= (long) totalCount * passRatio) {
+                cancelRemainingTasks(siblingTasks, task.getId(), now);
                 nodeCompleted = true;
             }
         }
@@ -428,6 +451,296 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
 
         return instanceMapper.selectById(instance.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("转办工作流审批任务")
+    public void transferTask(UserContext user, UUID taskId, TransferTaskRequest req) {
+        if (req == null || req.targetUserId() == null || req.targetUserId().isBlank()) {
+            throw new BusinessException(400, "请选择转办接收人");
+        }
+        WfTaskEntity task = requirePendingTask(user, taskId);
+        if (req.targetUserId().trim().equals(task.getAssigneeId())) {
+            throw new BusinessException(400, "不能转办给当前处理人自己");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String targetId = req.targetUserId().trim();
+        String targetName = (req.targetUserName() != null && !req.targetUserName().isBlank())
+                ? req.targetUserName().trim() : targetId;
+        String comment = req.comment() != null ? req.comment().trim() : "";
+
+        task.setStatus(WorkflowTaskStatus.TRANSFERRED.name());
+        task.setComment("转办给 " + targetName + (comment.isBlank() ? "" : "：" + comment));
+        task.setHandledAt(now);
+        taskMapper.updateById(task);
+
+        WfTaskEntity newTask = cloneTaskForAssignee(task, targetId, targetName, task.getSequenceOrder(),
+                WorkflowTaskStatus.PENDING.name(), now);
+        taskMapper.insert(newTask);
+        notifyAssignee(newTask, "您收到一条转办审批任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，转办人：" + user.username());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("加签工作流审批任务")
+    public void addSignTask(UserContext user, UUID taskId, AddSignTaskRequest req) {
+        if (req == null || req.userId() == null || req.userId().isBlank()) {
+            throw new BusinessException(400, "请选择被加签人");
+        }
+        WfTaskEntity task = requirePendingTask(user, taskId);
+        String mode = req.mode() != null ? req.mode().trim().toUpperCase(Locale.ROOT) : "BEFORE";
+        if (!"BEFORE".equals(mode) && !"AFTER".equals(mode)) {
+            throw new BusinessException(400, "加签模式仅支持 BEFORE（前加签）或 AFTER（后加签）");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String targetId = req.userId().trim();
+        String targetName = (req.userName() != null && !req.userName().isBlank())
+                ? req.userName().trim() : targetId;
+        String comment = req.comment() != null ? req.comment().trim() : "";
+
+        if ("BEFORE".equals(mode)) {
+            // 前加签：原任务挂起等待，新加签任务优先待办
+            int baseOrder = task.getSequenceOrder() != null ? task.getSequenceOrder() : 1;
+            task.setStatus(WorkflowTaskStatus.WAITING_TURN.name());
+            task.setSequenceOrder(baseOrder + 1);
+            task.setComment("前加签给 " + targetName + (comment.isBlank() ? "" : "：" + comment));
+            taskMapper.updateById(task);
+
+            WfTaskEntity beforeTask = cloneTaskForAssignee(task, targetId, targetName, baseOrder,
+                    WorkflowTaskStatus.PENDING.name(), now);
+            taskMapper.insert(beforeTask);
+            notifyAssignee(beforeTask, "您收到一条前加签任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，加签人：" + user.username());
+        } else {
+            // 后加签：原任务保持待办，插入排在后面的等待任务
+            int nextOrder = (task.getSequenceOrder() != null ? task.getSequenceOrder() : 1) + 1;
+            WfTaskEntity afterTask = cloneTaskForAssignee(task, targetId, targetName, nextOrder,
+                    WorkflowTaskStatus.WAITING_TURN.name(), now);
+            afterTask.setComment("由 " + user.username() + " 后加签" + (comment.isBlank() ? "" : "：" + comment));
+            taskMapper.insert(afterTask);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("退回工作流审批任务")
+    public WfInstanceEntity returnTask(UserContext user, UUID taskId, ReturnTaskRequest req) {
+        if (req == null || req.targetNodeId() == null || req.targetNodeId().isBlank()) {
+            throw new BusinessException(400, "请选择退回的目标节点");
+        }
+        WfTaskEntity task = requirePendingTask(user, taskId);
+        WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
+        if (instance == null || !WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus())) {
+            throw new BusinessException(400, "对应流程实例当前不在待审批状态");
+        }
+
+        WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
+        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        String targetNodeId = req.targetNodeId().trim();
+        WorkflowGraph.WorkflowNode targetNode = graph.findNode(targetNodeId);
+        if (targetNode == null) {
+            throw new BusinessException(400, "目标节点在当前流程版本中不存在");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String comment = req.comment() != null ? req.comment().trim() : "";
+        task.setStatus(WorkflowTaskStatus.REJECTED.name());
+        task.setComment("退回至[" + (targetNode.label() != null ? targetNode.label() : targetNodeId) + "]"
+                + (comment.isBlank() ? "" : "：" + comment));
+        task.setHandledAt(now);
+        taskMapper.updateById(task);
+
+        // 作废当前实例所有未完成待办
+        taskMapper.update(
+                null,
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getInstanceId, instance.getId())
+                        .in(WfTaskEntity::getStatus, List.of(
+                                WorkflowTaskStatus.PENDING.name(),
+                                WorkflowTaskStatus.WAITING_TURN.name()))
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                        .set(WfTaskEntity::getHandledAt, now)
+        );
+        finishNodeExecution(task.getNodeExecutionId(), "RETURNED", now);
+
+        workflowEngine.jumpToNode(instance, graph, targetNodeId);
+        return instanceMapper.selectById(instance.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("重试失败工作流实例")
+    public WfInstanceEntity retryFailedInstance(UserContext user, UUID instanceId) {
+        WfInstanceEntity instance = instanceMapper.selectOne(
+                new LambdaQueryWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getTenantId, normalizeTenant(user.tenantId()))
+                        .eq(WfInstanceEntity::getId, instanceId)
+        );
+        if (instance == null) {
+            throw new BusinessException(404, "流程实例不存在");
+        }
+        if (!WorkflowInstanceStatus.FAILED.name().equals(instance.getStatus())) {
+            throw new BusinessException(400, "仅执行失败（FAILED）状态的流程实例支持重试");
+        }
+        WfNodeExecutionEntity failedExec = nodeExecutionMapper.selectOne(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .eq(WfNodeExecutionEntity::getStatus, "FAILED")
+                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+                        .last("LIMIT 1")
+        );
+        if (failedExec == null) {
+            throw new BusinessException(400, "未找到可重试的失败节点记录");
+        }
+
+        WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
+        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        workflowEngine.jumpToNode(instance, graph, failedExec.getNodeId());
+        return instanceMapper.selectById(instanceId);
+    }
+
+    @Override
+    public PageResult<WfCcRecordEntity> pageMyCc(UserContext user, WorkflowPageQuery query) {
+        LambdaQueryWrapper<WfCcRecordEntity> wrapper = new LambdaQueryWrapper<WfCcRecordEntity>()
+                .eq(WfCcRecordEntity::getTenantId, normalizeTenant(user.tenantId()))
+                .eq(WfCcRecordEntity::getUserId, user.userId())
+                .orderByAsc(WfCcRecordEntity::getIsRead)
+                .orderByDesc(WfCcRecordEntity::getCreatedAt);
+        if (query.keyword() != null && !query.keyword().isBlank()) {
+            String kw = query.keyword().trim();
+            wrapper.and(w -> w.like(WfCcRecordEntity::getInstanceTitle, kw)
+                    .or()
+                    .like(WfCcRecordEntity::getFlowName, kw));
+        }
+        Page<WfCcRecordEntity> page = ccRecordMapper.selectPage(
+                new Page<>(query.safePageNum(), query.safePageSize()), wrapper);
+        return PageResult.of(page.getRecords(), page.getTotal(), query.safePageNum(), query.safePageSize());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markCcRead(UserContext user, UUID ccId) {
+        ccRecordMapper.update(
+                null,
+                new LambdaUpdateWrapper<WfCcRecordEntity>()
+                        .eq(WfCcRecordEntity::getTenantId, normalizeTenant(user.tenantId()))
+                        .eq(WfCcRecordEntity::getUserId, user.userId())
+                        .eq(WfCcRecordEntity::getId, ccId)
+                        .set(WfCcRecordEntity::getIsRead, true)
+                        .set(WfCcRecordEntity::getReadAt, OffsetDateTime.now())
+        );
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markAllCcRead(UserContext user) {
+        ccRecordMapper.update(
+                null,
+                new LambdaUpdateWrapper<WfCcRecordEntity>()
+                        .eq(WfCcRecordEntity::getTenantId, normalizeTenant(user.tenantId()))
+                        .eq(WfCcRecordEntity::getUserId, user.userId())
+                        .eq(WfCcRecordEntity::getIsRead, false)
+                        .set(WfCcRecordEntity::getIsRead, true)
+                        .set(WfCcRecordEntity::getReadAt, OffsetDateTime.now())
+        );
+    }
+
+    private WfTaskEntity requirePendingTask(UserContext user, UUID taskId) {
+        WfTaskEntity task = taskMapper.selectOne(
+                new LambdaQueryWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getTenantId, normalizeTenant(user.tenantId()))
+                        .eq(WfTaskEntity::getId, taskId)
+        );
+        if (task == null) {
+            throw new BusinessException(404, "审批任务不存在");
+        }
+        if (!WorkflowTaskStatus.PENDING.name().equals(task.getStatus())) {
+            throw new BusinessException(400, "该任务已处理或已失效");
+        }
+        if (!user.userId().equals(task.getAssigneeId()) && !isAdmin(user)) {
+            throw new BusinessException(403, "您不是该任务的指定审批人");
+        }
+        return task;
+    }
+
+    private WfTaskEntity cloneTaskForAssignee(
+            WfTaskEntity origin,
+            String assigneeId,
+            String assigneeName,
+            int sequenceOrder,
+            String status,
+            OffsetDateTime now
+    ) {
+        WfTaskEntity copy = new WfTaskEntity();
+        copy.setId(UuidV7Util.nextId());
+        copy.setTenantId(origin.getTenantId());
+        copy.setOrgId(origin.getOrgId());
+        copy.setInstanceId(origin.getInstanceId());
+        copy.setNodeExecutionId(origin.getNodeExecutionId());
+        copy.setFlowName(origin.getFlowName());
+        copy.setInstanceTitle(origin.getInstanceTitle());
+        copy.setStarterName(origin.getStarterName());
+        copy.setNodeId(origin.getNodeId());
+        copy.setNodeName(origin.getNodeName());
+        copy.setAssigneeId(assigneeId);
+        copy.setAssigneeName(assigneeName);
+        copy.setApprovalMode(origin.getApprovalMode());
+        copy.setSequenceOrder(sequenceOrder);
+        copy.setStatus(status);
+        copy.setComment("");
+        copy.setDueAt(origin.getDueAt());
+        copy.setCreatedAt(now);
+        return copy;
+    }
+
+    private void activateNextTurnTask(WfTaskEntity nextTurn, WfInstanceEntity instance) {
+        nextTurn.setStatus(WorkflowTaskStatus.PENDING.name());
+        taskMapper.updateById(nextTurn);
+        notifyAssignee(nextTurn, "轮到您审批流程【" + instance.getFlowName() + " - " + nextTurn.getNodeName() + "】");
+    }
+
+    private int resolvePassRatio(WorkflowGraph graph, String nodeId) {
+        WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(nodeId) : null;
+        if (node == null || node.config() == null) {
+            return 100;
+        }
+        Object raw = node.config().get("passRatio");
+        if (raw == null) {
+            return 100;
+        }
+        try {
+            int val = Integer.parseInt(String.valueOf(raw).trim());
+            return Math.max(1, Math.min(val, 100));
+        } catch (NumberFormatException ex) {
+            return 100;
+        }
+    }
+
+    private void notifyAssignee(WfTaskEntity task, String content) {
+        try {
+            NoticeSendCommand command = new NoticeSendCommand(
+                    task.getTenantId(),
+                    task.getOrgId(),
+                    "wf-task-op-" + task.getId(),
+                    "APPROVAL",
+                    "INFO",
+                    NoticeChannel.INBOX.name(),
+                    "待审批：" + task.getInstanceTitle(),
+                    content,
+                    List.of(task.getAssigneeId()),
+                    "WORKFLOW_TASK",
+                    task.getInstanceId().toString(),
+                    "/workflow/tasks",
+                    "system",
+                    "工作流引擎",
+                    Map.of("taskId", task.getId().toString(), "instanceId", task.getInstanceId().toString())
+            );
+            noticeSender.send(command);
+        } catch (Exception ex) {
+            log.warn("Failed to notify workflow task assignee {}: {}", task.getAssigneeId(), ex.getMessage());
+        }
     }
 
     private void cancelRemainingTasks(List<WfTaskEntity> siblings, UUID excludeId, OffsetDateTime now) {

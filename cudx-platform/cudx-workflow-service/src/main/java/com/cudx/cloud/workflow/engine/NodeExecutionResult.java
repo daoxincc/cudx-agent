@@ -24,6 +24,8 @@ public record NodeExecutionResult(
         CONTINUE,
         /** 挂起等待人工审批任务完成 */
         WAIT_HUMAN,
+        /** 并行汇聚网关暂未收齐上游分支，静默等待其他分支到达 */
+        WAIT_JOIN,
         /** 结束当前流程实例并标记为 COMPLETED */
         COMPLETE_WORKFLOW
     }
@@ -47,6 +49,10 @@ public record NodeExecutionResult(
 
     public static NodeExecutionResult waitHuman(Map<String, Object> output) {
         return new NodeExecutionResult(Action.WAIT_HUMAN, null, output != null ? output : Map.of(), Map.of());
+    }
+
+    public static NodeExecutionResult waitJoin(Map<String, Object> output) {
+        return new NodeExecutionResult(Action.WAIT_JOIN, null, output != null ? output : Map.of(), Map.of());
     }
 
     public static NodeExecutionResult completeWorkflow(Map<String, Object> output) {

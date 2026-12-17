@@ -1,0 +1,172 @@
+package com.cudx.cloud.workflow.job;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.cudx.cloud.api.job.annotation.CudxJob;
+import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.model.JobResult;
+import com.cudx.cloud.api.notify.NoticeSender;
+import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.api.notify.enums.NoticeChannel;
+import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.engine.WorkflowEngine;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 工作流审批超时自动处理定时任务处理器。
+ * <p>
+ * 扫描 {@code wf_task} 中已超过 {@code due_at} 的 {@code PENDING} 待办任务，
+ * 根据审批节点配置的 {@code timeoutAction}（REMIND / AUTO_APPROVE / AUTO_REJECT）自动执行催办、通过或驳回。
+ */
+@Slf4j
+@Component
+public class WorkflowTaskTimeoutJob {
+
+    private final WfTaskMapper taskMapper;
+    private final WfInstanceMapper instanceMapper;
+    private final WfDefinitionVersionMapper versionMapper;
+    private final WorkflowEngine workflowEngine;
+    private final WorkflowRuntimeService runtimeService;
+    private final NoticeSender noticeSender;
+
+    public WorkflowTaskTimeoutJob(
+            WfTaskMapper taskMapper,
+            WfInstanceMapper instanceMapper,
+            WfDefinitionVersionMapper versionMapper,
+            WorkflowEngine workflowEngine,
+            WorkflowRuntimeService runtimeService,
+            NoticeSender noticeSender
+    ) {
+        this.taskMapper = taskMapper;
+        this.instanceMapper = instanceMapper;
+        this.versionMapper = versionMapper;
+        this.workflowEngine = workflowEngine;
+        this.runtimeService = runtimeService;
+        this.noticeSender = noticeSender;
+    }
+
+    /**
+     * 定时扫描并处理已超时的待办审批任务。
+     *
+     * @param context 调度上下文
+     * @return 执行结果摘要
+     */
+    @CudxJob(value = "workflowTaskTimeoutJob", description = "扫描超时工作流审批任务并执行催办/自动通过/自动驳回")
+    public JobResult handleTimeoutTasks(JobContext context) {
+        OffsetDateTime now = OffsetDateTime.now();
+        List<WfTaskEntity> overdueTasks = taskMapper.selectList(
+                new LambdaQueryWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                        .isNotNull(WfTaskEntity::getDueAt)
+                        .le(WfTaskEntity::getDueAt, now)
+                        .last("LIMIT 100")
+        );
+
+        int reminded = 0;
+        int autoApproved = 0;
+        int autoRejected = 0;
+        int failed = 0;
+
+        for (WfTaskEntity task : overdueTasks) {
+            try {
+                String action = resolveTimeoutAction(task);
+                if ("AUTO_APPROVE".equals(action)) {
+                    UserContext sysUser = buildSystemUser(task);
+                    runtimeService.handleTask(sysUser, task.getId(),
+                            new HandleTaskRequest("APPROVE", "审批超时，系统自动通过", null));
+                    autoApproved++;
+                } else if ("AUTO_REJECT".equals(action)) {
+                    UserContext sysUser = buildSystemUser(task);
+                    runtimeService.handleTask(sysUser, task.getId(),
+                            new HandleTaskRequest("REJECT", "审批超时，系统自动驳回", null));
+                    autoRejected++;
+                } else {
+                    sendRemindNotice(task);
+                    // 催办后将截止时间顺延 24 小时，避免高频重复催办
+                    task.setDueAt(now.plusHours(24));
+                    taskMapper.updateById(task);
+                    reminded++;
+                }
+            } catch (Exception ex) {
+                failed++;
+                log.warn("Failed to process overdue workflow task {}: {}", task.getId(), ex.getMessage(), ex);
+            }
+        }
+
+        String summary = String.format("扫描超时任务 %d 条：催办 %d，自动通过 %d，自动驳回 %d，失败 %d",
+                overdueTasks.size(), reminded, autoApproved, autoRejected, failed);
+        return JobResult.success(summary);
+    }
+
+    private String resolveTimeoutAction(WfTaskEntity task) {
+        WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
+        if (instance == null) {
+            return "REMIND";
+        }
+        WfDefinitionVersionEntity version = versionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, instance.getDefinitionId())
+                        .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion())
+        );
+        if (version == null) {
+            return "REMIND";
+        }
+        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        WorkflowGraph.WorkflowNode node = graph.findNode(task.getNodeId());
+        if (node == null) {
+            return "REMIND";
+        }
+        Object raw = node.safeConfig().get("timeoutAction");
+        return raw != null && !String.valueOf(raw).isBlank()
+                ? String.valueOf(raw).trim().toUpperCase(Locale.ROOT)
+                : "REMIND";
+    }
+
+    private UserContext buildSystemUser(WfTaskEntity task) {
+        return new UserContext(
+                task.getAssigneeId(),
+                "系统超时调度",
+                task.getTenantId(),
+                Set.of("ADMIN"),
+                Set.of("wf:task:handle"),
+                true
+        );
+    }
+
+    private void sendRemindNotice(WfTaskEntity task) {
+        NoticeSendCommand command = new NoticeSendCommand(
+                task.getTenantId(),
+                task.getOrgId(),
+                "wf-remind-" + task.getId() + "-" + System.currentTimeMillis(),
+                "APPROVAL",
+                "WARNING",
+                NoticeChannel.INBOX.name(),
+                "审批超时催办：" + task.getInstanceTitle(),
+                "您的审批任务【" + task.getFlowName() + " - " + task.getNodeName() + "】已超期，请尽快处理。",
+                List.of(task.getAssigneeId()),
+                "WORKFLOW_TASK",
+                task.getInstanceId().toString(),
+                "/workflow/tasks",
+                "system",
+                "工作流引擎",
+                Map.of("taskId", task.getId().toString(), "instanceId", task.getInstanceId().toString())
+        );
+        noticeSender.send(command);
+    }
+}

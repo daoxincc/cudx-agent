@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, Close } from '@element-plus/icons-vue'
+import { Back, Check, Close, Plus, Switch } from '@element-plus/icons-vue'
 import {
   workflowApi,
   type FieldPermission,
@@ -17,8 +17,11 @@ import {
   parseFormSchema,
   type FormSchemaV2
 } from '../../../utils/workflowForm'
+import CudxDialog from '../../../components/CudxDialog.vue'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
+import BizUserSelector from '../../../components/BizUserSelector.vue'
 import WorkflowFormRenderer from '../../../components/workflow/WorkflowFormRenderer.vue'
+import WorkflowStatusGraph from '../../../components/workflow/WorkflowStatusGraph.vue'
 
 interface FormChangeItem {
   field: string
@@ -47,6 +50,89 @@ const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const editableFormData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
+
+// 高级审批弹窗状态（转办 / 加签 / 退回）
+const actionDialogVisible = ref(false)
+const actionMode = ref<'TRANSFER' | 'ADD_SIGN' | 'RETURN'>('TRANSFER')
+const actionSubmitting = ref(false)
+const actionForm = reactive({
+  userId: '' as string | null,
+  userName: '',
+  addSignMode: 'BEFORE' as 'BEFORE' | 'AFTER',
+  targetNodeId: '',
+  comment: ''
+})
+
+const returnableNodes = computed(() => {
+  const seen = new Set<string>()
+  const list: Array<{ nodeId: string; nodeName: string; nodeType: string }> = []
+  for (const exec of detail.value?.executions || []) {
+    if (exec.nodeId === activeTask.value?.nodeId) continue
+    if (exec.nodeType === 'END' || exec.nodeType === 'CONDITION' || exec.nodeType === 'PARALLEL') continue
+    if (!seen.has(exec.nodeId)) {
+      seen.add(exec.nodeId)
+      list.push({ nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType })
+    }
+  }
+  return list
+})
+
+function openActionDialog(mode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN') {
+  actionMode.value = mode
+  actionForm.userId = ''
+  actionForm.userName = ''
+  actionForm.addSignMode = 'BEFORE'
+  actionForm.targetNodeId = returnableNodes.value[0]?.nodeId || ''
+  actionForm.comment = ''
+  actionDialogVisible.value = true
+}
+
+function handleSelectUserChange(_val: any, selected: any) {
+  actionForm.userName = selected?.displayName || selected?.username || ''
+}
+
+async function submitAdvancedAction() {
+  if (!activeTask.value) return
+  if (actionMode.value === 'TRANSFER') {
+    if (!actionForm.userId) return ElMessage.warning('请选择转办接收人')
+  } else if (actionMode.value === 'ADD_SIGN') {
+    if (!actionForm.userId) return ElMessage.warning('请选择被加签人')
+  } else if (actionMode.value === 'RETURN') {
+    if (!actionForm.targetNodeId) return ElMessage.warning('请选择退回目标节点')
+  }
+  actionSubmitting.value = true
+  try {
+    if (actionMode.value === 'TRANSFER') {
+      await workflowApi.transferTask(activeTask.value.id, {
+        targetUserId: String(actionForm.userId),
+        targetUserName: actionForm.userName,
+        comment: actionForm.comment.trim()
+      })
+      ElMessage.success('任务已转办')
+    } else if (actionMode.value === 'ADD_SIGN') {
+      await workflowApi.addSignTask(activeTask.value.id, {
+        mode: actionForm.addSignMode,
+        userId: String(actionForm.userId),
+        userName: actionForm.userName,
+        comment: actionForm.comment.trim()
+      })
+      ElMessage.success(actionForm.addSignMode === 'BEFORE' ? '已发起前加签' : '已添加后加签')
+    } else {
+      await workflowApi.returnTask(activeTask.value.id, {
+        targetNodeId: actionForm.targetNodeId,
+        comment: actionForm.comment.trim()
+      })
+      ElMessage.success('已退回至目标节点')
+    }
+    actionDialogVisible.value = false
+    visible.value = false
+    emit('handled')
+  } catch (err: any) {
+    showApiError(err, '操作提交失败')
+  } finally {
+    actionSubmitting.value = false
+  }
+}
 
 const isPendingTask = computed(() => Boolean(activeTask.value && activeTask.value.status === 'PENDING'))
 const hasSchemaFields = computed(() => flattenFormFields(formSchema.value).length > 0)
@@ -227,6 +313,9 @@ defineExpose({ open })
         </el-descriptions>
         <el-empty v-else description="无表单字段" :image-size="48" />
 
+        <div class="section-title">流程实时状态图</div>
+        <WorkflowStatusGraph :graph-json="detail.graphJson" :executions="detail.executions" />
+
         <div class="section-title">节点执行轨迹（含 AI 推理输出与表单修改留痕）</div>
         <el-timeline>
           <el-timeline-item
@@ -289,15 +378,71 @@ defineExpose({ open })
     </div>
 
     <template v-if="isPendingTask" #footer>
-      <AuthPermission perm="wf:task:handle">
-        <el-button type="danger" :icon="Close" :loading="submitting" @click="handleDecision('REJECT')">
-          驳回
-        </el-button>
-        <el-button type="primary" :icon="Check" :loading="submitting" @click="handleDecision('APPROVE')">
-          同意
-        </el-button>
-      </AuthPermission>
+      <div class="drawer-footer-bar">
+        <div class="drawer-footer-bar__left">
+          <AuthPermission perm="wf:task:handle">
+            <el-button :icon="Switch" @click="openActionDialog('TRANSFER')">转办</el-button>
+            <el-button :icon="Plus" @click="openActionDialog('ADD_SIGN')">加签</el-button>
+            <el-button
+              v-if="returnableNodes.length > 0"
+              :icon="Back"
+              @click="openActionDialog('RETURN')"
+            >
+              退回
+            </el-button>
+          </AuthPermission>
+        </div>
+        <div class="drawer-footer-bar__right">
+          <AuthPermission perm="wf:task:handle">
+            <el-button type="danger" :icon="Close" :loading="submitting" @click="handleDecision('REJECT')">
+              驳回
+            </el-button>
+            <el-button type="primary" :icon="Check" :loading="submitting" @click="handleDecision('APPROVE')">
+              同意
+            </el-button>
+          </AuthPermission>
+        </div>
+      </div>
     </template>
+
+    <CudxDialog
+      v-model="actionDialogVisible"
+      :title="actionMode === 'TRANSFER' ? '转办审批任务' : actionMode === 'ADD_SIGN' ? '任务加签' : '退回至指定节点'"
+      width="480px"
+    >
+      <el-form label-width="96px">
+        <el-form-item v-if="actionMode === 'ADD_SIGN'" label="加签方式">
+          <el-radio-group v-model="actionForm.addSignMode">
+            <el-radio value="BEFORE">前加签（先由对方审，再回到我）</el-radio>
+            <el-radio value="AFTER">后加签（我通过后再由对方审）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="actionMode === 'TRANSFER' || actionMode === 'ADD_SIGN'" label="目标人员">
+          <BizUserSelector
+            v-model="actionForm.userId"
+            placeholder="请选择人员"
+            @change="handleSelectUserChange"
+          />
+        </el-form-item>
+        <el-form-item v-if="actionMode === 'RETURN'" label="退回节点">
+          <el-select v-model="actionForm.targetNodeId" style="width: 100%" placeholder="选择历史节点">
+            <el-option
+              v-for="item in returnableNodes"
+              :key="item.nodeId"
+              :label="`${item.nodeName} (${item.nodeType})`"
+              :value="item.nodeId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="说明意见">
+          <el-input v-model="actionForm.comment" type="textarea" :rows="3" placeholder="选填，填写操作原因" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="actionDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="actionSubmitting" @click="submitAdvancedAction">确认提交</el-button>
+      </template>
+    </CudxDialog>
   </CudxDrawer>
 </template>
 
@@ -425,5 +570,20 @@ defineExpose({ open })
   margin-top: 6px;
   font-size: 12.5px;
   color: #475569;
+}
+
+.drawer-footer-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.drawer-footer-bar__left,
+.drawer-footer-bar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

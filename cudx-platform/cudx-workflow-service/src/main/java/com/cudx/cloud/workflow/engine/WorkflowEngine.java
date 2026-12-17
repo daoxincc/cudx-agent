@@ -15,12 +15,13 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * CUDX 统一 DAG 工作流核心推进引擎。
@@ -84,28 +85,63 @@ public class WorkflowEngine {
     }
 
     /**
-     * 在指定人工审批节点通过后，从其下游后继节点继续推进流程。
+     * 在指定人工审批节点通过后，从其下游后继节点继续推进流程（支持多并行分支增量合并）。
      *
      * @param instance        流程实例
      * @param graph           流程 DAG 图
      * @param completedNodeId 刚刚完成的人工节点 ID
      */
     public void resumeAfterNode(WfInstanceEntity instance, WorkflowGraph graph, String completedNodeId) {
+        Set<String> waitingNodes = readCurrentNodeIds(instance.getCurrentNodeIds());
+        waitingNodes.remove(completedNodeId);
+
         List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(completedNodeId, null);
         if (nextEdges.isEmpty()) {
-            completeInstance(instance, readVariables(instance.getVariables()));
+            if (waitingNodes.isEmpty()) {
+                completeInstance(instance, readVariables(instance.getVariables()));
+            } else {
+                saveWaitingState(instance, waitingNodes, readVariables(instance.getVariables()));
+            }
             return;
         }
         Deque<String> queue = new ArrayDeque<>();
         for (WorkflowGraph.WorkflowEdge edge : nextEdges) {
             queue.add(edge.target());
         }
-        advance(instance, graph, queue);
+        advance(instance, graph, queue, waitingNodes);
+    }
+
+    /**
+     * 从指定目标节点重新推进流程（用于失败节点手动重试或人工退回至历史节点）。
+     *
+     * @param instance     流程实例
+     * @param graph        流程 DAG 图
+     * @param targetNodeId 目标节点 ID
+     */
+    public void jumpToNode(WfInstanceEntity instance, WorkflowGraph graph, String targetNodeId) {
+        instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
+        instance.setErrorMessage("");
+        instance.setFinishedAt(null);
+        instance.setCurrentNodeIds("[]");
+        instance.setUpdatedAt(OffsetDateTime.now());
+        instanceMapper.updateById(instance);
+
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(targetNodeId);
+        advance(instance, graph, queue, new LinkedHashSet<>());
     }
 
     private void advance(WfInstanceEntity instance, WorkflowGraph graph, Deque<String> queue) {
+        advance(instance, graph, queue, new LinkedHashSet<>());
+    }
+
+    private void advance(
+            WfInstanceEntity instance,
+            WorkflowGraph graph,
+            Deque<String> queue,
+            Set<String> waitingNodes
+    ) {
         Map<String, Object> variables = readVariables(instance.getVariables());
-        List<String> waitingNodes = new ArrayList<>();
         int steps = 0;
 
         while (!queue.isEmpty()) {
@@ -123,7 +159,7 @@ public class WorkflowEngine {
             WorkflowNodeType nodeType = parseNodeType(node.type());
             NodeExecutor executor = executorMap.get(nodeType);
             if (executor == null) {
-                failInstance(instance, "暂不支持的节点类型: " + node.type() + "（Phase 2 将扩展支持）");
+                failInstance(instance, "暂不支持的节点类型: " + node.type());
                 return;
             }
 
@@ -161,12 +197,18 @@ public class WorkflowEngine {
                     execution.setStatus("WAITING");
                     nodeExecutionMapper.updateById(execution);
                     waitingNodes.add(node.id());
+                } else if (result.action() == NodeExecutionResult.Action.WAIT_JOIN) {
+                    execution.setStatus("WAITING_JOIN");
+                    execution.setFinishedAt(OffsetDateTime.now());
+                    nodeExecutionMapper.updateById(execution);
                 } else if (result.action() == NodeExecutionResult.Action.COMPLETE_WORKFLOW) {
                     execution.setStatus("COMPLETED");
                     execution.setFinishedAt(OffsetDateTime.now());
                     nodeExecutionMapper.updateById(execution);
-                    completeInstance(instance, variables);
-                    return;
+                    if (queue.isEmpty() && waitingNodes.isEmpty()) {
+                        completeInstance(instance, variables);
+                        return;
+                    }
                 } else {
                     execution.setStatus("COMPLETED");
                     execution.setFinishedAt(OffsetDateTime.now());
@@ -196,13 +238,30 @@ public class WorkflowEngine {
         }
 
         if (!waitingNodes.isEmpty()) {
-            instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
-            instance.setCurrentNodeIds(writeJsonSafe(waitingNodes));
-            instance.setVariables(writeJsonSafe(variables));
-            instance.setUpdatedAt(OffsetDateTime.now());
-            instanceMapper.updateById(instance);
+            saveWaitingState(instance, waitingNodes, variables);
         } else {
             completeInstance(instance, variables);
+        }
+    }
+
+    private void saveWaitingState(WfInstanceEntity instance, Set<String> waitingNodes, Map<String, Object> variables) {
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds(writeJsonSafe(waitingNodes));
+        instance.setVariables(writeJsonSafe(variables));
+        instance.setUpdatedAt(OffsetDateTime.now());
+        instanceMapper.updateById(instance);
+    }
+
+    private Set<String> readCurrentNodeIds(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashSet<>();
+        }
+        try {
+            List<String> list = objectMapper.readValue(json, new TypeReference<List<String>>() {});
+            return list != null ? new LinkedHashSet<>(list) : new LinkedHashSet<>();
+        } catch (Exception ex) {
+            log.warn("Failed to parse workflow currentNodeIds JSON: {}", ex.getMessage());
+            return new LinkedHashSet<>();
         }
     }
 

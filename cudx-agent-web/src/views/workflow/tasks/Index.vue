@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, CircleClose, Refresh, View } from '@element-plus/icons-vue'
-import { workflowApi, type WorkflowInstance, type WorkflowTask } from '../../../api/workflow'
+import { Check, CircleClose, Finished, Refresh, View } from '@element-plus/icons-vue'
+import {
+  workflowApi,
+  type WorkflowCcRecord,
+  type WorkflowInstance,
+  type WorkflowTask
+} from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
-const activeTab = ref<'TODO' | 'DONE' | 'STARTED'>('TODO')
+const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')
 const taskTableRef = ref<InstanceType<typeof CudxTable<WorkflowTask>> | null>(null)
 const startedTableRef = ref<InstanceType<typeof CudxTable<WorkflowInstance>> | null>(null)
+const ccTableRef = ref<InstanceType<typeof CudxTable<WorkflowCcRecord>> | null>(null)
 const detailRef = ref<InstanceType<typeof InstanceDetailDrawer> | null>(null)
 
 const query = reactive({
@@ -52,9 +58,19 @@ async function fetchMyStarted(params: { pageNum: number; pageSize: number }) {
   })
 }
 
+async function fetchMyCc(params: { pageNum: number; pageSize: number }) {
+  return workflowApi.pageMyCc({
+    keyword: query.keyword,
+    pageNum: params.pageNum,
+    pageSize: params.pageSize
+  })
+}
+
 watch(activeTab, () => {
   if (activeTab.value === 'STARTED') {
     startedTableRef.value?.search()
+  } else if (activeTab.value === 'CC') {
+    ccTableRef.value?.search()
   } else {
     taskTableRef.value?.search()
   }
@@ -63,8 +79,32 @@ watch(activeTab, () => {
 function reloadActive() {
   if (activeTab.value === 'STARTED') {
     startedTableRef.value?.reload()
+  } else if (activeTab.value === 'CC') {
+    ccTableRef.value?.reload()
   } else {
     taskTableRef.value?.reload()
+  }
+}
+
+async function handleOpenCcDetail(row: WorkflowCcRecord) {
+  if (!row.isRead) {
+    try {
+      await workflowApi.markCcRead(row.id)
+      row.isRead = true
+    } catch {
+      // 忽略已读标记异常，继续打开详情
+    }
+  }
+  detailRef.value?.open(row.instanceId)
+}
+
+async function handleMarkAllCcRead() {
+  try {
+    await workflowApi.markAllCcRead()
+    ElMessage.success('已全部标为已读')
+    await ccTableRef.value?.reload()
+  } catch (err: any) {
+    showApiError(err, '操作失败')
   }
 }
 
@@ -89,6 +129,7 @@ async function handleWithdraw(row: WorkflowInstance) {
 <template>
   <CudxPage title="我的待办" subtitle="统一办理待我审批的任务、回顾已办记录并跟踪我发起的工作流进度">
     <template #actions>
+      <el-button v-if="activeTab === 'CC'" :icon="Finished" @click="handleMarkAllCcRead">全部已读</el-button>
       <el-button :icon="Refresh" @click="reloadActive">刷新</el-button>
     </template>
 
@@ -97,10 +138,11 @@ async function handleWithdraw(row: WorkflowInstance) {
         <el-tab-pane label="待我审批" name="TODO" />
         <el-tab-pane label="我已处理" name="DONE" />
         <el-tab-pane label="我发起的" name="STARTED" />
+        <el-tab-pane label="抄送我的" name="CC" />
       </el-tabs>
 
       <CudxTable
-        v-if="activeTab !== 'STARTED'"
+        v-if="activeTab === 'TODO' || activeTab === 'DONE'"
         ref="taskTableRef"
         :request="fetchTasks"
         error-message="加载审批任务失败"
@@ -137,7 +179,7 @@ async function handleWithdraw(row: WorkflowInstance) {
       </CudxTable>
 
       <CudxTable
-        v-else
+        v-else-if="activeTab === 'STARTED'"
         ref="startedTableRef"
         :request="fetchMyStarted"
         error-message="加载我发起的流程失败"
@@ -170,6 +212,36 @@ async function handleWithdraw(row: WorkflowInstance) {
               @click="handleWithdraw(row)"
             >
               撤回
+            </el-button>
+          </template>
+        </el-table-column>
+      </CudxTable>
+      <CudxTable
+        v-else
+        ref="ccTableRef"
+        :request="fetchMyCc"
+        error-message="加载抄送记录失败"
+        @search="ccTableRef?.search()"
+        @reset="() => { query.keyword = ''; ccTableRef?.reset() }"
+      >
+        <template #search>
+          <el-input v-model="query.keyword" placeholder="搜索流程标题或名称" clearable style="width: 240px" />
+        </template>
+
+        <el-table-column prop="instanceTitle" label="流程标题" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="flowName" label="所属流程" min-width="150" />
+        <el-table-column label="阅读状态" width="96" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.isRead ? 'info' : 'warning'" size="small">
+              {{ row.isRead ? '已读' : '未读' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createdAt" label="抄送时间" width="180" />
+        <el-table-column label="操作" width="140" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" link :icon="View" @click="handleOpenCcDetail(row)">
+              查看详情
             </el-button>
           </template>
         </el-table-column>

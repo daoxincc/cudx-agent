@@ -9,6 +9,7 @@ const props = defineProps<{
     nodeType: WorkflowNodeType
     label: string
     config: Record<string, any>
+    execStatus?: string
   }
   selected?: boolean
 }>()
@@ -18,7 +19,22 @@ const META_MAP: Record<WorkflowNodeType, { tag: string; color: string; bg: strin
   END: { tag: '结束', color: '#475569', bg: '#f1f5f9', border: '#cbd5e1' },
   APPROVAL: { tag: '人工审批', color: '#d97706', bg: '#fffbeb', border: '#fcd34d' },
   CONDITION: { tag: '条件分支', color: '#7c3aed', bg: '#f5f3ff', border: '#c4b5fd' },
-  AI_LLM: { tag: 'AI 大模型', color: '#2563eb', bg: '#eff6ff', border: '#93c5fd' }
+  AI_LLM: { tag: 'AI 大模型', color: '#2563eb', bg: '#eff6ff', border: '#93c5fd' },
+  AI_RAG: { tag: 'AI 知识检索', color: '#0891b2', bg: '#ecfeff', border: '#67e8f9' },
+  AI_SKILL: { tag: 'AI 技能', color: '#4f46e5', bg: '#eef2ff', border: '#a5b4fc' },
+  CC: { tag: '抄送', color: '#0d9488', bg: '#f0fdfa', border: '#5eead4' },
+  PARALLEL: { tag: '并行网关', color: '#db2777', bg: '#fdf2f8', border: '#f9a8d4' },
+  HTTP: { tag: 'HTTP 调用', color: '#ea580c', bg: '#fff7ed', border: '#fdba74' }
+}
+
+const EXEC_STATUS_LABEL: Record<string, string> = {
+  COMPLETED: '已完成',
+  WAITING: '待审批',
+  RUNNING: '运行中',
+  FAILED: '失败',
+  REJECTED: '已驳回',
+  RETURNED: '已退回',
+  WAITING_JOIN: '待汇聚'
 }
 
 const meta = computed(() => META_MAP[props.data.nodeType] || META_MAP.START)
@@ -39,6 +55,25 @@ const summaryText = computed(() => {
   if (props.data.nodeType === 'AI_LLM') {
     return cfg.outputJson ? '结构化 JSON 输出' : '自然语言推理'
   }
+  if (props.data.nodeType === 'AI_RAG') {
+    return `Top-${cfg.topK || 5} 混合知识检索`
+  }
+  if (props.data.nodeType === 'AI_SKILL') {
+    return cfg.skillName ? `技能：${cfg.skillName}` : '未选择技能'
+  }
+  if (props.data.nodeType === 'CC') {
+    const count = Array.isArray(cfg.ccUserIds) ? cfg.ccUserIds.length : 0
+    return count > 0 ? `抄送 ${count} 人` : '未选择抄送人'
+  }
+  if (props.data.nodeType === 'PARALLEL') {
+    if (cfg.mode === 'JOIN') {
+      return cfg.joinStrategy === 'ANY' ? '并行汇聚 · 任一到达' : '并行汇聚 · 全部到达'
+    }
+    return '并行分叉 · 多路广播'
+  }
+  if (props.data.nodeType === 'HTTP') {
+    return `${cfg.method || 'POST'} ${cfg.url || '未配置 URL'}`
+  }
   if (props.data.nodeType === 'CONDITION') {
     return `共 ${branches.value.length} 条分支`
   }
@@ -49,14 +84,20 @@ const summaryText = computed(() => {
 <template>
   <div
     class="wf-node-card"
-    :class="{ 'is-selected': selected }"
+    :class="[
+      { 'is-selected': selected },
+      data.execStatus ? `is-exec-${data.execStatus.toLowerCase()}` : ''
+    ]"
     :style="{ '--node-color': meta.color, '--node-bg': meta.bg, '--node-border': meta.border }"
   >
     <Handle v-if="data.nodeType !== 'START'" type="target" :position="Position.Left" class="wf-handle" />
 
     <div class="wf-node-card__header">
       <span class="wf-node-card__tag">{{ meta.tag }}</span>
-      <span class="wf-node-card__id">{{ id }}</span>
+      <span v-if="data.execStatus" class="wf-node-card__exec">
+        {{ EXEC_STATUS_LABEL[data.execStatus] || data.execStatus }}
+      </span>
+      <span v-else class="wf-node-card__id">{{ id }}</span>
     </div>
     <div class="wf-node-card__title" :title="data.label">{{ data.label || meta.tag }}</div>
     <div class="wf-node-card__summary" :title="summaryText">{{ summaryText }}</div>
@@ -92,6 +133,35 @@ const summaryText = computed(() => {
 .wf-node-card.is-selected {
   border-color: var(--node-color);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--node-color) 20%, transparent);
+}
+
+.wf-node-card.is-exec-completed {
+  border-color: #10b981;
+  background: #f0fdf4;
+}
+
+.wf-node-card.is-exec-waiting {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
+
+.wf-node-card.is-exec-running {
+  border-color: #3b82f6;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+}
+
+.wf-node-card.is-exec-failed,
+.wf-node-card.is-exec-rejected {
+  border-color: #ef4444;
+  background: #fef2f2;
+}
+
+.wf-node-card__exec {
+  font-size: 11px;
+  font-weight: 600;
+  color: #334155;
 }
 
 .wf-node-card__header {

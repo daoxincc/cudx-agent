@@ -6,11 +6,15 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
+import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
+import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
@@ -101,6 +105,13 @@ public class WorkflowRuntimeController {
         return R.ok();
     }
 
+    @Operation(summary = "对执行失败的流程实例从失败节点手动重试")
+    @RequirePermission("menu:workflow:instances")
+    @PostMapping("/instances/{id}/retry")
+    public R<WfInstanceEntity> retryFailedInstance(@PathVariable UUID id) {
+        return R.ok(runtimeService.retryFailedInstance(requireUser(), id));
+    }
+
     @Operation(summary = "分页查询我的待办或已办任务")
     @GetMapping("/tasks/my")
     public R<PageResult<WfTaskEntity>> pageMyTasks(
@@ -118,6 +129,54 @@ public class WorkflowRuntimeController {
     @PostMapping("/tasks/{id}/handle")
     public R<WfInstanceEntity> handleTask(@PathVariable UUID id, @RequestBody HandleTaskRequest req) {
         return R.ok(runtimeService.handleTask(requireUser(), id, req));
+    }
+
+    @Operation(summary = "转办人工审批任务")
+    @RequirePermission("wf:task:handle")
+    @PostMapping("/tasks/{id}/transfer")
+    public R<Void> transferTask(@PathVariable UUID id, @RequestBody TransferTaskRequest req) {
+        runtimeService.transferTask(requireUser(), id, req);
+        return R.ok();
+    }
+
+    @Operation(summary = "对审批任务执行前加签 / 后加签")
+    @RequirePermission("wf:task:handle")
+    @PostMapping("/tasks/{id}/add-sign")
+    public R<Void> addSignTask(@PathVariable UUID id, @RequestBody AddSignTaskRequest req) {
+        runtimeService.addSignTask(requireUser(), id, req);
+        return R.ok();
+    }
+
+    @Operation(summary = "将审批任务退回至指定历史节点")
+    @RequirePermission("wf:task:handle")
+    @PostMapping("/tasks/{id}/return")
+    public R<WfInstanceEntity> returnTask(@PathVariable UUID id, @RequestBody ReturnTaskRequest req) {
+        return R.ok(runtimeService.returnTask(requireUser(), id, req));
+    }
+
+    @Operation(summary = "分页查询抄送给我的流程记录")
+    @GetMapping("/cc/my")
+    public R<PageResult<WfCcRecordEntity>> pageMyCc(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize
+    ) {
+        return R.ok(runtimeService.pageMyCc(
+                requireUser(), new WorkflowPageQuery(keyword, null, pageNum, pageSize)));
+    }
+
+    @Operation(summary = "标记单条抄送记录为已读")
+    @PostMapping("/cc/{id}/read")
+    public R<Void> markCcRead(@PathVariable UUID id) {
+        runtimeService.markCcRead(requireUser(), id);
+        return R.ok();
+    }
+
+    @Operation(summary = "将我的全部抄送标记为已读")
+    @PostMapping("/cc/read-all")
+    public R<Void> markAllCcRead() {
+        runtimeService.markAllCcRead(requireUser());
+        return R.ok();
     }
 
     private UserContext requireUser() {

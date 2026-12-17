@@ -57,6 +57,21 @@ public record WorkflowGraph(
     }
 
     /**
+     * 获取指向指定节点的全部前驱入边（用于并行汇聚网关判断上游分支数）。
+     *
+     * @param targetNodeId 目标节点 ID
+     * @return 前驱入边列表
+     */
+    public List<WorkflowEdge> findIncomingEdges(String targetNodeId) {
+        if (edges == null || targetNodeId == null) {
+            return List.of();
+        }
+        return edges.stream()
+                .filter(e -> targetNodeId.equals(e.target()))
+                .toList();
+    }
+
+    /**
      * 单个画布节点定义。
      *
      * @param id       节点唯一 ID
