@@ -1,6 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
+import {
+  CircleCheck,
+  Connection,
+  Cpu,
+  MagicStick,
+  Message,
+  Operation,
+  Reading,
+  Share,
+  Stamp,
+  VideoPlay
+} from '@element-plus/icons-vue'
 import type { WorkflowConditionBranch, WorkflowNodeType } from '../../../api/workflow'
 
 const props = defineProps<{
@@ -14,17 +26,20 @@ const props = defineProps<{
   selected?: boolean
 }>()
 
-const META_MAP: Record<WorkflowNodeType, { tag: string; color: string; bg: string; border: string }> = {
-  START: { tag: '开始', color: '#059669', bg: '#ecfdf5', border: '#6ee7b7' },
-  END: { tag: '结束', color: '#475569', bg: '#f1f5f9', border: '#cbd5e1' },
-  APPROVAL: { tag: '人工审批', color: '#d97706', bg: '#fffbeb', border: '#fcd34d' },
-  CONDITION: { tag: '条件分支', color: '#7c3aed', bg: '#f5f3ff', border: '#c4b5fd' },
-  AI_LLM: { tag: 'AI 大模型', color: '#2563eb', bg: '#eff6ff', border: '#93c5fd' },
-  AI_RAG: { tag: 'AI 知识检索', color: '#0891b2', bg: '#ecfeff', border: '#67e8f9' },
-  AI_SKILL: { tag: 'AI 技能', color: '#4f46e5', bg: '#eef2ff', border: '#a5b4fc' },
-  CC: { tag: '抄送', color: '#0d9488', bg: '#f0fdfa', border: '#5eead4' },
-  PARALLEL: { tag: '并行网关', color: '#db2777', bg: '#fdf2f8', border: '#f9a8d4' },
-  HTTP: { tag: 'HTTP 调用', color: '#ea580c', bg: '#fff7ed', border: '#fdba74' }
+const META_MAP: Record<
+  WorkflowNodeType,
+  { tag: string; color: string; bg: string; border: string; icon: Component }
+> = {
+  START: { tag: '开始', color: '#059669', bg: '#ecfdf5', border: '#6ee7b7', icon: VideoPlay },
+  END: { tag: '结束', color: '#475569', bg: '#f1f5f9', border: '#cbd5e1', icon: CircleCheck },
+  APPROVAL: { tag: '人工审批', color: '#d97706', bg: '#fffbeb', border: '#fcd34d', icon: Stamp },
+  CONDITION: { tag: '条件分支', color: '#7c3aed', bg: '#f5f3ff', border: '#c4b5fd', icon: Share },
+  AI_LLM: { tag: 'AI 大模型', color: '#2563eb', bg: '#eff6ff', border: '#93c5fd', icon: Cpu },
+  AI_RAG: { tag: 'AI 知识检索', color: '#0891b2', bg: '#ecfeff', border: '#67e8f9', icon: Reading },
+  AI_SKILL: { tag: 'AI 技能', color: '#4f46e5', bg: '#eef2ff', border: '#a5b4fc', icon: MagicStick },
+  CC: { tag: '抄送', color: '#0d9488', bg: '#f0fdfa', border: '#5eead4', icon: Message },
+  PARALLEL: { tag: '并行网关', color: '#db2777', bg: '#fdf2f8', border: '#f9a8d4', icon: Operation },
+  HTTP: { tag: 'HTTP 调用', color: '#ea580c', bg: '#fff7ed', border: '#fdba74', icon: Connection }
 }
 
 const EXEC_STATUS_LABEL: Record<string, string> = {
@@ -93,7 +108,10 @@ const summaryText = computed(() => {
     <Handle v-if="data.nodeType !== 'START'" type="target" :position="Position.Left" class="wf-handle" />
 
     <div class="wf-node-card__header">
-      <span class="wf-node-card__tag">{{ meta.tag }}</span>
+      <span class="wf-node-card__tag">
+        <el-icon :size="12"><component :is="meta.icon" /></el-icon>
+        <span>{{ meta.tag }}</span>
+      </span>
       <span v-if="data.execStatus" class="wf-node-card__exec">
         {{ EXEC_STATUS_LABEL[data.execStatus] || data.execStatus }}
       </span>
@@ -173,11 +191,14 @@ const summaryText = computed(() => {
 }
 
 .wf-node-card__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 600;
   color: var(--node-color);
   background: var(--node-bg);
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
 }
 

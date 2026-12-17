@@ -1,8 +1,22 @@
 <script setup lang="ts">
-import { computed, markRaw, ref } from 'vue'
+import { computed, markRaw, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, Delete, Plus, Upload } from '@element-plus/icons-vue'
-import { VueFlow, type Connection, type Edge, type Node } from '@vue-flow/core'
+import {
+  Check,
+  CircleCheck,
+  Connection,
+  Cpu,
+  Delete,
+  MagicStick,
+  Message,
+  Operation,
+  Plus,
+  Reading,
+  Share,
+  Stamp,
+  Upload
+} from '@element-plus/icons-vue'
+import { VueFlow, useVueFlow, type Connection as FlowConnection, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
@@ -49,6 +63,7 @@ const nodes = ref<Node[]>([])
 const edges = ref<Edge[]>([])
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const selectedNodeId = ref<string | null>(null)
+const selectedEdgeId = ref<string | null>(null)
 const rightTab = ref<'node' | 'perm'>('node')
 const chatModels = ref<ModelDefinition[]>([])
 
@@ -61,22 +76,46 @@ const defaultPermForSelectedNode = computed<FieldPermission>(() =>
   selectedNode.value?.data?.nodeType === 'START' ? 'EDIT' : 'READONLY'
 )
 
-const PALETTE_ITEMS: Array<{ type: WorkflowNodeType; label: string; desc: string }> = [
-  { type: 'APPROVAL', label: '人工审批', desc: '单签/会签/或签/依次/超时' },
-  { type: 'CC', label: '抄送节点', desc: '站内信抄送并记录抄送单' },
-  { type: 'CONDITION', label: '条件分支', desc: '按表单或 AI 输出分流' },
-  { type: 'PARALLEL', label: '并行网关', desc: '多路并行分叉与汇聚等待' },
-  { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 推理与 JSON 输出' },
-  { type: 'AI_RAG', label: 'AI 知识检索', desc: '知识库混合检索生成上下文' },
-  { type: 'AI_SKILL', label: 'AI 技能执行', desc: '加载技能中心规范执行任务' },
-  { type: 'HTTP', label: 'HTTP 调用', desc: '外部/内部 Webhook 接口调用' },
-  { type: 'END', label: '结束节点', desc: '流程归档终点' }
+const { screenToFlowCoordinate } = useVueFlow('wf-designer-flow')
+const isDraggingOver = ref(false)
+
+interface PaletteItem {
+  type: WorkflowNodeType
+  label: string
+  desc: string
+  icon: Component
+  color: string
+  bg: string
+}
+
+const PALETTE_GROUPS: Array<{ title: string; badge?: string; items: PaletteItem[] }> = [
+  {
+    title: '普通节点',
+    items: [
+      { type: 'APPROVAL', label: '人工审批', desc: '单签/会签/或签/依次/超时', icon: Stamp, color: '#d97706', bg: '#fffbeb' },
+      { type: 'CC', label: '抄送节点', desc: '站内信抄送并记录抄送单', icon: Message, color: '#0d9488', bg: '#f0fdfa' },
+      { type: 'CONDITION', label: '条件分支', desc: '按表单或 AI 输出分流', icon: Share, color: '#7c3aed', bg: '#f5f3ff' },
+      { type: 'PARALLEL', label: '并行网关', desc: '多路并行分叉与汇聚等待', icon: Operation, color: '#db2777', bg: '#fdf2f8' },
+      { type: 'HTTP', label: 'HTTP 调用', desc: '外部/内部 Webhook 接口调用', icon: Connection, color: '#ea580c', bg: '#fff7ed' },
+      { type: 'END', label: '结束节点', desc: '流程归档终点', icon: CircleCheck, color: '#475569', bg: '#f1f5f9' }
+    ]
+  },
+  {
+    title: 'AI 编排节点',
+    badge: 'AI',
+    items: [
+      { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 推理与 JSON 输出', icon: Cpu, color: '#2563eb', bg: '#eff6ff' },
+      { type: 'AI_RAG', label: 'AI 知识检索', desc: '知识库混合检索生成上下文', icon: Reading, color: '#0891b2', bg: '#ecfeff' },
+      { type: 'AI_SKILL', label: 'AI 技能执行', desc: '加载技能中心规范执行任务', icon: MagicStick, color: '#4f46e5', bg: '#eef2ff' }
+    ]
+  }
 ]
 
 async function open(def: WorkflowDefinition) {
   activeDef.value = def
   designMode.value = 'flow'
   selectedNodeId.value = null
+  selectedEdgeId.value = null
   rightTab.value = 'node'
   visible.value = true
 
@@ -122,7 +161,7 @@ function loadGraphAndForm(graphJson: string, formJson: string) {
   formSchema.value = parseFormSchema(formJson)
 }
 
-function addNode(type: WorkflowNodeType) {
+function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
   const id = `${type.toLowerCase()}_${Date.now().toString(36).slice(-4)}`
   const offset = nodes.value.length * 36
   const defaultConfig: Record<string, any> =
@@ -185,7 +224,7 @@ function addNode(type: WorkflowNodeType) {
     {
       id,
       type: 'workflowNode',
-      position: { x: 240 + (offset % 320), y: 120 + (offset % 200) },
+      position: position || { x: 240 + (offset % 320), y: 120 + (offset % 200) },
       data: {
         nodeType: type,
         label: labelMap[type],
@@ -197,7 +236,42 @@ function addNode(type: WorkflowNodeType) {
   rightTab.value = 'node'
 }
 
-function handleConnect(conn: Connection) {
+function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
+  event.dataTransfer?.setData('application/x-wf-node-type', type)
+  event.dataTransfer?.setData('text/plain', type)
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copy'
+  }
+}
+
+function onCanvasDragOver(event: DragEvent) {
+  event.preventDefault()
+  isDraggingOver.value = true
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+}
+
+function onCanvasDragLeave() {
+  isDraggingOver.value = false
+}
+
+function onCanvasDrop(event: DragEvent) {
+  event.preventDefault()
+  isDraggingOver.value = false
+  const type = event.dataTransfer?.getData('application/x-wf-node-type') as WorkflowNodeType | undefined
+  if (!type) return
+  const flowPos = screenToFlowCoordinate({
+    x: event.clientX,
+    y: event.clientY
+  })
+  addNode(type, {
+    x: Math.round(flowPos.x - 105),
+    y: Math.round(flowPos.y - 42)
+  })
+}
+
+function handleConnect(conn: FlowConnection) {
   if (!conn.source || !conn.target || conn.source === conn.target) return
   const exists = edges.value.some(
     (e) =>
@@ -227,7 +301,18 @@ function handleConnect(conn: Connection) {
 
 function handleNodeClick(event: { node: Node }) {
   selectedNodeId.value = event.node.id
+  selectedEdgeId.value = null
   rightTab.value = 'node'
+}
+
+function handleEdgeClick(event: { edge: Edge }) {
+  selectedEdgeId.value = event.edge.id
+  selectedNodeId.value = null
+}
+
+function handlePaneClick() {
+  selectedNodeId.value = null
+  selectedEdgeId.value = null
 }
 
 function handleDeleteSelectedNode() {
@@ -240,6 +325,75 @@ function handleDeleteSelectedNode() {
   edges.value = edges.value.filter((e) => e.source !== targetId && e.target !== targetId)
   selectedNodeId.value = null
 }
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'))
+}
+
+function handleCanvasKeyDown(event: KeyboardEvent) {
+  if (!visible.value || designMode.value !== 'flow') return
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return
+  if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return
+
+  // 收集已选中的连线（兼容 Vue Flow 内部选中态与点击选中态）
+  const edgeIdsToDelete = new Set<string>()
+  for (const e of edges.value) {
+    if ((e as any).selected) edgeIdsToDelete.add(e.id)
+  }
+  if (selectedEdgeId.value) {
+    edgeIdsToDelete.add(selectedEdgeId.value)
+  }
+
+  // 收集已选中的节点（保护 START 节点）
+  const selectedNodesList = nodes.value.filter(
+    (n) => (n as any).selected || n.id === selectedNodeId.value
+  )
+  const nodeIdsToDelete = new Set<string>()
+  let triedDeleteStart = false
+  for (const n of selectedNodesList) {
+    if (n.data?.nodeType === 'START') {
+      triedDeleteStart = true
+      continue
+    }
+    nodeIdsToDelete.add(n.id)
+  }
+
+  if (edgeIdsToDelete.size === 0 && nodeIdsToDelete.size === 0) {
+    if (triedDeleteStart) {
+      event.preventDefault()
+      ElMessage.warning('开始节点不可删除')
+    }
+    return
+  }
+
+  event.preventDefault()
+  if (nodeIdsToDelete.size > 0) {
+    nodes.value = nodes.value.filter((n) => !nodeIdsToDelete.has(n.id))
+  }
+  edges.value = edges.value.filter(
+    (e) =>
+      !edgeIdsToDelete.has(e.id) &&
+      !nodeIdsToDelete.has(e.source) &&
+      !nodeIdsToDelete.has(e.target)
+  )
+  if (selectedNodeId.value && nodeIdsToDelete.has(selectedNodeId.value)) {
+    selectedNodeId.value = null
+  }
+  if (selectedEdgeId.value && edgeIdsToDelete.has(selectedEdgeId.value)) {
+    selectedEdgeId.value = null
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleCanvasKeyDown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleCanvasKeyDown)
+})
 
 function addConditionBranch() {
   if (!selectedNode.value) return
@@ -397,34 +551,58 @@ defineExpose({ open })
     </div>
 
     <div v-else class="designer-shell">
-      <!-- 左侧节点组件面板 -->
+      <!-- 左侧节点组件面板（分组 + 图标 + 支持拖拽到画布） -->
       <aside class="designer-palette">
         <div class="palette-title">添加编排节点</div>
-        <div
-          v-for="item in PALETTE_ITEMS"
-          :key="item.type"
-          class="palette-item"
-          @click="addNode(item.type)"
-        >
-          <div class="palette-item__name">+ {{ item.label }}</div>
-          <div class="palette-item__desc">{{ item.desc }}</div>
+        <div v-for="group in PALETTE_GROUPS" :key="group.title" class="palette-group">
+          <div class="palette-group__header">
+            <span>{{ group.title }}</span>
+            <el-tag v-if="group.badge" size="small" type="primary" effect="light">{{ group.badge }}</el-tag>
+          </div>
+          <div class="palette-group__list">
+            <div
+              v-for="item in group.items"
+              :key="item.type"
+              class="palette-item"
+              draggable="true"
+              @dragstart="onPaletteDragStart($event, item.type)"
+              @click="addNode(item.type)"
+            >
+              <div class="palette-item__icon" :style="{ color: item.color, background: item.bg }">
+                <el-icon :size="16"><component :is="item.icon" /></el-icon>
+              </div>
+              <div class="palette-item__body">
+                <div class="palette-item__name">{{ item.label }}</div>
+                <div class="palette-item__desc">{{ item.desc }}</div>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="palette-tip">
-          提示：拖拽节点右端圆点连接到下一个节点的左端圆点即可完成编排；选中连线按 Delete / Backspace 可删除。
+          提示：可直接将左侧节点拖拽到右侧画布（或点击快速添加）；拖拽节点右端圆点连接到下一节点即可编排，选中连线按 Delete 删除。
         </div>
       </aside>
 
       <!-- 中间 Vue Flow 自由连线画布 -->
-      <main class="designer-canvas">
+      <main
+        class="designer-canvas"
+        :class="{ 'is-drag-over': isDraggingOver }"
+        @dragover="onCanvasDragOver"
+        @dragleave="onCanvasDragLeave"
+        @drop="onCanvasDrop"
+      >
         <VueFlow
+          id="wf-designer-flow"
           v-model:nodes="nodes"
           v-model:edges="edges"
           :node-types="nodeTypes"
+          :delete-key-code="null"
           :default-viewport="{ zoom: 0.95, x: 40, y: 40 }"
           fit-view-on-init
           @connect="handleConnect"
           @node-click="handleNodeClick"
-          @pane-click="selectedNodeId = null"
+          @edge-click="handleEdgeClick"
+          @pane-click="handlePaneClick"
         >
           <Background pattern-color="#cbd5e1" :gap="18" />
           <Controls />
@@ -712,47 +890,95 @@ defineExpose({ open })
 }
 
 .designer-palette {
-  width: 210px;
+  width: 244px;
   flex-shrink: 0;
   border-right: 1px solid #e2e8f0;
   background: #ffffff;
   padding: 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   overflow-y: auto;
 }
 
 .palette-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
-  color: #334155;
+  color: #0f172a;
+}
+
+.palette-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.palette-group__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  padding: 2px 2px 0;
+}
+
+.palette-group__list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 .palette-item {
-  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
-  cursor: pointer;
+  cursor: grab;
   transition: all 0.15s ease;
+}
+
+.palette-item:active {
+  cursor: grabbing;
 }
 
 .palette-item:hover {
   border-color: #3b82f6;
   background: #eff6ff;
+  transform: translateY(-1px);
+}
+
+.palette-item__icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.palette-item__body {
+  min-width: 0;
+  flex: 1;
 }
 
 .palette-item__name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #0f172a;
 }
 
 .palette-item__desc {
-  margin-top: 3px;
-  font-size: 11.5px;
+  margin-top: 2px;
+  font-size: 11px;
   color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .palette-tip {
@@ -770,6 +996,16 @@ defineExpose({ open })
   min-width: 0;
   min-height: 0;
   position: relative;
+  transition: box-shadow 0.15s ease;
+}
+
+.designer-canvas.is-drag-over {
+  box-shadow: inset 0 0 0 2px #3b82f6;
+}
+
+.designer-canvas :deep(.vue-flow__edge.selected .vue-flow__edge-path) {
+  stroke: #2563eb;
+  stroke-width: 2.5;
 }
 
 .designer-inspector {
