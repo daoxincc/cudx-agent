@@ -23,6 +23,8 @@ import com.cudx.cloud.system.service.SystemDictService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +41,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -378,10 +379,21 @@ public class SystemDictServiceImpl implements SystemDictService {
         String tenantId = currentTenant();
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis != null) {
-            try {
-                Set<String> keys = redis.keys(CACHE_KEY_PREFIX + tenantId + ":*");
-                if (keys != null && !keys.isEmpty()) {
-                    redis.delete(keys);
+            ScanOptions scanOptions = ScanOptions.scanOptions()
+                    .match(CACHE_KEY_PREFIX + tenantId + ":*")
+                    .count(200)
+                    .build();
+            try (Cursor<String> cursor = redis.scan(scanOptions)) {
+                List<String> batch = new ArrayList<>(200);
+                while (cursor.hasNext()) {
+                    batch.add(cursor.next());
+                    if (batch.size() >= 200) {
+                        redis.delete(batch);
+                        batch.clear();
+                    }
+                }
+                if (!batch.isEmpty()) {
+                    redis.delete(batch);
                 }
             } catch (Exception ex) {
                 log.warn("Failed to clear dict cache keys for tenant={}: {}", tenantId, ex.getMessage());

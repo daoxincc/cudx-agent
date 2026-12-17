@@ -604,11 +604,18 @@ public class AgentChatController {
                                 }
                         );
                 activeRuns.put(runId, subscription);
-                // 连接结束或超时时释放订阅，防止底层模型继续空跑
-                emitter.onCompletion(() -> activeRuns.remove(runId));
-                emitter.onTimeout(() -> {
+                // 连接结束、超时或异常断开时释放订阅，防止底层模型继续空跑与资源泄漏
+                Runnable cleanupRun = () -> {
                     Disposable d = activeRuns.remove(runId);
-                    if (d != null && !d.isDisposed()) d.dispose();
+                    if (d != null && !d.isDisposed()) {
+                        d.dispose();
+                    }
+                };
+                emitter.onCompletion(cleanupRun);
+                emitter.onTimeout(cleanupRun);
+                emitter.onError(ex -> {
+                    log.debug("SSE chat stream error for runId={}: {}", runId, ex != null ? ex.getMessage() : "unknown");
+                    cleanupRun.run();
                 });
             } catch (Exception ex) {
                 String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();

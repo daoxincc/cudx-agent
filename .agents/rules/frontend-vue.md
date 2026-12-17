@@ -14,7 +14,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **公共组件命名**：
   - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；
   - 跨页通用业务组件以 `Biz` 为前缀：`BizUserSelector.vue`、`BizParticipantSelector.vue`、`BizDictSelect.vue`、`BizDictTag.vue`、`BizDictRadio.vue`、`BizDictCheckBox.vue`、`BizChatFloat.vue`、`BizNotifyBell.vue`。
-- **菜单路由映射**：新增菜单页面必须在 `src/router/viewComponentMap.ts` 注册组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 完全一致。
+- **菜单路由与外链映射**：新增菜单页面必须在 `src/router/viewComponentMap.ts` 注册组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 完全一致；外链菜单支持 `INTERNAL` / `IFRAME` / `EXTERNAL` 三种 `link_type`，外部地址须校验 `http://` / `https://` 协议。
 
 ## 2. 布局、组件与交互强约束
 - **零全局滚动条**：页面保持 `height: 100%; display: flex; flex-direction: column; overflow: hidden;`，滚动仅发生在表格或内容容器内部。

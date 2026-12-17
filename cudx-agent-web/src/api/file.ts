@@ -101,7 +101,7 @@ export const fileApi = {
     return request<PageResult<FileObjectItem>>(`/api/v1/files${query ? `?${query}` : ''}`)
   },
 
-  /** 服务端中转上传文件至 MinIO */
+  /** 服务端中转上传文件至对象存储 */
   uploadFile(file: File, options?: FileUploadOptions) {
     const form = new FormData()
     form.append('file', file)
@@ -111,7 +111,7 @@ export const fileApi = {
     return uploadFormData<FileObjectItem>('/api/v1/files/upload', form)
   },
 
-  /** 申请 MinIO 预签名 PUT 直传地址 */
+  /** 申请对象存储预签名 PUT 直传地址 */
   createPresignedUpload(payload: PresignUploadPayload) {
     return request<PresignUploadResult>('/api/v1/files/presign/upload', {
       method: 'POST',
@@ -127,7 +127,7 @@ export const fileApi = {
   },
 
   /**
-   * 一站式预签名直传：计算 SHA-256（支持秒传） -> 申请预签名 URL -> 直传 MinIO -> 确认元数据。
+   * 一站式预签名直传：计算 SHA-256（支持秒传） -> 申请预签名 URL -> 直传对象存储 -> 确认元数据。
    */
   async uploadViaPresign(file: File, options?: FileUploadOptions): Promise<FileObjectItem> {
     const sha256 = await computeFileSha256(file)

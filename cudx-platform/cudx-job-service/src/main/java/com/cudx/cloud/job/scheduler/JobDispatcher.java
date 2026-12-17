@@ -205,7 +205,7 @@ public class JobDispatcher {
         if (instances == null || instances.isEmpty()) {
             JobLogEntity failedLog = initLog(cmd, ShardSpec.SINGLE);
             failedLog.setTriggerStatus("FAILED");
-            failedLog.setTriggerMsg("Nacos 中未发现服务 [" + job.getServiceName() + "] 的可用健康实例");
+            failedLog.setTriggerMsg("未发现服务 [" + job.getServiceName() + "] 的可用健康实例");
             failedLog.setHandleStatus(JobHandleStatus.FAILED.name());
             failedLog.setHandleMsg(failedLog.getTriggerMsg());
             failedLog.setHandleEndTime(OffsetDateTime.now());

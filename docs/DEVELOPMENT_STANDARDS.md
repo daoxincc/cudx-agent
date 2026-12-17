@@ -12,7 +12,7 @@
 | AI 框架 | Spring AI 2.1.0、Spring AI Alibaba 2.1.0.1 | 支持 OpenAI 兼容与本地 Ollama 动态路由 |
 | 持久层 | PostgreSQL（`pgvector` + `tsvector` + `pg_trgm`）、MyBatis-Plus 3.5.18.1、Redis | 统一引入 `cudx-common-mybatis` |
 | 工具与文档 | Hutool Core 5.8.35、SpringDoc OpenAPI 3 + Knife4j 4.5.0、SkyWalking Toolkit 9.4.0 | 网关统一聚合 `/doc.html` |
-| 前端基础 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x` | 包管理器统一使用 `pnpm` |
+| 前端基础 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x`、Vue Flow | 包管理器统一使用 `pnpm` |
 
 **核心产品化红线：**
 1. **禁止 POC 思维**：不写硬编码绕过逻辑（如管理员硬编码放行）、不留死代码与临时兜底接口。
@@ -30,8 +30,8 @@
 - **`cudx-framework/`**（公共基础组件层，不独立运行）：`cudx-common`、`cudx-common-mybatis`；
 - **`cudx-gateway/`**（统一入口网关，位于顶层）；
 - **`cudx-platform/`**（平台基础服务层，跨业务通用底座）：
-  - `cudx-platform-api/`（平台底座 API 聚合：`cudx-system-api`、`cudx-file-api`、`cudx-audit-api`）；
-  - `cudx-auth-service`、`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`；
+  - `cudx-platform-api/`（平台底座 API 聚合：`cudx-system-api`、`cudx-file-api`、`cudx-audit-api`、`cudx-job-api`、`cudx-notify-api`、`cudx-workflow-api`、`cudx-integration-api`）；
+  - `cudx-auth-service`、`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`、`cudx-job-service`、`cudx-notify-service`、`cudx-workflow-service`、`cudx-integration-service`；
 - **`cudx-ai/`**（AI 核心服务层）：
   - `cudx-ai-api/`（AI 核心 API 聚合：`cudx-platform-admin-api`、`cudx-retrieval-api`）；
   - `cudx-platform-admin`、`cudx-agent-runtime`、`cudx-retrieval-service`；
@@ -89,19 +89,24 @@ com.cudx.cloud.<module>
    - 若数据库列名为 `is_xxx`，实体字段命名为 `xxx` 并通过 `@TableField("is_xxx")` 显式映射。
 4. **导入规范**：
    - **严禁通配符导入**（`import java.util.*;`、`import org.springframework.web.bind.annotation.*;` 等），必须显式导入具体类。
-5. **并发与资源生命周期**：
+5. **并发、长连接（SSE）与定时轮询规范**：
    - 禁止使用 `Executors.newFixedThreadPool` / `newCachedThreadPool`；
    - 虚拟线程执行器必须指定有意义的线程名前缀（如 `Thread.ofVirtual().name("cudx-xxx-", 0).factory()`），并在 Bean 销毁时通过 `AutoCloseable` 或 `@PreDestroy` 调用 `shutdown()` 优雅停机；
-   - `ThreadLocal` 必须在拦截器 `afterCompletion` 或 `finally` 块中调用 `remove()` 清理。
-6. **异常与日志规范**：
+   - `ThreadLocal` 必须在拦截器 `afterCompletion` 或 `finally` 块中调用 `remove()` 清理；
+   - `SseEmitter` 长连接必须同时注册 `onCompletion`、`onTimeout`、`onError` 三重清理回调，配置心跳保活与单用户连接数上限，并在失效时主动摘除引用，严禁连接与内存泄漏；
+   - 后台定时轮询严禁高频无意义空查库，优先事件驱动/推送或设置合理轮询间隔与索引过滤。
+6. **枚举与魔法值强类型规范**：
+   - 跨服务契约（`cudx-*-api` 的 DTO / Command / VO）及业务状态、类型、动作等有限离散字段，**严禁使用裸 `String` 魔法值**；
+   - 共享枚举统一沉淀在对应域内 `cudx-*-api` 的 `enums` 包下，必要时提供容错解析方法（如 `parseOrDefault`）兼容历史数据或外部入参。
+7. **异常与日志规范**：
    - 禁止 `System.out`、`System.err`、`e.printStackTrace()`；
    - 禁止宽泛 `catch (Throwable)` 吞掉 JVM `Error`，反射/可选依赖降级应精确捕获 `LinkageError | RuntimeException` 或 `Exception`；
    - **严禁空 `catch` 块及无日志静默吞异常**：任何 `catch` 块若未向上重新抛出异常，必须按场景输出合适级别的 SLF4J 日志（业务/解析/远程调用回退用 `log.warn`，客户端断连/可选反射探测等预期降级用 `log.debug`），禁止仅留空块或只写注释忽略异常；
    - 日志一律使用 SLF4J `{}` 占位符，禁止字符串 `+` 拼接，异常对象作为最后一个参数传入。
-7. **对象拷贝简化**：
+8. **对象拷贝简化**：
    - DTO / Command / Record 向 Entity 批量赋值时，统一使用 `CudxBeanUtil.copyProperties(src, target, CopyOptions)`（兼容 Java 21 `record`，禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）+ `StrUtil.blankToDefault` + `ObjectUtil.defaultIfNull`；
-   - 类型不一致字段（如 `Map`/`List` 与 JSON `String`）必须在 `CopyOptions.setIgnoreProperties(...)` 中显式排除并单独赋值。
-8. **完整中文 Javadoc 注释**：
+   - 类型不一致字段（如 `Map`/`List` 与 JSON `String`、枚举与 `String`）必须在 `CopyOptions.setIgnoreProperties(...)` 中显式排除并单独赋值。
+9. **完整中文 Javadoc 注释**：
    - 所有 `interface` 方法、`record` 定义及内部方法、`impl` 业务方法、Controller 接口与核心私有辅助方法均须具备简洁准确的中文 `/** ... */` Javadoc 注释。
 
 ### 2.4 接口契约、安全与可观测性
@@ -114,24 +119,41 @@ com.cudx.cloud.<module>
    - 依赖方向严格单向：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；`cudx-platform` 严禁反向依赖 `cudx-ai-api` 或 `cudx-biz-api`；
    - `cudx-common` 中的 `ServiceClientConfig` 自动通过 `@ImportHttpServices(group = "internal-services", basePackages = "com.cudx.cloud.**.client")` 扫描并挂载 `LoadBalancerInterceptor`，调用方仅需引入对应的 `cudx-*-api` 依赖即可直接注入使用，禁止手写 `RestClient.post().uri(...)` 或手动 `HttpServiceProxyFactory` 样板代码；
    - 调用外部动态地址第三方服务（Ollama / Rerank / SearXNG / Crawl4AI）时可使用 `RestClient`。
-2. **网关过滤器链顺序**（`cudx-gateway`）：
+3. **服务能力元数据声明规范（防跨服务盲目探测）**：
+   - 调度/编排类平台服务（如 `cudx-job-service` 探测 `@CudxJob`、`cudx-workflow-service` 探测 `@WorkflowListener`）**严禁向全量在线微服务盲目发起 HTTP 探测请求**；
+   - 能力提供方 SDK 统一通过 `EnvironmentPostProcessor` 自动向服务发现元数据写入能力标识（如 `cudx-job-executor=true`、`cudx-workflow-listener=true`），同时配套 `enabled=false` 开关（与自动装配条件对称）；调度端发起请求前必须先基于实例元数据过滤。
+4. **多租户与数据权限（DataScope）隔离规范**：
+   - 业务数据表均须维护 `tenant_id` 字段，所有查询、更新、删除必须强制绑定当前租户上下文；
+   - 涉及组织数据归属的查询须通过 `UserContextHolder.get()` 落实 5 级 `DataScopeType`（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）过滤；
+   - **严禁信任客户端直传的 `userId` / `tenantId` / `roles` 参数**，操作人身份与权限一律以网关验签透传后解析的 `UserContext` 为准。
+5. **Redis 缓存与 Key 命名规范**：
+   - 缓存 Key 统一采用冒号分层格式：`cudx:<module>:<domain>:<tenantId>:<id>`；
+   - 必须设置合理的过期时间（TTL）防止内存无限增长，写操作遵循 Cache-Aside 及时失效或刷新缓存；
+   - 严禁在生产代码中使用 `KEYS *`，批量清理须使用 `SCAN` 或维护明确索引集合。
+6. **网关过滤器链顺序**（`cudx-gateway`）：
    - `SkyWalkingTraceIdGlobalFilter`（`HIGHEST_PRECEDENCE`）：优先取 SkyWalking `TraceContext.traceId()`，未挂载 Agent 时通过 Hutool `IdUtil.getSnowflakeNextIdStr()` 生成兜底 TraceId 并写入请求头与响应头 `X-Trace-Id`；
    - `ClientIpGlobalFilter`（`HIGHEST_PRECEDENCE + 1`）：独立解析并规范化真实客户端 IP（IPv6 回环转 `127.0.0.1`），透传 `X-Real-IP`；
    - `AccessLogGlobalFilter`（`HIGHEST_PRECEDENCE + 2`）：非阻塞访问日志，自动脱敏敏感 Query 参数；
-   - `JwtAuthGlobalFilter`（`-100`）：剥离客户端伪造 `X-User-*` 头、拦截外部访问 `/api/v1/audit/internal/**`、校验 JWT 并透传可信身份头。
-3. **RBAC 权限刷新**：
+   - `JwtAuthGlobalFilter`（`-100`）：剥离客户端伪造 `X-User-*` 头、按 `blocked-internal-paths` 拦截外部直访 `/api/v1/*/internal/**`、校验 JWT 并透传可信身份头。
+7. **RBAC 权限刷新**：
    - `GET /api/v1/auth/me` 根据最新数据库权限签发新 JWT 并通过响应头 `X-Refresh-Token` 返回，避免角色权限调整后旧 Token 触发 403。
-4. **日志与 SkyWalking 规范**：
+8. **安全编码与静态质量门禁**：
+   - **CSRF 防护边界**：有状态浏览器表单（如认证中心 `/login`）必须保留 Spring Security CSRF 保护，仅允许对无状态 Bearer Token API（如 `/api/v1/auth/**`）精确豁免，严禁全局 `csrf().disable()`；
+   - **正则与注入防护**：正则表达式禁止易回溯的嵌套量词（防 ReDoS），涉及多语言/Unicode 大小写不敏感匹配时必须显式组合 `Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE`；动态表名/列名必须经白名单正则校验，参数值一律使用绑定占位符；
+   - **静态扫描门禁**：核心迭代交付前应确保 SonarQube 静态扫描保持 `0 Bugs / 0 Vulnerabilities / 0 Code Smells`。
+9. **日志与 SkyWalking 规范**：
    - 每个微服务维护独立的 `src/main/resources/logback-spring.xml`（不在 `cudx-common` 放公共 `logback-spring.xml`，严禁开启 `scan="true"`）；
    - `%tid` 统一使用 `com.cudx.cloud.common.logging.CudxTraceIdConverter`（有 Agent 打 SkyWalking TraceId，无 Agent 打 MDC 雪花 TraceId，兼容 `AsyncAppender`）；
    - 非 `prod` 仅输出控制台；`prod` 启用按天切分的异步文件日志（`maxHistory=365`）。
-5. **审计与风险评估规范**：
-   - 核心配置与数据表的增删改操作统一通过 `AuditReporter.recordDataChange(DataChangeCommand)` 异步上报，自动脱敏并计算字段级 Diff；
-   - Agent 对话与工具调用通过 `AuditReporter.recordAgentEvent(...)` 上报，风险分级统一走双评估入口：`AuditRiskAssessor.assessPrompt(...)`（Prompt 意图）与 `AuditRiskAssessor.assessToolCall(...)`（Tool/MCP 能力与入参）；
-   - 审计表采用 Append-Only + SHA-256 哈希链设计，严禁提供任何修改/删除审计日志的接口，JSON 快照列使用 PostgreSQL `TEXT`（不用 `JSONB`）保证哈希确定性。
-6. **Swagger / Knife4j 与容器化**：
-   - 所有 Controller 标注 `@Tag`、`@Operation`，并在网关 `application.yml` 中配置聚合路由与 `springdoc.swagger-ui.urls`；
-   - 新增微服务须同步提供多阶段 `Dockerfile`（基于 `maven:3.9.9-eclipse-temurin-21-alpine` + `eclipse-temurin:21-jre-alpine`、非 root `cudx` 用户、默认 `prod`、支持 `SKYWALKING_ENABLED` 可选挂载），并更新根 `pom.xml` 与 `README.md`。
+10. **审计与风险评估规范**：
+    - 核心配置与数据表的增删改操作统一通过 `AuditReporter.recordDataChange(DataChangeCommand)` 异步上报，自动脱敏并计算字段级 Diff；
+    - Agent 对话与工具调用通过 `AuditReporter.recordAgentEvent(...)` 上报，风险分级统一走双评估入口：`AuditRiskAssessor.assessPrompt(...)`（Prompt 意图）与 `AuditRiskAssessor.assessToolCall(...)`（Tool/MCP 能力与入参）；
+    - 审计表采用 Append-Only + SHA-256 哈希链设计，严禁提供任何修改/删除审计日志的接口，JSON 快照列使用 PostgreSQL `TEXT`（不用 `JSONB`）保证哈希确定性。
+11. **自动化测试基线**：
+    - 核心领域引擎（工作流状态机与路由、权限与数据范围计算、风险评估器、表达式解析、加签/驳回逻辑等）须编写不依赖外部数据库/注册中心的 JUnit 5 单元测试，交付前确保 `mvn test` 通过。
+12. **Swagger / Knife4j 与容器化**：
+    - 所有 Controller 标注 `@Tag`、`@Operation`，并在网关 `application.yml` 中配置聚合路由与 `springdoc.swagger-ui.urls`；
+    - 新增微服务须同步提供多阶段 `Dockerfile`（基于 `maven:3.9.9-eclipse-temurin-21-alpine` + `eclipse-temurin:21-jre-alpine`、非 root `cudx` 用户、默认 `prod`、支持 `SKYWALKING_ENABLED` 可选挂载），并更新根 `pom.xml` 与 `README.md`。
 
 ---
 
@@ -146,10 +168,17 @@ cudx-agent-web/src
 │   └── http.ts                    // 统一 fetch 封装（Token 注入与续期、超时/网络异常、uploadFormData、downloadFile）
 ├── components/                    // 仅放置跨页面复用的通用组件（平台基础组件 Cudx* / 通用业务组件 Biz*）
 │   ├── AuthPermission.vue         // 按钮级权限控制组件
+│   ├── CudxPage.vue               // 统一页头与零全局滚动容器
 │   ├── CudxDialog.vue             // 通用弹窗组件（默认禁用点击遮罩层关闭）
+│   ├── CudxDrawer.vue             // 通用侧滑抽屉组件
 │   ├── CudxTable.vue              // 通用数据表格（内置分页/树形/检索插槽与查询函数托管）
-│   ├── SidebarMenuItem.vue        // 递归侧边栏菜单项
-│   └── BizUserSelector.vue        // 通用业务选人组件
+│   ├── CudxUpload.vue             // 通用文件上传组件
+│   ├── SidebarMenuItem.vue        // 递归侧边栏菜单项（支持 INTERNAL/IFRAME/EXTERNAL 外链）
+│   ├── BizUserSelector.vue        // 通用业务选人组件
+│   ├── BizParticipantSelector.vue // 通用流程参与者选择器（用户/角色/组织/发起人维度）
+│   └── BizDict*.vue               // 通用字典组件（Select/Tag/Radio/CheckBox）
+├── utils/
+│   └── date.ts                    // 全局统一日期时间格式化工具
 ├── layout/                        // vue-admin-template 风格主框架（侧边栏 + 顶栏 + 主内容区）
 ├── router/
 │   ├── index.ts                   // 静态路由、动态路由注册与防闪烁导航守卫
@@ -178,16 +207,19 @@ cudx-agent-web/src
 1. **零全局滚动条与统一页头容器（`CudxPage.vue`）**：
    - 页面整体采用 `height: 100%; display: flex; flex-direction: column; overflow: hidden;` 架构，主内容区与表格/消息列表在各自容器内部滚动，禁止出现浏览器窗口级双滚动条；
    - 管理类页面统一使用 `CudxPage` 包裹外层容器与页头（`title` / `subtitle` / `#actions`），表格页默认 `overflow: hidden`，看板或卡片流页面传 `scrollable`（透明底看板页传 `plain`），禁止各页面重复手写 `.system-main` / `.system-header` 样式。
-2. **全局配置与弹窗化编辑（`CudxDialog.vue`）**：
+2. **全局配置与弹窗/抽屉化编辑（`CudxDialog.vue` / `CudxDrawer.vue`）**：
    - Element Plus 全局配置统一在 `App.vue` 中通过 `<el-config-provider>` 设置（语言 `zhCn`、`message`、`button` 等），禁止在 `main.ts` 中直接修改组件 `props` 原型；
-   - 新增、编辑及详情弹窗统一使用 `CudxDialog`（默认 `close-on-click-modal="false"`，详情时间轴类展示可使用 `el-drawer`），提交后自动刷新表格。
+   - 新增、编辑及详情弹窗统一使用 `CudxDialog`（默认 `close-on-click-modal="false"`），侧滑详情/设计器统一使用 `CudxDrawer`，文件上传统一使用 `CudxUpload`，提交后自动刷新表格。
 3. **通用表格托管（`CudxTable.vue`）**：
    - 列表页统一使用 `CudxTable` 组件，直接传入 `request` 查询方法与 `query` 条件对象，检索栏与工具栏通过插槽传入；
    - `pagination: true` 时由组件自动托管 `pageNum`/`pageSize`/`total` 分页状态，业务代码无需重复声明分页变量；
    - `pagination: false` 且为树形数据时由组件自动适配树表展示；
    - 表格操作列中的 `<el-button>` 统一使用 `link` 属性，禁止使用 `text` 或实心按钮；且**必须通过 `:icon` 属性搭配语义化的 `@element-plus/icons-vue` 图标**（如：新增/下级 `Plus`、编辑 `Edit`、删除 `Delete`、查看详情 `View`、授权 `Key`、执行/启停 `CaretRight` / `VideoPlay` / `VideoPause`、下载 `Download` 等），并按按钮数量预留足够列宽避免换行。
-4. **业务选人组件复用（`BizUserSelector.vue`）**：
-   - 所有需要选择用户的业务字段（如组织机构负责人、审批人等）统一复用 `BizUserSelector`，提交保存用户 ID，列表展示由后端 Redis 缓存拼接名称返回。
+4. **业务通用组件与日期工具复用**：
+   - 选人与多维参与者选择分别统一复用 `BizUserSelector` / `BizParticipantSelector`，提交保存 ID，列表展示由后端 Redis 缓存拼接名称返回；
+   - 数据字典渲染与选择统一复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox`；
+   - **全局日期时间格式化**：所有日期时间展示统一调用 `src/utils/date.ts`，严禁在各页面散落手写 `replace('T', ' ')` 等临时格式化逻辑；
+   - **外链菜单规范**：菜单支持 `INTERNAL`（内部路由）、`IFRAME`（站内嵌入）与 `EXTERNAL`（新窗口打开）三种 `link_type`，外部 URL 须校验 `http://` / `https://` 协议。
 5. **按需请求与防闪烁**：
    - 每个页面仅在挂载时请求自身所需接口，禁止在全局布局或根组件预加载无关模块的业务数据；
    - 已登录用户按 `F5` 刷新时，路由守卫在挂载前完成动态路由恢复，禁止出现登录页闪现。
@@ -207,11 +239,11 @@ cudx-agent-web/src
 
 在提交任意新功能前，须逐项核对以下内容：
 
-- [ ] **数据库**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`。
-- [ ] **后端代码**：包路径为 `com.cudx.cloud.<module>`；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；所有方法参数 ≤ 4 个；无空 `catch` 与无日志静默吞异常；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
+- [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
+- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无裸 `String` 魔法值；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
-- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；管理页容器与页头复用 `CudxPage`；列表复用 `CudxTable`；弹窗复用 `CudxDialog`；文件上传复用 `CudxUpload`；业务通用组件采用 `Biz` 前缀；仅请求当前页面所需接口。
-- [ ] **可观测性与构建**：`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
+- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；管理页复用 `CudxPage` / `CudxTable` / `CudxDialog` / `CudxDrawer` / `CudxUpload`；表格 `link` 按钮均配语义化 `:icon`；业务组件采用 `Biz` 前缀；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
+- [ ] **测试、可观测性与构建**：核心逻辑具备单元测试（`mvn test` 通过）；静态扫描零 Bugs / Vulnerabilities / Code Smells；`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由、内部路径拦截与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
 
 ---
 

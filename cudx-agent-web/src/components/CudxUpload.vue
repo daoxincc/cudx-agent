@@ -11,7 +11,7 @@ defineOptions({
 
 const props = withDefaults(
   defineProps<{
-    /** 上传模式：proxy（服务端中转，适合中小文件） / presign（MinIO 预签名直传，支持秒传） */
+    /** 上传模式：proxy（服务端中转，适合中小文件） / presign（预签名直传，支持秒传） */
     mode?: 'proxy' | 'presign'
     /** 业务分类标识 */
     bizType?: string
@@ -104,7 +104,7 @@ defineExpose({
         <span>
           {{
             tip ||
-            `当前模式：${mode === 'presign' ? 'MinIO 预签名直传（支持 SHA-256 秒传）' : '服务端中转上传'}，单文件上限 ${maxSizeMb} MB`
+            `当前模式：${mode === 'presign' ? '预签名直传（支持 SHA-256 秒传）' : '服务端中转上传'}，单文件上限 ${maxSizeMb} MB`
           }}
         </span>
         <span v-if="uploadingCount > 0" class="cudx-upload-status">

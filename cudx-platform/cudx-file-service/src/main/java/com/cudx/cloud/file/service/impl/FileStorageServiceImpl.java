@@ -114,7 +114,7 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @DataChangeAudit("上传文件至 MinIO")
+    @DataChangeAudit("上传文件至对象存储")
     public FileObjectVO upload(MultipartFile file, FileUploadCommand command) {
         if (file == null || file.isEmpty()) {
             throw BusinessException.badRequest("上传文件不能为空");
@@ -481,7 +481,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             throw ex;
         } catch (Exception ex) {
             log.error("MinIO bucket check/create failed: bucket={}", bucket, ex);
-            throw new BusinessException(500, 500, "连接对象存储 MinIO 失败: " + ex.getMessage());
+            throw new BusinessException(500, 500, "连接对象存储失败: " + ex.getMessage());
         }
     }
 

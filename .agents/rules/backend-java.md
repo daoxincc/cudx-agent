@@ -28,12 +28,14 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
   - 禁止 `System.out` / `System.err` / `e.printStackTrace()`；
   - 禁止 `catch (Throwable)`；
   - **严禁空 `catch` 块及无日志静默吞异常**：未重抛的 `catch` 必须按场景记录 SLF4J 日志（业务/解析/远程调用回退用 `log.warn`，预期降级如断连/反射探测用 `log.debug`），日志使用 `{}` 占位符，异常对象放末位参数。
-- **并发与资源**：禁止 `Executors.newFixedThreadPool` / `newCachedThreadPool`；虚拟线程执行器须命名并通过 `AutoCloseable` / `@PreDestroy` 优雅关闭；`ThreadLocal` 必须在 `afterCompletion` / `finally` 中 `remove()`。
+- **并发、长连接与轮询**：禁止 `Executors.newFixedThreadPool` / `newCachedThreadPool`；虚拟线程执行器须命名并通过 `AutoCloseable` / `@PreDestroy` 优雅关闭；`ThreadLocal` 必须在 `afterCompletion` / `finally` 中 `remove()`；`SseEmitter` 须注册 `onCompletion` / `onTimeout` / `onError` 三重清理回调并设连接上限；后台轮询禁止高频无意义空查库。
+- **枚举与魔法值**：跨服务契约 DTO/Command/VO 与业务状态/类型字段严禁裸 `String` 魔法值，共享枚举统一沉淀在 `cudx-*-api` 的 `enums` 包下。
 - **对象拷贝**：拷贝 Java `record` 时统一用 `CudxBeanUtil.copyProperties`（禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）；类型不一致字段在 `CopyOptions` 中忽略并单独赋值。
 - **中文 Javadoc**：所有接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
 
 ## 4. 契约、跨服务调用、安全与审计
 - **统一响应 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `message()`），分页返回 `PageResult<T>`；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。
-- **内部跨服务调用**：抽离至域内 `cudx-*-api`（`com.cudx.cloud.api.<service>.client` + `@HttpExchange`），由 `cudx-common` 自动扫描注入，禁止手写内部服务的 `RestClient` 样板代码（调用外部动态地址服务除外）。
-- **鉴权与审计**：受控接口标注 `@RequirePermission`；内部回调路径须配置到网关 `blocked-internal-paths`；关键数据变更接入 `AuditReporter.recordDataChange`（或 `@DataChangeAudit`）；Controller 标注 `@Tag`、`@Operation`。
+- **内部跨服务调用与能力发现**：抽离至域内 `cudx-*-api`（`com.cudx.cloud.api.<service>.client` + `@HttpExchange`），由 `cudx-common` 自动扫描注入，禁止手写内部服务的 `RestClient` 样板代码（调用外部动态地址服务除外）；调度/编排服务严禁向全量微服务盲目发探测请求，必须通过 `EnvironmentPostProcessor` 注入服务元数据并在调用前过滤。
+- **多租户、数据权限与缓存**：业务读写必须强制绑定 `UserContextHolder.get().tenantId()` 与 `DataScopeType` 过滤，严禁信任前端传入的身份参数；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设置合理 TTL，禁止生产使用 `KEYS *`。
+- **鉴权、安全与审计**：受控接口标注 `@RequirePermission`；内部回调路径须配置到网关 `blocked-internal-paths`；有状态表单登录必须保留 CSRF 防护（禁止全局 `csrf().disable()`）；正则防 ReDoS 且 Unicode 场景加 `Pattern.UNICODE_CASE`；动态表名/列名须白名单校验；关键数据变更接入 `AuditReporter.recordDataChange`（或 `@DataChangeAudit`）；Controller 标注 `@Tag`、`@Operation`；核心逻辑补齐无外部依赖的 JUnit 5 单元测试。
 - **日志配置**：每个微服务独立维护 `logback-spring.xml`（禁止 `scan="true"`），`%tid` 使用 `CudxTraceIdConverter`。
