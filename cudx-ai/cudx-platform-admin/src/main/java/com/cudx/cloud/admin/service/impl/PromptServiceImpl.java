@@ -1,0 +1,401 @@
+package com.cudx.cloud.admin.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.admin.entity.PromptTemplateEntity;
+import com.cudx.cloud.admin.entity.PromptVersionEntity;
+import com.cudx.cloud.admin.mapper.PromptTemplateMapper;
+import com.cudx.cloud.admin.mapper.PromptVersionMapper;
+import com.cudx.cloud.admin.service.PromptService;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.UuidV7Util;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Prompt 工坊与版本治理业务服务实现。
+ */
+@Service
+public class PromptServiceImpl implements PromptService {
+
+    private static final Logger log = LoggerFactory.getLogger(PromptServiceImpl.class);
+    /** 安全变量匹配正则（长度受限、无嵌套量词，防止 ReDoS） */
+    private static final Pattern VAR_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_]{1,64})\\s*\\}\\}");
+
+    private final PromptTemplateMapper templateMapper;
+    private final PromptVersionMapper versionMapper;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 构造 Prompt 工坊业务服务实现。
+     *
+     * @param templateMapper Prompt 模板 Mapper
+     * @param versionMapper  Prompt 版本 Mapper
+     * @param objectMapper   JSON 序列化工具
+     */
+    public PromptServiceImpl(PromptTemplateMapper templateMapper,
+                             PromptVersionMapper versionMapper,
+                             ObjectMapper objectMapper) {
+        this.templateMapper = templateMapper;
+        this.versionMapper = versionMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 查询当前租户下的全部 Prompt 模板列表。 */
+    @Override
+    public List<Map<String, Object>> listTemplates(String keyword) {
+        UserContext ctx = requireUser();
+        LambdaQueryWrapper<PromptTemplateEntity> qw = new LambdaQueryWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
+                .orderByDesc(PromptTemplateEntity::getUpdatedAt);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim();
+            qw.and(w -> w.like(PromptTemplateEntity::getName, kw)
+                    .or().like(PromptTemplateEntity::getCode, kw)
+                    .or().like(PromptTemplateEntity::getDescription, kw));
+        }
+        List<PromptTemplateEntity> templates = templateMapper.selectList(qw);
+        List<Map<String, Object>> result = new ArrayList<>(templates.size());
+        for (PromptTemplateEntity t : templates) {
+            PromptVersionEntity published = t.getPublishedVersionId() != null
+                    ? versionMapper.selectById(t.getPublishedVersionId()) : null;
+            Long versionCount = versionMapper.selectCount(new LambdaQueryWrapper<PromptVersionEntity>()
+                    .eq(PromptVersionEntity::getTemplateId, t.getId()));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", t.getId());
+            item.put("code", t.getCode());
+            item.put("name", t.getName());
+            item.put("category", t.getCategory());
+            item.put("description", t.getDescription());
+            item.put("publishedVersionId", t.getPublishedVersionId());
+            item.put("publishedVersionNo", published != null ? published.getVersionNo() : null);
+            item.put("versionCount", versionCount != null ? versionCount : 0L);
+            item.put("status", t.getStatus());
+            item.put("createdBy", t.getCreatedBy());
+            item.put("createdAt", t.getCreatedAt());
+            item.put("updatedAt", t.getUpdatedAt());
+            result.add(item);
+        }
+        return result;
+    }
+
+    /** 创建 Prompt 模板并初始化 v1 版本。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新建 Prompt 模板")
+    public UUID createTemplate(SaveTemplateCommand cmd) {
+        UserContext ctx = requireUser();
+        validateTemplateCommand(cmd);
+        String code = cmd.code().trim();
+        Long dup = templateMapper.selectCount(new LambdaQueryWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
+                .eq(PromptTemplateEntity::getCode, code));
+        if (dup != null && dup > 0) {
+            throw BusinessException.badRequest("Prompt 模板编码已存在：" + code);
+        }
+        UUID id = UuidV7Util.nextId();
+        OffsetDateTime now = OffsetDateTime.now();
+        PromptTemplateEntity entity = new PromptTemplateEntity();
+        entity.setId(id);
+        entity.setTenantId(ctx.tenantId());
+        entity.setOrgId(ctx.activeOrgUuid());
+        entity.setCode(code);
+        entity.setName(cmd.name().trim());
+        entity.setCategory(normalizeCategory(cmd.category()));
+        entity.setDescription(cmd.description() != null ? cmd.description().trim() : "");
+        entity.setStatus("ACTIVE");
+        entity.setCreatedBy(ctx.userId());
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        templateMapper.insert(entity);
+
+        // 初始化一个初始 v1 模板版本
+        UUID v1Id = UuidV7Util.nextId();
+        PromptVersionEntity v1 = new PromptVersionEntity();
+        v1.setId(v1Id);
+        v1.setTenantId(ctx.tenantId());
+        v1.setTemplateId(id);
+        v1.setVersionNo(1);
+        v1.setSystemPrompt("你是一名专业、严谨的企业智能助手，请基于事实与企业规范清晰作答。");
+        v1.setUserPromptTemplate("");
+        v1.setVariablesSchema("[]");
+        v1.setModelParams("{}");
+        v1.setChangeLog("初始化 v1 版本");
+        v1.setPublishedAt(now);
+        v1.setCreatedBy(ctx.userId());
+        v1.setCreatedAt(now);
+        versionMapper.insert(v1);
+
+        templateMapper.update(null, new LambdaUpdateWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, id)
+                .set(PromptTemplateEntity::getPublishedVersionId, v1Id));
+        return id;
+    }
+
+    /** 编辑 Prompt 模板基础信息。 */
+    @Override
+    @DataChangeAudit(value = "编辑 Prompt 模板", snapshot = true)
+    public void updateTemplate(UUID templateId, SaveTemplateCommand cmd) {
+        UserContext ctx = requireUser();
+        validateTemplateCommand(cmd);
+        PromptTemplateEntity existing = requireTemplate(templateId, ctx.tenantId());
+        existing.setName(cmd.name().trim());
+        existing.setCategory(normalizeCategory(cmd.category()));
+        existing.setDescription(cmd.description() != null ? cmd.description().trim() : "");
+        existing.setUpdatedAt(OffsetDateTime.now());
+        templateMapper.updateById(existing);
+    }
+
+    /** 删除 Prompt 模板及其全部版本。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除 Prompt 模板", snapshot = true)
+    public void deleteTemplate(UUID templateId) {
+        UserContext ctx = requireUser();
+        requireTemplate(templateId, ctx.tenantId());
+        versionMapper.delete(new LambdaQueryWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getTemplateId, templateId)
+                .eq(PromptVersionEntity::getTenantId, ctx.tenantId()));
+        templateMapper.delete(new LambdaQueryWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, templateId)
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId()));
+    }
+
+    /** 查询指定模板的全部不可变版本历史。 */
+    @Override
+    public List<Map<String, Object>> listVersions(UUID templateId) {
+        UserContext ctx = requireUser();
+        PromptTemplateEntity tpl = requireTemplate(templateId, ctx.tenantId());
+        List<PromptVersionEntity> versions = versionMapper.selectList(new LambdaQueryWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getTemplateId, templateId)
+                .eq(PromptVersionEntity::getTenantId, ctx.tenantId())
+                .orderByDesc(PromptVersionEntity::getVersionNo));
+        List<Map<String, Object>> out = new ArrayList<>(versions.size());
+        for (PromptVersionEntity v : versions) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", v.getId());
+            item.put("templateId", v.getTemplateId());
+            item.put("versionNo", v.getVersionNo());
+            item.put("systemPrompt", v.getSystemPrompt());
+            item.put("userPromptTemplate", v.getUserPromptTemplate());
+            item.put("variablesSchema", parseJsonList(v.getVariablesSchema()));
+            item.put("modelParams", parseJsonMap(v.getModelParams()));
+            item.put("changeLog", v.getChangeLog());
+            item.put("isPublished", v.getId().equals(tpl.getPublishedVersionId()));
+            item.put("publishedAt", v.getPublishedAt());
+            item.put("createdBy", v.getCreatedBy());
+            item.put("createdAt", v.getCreatedAt());
+            out.add(item);
+        }
+        return out;
+    }
+
+    /** 为指定模板创建新的不可变版本，可选立即发布。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("新建 Prompt 版本")
+    public UUID createVersion(UUID templateId, CreateVersionCommand cmd) {
+        UserContext ctx = requireUser();
+        requireTemplate(templateId, ctx.tenantId());
+        String sysPrompt = cmd.systemPrompt() != null ? cmd.systemPrompt() : "";
+        String userPrompt = cmd.userPromptTemplate() != null ? cmd.userPromptTemplate() : "";
+        List<PromptVersionEntity> latestList = versionMapper.selectList(new LambdaQueryWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getTemplateId, templateId)
+                .eq(PromptVersionEntity::getTenantId, ctx.tenantId())
+                .orderByDesc(PromptVersionEntity::getVersionNo));
+        int nextNo = latestList.isEmpty() ? 1 : (latestList.getFirst().getVersionNo() + 1);
+        List<String> extractedVars = extractVariables(sysPrompt, userPrompt);
+        UUID versionId = UuidV7Util.nextId();
+        OffsetDateTime now = OffsetDateTime.now();
+
+        PromptVersionEntity entity = new PromptVersionEntity();
+        entity.setId(versionId);
+        entity.setTenantId(ctx.tenantId());
+        entity.setTemplateId(templateId);
+        entity.setVersionNo(nextNo);
+        entity.setSystemPrompt(sysPrompt);
+        entity.setUserPromptTemplate(userPrompt);
+        entity.setVariablesSchema(toJson(extractedVars, "[]"));
+        entity.setModelParams(toJson(cmd.modelParams() != null ? cmd.modelParams() : Map.of(), "{}"));
+        entity.setChangeLog(cmd.changeLog() != null ? cmd.changeLog().trim() : "版本 v" + nextNo);
+        entity.setPublishedAt(cmd.publishImmediately() ? now : null);
+        entity.setCreatedBy(ctx.userId());
+        entity.setCreatedAt(now);
+        versionMapper.insert(entity);
+
+        LambdaUpdateWrapper<PromptTemplateEntity> uw = new LambdaUpdateWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, templateId)
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
+                .set(PromptTemplateEntity::getUpdatedAt, now);
+        if (cmd.publishImmediately()) {
+            uw.set(PromptTemplateEntity::getPublishedVersionId, versionId);
+        }
+        templateMapper.update(null, uw);
+        return versionId;
+    }
+
+    /** 将指定版本设为该模板的当前发布版本（用于发布或回滚）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "发布/回滚 Prompt 版本", snapshot = true)
+    public void publishVersion(UUID templateId, UUID versionId) {
+        UserContext ctx = requireUser();
+        requireTemplate(templateId, ctx.tenantId());
+        PromptVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getId, versionId)
+                .eq(PromptVersionEntity::getTemplateId, templateId)
+                .eq(PromptVersionEntity::getTenantId, ctx.tenantId()));
+        if (version == null) {
+            throw BusinessException.notFound("目标 Prompt 版本不存在");
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        versionMapper.update(null, new LambdaUpdateWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getId, versionId)
+                .set(PromptVersionEntity::getPublishedAt, now));
+        templateMapper.update(null, new LambdaUpdateWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, templateId)
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
+                .set(PromptTemplateEntity::getPublishedVersionId, versionId)
+                .set(PromptTemplateEntity::getUpdatedAt, now));
+    }
+
+    /** 在线提取占位符变量并返回渲染预览。 */
+    @Override
+    public Map<String, Object> renderPreview(String systemPrompt, String userPromptTemplate, Map<String, String> variables) {
+        requireUser();
+        String sys = systemPrompt != null ? systemPrompt : "";
+        String usr = userPromptTemplate != null ? userPromptTemplate : "";
+        List<String> vars = extractVariables(sys, usr);
+        Map<String, String> safeVars = variables != null ? variables : Map.of();
+        return Map.of(
+                "variables", vars,
+                "renderedSystemPrompt", applyVariables(sys, safeVars),
+                "renderedUserPrompt", applyVariables(usr, safeVars)
+        );
+    }
+
+    /** 提取文本中所有 {{var}} 占位符名称（去重保序）。 */
+    private List<String> extractVariables(String systemPrompt, String userPrompt) {
+        Set<String> vars = new LinkedHashSet<>();
+        collectVars(systemPrompt, vars);
+        collectVars(userPrompt, vars);
+        return new ArrayList<>(vars);
+    }
+
+    /** 扫描单段文本中的变量占位符。 */
+    private void collectVars(String text, Set<String> out) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        Matcher m = VAR_PATTERN.matcher(text);
+        while (m.find()) {
+            out.add(m.group(1));
+        }
+    }
+
+    /** 将模板中的 {{var}} 替换为对应变量值。 */
+    private String applyVariables(String text, Map<String, String> variables) {
+        if (text == null || text.isEmpty() || variables.isEmpty()) {
+            return text != null ? text : "";
+        }
+        Matcher m = VAR_PATTERN.matcher(text);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            String key = m.group(1);
+            String val = variables.getOrDefault(key, m.group(0));
+            m.appendReplacement(sb, Matcher.quoteReplacement(val));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** 校验模板创建/编辑入参。 */
+    private void validateTemplateCommand(SaveTemplateCommand cmd) {
+        if (cmd == null || cmd.code() == null || cmd.code().isBlank()) {
+            throw BusinessException.badRequest("模板编码不能为空");
+        }
+        if (cmd.name() == null || cmd.name().isBlank()) {
+            throw BusinessException.badRequest("模板名称不能为空");
+        }
+    }
+
+    /** 按租户查询并校验 Prompt 模板存在性。 */
+    private PromptTemplateEntity requireTemplate(UUID templateId, String tenantId) {
+        PromptTemplateEntity entity = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, templateId)
+                .eq(PromptTemplateEntity::getTenantId, tenantId));
+        if (entity == null) {
+            throw BusinessException.notFound("Prompt 模板不存在或无权操作");
+        }
+        return entity;
+    }
+
+    /** 获取当前已认证用户上下文。 */
+    private UserContext requireUser() {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
+            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+        }
+        return ctx;
+    }
+
+    /** 规范化分类编码。 */
+    private String normalizeCategory(String category) {
+        return (category == null || category.isBlank()) ? "GENERAL" : category.trim().toUpperCase();
+    }
+
+    /** 序列化对象为 JSON 字符串。 */
+    private String toJson(Object obj, String fallback) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            log.warn("JSON 序列化失败，使用默认值: {}", ex.getMessage());
+            return fallback;
+        }
+    }
+
+    /** 解析 JSON 数组为列表。 */
+    @SuppressWarnings("unchecked")
+    private List<Object> parseJsonList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, List.class);
+        } catch (Exception ex) {
+            log.debug("解析 Prompt 变量 JSON 失败: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    /** 解析 JSON 对象为 Map。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseJsonMap(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(json, Map.class);
+        } catch (Exception ex) {
+            log.debug("解析 Prompt 模型参数 JSON 失败: {}", ex.getMessage());
+            return Map.of();
+        }
+    }
+}

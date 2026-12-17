@@ -34,6 +34,8 @@ public class DocumentFileEntity {
     private String fileType;
     /** 文件大小（字节） */
     private Long fileSize;
+    /** 关联文件存储服务对象 ID */
+    private UUID fileObjectId;
     /** 存储路径 */
     private String storagePath;
     /** 内容 SHA-256 摘要 */

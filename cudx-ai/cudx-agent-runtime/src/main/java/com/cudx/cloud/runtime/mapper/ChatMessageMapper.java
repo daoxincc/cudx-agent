@@ -56,4 +56,21 @@ public interface ChatMessageMapper extends BaseMapper<ChatMessageEntity> {
             WHERE id = #{messageId}
             """)
     void updateTokenUsageJson(@Param("messageId") UUID messageId, @Param("usageJson") String usageJson);
+
+    /**
+     * 完整落库指定消息的思考链步骤与引用来源（JSONB），防止刷新页面后丢失。
+     *
+     * @param messageId        消息 ID
+     * @param thoughtStepsJson 思考链步骤 JSON 数组
+     * @param citationsJson    引用来源 JSON 数组
+     */
+    @Update("""
+            UPDATE agent_runtime.chat_message
+            SET thought_steps = CAST(#{thoughtStepsJson} AS jsonb),
+                citations     = CAST(#{citationsJson} AS jsonb)
+            WHERE id = #{messageId}
+            """)
+    void updateRichMetadataJson(@Param("messageId") UUID messageId,
+                                @Param("thoughtStepsJson") String thoughtStepsJson,
+                                @Param("citationsJson") String citationsJson);
 }

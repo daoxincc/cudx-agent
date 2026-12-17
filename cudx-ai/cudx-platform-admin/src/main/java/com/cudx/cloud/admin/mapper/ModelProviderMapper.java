@@ -22,7 +22,7 @@ public interface ModelProviderMapper extends BaseMapper<ModelProviderEntity> {
     @Select("""
             SELECT id, name, provider_type, base_url,
                    CASE WHEN api_key IS NOT NULL AND api_key <> '' THEN '******' ELSE '' END AS api_key_masked,
-                   enabled, health_status, last_checked_at, created_at, updated_at
+                   timeout_ms, max_retries, enabled, health_status, last_checked_at, created_at, updated_at
             FROM platform_admin.model_provider
             WHERE tenant_id = #{tenantId}
             ORDER BY created_at DESC

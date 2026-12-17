@@ -1,31 +1,34 @@
 package com.cudx.cloud.admin.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
+import com.cudx.cloud.admin.entity.ModelProviderEntity;
+import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
+import com.cudx.cloud.admin.mapper.ModelProviderMapper;
+import com.cudx.cloud.admin.service.ModelAdminService;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
+import com.cudx.cloud.api.admin.enums.ModelType;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
-import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
-import cn.hutool.core.bean.copier.CopyOptions;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
-import com.cudx.cloud.admin.entity.ModelProviderEntity;
-import com.cudx.cloud.api.admin.enums.ModelProviderType;
-import com.cudx.cloud.api.admin.enums.ModelType;
-import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
-import com.cudx.cloud.admin.mapper.ModelProviderMapper;
-import com.cudx.cloud.admin.service.ModelAdminService;
-import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
-import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,11 +36,16 @@ import java.util.UUID;
 /**
  * 模型供应商与模型定义管理服务。
  * <p>
- * 读写 PostgreSQL {@code platform_admin} Schema，提供 OpenAI 兼容与本地 Ollama 的配置维护、
- * Ollama 本地模型自动发现同步，以及面向运行期引擎的模型解析能力。
+ * 读写 PostgreSQL {@code platform_admin} Schema，提供 OpenAI 兼容与本地 Ollama 的全生命周期配置维护、
+ * 连通性探活、本地模型自动发现同步，以及面向运行期引擎与检索服务的动态模型解析能力。
  */
 @Service
 public class ModelAdminServiceImpl implements ModelAdminService {
+
+    private static final Logger log = LoggerFactory.getLogger(ModelAdminServiceImpl.class);
+    private static final int DEFAULT_TIMEOUT_MS = 30000;
+    private static final int DEFAULT_MAX_RETRIES = 2;
+    private static final int DEFAULT_CONTEXT_WINDOW = 32768;
 
     private final ModelProviderMapper providerMapper;
     private final ModelDefinitionMapper definitionMapper;
@@ -47,9 +55,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 构造模型管理业务服务实现类。
      *
-     * @param providerMapper  模型供应商 Mapper
+     * @param providerMapper   模型供应商 Mapper
      * @param definitionMapper 模型定义 Mapper
-     * @param secretMasterKey 凭据静态加密主密钥
+     * @param secretMasterKey  凭据静态加密主密钥
      */
     public ModelAdminServiceImpl(
             ModelProviderMapper providerMapper,
@@ -72,33 +80,105 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 新增模型供应商配置（API Key 经 AES-256-GCM 静态加密后落盘，并对服务地址执行安全校验）。
-     *
-     * @param name         供应商名称
-     * @param providerType 协议类型（OPENAI_COMPATIBLE / OLLAMA）
-     * @param baseUrl      服务基础地址
-     * @param apiKey       访问密钥（Ollama 可为空）
-     * @return 新建供应商 ID
      */
     @Override
     @DataChangeAudit("新增模型供应商")
-    public UUID createProvider(String name, String providerType, String baseUrl, String apiKey) {
+    public UUID createProvider(SaveProviderCommand cmd) {
         String tenantId = requireTenantId();
-        UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
+        validateProviderCommand(cmd);
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
         ModelProviderEntity entity = new ModelProviderEntity();
         entity.setId(id);
         entity.setTenantId(tenantId);
-        entity.setName(name);
-        entity.setProviderType(providerType);
-        entity.setBaseUrl(baseUrl.trim());
-        entity.setApiKey(SecretCryptoUtil.encrypt(apiKey, secretMasterKey));
+        entity.setName(cmd.name().trim());
+        entity.setProviderType(ModelProviderType.parseOrDefault(cmd.providerType()).name());
+        entity.setBaseUrl(cmd.baseUrl().trim());
+        entity.setApiKey(SecretCryptoUtil.encrypt(cmd.apiKey(), secretMasterKey));
+        entity.setTimeoutMs(normalizePositive(cmd.timeoutMs(), DEFAULT_TIMEOUT_MS));
+        entity.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
         entity.setEnabled(true);
         entity.setHealthStatus("UNKNOWN");
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         providerMapper.insert(entity);
         return id;
+    }
+
+    /**
+     * 更新当前租户下指定模型供应商配置；若未传入新 API Key 则保留原有加密凭据。
+     */
+    @Override
+    @DataChangeAudit(value = "编辑模型供应商", snapshot = true)
+    public void updateProvider(UUID providerId, SaveProviderCommand cmd) {
+        String tenantId = requireTenantId();
+        validateProviderCommand(cmd);
+        ModelProviderEntity existing = requireProvider(providerId, tenantId);
+        existing.setName(cmd.name().trim());
+        existing.setProviderType(ModelProviderType.parseOrDefault(cmd.providerType()).name());
+        existing.setBaseUrl(cmd.baseUrl().trim());
+        if (cmd.apiKey() != null && !cmd.apiKey().isBlank()) {
+            existing.setApiKey(SecretCryptoUtil.encrypt(cmd.apiKey().trim(), secretMasterKey));
+        }
+        existing.setTimeoutMs(normalizePositive(cmd.timeoutMs(), DEFAULT_TIMEOUT_MS));
+        existing.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
+        existing.setUpdatedAt(OffsetDateTime.now());
+        providerMapper.updateById(existing);
+    }
+
+    /**
+     * 切换当前租户下指定模型供应商的启用状态。
+     */
+    @Override
+    @DataChangeAudit(value = "切换模型供应商启用状态", snapshot = true)
+    public void toggleProviderEnabled(UUID providerId, boolean enabled) {
+        String tenantId = requireTenantId();
+        requireProvider(providerId, tenantId);
+        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+                .eq(ModelProviderEntity::getId, providerId)
+                .eq(ModelProviderEntity::getTenantId, tenantId)
+                .set(ModelProviderEntity::getEnabled, enabled)
+                .set(ModelProviderEntity::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    /**
+     * 对指定模型供应商发起轻量连通性探活，并刷新数据库健康状态与检测时间。
+     */
+    @Override
+    public ProviderHealthResult testProviderConnection(UUID providerId) {
+        String tenantId = requireTenantId();
+        ModelProviderEntity provider = requireProvider(providerId, tenantId);
+        String baseUrl = provider.getBaseUrl().trim();
+        UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
+        String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String probeUrl = resolveProbeUrl(normalized, provider.getProviderType());
+        String plainApiKey = SecretCryptoUtil.decrypt(provider.getApiKey(), secretMasterKey);
+
+        long start = System.currentTimeMillis();
+        boolean reachable = false;
+        String message;
+        try {
+            RestClient.RequestHeadersSpec<?> req = restClient.get().uri(probeUrl);
+            if (plainApiKey != null && !plainApiKey.isBlank()) {
+                req = req.header(HttpHeaders.AUTHORIZATION, "Bearer " + plainApiKey);
+            }
+            req.retrieve().toBodilessEntity();
+            reachable = true;
+            message = "连接正常";
+        } catch (Exception ex) {
+            log.warn("模型供应商连通性探活失败: providerId={}, url={}, reason={}", providerId, probeUrl, ex.getMessage());
+            message = "连接失败: " + ex.getMessage();
+        }
+        long latencyMs = System.currentTimeMillis() - start;
+        String healthStatus = reachable ? "UP" : "DOWN";
+        OffsetDateTime now = OffsetDateTime.now();
+        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+                .eq(ModelProviderEntity::getId, providerId)
+                .eq(ModelProviderEntity::getTenantId, tenantId)
+                .set(ModelProviderEntity::getHealthStatus, healthStatus)
+                .set(ModelProviderEntity::getLastCheckedAt, now)
+                .set(ModelProviderEntity::getUpdatedAt, now));
+        return new ProviderHealthResult(reachable, healthStatus, latencyMs, message);
     }
 
     /**
@@ -109,12 +189,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     @DataChangeAudit(value = "删除模型供应商及关联模型", snapshot = true)
     public void deleteProvider(UUID providerId) {
         String tenantId = requireTenantId();
-        ModelProviderEntity existing = providerMapper.selectOne(new LambdaQueryWrapper<ModelProviderEntity>()
-                .eq(ModelProviderEntity::getId, providerId)
-                .eq(ModelProviderEntity::getTenantId, tenantId));
-        if (existing == null) {
-            throw BusinessException.notFound("模型供应商不存在或无权操作");
-        }
+        requireProvider(providerId, tenantId);
         definitionMapper.delete(new LambdaQueryWrapper<ModelDefinitionEntity>()
                 .eq(ModelDefinitionEntity::getProviderId, providerId)
                 .eq(ModelDefinitionEntity::getTenantId, tenantId));
@@ -137,33 +212,77 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("新增模型配置")
-    public UUID createModel(CreateModelCommand cmd) {
+    public UUID createModel(SaveModelCommand cmd) {
         String tenantId = requireTenantId();
-        ModelProviderEntity provider = providerMapper.selectOne(new LambdaQueryWrapper<ModelProviderEntity>()
-                .eq(ModelProviderEntity::getId, cmd.providerId())
-                .eq(ModelProviderEntity::getTenantId, tenantId));
-        if (provider == null) {
-            throw BusinessException.notFound("所属模型供应商不存在或不属于当前租户");
-        }
-        UUID id = UuidV7Util.nextId();
-        OffsetDateTime now = OffsetDateTime.now();
+        requireProvider(cmd.providerId(), tenantId);
+        return insertModelEntity(tenantId, cmd);
+    }
+
+    /**
+     * 更新当前租户下指定模型定义配置；若设为默认模型，自动取消同用途其他默认标记。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "编辑模型配置", snapshot = true)
+    public void updateModel(UUID modelId, SaveModelCommand cmd) {
+        String tenantId = requireTenantId();
+        ModelDefinitionEntity existing = requireModel(modelId, tenantId);
+        requireProvider(cmd.providerId(), tenantId);
+        String type = ModelType.parseOrDefault(cmd.modelType()).name();
         if (cmd.isDefault()) {
-            definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
-                    .eq(ModelDefinitionEntity::getTenantId, tenantId)
-                    .eq(ModelDefinitionEntity::getModelType, cmd.modelType())
-                    .set(ModelDefinitionEntity::getDefaultModel, false));
+            clearDefaultForType(tenantId, type);
         }
-        ModelDefinitionEntity entity = new ModelDefinitionEntity();
-        CudxBeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreProperties("isDefault"));
-        entity.setId(id);
-        entity.setTenantId(tenantId);
-        entity.setContextWindow(32768);
-        entity.setDefaultModel(cmd.isDefault());
-        entity.setEnabled(true);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
-        definitionMapper.insert(entity);
-        return id;
+        String display = (cmd.displayName() == null || cmd.displayName().isBlank())
+                ? cmd.modelName().trim() : cmd.displayName().trim();
+        existing.setProviderId(cmd.providerId());
+        existing.setModelName(cmd.modelName().trim());
+        existing.setDisplayName(display);
+        existing.setModelType(type);
+        existing.setSupportsToolCalling(cmd.supportsToolCalling());
+        existing.setSupportsThinking(cmd.supportsThinking());
+        existing.setContextWindow(normalizePositive(cmd.contextWindow(), DEFAULT_CONTEXT_WINDOW));
+        existing.setInputPricePer1k(normalizePrice(cmd.inputPricePer1k()));
+        existing.setOutputPricePer1k(normalizePrice(cmd.outputPricePer1k()));
+        existing.setCachedPricePer1k(normalizePrice(cmd.cachedPricePer1k()));
+        existing.setCurrency(normalizeCurrency(cmd.currency()));
+        existing.setRateLimitRpm(normalizeNonNegative(cmd.rateLimitRpm(), 0));
+        existing.setRateLimitTpm(normalizeNonNegative(cmd.rateLimitTpm(), 0));
+        existing.setDefaultModel(cmd.isDefault());
+        existing.setUpdatedAt(OffsetDateTime.now());
+        definitionMapper.updateById(existing);
+    }
+
+    /**
+     * 切换当前租户下指定模型定义的启用状态。
+     */
+    @Override
+    @DataChangeAudit(value = "切换模型启用状态", snapshot = true)
+    public void toggleModelEnabled(UUID modelId, boolean enabled) {
+        String tenantId = requireTenantId();
+        requireModel(modelId, tenantId);
+        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                .eq(ModelDefinitionEntity::getId, modelId)
+                .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                .set(ModelDefinitionEntity::getEnabled, enabled)
+                .set(ModelDefinitionEntity::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    /**
+     * 将指定模型设为当前租户同用途下的唯一默认模型。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "设置默认模型", snapshot = true)
+    public void setDefaultModel(UUID modelId) {
+        String tenantId = requireTenantId();
+        ModelDefinitionEntity model = requireModel(modelId, tenantId);
+        clearDefaultForType(tenantId, model.getModelType());
+        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                .eq(ModelDefinitionEntity::getId, modelId)
+                .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                .set(ModelDefinitionEntity::getDefaultModel, true)
+                .set(ModelDefinitionEntity::getEnabled, true)
+                .set(ModelDefinitionEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
     /**
@@ -183,11 +302,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 调用本地 Ollama {@code /api/tags} 接口，自动发现并同步当前租户未入库的本地模型。
-     *
-     * @param providerId Ollama 供应商 ID
-     * @return 本次探测到的模型名称列表
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("同步本地模型列表")
     @SuppressWarnings("unchecked")
     public List<String> syncOllamaModels(UUID providerId) {
         String tenantId = requireTenantId();
@@ -209,7 +327,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         if (response != null && response.get("models") instanceof List<?> models) {
             for (Object item : models) {
                 if (item instanceof Map<?, ?> m && m.get("name") instanceof String name) {
-                    // 优先根据 Ollama 返回的 capabilities 识别用途与能力，避免将 Embedding 模型误标为 CHAT
                     List<String> capabilities = m.get("capabilities") instanceof List<?> caps
                             ? caps.stream().map(String::valueOf).map(String::toLowerCase).toList()
                             : List.of();
@@ -224,11 +341,11 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                             .eq(ModelDefinitionEntity::getProviderId, providerId)
                             .eq(ModelDefinitionEntity::getModelName, name));
                     if (count == null || count == 0) {
-                        createModel(new CreateModelCommand(
+                        insertModelEntity(tenantId, new SaveModelCommand(
                                 providerId, name, name + " (Ollama)", modelType,
-                                supportsToolCalling, supportsThinking, false));
+                                supportsToolCalling, supportsThinking, DEFAULT_CONTEXT_WINDOW,
+                                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, false));
                     } else {
-                        // 已存在时同步修正模型类型与能力标签（如将已误入库的 Embedding 模型纠正为 EMBEDDING）
                         definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
                                 .eq(ModelDefinitionEntity::getTenantId, tenantId)
                                 .eq(ModelDefinitionEntity::getProviderId, providerId)
@@ -242,7 +359,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 }
             }
         }
-        // 同步成功后更新供应商健康状态
         providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
@@ -250,6 +366,139 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .set(ModelProviderEntity::getLastCheckedAt, OffsetDateTime.now())
                 .set(ModelProviderEntity::getUpdatedAt, OffsetDateTime.now()));
         return synced;
+    }
+
+    /**
+     * 按租户解析运行期模型完整配置（仅供内部微服务调用，自动解密 API Key）。
+     */
+    @Override
+    public ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.badRequest("租户标识不能为空");
+        }
+        String normalizedTenant = tenantId.trim();
+        List<Map<String, Object>> rows = modelDefinitionId != null
+                ? definitionMapper.selectRuntimeConfigById(normalizedTenant, modelDefinitionId)
+                : definitionMapper.selectDefaultRuntimeConfigByType(normalizedTenant, ModelType.CHAT.name());
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalStateException("No enabled chat model found for tenant: " + normalizedTenant);
+        }
+        return toRuntimeConfig(rows.getFirst());
+    }
+
+    /**
+     * 按租户与模型用途类型解析默认启用的运行期模型配置（CHAT / EMBEDDING / RERANK）。
+     */
+    @Override
+    public ModelRuntimeConfig resolveDefaultRuntimeConfigByType(ModelType modelType, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.badRequest("租户标识不能为空");
+        }
+        ModelType targetType = modelType != null ? modelType : ModelType.CHAT;
+        String normalizedTenant = tenantId.trim();
+        List<Map<String, Object>> rows = definitionMapper.selectDefaultRuntimeConfigByType(normalizedTenant, targetType.name());
+        if (rows == null || rows.isEmpty()) {
+            throw BusinessException.notFound("未找到当前租户下已启用的 " + targetType.name() + " 模型");
+        }
+        return toRuntimeConfig(rows.getFirst());
+    }
+
+    /**
+     * 内部写入模型定义记录（避免同类自调用绕过事务/审计代理）。
+     */
+    private UUID insertModelEntity(String tenantId, SaveModelCommand cmd) {
+        String type = ModelType.parseOrDefault(cmd.modelType()).name();
+        if (cmd.isDefault()) {
+            clearDefaultForType(tenantId, type);
+        }
+        UUID id = UuidV7Util.nextId();
+        OffsetDateTime now = OffsetDateTime.now();
+        String display = (cmd.displayName() == null || cmd.displayName().isBlank())
+                ? cmd.modelName().trim() : cmd.displayName().trim();
+        ModelDefinitionEntity entity = new ModelDefinitionEntity();
+        entity.setId(id);
+        entity.setTenantId(tenantId);
+        entity.setProviderId(cmd.providerId());
+        entity.setModelName(cmd.modelName().trim());
+        entity.setDisplayName(display);
+        entity.setModelType(type);
+        entity.setSupportsToolCalling(cmd.supportsToolCalling());
+        entity.setSupportsThinking(cmd.supportsThinking());
+        entity.setContextWindow(normalizePositive(cmd.contextWindow(), DEFAULT_CONTEXT_WINDOW));
+        entity.setInputPricePer1k(normalizePrice(cmd.inputPricePer1k()));
+        entity.setOutputPricePer1k(normalizePrice(cmd.outputPricePer1k()));
+        entity.setCachedPricePer1k(normalizePrice(cmd.cachedPricePer1k()));
+        entity.setCurrency(normalizeCurrency(cmd.currency()));
+        entity.setRateLimitRpm(normalizeNonNegative(cmd.rateLimitRpm(), 0));
+        entity.setRateLimitTpm(normalizeNonNegative(cmd.rateLimitTpm(), 0));
+        entity.setDefaultModel(cmd.isDefault());
+        entity.setEnabled(true);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        definitionMapper.insert(entity);
+        return id;
+    }
+
+    /**
+     * 清除当前租户指定用途类型下的所有默认模型标记。
+     */
+    private void clearDefaultForType(String tenantId, String modelType) {
+        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                .eq(ModelDefinitionEntity::getModelType, modelType)
+                .set(ModelDefinitionEntity::getDefaultModel, false));
+    }
+
+    /**
+     * 校验供应商保存请求参数与服务地址安全性。
+     */
+    private void validateProviderCommand(SaveProviderCommand cmd) {
+        if (cmd == null || cmd.name() == null || cmd.name().isBlank()) {
+            throw BusinessException.badRequest("供应商名称不能为空");
+        }
+        if (cmd.baseUrl() == null || cmd.baseUrl().isBlank()) {
+            throw BusinessException.badRequest("服务基础地址不能为空");
+        }
+        UrlSafetyValidator.validateControlledEndpointUrl(cmd.baseUrl());
+    }
+
+    /**
+     * 根据供应商协议类型构造轻量探活地址。
+     */
+    private String resolveProbeUrl(String normalizedBaseUrl, String providerType) {
+        if (ModelProviderType.OLLAMA.name().equalsIgnoreCase(providerType)) {
+            return normalizedBaseUrl + "/api/tags";
+        }
+        if (normalizedBaseUrl.endsWith("/v1")) {
+            return normalizedBaseUrl + "/models";
+        }
+        return normalizedBaseUrl + "/v1/models";
+    }
+
+    /**
+     * 查询当前租户下的指定供应商，不存在则抛出 404 异常。
+     */
+    private ModelProviderEntity requireProvider(UUID providerId, String tenantId) {
+        ModelProviderEntity entity = providerMapper.selectOne(new LambdaQueryWrapper<ModelProviderEntity>()
+                .eq(ModelProviderEntity::getId, providerId)
+                .eq(ModelProviderEntity::getTenantId, tenantId));
+        if (entity == null) {
+            throw BusinessException.notFound("模型供应商不存在或无权操作");
+        }
+        return entity;
+    }
+
+    /**
+     * 查询当前租户下的指定模型定义，不存在则抛出 404 异常。
+     */
+    private ModelDefinitionEntity requireModel(UUID modelId, String tenantId) {
+        ModelDefinitionEntity entity = definitionMapper.selectOne(new LambdaQueryWrapper<ModelDefinitionEntity>()
+                .eq(ModelDefinitionEntity::getId, modelId)
+                .eq(ModelDefinitionEntity::getTenantId, tenantId));
+        if (entity == null) {
+            throw BusinessException.notFound("模型定义不存在或无权操作");
+        }
+        return entity;
     }
 
     /**
@@ -267,31 +516,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     }
 
     /**
-     * 按租户解析运行期模型完整配置（仅供 cudx-agent-runtime 内部调用，自动解密 API Key）。
-     *
-     * @param modelDefinitionId 指定模型 ID；为空时自动返回该租户默认启用的 CHAT 模型
-     * @param tenantId          租户标识
-     * @return 运行期模型配置
-     */
-    @Override
-    public ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId, String tenantId) {
-        if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
-        }
-        String normalizedTenant = tenantId.trim();
-        List<Map<String, Object>> rows = modelDefinitionId != null
-                ? definitionMapper.selectRuntimeConfigById(normalizedTenant, modelDefinitionId)
-                : definitionMapper.selectDefaultChatRuntimeConfig(normalizedTenant);
-        if (rows == null || rows.isEmpty()) {
-            throw new IllegalStateException("No enabled chat model found for tenant: " + normalizedTenant);
-        }
-        return toRuntimeConfig(rows.getFirst());
-    }
-
-    /**
      * 获取当前已认证用户的租户标识，缺失登录上下文时按 Fail-Closed 策略拒绝。
-     *
-     * @return 当前租户标识
      */
     private String requireTenantId() {
         UserContext ctx = UserContextHolder.get();
@@ -302,17 +527,33 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     }
 
     /**
-     * 将数据库查询行映射为运行期模型配置对象（透明解密存储的 API Key）。
-     *
-     * @param row 数据库查询行
-     * @return 运行期模型配置
+     * 将数据库查询行映射为运行期模型配置对象（透明解密存储的 API Key，并在扩展参数中携带单价与超时）。
      */
     private ModelRuntimeConfig toRuntimeConfig(Map<String, Object> row) {
         UUID id = toUuid(row.get("id"));
         UUID providerId = toUuid(row.get("provider_id"));
-        int contextWindow = row.get("context_window") instanceof Number n ? n.intValue() : 32768;
+        int contextWindow = row.get("context_window") instanceof Number n ? n.intValue() : DEFAULT_CONTEXT_WINDOW;
         String storedApiKey = row.get("api_key") != null ? String.valueOf(row.get("api_key")) : null;
         String plainApiKey = SecretCryptoUtil.decrypt(storedApiKey, secretMasterKey);
+        Map<String, Object> extra = new HashMap<>();
+        if (row.get("input_price_per_1k") != null) {
+            extra.put("inputPricePer1k", row.get("input_price_per_1k"));
+        }
+        if (row.get("output_price_per_1k") != null) {
+            extra.put("outputPricePer1k", row.get("output_price_per_1k"));
+        }
+        if (row.get("cached_price_per_1k") != null) {
+            extra.put("cachedPricePer1k", row.get("cached_price_per_1k"));
+        }
+        if (row.get("currency") != null) {
+            extra.put("currency", String.valueOf(row.get("currency")));
+        }
+        if (row.get("timeout_ms") != null) {
+            extra.put("timeoutMs", row.get("timeout_ms"));
+        }
+        if (row.get("max_retries") != null) {
+            extra.put("maxRetries", row.get("max_retries"));
+        }
         return new ModelRuntimeConfig(
                 id,
                 providerId,
@@ -326,16 +567,31 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 Boolean.TRUE.equals(row.get("supports_tool_calling")),
                 Boolean.TRUE.equals(row.get("supports_thinking")),
                 contextWindow,
-                Map.of()
+                extra
         );
     }
 
-    /**
-     * 将数据库对象安全转换为 {@link UUID}。
-     *
-     * @param value 数据库列值
-     * @return UUID 实例或 {@code null}
-     */
+    /** 规范化正整数配置。 */
+    private int normalizePositive(Integer val, int fallback) {
+        return (val != null && val > 0) ? val : fallback;
+    }
+
+    /** 规范化非负整数配置。 */
+    private int normalizeNonNegative(Integer val, int fallback) {
+        return (val != null && val >= 0) ? val : fallback;
+    }
+
+    /** 规范化非负单价。 */
+    private BigDecimal normalizePrice(BigDecimal val) {
+        return (val != null && val.compareTo(BigDecimal.ZERO) >= 0) ? val : BigDecimal.ZERO;
+    }
+
+    /** 规范化币种编码。 */
+    private String normalizeCurrency(String currency) {
+        return (currency == null || currency.isBlank()) ? "CNY" : currency.trim().toUpperCase();
+    }
+
+    /** 将数据库对象安全转换为 {@link UUID}。 */
     private UUID toUuid(Object value) {
         if (value == null) {
             return null;

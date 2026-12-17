@@ -51,6 +51,42 @@ public interface SessionService {
     UUID createSession(String title, UUID modelDefinitionId);
 
     /**
+     * 创建绑定指定 Agent 应用的对话会话。
+     *
+     * @param title             会话标题
+     * @param modelDefinitionId 绑定的模型定义 ID（可为 null）
+     * @param agentAppId        绑定的 Agent 应用 ID（可为 null）
+     * @return 新建会话的 ID
+     */
+    UUID createSession(String title, UUID modelDefinitionId, UUID agentAppId);
+
+    /**
+     * 持久化消息的思考链步骤与引用来源（JSONB），防止刷新后丢失。
+     *
+     * @param messageId        消息 ID
+     * @param thoughtStepsJson 思考链步骤 JSON 数组
+     * @param citationsJson    引用来源 JSON 数组
+     */
+    void saveMessageRichMetadata(UUID messageId, String thoughtStepsJson, String citationsJson);
+
+    /**
+     * 读取指定会话的滚动摘要（内部回调使用）。
+     *
+     * @param sessionId 会话 ID
+     * @return 滚动摘要文本（无则返回 null）
+     */
+    String getRollingSummaryInternal(UUID sessionId);
+
+    /**
+     * 更新指定会话的滚动摘要（内部异步任务使用）。
+     *
+     * @param sessionId  会话 ID
+     * @param summary    压缩后的摘要文本
+     * @param untilMsgId 覆盖到的最后一条消息 ID
+     */
+    void updateRollingSummaryInternal(UUID sessionId, String summary, UUID untilMsgId);
+
+    /**
      * 更新指定会话绑定的模型。
      *
      * @param sessionId         会话 ID

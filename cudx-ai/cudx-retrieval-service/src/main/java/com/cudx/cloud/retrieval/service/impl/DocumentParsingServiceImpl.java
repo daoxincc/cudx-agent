@@ -5,9 +5,24 @@ import com.cudx.cloud.retrieval.service.DocumentParsingService;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xslf.usermodel.XMLSlideShow;
+import org.apache.poi.xslf.usermodel.XSLFShape;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
+import org.apache.poi.xslf.usermodel.XSLFTextShape;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.apache.poi.xwpf.usermodel.XWPFTable;
+import org.apache.poi.xwpf.usermodel.XWPFTableCell;
+import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import org.jsoup.Jsoup;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -38,10 +53,10 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
     private static final List<String> RECURSIVE_SEPARATORS = List.of("\n\n", "\n", "。", "！", "？", ". ", "! ", "? ", "；", ";", "，", ", ");
 
     /**
-     * 从上传文件字节流中提取纯文本内容。
+     * 从上传文件字节流中提取纯文本内容（支持 PDF / Word docx / Excel xlsx / PPT pptx / HTML / Markdown / 纯文本）。
      */
     public String extractText(String fileName, byte[] bytes) throws IOException {
-        String lower = fileName != null ? fileName.toLowerCase() : "";
+        String lower = fileName != null ? fileName.toLowerCase(Locale.ROOT) : "";
         if (lower.endsWith(".pdf")) {
             try (PDDocument doc = Loader.loadPDF(bytes)) {
                 PDFTextStripper stripper = new PDFTextStripper();
@@ -49,11 +64,92 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
                 return normalizeWhitespace(stripper.getText(doc));
             }
         }
+        if (lower.endsWith(".docx")) {
+            return normalizeWhitespace(extractDocxText(bytes));
+        }
+        if (lower.endsWith(".xlsx")) {
+            return normalizeWhitespace(extractXlsxText(bytes));
+        }
+        if (lower.endsWith(".pptx")) {
+            return normalizeWhitespace(extractPptxText(bytes));
+        }
         String raw = new String(bytes, StandardCharsets.UTF_8);
         if (lower.endsWith(".html") || lower.endsWith(".htm")) {
             return normalizeWhitespace(Jsoup.parse(raw).text());
         }
         return normalizeWhitespace(raw);
+    }
+
+    /** 提取 Word (.docx) 段落与表格正文。 */
+    private String extractDocxText(byte[] bytes) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(bytes))) {
+            for (XWPFParagraph p : doc.getParagraphs()) {
+                String text = p.getText();
+                if (text != null && !text.isBlank()) {
+                    sb.append(text.trim()).append("\n");
+                }
+            }
+            for (XWPFTable table : doc.getTables()) {
+                for (XWPFTableRow row : table.getRows()) {
+                    List<String> cells = new ArrayList<>();
+                    for (XWPFTableCell cell : row.getTableCells()) {
+                        String cellText = cell.getText();
+                        cells.add(cellText != null ? cellText.trim().replace("\n", " ") : "");
+                    }
+                    sb.append(String.join(" | ", cells)).append("\n");
+                }
+                sb.append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 提取 Excel (.xlsx) 各工作表单元格文本。 */
+    private String extractXlsxText(byte[] bytes) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        DataFormatter formatter = new DataFormatter();
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            for (int s = 0; s < workbook.getNumberOfSheets(); s++) {
+                Sheet sheet = workbook.getSheetAt(s);
+                sb.append("## ").append(sheet.getSheetName()).append("\n");
+                for (Row row : sheet) {
+                    List<String> values = new ArrayList<>();
+                    for (Cell cell : row) {
+                        String val = formatter.formatCellValue(cell);
+                        if (val != null && !val.isBlank()) {
+                            values.add(val.trim());
+                        }
+                    }
+                    if (!values.isEmpty()) {
+                        sb.append(String.join(" | ", values)).append("\n");
+                    }
+                }
+                sb.append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 提取 PowerPoint (.pptx) 每页幻灯片的文本框内容。 */
+    private String extractPptxText(byte[] bytes) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        try (XMLSlideShow ppt = new XMLSlideShow(new ByteArrayInputStream(bytes))) {
+            int slideNo = 1;
+            for (XSLFSlide slide : ppt.getSlides()) {
+                sb.append("## Slide ").append(slideNo++).append("\n");
+                for (XSLFShape shape : slide.getShapes()) {
+                    if (shape instanceof XSLFTextShape textShape) {
+                        String text = textShape.getText();
+                        if (text != null && !text.isBlank()) {
+                            sb.append(text.trim()).append("\n");
+                        }
+                    }
+                }
+                sb.append("\n");
+            }
+        }
+        return sb.toString();
     }
 
     /**

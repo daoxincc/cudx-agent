@@ -30,6 +30,10 @@ public class KnowledgeBaseEntity {
     private String description;
     /** 绑定的向量模型 ID */
     private UUID embeddingModelId;
+    /** 绑定的精排模型 ID */
+    private UUID rerankModelId;
+    /** 可见范围（ORG / TENANT / PRIVATE） */
+    private String visibilityScope;
     /** 切块策略（RECURSIVE / MARKDOWN / PARAGRAPH / FIXED） */
     private String chunkStrategy;
     /** 自定义切块分隔符（仅 PARAGRAPH 策略可选） */

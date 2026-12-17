@@ -16,16 +16,20 @@ public interface KnowledgeBaseService {
     /**
      * 创建知识库命令参数。
      *
-     * @param name           知识库名称
-     * @param description    知识库描述
-     * @param chunkStrategy  默认切块策略
-     * @param chunkDelimiter 自定义切块分隔符
-     * @param chunkSize      默认切块目标字符数
-     * @param chunkOverlap   相邻切块重叠字符数
+     * @param name             知识库名称
+     * @param description      知识库描述
+     * @param embeddingModelId 绑定的向量模型 ID（可为空，为空时使用租户默认向量模型）
+     * @param rerankModelId    绑定的精排模型 ID（可为空）
+     * @param chunkStrategy    默认切块策略
+     * @param chunkDelimiter   自定义切块分隔符
+     * @param chunkSize        默认切块目标字符数
+     * @param chunkOverlap     相邻切块重叠字符数
      */
     record CreateKbCommand(
             String name,
             String description,
+            UUID embeddingModelId,
+            UUID rerankModelId,
             String chunkStrategy,
             String chunkDelimiter,
             Integer chunkSize,
@@ -33,14 +37,18 @@ public interface KnowledgeBaseService {
     ) {}
 
     /**
-     * 更新知识库切块配置命令参数。
+     * 更新知识库切块与模型配置命令参数。
      *
-     * @param chunkStrategy  切块策略
-     * @param chunkDelimiter 自定义切块分隔符
-     * @param chunkSize      切块目标字符数
-     * @param chunkOverlap   相邻切块重叠字符数
+     * @param embeddingModelId 绑定的向量模型 ID
+     * @param rerankModelId    绑定的精排模型 ID
+     * @param chunkStrategy    切块策略
+     * @param chunkDelimiter   自定义切块分隔符
+     * @param chunkSize        切块目标字符数
+     * @param chunkOverlap     相邻切块重叠字符数
      */
     record UpdateKbConfigCommand(
+            UUID embeddingModelId,
+            UUID rerankModelId,
             String chunkStrategy,
             String chunkDelimiter,
             Integer chunkSize,

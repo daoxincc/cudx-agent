@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
     base_url        VARCHAR(512) NOT NULL,
     api_key         VARCHAR(512),
     extra_headers   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    timeout_ms      INT          NOT NULL DEFAULT 30000,
+    max_retries     INT          NOT NULL DEFAULT 2,
     enabled         BOOLEAN      NOT NULL DEFAULT TRUE,
     health_status   VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
     last_checked_at TIMESTAMPTZ,
@@ -54,15 +56,135 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
     supports_tool_calling BOOLEAN      NOT NULL DEFAULT TRUE,
     supports_thinking     BOOLEAN      NOT NULL DEFAULT FALSE,
     context_window        INT          NOT NULL DEFAULT 32768,
-    default_params        JSONB        NOT NULL DEFAULT '{}'::jsonb,
-    is_default            BOOLEAN      NOT NULL DEFAULT FALSE,
-    enabled               BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    default_params        JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    input_price_per_1k    NUMERIC(12,6)  NOT NULL DEFAULT 0,
+    output_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
+    cached_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
+    currency              VARCHAR(16)    NOT NULL DEFAULT 'CNY',
+    rate_limit_rpm        INT            NOT NULL DEFAULT 0,
+    rate_limit_tpm        INT            NOT NULL DEFAULT 0,
+    is_default            BOOLEAN        NOT NULL DEFAULT FALSE,
+    enabled               BOOLEAN        NOT NULL DEFAULT TRUE,
+    created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
 );
+
+-- 幂等补齐已有环境的新增字段（Phase 1 模型治理）
+ALTER TABLE platform_admin.model_provider ADD COLUMN IF NOT EXISTS timeout_ms INT NOT NULL DEFAULT 30000;
+ALTER TABLE platform_admin.model_provider ADD COLUMN IF NOT EXISTS max_retries INT NOT NULL DEFAULT 2;
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS input_price_per_1k NUMERIC(12,6) NOT NULL DEFAULT 0;
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS output_price_per_1k NUMERIC(12,6) NOT NULL DEFAULT 0;
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS cached_price_per_1k NUMERIC(12,6) NOT NULL DEFAULT 0;
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS currency VARCHAR(16) NOT NULL DEFAULT 'CNY';
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS rate_limit_rpm INT NOT NULL DEFAULT 0;
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS rate_limit_tpm INT NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_model_def_provider
     ON platform_admin.model_definition(provider_id);
+
+-- Prompt 模板主表
+CREATE TABLE IF NOT EXISTS platform_admin.prompt_template (
+    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id               UUID,
+    code                 VARCHAR(128) NOT NULL,
+    name                 VARCHAR(128) NOT NULL,
+    category             VARCHAR(64)  NOT NULL DEFAULT 'GENERAL',
+    description          TEXT         NOT NULL DEFAULT '',
+    published_version_id UUID,
+    status               VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE / ARCHIVED
+    created_by           VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_prompt_tpl_tenant
+    ON platform_admin.prompt_template(tenant_id, updated_at DESC);
+
+-- Prompt 不可变版本表
+CREATE TABLE IF NOT EXISTS platform_admin.prompt_version (
+    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
+    template_id          UUID         NOT NULL,
+    version_no           INT          NOT NULL DEFAULT 1,
+    system_prompt        TEXT         NOT NULL DEFAULT '',
+    user_prompt_template TEXT         NOT NULL DEFAULT '',
+    variables_schema     JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    model_params         JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    change_log           VARCHAR(512) NOT NULL DEFAULT '',
+    published_at         TIMESTAMPTZ,
+    created_by           VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_prompt_ver_tpl
+    ON platform_admin.prompt_version(template_id, version_no DESC);
+
+-- 企业级 Agent 应用主表
+CREATE TABLE IF NOT EXISTS platform_admin.agent_app (
+    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id               UUID,
+    app_code             VARCHAR(128) NOT NULL,
+    name                 VARCHAR(128) NOT NULL,
+    icon                 VARCHAR(64)  NOT NULL DEFAULT 'Cpu',
+    description          TEXT         NOT NULL DEFAULT '',
+    mode                 VARCHAR(32)  NOT NULL DEFAULT 'REACT', -- REACT / GRAPH / MULTI_AGENT
+    visibility           VARCHAR(32)  NOT NULL DEFAULT 'TENANT', -- PRIVATE / ORG / TENANT
+    published_version_id UUID,
+    status               VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE / DISABLED
+    created_by           VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, app_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_app_tenant
+    ON platform_admin.agent_app(tenant_id, updated_at DESC);
+
+-- Agent 应用版本快照表（草稿可编辑，已发布版本不可变）
+CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
+    id                     UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id              VARCHAR(64)  NOT NULL DEFAULT 'default',
+    app_id                 UUID         NOT NULL,
+    version_no             INT          NOT NULL DEFAULT 0,
+    is_draft               BOOLEAN      NOT NULL DEFAULT TRUE,
+    model_definition_id    UUID,
+    prompt_version_id      UUID,
+    system_prompt_override TEXT         NOT NULL DEFAULT '',
+    tool_ids               JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    mcp_server_ids         JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    skill_names            JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    kb_ids                 JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    memory_config          JSONB        NOT NULL DEFAULT '{"enabled":true,"rollingSummary":true,"longTermMemory":true}'::jsonb,
+    guardrail_config       JSONB        NOT NULL DEFAULT '{"webSearchEnabled":false}'::jsonb,
+    graph_dsl              JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    opening_statement      TEXT         NOT NULL DEFAULT '',
+    suggested_questions    JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    published_at           TIMESTAMPTZ,
+    created_by             VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_app_ver_app
+    ON platform_admin.agent_app_version(app_id, is_draft DESC, version_no DESC);
+
+-- 统一角色资产白名单授权表（AGENT / TOOL / MCP / KB / SKILL）
+CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
+    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+    role_code  VARCHAR(64)  NOT NULL,
+    asset_type VARCHAR(32)  NOT NULL,
+    asset_id   VARCHAR(128) NOT NULL,
+    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, role_code, asset_type, asset_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_role_asset_grant_lookup
+    ON platform_admin.role_asset_grant(tenant_id, asset_type, asset_id);
 
 -- =====================================================================
 -- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
@@ -198,6 +320,8 @@ CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
     org_id               UUID,
     user_id              VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     title                VARCHAR(256) NOT NULL DEFAULT '新对话',
+    agent_app_id         UUID,
+    agent_version_id     UUID,
     model_definition_id  UUID,
     enabled_mcp_ids      JSONB        NOT NULL DEFAULT '[]'::jsonb,
     enabled_skill_names  JSONB        NOT NULL DEFAULT '[]'::jsonb,
@@ -215,6 +339,9 @@ CREATE INDEX IF NOT EXISTS idx_chat_session_user
     ON agent_runtime.chat_session(tenant_id, user_id, is_pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_session_org
     ON agent_runtime.chat_session(tenant_id, org_id, user_id);
+
+ALTER TABLE agent_runtime.chat_session ADD COLUMN IF NOT EXISTS agent_app_id UUID;
+ALTER TABLE agent_runtime.chat_session ADD COLUMN IF NOT EXISTS agent_version_id UUID;
 
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
     id               UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -277,6 +404,8 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
     name               VARCHAR(128) NOT NULL,
     description        TEXT         NOT NULL DEFAULT '',
     embedding_model_id UUID,
+    rerank_model_id    UUID,
+    visibility_scope   VARCHAR(32)  NOT NULL DEFAULT 'ORG',
     chunk_strategy     VARCHAR(32)  NOT NULL DEFAULT 'RECURSIVE', -- RECURSIVE / MARKDOWN / SENTENCE / DELIMITER
     chunk_delimiter    VARCHAR(64)  NOT NULL DEFAULT '',
     chunk_size         INT          NOT NULL DEFAULT 800,
@@ -288,6 +417,9 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
 CREATE INDEX IF NOT EXISTS idx_kb_tenant_org
     ON retrieval.knowledge_base(tenant_id, org_id);
 
+ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS rerank_model_id UUID;
+ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS visibility_scope VARCHAR(32) NOT NULL DEFAULT 'ORG';
+
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -297,8 +429,9 @@ CREATE TABLE IF NOT EXISTS retrieval.document_file (
     session_id    UUID, -- 临时对话附件关联会话 ID（全局知识库文档为空）
     file_name     VARCHAR(256) NOT NULL,
     file_type     VARCHAR(64)  NOT NULL DEFAULT 'txt',
-    file_size     BIGINT       NOT NULL DEFAULT 0,
-    storage_path  VARCHAR(512) NOT NULL DEFAULT '',
+    file_size      BIGINT       NOT NULL DEFAULT 0,
+    file_object_id UUID,
+    storage_path   VARCHAR(512) NOT NULL DEFAULT '',
     content_hash  VARCHAR(128) NOT NULL DEFAULT '',
     parse_status  VARCHAR(32)  NOT NULL DEFAULT 'PENDING', -- PENDING / PARSING / READY / FAILED
     chunk_count   INT          NOT NULL DEFAULT 0,
@@ -310,6 +443,7 @@ CREATE TABLE IF NOT EXISTS retrieval.document_file (
 ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(64) NOT NULL DEFAULT 'default';
 ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS org_id UUID;
 ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS user_id VARCHAR(64) NOT NULL DEFAULT 'default_user';
+ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS file_object_id UUID;
 
 CREATE INDEX IF NOT EXISTS idx_doc_file_tenant_kb
     ON retrieval.document_file(tenant_id, kb_id, created_at DESC);
@@ -570,6 +704,12 @@ VALUES
 
     ('menu:models',             '模型管理',         'MENU',   'menu:ai',              '/models',              'ModelsView',           'Cpu',             TRUE, 'ACTIVE', 23),
     ('model:manage',            '模型供应商配置',   'BUTTON', 'menu:models',          '',                     '',                     '',                TRUE, 'ACTIVE', 231),
+
+    ('menu:agents',             '应用管理',         'MENU',   'menu:ai',              '/agents',              'AgentAppsView',        'Grid',            TRUE, 'ACTIVE', 24),
+    ('agent:manage',            '应用配置与发布',   'BUTTON', 'menu:agents',          '',                     '',                     '',                TRUE, 'ACTIVE', 241),
+
+    ('menu:prompts',            'Prompt 工坊',      'MENU',   'menu:ai',              '/prompts',             'PromptsView',          'EditPen',         TRUE, 'ACTIVE', 25),
+    ('prompt:manage',           'Prompt 模板维护',  'BUTTON', 'menu:prompts',         '',                     '',                     '',                TRUE, 'ACTIVE', 251),
 
     ('menu:system',             '系统管理',         'DIR',    '',                     '/system',              'Layout',               'Setting',         TRUE, 'ACTIVE', 50),
 

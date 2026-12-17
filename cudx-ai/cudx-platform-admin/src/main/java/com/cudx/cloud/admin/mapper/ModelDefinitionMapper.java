@@ -23,7 +23,9 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
     @Select("""
             SELECT d.id, d.provider_id, p.name AS provider_name, p.provider_type, p.base_url,
                    d.model_name, d.display_name, d.model_type, d.supports_tool_calling,
-                   d.supports_thinking, d.context_window, d.is_default, d.enabled
+                   d.supports_thinking, d.context_window, d.input_price_per_1k, d.output_price_per_1k,
+                   d.cached_price_per_1k, d.currency, d.rate_limit_rpm, d.rate_limit_tpm,
+                   d.is_default, d.enabled
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
             WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
@@ -40,7 +42,9 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
      */
     @Select("""
             SELECT d.id, p.id AS provider_id, p.name AS provider_name, p.provider_type, p.base_url, p.api_key,
-                   d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking, d.context_window
+                   p.timeout_ms, p.max_retries,
+                   d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking,
+                   d.context_window, d.input_price_per_1k, d.output_price_per_1k, d.cached_price_per_1k, d.currency
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
             WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
@@ -50,20 +54,24 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
                                                       @Param("modelDefinitionId") UUID modelDefinitionId);
 
     /**
-     * 按租户查询默认启用的 CHAT 类型运行期模型配置行。
+     * 按租户与模型用途类型查询默认启用的运行期模型配置行。
      *
-     * @param tenantId 租户标识
+     * @param tenantId  租户标识
+     * @param modelType 模型用途类型（CHAT / EMBEDDING / RERANK）
      * @return 默认模型配置列表（至多 1 条）
      */
     @Select("""
             SELECT d.id, p.id AS provider_id, p.name AS provider_name, p.provider_type, p.base_url, p.api_key,
-                   d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking, d.context_window
+                   p.timeout_ms, p.max_retries,
+                   d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking,
+                   d.context_window, d.input_price_per_1k, d.output_price_per_1k, d.cached_price_per_1k, d.currency
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
             WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
-              AND d.model_type = 'CHAT' AND d.enabled = TRUE AND p.enabled = TRUE
+              AND d.model_type = #{modelType} AND d.enabled = TRUE AND p.enabled = TRUE
             ORDER BY d.is_default DESC, d.created_at ASC
             LIMIT 1
             """)
-    List<Map<String, Object>> selectDefaultChatRuntimeConfig(@Param("tenantId") String tenantId);
+    List<Map<String, Object>> selectDefaultRuntimeConfigByType(@Param("tenantId") String tenantId,
+                                                               @Param("modelType") String modelType);
 }

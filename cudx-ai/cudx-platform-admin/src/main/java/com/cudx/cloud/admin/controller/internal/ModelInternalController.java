@@ -2,6 +2,7 @@ package com.cudx.cloud.admin.controller.internal;
 
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.api.R;
 import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,6 +41,19 @@ public class ModelInternalController {
     @GetMapping("/runtime/default")
     public R<ModelRuntimeConfig> getDefaultRuntimeConfig(@RequestParam("tenantId") String tenantId) {
         return R.ok(modelAdminService.resolveRuntimeConfig(null, tenantId));
+    }
+
+    /**
+     * 供内部服务按租户与模型用途类型获取默认启用的模型配置（CHAT / EMBEDDING / RERANK）。
+     *
+     * @param modelType 模型用途类型
+     * @param tenantId  租户标识
+     * @return 运行期模型配置
+     */
+    @GetMapping("/runtime/default-by-type")
+    public R<ModelRuntimeConfig> getDefaultRuntimeConfigByType(@RequestParam("modelType") String modelType,
+                                                               @RequestParam("tenantId") String tenantId) {
+        return R.ok(modelAdminService.resolveDefaultRuntimeConfigByType(ModelType.parseOrDefault(modelType), tenantId));
     }
 
     /**

@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -35,6 +36,18 @@ public class ModelDefinitionEntity {
     private Boolean supportsThinking;
     /** 上下文窗口大小 */
     private Integer contextWindow;
+    /** 输入单价（每千 Token） */
+    private BigDecimal inputPricePer1k;
+    /** 输出单价（每千 Token） */
+    private BigDecimal outputPricePer1k;
+    /** 命中缓存单价（每千 Token） */
+    private BigDecimal cachedPricePer1k;
+    /** 计费币种（默认 CNY） */
+    private String currency;
+    /** 每分钟请求数上限（0 表示不限） */
+    private Integer rateLimitRpm;
+    /** 每分钟 Token 数上限（0 表示不限） */
+    private Integer rateLimitTpm;
     /** 是否默认模型 */
     @TableField("is_default")
     private Boolean defaultModel;

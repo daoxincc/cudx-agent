@@ -14,6 +14,7 @@ export interface ChatSession {
 
 export interface ChatStreamPayload {
   sessionId?: string | null
+  agentAppId?: string | null
   message: string
   modelId?: string | null
   enableWebSearch?: boolean
@@ -25,8 +26,8 @@ export interface ChatStreamPayload {
 
 export const chatApi = {
   listSessions: () => request<ChatSession[]>('/api/v1/sessions'),
-  createSession: (title?: string, modelId?: string) =>
-    request<{ id: string }>('/api/v1/sessions', { method: 'POST', body: JSON.stringify({ title, modelId }) }),
+  createSession: (title?: string, modelId?: string, agentAppId?: string) =>
+    request<{ id: string }>('/api/v1/sessions', { method: 'POST', body: JSON.stringify({ title, modelId, agentAppId }) }),
   updateSession: (sessionId: string, body: { title?: string; pinned?: boolean }) =>
     request<void>(`/api/v1/sessions/${sessionId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   updateSessionModel: (sessionId: string, modelId: string) =>

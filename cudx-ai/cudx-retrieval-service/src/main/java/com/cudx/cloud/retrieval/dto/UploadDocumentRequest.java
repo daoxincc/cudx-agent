@@ -22,4 +22,8 @@ public class UploadDocumentRequest {
     private Integer chunkOverlap;
     /** 本次上传临时覆盖的自定义切块分隔符 */
     private String chunkDelimiter;
+    /** 是否异步解析建索（默认知识库上传异步、会话临时附件同步） */
+    private Boolean asyncParse;
+    /** 关联文件存储服务对象 ID（可选） */
+    private UUID fileObjectId;
 }

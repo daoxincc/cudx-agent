@@ -1,0 +1,40 @@
+package com.cudx.cloud.api.admin.client;
+
+import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
+import com.cudx.cloud.common.api.R;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.service.annotation.GetExchange;
+import org.springframework.web.service.annotation.HttpExchange;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Agent 应用控制面（{@code cudx-platform-admin}）内部声明式 HTTP 客户端。
+ */
+@HttpExchange("http://cudx-platform-admin/api/v1/agents/internal")
+public interface AgentAppInternalClient {
+
+    /**
+     * 按租户与 Agent 应用 ID 获取其最新已发布（或调试草稿）的运行期配置。
+     *
+     * @param appId    Agent 应用 ID
+     * @param tenantId 租户标识
+     * @param useDraft 是否加载草稿版本（调试预览场景为 {@code true}）
+     * @return 运行期 Agent 应用配置
+     */
+    @GetExchange("/{appId}/runtime")
+    R<AgentAppRuntimeConfig> getRuntimeConfig(@PathVariable("appId") UUID appId,
+                                              @RequestParam("tenantId") String tenantId,
+                                              @RequestParam(value = "useDraft", required = false) Boolean useDraft);
+
+    /**
+     * 获取当前租户下所有已发布且启用的 Agent 应用简要运行期配置列表。
+     *
+     * @param tenantId 租户标识
+     * @return 已发布应用配置列表
+     */
+    @GetExchange("/published")
+    R<List<AgentAppRuntimeConfig>> listPublishedApps(@RequestParam("tenantId") String tenantId);
+}

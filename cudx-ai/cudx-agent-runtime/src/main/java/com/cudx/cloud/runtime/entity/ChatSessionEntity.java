@@ -27,10 +27,18 @@ public class ChatSessionEntity {
     private String userId;
     /** 会话标题 */
     private String title;
+    /** 绑定的 Agent 应用 ID */
+    private UUID agentAppId;
+    /** 绑定的 Agent 版本 ID */
+    private UUID agentVersionId;
     /** 绑定的模型定义 ID */
     private UUID modelDefinitionId;
     /** 是否默认开启联网搜索 */
     private Boolean webSearchEnabled;
+    /** 中期滚动摘要内容 */
+    private String rollingSummary;
+    /** 滚动摘要覆盖到的最后一条消息 ID */
+    private UUID summaryUntilMsgId;
     /** 是否置顶 */
     @TableField("is_pinned")
     private Boolean pinned;

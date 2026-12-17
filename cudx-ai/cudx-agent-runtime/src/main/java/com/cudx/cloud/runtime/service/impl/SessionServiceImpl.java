@@ -102,13 +102,17 @@ public class SessionServiceImpl implements SessionService {
 
     /**
      * 创建新会话（严格绑定当前租户、激活组织与登录用户）。
-     *
-     * @param title             会话标题（为空时默认为“新对话”）
-     * @param modelDefinitionId 默认绑定的模型 ID（可为空）
-     * @return 新建会话 ID
      */
     @Override
     public UUID createSession(String title, UUID modelDefinitionId) {
+        return createSession(title, modelDefinitionId, null);
+    }
+
+    /**
+     * 创建绑定指定 Agent 应用的新会话（严格绑定当前租户、激活组织与登录用户）。
+     */
+    @Override
+    public UUID createSession(String title, UUID modelDefinitionId, UUID agentAppId) {
         UserContext ctx = requireUser();
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
@@ -118,6 +122,7 @@ public class SessionServiceImpl implements SessionService {
         entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setUserId(ctx.userId());
         entity.setTitle((title == null || title.isBlank()) ? "新对话" : title);
+        entity.setAgentAppId(agentAppId);
         entity.setModelDefinitionId(modelDefinitionId);
         entity.setWebSearchEnabled(false);
         entity.setPinned(false);
@@ -125,6 +130,37 @@ public class SessionServiceImpl implements SessionService {
         entity.setUpdatedAt(now);
         sessionMapper.insert(entity);
         return id;
+    }
+
+    /**
+     * 完整落库指定消息的思考链步骤与引用来源。
+     */
+    @Override
+    public void saveMessageRichMetadata(UUID messageId, String thoughtStepsJson, String citationsJson) {
+        String safeSteps = (thoughtStepsJson != null && !thoughtStepsJson.isBlank()) ? thoughtStepsJson : "[]";
+        String safeCitations = (citationsJson != null && !citationsJson.isBlank()) ? citationsJson : "[]";
+        messageMapper.updateRichMetadataJson(messageId, safeSteps, safeCitations);
+    }
+
+    /**
+     * 读取指定会话的滚动摘要。
+     */
+    @Override
+    public String getRollingSummaryInternal(UUID sessionId) {
+        ChatSessionEntity session = sessionMapper.selectById(sessionId);
+        return session != null ? session.getRollingSummary() : null;
+    }
+
+    /**
+     * 更新指定会话的滚动摘要。
+     */
+    @Override
+    public void updateRollingSummaryInternal(UUID sessionId, String summary, UUID untilMsgId) {
+        sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
+                .eq(ChatSessionEntity::getId, sessionId)
+                .set(ChatSessionEntity::getRollingSummary, summary)
+                .set(ChatSessionEntity::getSummaryUntilMsgId, untilMsgId)
+                .set(ChatSessionEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
     /**

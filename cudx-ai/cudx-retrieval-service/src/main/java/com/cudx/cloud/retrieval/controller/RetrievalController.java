@@ -50,12 +50,12 @@ public class RetrievalController {
     }
 
     /** 新建知识库请求体 */
-    public record CreateKbRequest(String name, String description, String chunkStrategy,
-                                  String chunkDelimiter, Integer chunkSize, Integer chunkOverlap) {}
+    public record CreateKbRequest(String name, String description, UUID embeddingModelId, UUID rerankModelId,
+                                  String chunkStrategy, String chunkDelimiter, Integer chunkSize, Integer chunkOverlap) {}
 
-    /** 更新知识库切块配置请求体 */
-    public record UpdateKbConfigRequest(String chunkStrategy, String chunkDelimiter,
-                                        Integer chunkSize, Integer chunkOverlap) {}
+    /** 更新知识库切块与模型配置请求体 */
+    public record UpdateKbConfigRequest(UUID embeddingModelId, UUID rerankModelId, String chunkStrategy,
+                                        String chunkDelimiter, Integer chunkSize, Integer chunkOverlap) {}
 
     /** 本地文档 Hybrid RAG 检索请求体 */
     public record DocSearchRequest(String query, List<UUID> kbIds, List<UUID> docIds, UUID sessionId,
@@ -78,17 +78,18 @@ public class RetrievalController {
     @PostMapping("/kb")
     public R<Map<String, Object>> createKb(@RequestBody CreateKbRequest req) {
         UUID id = kbService.createKnowledgeBase(new KnowledgeBaseService.CreateKbCommand(
-                req.name(), req.description(), req.chunkStrategy(),
-                req.chunkDelimiter(), req.chunkSize(), req.chunkOverlap()));
+                req.name(), req.description(), req.embeddingModelId(), req.rerankModelId(),
+                req.chunkStrategy(), req.chunkDelimiter(), req.chunkSize(), req.chunkOverlap()));
         return R.ok(Map.of("id", id));
     }
 
-    /** 更新知识库切块策略与参数 */
+    /** 更新知识库切块策略与模型参数 */
     @RequirePermission("kb:manage")
     @PatchMapping("/kb/{id}/config")
     public R<Void> updateKbConfig(@PathVariable("id") UUID id, @RequestBody UpdateKbConfigRequest req) {
         kbService.updateKnowledgeBaseConfig(id, new KnowledgeBaseService.UpdateKbConfigCommand(
-                req.chunkStrategy(), req.chunkDelimiter(), req.chunkSize(), req.chunkOverlap()));
+                req.embeddingModelId(), req.rerankModelId(), req.chunkStrategy(),
+                req.chunkDelimiter(), req.chunkSize(), req.chunkOverlap()));
         return R.ok();
     }
 

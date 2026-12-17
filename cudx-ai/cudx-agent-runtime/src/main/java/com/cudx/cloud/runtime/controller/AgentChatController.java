@@ -8,15 +8,20 @@ import com.cudx.cloud.common.audit.AuditRiskAssessment;
 import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
+import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
+import com.cudx.cloud.runtime.entity.LongTermMemoryEntity;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.security.RoleSkillAuthClient;
+import com.cudx.cloud.runtime.service.MemoryService;
 import com.cudx.cloud.runtime.service.SessionService;
 import com.cudx.cloud.runtime.tool.AgentRetrievalTools;
 import com.cudx.cloud.runtime.tool.NacosSkillTools;
@@ -41,13 +46,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -64,10 +76,13 @@ public class AgentChatController {
 
     private final DynamicChatModelFactory modelFactory;
     private final SessionService sessionService;
+    private final MemoryService memoryService;
+    private final AgentAppInternalClient agentAppInternalClient;
     private final RetrievalToolClient retrievalToolClient;
     private final NacosAiRegistryClient nacosAiRegistryClient;
     private final RoleSkillAuthClient roleSkillAuthClient;
     private final AuditReporter auditReporter;
+    private final ObjectMapper objectMapper;
     private final int contextMaxMessages;
     private final int contextMaxChars;
     /** 运行中流式任务句柄与归属元信息，用于防止跨用户中止他人生成任务 */
@@ -78,30 +93,27 @@ public class AgentChatController {
 
     /**
      * 构造 Agent 对话与会话管理控制器。
-     *
-     * @param modelFactory          动态模型工厂
-     * @param sessionService        会话与消息服务
-     * @param retrievalToolClient   检索工具客户端
-     * @param nacosAiRegistryClient Nacos AI 资产注册中心客户端
-     * @param roleSkillAuthClient   角色技能权限客户端
-     * @param auditReporter         审计上报器
-     * @param contextMaxMessages    多轮对话上下文最大保留消息条数
-     * @param contextMaxChars       多轮对话上下文最大字符预算
      */
     public AgentChatController(DynamicChatModelFactory modelFactory,
                                SessionService sessionService,
+                               MemoryService memoryService,
+                               AgentAppInternalClient agentAppInternalClient,
                                RetrievalToolClient retrievalToolClient,
                                NacosAiRegistryClient nacosAiRegistryClient,
                                RoleSkillAuthClient roleSkillAuthClient,
                                AuditReporter auditReporter,
+                               ObjectMapper objectMapper,
                                @Value("${cudx.agent.context-max-messages:20}") int contextMaxMessages,
                                @Value("${cudx.agent.context-max-chars:24000}") int contextMaxChars) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
+        this.memoryService = memoryService;
+        this.agentAppInternalClient = agentAppInternalClient;
         this.retrievalToolClient = retrievalToolClient;
         this.nacosAiRegistryClient = nacosAiRegistryClient;
         this.roleSkillAuthClient = roleSkillAuthClient;
         this.auditReporter = auditReporter;
+        this.objectMapper = objectMapper;
         this.contextMaxMessages = Math.max(0, contextMaxMessages);
         this.contextMaxChars = Math.max(1000, contextMaxChars);
     }
@@ -113,6 +125,7 @@ public class AgentChatController {
      */
     public record ChatStreamRequest(
             UUID sessionId,
+            UUID agentAppId,
             String message,
             UUID modelId,
             Boolean enableWebSearch,
@@ -123,7 +136,7 @@ public class AgentChatController {
     ) {}
 
     /** 创建会话请求体 */
-    public record CreateSessionRequest(String title, UUID modelId) {}
+    public record CreateSessionRequest(String title, UUID modelId, UUID agentAppId) {}
 
     /** 更新会话绑定模型请求体 */
     public record UpdateSessionModelRequest(UUID modelId) {}
@@ -142,7 +155,8 @@ public class AgentChatController {
     public R<Map<String, Object>> createSession(@RequestBody(required = false) CreateSessionRequest req) {
         String title = req != null ? req.title() : "新对话";
         UUID modelId = req != null ? req.modelId() : null;
-        return R.ok(Map.of("id", sessionService.createSession(title, modelId)));
+        UUID agentAppId = req != null ? req.agentAppId() : null;
+        return R.ok(Map.of("id", sessionService.createSession(title, modelId, agentAppId)));
     }
 
     /** 更新指定会话属性（支持重命名与置顶/取消置顶） */
@@ -237,7 +251,7 @@ public class AgentChatController {
                 sessionService.updateSessionModel(sessionId, req.modelId());
             }
         } else {
-            sessionId = sessionService.createSession(truncateTitle(req.message()), req.modelId());
+            sessionId = sessionService.createSession(truncateTitle(req.message()), req.modelId(), req.agentAppId());
         }
 
         // 预先落盘用户消息与占位的助手流式消息
@@ -258,9 +272,25 @@ public class AgentChatController {
                 req.message(), null
         ));
 
+        // 收集全过程思考链与引用来源，确保流式结束后完整落库，刷新页面 100% 还原
+        final Map<String, Map<String, Object>> collectedThoughtSteps = Collections.synchronizedMap(new LinkedHashMap<>());
+        final List<Object> collectedCitations = Collections.synchronizedList(new ArrayList<>());
+        final java.util.function.Consumer<Map<String, Object>> emitThoughtStep = step -> {
+            if (step != null && step.get("stepId") != null) {
+                collectedThoughtSteps.put(String.valueOf(step.get("stepId")), step);
+            }
+            sendEvent(emitter, "thought_step", step);
+        };
+        final java.util.function.Consumer<CitationItem> emitCitation = citation -> {
+            if (citation != null) {
+                collectedCitations.add(citation);
+            }
+            sendEvent(emitter, "citation", citation);
+        };
+
         // 立即发送服务端签收回执（ack），在调用下游模型前即向前端证明消息已送达并开始处理
-        log.info("Received chat stream request: runId={}, sessionId={}, modelId={}, webSearch={}",
-                runId, sessionId, req.modelId(), Boolean.TRUE.equals(req.enableWebSearch()));
+        log.info("Received chat stream request: runId={}, sessionId={}, agentAppId={}, modelId={}, webSearch={}",
+                runId, sessionId, req.agentAppId(), req.modelId(), Boolean.TRUE.equals(req.enableWebSearch()));
         sendEvent(emitter, "ack", Map.of(
                 "runId", runId,
                 "sessionId", sessionId.toString(),
@@ -270,13 +300,13 @@ public class AgentChatController {
                 "status", "RECEIVED",
                 "message", "服务端已收到消息，正在处理中..."
         ));
-        sendEvent(emitter, "thought_step", Map.of(
+        emitThoughtStep.accept(Map.of(
                 "stepId", "server-ack",
                 "type", "SYSTEM",
                 "title", "服务端已签收消息，开始调度处理",
                 "status", "SUCCESS"
         ));
-        sendEvent(emitter, "thought_step", Map.of(
+        emitThoughtStep.accept(Map.of(
                 "stepId", "model-route",
                 "type", "MODEL",
                 "title", "正在解析模型配置与路由...",
@@ -297,33 +327,81 @@ public class AgentChatController {
             final boolean[] thinkingStarted = {false};
             final boolean[] firstAnswerTokenReceived = {false};
             try {
+                // 0. 若指定了 Agent 应用，优先从控制面加载该应用的运行期快照配置
+                AgentAppRuntimeConfig appConfig = null;
+                if (req.agentAppId() != null) {
+                    try {
+                        R<AgentAppRuntimeConfig> appResp = agentAppInternalClient.getRuntimeConfig(
+                                req.agentAppId(), auditTenantId, false);
+                        if (appResp != null && appResp.data() != null) {
+                            appConfig = appResp.data();
+                            emitThoughtStep.accept(Map.of(
+                                    "stepId", "agent-app",
+                                    "type", "SYSTEM",
+                                    "title", "已加载 Agent 应用: " + appConfig.appName() + " (v" + appConfig.versionNo() + ")",
+                                    "status", "SUCCESS"
+                            ));
+                        }
+                    } catch (Exception appEx) {
+                        log.warn("加载 Agent 应用配置失败，将回退默认助手模式: appId={}, reason={}", req.agentAppId(), appEx.getMessage());
+                    }
+                }
+                final String effectiveAgentCode = appConfig != null ? appConfig.appCode() : "cudx-agent";
+                final boolean memoryEnabled = appConfig == null || appConfig.memoryEnabled();
+                UUID effectiveModelId = req.modelId() != null
+                        ? req.modelId()
+                        : (appConfig != null ? appConfig.modelDefinitionId() : null);
+
                 // 1. 按当前租户解析运行期模型配置并通知前端元信息与路由节点
-                ModelRuntimeConfig cfg = modelFactory.fetchRuntimeConfig(req.modelId(), auditTenantId);
+                ModelRuntimeConfig cfg = modelFactory.fetchRuntimeConfig(effectiveModelId, auditTenantId);
                 sendEvent(emitter, "meta", Map.of(
                         "runId", runId,
                         "sessionId", sessionId.toString(),
                         "messageId", assistantMsgId.toString(),
                         "modelName", cfg.displayName()
                 ));
-                sendEvent(emitter, "thought_step", Map.of(
+                emitThoughtStep.accept(Map.of(
                         "stepId", "model-route",
                         "type", "MODEL",
                         "title", "已路由至模型: " + cfg.displayName() + " (" + cfg.providerType() + ")",
                         "status", "SUCCESS"
                 ));
-                sendEvent(emitter, "thought_step", Map.of(
+                emitThoughtStep.accept(Map.of(
                         "stepId", "llm-generate",
                         "type", "LLM",
                         "title", "模型正在思考并生成回复...",
                         "status", "RUNNING"
                 ));
 
+                // 1.5 召回当前用户的长期语义记忆与会话滚动摘要（若开启记忆）
+                StringBuilder memoryContext = new StringBuilder();
+                if (memoryEnabled) {
+                    String rollingSummary = sessionService.getRollingSummaryInternal(sessionId);
+                    if (rollingSummary != null && !rollingSummary.isBlank()) {
+                        memoryContext.append("【本会话早期摘要】\n").append(rollingSummary.trim()).append("\n\n");
+                    }
+                    List<LongTermMemoryEntity> recalled = memoryService.recallRelevantMemories(
+                            auditTenantId, auditActorId, effectiveAgentCode, req.message());
+                    if (!recalled.isEmpty()) {
+                        memoryContext.append("【用户长期记忆（可个性化参考，勿机械复述）】\n");
+                        for (LongTermMemoryEntity m : recalled) {
+                            memoryContext.append("- [").append(m.getCategory()).append("] ").append(m.getContent()).append("\n");
+                        }
+                        emitThoughtStep.accept(Map.of(
+                                "stepId", "memory-recall",
+                                "type", "SYSTEM",
+                                "title", "已召回 " + recalled.size() + " 条个人长期记忆",
+                                "status", "SUCCESS"
+                        ));
+                    }
+                }
+
                 // 2. 构建流式思考过程与正文分离器（兼容原生 metadata 与内联 <think> / think\n 标签）
                 ThinkingStreamParser parser = new ThinkingStreamParser(
                         thinkingDelta -> {
                             if (!thinkingStarted[0]) {
                                 thinkingStarted[0] = true;
-                                sendEvent(emitter, "thought_step", Map.of(
+                                emitThoughtStep.accept(Map.of(
                                         "stepId", "llm-generate",
                                         "type", "LLM",
                                         "title", "模型正在深度思考...",
@@ -336,7 +414,7 @@ public class AgentChatController {
                         answerDelta -> {
                             if (!firstAnswerTokenReceived[0]) {
                                 firstAnswerTokenReceived[0] = true;
-                                sendEvent(emitter, "thought_step", Map.of(
+                                emitThoughtStep.accept(Map.of(
                                         "stepId", "llm-generate",
                                         "type", "LLM",
                                         "title", "模型正在流式输出回复...",
@@ -348,12 +426,20 @@ public class AgentChatController {
                         }
                 );
 
-                // 3. 动态实例化 ChatModel，按需挂载 Nacos 3.3 Skill / Prompt 与检索工具
+                // 3. 动态实例化 ChatModel，按需挂载技能 / Prompt 与检索工具
                 ChatModel chatModel = modelFactory.createChatModel(cfg);
                 ChatClient chatClient = ChatClient.builder(chatModel).build();
 
-                boolean webEnabled = Boolean.TRUE.equals(req.enableWebSearch());
-                List<UUID> kbIds = req.knowledgeBaseIds() != null ? req.knowledgeBaseIds() : List.of();
+                boolean webEnabled = Boolean.TRUE.equals(req.enableWebSearch())
+                        || (req.enableWebSearch() == null && appConfig != null && appConfig.webSearchEnabled());
+                Set<UUID> mergedKbSet = new LinkedHashSet<>();
+                if (appConfig != null && appConfig.kbIds() != null) {
+                    mergedKbSet.addAll(appConfig.kbIds());
+                }
+                if (req.knowledgeBaseIds() != null) {
+                    mergedKbSet.addAll(req.knowledgeBaseIds());
+                }
+                List<UUID> kbIds = new ArrayList<>(mergedKbSet);
                 List<UUID> docIds = req.attachmentDocIds() != null ? req.attachmentDocIds() : List.of();
                 boolean docEnabled = !kbIds.isEmpty() || !docIds.isEmpty();
 
@@ -365,17 +451,23 @@ public class AgentChatController {
                         .filter(s -> skillScope.canUseSkill(s.name()))
                         .toList();
 
-                String customPrompt = null;
+                String customPrompt = (appConfig != null && appConfig.systemPrompt() != null && !appConfig.systemPrompt().isBlank())
+                        ? appConfig.systemPrompt()
+                        : null;
                 if (req.promptKey() != null && !req.promptKey().isBlank()) {
-                    customPrompt = nacosAiRegistryClient.getPromptTemplate(req.promptKey());
-                    if (customPrompt != null) {
-                        sendEvent(emitter, "thought_step", Map.of(
+                    String tplPrompt = nacosAiRegistryClient.getPromptTemplate(req.promptKey());
+                    if (tplPrompt != null) {
+                        customPrompt = tplPrompt;
+                        emitThoughtStep.accept(Map.of(
                                 "stepId", "prompt-template",
                                 "type", "SKILL",
                                 "title", "已加载 Prompt 模板: " + req.promptKey(),
                                 "status", "SUCCESS"
                         ));
                     }
+                }
+                if (!memoryContext.isEmpty()) {
+                    customPrompt = (customPrompt != null ? customPrompt + "\n\n" : "") + memoryContext;
                 }
                 StringBuilder loadedSkillInstructions = new StringBuilder();
                 if (req.mentionedSkills() != null && !req.mentionedSkills().isEmpty()) {
@@ -386,18 +478,18 @@ public class AgentChatController {
                             log.warn("Blocked unauthorized skill invocation '{}' for roles [{}]", trimmed, userRoles);
                             auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                                     auditTenantId, sessionId.toString(), runId, "guardrail-skill-" + trimmed, "GUARDRAIL",
-                                    auditTraceId, auditActorId, auditActorName, "cudx-agent",
+                                    auditTraceId, auditActorId, auditActorName, effectiveAgentCode,
                                     null, null, null, null,
                                     trimmed, Map.of("requestedSkill", trimmed, "userRoles", userRoles != null ? userRoles : ""),
                                     null, AuditRiskLevel.HIGH,
                                     cfg.displayName(), req.promptKey(), null,
-                                    0, 0, 0, java.math.BigDecimal.ZERO, 0L, AuditStatus.BLOCKED, "未授权技能调用已被拦截",
+                                    0, 0, 0, BigDecimal.ZERO, 0L, AuditStatus.BLOCKED, "未授权技能调用已被拦截",
                                     null, null, null, null,
                                     "UNAUTHORIZED_SKILL", true,
                                     "角色 [" + (userRoles != null ? userRoles : "") + "] 尝试调用未授权技能: " + trimmed,
                                     req.message(), null
                             ));
-                            sendEvent(emitter, "thought_step", Map.of(
+                            emitThoughtStep.accept(Map.of(
                                     "stepId", "skill-denied-" + trimmed,
                                     "type", "SKILL",
                                     "title", "已拦截未授权技能: " + trimmed,
@@ -409,7 +501,7 @@ public class AgentChatController {
                             NacosAiRegistryClient.SkillDetail detail = nacosAiRegistryClient.getSkillDetail(trimmed);
                             loadedSkillInstructions.append("\n\n### 已激活技能：").append(detail.name()).append("\n")
                                     .append(detail.skillMdContent());
-                            sendEvent(emitter, "thought_step", Map.of(
+                            emitThoughtStep.accept(Map.of(
                                     "stepId", "skill-" + trimmed,
                                     "type", "SKILL",
                                     "title", "已激活技能: " + trimmed,
@@ -424,11 +516,10 @@ public class AgentChatController {
                 List<Object> activeTools = new ArrayList<>();
                 StringBuilder preRetrievedContext = new StringBuilder();
                 if (cfg.supportsToolCalling() && !authorizedSkills.isEmpty()) {
-                    // 渐进式披露：仅在当前角色已获授权的技能白名单内允许模型按需读取技能规范
                     activeTools.add(new NacosSkillTools(
                             nacosAiRegistryClient,
                             skillScope.allowedSkillNames(),
-                            step -> sendEvent(emitter, "thought_step", step)
+                            emitThoughtStep
                     ));
                 }
                 if (webEnabled || docEnabled) {
@@ -436,24 +527,23 @@ public class AgentChatController {
                         if (docEnabled) {
                             activeTools.add(new AgentRetrievalTools.DocTools(
                                     retrievalToolClient, kbIds, docIds, sessionId,
-                                    step -> sendEvent(emitter, "thought_step", step),
-                                    citation -> sendEvent(emitter, "citation", citation)
+                                    emitThoughtStep,
+                                    emitCitation
                             ));
                         }
                         if (webEnabled) {
                             activeTools.add(new AgentRetrievalTools.WebTools(
                                     retrievalToolClient,
-                                    step -> sendEvent(emitter, "thought_step", step),
-                                    citation -> sendEvent(emitter, "citation", citation)
+                                    emitThoughtStep,
+                                    emitCitation
                             ));
                         }
                     } else {
-                        // 对于不支持原生 Function Calling 的模型，自动降级为前置检索并注入参考上下文
                         if (docEnabled) {
                             AgentRetrievalTools.DocTools docTools = new AgentRetrievalTools.DocTools(
                                     retrievalToolClient, kbIds, docIds, sessionId,
-                                    step -> sendEvent(emitter, "thought_step", step),
-                                    citation -> sendEvent(emitter, "citation", citation)
+                                    emitThoughtStep,
+                                    emitCitation
                             );
                             preRetrievedContext.append("【知识库/附件检索结果】\n")
                                     .append(docTools.searchDocs(req.message())).append("\n");
@@ -461,8 +551,8 @@ public class AgentChatController {
                         if (webEnabled) {
                             AgentRetrievalTools.WebTools webTools = new AgentRetrievalTools.WebTools(
                                     retrievalToolClient,
-                                    step -> sendEvent(emitter, "thought_step", step),
-                                    citation -> sendEvent(emitter, "citation", citation)
+                                    emitThoughtStep,
+                                    emitCitation
                             );
                             preRetrievedContext.append("【联网搜索结果】\n")
                                     .append(webTools.webSearch(req.message())).append("\n");
@@ -566,12 +656,13 @@ public class AgentChatController {
                                             req.message(), fullText.toString()
                                     ));
                                     sessionService.updateMessage(assistantMsgId, fullText.toString(), fullThinking.toString(), "ERROR");
-                                    sendEvent(emitter, "thought_step", Map.of(
+                                    emitThoughtStep.accept(Map.of(
                                             "stepId", "llm-generate",
                                             "type", "LLM",
                                             "title", "回复生成异常: " + errMsg,
                                             "status", "ERROR"
                                     ));
+                                    persistRichMetadataSafely(assistantMsgId, collectedThoughtSteps, collectedCitations);
                                     sendEvent(emitter, "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
                                     emitter.complete();
                                 },
@@ -590,11 +681,10 @@ public class AgentChatController {
                                     log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
                                             runId, sessionId, durationMs, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
                                     long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
-                                    java.math.BigDecimal estCost = java.math.BigDecimal.valueOf(totalTk)
-                                            .multiply(new java.math.BigDecimal("0.000002"));
+                                    BigDecimal estCost = computeEstimatedCost(cfg, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
                                     auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                                             auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
-                                            auditTraceId, auditActorId, auditActorName, "cudx-agent",
+                                            auditTraceId, auditActorId, auditActorName, effectiveAgentCode,
                                             null, null, null, null,
                                             null, null, null, promptRisk.level(),
                                             cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
@@ -604,12 +694,17 @@ public class AgentChatController {
                                             promptRisk.guardrailType(), false, promptRisk.detail(),
                                             req.message(), fullText.toString()
                                     ));
-                                    sendEvent(emitter, "thought_step", Map.of(
+                                    emitThoughtStep.accept(Map.of(
                                             "stepId", "llm-generate",
                                             "type", "LLM",
                                             "title", String.format("回复生成完成（耗时 %.1fs）", durationMs / 1000.0),
                                             "status", "SUCCESS"
                                     ));
+                                    persistRichMetadataSafely(assistantMsgId, collectedThoughtSteps, collectedCitations);
+                                    if (memoryEnabled) {
+                                        memoryService.extractAndSaveMemoryAsync(
+                                                auditTenantId, auditActorId, effectiveAgentCode, sessionId, req.message());
+                                    }
                                     sendEvent(emitter, "done", Map.of(
                                             "finishReason", "stop",
                                             "totalDurationMs", durationMs,
@@ -832,6 +927,52 @@ public class AgentChatController {
             emitter.send(SseEmitter.event().name(event).data(data));
         } catch (IOException ex) {
             log.debug("Failed to send SSE event '{}' (client may have disconnected): {}", event, ex.getMessage());
+        }
+    }
+
+    /**
+     * 安全持久化思考链步骤与引用来源 JSONB，失败时仅记告警不影响 SSE 结束。
+     */
+    private void persistRichMetadataSafely(UUID messageId,
+                                           Map<String, Map<String, Object>> stepsMap,
+                                           List<Object> citationsList) {
+        try {
+            String stepsJson = objectMapper.writeValueAsString(new ArrayList<>(stepsMap.values()));
+            String citationsJson = objectMapper.writeValueAsString(new ArrayList<>(citationsList));
+            sessionService.saveMessageRichMetadata(messageId, stepsJson, citationsJson);
+        } catch (Exception ex) {
+            log.warn("持久化消息思考链与引用元数据失败: messageId={}, reason={}", messageId, ex.getMessage());
+        }
+    }
+
+    /**
+     * 依据模型控制面配置的真实单价（每千 Token）精准核算本次对话费用。
+     */
+    private BigDecimal computeEstimatedCost(ModelRuntimeConfig cfg, long promptTokens, long completionTokens, long cachedTokens) {
+        Map<String, Object> params = cfg.defaultParams();
+        BigDecimal inputPrice = toDecimal(params != null ? params.get("inputPricePer1k") : null);
+        BigDecimal outputPrice = toDecimal(params != null ? params.get("outputPricePer1k") : null);
+        BigDecimal cachedPrice = toDecimal(params != null ? params.get("cachedPricePer1k") : null);
+        if (inputPrice.signum() == 0 && outputPrice.signum() == 0 && cachedPrice.signum() == 0) {
+            return BigDecimal.ZERO;
+        }
+        long uncachedPrompt = Math.max(0L, promptTokens - cachedTokens);
+        BigDecimal thousand = BigDecimal.valueOf(1000);
+        BigDecimal cost = BigDecimal.valueOf(uncachedPrompt).multiply(inputPrice)
+                .add(BigDecimal.valueOf(cachedTokens).multiply(cachedPrice.signum() > 0 ? cachedPrice : inputPrice))
+                .add(BigDecimal.valueOf(completionTokens).multiply(outputPrice))
+                .divide(thousand, 6, RoundingMode.HALF_UP);
+        return cost.max(BigDecimal.ZERO);
+    }
+
+    /** 安全将对象转为非负 BigDecimal。 */
+    private BigDecimal toDecimal(Object val) {
+        if (val == null) return BigDecimal.ZERO;
+        try {
+            BigDecimal d = val instanceof BigDecimal bd ? bd : new BigDecimal(val.toString());
+            return d.signum() >= 0 ? d : BigDecimal.ZERO;
+        } catch (Exception ex) {
+            return BigDecimal.ZERO;
         }
     }
 

@@ -6,6 +6,9 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.file.client.FileBizRelationClient;
+import com.cudx.cloud.api.file.dto.FileBizBindRequest;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -81,18 +84,20 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final DocumentParsingService parsingService;
     private final EmbeddingClient embeddingClient;
     private final RerankClient rerankClient;
+    private final FileBizRelationClient fileBizRelationClient;
     private final ObjectMapper objectMapper;
 
     /**
      * 构造知识库管理与 Hybrid RAG 混合检索服务。
      *
-     * @param kbMapper        知识库 Mapper
-     * @param docMapper       文档原件 Mapper
-     * @param chunkMapper     文档切片 Mapper
-     * @param parsingService  文档解析与切块服务
-     * @param embeddingClient 文本向量化客户端
-     * @param rerankClient    检索精排客户端
-     * @param objectMapper    JSON 序列化工具
+     * @param kbMapper              知识库 Mapper
+     * @param docMapper             文档原件 Mapper
+     * @param chunkMapper           文档切片 Mapper
+     * @param parsingService        文档解析与切块服务
+     * @param embeddingClient       文本向量化客户端
+     * @param rerankClient          检索精排客户端
+     * @param fileBizRelationClient 文件业务关联客户端
+     * @param objectMapper          JSON 序列化工具
      */
     public KnowledgeBaseServiceImpl(KnowledgeBaseMapper kbMapper,
                                     DocumentFileMapper docMapper,
@@ -100,6 +105,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                                     DocumentParsingService parsingService,
                                     EmbeddingClient embeddingClient,
                                     RerankClient rerankClient,
+                                    FileBizRelationClient fileBizRelationClient,
                                     ObjectMapper objectMapper) {
         this.kbMapper = kbMapper;
         this.docMapper = docMapper;
@@ -107,6 +113,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.parsingService = parsingService;
         this.embeddingClient = embeddingClient;
         this.rerankClient = rerankClient;
+        this.fileBizRelationClient = fileBizRelationClient;
         this.objectMapper = objectMapper;
     }
 
@@ -134,8 +141,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }).toList();
     }
 
-    /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符，并自动归属当前租户与激活组织） */
+    /** 新建知识库（支持指定向量/精排模型、分块策略与参数，并自动归属当前租户与激活组织） */
     @Override
+    @DataChangeAudit("新建知识库")
     public UUID createKnowledgeBase(CreateKbCommand cmd) {
         UserContext ctx = requireUser();
         UUID id = UuidV7Util.nextId();
@@ -147,6 +155,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setUserId(ctx.userId());
         entity.setDescription(cmd.description() != null ? cmd.description() : "");
+        entity.setEmbeddingModelId(cmd.embeddingModelId());
+        entity.setRerankModelId(cmd.rerankModelId());
+        entity.setVisibilityScope("ORG");
         entity.setChunkStrategy(normalizeStrategy(cmd.chunkStrategy()));
         entity.setChunkDelimiter(cmd.chunkDelimiter() != null ? cmd.chunkDelimiter() : "");
         entity.setChunkSize(cmd.chunkSize() != null && cmd.chunkSize() >= 150 ? cmd.chunkSize() : 800);
@@ -157,8 +168,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return id;
     }
 
-    /** 更新知识库切块策略与参数 */
+    /** 更新知识库切块策略与模型参数 */
     @Override
+    @DataChangeAudit(value = "更新知识库配置", snapshot = true)
     public void updateKnowledgeBaseConfig(UUID kbId, UpdateKbConfigCommand cmd) {
         UserContext ctx = requireUser();
         requireAccessibleKb(kbId, ctx);
@@ -166,6 +178,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .eq(KnowledgeBaseEntity::getTenantId, ctx.tenantId())
                 .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now());
+        if (cmd.embeddingModelId() != null) uw.set(KnowledgeBaseEntity::getEmbeddingModelId, cmd.embeddingModelId());
+        if (cmd.rerankModelId() != null) uw.set(KnowledgeBaseEntity::getRerankModelId, cmd.rerankModelId());
         if (cmd.chunkStrategy() != null) uw.set(KnowledgeBaseEntity::getChunkStrategy, normalizeStrategy(cmd.chunkStrategy()));
         if (cmd.chunkDelimiter() != null) uw.set(KnowledgeBaseEntity::getChunkDelimiter, cmd.chunkDelimiter());
         if (cmd.chunkSize() != null && cmd.chunkSize() >= 150) uw.set(KnowledgeBaseEntity::getChunkSize, cmd.chunkSize());
@@ -176,6 +190,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /** 删除知识库，并在应用层事务内级联清理关联切片与文档 */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除知识库", snapshot = true)
     public void deleteKnowledgeBase(UUID kbId) {
         UserContext ctx = requireUser();
         requireAccessibleKb(kbId, ctx);
@@ -207,6 +222,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /** 删除指定文档，并在应用层事务内级联清理其全部切片（强校验文档权限） */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit(value = "删除知识库文档", snapshot = true)
     public void deleteDocument(UUID docId) {
         UserContext ctx = requireUser();
         requireAccessibleDoc(docId, ctx);
@@ -217,10 +233,25 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /**
-     * 上传并同步解析、按策略切片、批量向量化一篇文档。
-     * <p>
-     * 上传至知识库时强制校验 {@code kb:manage}/{@code kb:create} 权限及知识库数据权限；
-     * 上传为会话临时附件时绑定当前用户与租户隔离。
+     * 文档解析与建索任务上下文（用于同步/异步管线解耦）。
+     */
+    private record ParseIndexContext(
+            UserContext userContext,
+            UUID docId,
+            UUID kbId,
+            UUID sessionId,
+            UUID ownerOrgId,
+            UUID embeddingModelId,
+            String fileName,
+            byte[] bytes,
+            String strategy,
+            String delimiter,
+            int chunkSize,
+            int chunkOverlap
+    ) {}
+
+    /**
+     * 上传并解析、按策略切片、动态批量向量化一篇文档（知识库上传默认异步建索，会话附件默认同步建索）。
      */
     @Override
     public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req) {
@@ -228,10 +259,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         UploadDocumentRequest opt = req != null ? req : new UploadDocumentRequest();
         UUID kbId = opt.getKbId();
         UUID sessionId = opt.getSessionId();
-        String overrideStrategy = opt.getChunkStrategy();
-        Integer overrideChunkSize = opt.getChunkSize();
-        Integer overrideChunkOverlap = opt.getChunkOverlap();
-        String overrideDelimiter = opt.getChunkDelimiter();
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "untitled.txt";
         String fileType = extractExtension(fileName);
         UUID docId = UuidV7Util.nextId();
@@ -243,6 +270,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         int chunkSize = 800;
         int chunkOverlap = 120;
         UUID ownerOrgId = ctx.activeOrgUuid();
+        UUID embeddingModelId = null;
 
         if (kbId != null) {
             if (!ctx.admin() && !ctx.hasAnyPermission("kb:manage", "kb:create")) {
@@ -250,17 +278,25 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             }
             KnowledgeBaseEntity kb = requireAccessibleKb(kbId, ctx);
             ownerOrgId = kb.getOrgId();
+            embeddingModelId = kb.getEmbeddingModelId();
             if (kb.getChunkStrategy() != null && !kb.getChunkStrategy().isBlank()) strategy = kb.getChunkStrategy();
             if (kb.getChunkDelimiter() != null) delimiter = kb.getChunkDelimiter();
             if (kb.getChunkSize() != null) chunkSize = kb.getChunkSize();
             if (kb.getChunkOverlap() != null) chunkOverlap = kb.getChunkOverlap();
         }
-        // 支持单次上传覆盖分块配置
-        if (overrideStrategy != null && !overrideStrategy.isBlank()) strategy = normalizeStrategy(overrideStrategy);
-        if (overrideDelimiter != null) delimiter = overrideDelimiter;
-        if (overrideChunkSize != null && overrideChunkSize >= 150) chunkSize = overrideChunkSize;
-        if (overrideChunkOverlap != null && overrideChunkOverlap >= 0) chunkOverlap = overrideChunkOverlap;
+        if (opt.getChunkStrategy() != null && !opt.getChunkStrategy().isBlank()) strategy = normalizeStrategy(opt.getChunkStrategy());
+        if (opt.getChunkDelimiter() != null) delimiter = opt.getChunkDelimiter();
+        if (opt.getChunkSize() != null && opt.getChunkSize() >= 150) chunkSize = opt.getChunkSize();
+        if (opt.getChunkOverlap() != null && opt.getChunkOverlap() >= 0) chunkOverlap = opt.getChunkOverlap();
 
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception ex) {
+            throw BusinessException.badRequest("读取上传文件失败: " + ex.getMessage());
+        }
+
+        boolean runAsync = Boolean.TRUE.equals(opt.getAsyncParse()) || (opt.getAsyncParse() == null && kbId != null);
         OffsetDateTime now = OffsetDateTime.now();
         DocumentFileEntity docEntity = new DocumentFileEntity();
         docEntity.setId(docId);
@@ -272,29 +308,75 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docEntity.setFileName(fileName);
         docEntity.setFileType(fileType);
         docEntity.setFileSize(file.getSize());
-        docEntity.setStoragePath("");
-        docEntity.setContentHash("");
-        docEntity.setParseStatus(DocumentParseStatus.PARSING.name());
+        docEntity.setFileObjectId(opt.getFileObjectId());
+        docEntity.setStoragePath(opt.getFileObjectId() != null ? "file-object:" + opt.getFileObjectId() : "");
+        docEntity.setContentHash(sha256Hex(bytes));
+        docEntity.setParseStatus(runAsync ? DocumentParseStatus.PENDING.name() : DocumentParseStatus.PARSING.name());
         docEntity.setChunkCount(0);
         docEntity.setCreatedAt(now);
         docEntity.setUpdatedAt(now);
         docMapper.insert(docEntity);
 
+        if (opt.getFileObjectId() != null) {
+            try {
+                fileBizRelationClient.bindFiles(new FileBizBindRequest(
+                        ctx.tenantId(), "KB_DOCUMENT", docId.toString(), "SOURCE_FILE",
+                        List.of(opt.getFileObjectId()), ctx.userId()));
+            } catch (Exception ex) {
+                log.warn("绑定知识库文档文件对象关联失败（不影响解析）: docId={}, fileObjectId={}, reason={}",
+                        docId, opt.getFileObjectId(), ex.getMessage());
+            }
+        }
+
+        ParseIndexContext parseCtx = new ParseIndexContext(
+                ctx, docId, kbId, sessionId, ownerOrgId, embeddingModelId,
+                fileName, bytes, strategy, delimiter, chunkSize, chunkOverlap);
+
+        if (runAsync) {
+            virtualExecutor.submit(() -> {
+                UserContextHolder.set(ctx);
+                try {
+                    parseAndIndexDocument(parseCtx);
+                } catch (Exception ex) {
+                    log.warn("异步文档解析任务失败: docId={}, fileName={}, reason={}", docId, fileName, ex.getMessage());
+                } finally {
+                    UserContextHolder.clear();
+                }
+            });
+            return Map.of(
+                    "id", docId,
+                    "fileName", fileName,
+                    "chunkStrategy", strategy,
+                    "chunkCount", 0,
+                    "embeddedCount", 0,
+                    "elapsedMs", 0L,
+                    "parseStatus", DocumentParseStatus.PENDING.name()
+            );
+        }
+        return parseAndIndexDocument(parseCtx);
+    }
+
+    /**
+     * 执行文档提取、分块、动态向量化与落库，并实时流转 {@code PARSING -> READY / FAILED} 状态。
+     */
+    private Map<String, Object> parseAndIndexDocument(ParseIndexContext p) {
+        docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
+                .eq(DocumentFileEntity::getId, p.docId())
+                .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.PARSING.name())
+                .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
         try {
             long startMs = System.currentTimeMillis();
-            byte[] bytes = file.getBytes();
-            String hash = sha256Hex(bytes);
-            String fullText = parsingService.extractText(fileName, bytes);
+            String fullText = parsingService.extractText(p.fileName(), p.bytes());
+            String tenantId = p.userContext().tenantId();
 
             int totalChunkCount;
             int embeddedCount = 0;
 
-            if ("PARENT_CHILD".equals(strategy)) {
-                // 父子分块：仅对小粒度子块做向量化与全文建索，同时在 metadata 中保存所属父块全文
+            if ("PARENT_CHILD".equals(p.strategy())) {
                 List<DocumentParsingService.ParentChildChunk> pcChunks =
-                        parsingService.chunkParentChild(fullText, chunkSize, chunkOverlap);
+                        parsingService.chunkParentChild(fullText, p.chunkSize(), p.chunkOverlap());
                 List<String> childTexts = pcChunks.stream().map(DocumentParsingService.ParentChildChunk::childContent).toList();
-                List<String> vectors = embeddingClient.embedBatchToPgVectorLiterals(childTexts);
+                List<String> vectors = embeddingClient.embedBatchToPgVectorLiterals(childTexts, p.embeddingModelId(), tenantId);
                 totalChunkCount = pcChunks.size();
 
                 for (int i = 0; i < pcChunks.size(); i++) {
@@ -309,13 +391,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                             "parentContent", pc.parentContent()
                     ));
                     chunkMapper.insertParentChildChunk(new DocumentChunkMapper.ChunkInsertParam(
-                            UuidV7Util.nextId(), ctx.tenantId(), ownerOrgId, kbId, docId, sessionId,
+                            UuidV7Util.nextId(), tenantId, p.ownerOrgId(), p.kbId(), p.docId(), p.sessionId(),
                             i, pc.childContent(), metaJson, vecLiteral));
                 }
             } else {
                 List<String> chunks = parsingService.chunkText(
-                        new DocumentParsingService.ChunkRequest(fullText, strategy, chunkSize, chunkOverlap, delimiter));
-                List<String> vectors = embeddingClient.embedBatchToPgVectorLiterals(chunks);
+                        new DocumentParsingService.ChunkRequest(fullText, p.strategy(), p.chunkSize(), p.chunkOverlap(), p.delimiter()));
+                List<String> vectors = embeddingClient.embedBatchToPgVectorLiterals(chunks, p.embeddingModelId(), tenantId);
                 totalChunkCount = chunks.size();
 
                 for (int i = 0; i < chunks.size(); i++) {
@@ -325,26 +407,26 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                         embeddedCount++;
                     }
                     chunkMapper.insertStandardChunk(new DocumentChunkMapper.ChunkInsertParam(
-                            UuidV7Util.nextId(), ctx.tenantId(), ownerOrgId, kbId, docId, sessionId,
+                            UuidV7Util.nextId(), tenantId, p.ownerOrgId(), p.kbId(), p.docId(), p.sessionId(),
                             i, chunkContent, null, vecLiteral));
                 }
             }
 
             docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
-                    .eq(DocumentFileEntity::getId, docId)
-                    .set(DocumentFileEntity::getContentHash, hash)
+                    .eq(DocumentFileEntity::getId, p.docId())
                     .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.READY.name())
                     .set(DocumentFileEntity::getChunkCount, totalChunkCount)
+                    .set(DocumentFileEntity::getErrorMessage, null)
                     .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
 
             long elapsedMs = System.currentTimeMillis() - startMs;
             log.info("Indexed document '{}' using strategy={} (size={}, overlap={}): {} chunks ({} embedded) in {}ms",
-                    fileName, strategy, chunkSize, chunkOverlap, totalChunkCount, embeddedCount, elapsedMs);
+                    p.fileName(), p.strategy(), p.chunkSize(), p.chunkOverlap(), totalChunkCount, embeddedCount, elapsedMs);
 
             return Map.of(
-                    "id", docId,
-                    "fileName", fileName,
-                    "chunkStrategy", strategy,
+                    "id", p.docId(),
+                    "fileName", p.fileName(),
+                    "chunkStrategy", p.strategy(),
                     "chunkCount", totalChunkCount,
                     "embeddedCount", embeddedCount,
                     "elapsedMs", elapsedMs,
@@ -353,7 +435,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
-                    .eq(DocumentFileEntity::getId, docId)
+                    .eq(DocumentFileEntity::getId, p.docId())
                     .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.FAILED.name())
                     .set(DocumentFileEntity::getErrorMessage, err)
                     .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
@@ -413,18 +495,33 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         final long[] vectorMs = {0L};
         final long[] keywordMs = {0L};
 
-        CompletableFuture<List<Map<String, Object>>> vecFuture = CompletableFuture.supplyAsync(() -> {
-            long t0 = System.currentTimeMillis();
-            String queryVec = embeddingClient.embedToPgVectorLiteral(query);
-            embedMs[0] = System.currentTimeMillis() - t0;
-            if (queryVec == null) {
-                return List.of();
+        // 若本次检索限定了单个知识库，优先使用该知识库绑定的向量模型
+        UUID queryEmbeddingModelId = null;
+        if (effectiveKbIds.size() == 1) {
+            KnowledgeBaseEntity singleKb = kbMapper.selectById(effectiveKbIds.getFirst());
+            if (singleKb != null) {
+                queryEmbeddingModelId = singleKb.getEmbeddingModelId();
             }
-            long t1 = System.currentTimeMillis();
-            List<Map<String, Object>> rows = chunkMapper.searchByVector(new DocumentChunkMapper.VectorSearchParam(
-                    ctx.tenantId(), ctx.userId(), queryVec, effectiveKbIds, effectiveDocIds, sessionId, candidateLimit));
-            vectorMs[0] = System.currentTimeMillis() - t1;
-            return rows;
+        }
+        final UUID resolvedEmbeddingModelId = queryEmbeddingModelId;
+
+        CompletableFuture<List<Map<String, Object>>> vecFuture = CompletableFuture.supplyAsync(() -> {
+            UserContextHolder.set(ctx);
+            try {
+                long t0 = System.currentTimeMillis();
+                String queryVec = embeddingClient.embedToPgVectorLiteral(query, resolvedEmbeddingModelId, ctx.tenantId());
+                embedMs[0] = System.currentTimeMillis() - t0;
+                if (queryVec == null) {
+                    return List.of();
+                }
+                long t1 = System.currentTimeMillis();
+                List<Map<String, Object>> rows = chunkMapper.searchByVector(new DocumentChunkMapper.VectorSearchParam(
+                        ctx.tenantId(), ctx.userId(), queryVec, effectiveKbIds, effectiveDocIds, sessionId, candidateLimit));
+                vectorMs[0] = System.currentTimeMillis() - t1;
+                return rows;
+            } finally {
+                UserContextHolder.clear();
+            }
         }, virtualExecutor);
 
         CompletableFuture<List<Map<String, Object>>> kwFuture = CompletableFuture.supplyAsync(() -> {

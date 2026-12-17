@@ -4,6 +4,9 @@ export interface KnowledgeBase {
   id: string
   name: string
   description: string
+  embedding_model_id?: string | null
+  rerank_model_id?: string | null
+  visibility_scope?: string
   chunk_strategy?: string
   chunk_delimiter?: string
   chunk_size: number
@@ -61,6 +64,7 @@ export interface RagDebugResponse {
 export interface DocumentFile {
   id: string
   kb_id?: string
+  file_object_id?: string | null
   file_name: string
   file_type: string
   file_size: number
@@ -94,6 +98,8 @@ export const kbApi = {
   createKb: (body: {
     name: string
     description?: string
+    embeddingModelId?: string | null
+    rerankModelId?: string | null
     chunkStrategy?: string
     chunkDelimiter?: string
     chunkSize?: number
@@ -101,7 +107,14 @@ export const kbApi = {
   }) => request<{ id: string }>('/api/v1/kb', { method: 'POST', body: JSON.stringify(body) }),
   updateKbConfig: (
     id: string,
-    body: { chunkStrategy?: string; chunkDelimiter?: string; chunkSize?: number; chunkOverlap?: number }
+    body: {
+      embeddingModelId?: string | null
+      rerankModelId?: string | null
+      chunkStrategy?: string
+      chunkDelimiter?: string
+      chunkSize?: number
+      chunkOverlap?: number
+    }
   ) => request<void>(`/api/v1/kb/${id}/config`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteKb: (id: string) => request<void>(`/api/v1/kb/${id}`, { method: 'DELETE' }),
   listKbDocs: (kbId: string) => request<DocumentFile[]>(`/api/v1/kb/${kbId}/docs`),

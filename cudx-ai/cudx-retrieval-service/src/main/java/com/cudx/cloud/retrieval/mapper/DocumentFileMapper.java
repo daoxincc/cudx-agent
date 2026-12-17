@@ -21,7 +21,8 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
      * @return 文档列表
      */
     @Select("""
-            SELECT id, kb_id, session_id, file_name, file_type, file_size, parse_status, chunk_count, error_message, created_at
+            SELECT id, kb_id, session_id, file_name, file_type, file_size, file_object_id,
+                   parse_status, chunk_count, error_message, created_at
             FROM retrieval.document_file
             WHERE kb_id = #{kbId}
             ORDER BY created_at DESC

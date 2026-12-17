@@ -26,8 +26,12 @@ public class ModelProviderEntity {
     private String providerType;
     /** 服务基础地址 */
     private String baseUrl;
-    /** 访问密钥（Ollama 可为空） */
+    /** 访问密钥（Ollama 可为空，静态加密存储） */
     private String apiKey;
+    /** 请求超时时间（毫秒） */
+    private Integer timeoutMs;
+    /** 失败最大重试次数 */
+    private Integer maxRetries;
     /** 是否启用 */
     private Boolean enabled;
     /** 健康状态（UNKNOWN / UP / DOWN） */

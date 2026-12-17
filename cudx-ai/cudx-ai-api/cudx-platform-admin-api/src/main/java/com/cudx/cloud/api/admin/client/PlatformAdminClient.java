@@ -34,4 +34,15 @@ public interface PlatformAdminClient {
      */
     @GetExchange("/runtime/default")
     R<ModelRuntimeConfig> getDefaultRuntimeConfig(@RequestParam("tenantId") String tenantId);
+
+    /**
+     * 按模型用途类型与租户标识获取默认启用的模型运行时配置（CHAT / EMBEDDING / RERANK）。
+     *
+     * @param modelType 模型用途类型
+     * @param tenantId  租户标识
+     * @return 包含对应用途默认模型运行时配置的统一响应对象
+     */
+    @GetExchange("/runtime/default-by-type")
+    R<ModelRuntimeConfig> getDefaultRuntimeConfigByType(@RequestParam("modelType") String modelType,
+                                                        @RequestParam("tenantId") String tenantId);
 }

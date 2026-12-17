@@ -1,7 +1,9 @@
 package com.cudx.cloud.admin.service;
 
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelType;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -10,6 +12,75 @@ import java.util.UUID;
  * 模型供应商与模型定义管理业务接口。
  */
 public interface ModelAdminService {
+
+    /**
+     * 新增或更新模型供应商命令参数。
+     *
+     * @param name         供应商名称
+     * @param providerType 协议类型（OPENAI_COMPATIBLE / OLLAMA）
+     * @param baseUrl      服务基础地址
+     * @param apiKey       访问密钥（编辑时为空表示保持原密钥不变）
+     * @param timeoutMs    请求超时毫秒数（可为空，默认 30000）
+     * @param maxRetries   失败最大重试次数（可为空，默认 2）
+     */
+    record SaveProviderCommand(
+            String name,
+            String providerType,
+            String baseUrl,
+            String apiKey,
+            Integer timeoutMs,
+            Integer maxRetries
+    ) {}
+
+    /**
+     * 新增或更新模型定义命令参数。
+     *
+     * @param providerId          所属供应商 ID
+     * @param modelName           实际调用模型标识
+     * @param displayName         前端展示名称
+     * @param modelType           用途类型（CHAT / EMBEDDING / RERANK）
+     * @param supportsToolCalling 是否支持工具调用
+     * @param supportsThinking    是否支持深度思考
+     * @param contextWindow       上下文窗口大小
+     * @param inputPricePer1k     输入单价（每千 Token）
+     * @param outputPricePer1k    输出单价（每千 Token）
+     * @param cachedPricePer1k    缓存命中单价（每千 Token）
+     * @param currency            计费币种
+     * @param rateLimitRpm        每分钟请求数限制
+     * @param rateLimitTpm        每分钟 Token 数限制
+     * @param isDefault           是否设为默认模型
+     */
+    record SaveModelCommand(
+            UUID providerId,
+            String modelName,
+            String displayName,
+            String modelType,
+            boolean supportsToolCalling,
+            boolean supportsThinking,
+            Integer contextWindow,
+            BigDecimal inputPricePer1k,
+            BigDecimal outputPricePer1k,
+            BigDecimal cachedPricePer1k,
+            String currency,
+            Integer rateLimitRpm,
+            Integer rateLimitTpm,
+            boolean isDefault
+    ) {}
+
+    /**
+     * 供应商连通性检测结果。
+     *
+     * @param reachable    是否连通
+     * @param healthStatus 健康状态（UP / DOWN）
+     * @param latencyMs    探测耗时（毫秒）
+     * @param message      结果描述
+     */
+    record ProviderHealthResult(
+            boolean reachable,
+            String healthStatus,
+            long latencyMs,
+            String message
+    ) {}
 
     /**
      * 查询所有模型供应商列表（API Key 已脱敏）。
@@ -21,13 +92,34 @@ public interface ModelAdminService {
     /**
      * 新增模型供应商配置。
      *
-     * @param name         供应商名称
-     * @param providerType 协议类型（OPENAI_COMPATIBLE / OLLAMA）
-     * @param baseUrl      服务基础地址
-     * @param apiKey       访问密钥（Ollama 可为空）
+     * @param cmd 供应商配置命令
      * @return 新建供应商 ID
      */
-    UUID createProvider(String name, String providerType, String baseUrl, String apiKey);
+    UUID createProvider(SaveProviderCommand cmd);
+
+    /**
+     * 更新指定模型供应商配置。
+     *
+     * @param providerId 供应商 ID
+     * @param cmd        供应商配置命令
+     */
+    void updateProvider(UUID providerId, SaveProviderCommand cmd);
+
+    /**
+     * 切换指定模型供应商的启用状态。
+     *
+     * @param providerId 供应商 ID
+     * @param enabled    是否启用
+     */
+    void toggleProviderEnabled(UUID providerId, boolean enabled);
+
+    /**
+     * 对指定模型供应商执行连通性探活，并刷新健康状态。
+     *
+     * @param providerId 供应商 ID
+     * @return 探测结果
+     */
+    ProviderHealthResult testProviderConnection(UUID providerId);
 
     /**
      * 删除指定模型供应商及其关联的模型定义。
@@ -35,27 +127,6 @@ public interface ModelAdminService {
      * @param providerId 供应商 ID
      */
     void deleteProvider(UUID providerId);
-
-    /**
-     * 新增模型定义命令参数。
-     *
-     * @param providerId          所属供应商 ID
-     * @param modelName           实际调用模型标识
-     * @param displayName         前端展示名称
-     * @param modelType           用途类型（CHAT / EMBEDDING / RERANK）
-     * @param supportsToolCalling 是否支持工具调用
-     * @param supportsThinking    是否支持深度思考
-     * @param isDefault           是否设为默认模型
-     */
-    record CreateModelCommand(
-            UUID providerId,
-            String modelName,
-            String displayName,
-            String modelType,
-            boolean supportsToolCalling,
-            boolean supportsThinking,
-            boolean isDefault
-    ) {}
 
     /**
      * 查询所有模型定义列表（按默认模型优先排序）。
@@ -70,7 +141,30 @@ public interface ModelAdminService {
      * @param cmd 新增模型命令参数
      * @return 新建模型定义 ID
      */
-    UUID createModel(CreateModelCommand cmd);
+    UUID createModel(SaveModelCommand cmd);
+
+    /**
+     * 更新指定模型定义配置。
+     *
+     * @param modelId 模型定义 ID
+     * @param cmd     更新模型命令参数
+     */
+    void updateModel(UUID modelId, SaveModelCommand cmd);
+
+    /**
+     * 切换指定模型定义的启用状态。
+     *
+     * @param modelId 模型定义 ID
+     * @param enabled 是否启用
+     */
+    void toggleModelEnabled(UUID modelId, boolean enabled);
+
+    /**
+     * 将指定模型设为当前租户同用途下的默认模型。
+     *
+     * @param modelId 模型定义 ID
+     */
+    void setDefaultModel(UUID modelId);
 
     /**
      * 删除指定模型定义。
@@ -95,4 +189,13 @@ public interface ModelAdminService {
      * @return 运行期模型配置
      */
     ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId, String tenantId);
+
+    /**
+     * 按租户与模型用途解析默认启用的运行期模型配置（仅供内部微服务调用）。
+     *
+     * @param modelType 模型用途类型（CHAT / EMBEDDING / RERANK）
+     * @param tenantId  租户标识
+     * @return 运行期模型配置
+     */
+    ModelRuntimeConfig resolveDefaultRuntimeConfigByType(ModelType modelType, String tenantId);
 }

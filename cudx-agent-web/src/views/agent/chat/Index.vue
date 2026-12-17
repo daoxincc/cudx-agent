@@ -2,14 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Expand, Fold } from '@element-plus/icons-vue'
+import { CollectionTag, Expand, Fold } from '@element-plus/icons-vue'
 import { BubbleList, MentionSender, ThoughtChain } from 'vue-element-plus-x'
 import { chatApi, streamChat, type ChatSession } from '../../../api/chat'
 import { isAbortError, showApiError } from '../../../utils/http'
 import { kbApi, type CitationItem, type KnowledgeBase } from '../../../api/kb'
 import { modelApi, type ModelDefinition } from '../../../api/model'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
+import { agentAppApi, type AgentAppItem } from '../../../api/agentApp'
 import { useChatDrawerStore } from '../../../stores/chatDrawer'
+import MemoryDrawer from './MemoryDrawer.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -33,6 +35,38 @@ const sessions = ref<ChatSession[]>([])
 const currentSessionId = ref<string | null>(null)
 const models = ref<ModelDefinition[]>([])
 const selectedModelId = ref<string | null>(null)
+const workspaceApps = ref<AgentAppItem[]>([])
+const selectedAgentAppId = ref<string | null>(null)
+const memoryDrawerRef = ref<InstanceType<typeof MemoryDrawer> | null>(null)
+
+function handleAgentAppChange(appId: string | null) {
+  selectedAgentAppId.value = appId || null
+  const app = workspaceApps.value.find((a) => a.id === appId)
+  if (!app) return
+  if (app.modelDefinitionId && chatModels.value.some((m) => m.id === app.modelDefinitionId)) {
+    selectedModelId.value = app.modelDefinitionId
+  }
+  if (app.kbIds && app.kbIds.length > 0) {
+    selectedKbIds.value = [...app.kbIds]
+  }
+  if (typeof app.webSearchEnabled === 'boolean') {
+    enableWebSearch.value = app.webSearchEnabled
+  }
+  ElMessage.success(`已切换至 Agent 应用：${app.name}`)
+}
+
+function safeParseJsonArray(raw: any): any[] {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
 
 const chatModels = computed(() =>
   models.value.filter((m) => m.enabled !== false && (!m.model_type || m.model_type === 'CHAT'))
@@ -248,16 +282,27 @@ async function selectSession(id: string) {
     selectedModelId.value = resolvePreferredChatModelId()
   }
   const list = await chatApi.listMessages(id)
-  messages.value = list.map((m: any) => ({
-    key: m.id,
-    role: m.role === 'USER' ? 'user' : 'assistant',
-    placement: m.role === 'USER' ? 'end' : 'start',
-    content: m.content || '',
-    isMarkdown: m.role !== 'USER',
-    thinkingContent: m.thinking_content || '',
-    thinkingStatus: 'end' as ThinkingUiStatus,
-    thinkingExpanded: false
-  }))
+  messages.value = list.map((m: any) => {
+    const rawSteps = safeParseJsonArray(m.thought_steps)
+    const thoughtSteps = rawSteps.map((s: any, idx: number) => ({
+      id: s.stepId || String(idx),
+      title: s.title || '',
+      status: s.status === 'RUNNING' ? 'loading' : s.status === 'ERROR' ? 'error' : 'success'
+    }))
+    const citations = safeParseJsonArray(m.citations)
+    return {
+      key: m.id,
+      role: m.role === 'USER' ? 'user' : 'assistant',
+      placement: m.role === 'USER' ? 'end' : 'start',
+      content: m.content || '',
+      isMarkdown: m.role !== 'USER',
+      thinkingContent: m.thinking_content || '',
+      thinkingStatus: 'end' as ThinkingUiStatus,
+      thinkingExpanded: false,
+      thoughtSteps,
+      citations
+    }
+  })
 }
 
 function createNewSession() {
@@ -386,6 +431,7 @@ async function handleSend() {
     await streamChat(
       {
         sessionId: currentSessionId.value,
+        agentAppId: selectedAgentAppId.value,
         message: text,
         modelId: selectedModelId.value,
         enableWebSearch: enableWebSearch.value,
@@ -532,7 +578,7 @@ watch(
 
 onMounted(async () => {
   try {
-    const [mList, sList, kbList, skills] = await Promise.all([
+    const [mList, sList, kbList, skills, appList] = await Promise.all([
       modelApi.listModels().catch((e: any) => {
         showApiError(e, '加载对话模型失败')
         return []
@@ -542,12 +588,14 @@ onMounted(async () => {
         return []
       }),
       kbApi.listKbs().catch(() => []),
-      skillsApi.listAuthorizedSkills().catch(() => [])
+      skillsApi.listAuthorizedSkills().catch(() => []),
+      agentAppApi.listWorkspaceApps().catch(() => [] as AgentAppItem[])
     ])
     models.value = mList
     sessions.value = sList
     knowledgeBases.value = kbList
     authorizedSkills.value = skills
+    workspaceApps.value = appList
     selectedModelId.value = resolvePreferredChatModelId()
     workspaceReady.value = true
 
@@ -619,9 +667,20 @@ onBeforeUnmount(() => {
           <span>{{ embedded ? '当前对话' : '通用自主 Agent 工作台' }}</span>
         </div>
         <div style="display: flex; align-items: center; gap: 10px">
-          <el-select v-model="selectedModelId" placeholder="选择对话模型" style="width: 260px" @change="handleModelChange">
+          <el-select
+            v-if="workspaceApps.length > 0"
+            v-model="selectedAgentAppId"
+            clearable
+            placeholder="通用助手（可切换应用）"
+            style="width: 210px"
+            @change="handleAgentAppChange"
+          >
+            <el-option v-for="app in workspaceApps" :key="app.id" :label="app.name" :value="app.id" />
+          </el-select>
+          <el-select v-model="selectedModelId" placeholder="选择对话模型" style="width: 240px" @change="handleModelChange">
             <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name} [${m.provider_type}]`" :value="m.id" />
           </el-select>
+          <el-button size="small" :icon="CollectionTag" @click="memoryDrawerRef?.open()">我的记忆</el-button>
         </div>
       </header>
 
@@ -757,6 +816,7 @@ onBeforeUnmount(() => {
         />
       </footer>
     </main>
+    <MemoryDrawer ref="memoryDrawerRef" />
   </div>
 </template>
 

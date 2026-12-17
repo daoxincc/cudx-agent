@@ -2,11 +2,14 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { kbApi } from '../../../api/kb'
+import type { ModelDefinition } from '../../../api/model'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
 
 const props = defineProps<{
   chunkStrategyOptions: Array<{ label: string; value: string }>
+  embeddingModels: ModelDefinition[]
+  rerankModels: ModelDefinition[]
 }>()
 
 const emit = defineEmits<{
@@ -19,6 +22,8 @@ const submitting = ref(false)
 const form = reactive({
   name: '',
   description: '',
+  embeddingModelId: '',
+  rerankModelId: '',
   chunkStrategy: 'RECURSIVE',
   chunkDelimiter: '',
   chunkSize: 800,
@@ -28,6 +33,8 @@ const form = reactive({
 function openCreate() {
   form.name = ''
   form.description = ''
+  form.embeddingModelId = ''
+  form.rerankModelId = ''
   form.chunkStrategy = 'RECURSIVE'
   form.chunkDelimiter = ''
   form.chunkSize = 800
@@ -44,6 +51,8 @@ async function handleSubmit() {
     const created = await kbApi.createKb({
       name: form.name.trim(),
       description: form.description.trim(),
+      embeddingModelId: form.embeddingModelId || null,
+      rerankModelId: form.rerankModelId || null,
       chunkStrategy: form.chunkStrategy,
       chunkDelimiter: form.chunkDelimiter,
       chunkSize: form.chunkSize,
@@ -63,13 +72,23 @@ defineExpose({ openCreate })
 </script>
 
 <template>
-  <CudxDialog v-model="visible" title="新建知识库" width="480px">
-    <el-form :model="form" label-width="96px">
+  <CudxDialog v-model="visible" title="新建知识库" width="520px">
+    <el-form :model="form" label-width="102px">
       <el-form-item label="知识库名称" required>
         <el-input v-model="form.name" placeholder="如 产品文档 / 技术规范" />
       </el-form-item>
       <el-form-item label="描述">
         <el-input v-model="form.description" placeholder="可选，简要说明知识库用途" />
+      </el-form-item>
+      <el-form-item label="向量模型">
+        <el-select v-model="form.embeddingModelId" clearable placeholder="默认使用租户默认向量模型" style="width: 100%">
+          <el-option v-for="m in props.embeddingModels" :key="m.id" :label="m.display_name" :value="m.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="精排模型">
+        <el-select v-model="form.rerankModelId" clearable placeholder="可选，检索精排模型" style="width: 100%">
+          <el-option v-for="m in props.rerankModels" :key="m.id" :label="m.display_name" :value="m.id" />
+        </el-select>
       </el-form-item>
       <el-form-item label="切块方案">
         <el-select v-model="form.chunkStrategy" style="width: 100%">

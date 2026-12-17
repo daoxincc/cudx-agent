@@ -28,6 +28,14 @@
         </dependency>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-platform-admin-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-file-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
             <artifactId>cudx-audit-api</artifactId>
         </dependency>
         <dependency>
@@ -51,6 +59,12 @@
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
             <version>3.0.4</version>
+        </dependency>
+        <!-- Office 文档解析（docx / xlsx / pptx） -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.4.0</version>
         </dependency>
         <!-- HTML 解析与纯 Java 网页抓取降级清洗 -->
         <dependency>
