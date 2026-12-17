@@ -15,8 +15,9 @@ import java.util.UUID;
 public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity> {
 
     /**
-     * 查询所有模型定义并关联供应商基础信息（默认模型优先，按创建时间倒序）。
+     * 按租户查询所有模型定义并关联供应商基础信息（默认模型优先，按创建时间倒序）。
      *
+     * @param tenantId 租户标识
      * @return 模型定义视图列表
      */
     @Select("""
@@ -25,13 +26,15 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
                    d.supports_thinking, d.context_window, d.is_default, d.enabled
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
+            WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
             ORDER BY d.is_default DESC, d.created_at DESC
             """)
-    List<Map<String, Object>> selectModelsWithProvider();
+    List<Map<String, Object>> selectModelsWithProvider(@Param("tenantId") String tenantId);
 
     /**
-     * 按模型定义 ID 查询启用状态的运行期模型配置行。
+     * 按租户与模型定义 ID 查询启用状态的运行期模型配置行。
      *
+     * @param tenantId          租户标识
      * @param modelDefinitionId 模型定义 ID
      * @return 匹配记录列表
      */
@@ -40,13 +43,16 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
                    d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking, d.context_window
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
-            WHERE d.id = #{modelDefinitionId} AND d.enabled = TRUE AND p.enabled = TRUE
+            WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
+              AND d.id = #{modelDefinitionId} AND d.enabled = TRUE AND p.enabled = TRUE
             """)
-    List<Map<String, Object>> selectRuntimeConfigById(@Param("modelDefinitionId") UUID modelDefinitionId);
+    List<Map<String, Object>> selectRuntimeConfigById(@Param("tenantId") String tenantId,
+                                                      @Param("modelDefinitionId") UUID modelDefinitionId);
 
     /**
-     * 查询默认启用的 CHAT 类型运行期模型配置行。
+     * 按租户查询默认启用的 CHAT 类型运行期模型配置行。
      *
+     * @param tenantId 租户标识
      * @return 默认模型配置列表（至多 1 条）
      */
     @Select("""
@@ -54,9 +60,10 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
                    d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking, d.context_window
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
-            WHERE d.model_type = 'CHAT' AND d.enabled = TRUE AND p.enabled = TRUE
+            WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
+              AND d.model_type = 'CHAT' AND d.enabled = TRUE AND p.enabled = TRUE
             ORDER BY d.is_default DESC, d.created_at ASC
             LIMIT 1
             """)
-    List<Map<String, Object>> selectDefaultChatRuntimeConfig();
+    List<Map<String, Object>> selectDefaultChatRuntimeConfig(@Param("tenantId") String tenantId);
 }

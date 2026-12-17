@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
@@ -13,8 +14,9 @@ import java.util.Map;
 public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
 
     /**
-     * 查询所有知识库列表并附带文档数与切片总数统计。
+     * 按租户查询知识库列表并附带文档数与切片总数统计。
      *
+     * @param tenantId 租户标识
      * @return 知识库统计列表
      */
     @Select("""
@@ -23,7 +25,8 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
                    (SELECT COUNT(*) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS doc_count,
                    (SELECT COALESCE(SUM(d.chunk_count), 0) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS total_chunks
             FROM retrieval.knowledge_base kb
+            WHERE kb.tenant_id = #{tenantId}
             ORDER BY kb.created_at DESC
             """)
-    List<Map<String, Object>> selectKnowledgeBasesWithStats();
+    List<Map<String, Object>> selectKnowledgeBasesWithStats(@Param("tenantId") String tenantId);
 }

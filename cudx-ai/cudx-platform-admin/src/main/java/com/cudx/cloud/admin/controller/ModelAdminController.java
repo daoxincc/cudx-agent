@@ -3,7 +3,6 @@ package com.cudx.cloud.admin.controller;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.security.RequirePermission;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -103,17 +102,5 @@ public class ModelAdminController {
     public R<Void> deleteModel(@PathVariable("id") UUID id) {
         modelAdminService.deleteModel(id);
         return R.ok();
-    }
-
-    /** 供 Agent 运行时获取默认对话模型配置 */
-    @GetMapping("/runtime/default")
-    public R<ModelRuntimeConfig> getDefaultRuntimeConfig() {
-        return R.ok(modelAdminService.resolveRuntimeConfig(null));
-    }
-
-    /** 供 Agent 运行时按 ID 获取指定模型配置 */
-    @GetMapping("/runtime/{id}")
-    public R<ModelRuntimeConfig> getRuntimeConfig(@PathVariable("id") UUID id) {
-        return R.ok(modelAdminService.resolveRuntimeConfig(id));
     }
 }

@@ -18,6 +18,12 @@ public class DocumentFileEntity {
     /** 文档主键 ID */
     @TableId(type = IdType.INPUT)
     private UUID id;
+    /** 租户标识 */
+    private String tenantId;
+    /** 归属组织 ID */
+    private UUID orgId;
+    /** 上传人用户 ID */
+    private String userId;
     /** 所属知识库 ID（临时会话附件可为空） */
     private UUID kbId;
     /** 关联会话 ID（全局知识库文档可为空） */

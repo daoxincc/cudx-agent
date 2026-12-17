@@ -1,6 +1,9 @@
 package com.cudx.cloud.runtime.model;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
@@ -35,19 +38,35 @@ public class DynamicChatModelFactory {
     }
 
     /**
-     * 通过 Nacos 服务发现与声明式 HTTP Interface 向 cudx-platform-admin 查询运行期模型配置。
+     * 按租户向内部模型治理服务查询运行期模型配置。
      *
-     * @param modelDefinitionId 指定模型 ID；为空时获取平台默认对话模型
+     * @param modelDefinitionId 指定模型 ID；为空时获取当前租户默认对话模型
+     * @param tenantId          租户标识
+     * @return 运行期模型配置
+     */
+    public ModelRuntimeConfig fetchRuntimeConfig(UUID modelDefinitionId, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.unauthorized("缺少租户上下文，无法解析模型配置");
+        }
+        R<ModelRuntimeConfig> resp = modelDefinitionId != null
+                ? adminClient.getRuntimeConfig(modelDefinitionId, tenantId.trim())
+                : adminClient.getDefaultRuntimeConfig(tenantId.trim());
+        if (resp == null || resp.data() == null) {
+            throw new IllegalStateException("无法获取当前租户可用的对话模型配置");
+        }
+        return resp.data();
+    }
+
+    /**
+     * 使用当前线程上下文租户查询运行期模型配置。
+     *
+     * @param modelDefinitionId 指定模型 ID；为空时获取当前租户默认对话模型
      * @return 运行期模型配置
      */
     public ModelRuntimeConfig fetchRuntimeConfig(UUID modelDefinitionId) {
-        R<ModelRuntimeConfig> resp = modelDefinitionId != null
-                ? adminClient.getRuntimeConfig(modelDefinitionId)
-                : adminClient.getDefaultRuntimeConfig();
-        if (resp == null || resp.data() == null) {
-            throw new IllegalStateException("Failed to resolve model runtime config from cudx-platform-admin");
-        }
-        return resp.data();
+        UserContext ctx = UserContextHolder.get();
+        String tenantId = ctx != null ? ctx.tenantId() : null;
+        return fetchRuntimeConfig(modelDefinitionId, tenantId);
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.cudx.cloud.retrieval.client;
 
+import com.cudx.cloud.common.security.UrlSafetyValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -60,7 +61,14 @@ public class RerankClient {
         if (documents == null || documents.isEmpty()) {
             return Map.of();
         }
-        String targetUrl = (overrideUrl != null && !overrideUrl.isBlank()) ? overrideUrl.trim() : defaultRerankUrl;
+        boolean hasOverride = overrideUrl != null && !overrideUrl.isBlank();
+        String trimmedOverride = hasOverride ? overrideUrl.trim() : null;
+        boolean usingCustomOverride = hasOverride && !trimmedOverride.equals(defaultRerankUrl);
+        String targetUrl = hasOverride ? trimmedOverride : defaultRerankUrl;
+        if (usingCustomOverride) {
+            // 严禁用户传入内网/回环/元数据地址，防止 SSRF 与内网探测
+            targetUrl = UrlSafetyValidator.validateExternalUrl(targetUrl).toString();
+        }
         boolean isOpenAiLikeV1 = targetUrl.contains("/v1/rerank");
 
         // 根据目标端点自动选择 TEI 或 Jina/Cohere 兼容请求体
@@ -71,7 +79,8 @@ public class RerankClient {
         RestClient.RequestBodySpec req = restClient.post()
                 .uri(targetUrl)
                 .contentType(MediaType.APPLICATION_JSON);
-        if (defaultRerankApiKey != null && !defaultRerankApiKey.isBlank()) {
+        // 仅在访问服务端受控默认精排地址时附加服务端 API Key，严禁向自定义地址透传密钥
+        if (!usingCustomOverride && defaultRerankApiKey != null && !defaultRerankApiKey.isBlank()) {
             req = req.header("Authorization", "Bearer " + defaultRerankApiKey);
         }
 

@@ -1,5 +1,6 @@
 package com.cudx.cloud.retrieval.service.impl;
 
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
 import cn.hutool.core.bean.copier.CopyOptions;
@@ -34,10 +35,12 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -107,12 +110,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.objectMapper = objectMapper;
     }
 
-    /** 查询所有知识库及其切块策略、文档/切片统计（受当前激活组织数据权限约束） */
+    /** 查询当前租户与激活组织数据权限范围内的全部知识库及其文档/切片统计 */
     @Override
     public List<Map<String, Object>> listKnowledgeBases() {
-        List<Map<String, Object>> all = kbMapper.selectKnowledgeBasesWithStats();
-        UserContext ctx = UserContextHolder.get();
-        if (ctx == null || !ctx.isAuthenticated() || ctx.canAccessAllOrgs()) {
+        UserContext ctx = requireUser();
+        List<Map<String, Object>> all = kbMapper.selectKnowledgeBasesWithStats(ctx.tenantId());
+        if (ctx.canAccessAllOrgs()) {
             return all;
         }
         Set<UUID> allowedOrgs = ctx.allowedOrgUuids();
@@ -131,18 +134,18 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }).toList();
     }
 
-    /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符，并自动归属当前激活组织） */
+    /** 新建知识库（支持指定分块策略、块大小、重叠长度与自定义分隔符，并自动归属当前租户与激活组织） */
     @Override
     public UUID createKnowledgeBase(CreateKbCommand cmd) {
+        UserContext ctx = requireUser();
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
-        UserContext ctx = UserContextHolder.get();
         KnowledgeBaseEntity entity = new KnowledgeBaseEntity();
         CudxBeanUtil.copyProperties(cmd, entity, CopyOptions.create().setIgnoreNullValue(true));
         entity.setId(id);
-        entity.setTenantId(ctx != null && ctx.tenantId() != null ? ctx.tenantId() : "default");
+        entity.setTenantId(ctx.tenantId());
         entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
-        entity.setUserId(ctx != null && ctx.isAuthenticated() ? ctx.userId() : "default_user");
+        entity.setUserId(ctx.userId());
         entity.setDescription(cmd.description() != null ? cmd.description() : "");
         entity.setChunkStrategy(normalizeStrategy(cmd.chunkStrategy()));
         entity.setChunkDelimiter(cmd.chunkDelimiter() != null ? cmd.chunkDelimiter() : "");
@@ -157,12 +160,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /** 更新知识库切块策略与参数 */
     @Override
     public void updateKnowledgeBaseConfig(UUID kbId, UpdateKbConfigCommand cmd) {
-        KnowledgeBaseEntity existing = kbMapper.selectById(kbId);
-        if (existing != null) {
-            DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getUserId());
-        }
+        UserContext ctx = requireUser();
+        requireAccessibleKb(kbId, ctx);
         LambdaUpdateWrapper<KnowledgeBaseEntity> uw = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
+                .eq(KnowledgeBaseEntity::getTenantId, ctx.tenantId())
                 .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now());
         if (cmd.chunkStrategy() != null) uw.set(KnowledgeBaseEntity::getChunkStrategy, normalizeStrategy(cmd.chunkStrategy()));
         if (cmd.chunkDelimiter() != null) uw.set(KnowledgeBaseEntity::getChunkDelimiter, cmd.chunkDelimiter());
@@ -175,40 +177,54 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteKnowledgeBase(UUID kbId) {
-        KnowledgeBaseEntity existing = kbMapper.selectById(kbId);
-        if (existing != null) {
-            DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getUserId());
-        }
+        UserContext ctx = requireUser();
+        requireAccessibleKb(kbId, ctx);
         chunkMapper.deleteByKbId(kbId);
-        docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>().eq(DocumentFileEntity::getKbId, kbId));
-        kbMapper.deleteById(kbId);
+        docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
+                .eq(DocumentFileEntity::getKbId, kbId)
+                .eq(DocumentFileEntity::getTenantId, ctx.tenantId()));
+        kbMapper.delete(new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                .eq(KnowledgeBaseEntity::getId, kbId)
+                .eq(KnowledgeBaseEntity::getTenantId, ctx.tenantId()));
     }
 
-    /** 查询指定知识库下的文档列表 */
+    /** 查询指定知识库下的文档列表（强校验租户与组织数据权限） */
     @Override
     public List<Map<String, Object>> listDocuments(UUID kbId) {
+        UserContext ctx = requireUser();
+        requireAccessibleKb(kbId, ctx);
         return docMapper.selectDocumentsByKbId(kbId);
     }
 
-    /** 查询指定文档的完整切片列表（含字符数、向量化状态及父子分块元信息） */
+    /** 查询指定文档的完整切片列表（强校验文档归属的知识库或会话权限） */
     @Override
     public List<Map<String, Object>> listChunks(UUID docId) {
+        UserContext ctx = requireUser();
+        requireAccessibleDoc(docId, ctx);
         return chunkMapper.selectChunksByDocId(docId);
     }
 
-    /** 删除指定文档，并在应用层事务内级联清理其全部切片 */
+    /** 删除指定文档，并在应用层事务内级联清理其全部切片（强校验文档权限） */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteDocument(UUID docId) {
+        UserContext ctx = requireUser();
+        requireAccessibleDoc(docId, ctx);
         chunkMapper.deleteByDocId(docId);
-        docMapper.deleteById(docId);
+        docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
+                .eq(DocumentFileEntity::getId, docId)
+                .eq(DocumentFileEntity::getTenantId, ctx.tenantId()));
     }
 
     /**
      * 上传并同步解析、按策略切片、批量向量化一篇文档。
+     * <p>
+     * 上传至知识库时强制校验 {@code kb:manage}/{@code kb:create} 权限及知识库数据权限；
+     * 上传为会话临时附件时绑定当前用户与租户隔离。
      */
     @Override
     public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req) {
+        UserContext ctx = requireUser();
         UploadDocumentRequest opt = req != null ? req : new UploadDocumentRequest();
         UUID kbId = opt.getKbId();
         UUID sessionId = opt.getSessionId();
@@ -226,15 +242,18 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         String delimiter = "";
         int chunkSize = 800;
         int chunkOverlap = 120;
+        UUID ownerOrgId = ctx.activeOrgUuid();
 
         if (kbId != null) {
-            KnowledgeBaseEntity kb = kbMapper.selectById(kbId);
-            if (kb != null) {
-                if (kb.getChunkStrategy() != null && !kb.getChunkStrategy().isBlank()) strategy = kb.getChunkStrategy();
-                if (kb.getChunkDelimiter() != null) delimiter = kb.getChunkDelimiter();
-                if (kb.getChunkSize() != null) chunkSize = kb.getChunkSize();
-                if (kb.getChunkOverlap() != null) chunkOverlap = kb.getChunkOverlap();
+            if (!ctx.admin() && !ctx.hasAnyPermission("kb:manage", "kb:create")) {
+                throw BusinessException.forbidden("缺少知识库文档上传权限（需要 kb:manage 或 kb:create）");
             }
+            KnowledgeBaseEntity kb = requireAccessibleKb(kbId, ctx);
+            ownerOrgId = kb.getOrgId();
+            if (kb.getChunkStrategy() != null && !kb.getChunkStrategy().isBlank()) strategy = kb.getChunkStrategy();
+            if (kb.getChunkDelimiter() != null) delimiter = kb.getChunkDelimiter();
+            if (kb.getChunkSize() != null) chunkSize = kb.getChunkSize();
+            if (kb.getChunkOverlap() != null) chunkOverlap = kb.getChunkOverlap();
         }
         // 支持单次上传覆盖分块配置
         if (overrideStrategy != null && !overrideStrategy.isBlank()) strategy = normalizeStrategy(overrideStrategy);
@@ -245,6 +264,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         OffsetDateTime now = OffsetDateTime.now();
         DocumentFileEntity docEntity = new DocumentFileEntity();
         docEntity.setId(docId);
+        docEntity.setTenantId(ctx.tenantId());
+        docEntity.setOrgId(ownerOrgId);
+        docEntity.setUserId(ctx.userId());
         docEntity.setKbId(kbId);
         docEntity.setSessionId(sessionId);
         docEntity.setFileName(fileName);
@@ -287,7 +309,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                             "parentContent", pc.parentContent()
                     ));
                     chunkMapper.insertParentChildChunk(new DocumentChunkMapper.ChunkInsertParam(
-                            UuidV7Util.nextId(), kbId, docId, sessionId, i, pc.childContent(), metaJson, vecLiteral));
+                            UuidV7Util.nextId(), ctx.tenantId(), ownerOrgId, kbId, docId, sessionId,
+                            i, pc.childContent(), metaJson, vecLiteral));
                 }
             } else {
                 List<String> chunks = parsingService.chunkText(
@@ -302,7 +325,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                         embeddedCount++;
                     }
                     chunkMapper.insertStandardChunk(new DocumentChunkMapper.ChunkInsertParam(
-                            UuidV7Util.nextId(), kbId, docId, sessionId, i, chunkContent, null, vecLiteral));
+                            UuidV7Util.nextId(), ctx.tenantId(), ownerOrgId, kbId, docId, sessionId,
+                            i, chunkContent, null, vecLiteral));
                 }
             }
 
@@ -358,13 +382,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /**
-     * 执行带完整分项得分与阶段耗时的 Hybrid RAG 混合检索（支持可选 Rerank 精排）。
+     * 执行带完整分项得分与阶段耗时的 Hybrid RAG 混合检索（强制租户与组织数据权限过滤，支持可选 Rerank 精排）。
      */
     @Override
     public Map<String, Object> hybridSearchDetailed(HybridSearchQuery req) {
+        UserContext ctx = requireUser();
         String query = req.query();
-        List<UUID> kbIds = req.kbIds();
-        List<UUID> docIds = req.docIds();
         UUID sessionId = req.sessionId();
         int topK = req.topK();
         boolean enableRerank = req.enableRerank();
@@ -373,6 +396,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (query == null || query.isBlank()) {
             return Map.of("items", List.of(), "metrics", Map.of("totalMs", 0L));
         }
+
+        // 0. 解析当前用户在租户与组织数据权限下真正有权检索的知识库与文档范围，严禁跨库/跨租户召回
+        AuthorizedSearchScope scope = resolveAuthorizedSearchScope(ctx, req);
+        if (scope.isEmpty()) {
+            return Map.of("items", List.of(), "metrics", Map.of("totalMs", System.currentTimeMillis() - totalStart));
+        }
+        List<UUID> effectiveKbIds = scope.kbIds();
+        List<UUID> effectiveDocIds = scope.docIds();
+
         int limit = Math.max(1, Math.min(topK, 20));
         int candidateLimit = Math.max(limit * 3, 12);
 
@@ -390,7 +422,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             }
             long t1 = System.currentTimeMillis();
             List<Map<String, Object>> rows = chunkMapper.searchByVector(new DocumentChunkMapper.VectorSearchParam(
-                    queryVec, kbIds, docIds, sessionId, candidateLimit));
+                    ctx.tenantId(), ctx.userId(), queryVec, effectiveKbIds, effectiveDocIds, sessionId, candidateLimit));
             vectorMs[0] = System.currentTimeMillis() - t1;
             return rows;
         }, virtualExecutor);
@@ -398,7 +430,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         CompletableFuture<List<Map<String, Object>>> kwFuture = CompletableFuture.supplyAsync(() -> {
             long t0 = System.currentTimeMillis();
             List<Map<String, Object>> rows = chunkMapper.searchByKeyword(new DocumentChunkMapper.KeywordSearchParam(
-                    query, "%" + query + "%", kbIds, docIds, sessionId, candidateLimit));
+                    ctx.tenantId(), ctx.userId(), query, "%" + query + "%", effectiveKbIds, effectiveDocIds, sessionId, candidateLimit));
             keywordMs[0] = System.currentTimeMillis() - t0;
             return rows;
         }, virtualExecutor);
@@ -514,6 +546,117 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         metrics.put("rerankMessage", rerankMessage);
 
         return Map.of("items", resultItems, "metrics", metrics);
+    }
+
+    /**
+     * 获取当前已认证用户上下文，缺失登录态或租户标识时按 Fail-Closed 策略拒绝访问。
+     *
+     * @return 当前用户上下文
+     */
+    private UserContext requireUser() {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
+            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+        }
+        return ctx;
+    }
+
+    /**
+     * 校验目标知识库存在、属于当前租户且满足当前用户的数据权限范围。
+     *
+     * @param kbId 知识库 ID
+     * @param ctx  当前用户上下文
+     * @return 校验通过的知识库实体
+     */
+    private KnowledgeBaseEntity requireAccessibleKb(UUID kbId, UserContext ctx) {
+        KnowledgeBaseEntity kb = kbMapper.selectById(kbId);
+        if (kb == null || !Objects.equals(ctx.tenantId(), kb.getTenantId())) {
+            throw BusinessException.notFound("知识库不存在或无权访问");
+        }
+        DataScopeValidator.assertCanAccess(kb.getOrgId(), kb.getUserId());
+        return kb;
+    }
+
+    /**
+     * 校验目标文档存在、属于当前租户且当前用户有权访问其所属知识库或临时会话。
+     *
+     * @param docId 文档 ID
+     * @param ctx   当前用户上下文
+     * @return 校验通过的文档实体
+     */
+    private DocumentFileEntity requireAccessibleDoc(UUID docId, UserContext ctx) {
+        DocumentFileEntity doc = docMapper.selectById(docId);
+        if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
+            throw BusinessException.notFound("文档不存在或无权访问");
+        }
+        if (doc.getKbId() != null) {
+            requireAccessibleKb(doc.getKbId(), ctx);
+        } else if (!ctx.admin() && !Objects.equals(ctx.userId(), doc.getUserId())) {
+            throw BusinessException.forbidden("无权访问其他用户的会话临时附件");
+        }
+        return doc;
+    }
+
+    /**
+     * 计算当前用户在本次检索中真正有权访问的知识库 ID 与文档 ID 集合（取请求范围与权限范围交集）。
+     *
+     * @param ctx 当前用户上下文
+     * @param req 混合检索请求
+     * @return 已授权检索范围
+     */
+    private AuthorizedSearchScope resolveAuthorizedSearchScope(UserContext ctx, HybridSearchQuery req) {
+        Set<UUID> authorizedKbSet = new HashSet<>();
+        for (Map<String, Object> row : listKnowledgeBases()) {
+            Object rawId = row.get("id");
+            if (rawId instanceof UUID u) {
+                authorizedKbSet.add(u);
+            } else if (rawId != null) {
+                authorizedKbSet.add(UUID.fromString(rawId.toString()));
+            }
+        }
+
+        List<UUID> reqKbIds = req.kbIds();
+        List<UUID> reqDocIds = req.docIds();
+        boolean hasReqKb = reqKbIds != null && !reqKbIds.isEmpty();
+        boolean hasReqDoc = reqDocIds != null && !reqDocIds.isEmpty();
+
+        List<UUID> effectiveKbIds;
+        if (hasReqKb) {
+            effectiveKbIds = reqKbIds.stream().filter(authorizedKbSet::contains).distinct().toList();
+        } else if (!hasReqDoc && req.sessionId() == null) {
+            effectiveKbIds = new ArrayList<>(authorizedKbSet);
+        } else {
+            effectiveKbIds = List.of();
+        }
+
+        List<UUID> effectiveDocIds = List.of();
+        if (hasReqDoc) {
+            List<DocumentFileEntity> docs = docMapper.selectList(new LambdaQueryWrapper<DocumentFileEntity>()
+                    .eq(DocumentFileEntity::getTenantId, ctx.tenantId())
+                    .in(DocumentFileEntity::getId, reqDocIds));
+            effectiveDocIds = docs.stream()
+                    .filter(doc -> (doc.getKbId() != null && authorizedKbSet.contains(doc.getKbId()))
+                            || (doc.getKbId() == null && (ctx.admin() || Objects.equals(ctx.userId(), doc.getUserId()))))
+                    .map(DocumentFileEntity::getId)
+                    .distinct()
+                    .toList();
+        }
+        return new AuthorizedSearchScope(effectiveKbIds, effectiveDocIds, req.sessionId());
+    }
+
+    /**
+     * 已授权的检索过滤范围对象。
+     *
+     * @param kbIds     已授权知识库 ID 列表
+     * @param docIds    已授权文档 ID 列表
+     * @param sessionId 当前会话 ID（可为空）
+     */
+    private record AuthorizedSearchScope(List<UUID> kbIds, List<UUID> docIds, UUID sessionId) {
+        boolean isEmpty() {
+            return (kbIds == null || kbIds.isEmpty())
+                    && (docIds == null || docIds.isEmpty())
+                    && sessionId == null;
+        }
     }
 
     /**

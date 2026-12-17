@@ -3,31 +3,35 @@ package com.cudx.cloud.api.admin.client;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.api.R;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 
 import java.util.UUID;
 
 /**
- * 平台模型治理服务（{@code cudx-platform-admin}）声明式 HTTP 接口客户端。
+ * 平台模型治理服务（{@code cudx-platform-admin}）声明式内部 HTTP 接口客户端。
  */
-@HttpExchange("http://cudx-platform-admin/api/v1/models/runtime")
+@HttpExchange("http://cudx-platform-admin/api/v1/models/internal")
 public interface PlatformAdminClient {
 
     /**
-     * 根据模型 ID 获取指定模型的运行时配置。
+     * 根据模型 ID 与租户标识获取指定模型的运行时配置。
      *
-     * @param id 模型配置 ID
+     * @param id       模型配置 ID
+     * @param tenantId 租户标识
      * @return 包含模型运行时配置的统一响应对象
      */
-    @GetExchange("/{id}")
-    R<ModelRuntimeConfig> getRuntimeConfig(@PathVariable("id") UUID id);
+    @GetExchange("/runtime/{id}")
+    R<ModelRuntimeConfig> getRuntimeConfig(@PathVariable("id") UUID id,
+                                           @RequestParam("tenantId") String tenantId);
 
     /**
-     * 获取平台默认启用的模型运行时配置。
+     * 获取指定租户默认启用的模型运行时配置。
      *
+     * @param tenantId 租户标识
      * @return 包含默认模型运行时配置的统一响应对象
      */
-    @GetExchange("/default")
-    R<ModelRuntimeConfig> getDefaultRuntimeConfig();
+    @GetExchange("/runtime/default")
+    R<ModelRuntimeConfig> getDefaultRuntimeConfig(@RequestParam("tenantId") String tenantId);
 }

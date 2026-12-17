@@ -88,10 +88,11 @@ public interface ModelAdminService {
     List<String> syncOllamaModels(UUID providerId);
 
     /**
-     * 解析运行期模型完整配置。
+     * 按租户解析运行期模型完整配置（仅供内部微服务调用）。
      *
-     * @param modelDefinitionId 指定模型定义 ID；为空时解析默认启用的 CHAT 模型
+     * @param modelDefinitionId 指定模型定义 ID；为空时解析该租户默认启用的 CHAT 模型
+     * @param tenantId          租户标识
      * @return 运行期模型配置
      */
-    ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId);
+    ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId, String tenantId);
 }

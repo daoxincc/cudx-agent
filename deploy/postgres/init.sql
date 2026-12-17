@@ -290,6 +290,9 @@ CREATE INDEX IF NOT EXISTS idx_kb_tenant_org
 
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id        UUID,
+    user_id       VARCHAR(64)  NOT NULL DEFAULT 'default_user',
     kb_id         UUID,
     session_id    UUID, -- 临时对话附件关联会话 ID（全局知识库文档为空）
     file_name     VARCHAR(256) NOT NULL,
@@ -304,6 +307,12 @@ CREATE TABLE IF NOT EXISTS retrieval.document_file (
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(64) NOT NULL DEFAULT 'default';
+ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE retrieval.document_file ADD COLUMN IF NOT EXISTS user_id VARCHAR(64) NOT NULL DEFAULT 'default_user';
+
+CREATE INDEX IF NOT EXISTS idx_doc_file_tenant_kb
+    ON retrieval.document_file(tenant_id, kb_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_doc_file_kb
     ON retrieval.document_file(kb_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_doc_file_session
@@ -311,6 +320,8 @@ CREATE INDEX IF NOT EXISTS idx_doc_file_session
 
 CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
     id          UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id   VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id      UUID,
     kb_id       UUID,
     doc_id      UUID        NOT NULL,
     session_id  UUID,
@@ -322,6 +333,11 @@ CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(64) NOT NULL DEFAULT 'default';
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS org_id UUID;
+
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_tenant_kb
+    ON retrieval.document_chunk(tenant_id, kb_id);
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_doc
     ON retrieval.document_chunk(doc_id, chunk_index ASC);
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_kb

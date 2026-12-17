@@ -1,6 +1,7 @@
 package com.cudx.cloud.runtime.controller;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
@@ -36,7 +37,6 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -47,6 +47,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -69,8 +70,11 @@ public class AgentChatController {
     private final AuditReporter auditReporter;
     private final int contextMaxMessages;
     private final int contextMaxChars;
+    /** 运行中流式任务句柄与归属元信息，用于防止跨用户中止他人生成任务 */
+    private record ActiveRun(String tenantId, String userId, Disposable disposable) {}
+
     /** 记录运行中的流式订阅句柄，支持前端按 runId 主动停止生成 */
-    private final Map<String, Disposable> activeRuns = new ConcurrentHashMap<>();
+    private final Map<String, ActiveRun> activeRuns = new ConcurrentHashMap<>();
 
     /**
      * 构造 Agent 对话与会话管理控制器。
@@ -181,12 +185,24 @@ public class AgentChatController {
         return R.ok(sessionService.getSessionTokenUsage(id));
     }
 
-    /** 主动中止指定 runId 对应的流式生成任务 */
+    /** 主动中止指定 runId 对应的流式生成任务（强校验任务归属，禁止跨用户中止） */
     @PostMapping("/chat/{runId}/cancel")
     public R<Void> cancelRun(@PathVariable("runId") String runId) {
-        Disposable disposable = activeRuns.remove(runId);
-        if (disposable != null && !disposable.isDisposed()) {
-            disposable.dispose();
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated()) {
+            throw BusinessException.unauthorized("未登录或会话上下文缺失");
+        }
+        ActiveRun active = activeRuns.get(runId);
+        if (active != null) {
+            boolean sameOwner = Objects.equals(ctx.tenantId(), active.tenantId())
+                    && Objects.equals(ctx.userId(), active.userId());
+            if (!sameOwner && !ctx.admin()) {
+                throw BusinessException.forbidden("无权中止其他用户的对话生成任务");
+            }
+            ActiveRun removed = activeRuns.remove(runId);
+            if (removed != null && removed.disposable() != null && !removed.disposable().isDisposed()) {
+                removed.disposable().dispose();
+            }
         }
         return R.ok();
     }
@@ -195,25 +211,28 @@ public class AgentChatController {
      * 发起 SSE 流式对话。
      * <p>
      * 依次推送 {@code ack}（服务端签收回执）-> {@code meta} -> {@code thought_step} -> {@code text_delta} -> {@code done/error} 事件，
-     * 使用 JDK 21 虚拟线程异步驱动，避免阻塞 Web 容器线程。
+     * 使用 JDK 21 虚拟线程异步驱动并透传 {@link UserContext}，避免阻塞 Web 容器线程。
      */
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamChat(
-            @RequestHeader(value = "X-User-Roles", required = false) String userRoles,
-            @RequestBody ChatStreamRequest req) {
+    public SseEmitter streamChat(@RequestBody ChatStreamRequest req) {
+        final UserContext auditUser = UserContextHolder.get();
+        if (auditUser == null || !auditUser.isAuthenticated() || auditUser.tenantId() == null || auditUser.tenantId().isBlank()) {
+            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+        }
+        final String userRoles = auditUser.roles() != null ? String.join(",", auditUser.roles()) : "";
         SseEmitter emitter = new SseEmitter(600_000L);
         String runId = UuidV7Util.nextIdString();
         Instant receivedAt = Instant.now();
         final String auditTraceId = AuditReporter.resolveCurrentTraceId();
-        final UserContext auditUser = UserContextHolder.get();
-        final String auditActorId = auditUser != null ? auditUser.userId() : null;
-        final String auditActorName = auditUser != null && auditUser.username() != null ? auditUser.username() : "anonymous";
-        final String auditTenantId = auditUser != null && auditUser.tenantId() != null ? auditUser.tenantId() : "default";
+        final String auditActorId = auditUser.userId();
+        final String auditActorName = auditUser.username() != null ? auditUser.username() : auditUser.userId();
+        final String auditTenantId = auditUser.tenantId().trim();
 
-        // 首次发送消息时自动创建会话并截取前 24 字作为标题；已有会话则同步最新选择的模型绑定
+        // 首次发送消息时自动创建会话并截取前 24 字作为标题；已有会话必须先校验归属防水平越权
         UUID sessionId;
         if (req.sessionId() != null) {
             sessionId = req.sessionId();
+            sessionService.assertSessionOwned(sessionId);
             if (req.modelId() != null) {
                 sessionService.updateSessionModel(sessionId, req.modelId());
             }
@@ -265,6 +284,7 @@ public class AgentChatController {
         ));
 
         Thread.startVirtualThread(() -> {
+            UserContextHolder.set(auditUser);
             long startMs = receivedAt.toEpochMilli();
             StringBuilder fullText = new StringBuilder();
             StringBuilder fullThinking = new StringBuilder();
@@ -277,8 +297,8 @@ public class AgentChatController {
             final boolean[] thinkingStarted = {false};
             final boolean[] firstAnswerTokenReceived = {false};
             try {
-                // 1. 解析运行期模型配置并通知前端元信息与路由节点
-                ModelRuntimeConfig cfg = modelFactory.fetchRuntimeConfig(req.modelId());
+                // 1. 按当前租户解析运行期模型配置并通知前端元信息与路由节点
+                ModelRuntimeConfig cfg = modelFactory.fetchRuntimeConfig(req.modelId(), auditTenantId);
                 sendEvent(emitter, "meta", Map.of(
                         "runId", runId,
                         "sessionId", sessionId.toString(),
@@ -566,7 +586,7 @@ public class AgentChatController {
                                     );
                                     sessionService.updateMessage(new SessionService.MessageUpdateCommand(
                                             assistantMsgId, fullText.toString(), fullThinking.toString(), turnUsage, "DONE"));
-                                    Map<String, Long> sessionUsage = sessionService.getSessionTokenUsage(sessionId);
+                                    Map<String, Long> sessionUsage = sessionService.getSessionTokenUsageInternal(sessionId);
                                     log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
                                             runId, sessionId, durationMs, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
                                     long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
@@ -603,12 +623,12 @@ public class AgentChatController {
                                     emitter.complete();
                                 }
                         );
-                activeRuns.put(runId, subscription);
+                activeRuns.put(runId, new ActiveRun(auditTenantId, auditActorId, subscription));
                 // 连接结束、超时或异常断开时释放订阅，防止底层模型继续空跑与资源泄漏
                 Runnable cleanupRun = () -> {
-                    Disposable d = activeRuns.remove(runId);
-                    if (d != null && !d.isDisposed()) {
-                        d.dispose();
+                    ActiveRun active = activeRuns.remove(runId);
+                    if (active != null && active.disposable() != null && !active.disposable().isDisposed()) {
+                        active.disposable().dispose();
                     }
                 };
                 emitter.onCompletion(cleanupRun);
@@ -628,6 +648,8 @@ public class AgentChatController {
                 ));
                 sendEvent(emitter, "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
                 emitter.complete();
+            } finally {
+                UserContextHolder.clear();
             }
         });
 

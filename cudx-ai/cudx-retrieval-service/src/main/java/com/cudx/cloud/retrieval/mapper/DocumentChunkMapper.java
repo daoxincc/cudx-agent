@@ -18,6 +18,8 @@ public interface DocumentChunkMapper {
      * 切片写入参数对象。
      *
      * @param id          切片主键 ID
+     * @param tenantId    租户标识
+     * @param orgId       归属组织 ID（可为空）
      * @param kbId        所属知识库 ID（可为空）
      * @param docId       所属文档 ID
      * @param sessionId   所属会话 ID（可为空）
@@ -28,6 +30,8 @@ public interface DocumentChunkMapper {
      */
     record ChunkInsertParam(
             UUID id,
+            String tenantId,
+            UUID orgId,
             UUID kbId,
             UUID docId,
             UUID sessionId,
@@ -38,15 +42,19 @@ public interface DocumentChunkMapper {
     ) {}
 
     /**
-     * 向量检索参数对象。
+     * 向量检索参数对象（强制绑定租户与已授权范围）。
      *
+     * @param tenantId       租户标识
+     * @param userId         当前用户 ID（用于隔离会话临时附件）
      * @param queryVec       查询向量 pgvector 字面量
-     * @param kbIds          知识库 ID 过滤列表
-     * @param docIds         文档 ID 过滤列表
+     * @param kbIds          已授权知识库 ID 过滤列表
+     * @param docIds         已授权文档 ID 过滤列表
      * @param sessionId      会话 ID 过滤条件
      * @param candidateLimit 候选集上限
      */
     record VectorSearchParam(
+            String tenantId,
+            String userId,
             String queryVec,
             List<UUID> kbIds,
             List<UUID> docIds,
@@ -55,16 +63,20 @@ public interface DocumentChunkMapper {
     ) {}
 
     /**
-     * 关键词全文检索参数对象。
+     * 关键词全文检索参数对象（强制绑定租户与已授权范围）。
      *
+     * @param tenantId       租户标识
+     * @param userId         当前用户 ID（用于隔离会话临时附件）
      * @param query          检索关键词
      * @param likePattern    ILIKE 模糊匹配模式
-     * @param kbIds          知识库 ID 过滤列表
-     * @param docIds         文档 ID 过滤列表
+     * @param kbIds          已授权知识库 ID 过滤列表
+     * @param docIds         已授权文档 ID 过滤列表
      * @param sessionId      会话 ID 过滤条件
      * @param candidateLimit 候选集上限
      */
     record KeywordSearchParam(
+            String tenantId,
+            String userId,
             String query,
             String likePattern,
             List<UUID> kbIds,
@@ -110,33 +122,33 @@ public interface DocumentChunkMapper {
     void deleteByDocId(@Param("docId") UUID docId);
 
     /**
-     * 写入标准切片（含 pgvector 向量与 tsvector 全文索引）。
+     * 写入标准切片（含租户与组织隔离列、pgvector 向量与 tsvector 全文索引）。
      *
      * @param param 切片写入参数
      */
     @Insert("""
             INSERT INTO retrieval.document_chunk
-                (id, kb_id, doc_id, session_id, chunk_index, content, embedding, content_tsv)
-            VALUES (#{id}, #{kbId}, #{docId}, #{sessionId}, #{chunkIndex}, #{content},
+                (id, tenant_id, org_id, kb_id, doc_id, session_id, chunk_index, content, embedding, content_tsv)
+            VALUES (#{id}, #{tenantId}, #{orgId}, #{kbId}, #{docId}, #{sessionId}, #{chunkIndex}, #{content},
                     CAST(#{embedding} AS vector), to_tsvector('simple', #{content}))
             """)
     void insertStandardChunk(ChunkInsertParam param);
 
     /**
-     * 写入父子分块切片（含 JSONB 父块元数据、pgvector 向量与 tsvector 全文索引）。
+     * 写入父子分块切片（含租户与组织隔离列、JSONB 父块元数据、pgvector 向量与 tsvector 全文索引）。
      *
      * @param param 切片写入参数
      */
     @Insert("""
             INSERT INTO retrieval.document_chunk
-                (id, kb_id, doc_id, session_id, chunk_index, content, metadata, embedding, content_tsv)
-            VALUES (#{id}, #{kbId}, #{docId}, #{sessionId}, #{chunkIndex}, #{content},
+                (id, tenant_id, org_id, kb_id, doc_id, session_id, chunk_index, content, metadata, embedding, content_tsv)
+            VALUES (#{id}, #{tenantId}, #{orgId}, #{kbId}, #{docId}, #{sessionId}, #{chunkIndex}, #{content},
                     CAST(#{metadata} AS jsonb), CAST(#{embedding} AS vector), to_tsvector('simple', #{content}))
             """)
     void insertParentChildChunk(ChunkInsertParam param);
 
     /**
-     * 执行 pgvector 语义向量召回。
+     * 执行 pgvector 语义向量召回（SQL 层强制租户与已授权范围隔离，严禁无条件全表召回）。
      *
      * @param param 向量检索参数
      * @return 候选切片列表
@@ -150,9 +162,9 @@ public interface DocumentChunkMapper {
                    (1 - (c.embedding &lt;=&gt; CAST(#{queryVec} AS vector))) AS vec_score
             FROM retrieval.document_chunk c
             JOIN retrieval.document_file d ON c.doc_id = d.id
-            WHERE 1 = 1
-            <if test="(kbIds != null and kbIds.size() > 0) or (docIds != null and docIds.size() > 0) or sessionId != null">
-                AND (
+            WHERE c.tenant_id = #{tenantId}
+              AND d.tenant_id = #{tenantId}
+              AND (
                 <trim prefixOverrides="OR ">
                     <if test="kbIds != null and kbIds.size() > 0">
                         OR c.kb_id IN
@@ -163,12 +175,14 @@ public interface DocumentChunkMapper {
                         <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                     </if>
                     <if test="sessionId != null">
-                        OR c.session_id = #{sessionId}
+                        OR (c.session_id = #{sessionId} AND d.user_id = #{userId})
+                    </if>
+                    <if test="(kbIds == null or kbIds.size() == 0) and (docIds == null or docIds.size() == 0) and sessionId == null">
+                        1 = 0
                     </if>
                 </trim>
-                )
-            </if>
-            AND c.embedding IS NOT NULL
+              )
+              AND c.embedding IS NOT NULL
             ORDER BY c.embedding &lt;=&gt; CAST(#{queryVec} AS vector) ASC
             LIMIT #{candidateLimit}
             </script>
@@ -176,7 +190,7 @@ public interface DocumentChunkMapper {
     List<Map<String, Object>> searchByVector(VectorSearchParam param);
 
     /**
-     * 执行 tsvector + ILIKE 关键词全文召回。
+     * 执行 tsvector + ILIKE 关键词全文召回（SQL 层强制租户与已授权范围隔离，严禁无条件全表召回）。
      *
      * @param param 关键词检索参数
      * @return 候选切片列表
@@ -190,9 +204,9 @@ public interface DocumentChunkMapper {
                    (ts_rank_cd(c.content_tsv, plainto_tsquery('simple', #{query})) + word_similarity(#{query}, c.content)) AS kw_score
             FROM retrieval.document_chunk c
             JOIN retrieval.document_file d ON c.doc_id = d.id
-            WHERE 1 = 1
-            <if test="(kbIds != null and kbIds.size() > 0) or (docIds != null and docIds.size() > 0) or sessionId != null">
-                AND (
+            WHERE c.tenant_id = #{tenantId}
+              AND d.tenant_id = #{tenantId}
+              AND (
                 <trim prefixOverrides="OR ">
                     <if test="kbIds != null and kbIds.size() > 0">
                         OR c.kb_id IN
@@ -203,12 +217,14 @@ public interface DocumentChunkMapper {
                         <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                     </if>
                     <if test="sessionId != null">
-                        OR c.session_id = #{sessionId}
+                        OR (c.session_id = #{sessionId} AND d.user_id = #{userId})
+                    </if>
+                    <if test="(kbIds == null or kbIds.size() == 0) and (docIds == null or docIds.size() == 0) and sessionId == null">
+                        1 = 0
                     </if>
                 </trim>
-                )
-            </if>
-            AND (c.content_tsv @@ plainto_tsquery('simple', #{query}) OR c.content ILIKE #{likePattern})
+              )
+              AND (c.content_tsv @@ plainto_tsquery('simple', #{query}) OR c.content ILIKE #{likePattern})
             ORDER BY kw_score DESC
             LIMIT #{candidateLimit}
             </script>

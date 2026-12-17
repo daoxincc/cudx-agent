@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -47,40 +49,35 @@ public class SessionServiceImpl implements SessionService {
     }
 
     /**
-     * 查询最近更新的 50 条会话列表（置顶会话优先按置顶时间倒序，其余按最近活跃时间倒序），
+     * 按当前租户、用户与激活组织在 SQL 层过滤并查询最近更新的 50 条会话列表（置顶优先），
      * 同时聚合每个会话累计消耗的输入、输出与缓存 Token 数量。
      */
     @Override
     public List<Map<String, Object>> listSessions() {
-        List<Map<String, Object>> rows = sessionMapper.selectRecentSessionsWithUsage();
-        UserContext ctx = UserContextHolder.get();
-        if (ctx == null || !ctx.isAuthenticated()) {
-            return rows;
-        }
-        UUID activeOrg = ctx.activeOrgUuid();
-        return rows.stream().filter(row -> {
-            String rowUser = row.get("user_id") != null ? row.get("user_id").toString() : null;
-            boolean userMatch = rowUser == null || "default_user".equals(rowUser) || ctx.userId().equals(rowUser);
-            if (!userMatch) {
-                return false;
-            }
-            if (activeOrg == null) {
-                return true;
-            }
-            Object rawOrg = row.get("org_id");
-            UUID rowOrg = rawOrg instanceof UUID u ? u : (rawOrg != null ? UUID.fromString(rawOrg.toString()) : null);
-            return rowOrg == null || activeOrg.equals(rowOrg);
-        }).toList();
+        UserContext ctx = requireUser();
+        return sessionMapper.selectRecentSessionsWithUsage(ctx.tenantId(), ctx.userId(), ctx.activeOrgUuid());
     }
 
     /**
-     * 聚合查询指定会话累计消耗的输入、输出与缓存 Token 统计。
+     * 聚合查询指定会话累计消耗的输入、输出与缓存 Token 统计（强校验当前用户归属）。
      *
      * @param sessionId 会话 ID
      * @return 包含 {@code promptTokens}、{@code completionTokens}、{@code cachedTokens} 的统计映射
      */
     @Override
     public Map<String, Long> getSessionTokenUsage(UUID sessionId) {
+        assertSessionOwned(sessionId);
+        return getSessionTokenUsageInternal(sessionId);
+    }
+
+    /**
+     * 内部回调使用的会话累计 Token 消耗查询（供已校验归属后的异步流式结束回调使用）。
+     *
+     * @param sessionId 会话 ID
+     * @return 包含 {@code promptTokens}、{@code completionTokens}、{@code cachedTokens} 的统计映射
+     */
+    @Override
+    public Map<String, Long> getSessionTokenUsageInternal(UUID sessionId) {
         Map<String, Object> row = messageMapper.selectSessionTokenUsage(sessionId);
         if (row == null) {
             return Map.of("promptTokens", 0L, "completionTokens", 0L, "cachedTokens", 0L);
@@ -93,21 +90,33 @@ public class SessionServiceImpl implements SessionService {
     }
 
     /**
-     * 创建新会话。
+     * 校验指定会话是否存在且归属于当前登录用户与租户（越权或不存在时 Fail-Closed 拒绝）。
+     *
+     * @param sessionId 会话 ID
+     */
+    @Override
+    public void assertSessionOwned(UUID sessionId) {
+        UserContext ctx = requireUser();
+        requireOwnedSession(sessionId, ctx);
+    }
+
+    /**
+     * 创建新会话（严格绑定当前租户、激活组织与登录用户）。
      *
      * @param title             会话标题（为空时默认为“新对话”）
      * @param modelDefinitionId 默认绑定的模型 ID（可为空）
      * @return 新建会话 ID
      */
+    @Override
     public UUID createSession(String title, UUID modelDefinitionId) {
+        UserContext ctx = requireUser();
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
-        UserContext ctx = UserContextHolder.get();
         ChatSessionEntity entity = new ChatSessionEntity();
         entity.setId(id);
-        entity.setTenantId(ctx != null && ctx.tenantId() != null ? ctx.tenantId() : "default");
+        entity.setTenantId(ctx.tenantId());
         entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
-        entity.setUserId(ctx != null && ctx.isAuthenticated() ? ctx.userId() : "default_user");
+        entity.setUserId(ctx.userId());
         entity.setTitle((title == null || title.isBlank()) ? "新对话" : title);
         entity.setModelDefinitionId(modelDefinitionId);
         entity.setWebSearchEnabled(false);
@@ -119,64 +128,123 @@ public class SessionServiceImpl implements SessionService {
     }
 
     /**
-     * 更新指定会话绑定的模型定义 ID，支持会话中途切换模型并在切回会话时自动恢复。
+     * 更新指定会话绑定的模型定义 ID（强校验当前用户归属）。
      *
      * @param sessionId         会话 ID
      * @param modelDefinitionId 新绑定的模型定义 ID
      */
+    @Override
     public void updateSessionModel(UUID sessionId, UUID modelDefinitionId) {
+        UserContext ctx = requireUser();
+        requireOwnedSession(sessionId, ctx);
         sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
+                .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
+                .eq(ChatSessionEntity::getUserId, ctx.userId())
                 .set(ChatSessionEntity::getModelDefinitionId, modelDefinitionId)
                 .set(ChatSessionEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
     /**
-     * 重命名指定会话。
+     * 重命名指定会话（强校验当前用户归属）。
      *
      * @param sessionId 会话 ID
      * @param title     新会话标题（自动去除首尾空白并截断至 256 字符）
      */
+    @Override
     public void renameSession(UUID sessionId, String title) {
+        UserContext ctx = requireUser();
+        requireOwnedSession(sessionId, ctx);
         String normalized = (title == null || title.isBlank()) ? "新对话" : title.trim();
         if (normalized.length() > 256) {
             normalized = normalized.substring(0, 256);
         }
         sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
+                .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
+                .eq(ChatSessionEntity::getUserId, ctx.userId())
                 .set(ChatSessionEntity::getTitle, normalized)
                 .set(ChatSessionEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
     /**
-     * 更新指定会话的置顶状态。
+     * 更新指定会话的置顶状态（强校验当前用户归属）。
      *
      * @param sessionId 会话 ID
      * @param pinned    true 表示置顶并记录置顶时间，false 表示取消置顶
      */
+    @Override
     public void updateSessionPin(UUID sessionId, boolean pinned) {
+        UserContext ctx = requireUser();
+        requireOwnedSession(sessionId, ctx);
         sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
+                .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
+                .eq(ChatSessionEntity::getUserId, ctx.userId())
                 .set(ChatSessionEntity::getPinned, pinned)
                 .set(ChatSessionEntity::getPinnedAt, pinned ? OffsetDateTime.now() : null));
     }
 
     /**
-     * 删除会话，并在应用层事务内级联清理关联的消息流水。
+     * 删除会话，并在应用层事务内级联清理关联的消息流水（强校验当前用户归属）。
      */
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteSession(UUID sessionId) {
+        UserContext ctx = requireUser();
+        requireOwnedSession(sessionId, ctx);
         messageMapper.delete(new LambdaQueryWrapper<ChatMessageEntity>()
                 .eq(ChatMessageEntity::getSessionId, sessionId));
-        sessionMapper.deleteById(sessionId);
+        sessionMapper.delete(new LambdaQueryWrapper<ChatSessionEntity>()
+                .eq(ChatSessionEntity::getId, sessionId)
+                .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
+                .eq(ChatSessionEntity::getUserId, ctx.userId()));
     }
 
     /**
-     * 按时间正序查询指定会话的全部历史消息。
+     * 按时间正序查询指定会话的全部历史消息（强校验当前用户归属）。
      */
     @Override
     public List<Map<String, Object>> listMessages(UUID sessionId) {
+        assertSessionOwned(sessionId);
         return messageMapper.selectMessagesBySessionId(sessionId);
+    }
+
+    /**
+     * 获取当前已认证用户上下文，缺失登录态或租户标识时按 Fail-Closed 策略拒绝。
+     *
+     * @return 当前用户上下文
+     */
+    private UserContext requireUser() {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
+            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+        }
+        return ctx;
+    }
+
+    /**
+     * 校验指定会话归属当前登录用户、租户与激活组织。
+     *
+     * @param sessionId 会话 ID
+     * @param ctx       当前用户上下文
+     * @return 校验通过的会话实体
+     */
+    private ChatSessionEntity requireOwnedSession(UUID sessionId, UserContext ctx) {
+        if (sessionId == null) {
+            throw BusinessException.badRequest("会话 ID 不能为空");
+        }
+        ChatSessionEntity session = sessionMapper.selectById(sessionId);
+        if (session == null
+                || !Objects.equals(ctx.tenantId(), session.getTenantId())
+                || !Objects.equals(ctx.userId(), session.getUserId())) {
+            throw BusinessException.forbidden("会话不存在或无权访问");
+        }
+        UUID activeOrg = ctx.activeOrgUuid();
+        if (activeOrg != null && session.getOrgId() != null && !activeOrg.equals(session.getOrgId())) {
+            throw BusinessException.forbidden("该会话不属于当前激活组织，请切换组织后访问");
+        }
+        return session;
     }
 
     /**

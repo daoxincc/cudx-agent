@@ -19,12 +19,27 @@ public interface SessionService {
     List<Map<String, Object>> listSessions();
 
     /**
-     * 获取指定会话的累计 Token 消耗统计。
+     * 获取指定会话的累计 Token 消耗统计（强校验当前用户会话归属）。
      *
      * @param sessionId 会话 ID
      * @return 包含 promptTokens、completionTokens、cachedTokens 的统计 Map
      */
     Map<String, Long> getSessionTokenUsage(UUID sessionId);
+
+    /**
+     * 内部回调使用的会话累计 Token 消耗查询（用于已校验归属后的异步流式结束回调）。
+     *
+     * @param sessionId 会话 ID
+     * @return 包含 promptTokens、completionTokens、cachedTokens 的统计 Map
+     */
+    Map<String, Long> getSessionTokenUsageInternal(UUID sessionId);
+
+    /**
+     * 校验指定会话是否存在且归属于当前登录用户与租户（越权直接抛出异常）。
+     *
+     * @param sessionId 会话 ID
+     */
+    void assertSessionOwned(UUID sessionId);
 
     /**
      * 创建新的对话会话。

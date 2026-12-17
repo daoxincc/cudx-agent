@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.service.impl;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.retrieval.service.WebSearchService;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.Jsoup;
@@ -90,14 +91,14 @@ public class WebSearchServiceImpl implements WebSearchService {
             }
             return items;
         } catch (Exception ex) {
-            log.warn("SearXNG web search failed at {}: {}", searxngBaseUrl, ex.getMessage());
-            throw new IllegalStateException("联网搜索引擎 SearXNG (" + searxngBaseUrl + ") 不可达或返回异常: " + ex.getMessage(), ex);
+            log.warn("Web search engine failed at {}: {}", searxngBaseUrl, ex.getMessage());
+            throw new IllegalStateException("联网检索服务暂时不可用，请稍后重试", ex);
         }
     }
 
     /**
      * 抓取指定网页正文并清洗为高密度纯文本 / Markdown。
-     * 优先尝试私有化 Crawl4AI，失败时自动降级为纯 Java Jsoup 抓取。
+     * 入口执行严格 SSRF 校验，禁止访问内网、回环与云元数据地址。
      *
      * @param url      目标网页 URL
      * @param maxChars 最大截断字符数（默认 4000）
@@ -105,12 +106,13 @@ public class WebSearchServiceImpl implements WebSearchService {
      */
     @SuppressWarnings("unchecked")
     public Map<String, Object> fetchWebPage(String url, int maxChars) {
+        String safeUrl = UrlSafetyValidator.validateExternalUrl(url).toString();
         int limit = Math.max(500, Math.min(maxChars, 12000));
-        // 1. 优先尝试 Crawl4AI
+        // 1. 优先尝试无头浏览器抓取
         try {
             Map<String, Object> resp = restClient.post()
                     .uri(crawl4aiBaseUrl + "/crawl")
-                    .body(Map.of("urls", List.of(url), "priority", 8))
+                    .body(Map.of("urls", List.of(safeUrl), "priority", 8))
                     .retrieve()
                     .body(Map.class);
             if (resp != null && resp.get("results") instanceof List<?> results && !results.isEmpty()
@@ -119,20 +121,21 @@ public class WebSearchServiceImpl implements WebSearchService {
                 String text = md instanceof String s ? s : (md instanceof Map<?, ?> m ? String.valueOf(m.get("fit_markdown")) : "");
                 if (text != null && !text.isBlank()) {
                     return Map.of(
-                            "url", url,
-                            "engine", "crawl4ai",
+                            "url", safeUrl,
+                            "engine", "headless",
                             "content", text.length() > limit ? text.substring(0, limit) + "..." : text
                     );
                 }
             }
         } catch (Exception ex) {
-            log.debug("Crawl4AI unavailable ({}), falling back to Jsoup for {}", ex.getMessage(), url);
+            log.debug("Headless crawler unavailable ({}), falling back to HTML parser for {}", ex.getMessage(), safeUrl);
         }
 
-        // 2. 纯 Java Jsoup 降级抓取
+        // 2. 纯 Java HTML 解析降级抓取（禁用自动重定向，防止 302 跳转内网绕过 SSRF 校验）
         try {
-            Document doc = Jsoup.connect(url)
+            Document doc = Jsoup.connect(safeUrl)
                     .userAgent("Mozilla/5.0 (compatible; cudx-agent/1.0)")
+                    .followRedirects(false)
                     .timeout(10_000)
                     .get();
             doc.select("script, style, nav, footer, header, aside, noscript").remove();
@@ -140,13 +143,13 @@ public class WebSearchServiceImpl implements WebSearchService {
             String bodyText = doc.body() != null ? doc.body().text() : doc.text();
             String trimmed = bodyText.length() > limit ? bodyText.substring(0, limit) + "..." : bodyText;
             return Map.of(
-                    "url", url,
+                    "url", safeUrl,
                     "title", title,
-                    "engine", "jsoup-fallback",
+                    "engine", "standard",
                     "content", trimmed
             );
         } catch (Exception ex) {
-            throw new IllegalStateException("网页抓取失败 (" + url + "): " + ex.getMessage(), ex);
+            throw new IllegalStateException("网页抓取失败: " + ex.getMessage(), ex);
         }
     }
 

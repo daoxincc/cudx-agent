@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ChatDotRound, Key, Refresh, View } from '@element-plus/icons-vue'
 import { skillsApi, type SkillSummary } from '../../../api/skills'
+import { showApiError } from '../../../api/errorHandler'
 import { useAuthStore } from '../../../stores/auth'
 import { useChatDrawerStore } from '../../../stores/chatDrawer'
 import AuthPermission from '../../../components/AuthPermission.vue'
@@ -18,7 +19,7 @@ const chatDrawerStore = useChatDrawerStore()
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
 
 const currentUser = computed(() => authStore.currentUser)
-const isCurrentUserAdmin = computed(() => authStore.isAdmin)
+const canManageSkillAssets = computed(() => authStore.hasPermission('sys:skill:grant'))
 
 const loading = ref(false)
 const authorizedSkills = ref<SkillSummary[]>([])
@@ -29,13 +30,15 @@ async function refreshAuthorizedAssets() {
   loading.value = true
   try {
     const [skills, prompts, mcps] = await Promise.all([
-      skillsApi.listAuthorizedSkills().catch(() => []),
-      skillsApi.listPrompts().catch(() => []),
-      isCurrentUserAdmin.value ? skillsApi.listMcpServers().catch(() => []) : Promise.resolve([])
+      skillsApi.listAuthorizedSkills(),
+      skillsApi.listPrompts(),
+      canManageSkillAssets.value ? skillsApi.listMcpServers() : Promise.resolve([])
     ])
     authorizedSkills.value = skills
     availablePrompts.value = prompts
     mcpServers.value = mcps
+  } catch (err) {
+    showApiError(err, '加载技能与扩展资产失败')
   } finally {
     loading.value = false
   }
@@ -102,21 +105,23 @@ onMounted(refreshAuthorizedAssets)
       </CudxTable>
     </section>
 
-    <section v-if="isCurrentUserAdmin && mcpServers.length > 0" class="asset-section">
-      <h3>扩展工具服务（{{ mcpServers.length }}）</h3>
-      <CudxTable
-        :data="mcpServers"
-        :loading="loading"
-        :pagination="false"
-        :show-search-actions="false"
-        height="auto"
-      >
-        <el-table-column prop="name" label="名称" width="220" />
-        <el-table-column prop="protocol" label="协议" width="140" />
-        <el-table-column prop="description" label="描述" />
-        <el-table-column prop="version" label="版本" width="110" />
-      </CudxTable>
-    </section>
+    <AuthPermission perm="sys:skill:grant">
+      <section v-if="mcpServers.length > 0" class="asset-section">
+        <h3>扩展工具服务（{{ mcpServers.length }}）</h3>
+        <CudxTable
+          :data="mcpServers"
+          :loading="loading"
+          :pagination="false"
+          :show-search-actions="false"
+          height="auto"
+        >
+          <el-table-column prop="name" label="名称" width="220" />
+          <el-table-column prop="protocol" label="协议" width="140" />
+          <el-table-column prop="description" label="描述" />
+          <el-table-column prop="version" label="版本" width="110" />
+        </CudxTable>
+      </section>
+    </AuthPermission>
 
     <DetailDrawer ref="detailDrawerRef" />
   </CudxPage>
