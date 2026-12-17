@@ -41,9 +41,9 @@ async function handleLogout() {
   } catch {
     // 忽略登出异常，直接清理本地态
   }
-  resetDynamicRoutes()
   authStore.clearSession()
   await router.replace('/login')
+  resetDynamicRoutes()
   ElMessage.info('已退出登录')
 }
 </script>

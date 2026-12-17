@@ -60,12 +60,34 @@ const branches = computed<WorkflowConditionBranch[]>(() => {
   return Array.isArray(list) && list.length > 0 ? list : [{ id: 'b_default', label: '默认分支', isDefault: true }]
 })
 
+function formatParticipantsSummary(targets: any[]): string {
+  return targets
+    .slice(0, 3)
+    .map((t) => {
+      if (t.type === 'ROLE') return `角色:${t.name}`
+      if (t.type === 'ORG') return `${t.name}(${t.extra?.orgMode === 'LEADER' ? '负责人' : '全员'})`
+      if (t.type === 'STARTER') {
+        const suffix = t.extra?.escalateIfStarter ? '·顺延' : ''
+        if (t.id === 'UPPER_LEADER') return `第${t.extra?.level || 1}级上级负责人${suffix}`
+        if (t.id === 'DEPT_LEADER') return `发起人部门负责人${suffix}`
+        if (t.id === 'DEPT_MEMBERS') return '发起人同部门'
+        return '发起人本人'
+      }
+      if (t.type === 'FORM_USER') return `表单:${t.name}`
+      return t.name
+    })
+    .join('、') + (targets.length > 3 ? ` 等${targets.length}项` : '')
+}
+
 const summaryText = computed(() => {
   const cfg = props.data.config || {}
   if (props.data.nodeType === 'APPROVAL') {
     const modeMap: Record<string, string> = { ANY: '或签', ALL: '会签', SEQUENTIAL: '依次审批' }
+    if (Array.isArray(cfg.assignees) && cfg.assignees.length > 0) {
+      return `${modeMap[cfg.approvalMode] || '或签'} · ${formatParticipantsSummary(cfg.assignees)}`
+    }
     const names = Array.isArray(cfg.assigneeNames) ? cfg.assigneeNames.join('、') : ''
-    return `${modeMap[cfg.approvalMode] || '或签'}${names ? ` · ${names}` : ' · 未选审批人'}`
+    return `${modeMap[cfg.approvalMode] || '或签'}${names ? ` · ${names}` : ' · 未选审批对象'}`
   }
   if (props.data.nodeType === 'AI_LLM') {
     return cfg.outputJson ? '结构化 JSON 输出' : '自然语言推理'
@@ -77,8 +99,11 @@ const summaryText = computed(() => {
     return cfg.skillName ? `技能：${cfg.skillName}` : '未选择技能'
   }
   if (props.data.nodeType === 'CC') {
+    if (Array.isArray(cfg.ccTargets) && cfg.ccTargets.length > 0) {
+      return `抄送 · ${formatParticipantsSummary(cfg.ccTargets)}`
+    }
     const count = Array.isArray(cfg.ccUserIds) ? cfg.ccUserIds.length : 0
-    return count > 0 ? `抄送 ${count} 人` : '未选择抄送人'
+    return count > 0 ? `抄送 ${count} 人` : '未选择抄送对象'
   }
   if (props.data.nodeType === 'PARALLEL') {
     if (cfg.mode === 'JOIN') {

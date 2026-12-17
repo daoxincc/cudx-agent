@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../../../utils/date'
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
@@ -86,10 +87,6 @@ function schedulePlaceholder() {
   return 'Spring 6 位 Cron，例如：0 30 2 * * ?'
 }
 
-function formatTime(val?: string | null) {
-  if (!val) return '-'
-  return val.replace('T', ' ').slice(0, 19)
-}
 
 function openCreate() {
   isEdit.value = false
@@ -266,7 +263,7 @@ defineExpose({ openCreate, openEdit })
         <div v-if="previewTimes.length > 0" class="preview-box">
           <div class="preview-title">未来 5 次触发时间：</div>
           <div v-for="(t, idx) in previewTimes" :key="idx" class="preview-item">
-            {{ idx + 1 }}. {{ formatTime(t) }}
+            {{ idx + 1 }}. {{ formatDateTime(t) }}
           </div>
         </div>
       </el-form-item>

@@ -99,9 +99,8 @@ async function handleDelete(row: WorkflowDefinition) {
     <CudxTable
       ref="tableRef"
       :request="fetchDefinitions"
+      :query="query"
       error-message="加载工作流定义失败"
-      @search="tableRef?.search()"
-      @reset="() => { query.keyword = ''; query.status = ''; tableRef?.reset() }"
     >
       <template #search>
         <el-input v-model="query.keyword" placeholder="搜索流程名称或编码" clearable style="width: 220px" />

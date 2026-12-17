@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../../../utils/date'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -92,10 +93,6 @@ function jumpToLogs(row: JobInfoItem) {
   })
 }
 
-function formatTime(val?: string | null) {
-  if (!val) return '-'
-  return val.replace('T', ' ').slice(0, 19)
-}
 
 onMounted(() => {
   loadExecutors()
@@ -198,13 +195,13 @@ onMounted(() => {
 
       <el-table-column label="下次触发时间" width="165">
         <template #default="{ row }">
-          {{ row.status === 1 ? formatTime(row.nextTriggerTime) : '-' }}
+          {{ row.status === 1 ? formatDateTime(row.nextTriggerTime) : '-' }}
         </template>
       </el-table-column>
 
       <el-table-column label="上次触发时间" width="165">
         <template #default="{ row }">
-          {{ formatTime(row.lastTriggerTime) }}
+          {{ formatDateTime(row.lastTriggerTime) }}
         </template>
       </el-table-column>
 

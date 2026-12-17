@@ -52,6 +52,8 @@ export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
   let firstMenuPath = '/kb'
   let foundFirst = false
   const childRoutes: RouteRecordRaw[] = []
+  const seenPaths = new Set<string>()
+  const seenNames = new Set<string>()
 
   function walk(nodes: MenuTreeNode[], parentBreadcrumbs: string[]) {
     for (const node of nodes) {
@@ -69,6 +71,11 @@ export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
               foundFirst = true
             }
             const routeName = `dyn_${node.permCode.replace(/[^a-zA-Z0-9_]/g, '_')}`
+            if (seenPaths.has(normalizedPath) || seenNames.has(routeName)) {
+              continue
+            }
+            seenPaths.add(normalizedPath)
+            seenNames.add(routeName)
             const componentKey = linkType === 'IFRAME' ? 'IframeView' : node.component || 'CustomDynamicView'
             childRoutes.push({
               path: normalizedPath,
@@ -85,6 +92,7 @@ export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
                 buttons: node.buttons || []
               }
             })
+            registeredDynamicRouteNames.add(routeName)
           }
         }
       }
@@ -108,6 +116,7 @@ export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
         breadcrumbs: ['组织提示']
       }
     })
+    registeredDynamicRouteNames.add('dyn_no_org')
   }
 
   router.addRoute({

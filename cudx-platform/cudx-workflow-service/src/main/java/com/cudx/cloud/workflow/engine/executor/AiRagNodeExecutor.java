@@ -37,7 +37,7 @@ public class AiRagNodeExecutor implements NodeExecutor {
             TemplateExpressionResolver expressionResolver,
             ObjectMapper objectMapper
     ) {
-        this.retrievalClient = builder.baseUrl("http://cudx-retrieval-service").build();
+        this.retrievalClient = builder.clone().baseUrl("http://cudx-retrieval-service").build();
         this.expressionResolver = expressionResolver;
         this.objectMapper = objectMapper;
     }

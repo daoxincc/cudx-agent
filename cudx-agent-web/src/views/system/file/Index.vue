@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Download, Refresh, Upload, View } from '@element-plus/icons-vue'
 import { fileApi, type FileAccessLevel, type FileObjectItem } from '../../../api/file'
 import { showApiError } from '../../../utils/http'
+import { formatDateTime } from '../../../utils/date'
 import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
@@ -36,11 +37,6 @@ function formatBytes(bytes?: number) {
   const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
   const value = bytes / Math.pow(1024, idx)
   return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(2)} ${units[idx]}`
-}
-
-function formatTime(iso?: string) {
-  if (!iso) return '-'
-  return new Date(iso).toLocaleString('zh-CN', { hour12: false })
 }
 
 async function handleUploaded() {
@@ -168,7 +164,7 @@ async function handleDelete(row: FileObjectItem) {
 
       <el-table-column prop="createdAt" label="上传时间" width="170">
         <template #default="{ row }">
-          {{ formatTime(row.createdAt) }}
+          {{ formatDateTime(row.createdAt) }}
         </template>
       </el-table-column>
 

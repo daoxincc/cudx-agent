@@ -43,7 +43,7 @@ public class AiSkillNodeExecutor implements NodeExecutor {
             TemplateExpressionResolver expressionResolver,
             ObjectMapper objectMapper
     ) {
-        this.agentRuntimeClient = builder.baseUrl("http://cudx-agent-runtime").build();
+        this.agentRuntimeClient = builder.clone().baseUrl("http://cudx-agent-runtime").build();
         this.platformAdminClient = platformAdminClient;
         this.expressionResolver = expressionResolver;
         this.objectMapper = objectMapper;

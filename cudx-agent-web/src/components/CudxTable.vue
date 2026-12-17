@@ -218,18 +218,28 @@ async function reload(resetPage = false) {
   }
 }
 
+let isEmittingSearch = false
+let isEmittingReset = false
+
 async function search() {
+  if (isEmittingSearch) return
   if (enablePagination.value && resolvedPageNum.value !== 1) {
     innerPageNum.value = 1
     emit('update:pageNum', 1)
   }
-  emit('search')
+  isEmittingSearch = true
+  try {
+    emit('search')
+  } finally {
+    isEmittingSearch = false
+  }
   if (isManaged.value) {
     await fetchData()
   }
 }
 
 async function reset() {
+  if (isEmittingReset) return
   if (props.query && initialQuerySnapshot) {
     for (const key of Object.keys(props.query)) {
       if (key in initialQuerySnapshot) {
@@ -243,7 +253,12 @@ async function reset() {
     innerPageNum.value = 1
     emit('update:pageNum', 1)
   }
-  emit('reset')
+  isEmittingReset = true
+  try {
+    emit('reset')
+  } finally {
+    isEmittingReset = false
+  }
   if (isManaged.value) {
     await fetchData()
   }

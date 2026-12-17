@@ -21,10 +21,13 @@ const elButtonConfig = {
 
 onMounted(() => {
   setUnauthorizedHandler(() => {
-    resetDynamicRoutes()
     authStore.clearSession()
     if (route.path !== '/login') {
-      router.replace('/login')
+      void router.replace('/login').finally(() => {
+        resetDynamicRoutes()
+      })
+    } else {
+      resetDynamicRoutes()
     }
   })
 })

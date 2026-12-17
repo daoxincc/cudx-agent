@@ -10,6 +10,7 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
+import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
@@ -31,10 +32,16 @@ public class ApprovalNodeExecutor implements NodeExecutor {
 
     private final WfTaskMapper taskMapper;
     private final NoticeSender noticeSender;
+    private final WorkflowParticipantResolver participantResolver;
 
-    public ApprovalNodeExecutor(WfTaskMapper taskMapper, NoticeSender noticeSender) {
+    public ApprovalNodeExecutor(
+            WfTaskMapper taskMapper,
+            NoticeSender noticeSender,
+            WorkflowParticipantResolver participantResolver
+    ) {
         this.taskMapper = taskMapper;
         this.noticeSender = noticeSender;
+        this.participantResolver = participantResolver;
     }
 
     @Override
@@ -46,14 +53,21 @@ public class ApprovalNodeExecutor implements NodeExecutor {
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
         ApprovalMode mode = parseApprovalMode(config.get("approvalMode"));
-        List<String> assigneeIds = extractStringList(config.get("assigneeIds"));
-        List<String> assigneeNames = extractStringList(config.get("assigneeNames"));
-
         WfInstanceEntity instance = context.instance();
+
+        List<WorkflowParticipantResolver.ResolvedParticipant> resolved = participantResolver.resolve(
+                instance, config, WorkflowParticipantResolver.TargetKeys.APPROVAL);
+        List<String> assigneeIds = new ArrayList<>();
+        List<String> assigneeNames = new ArrayList<>();
+        for (WorkflowParticipantResolver.ResolvedParticipant p : resolved) {
+            assigneeIds.add(p.userId());
+            assigneeNames.add(p.displayName());
+        }
+
         if (assigneeIds.isEmpty()) {
             assigneeIds = List.of(instance.getStarterId());
             assigneeNames = List.of(instance.getStarterName() != null ? instance.getStarterName() : instance.getStarterId());
-            log.warn("Approval node [{}] has no assignees configured, fallback to starter {}",
+            log.warn("Approval node [{}] resolved no assignees, fallback to starter {}",
                     context.node().id(), instance.getStarterId());
         }
 

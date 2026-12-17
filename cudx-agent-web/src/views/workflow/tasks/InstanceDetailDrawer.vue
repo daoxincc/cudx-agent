@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Back, Check, Close, Plus, Switch } from '@element-plus/icons-vue'
+import { Check, Close, Plus, Switch } from '@element-plus/icons-vue'
 import {
   workflowApi,
   type FieldPermission,
@@ -10,6 +10,7 @@ import {
   type WorkflowTask
 } from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
+import { formatDateTime } from '../../../utils/date'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
@@ -35,6 +36,16 @@ interface FormChangeEntry {
   handledAt: string
   changes: FormChangeItem[]
 }
+
+const props = withDefaults(
+  defineProps<{
+    /** 是否展示节点执行原始输出 JSON 与表单修改留痕（仅流程监控管理视图开启） */
+    showExecutionJson?: boolean
+  }>(),
+  {
+    showExecutionJson: false
+  }
+)
 
 const emit = defineEmits<{
   (e: 'handled'): void
@@ -63,12 +74,96 @@ const actionForm = reactive({
   comment: ''
 })
 
+type RejectStrategy = 'START' | 'PREVIOUS' | 'SPECIFIC' | 'USER_SELECT'
+
+const REJECT_STRATEGY_LABEL: Record<RejectStrategy, string> = {
+  PREVIOUS: '驳回上一级',
+  START: '驳回到起始节点',
+  SPECIFIC: '驳回到指定节点',
+  USER_SELECT: '用户自选'
+}
+
+const parsedGraphNodes = computed<
+  Array<{ id: string; type: string; label?: string; config?: Record<string, any> }>
+>(() => {
+  try {
+    const parsed = JSON.parse(detail.value?.graphJson || '{}')
+    return Array.isArray(parsed.nodes) ? parsed.nodes : []
+  } catch {
+    return []
+  }
+})
+
+const activeNodeRejectConfig = computed(() => {
+  const node = parsedGraphNodes.value.find((n) => n.id === activeTask.value?.nodeId)
+  const cfg = node?.config || {}
+  const rawStrategy = String(cfg.rejectStrategy || 'USER_SELECT').toUpperCase()
+  const strategy: RejectStrategy =
+    rawStrategy === 'START' ||
+    rawStrategy === 'PREVIOUS' ||
+    rawStrategy === 'SPECIFIC' ||
+    rawStrategy === 'USER_SELECT'
+      ? rawStrategy
+      : 'USER_SELECT'
+  return {
+    strategy,
+    targetNodeId: typeof cfg.rejectTargetNodeId === 'string' ? cfg.rejectTargetNodeId : '',
+    selectableNodeIds: Array.isArray(cfg.rejectSelectableNodeIds)
+      ? (cfg.rejectSelectableNodeIds as string[]).filter(Boolean)
+      : []
+  }
+})
+
+const isFixedRejectTarget = computed(() => activeNodeRejectConfig.value.strategy !== 'USER_SELECT')
+
 const returnableNodes = computed(() => {
+  const { strategy, targetNodeId, selectableNodeIds } = activeNodeRejectConfig.value
+  const currentId = activeTask.value?.nodeId
+  const startNode = parsedGraphNodes.value.find((n) => n.type === 'START')
+
+  if (strategy === 'START') {
+    return startNode
+      ? [{ nodeId: startNode.id, nodeName: startNode.label || '开始', nodeType: 'START' }]
+      : []
+  }
+
+  if (strategy === 'PREVIOUS') {
+    let prev: { nodeId: string; nodeName: string; nodeType: string } | null = null
+    for (const exec of detail.value?.executions || []) {
+      if (activeTask.value?.nodeExecutionId && exec.id === activeTask.value.nodeExecutionId) break
+      if (exec.nodeId === currentId) continue
+      if (exec.nodeType === 'START' || exec.nodeType === 'APPROVAL') {
+        prev = { nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType }
+      }
+    }
+    if (prev) return [prev]
+    return startNode
+      ? [{ nodeId: startNode.id, nodeName: startNode.label || '开始', nodeType: 'START' }]
+      : []
+  }
+
+  if (strategy === 'SPECIFIC') {
+    const target = parsedGraphNodes.value.find((n) => n.id === targetNodeId && n.id !== currentId)
+    return target
+      ? [{ nodeId: target.id, nodeName: target.label || target.id, nodeType: target.type }]
+      : []
+  }
+
+  // USER_SELECT：配置了范围时严格按范围过滤；未配置时允许全部已走过的历史 START / APPROVAL 节点
+  if (selectableNodeIds.length > 0) {
+    const allowed = new Set(selectableNodeIds)
+    const list = parsedGraphNodes.value
+      .filter((n) => n.id !== currentId && allowed.has(n.id))
+      .map((n) => ({ nodeId: n.id, nodeName: n.label || n.id, nodeType: n.type }))
+    list.sort((a, b) => (a.nodeType === 'START' ? -1 : b.nodeType === 'START' ? 1 : 0))
+    return list
+  }
+
   const seen = new Set<string>()
   const list: Array<{ nodeId: string; nodeName: string; nodeType: string }> = []
   for (const exec of detail.value?.executions || []) {
-    if (exec.nodeId === activeTask.value?.nodeId) continue
-    if (exec.nodeType === 'END' || exec.nodeType === 'CONDITION' || exec.nodeType === 'PARALLEL') continue
+    if (exec.nodeId === currentId) continue
+    if (exec.nodeType !== 'START' && exec.nodeType !== 'APPROVAL') continue
     if (!seen.has(exec.nodeId)) {
       seen.add(exec.nodeId)
       list.push({ nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType })
@@ -83,12 +178,19 @@ function openActionDialog(mode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN') {
   actionForm.userName = ''
   actionForm.addSignMode = 'BEFORE'
   actionForm.targetNodeId = returnableNodes.value[0]?.nodeId || ''
-  actionForm.comment = ''
+  actionForm.comment = mode === 'RETURN' ? comment.value.trim() : ''
   actionDialogVisible.value = true
 }
 
+function formatReturnNodeLabel(item: { nodeName: string; nodeType: string }) {
+  if (item.nodeType === 'START') {
+    return `${item.nodeName}（退回给发起人修改重提）`
+  }
+  return item.nodeName
+}
+
 function handleSelectUserChange(_val: any, selected: any) {
-  actionForm.userName = selected?.displayName || selected?.username || ''
+  actionForm.userName = selected?.nickname || selected?.username || ''
 }
 
 async function submitAdvancedAction() {
@@ -98,7 +200,8 @@ async function submitAdvancedAction() {
   } else if (actionMode.value === 'ADD_SIGN') {
     if (!actionForm.userId) return ElMessage.warning('请选择被加签人')
   } else if (actionMode.value === 'RETURN') {
-    if (!actionForm.targetNodeId) return ElMessage.warning('请选择退回目标节点')
+    if (!actionForm.targetNodeId) return ElMessage.warning('请选择驳回退回的目标节点')
+    if (!actionForm.comment.trim()) return ElMessage.warning('驳回时请填写驳回意见')
   }
   actionSubmitting.value = true
   try {
@@ -122,7 +225,10 @@ async function submitAdvancedAction() {
         targetNodeId: actionForm.targetNodeId,
         comment: actionForm.comment.trim()
       })
-      ElMessage.success('已退回至目标节点')
+      const target = returnableNodes.value.find((item) => item.nodeId === actionForm.targetNodeId)
+      ElMessage.success(
+        target?.nodeType === 'START' ? '已驳回给发起人修改后重新提交' : '已驳回至目标节点'
+      )
     }
     actionDialogVisible.value = false
     visible.value = false
@@ -135,6 +241,11 @@ async function submitAdvancedAction() {
 }
 
 const isPendingTask = computed(() => Boolean(activeTask.value && activeTask.value.status === 'PENDING'))
+const isStartNodeTask = computed(() => {
+  if (!activeTask.value || !detail.value) return false
+  const exec = detail.value.executions.find((e) => e.id === activeTask.value?.nodeExecutionId)
+  return exec?.nodeType === 'START'
+})
 const hasSchemaFields = computed(() => flattenFormFields(formSchema.value).length > 0)
 const hasEditableFields = computed(() => {
   if (!isPendingTask.value) return false
@@ -230,30 +341,27 @@ async function open(instanceId: string, task?: WorkflowTask) {
   }
 }
 
-async function handleDecision(action: 'APPROVE' | 'REJECT') {
+async function handleApprove() {
   if (!activeTask.value) return
-  if (action === 'APPROVE' && hasEditableFields.value) {
+  if (hasEditableFields.value) {
     const valid = await formRendererRef.value?.validate()
     if (valid === false) {
       ElMessage.warning('请先修正当前节点可修改表单字段的校验错误')
       return
     }
   }
-  if (action === 'REJECT' && !comment.value.trim()) {
-    return ElMessage.warning('驳回时请填写审批意见')
-  }
   submitting.value = true
   try {
     await workflowApi.handleTask(activeTask.value.id, {
-      action,
+      action: 'APPROVE',
       comment: comment.value.trim(),
       formData: hasEditableFields.value ? { ...editableFormData } : undefined
     })
-    ElMessage.success(action === 'APPROVE' ? '已同意并推进流程' : '已驳回该流程')
+    ElMessage.success(isStartNodeTask.value ? '已修改并重新提交流程' : '已同意并推进流程')
     visible.value = false
     emit('handled')
   } catch (err: any) {
-    showApiError(err, '审批提交失败')
+    showApiError(err, isStartNodeTask.value ? '重新提交失败' : '审批提交失败')
   } finally {
     submitting.value = false
   }
@@ -278,7 +386,7 @@ defineExpose({ open })
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="发起人">{{ detail.instance.starterName }}</el-descriptions-item>
-          <el-descriptions-item label="发起时间">{{ detail.instance.startedAt }}</el-descriptions-item>
+          <el-descriptions-item label="发起时间">{{ formatDateTime(detail.instance.startedAt) }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.instance.errorMessage" label="说明 / 原因" :span="2">
             <span style="color: #dc2626">{{ detail.instance.errorMessage }}</span>
           </el-descriptions-item>
@@ -286,7 +394,10 @@ defineExpose({ open })
 
         <div class="section-header">
           <span class="section-title">申请表单</span>
-          <el-tag v-if="hasEditableFields" type="primary" size="small" effect="light">
+          <el-tag v-if="isPendingTask && isStartNodeTask" type="warning" size="small" effect="light">
+            当前流程已被驳回，请修改申请表单后重新提交
+          </el-tag>
+          <el-tag v-else-if="hasEditableFields" type="primary" size="small" effect="light">
             当前审批节点包含可修改字段，提交审批时将同步保存并记录变更
           </el-tag>
         </div>
@@ -316,13 +427,15 @@ defineExpose({ open })
         <div class="section-title">流程实时状态图</div>
         <WorkflowStatusGraph :graph-json="detail.graphJson" :executions="detail.executions" />
 
-        <div class="section-title">节点执行轨迹（含 AI 推理输出与表单修改留痕）</div>
+        <div class="section-title">
+          {{ props.showExecutionJson ? '节点执行轨迹（含输出 JSON 与表单修改留痕）' : '节点执行轨迹' }}
+        </div>
         <el-timeline>
           <el-timeline-item
             v-for="exec in detail.executions"
             :key="exec.id"
             :type="statusTagType(exec.status) as any"
-            :timestamp="`${exec.startedAt} · 耗时 ${exec.durationMs}ms`"
+            :timestamp="`${formatDateTime(exec.startedAt)} · 耗时 ${exec.durationMs}ms`"
           >
             <div class="exec-card">
               <div class="exec-card__header">
@@ -333,24 +446,26 @@ defineExpose({ open })
                 </el-tag>
               </div>
 
-              <!-- 表单字段变更留痕 -->
-              <div
-                v-for="(entry, eIdx) in extractFormChanges(exec)"
-                :key="eIdx"
-                class="change-audit-box"
-              >
-                <div class="change-audit-box__title">
-                  表单修改留痕 · {{ entry.operatorName }}（{{ entry.handledAt }}）
+              <!-- 表单字段变更留痕（仅流程监控管理视图展示） -->
+              <template v-if="props.showExecutionJson">
+                <div
+                  v-for="(entry, eIdx) in extractFormChanges(exec)"
+                  :key="eIdx"
+                  class="change-audit-box"
+                >
+                  <div class="change-audit-box__title">
+                    表单修改留痕 · {{ entry.operatorName }}（{{ formatDateTime(entry.handledAt) }}）
+                  </div>
+                  <div v-for="(chg, cIdx) in entry.changes" :key="cIdx" class="change-audit-row">
+                    <span class="change-field">{{ chg.label || chg.field }}：</span>
+                    <span class="change-old">{{ formatChangeVal(chg.oldValue) }}</span>
+                    <span class="change-arrow">→</span>
+                    <span class="change-new">{{ formatChangeVal(chg.newValue) }}</span>
+                  </div>
                 </div>
-                <div v-for="(chg, cIdx) in entry.changes" :key="cIdx" class="change-audit-row">
-                  <span class="change-field">{{ chg.label || chg.field }}：</span>
-                  <span class="change-old">{{ formatChangeVal(chg.oldValue) }}</span>
-                  <span class="change-arrow">→</span>
-                  <span class="change-new">{{ formatChangeVal(chg.newValue) }}</span>
-                </div>
-              </div>
 
-              <pre v-if="formatNonChangeOutput(exec)" class="exec-json">{{ formatNonChangeOutput(exec) }}</pre>
+                <pre v-if="formatNonChangeOutput(exec)" class="exec-json">{{ formatNonChangeOutput(exec) }}</pre>
+              </template>
               <div v-if="exec.errorMessage" class="exec-error">{{ exec.errorMessage }}</div>
             </div>
           </el-timeline-item>
@@ -371,8 +486,13 @@ defineExpose({ open })
         </template>
 
         <template v-if="isPendingTask">
-          <div class="section-title">审批意见</div>
-          <el-input v-model="comment" type="textarea" :rows="3" placeholder="请输入审批意见（驳回必填）" />
+          <div class="section-title">{{ isStartNodeTask ? '重新提交说明' : '审批意见' }}</div>
+          <el-input
+            v-model="comment"
+            type="textarea"
+            :rows="3"
+            :placeholder="isStartNodeTask ? '请输入本次修改说明（选填）' : '请输入审批意见（驳回时必填）'"
+          />
         </template>
       </template>
     </div>
@@ -380,25 +500,23 @@ defineExpose({ open })
     <template v-if="isPendingTask" #footer>
       <div class="drawer-footer-bar">
         <div class="drawer-footer-bar__left">
-          <AuthPermission perm="wf:task:handle">
+          <AuthPermission v-if="!isStartNodeTask" perm="wf:task:handle">
             <el-button :icon="Switch" @click="openActionDialog('TRANSFER')">转办</el-button>
             <el-button :icon="Plus" @click="openActionDialog('ADD_SIGN')">加签</el-button>
-            <el-button
-              v-if="returnableNodes.length > 0"
-              :icon="Back"
-              @click="openActionDialog('RETURN')"
-            >
-              退回
-            </el-button>
           </AuthPermission>
         </div>
         <div class="drawer-footer-bar__right">
           <AuthPermission perm="wf:task:handle">
-            <el-button type="danger" :icon="Close" :loading="submitting" @click="handleDecision('REJECT')">
+            <el-button
+              v-if="!isStartNodeTask && returnableNodes.length > 0"
+              type="danger"
+              :icon="Close"
+              @click="openActionDialog('RETURN')"
+            >
               驳回
             </el-button>
-            <el-button type="primary" :icon="Check" :loading="submitting" @click="handleDecision('APPROVE')">
-              同意
+            <el-button type="primary" :icon="Check" :loading="submitting" @click="handleApprove">
+              {{ isStartNodeTask ? '重新提交' : '同意' }}
             </el-button>
           </AuthPermission>
         </div>
@@ -407,7 +525,7 @@ defineExpose({ open })
 
     <CudxDialog
       v-model="actionDialogVisible"
-      :title="actionMode === 'TRANSFER' ? '转办审批任务' : actionMode === 'ADD_SIGN' ? '任务加签' : '退回至指定节点'"
+      :title="actionMode === 'TRANSFER' ? '转办审批任务' : actionMode === 'ADD_SIGN' ? '任务加签' : '驳回至指定节点'"
       width="480px"
     >
       <el-form label-width="96px">
@@ -424,23 +542,53 @@ defineExpose({ open })
             @change="handleSelectUserChange"
           />
         </el-form-item>
-        <el-form-item v-if="actionMode === 'RETURN'" label="退回节点">
-          <el-select v-model="actionForm.targetNodeId" style="width: 100%" placeholder="选择历史节点">
-            <el-option
-              v-for="item in returnableNodes"
-              :key="item.nodeId"
-              :label="`${item.nodeName} (${item.nodeType})`"
-              :value="item.nodeId"
-            />
-          </el-select>
+        <el-form-item v-if="actionMode === 'RETURN'" label="驳回目标" required>
+          <template v-if="isFixedRejectTarget">
+            <div class="fixed-reject-target">
+              <el-tag type="warning" effect="light">
+                {{ returnableNodes[0] ? formatReturnNodeLabel(returnableNodes[0]) : '未配置目标节点' }}
+              </el-tag>
+              <span class="fixed-reject-hint">
+                策略：{{ REJECT_STRATEGY_LABEL[activeNodeRejectConfig.strategy] }}
+              </span>
+            </div>
+          </template>
+          <template v-else>
+            <el-select v-model="actionForm.targetNodeId" style="width: 100%" placeholder="选择要退回的节点">
+              <el-option
+                v-for="item in returnableNodes"
+                :key="item.nodeId"
+                :label="formatReturnNodeLabel(item)"
+                :value="item.nodeId"
+              />
+            </el-select>
+            <div
+              v-if="activeNodeRejectConfig.selectableNodeIds.length > 0"
+              class="fixed-reject-hint"
+              style="margin-top: 4px"
+            >
+              已按节点配置限定可选驳回范围
+            </div>
+          </template>
         </el-form-item>
-        <el-form-item label="说明意见">
-          <el-input v-model="actionForm.comment" type="textarea" :rows="3" placeholder="选填，填写操作原因" />
+        <el-form-item :label="actionMode === 'RETURN' ? '驳回意见' : '说明意见'" :required="actionMode === 'RETURN'">
+          <el-input
+            v-model="actionForm.comment"
+            type="textarea"
+            :rows="3"
+            :placeholder="actionMode === 'RETURN' ? '必填，请输入驳回原因' : '选填，填写操作原因'"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="actionDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="actionSubmitting" @click="submitAdvancedAction">确认提交</el-button>
+        <el-button
+          :type="actionMode === 'RETURN' ? 'danger' : 'primary'"
+          :loading="actionSubmitting"
+          @click="submitAdvancedAction"
+        >
+          {{ actionMode === 'RETURN' ? '确认驳回' : '确认提交' }}
+        </el-button>
       </template>
     </CudxDialog>
   </CudxDrawer>
@@ -585,5 +733,17 @@ defineExpose({ open })
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.fixed-reject-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fixed-reject-hint {
+  font-size: 12px;
+  color: #64748b;
 }
 </style>

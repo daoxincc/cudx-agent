@@ -10,6 +10,7 @@ import {
   type NoticePushEvent
 } from '../api/notify'
 import { showApiError } from '../utils/http'
+import { formatDateTime } from '../utils/date'
 import CudxDrawer from './CudxDrawer.vue'
 import CudxDialog from './CudxDialog.vue'
 import BizUserSelector from './BizUserSelector.vue'
@@ -55,11 +56,6 @@ function levelTagType(level: string) {
   if (level === 'URGENT') return 'danger'
   if (level === 'WARNING') return 'warning'
   return 'info'
-}
-
-function formatTime(val?: string | null) {
-  if (!val) return ''
-  return val.replace('T', ' ').slice(0, 19)
 }
 
 async function fetchUnreadCount() {
@@ -304,7 +300,7 @@ onBeforeUnmount(() => {
             <div v-if="item.content" class="notify-card-content">{{ item.content }}</div>
             <div class="notify-card-meta">
               <span>{{ item.senderName || '系统通知' }}</span>
-              <span>{{ formatTime(item.createdAt) }}</span>
+              <span>{{ formatDateTime(item.createdAt, '') }}</span>
             </div>
           </div>
 

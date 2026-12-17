@@ -6,6 +6,7 @@ import { ArrowDown, Check, Expand, Fold, OfficeBuilding } from '@element-plus/ic
 import { authApi, type OrgIdentitySummary } from '../../api/auth'
 import { getRefreshToken, setAccessToken, setRefreshToken, showApiError } from '../../utils/http'
 import { useAuthStore } from '../../stores/auth'
+import { useChatDrawerStore } from '../../stores/chatDrawer'
 import { registerDynamicRoutes, resetDynamicRoutes } from '../../router'
 import CudxDialog from '../../components/CudxDialog.vue'
 import BizNotifyBell from '../../components/BizNotifyBell.vue'
@@ -103,9 +104,10 @@ async function handleLogout() {
   } catch {
     // 即使网络异常也继续清理本地会话
   }
-  resetDynamicRoutes()
+  useChatDrawerStore().reset()
   authStore.clearSession()
-  router.replace('/login')
+  await router.replace('/login')
+  resetDynamicRoutes()
   ElMessage.info('已退出登录')
 }
 </script>

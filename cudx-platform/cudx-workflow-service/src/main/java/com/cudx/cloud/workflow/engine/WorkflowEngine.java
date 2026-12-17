@@ -112,6 +112,39 @@ public class WorkflowEngine {
     }
 
     /**
+     * 退回至开始节点时，暂停在开始节点等待发起人修改表单并重新提交（不自动穿过开始节点）。
+     *
+     * @param instance  流程实例
+     * @param startNode 开始节点定义
+     * @return 新建的开始节点执行记录（状态为 WAITING）
+     */
+    public WfNodeExecutionEntity pauseAtStartNode(WfInstanceEntity instance, WorkflowGraph.WorkflowNode startNode) {
+        OffsetDateTime now = OffsetDateTime.now();
+        WfNodeExecutionEntity execution = new WfNodeExecutionEntity();
+        execution.setId(UuidV7Util.nextId());
+        execution.setTenantId(instance.getTenantId());
+        execution.setInstanceId(instance.getId());
+        execution.setNodeId(startNode.id());
+        execution.setNodeName(startNode.label() != null && !startNode.label().isBlank() ? startNode.label() : "开始节点");
+        execution.setNodeType(WorkflowNodeType.START.name());
+        execution.setStatus("WAITING");
+        execution.setInputData(instance.getVariables() != null ? instance.getVariables() : "{}");
+        execution.setOutputData("{}");
+        execution.setTokenUsage("{}");
+        execution.setDurationMs(0L);
+        execution.setStartedAt(now);
+        nodeExecutionMapper.insert(execution);
+
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setErrorMessage("");
+        instance.setFinishedAt(null);
+        instance.setCurrentNodeIds(writeJsonSafe(List.of(startNode.id())));
+        instance.setUpdatedAt(now);
+        instanceMapper.updateById(instance);
+        return execution;
+    }
+
+    /**
      * 从指定目标节点重新推进流程（用于失败节点手动重试或人工退回至历史节点）。
      *
      * @param instance     流程实例

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../../../utils/date'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -58,10 +59,6 @@ function actionTagType(action: string) {
   return 'info'
 }
 
-function formatTime(val?: string | null) {
-  if (!val) return '-'
-  return val.replace('T', ' ').slice(0, 19)
-}
 </script>
 
 <template>
@@ -126,7 +123,7 @@ function formatTime(val?: string | null) {
       </template>
 
       <el-table-column prop="createdAt" label="变更时间" width="170">
-        <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
       <el-table-column prop="bizModule" label="模块" width="95" />
       <el-table-column prop="bizTable" label="数据表" width="145" show-overflow-tooltip />

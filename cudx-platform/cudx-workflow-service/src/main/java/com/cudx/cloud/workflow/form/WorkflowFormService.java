@@ -203,11 +203,15 @@ public class WorkflowFormService {
             return new FormMergeResult(merged, changes);
         }
 
-        Map<String, FieldPermission> perms = resolveNodePermissions(graph, nodeId, fields, FieldPermission.READONLY);
+        WorkflowGraph.WorkflowNode targetNode = graph != null ? graph.findNode(nodeId) : null;
+        FieldPermission defaultPerm = (targetNode != null && "START".equalsIgnoreCase(targetNode.type()))
+                ? FieldPermission.EDIT
+                : FieldPermission.READONLY;
+        Map<String, FieldPermission> perms = resolveNodePermissions(graph, nodeId, fields, defaultPerm);
         boolean hasSubmission = submitted != null && !submitted.isEmpty();
 
         for (FormFieldDef def : fields) {
-            FieldPermission perm = perms.getOrDefault(def.field(), FieldPermission.READONLY);
+            FieldPermission perm = perms.getOrDefault(def.field(), defaultPerm);
             if (!perm.isWritable()) {
                 continue;
             }

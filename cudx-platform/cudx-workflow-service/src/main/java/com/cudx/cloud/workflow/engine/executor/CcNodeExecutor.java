@@ -8,6 +8,7 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
+import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.mapper.WfCcRecordMapper;
@@ -29,10 +30,16 @@ public class CcNodeExecutor implements NodeExecutor {
 
     private final WfCcRecordMapper ccRecordMapper;
     private final NoticeSender noticeSender;
+    private final WorkflowParticipantResolver participantResolver;
 
-    public CcNodeExecutor(WfCcRecordMapper ccRecordMapper, NoticeSender noticeSender) {
+    public CcNodeExecutor(
+            WfCcRecordMapper ccRecordMapper,
+            NoticeSender noticeSender,
+            WorkflowParticipantResolver participantResolver
+    ) {
         this.ccRecordMapper = ccRecordMapper;
         this.noticeSender = noticeSender;
+        this.participantResolver = participantResolver;
     }
 
     @Override
@@ -43,9 +50,15 @@ public class CcNodeExecutor implements NodeExecutor {
     @Override
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
-        List<String> userIds = extractStringList(config.get("ccUserIds"));
-        List<String> userNames = extractStringList(config.get("ccUserNames"));
         WfInstanceEntity instance = context.instance();
+        List<WorkflowParticipantResolver.ResolvedParticipant> resolved = participantResolver.resolve(
+                instance, config, WorkflowParticipantResolver.TargetKeys.CC);
+        List<String> userIds = new ArrayList<>();
+        List<String> userNames = new ArrayList<>();
+        for (WorkflowParticipantResolver.ResolvedParticipant p : resolved) {
+            userIds.add(p.userId());
+            userNames.add(p.displayName());
+        }
         OffsetDateTime now = OffsetDateTime.now();
 
         for (int i = 0; i < userIds.size(); i++) {

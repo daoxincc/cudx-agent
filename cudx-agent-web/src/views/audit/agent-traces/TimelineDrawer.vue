@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../../../utils/date'
 import { ref } from 'vue'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
 import { fetchSessionAuditTimeline, type AgentTraceAuditItem } from '../../../api/audit'
@@ -31,10 +32,6 @@ function stepTagType(stepType: string) {
   return 'info'
 }
 
-function formatTime(val?: string | null) {
-  if (!val) return '-'
-  return val.replace('T', ' ').slice(0, 19)
-}
 
 defineExpose({ open })
 </script>
@@ -46,7 +43,7 @@ defineExpose({ open })
         <el-timeline-item
           v-for="item in items"
           :key="item.id"
-          :timestamp="formatTime(item.createdAt)"
+          :timestamp="formatDateTime(item.createdAt)"
           :type="item.blocked || item.status === 'FAILED' ? 'danger' : item.stepType === 'LLM_CALL' ? 'primary' : 'success'"
           placement="top"
         >

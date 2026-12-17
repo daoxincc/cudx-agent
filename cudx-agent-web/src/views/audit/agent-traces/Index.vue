@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../../../utils/date'
 import { reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -73,10 +74,6 @@ function stepTagType(stepType: string) {
   return 'info'
 }
 
-function formatTime(val?: string | null) {
-  if (!val) return '-'
-  return val.replace('T', ' ').slice(0, 19)
-}
 </script>
 
 <template>
@@ -143,7 +140,7 @@ function formatTime(val?: string | null) {
       </template>
 
       <el-table-column prop="createdAt" label="记录时间" width="165">
-        <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
       <el-table-column prop="stepType" label="步骤类型" width="135">
         <template #default="{ row }">

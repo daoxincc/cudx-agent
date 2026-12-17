@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../../../utils/date'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -98,10 +99,6 @@ function statusTagType(status: string) {
   return 'info'
 }
 
-function formatTime(val?: string | null) {
-  if (!val) return '-'
-  return val.replace('T', ' ').slice(0, 19)
-}
 
 onMounted(loadAll)
 </script>
@@ -182,7 +179,7 @@ onMounted(loadAll)
             row-key="id"
           >
             <el-table-column prop="createdAt" label="触发时间" width="170">
-              <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+              <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
             <el-table-column prop="severity" label="级别" width="95">
               <template #default="{ row }">
@@ -239,11 +236,11 @@ onMounted(loadAll)
             row-key="id"
           >
             <el-table-column prop="createdAt" label="执行时间" width="170">
-              <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+              <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
             <el-table-column prop="auditType" label="审计类型" width="140" />
             <el-table-column prop="cutoffTime" label="截止时间" width="170">
-              <template #default="{ row }">{{ formatTime(row.cutoffTime) }}</template>
+              <template #default="{ row }">{{ formatDateTime(row.cutoffTime) }}</template>
             </el-table-column>
             <el-table-column prop="recordCount" label="归档条数" width="100" />
             <el-table-column prop="archivePath" label="冷存储路径" min-width="240" show-overflow-tooltip />

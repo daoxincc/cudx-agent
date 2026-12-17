@@ -47,7 +47,7 @@ public class CudxWorkflowApplication {
      */
     @Bean
     public PlatformAdminClient platformAdminClient(@LoadBalanced RestClient.Builder builder) {
-        RestClient client = builder.baseUrl("http://cudx-platform-admin").build();
+        RestClient client = builder.clone().baseUrl("http://cudx-platform-admin").build();
         return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(client))
                 .build()
                 .createClient(PlatformAdminClient.class);

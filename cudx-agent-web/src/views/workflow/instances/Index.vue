@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleClose, Refresh, RefreshRight, View } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowInstance } from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
+import { formatDateTime } from '../../../utils/date'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import InstanceDetailDrawer from '../tasks/InstanceDetailDrawer.vue'
@@ -85,9 +86,8 @@ async function handleTerminate(row: WorkflowInstance) {
     <CudxTable
       ref="tableRef"
       :request="fetchInstances"
+      :query="query"
       error-message="加载流程实例失败"
-      @search="tableRef?.search()"
-      @reset="() => { query.keyword = ''; query.status = ''; tableRef?.reset() }"
     >
       <template #search>
         <el-input v-model="query.keyword" placeholder="搜索标题 / 流程名称 / 发起人" clearable style="width: 240px" />
@@ -112,7 +112,9 @@ async function handleTerminate(row: WorkflowInstance) {
           <el-tag :type="statusTagType(row.status)" size="small">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="startedAt" label="发起时间" width="180" />
+      <el-table-column label="发起时间" width="180">
+        <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
@@ -140,6 +142,6 @@ async function handleTerminate(row: WorkflowInstance) {
       </el-table-column>
     </CudxTable>
 
-    <InstanceDetailDrawer ref="detailRef" @handled="tableRef?.reload()" />
+    <InstanceDetailDrawer ref="detailRef" show-execution-json @handled="tableRef?.reload()" />
   </CudxPage>
 </template>

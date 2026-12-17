@@ -42,7 +42,11 @@ import {
   type FormSchemaV2
 } from '../../../utils/workflowForm'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
-import BizUserSelector from '../../../components/BizUserSelector.vue'
+import BizParticipantSelector, {
+  type FormUserFieldOption,
+  type ParticipantItem,
+  type ParticipantType
+} from '../../../components/BizParticipantSelector.vue'
 import FlowNodeCard from './FlowNodeCard.vue'
 import WorkflowFormDesigner from './WorkflowFormDesigner.vue'
 
@@ -69,6 +73,12 @@ const chatModels = ref<ModelDefinition[]>([])
 
 const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedNodeId.value) || null)
 const allFormFields = computed(() => flattenFormFields(formSchema.value))
+const WORKFLOW_PARTICIPANT_TYPES: ParticipantType[] = ['USER', 'ROLE', 'ORG', 'STARTER', 'FORM_USER']
+const formUserFields = computed<FormUserFieldOption[]>(() =>
+  allFormFields.value
+    .filter((f) => f.widget === 'USER_SELECT')
+    .map((f) => ({ field: f.field, label: f.label || f.field }))
+)
 const canConfigFieldPerm = computed(
   () => selectedNode.value?.data?.nodeType === 'START' || selectedNode.value?.data?.nodeType === 'APPROVAL'
 )
@@ -139,16 +149,41 @@ function loadGraphAndForm(graphJson: string, formJson: string) {
   } catch {
     parsedGraph = { nodes: [], edges: [] }
   }
-  nodes.value = (parsedGraph.nodes || []).map((n) => ({
-    id: n.id,
-    type: 'workflowNode',
-    position: n.position || { x: 120, y: 160 },
-    data: {
-      nodeType: n.type,
-      label: n.label,
-      config: n.config ? JSON.parse(JSON.stringify(n.config)) : {}
+  nodes.value = (parsedGraph.nodes || []).map((n) => {
+    const cfg = n.config ? JSON.parse(JSON.stringify(n.config)) : {}
+    // 兼容旧版 assigneeIds -> assignees 与 ccUserIds -> ccTargets
+    if (n.type === 'APPROVAL') {
+      if (!Array.isArray(cfg.assignees) && Array.isArray(cfg.assigneeIds) && cfg.assigneeIds.length > 0) {
+        const names = Array.isArray(cfg.assigneeNames) ? cfg.assigneeNames : []
+        cfg.assignees = cfg.assigneeIds.map((uid: string, idx: number): ParticipantItem => ({
+          type: 'USER',
+          id: uid,
+          name: names[idx] || uid
+        }))
+      }
+      if (!cfg.rejectStrategy) cfg.rejectStrategy = 'USER_SELECT'
+      if (typeof cfg.rejectTargetNodeId !== 'string') cfg.rejectTargetNodeId = ''
+      if (!Array.isArray(cfg.rejectSelectableNodeIds)) cfg.rejectSelectableNodeIds = []
     }
-  }))
+    if (n.type === 'CC' && !Array.isArray(cfg.ccTargets) && Array.isArray(cfg.ccUserIds) && cfg.ccUserIds.length > 0) {
+      const names = Array.isArray(cfg.ccUserNames) ? cfg.ccUserNames : []
+      cfg.ccTargets = cfg.ccUserIds.map((uid: string, idx: number): ParticipantItem => ({
+        type: 'USER',
+        id: uid,
+        name: names[idx] || uid
+      }))
+    }
+    return {
+      id: n.id,
+      type: 'workflowNode',
+      position: n.position || { x: 120, y: 160 },
+      data: {
+        nodeType: n.type,
+        label: n.label,
+        config: cfg
+      }
+    }
+  })
   edges.value = (parsedGraph.edges || []).map((e) => ({
     id: e.id,
     source: e.source,
@@ -166,7 +201,15 @@ function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
   const offset = nodes.value.length * 36
   const defaultConfig: Record<string, any> =
     type === 'APPROVAL'
-      ? { approvalMode: 'ANY', passRatio: 100, timeoutAction: 'REMIND', assigneeIds: [], assigneeNames: [] }
+      ? {
+          approvalMode: 'ANY',
+          passRatio: 100,
+          timeoutAction: 'REMIND',
+          assignees: [],
+          rejectStrategy: 'USER_SELECT',
+          rejectTargetNodeId: '',
+          rejectSelectableNodeIds: []
+        }
       : type === 'AI_LLM'
         ? {
             modelDefinitionId: '',
@@ -188,7 +231,7 @@ function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
                 inputTemplate: '请结合申请信息执行分析：{{start.summary}}'
               }
             : type === 'CC'
-              ? { ccUserIds: [], ccUserNames: [] }
+              ? { ccTargets: [] }
               : type === 'PARALLEL'
                 ? { mode: 'FORK', joinStrategy: 'ALL' }
                 : type === 'HTTP'
@@ -315,6 +358,21 @@ function handlePaneClick() {
   selectedEdgeId.value = null
 }
 
+function cleanupDeletedRejectRefs(deletedIds: Set<string>) {
+  if (deletedIds.size === 0) return
+  for (const n of nodes.value) {
+    if (n.data?.nodeType !== 'APPROVAL' || !n.data?.config) continue
+    if (n.data.config.rejectTargetNodeId && deletedIds.has(n.data.config.rejectTargetNodeId)) {
+      n.data.config.rejectTargetNodeId = ''
+    }
+    if (Array.isArray(n.data.config.rejectSelectableNodeIds)) {
+      n.data.config.rejectSelectableNodeIds = n.data.config.rejectSelectableNodeIds.filter(
+        (id: string) => !deletedIds.has(id)
+      )
+    }
+  }
+}
+
 function handleDeleteSelectedNode() {
   if (!selectedNode.value) return
   if (selectedNode.value.data.nodeType === 'START') {
@@ -323,6 +381,7 @@ function handleDeleteSelectedNode() {
   const targetId = selectedNode.value.id
   nodes.value = nodes.value.filter((n) => n.id !== targetId)
   edges.value = edges.value.filter((e) => e.source !== targetId && e.target !== targetId)
+  cleanupDeletedRejectRefs(new Set([targetId]))
   selectedNodeId.value = null
 }
 
@@ -372,6 +431,7 @@ function handleCanvasKeyDown(event: KeyboardEvent) {
   event.preventDefault()
   if (nodeIdsToDelete.size > 0) {
     nodes.value = nodes.value.filter((n) => !nodeIdsToDelete.has(n.id))
+    cleanupDeletedRejectRefs(nodeIdsToDelete)
   }
   edges.value = edges.value.filter(
     (e) =>
@@ -492,8 +552,40 @@ async function handleSaveDraft(): Promise<boolean> {
   }
 }
 
+const rejectCandidateNodes = computed(() => {
+  const currentId = selectedNode.value?.id
+  const list = nodes.value
+    .filter(
+      (n) =>
+        n.id !== currentId &&
+        (n.data?.nodeType === 'START' || n.data?.nodeType === 'APPROVAL')
+    )
+    .map((n) => ({
+      id: n.id,
+      nodeType: n.data.nodeType as WorkflowNodeType,
+      label:
+        n.data.nodeType === 'START'
+          ? `${n.data.label || '开始'}（起始节点）`
+          : n.data.label || n.id
+    }))
+  list.sort((a, b) => (a.nodeType === 'START' ? -1 : b.nodeType === 'START' ? 1 : 0))
+  return list
+})
+
 async function handlePublish() {
   if (!activeDef.value) return
+  const existingIds = new Set(nodes.value.map((n) => n.id))
+  for (const n of nodes.value) {
+    if (n.data?.nodeType === 'APPROVAL' && n.data?.config?.rejectStrategy === 'SPECIFIC') {
+      const tid = n.data.config.rejectTargetNodeId
+      if (!tid || !existingIds.has(tid)) {
+        ElMessage.warning(`审批节点「${n.data.label || n.id}」配置了“驳回到指定节点”，请先选择有效的目标节点`)
+        selectedNodeId.value = n.id
+        rightTab.value = 'node'
+        return
+      }
+    }
+  }
   const ok = await handleSaveDraft()
   if (!ok) return
   publishing.value = true
@@ -645,12 +737,60 @@ defineExpose({ open })
                   <el-form-item v-if="selectedNode.data.config.approvalMode === 'ALL'" label="会签通过比例（%，默认 100 全票通过）">
                     <el-input-number v-model="selectedNode.data.config.passRatio" :min="1" :max="100" />
                   </el-form-item>
-                  <el-form-item label="审批人（可多选）">
-                    <BizUserSelector
-                      v-model="selectedNode.data.config.assigneeIds"
-                      multiple
-                      placeholder="请选择审批人"
+                  <el-form-item label="审批对象（人员 / 角色 / 组织 / 发起人 / 表单人员可并列）">
+                    <BizParticipantSelector
+                      v-model="selectedNode.data.config.assignees"
+                      :allowed-types="WORKFLOW_PARTICIPANT_TYPES"
+                      :form-user-fields="formUserFields"
+                      title="选择审批对象（人员 / 角色 / 组织 / 发起人 / 表单人员）"
+                      placeholder="点击选择审批人、角色、组织、发起人相关或表单人员"
                     />
+                  </el-form-item>
+                  <el-form-item label="驳回策略">
+                    <el-select v-model="selectedNode.data.config.rejectStrategy" style="width: 100%">
+                      <el-option label="驳回上一级" value="PREVIOUS" />
+                      <el-option label="驳回到起始节点（发起人修改重提）" value="START" />
+                      <el-option label="驳回到指定节点" value="SPECIFIC" />
+                      <el-option label="用户自选" value="USER_SELECT" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item
+                    v-if="selectedNode.data.config.rejectStrategy === 'SPECIFIC'"
+                    label="指定驳回目标节点"
+                  >
+                    <el-select
+                      v-model="selectedNode.data.config.rejectTargetNodeId"
+                      placeholder="请选择驳回目标节点"
+                      style="width: 100%"
+                    >
+                      <el-option
+                        v-for="item in rejectCandidateNodes"
+                        :key="item.id"
+                        :label="item.label"
+                        :value="item.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item
+                    v-if="selectedNode.data.config.rejectStrategy === 'USER_SELECT'"
+                    label="允许驳回范围（留空不限，支持全部历史节点）"
+                  >
+                    <el-select
+                      v-model="selectedNode.data.config.rejectSelectableNodeIds"
+                      multiple
+                      clearable
+                      collapse-tags
+                      collapse-tags-tooltip
+                      placeholder="不限（默认允许驳回至全部历史节点）"
+                      style="width: 100%"
+                    >
+                      <el-option
+                        v-for="item in rejectCandidateNodes"
+                        :key="item.id"
+                        :label="item.label"
+                        :value="item.id"
+                      />
+                    </el-select>
                   </el-form-item>
                   <el-form-item label="超时时长（小时，0 表示不限）">
                     <el-input-number v-model="selectedNode.data.config.timeoutHours" :min="0" :max="720" />
@@ -666,11 +806,13 @@ defineExpose({ open })
 
                 <!-- 抄送节点配置 -->
                 <template v-else-if="selectedNode.data.nodeType === 'CC'">
-                  <el-form-item label="抄送人员（可多选）">
-                    <BizUserSelector
-                      v-model="selectedNode.data.config.ccUserIds"
-                      multiple
-                      placeholder="请选择抄送接收人"
+                  <el-form-item label="抄送对象（人员 / 角色 / 组织 / 发起人 / 表单人员可并列）">
+                    <BizParticipantSelector
+                      v-model="selectedNode.data.config.ccTargets"
+                      :allowed-types="WORKFLOW_PARTICIPANT_TYPES"
+                      :form-user-fields="formUserFields"
+                      title="选择抄送对象（人员 / 角色 / 组织 / 发起人 / 表单人员）"
+                      placeholder="点击选择抄送人、角色、组织、发起人相关或表单人员"
                     />
                   </el-form-item>
                 </template>

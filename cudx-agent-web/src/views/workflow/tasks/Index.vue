@@ -9,6 +9,7 @@ import {
   type WorkflowTask
 } from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
+import { formatDateTime } from '../../../utils/date'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
@@ -66,13 +67,9 @@ async function fetchMyCc(params: { pageNum: number; pageSize: number }) {
   })
 }
 
-watch(activeTab, () => {
-  if (activeTab.value === 'STARTED') {
-    startedTableRef.value?.search()
-  } else if (activeTab.value === 'CC') {
-    ccTableRef.value?.search()
-  } else {
-    taskTableRef.value?.search()
+watch(activeTab, (next, prev) => {
+  if ((next === 'TODO' || next === 'DONE') && (prev === 'TODO' || prev === 'DONE')) {
+    taskTableRef.value?.reload(true)
   }
 })
 
@@ -145,9 +142,8 @@ async function handleWithdraw(row: WorkflowInstance) {
         v-if="activeTab === 'TODO' || activeTab === 'DONE'"
         ref="taskTableRef"
         :request="fetchTasks"
+        :query="query"
         error-message="加载审批任务失败"
-        @search="taskTableRef?.search()"
-        @reset="() => { query.keyword = ''; taskTableRef?.reset() }"
       >
         <template #search>
           <el-input v-model="query.keyword" placeholder="搜索流程标题 / 流程名称 / 节点" clearable style="width: 240px" />
@@ -162,7 +158,9 @@ async function handleWithdraw(row: WorkflowInstance) {
             <el-tag :type="statusTagType(row.status)" size="small">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="到达时间" width="180" />
+        <el-table-column label="到达时间" width="180">
+          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
             <el-button
@@ -182,9 +180,8 @@ async function handleWithdraw(row: WorkflowInstance) {
         v-else-if="activeTab === 'STARTED'"
         ref="startedTableRef"
         :request="fetchMyStarted"
+        :query="query"
         error-message="加载我发起的流程失败"
-        @search="startedTableRef?.search()"
-        @reset="() => { query.keyword = ''; startedTableRef?.reset() }"
       >
         <template #search>
           <el-input v-model="query.keyword" placeholder="搜索流程标题或名称" clearable style="width: 240px" />
@@ -197,7 +194,9 @@ async function handleWithdraw(row: WorkflowInstance) {
             <el-tag :type="statusTagType(row.status)" size="small">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="startedAt" label="发起时间" width="180" />
+        <el-table-column label="发起时间" width="180">
+          <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
@@ -220,9 +219,8 @@ async function handleWithdraw(row: WorkflowInstance) {
         v-else
         ref="ccTableRef"
         :request="fetchMyCc"
+        :query="query"
         error-message="加载抄送记录失败"
-        @search="ccTableRef?.search()"
-        @reset="() => { query.keyword = ''; ccTableRef?.reset() }"
       >
         <template #search>
           <el-input v-model="query.keyword" placeholder="搜索流程标题或名称" clearable style="width: 240px" />
@@ -237,7 +235,9 @@ async function handleWithdraw(row: WorkflowInstance) {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="抄送时间" width="180" />
+        <el-table-column label="抄送时间" width="180">
+          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link :icon="View" @click="handleOpenCcDetail(row)">
