@@ -34,6 +34,7 @@ import com.cudx.cloud.system.mapper.SysRoleSkillGrantMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.mapper.SysUserMapper;
 import com.cudx.cloud.system.security.PasswordHashUtil;
+import com.cudx.cloud.system.service.RolePermissionCacheService;
 import com.cudx.cloud.system.service.SystemRbacService;
 import com.cudx.cloud.system.service.UserNameCacheService;
 import org.springframework.beans.factory.annotation.Value;
@@ -75,6 +76,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
     private final SysRoleSkillGrantMapper roleSkillGrantMapper;
     private final SysRoleOrgScopeMapper roleOrgScopeMapper;
     private final UserNameCacheService userNameCacheService;
+    private final RolePermissionCacheService rolePermissionCacheService;
     private final String jwtSecret;
     private final long tokenTtlSeconds;
 
@@ -91,6 +93,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             SysRoleSkillGrantMapper roleSkillGrantMapper,
             SysRoleOrgScopeMapper roleOrgScopeMapper,
             UserNameCacheService userNameCacheService,
+            RolePermissionCacheService rolePermissionCacheService,
             @Value("${cudx.auth.jwt-secret}") String jwtSecret,
             @Value("${cudx.auth.token-ttl-seconds:86400}") long tokenTtlSeconds
     ) {
@@ -103,6 +106,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         this.roleSkillGrantMapper = roleSkillGrantMapper;
         this.roleOrgScopeMapper = roleOrgScopeMapper;
         this.userNameCacheService = userNameCacheService;
+        this.rolePermissionCacheService = rolePermissionCacheService;
         this.jwtSecret = jwtSecret;
         this.tokenTtlSeconds = tokenTtlSeconds;
     }
@@ -1308,6 +1312,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             rp.setPermCode(permCode);
             rp.setCreatedAt(now);
             rolePermissionMapper.insert(rp);
+            rolePermissionCacheService.evictRole(DEFAULT_TENANT, BuiltInRoleConstants.ROLE_ADMIN);
         }
 
         return new MenuTreeNode(entity.getId(), permCode, entity.getPermName(), permType, pCode, path, comp, linkType, linkUrl, iconName, visible, status, sortOrder, List.of(), List.of());
@@ -1410,6 +1415,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         permissionMapper.delete(
                 new LambdaQueryWrapper<SysPermissionEntity>().in(SysPermissionEntity::getPermCode, toDelete)
         );
+        rolePermissionCacheService.evictAll(DEFAULT_TENANT);
     }
 
     /**
@@ -1695,6 +1701,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         defaultPerm.setPermCode("menu:chat");
         defaultPerm.setCreatedAt(now);
         rolePermissionMapper.insert(defaultPerm);
+        rolePermissionCacheService.evictRole(DEFAULT_TENANT, roleCode);
 
         return new RoleItem(
                 entity.getId(), roleCode, entity.getRoleName(), entity.getDescription(),
@@ -1814,6 +1821,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             rp.setCreatedAt(now);
             rolePermissionMapper.insert(rp);
         }
+        rolePermissionCacheService.evictRole(DEFAULT_TENANT, roleCode);
         return new ArrayList<>(normalized);
     }
 
@@ -1894,6 +1902,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                         .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
                         .eq(SysRoleEntity::getRoleCode, roleCode)
         );
+        rolePermissionCacheService.evictRole(DEFAULT_TENANT, roleCode);
     }
 
     // ===================== 运行期鉴权查询 =====================
@@ -1940,15 +1949,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
         if (roles.isEmpty()) {
             return List.of();
         }
-        return rolePermissionMapper.selectList(
-                        new LambdaQueryWrapper<SysRolePermissionEntity>()
-                                .eq(SysRolePermissionEntity::getTenantId, DEFAULT_TENANT)
-                                .in(SysRolePermissionEntity::getRoleCode, roles)
-                                .orderByAsc(SysRolePermissionEntity::getPermCode)
-                ).stream()
-                .map(SysRolePermissionEntity::getPermCode)
-                .distinct()
-                .toList();
+        return rolePermissionCacheService.getPermissionsForRoles(DEFAULT_TENANT, roles);
     }
 
     /**
