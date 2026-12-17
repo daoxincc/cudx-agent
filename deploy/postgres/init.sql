@@ -1374,18 +1374,19 @@ CREATE INDEX IF NOT EXISTS idx_int_invoke_log_endpoint
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
 VALUES
-    ('menu:system:integration',      '外部接口管理', 'MENU',   'menu:system',                  '/system/integration',      'IntegrationManageView', 'INTERNAL', '', 'Connection', TRUE, 'ACTIVE', 56),
-    ('integration:system:manage',    '管理外部系统', 'BUTTON', 'menu:system:integration',      '',                         '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 561),
-    ('integration:endpoint:manage',  '管理外部接口', 'BUTTON', 'menu:system:integration',      '',                         '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 562),
-    ('integration:endpoint:debug',   '在线调试接口', 'BUTTON', 'menu:system:integration',      '',                         '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 563),
-    ('menu:system:integration-logs', '接口调用日志', 'MENU',   'menu:system',                  '/system/integration-logs', 'IntegrationLogsView',   'INTERNAL', '', 'Tickets',    TRUE, 'ACTIVE', 57),
-    ('integration:log:retry',        '重放调用记录', 'BUTTON', 'menu:system:integration-logs', '',                         '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 571)
+    ('menu:integration',             '集成中心',     'DIR',    '',                             '/integration',           'Layout',                'INTERNAL', '', 'Connection', TRUE, 'ACTIVE', 46),
+    ('menu:system:integration',      '外部接口管理', 'MENU',   'menu:integration',             '/integration/endpoints', 'IntegrationManageView', 'INTERNAL', '', 'Connection', TRUE, 'ACTIVE', 461),
+    ('integration:system:manage',    '管理外部系统', 'BUTTON', 'menu:system:integration',      '',                       '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 4611),
+    ('integration:endpoint:manage',  '管理外部接口', 'BUTTON', 'menu:system:integration',      '',                       '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 4612),
+    ('integration:endpoint:debug',   '在线调试接口', 'BUTTON', 'menu:system:integration',      '',                       '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 4613),
+    ('menu:system:integration-logs', '接口调用日志', 'MENU',   'menu:integration',             '/integration/logs',      'IntegrationLogsView',   'INTERNAL', '', 'Tickets',    TRUE, 'ACTIVE', 462),
+    ('integration:log:retry',        '重放调用记录', 'BUTTON', 'menu:system:integration-logs', '',                       '',                      'INTERNAL', '', '',           TRUE, 'ACTIVE', 4621)
 ON CONFLICT (perm_code) DO NOTHING;
 
 INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 SELECT 'default', 'ADMIN', perm_code
 FROM system_admin.sys_permission
-WHERE perm_code LIKE 'menu:system:integration%' OR perm_code LIKE 'integration:%'
+WHERE perm_code = 'menu:integration' OR perm_code LIKE 'menu:system:integration%' OR perm_code LIKE 'integration:%'
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
 COMMIT;
