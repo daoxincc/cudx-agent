@@ -1,4 +1,4 @@
-package com.cudx.cloud.integration.controller;
+package com.cudx.cloud.integration.controller.internal;
 
 import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;

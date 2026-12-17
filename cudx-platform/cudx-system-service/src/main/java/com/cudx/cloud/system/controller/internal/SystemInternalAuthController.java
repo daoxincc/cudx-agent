@@ -1,4 +1,4 @@
-package com.cudx.cloud.system.controller;
+package com.cudx.cloud.system.controller.internal;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.system.service.SystemRbacService;

@@ -1,4 +1,4 @@
-package com.cudx.cloud.audit.controller;
+package com.cudx.cloud.audit.controller.internal;
 
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.api.R;

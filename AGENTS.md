@@ -44,7 +44,7 @@
 ## 3. 核心规范速查（高频踩坑项）
 
 ### 后端（详见 `.agents/rules/backend-java.md`）
-- **包结构**：`com.cudx.cloud.<module>`（`controller` / `service/impl` / `mapper` / `entity` / `dto` / `client` / `config`），禁止用 `api` 替代 `controller`。
+- **包结构**：`com.cudx.cloud.<module>`（`controller` / `controller/internal` / `service/impl` / `mapper` / `entity` / `dto` / `client` / `config`），禁止用 `api` 替代 `controller`；仅供内网 `@HttpExchange` 调用的 `*InternalController` 统一置于 `controller/internal/`。
 - **数据库**：**严禁物理外键**；主键统一用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()` + `IdType.INPUT`）；表结构与种子数据同步至 `deploy/postgres/init.sql`；禁止 `SELECT *` 与 `.last("LIMIT ...")`。
 - **P3C 强制项**：方法参数 **≤ 4 个**；`@Transactional(rollbackFor = Exception.class)`；Entity 布尔字段严禁 `is` 前缀；**严禁通配符导入 `import *`**；**严禁空 `catch` 或无日志静默吞异常**；禁止 `catch (Throwable)`；全量中文 Javadoc。
 - **契约与工具**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`。

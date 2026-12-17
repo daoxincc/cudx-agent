@@ -1,4 +1,4 @@
-package com.cudx.cloud.job.controller;
+package com.cudx.cloud.job.controller.internal;
 
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;

@@ -1,4 +1,4 @@
-package com.cudx.cloud.system.controller;
+package com.cudx.cloud.system.controller.internal;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.common.api.R;

@@ -1,4 +1,4 @@
-package com.cudx.cloud.notify.controller;
+package com.cudx.cloud.notify.controller.internal;
 
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.common.api.R;

@@ -44,7 +44,8 @@
 ```text
 com.cudx.cloud.<module>
 ├── Cudx<Module>Application.java   // 启动类，数据库服务在此标注 @MapperScan("com.cudx.cloud.<module>.**.mapper")
-├── controller/                    // REST/SSE 控制器，仅做参数绑定、鉴权与响应封装
+├── controller/                    // 对外 REST/SSE 控制器，仅做参数绑定、@RequirePermission 鉴权与响应封装
+│   └── internal/                  // 内网跨服务调用控制器（*InternalController，网关 blocked-internal-paths 拦截）
 ├── service/                       // 业务接口与 Command/Query/VO Record 定义
 │   └── impl/                      // 业务实现类
 ├── mapper/                        // MyBatis-Plus Mapper 接口（继承 BaseMapper<T>）

@@ -1,4 +1,4 @@
-package com.cudx.cloud.file.controller;
+package com.cudx.cloud.file.controller.internal;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.api.file.dto.FileBizBatchQueryRequest;

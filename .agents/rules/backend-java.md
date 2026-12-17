@@ -9,7 +9,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 完整规范见 `docs/DEVELOPMENT_STANDARDS.md` 第二章。编辑任何 `.java`、`pom.xml` 或数据库脚本时必须严格执行以下规则：
 
 ## 1. 分层与模块边界
-- 根包统一为 `com.cudx.cloud.<module>`，标准目录：`controller/`、`service/`、`service/impl/`、`mapper/`、`entity/`、`dto/`、`client/`、`config/`，**禁止使用 `api` 替代 `controller`**。
+- 根包统一为 `com.cudx.cloud.<module>`，标准目录：`controller/`、`controller/internal/`、`service/`、`service/impl/`、`mapper/`、`entity/`、`dto/`、`client/`、`config/`，**禁止使用 `api` 替代 `controller`**；仅供微服务内网调用的 `*InternalController` 统一放在 `controller/internal/` 子包下。
 - 持久层微服务统一引入 `cudx-common-mybatis`，**严禁重复编写 `MybatisPlusConfig.java`**；`cudx-gateway`（WebFlux）严禁引入 `cudx-common-mybatis`。
 - 单向依赖：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；`cudx-platform` 严禁反向依赖上层 API。
 
