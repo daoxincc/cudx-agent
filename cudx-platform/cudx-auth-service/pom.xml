@@ -14,6 +14,10 @@
     <name>cudx-auth-service</name>
     <description>CUDX 标准 OAuth2 / OIDC 认证授权中心（RS256 JWKS + Redis 令牌与会话管理）</description>
 
+    <properties>
+        <jib.skip>false</jib.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
@@ -62,6 +66,10 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
             </plugin>
         </plugins>
     </build>

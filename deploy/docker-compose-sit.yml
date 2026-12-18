@@ -1,0 +1,163 @@
+services:
+  cudx-postgres:
+    image: pgvector/pgvector:pg18
+    container_name: cudx-postgres
+    restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=300"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cudx_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-cudx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置强密码}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${POSTGRES_PORT:-25432}:5432"
+    volumes:
+      - cudx_pg_data:/var/lib/postgresql
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - cudx-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cudx} -d ${POSTGRES_DB:-cudx_agent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cudx-redis:
+    image: redis:7-alpine
+    container_name: cudx-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?请在 .env 中设置Redis密码}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${REDIS_PORT:-26379}:6379"
+    volumes:
+      - cudx_redis_data:/data
+    networks:
+      - cudx-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cudx-nacos:
+    image: nacos/nacos-server:v3.3.0
+    container_name: cudx-nacos
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres:
+        condition: service_healthy
+    environment:
+      MODE: standalone
+      SPRING_DATASOURCE_PLATFORM: postgresql
+      NACOS_SERVER_IP: ${NACOS_SERVER_IP:-cudx-nacos}
+      NACOS_AUTH_ENABLE: "true"
+      # 务必在 .env 中替换为重新生成的 Base64 密钥，不要使用官方默认值
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:?请在 .env 中设置Base64密钥}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:?请在 .env 中设置身份Key}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:?请在 .env 中设置身份Value}
+      TZ: Asia/Shanghai
+    ports:
+      # 注意：gRPC 端口必须等于 HTTP 端口 + 1000
+      - "${BIND_ADDR:-127.0.0.1}:${NACOS_PORT:-28848}:8848"
+      - "${BIND_ADDR:-127.0.0.1}:${NACOS_GRPC_PORT:-29848}:9848"
+      - "${BIND_ADDR:-127.0.0.1}:${NACOS_CONSOLE_PORT:-28080}:8080"
+    volumes:
+      - cudx_nacos_data:/home/nacos/data
+      - cudx_nacos_logs:/home/nacos/logs
+      # 挂载 PostgreSQL 数据源配置
+      - ./nacos/custom.properties:/home/nacos/init.d/custom.properties:ro
+      # 如镜像未内置 PG 驱动，将 postgresql-42.7.x.jar 放入本地 ./nacos/plugins/ 目录
+      - ./nacos/plugins:/home/nacos/plugins
+    networks:
+      - cudx-net
+
+  cudx-minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: cudx-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cudxadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请在 .env 中设置MinIO强密码}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${MINIO_API_PORT:-29000}:9000"
+      - "${BIND_ADDR:-127.0.0.1}:${MINIO_CONSOLE_PORT:-29001}:9001"
+    volumes:
+      - cudx_minio_data:/data
+    networks:
+      - cudx-net
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cudx-searxng:
+    image: searxng/searxng:latest
+    container_name: cudx-searxng
+    restart: unless-stopped
+    environment:
+      SEARXNG_BASE_URL: http://127.0.0.1:${SEARXNG_PORT:-28088}/
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${SEARXNG_PORT:-28088}:8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks:
+      - cudx-net
+
+  cudx-crawl4ai:
+    image: unclecode/crawl4ai:latest
+    container_name: cudx-crawl4ai
+    profiles: ["crawl"]
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${CRAWL4AI_PORT:-31235}:11235"
+    shm_size: 1g
+    networks:
+      - cudx-net
+
+  cudx-skywalking-oap:
+    image: apache/skywalking-oap-server:10.1.0
+    container_name: cudx-skywalking-oap
+    profiles: ["skywalking"]
+    restart: unless-stopped
+    environment:
+      SW_STORAGE: ${SKYWALKING_STORAGE:-h2}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${SKYWALKING_GRPC_PORT:-31800}:11800"
+      - "${BIND_ADDR:-127.0.0.1}:${SKYWALKING_HTTP_PORT:-32800}:12800"
+    networks:
+      - cudx-net
+
+  cudx-skywalking-ui:
+    image: apache/skywalking-ui:10.1.0
+    container_name: cudx-skywalking-ui
+    profiles: ["skywalking"]
+    restart: unless-stopped
+    depends_on:
+      - cudx-skywalking-oap
+    environment:
+      SW_OAP_ADDRESS: http://cudx-skywalking-oap:12800
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${SKYWALKING_UI_PORT:-38080}:8080"
+    networks:
+      - cudx-net
+
+networks:
+  cudx-net:
+    name: cudx-net
+    driver: bridge
+
+volumes:
+  cudx_pg_data:
+  cudx_redis_data:
+  cudx_nacos_data:
+  cudx_nacos_logs:
+  cudx_minio_data:

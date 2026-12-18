@@ -42,6 +42,10 @@
         <minio.version>8.5.17</minio.version>
         <p6spy.version>3.9.1</p6spy.version>
         <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
+        <jib-maven-plugin.version>3.4.4</jib-maven-plugin.version>
+        <jib.skip>true</jib.skip>
+        <docker.registry>registry-1.docker.io</docker.registry>
+        <docker.namespace>daoxincc</docker.namespace>
     </properties>
 
     <dependencyManagement>
@@ -292,6 +296,39 @@
                         </goals>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
+                <version>${jib-maven-plugin.version}</version>
+                <configuration>
+                    <skip>${jib.skip}</skip>
+                    <from>
+                        <!-- 匹配你项目的 JDK 21 -->
+                        <image>eclipse-temurin:21-jre-alpine</image>
+                        <platforms>
+                            <!-- 如果 Oracle 服务器是 ARM64 就留 arm64；如果是 x86 改成 amd64 -->
+                            <platform>
+                                <architecture>arm64</architecture>
+                                <os>linux</os>
+                            </platform>
+                        </platforms>
+                    </from>
+                    <to>
+                        <image>${docker.registry}/${docker.namespace}/${project.artifactId}:${project.version}</image>
+                        <tags>
+                            <tag>latest</tag>
+                        </tags>
+                    </to>
+                    <container>
+                        <jvmFlags>
+                            <jvmFlag>-Xms128m</jvmFlag>
+                            <jvmFlag>-Xmx256m</jvmFlag>
+                            <jvmFlag>-Duser.timezone=Asia/Shanghai</jvmFlag>
+                        </jvmFlags>
+                        <creationTime>USE_CURRENT_TIMESTAMP</creationTime>
+                    </container>
+                </configuration>
             </plugin>
         </plugins>
     </build>

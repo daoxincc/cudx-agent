@@ -14,6 +14,10 @@
     <name>cudx-notify-service</name>
     <description>CUDX 统一消息通知中心（Redis Stream 异步消费 + 站内信持久化 + SSE 实时推送）</description>
 
+    <properties>
+        <jib.skip>false</jib.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
@@ -70,6 +74,10 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
             </plugin>
         </plugins>
     </build>

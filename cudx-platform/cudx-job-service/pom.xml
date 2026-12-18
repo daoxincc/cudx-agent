@@ -14,6 +14,10 @@
     <name>cudx-job-service</name>
     <description>CUDX 分布式定时任务调度中心（PG18 SKIP LOCKED 高可用调度、Nacos 实例路由、执行日志与站内信告警）</description>
 
+    <properties>
+        <jib.skip>false</jib.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
@@ -70,6 +74,10 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
             </plugin>
         </plugins>
     </build>
