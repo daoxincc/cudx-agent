@@ -1,3 +1,5 @@
+name: cudx-local
+
 services:
   cudx-postgres:
     image: pgvector/pgvector:pg18

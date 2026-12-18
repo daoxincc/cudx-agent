@@ -1,3 +1,5 @@
+name: cudx-sit
+
 services:
   cudx-postgres:
     image: pgvector/pgvector:pg18
@@ -13,7 +15,7 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:${POSTGRES_PORT:-25432}:5432"
     volumes:
       - cudx_pg_data:/var/lib/postgresql
-      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ../postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     networks:
       - cudx-net
     healthcheck:
@@ -58,6 +60,10 @@ services:
       NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:?请在 .env 中设置Base64密钥}
       NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:?请在 .env 中设置身份Key}
       NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:?请在 .env 中设置身份Value}
+      # 供 ./nacos/custom.properties 读取，默认复用 PostgreSQL 账号密码，避免硬编码明文密码
+      NACOS_DB_NAME: ${NACOS_DB_NAME:-nacos}
+      NACOS_DB_USER: ${POSTGRES_USER:-cudx}
+      NACOS_DB_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置强密码}
       TZ: Asia/Shanghai
     ports:
       # 注意：gRPC 端口必须等于 HTTP 端口 + 1000
@@ -106,7 +112,7 @@ services:
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${SEARXNG_PORT:-28088}:8080"
     volumes:
-      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - ../searxng/settings.yml:/etc/searxng/settings.yml:ro
     networks:
       - cudx-net
 

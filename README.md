@@ -165,7 +165,7 @@ flowchart LR
 `cudx-postgres` 首次初始化时会自动执行统一幂等脚本 [deploy/postgres/init.sql](deploy/postgres/init.sql)，一次性完成扩展、**11 个 Schema、47 张表**、索引及初始种子数据（含默认账号、多组织任职关系、菜单权限、工作流示例与 OAuth2 客户端）写入：
 
 ```bash
-cd deploy
+cd deploy/local
 docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng
 
 # 可选：启用无头浏览器网页抓取（Crawl4AI）
@@ -174,6 +174,8 @@ docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng
 # 可选：启用 SkyWalking OAP 与 UI（http://localhost:18080）
 # docker compose --profile skywalking up -d
 ```
+
+> 如需部署 **SIT 测试环境**（强制强密码、高位端口与 Nacos 外接 PostgreSQL），请切换至 `deploy/sit/` 目录，复制 `.env.example` 为 `.env` 并填写密钥后启动，详见 [deploy/README.md](deploy/README.md)。
 
 ### 2. 编译并启动后端微服务
 
@@ -277,7 +279,8 @@ cudx-agent/
 │   └── cudx-biz-api/                  # 外围业务内部 API 聚合
 ├── cudx-agent-web/                    # Vue 3 + Element Plus X + Vue Flow 前端工作台
 ├── deploy/
-│   ├── docker-compose.yml             # PostgreSQL 18 / Redis 7 / Nacos 3.3 / MinIO / SearXNG / Crawl4AI / SkyWalking
+│   ├── local/                         # 本地开发环境 Compose 与环境变量模板（标准端口 / 内嵌 Nacos）
+│   ├── sit/                           # SIT 环境 Compose、环境变量模板与 Nacos PG 数据源配置（高位端口 / 强鉴权）
 │   ├── postgres/init.sql              # 统一幂等数据库初始化脚本（11 Schema / 47 表 / 种子数据）
 │   └── searxng/settings.yml           # SearXNG 引擎配置
 ├── docs/
@@ -305,5 +308,5 @@ cudx-agent/
   Get-Content -Raw -Encoding UTF8 deploy\postgres\init.sql | docker exec -i cudx-postgres psql -U cudx -d cudx_agent -v ON_ERROR_STOP=1
   ```
 - **如何彻底重置本地数据库？**
-  在 `deploy/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
+  在 `deploy/local/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
 - **本地模型接入**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「连通测试」或「同步模型」，即可自动拉取模型列表与能力标记；配置 `EMBEDDING` 模型并设为默认后，知识库建索与检索将自动使用该向量模型。

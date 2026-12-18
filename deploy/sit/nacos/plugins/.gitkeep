@@ -1,0 +1,1 @@
+# 如 Nacos 镜像未内置 PostgreSQL 驱动，请将 postgresql-42.7.x.jar 放入此目录（*.jar 已被 .gitignore 忽略）
