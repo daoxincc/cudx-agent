@@ -56,7 +56,7 @@ services:
       - cudx_nacos_logs:/home/nacos/logs
 
   cudx-minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest
     container_name: cudx-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
