@@ -11,6 +11,7 @@ import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import ProviderForm from './ProviderForm.vue'
 import ModelForm from './ModelForm.vue'
+import SyncModelsDialog from './SyncModelsDialog.vue'
 
 defineOptions({ name: 'ModelProviderView' })
 
@@ -21,6 +22,7 @@ const providers = ref<ModelProvider[]>([])
 const models = ref<ModelDefinition[]>([])
 const providerFormRef = ref<InstanceType<typeof ProviderForm> | null>(null)
 const modelFormRef = ref<InstanceType<typeof ModelForm> | null>(null)
+const syncModelsDialogRef = ref<InstanceType<typeof SyncModelsDialog> | null>(null)
 
 async function loadData() {
   loading.value = true
@@ -35,14 +37,8 @@ async function loadData() {
   }
 }
 
-async function handleSyncOllama(id: string) {
-  try {
-    const synced = await modelApi.syncOllama(id)
-    ElMessage.success(`已同步 ${synced.length} 个本地模型`)
-    await loadData()
-  } catch (e: any) {
-    showApiError(e, '同步本地模型失败')
-  }
+function handleOpenSyncModels(row: ModelProvider) {
+  syncModelsDialogRef.value?.open(row)
 }
 
 async function handleTestProvider(row: ModelProvider) {
@@ -195,12 +191,11 @@ onMounted(loadData)
                 连通测试
               </el-button>
               <el-button
-                v-if="row.provider_type === 'OLLAMA'"
                 size="small"
                 type="success"
                 link
                 :icon="Refresh"
-                @click="handleSyncOllama(row.id)"
+                @click="handleOpenSyncModels(row)"
               >
                 同步模型
               </el-button>
@@ -289,6 +284,7 @@ onMounted(loadData)
 
     <ProviderForm ref="providerFormRef" @submitted="loadData" />
     <ModelForm ref="modelFormRef" :providers="providers" @submitted="loadData" />
+    <SyncModelsDialog ref="syncModelsDialogRef" @submitted="loadData" />
   </CudxPage>
 </template>
 

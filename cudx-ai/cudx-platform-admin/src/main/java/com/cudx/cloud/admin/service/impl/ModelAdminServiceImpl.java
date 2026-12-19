@@ -28,10 +28,14 @@ import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 模型供应商与模型定义管理服务。
@@ -369,6 +373,113 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     }
 
     /**
+     * 拉取指定供应商远程可用的模型列表（同时支持 OpenAI 兼容协议与 Ollama），
+     * 并结合当前租户已入库模型标记 {@code imported} 状态，供前端弹窗搜索勾选导入。
+     */
+    @Override
+    @SuppressWarnings("unchecked")
+    public List<RemoteModelItem> fetchRemoteModels(UUID providerId) {
+        String tenantId = requireTenantId();
+        ModelProviderEntity provider = requireProvider(providerId, tenantId);
+        if (provider.getBaseUrl() == null || provider.getBaseUrl().isBlank()) {
+            throw BusinessException.badRequest("模型供应商未配置服务地址");
+        }
+        String baseUrl = provider.getBaseUrl().trim();
+        UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
+        String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String endpointUrl = resolveProbeUrl(normalized, provider.getProviderType());
+        String plainApiKey = SecretCryptoUtil.decrypt(provider.getApiKey(), secretMasterKey);
+
+        Map<String, Object> response;
+        try {
+            RestClient.RequestHeadersSpec<?> req = restClient.get().uri(endpointUrl);
+            if (plainApiKey != null && !plainApiKey.isBlank()) {
+                req = req.header(HttpHeaders.AUTHORIZATION, "Bearer " + plainApiKey);
+            }
+            response = req.retrieve().body(Map.class);
+        } catch (Exception ex) {
+            log.warn("拉取模型供应商远程模型列表失败: providerId={}, url={}, reason={}",
+                    providerId, endpointUrl, ex.getMessage());
+            throw BusinessException.badRequest("拉取远程模型列表失败：" + ex.getMessage());
+        }
+
+        Set<String> existingNames = definitionMapper.selectList(new LambdaQueryWrapper<ModelDefinitionEntity>()
+                        .select(ModelDefinitionEntity::getModelName)
+                        .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                        .eq(ModelDefinitionEntity::getProviderId, providerId))
+                .stream()
+                .map(ModelDefinitionEntity::getModelName)
+                .collect(Collectors.toSet());
+
+        Map<String, RemoteModelItem> deduped = parseRemoteModels(provider.getProviderType(), response, existingNames);
+
+        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+                .eq(ModelProviderEntity::getId, providerId)
+                .eq(ModelProviderEntity::getTenantId, tenantId)
+                .set(ModelProviderEntity::getHealthStatus, "UP")
+                .set(ModelProviderEntity::getLastCheckedAt, OffsetDateTime.now())
+                .set(ModelProviderEntity::getUpdatedAt, OffsetDateTime.now()));
+
+        return deduped.values().stream()
+                .sorted(Comparator.comparing(RemoteModelItem::imported)
+                        .thenComparing(RemoteModelItem::modelName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    /**
+     * 批量导入用户勾选的模型定义（幂等：当前供应商下已存在同名模型时自动跳过）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("批量导入模型定义")
+    public List<String> importModels(UUID providerId, List<ImportModelCommand> models) {
+        String tenantId = requireTenantId();
+        requireProvider(providerId, tenantId);
+        if (models == null || models.isEmpty()) {
+            throw BusinessException.badRequest("请至少勾选一个要导入的模型");
+        }
+        Set<String> existingNames = definitionMapper.selectList(new LambdaQueryWrapper<ModelDefinitionEntity>()
+                        .select(ModelDefinitionEntity::getModelName)
+                        .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                        .eq(ModelDefinitionEntity::getProviderId, providerId))
+                .stream()
+                .map(ModelDefinitionEntity::getModelName)
+                .collect(Collectors.toSet());
+
+        List<String> imported = new ArrayList<>();
+        for (ImportModelCommand item : models) {
+            if (item == null || item.modelName() == null || item.modelName().isBlank()) {
+                continue;
+            }
+            String modelName = item.modelName().trim();
+            if (!existingNames.add(modelName)) {
+                continue;
+            }
+            String displayName = (item.displayName() == null || item.displayName().isBlank())
+                    ? modelName : item.displayName().trim();
+            String modelType = ModelType.parseOrDefault(item.modelType()).name();
+            insertModelEntity(tenantId, new SaveModelCommand(
+                    providerId,
+                    modelName,
+                    displayName,
+                    modelType,
+                    item.supportsToolCalling(),
+                    item.supportsThinking(),
+                    DEFAULT_CONTEXT_WINDOW,
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO,
+                    "CNY",
+                    0,
+                    0,
+                    false
+            ));
+            imported.add(modelName);
+        }
+        return imported;
+    }
+
+    /**
      * 按租户解析运行期模型完整配置（仅供内部微服务调用，自动解密 API Key）。
      */
     @Override
@@ -499,6 +610,75 @@ public class ModelAdminServiceImpl implements ModelAdminService {
             throw BusinessException.notFound("模型定义不存在或无权操作");
         }
         return entity;
+    }
+
+    /**
+     * 解析远程供应商返回的模型清单，兼容 OpenAI {@code data[]} 与 Ollama {@code models[]} 结构。
+     */
+    private Map<String, RemoteModelItem> parseRemoteModels(
+            String providerType,
+            Map<String, Object> response,
+            Set<String> existingNames
+    ) {
+        Map<String, RemoteModelItem> result = new LinkedHashMap<>();
+        if (response == null) {
+            return result;
+        }
+        boolean isOllama = ModelProviderType.OLLAMA.name().equalsIgnoreCase(providerType);
+        if (isOllama && response.get("models") instanceof List<?> models) {
+            for (Object item : models) {
+                if (item instanceof Map<?, ?> m && m.get("name") instanceof String rawName && !rawName.isBlank()) {
+                    String name = rawName.trim();
+                    List<String> capabilities = m.get("capabilities") instanceof List<?> caps
+                            ? caps.stream().map(String::valueOf).map(String::toLowerCase).toList()
+                            : List.of();
+                    String lowerName = name.toLowerCase();
+                    String modelType = detectModelType(lowerName, capabilities);
+                    boolean supportsToolCalling = ModelType.CHAT.name().equals(modelType)
+                            && (capabilities.isEmpty() || capabilities.contains("tools"));
+                    boolean supportsThinking = capabilities.contains("thinking") || detectThinkingSupport(lowerName);
+                    result.putIfAbsent(name, new RemoteModelItem(
+                            name, name, modelType, supportsToolCalling, supportsThinking,
+                            "ollama", existingNames.contains(name)));
+                }
+            }
+            return result;
+        }
+
+        Object rawList = response.get("data") instanceof List<?> ? response.get("data") : response.get("models");
+        if (rawList instanceof List<?> items) {
+            for (Object item : items) {
+                if (item instanceof Map<?, ?> m) {
+                    Object rawId = m.get("id") != null ? m.get("id") : m.get("name");
+                    if (rawId instanceof String idStr && !idStr.isBlank()) {
+                        String modelName = idStr.trim();
+                        String lowerName = modelName.toLowerCase();
+                        String modelType = detectModelType(lowerName, List.of());
+                        boolean supportsToolCalling = ModelType.CHAT.name().equals(modelType);
+                        boolean supportsThinking = ModelType.CHAT.name().equals(modelType)
+                                && detectThinkingSupport(lowerName);
+                        String ownedBy = m.get("owned_by") != null ? String.valueOf(m.get("owned_by")) : null;
+                        result.putIfAbsent(modelName, new RemoteModelItem(
+                                modelName, modelName, modelType, supportsToolCalling, supportsThinking,
+                                ownedBy, existingNames.contains(modelName)));
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 根据模型名称启发式判断是否支持深度思考推理模式。
+     */
+    private boolean detectThinkingSupport(String lowerName) {
+        return lowerName.contains("reasoner")
+                || lowerName.contains("thinking")
+                || lowerName.contains("qwq")
+                || lowerName.contains("deepseek-r1")
+                || lowerName.startsWith("o1")
+                || lowerName.startsWith("o3")
+                || lowerName.startsWith("o4");
     }
 
     /**

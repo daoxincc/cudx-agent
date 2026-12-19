@@ -83,6 +83,44 @@ public interface ModelAdminService {
     ) {}
 
     /**
+     * 从远程模型供应商发现的候选模型信息。
+     *
+     * @param modelName           模型调用标识
+     * @param displayName         建议展示名称
+     * @param modelType           推断用途类型（CHAT / EMBEDDING / RERANK）
+     * @param supportsToolCalling 是否支持工具调用
+     * @param supportsThinking    是否支持深度思考
+     * @param ownedBy             归属方或来源标识（可为空）
+     * @param imported            是否已导入当前供应商
+     */
+    record RemoteModelItem(
+            String modelName,
+            String displayName,
+            String modelType,
+            boolean supportsToolCalling,
+            boolean supportsThinking,
+            String ownedBy,
+            boolean imported
+    ) {}
+
+    /**
+     * 批量导入模型定义单条命令参数。
+     *
+     * @param modelName           模型调用标识
+     * @param displayName         展示名称（可为空，默认取 modelName）
+     * @param modelType           用途类型（CHAT / EMBEDDING / RERANK）
+     * @param supportsToolCalling 是否支持工具调用
+     * @param supportsThinking    是否支持深度思考
+     */
+    record ImportModelCommand(
+            String modelName,
+            String displayName,
+            String modelType,
+            boolean supportsToolCalling,
+            boolean supportsThinking
+    ) {}
+
+    /**
      * 查询所有模型供应商列表（API Key 已脱敏）。
      *
      * @return 模型供应商列表
@@ -180,6 +218,24 @@ public interface ModelAdminService {
      * @return 本次同步到的模型名称列表
      */
     List<String> syncOllamaModels(UUID providerId);
+
+    /**
+     * 拉取指定供应商远程可用的模型列表（同时支持 OpenAI 兼容协议与 Ollama），
+     * 并标记哪些模型已在当前租户与供应商下导入。
+     *
+     * @param providerId 供应商 ID
+     * @return 远程候选模型列表
+     */
+    List<RemoteModelItem> fetchRemoteModels(UUID providerId);
+
+    /**
+     * 批量导入用户勾选的模型定义（幂等：已存在同名模型自动跳过）。
+     *
+     * @param providerId 供应商 ID
+     * @param models     勾选导入的模型命令列表
+     * @return 本次新导入的模型名称列表
+     */
+    List<String> importModels(UUID providerId, List<ImportModelCommand> models);
 
     /**
      * 按租户解析运行期模型完整配置（仅供内部微服务调用）。

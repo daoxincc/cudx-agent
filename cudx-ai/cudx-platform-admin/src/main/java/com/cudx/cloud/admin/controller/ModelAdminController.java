@@ -74,6 +74,18 @@ public class ModelAdminController {
     /** 切换启用状态请求体 */
     public record ToggleEnabledRequest(Boolean enabled) {}
 
+    /** 批量导入勾选模型单条请求项（包装类型兼容 Jackson 3） */
+    public record ImportModelItemRequest(
+            String modelName,
+            String displayName,
+            String modelType,
+            Boolean supportsToolCalling,
+            Boolean supportsThinking
+    ) {}
+
+    /** 批量导入勾选模型请求体 */
+    public record ImportModelsRequest(List<ImportModelItemRequest> models) {}
+
     /** 获取当前租户下所有模型供应商 */
     @Operation(summary = "查询模型供应商列表")
     @GetMapping("/providers")
@@ -131,6 +143,36 @@ public class ModelAdminController {
     @PostMapping("/providers/{id}/sync-ollama")
     public R<List<String>> syncOllama(@PathVariable("id") UUID id) {
         return R.ok(modelAdminService.syncOllamaModels(id));
+    }
+
+    /** 拉取指定供应商远程可用模型列表（支持 OpenAI 兼容协议与 Ollama） */
+    @Operation(summary = "拉取供应商远程模型列表")
+    @RequirePermission("model:manage")
+    @GetMapping("/providers/{id}/remote-models")
+    public R<List<ModelAdminService.RemoteModelItem>> fetchRemoteModels(@PathVariable("id") UUID id) {
+        return R.ok(modelAdminService.fetchRemoteModels(id));
+    }
+
+    /** 批量导入用户勾选的远程模型定义 */
+    @Operation(summary = "批量导入勾选的模型定义")
+    @RequirePermission("model:manage")
+    @PostMapping("/providers/{id}/import-models")
+    public R<List<String>> importModels(
+            @PathVariable("id") UUID id,
+            @RequestBody ImportModelsRequest req
+    ) {
+        List<ModelAdminService.ImportModelCommand> commands = req == null || req.models() == null
+                ? List.of()
+                : req.models().stream()
+                .map(item -> new ModelAdminService.ImportModelCommand(
+                        item.modelName(),
+                        item.displayName(),
+                        ModelType.parseOrDefault(item.modelType()).name(),
+                        !Boolean.FALSE.equals(item.supportsToolCalling()),
+                        Boolean.TRUE.equals(item.supportsThinking())
+                ))
+                .toList();
+        return R.ok(modelAdminService.importModels(id, commands));
     }
 
     /** 获取当前租户下所有模型定义 */

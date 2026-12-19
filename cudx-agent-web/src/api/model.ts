@@ -68,6 +68,24 @@ export interface ProviderHealthResult {
   message: string
 }
 
+export interface RemoteModelItem {
+  modelName: string
+  displayName: string
+  modelType: 'CHAT' | 'EMBEDDING' | 'RERANK' | string
+  supportsToolCalling: boolean
+  supportsThinking: boolean
+  ownedBy?: string | null
+  imported: boolean
+}
+
+export interface ImportModelItem {
+  modelName: string
+  displayName: string
+  modelType: string
+  supportsToolCalling: boolean
+  supportsThinking: boolean
+}
+
 export const modelApi = {
   listProviders: () => request<ModelProvider[]>('/api/v1/models/providers'),
   createProvider: (body: SaveProviderPayload) =>
@@ -91,6 +109,12 @@ export const modelApi = {
     request<ProviderHealthResult>(`/api/v1/models/providers/${id}/test`, { method: 'POST' }),
   deleteProvider: (id: string) => request<void>(`/api/v1/models/providers/${id}`, { method: 'DELETE' }),
   syncOllama: (id: string) => request<string[]>(`/api/v1/models/providers/${id}/sync-ollama`, { method: 'POST' }),
+  fetchRemoteModels: (id: string) => request<RemoteModelItem[]>(`/api/v1/models/providers/${id}/remote-models`),
+  importModels: (id: string, models: ImportModelItem[]) =>
+    request<string[]>(`/api/v1/models/providers/${id}/import-models`, {
+      method: 'POST',
+      body: JSON.stringify({ models })
+    }),
 
   listModels: () => request<ModelDefinition[]>('/api/v1/models/definitions'),
   createModel: (body: SaveModelPayload) =>
