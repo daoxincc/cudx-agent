@@ -54,13 +54,13 @@ services:
     environment:
       MODE: standalone
       SPRING_DATASOURCE_PLATFORM: postgresql
-      NACOS_SERVER_IP: ${NACOS_SERVER_IP:-cudx-nacos}
+      # 注意：Nacos 3.3.0 要求 NACOS_SERVER_IP 必须为纯 IP，单机容器模式下留空由 Nacos 自动检测容器 IP
       NACOS_AUTH_ENABLE: "true"
       # 务必在 .env 中替换为重新生成的 Base64 密钥，不要使用官方默认值
       NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:?请在 .env 中设置Base64密钥}
       NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:?请在 .env 中设置身份Key}
       NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:?请在 .env 中设置身份Value}
-      # 供 ./nacos/custom.properties 读取，默认复用 PostgreSQL 账号密码，避免硬编码明文密码
+      # 供 ./nacos/application.properties 读取，默认复用 PostgreSQL 账号密码，避免硬编码明文密码
       NACOS_DB_NAME: ${NACOS_DB_NAME:-nacos}
       NACOS_DB_USER: ${POSTGRES_USER:-cudx}
       NACOS_DB_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置强密码}
@@ -73,10 +73,8 @@ services:
     volumes:
       - cudx_nacos_data:/home/nacos/data
       - cudx_nacos_logs:/home/nacos/logs
-      # 挂载 PostgreSQL 数据源配置
-      - ./nacos/custom.properties:/home/nacos/init.d/custom.properties:ro
-      # 如镜像未内置 PG 驱动，将 postgresql-42.7.x.jar 放入本地 ./nacos/plugins/ 目录
-      - ./nacos/plugins:/home/nacos/plugins
+      # Nacos 3.3.0 外接 PostgreSQL 需挂载完整 application.properties（内置 plugins 已含 PG 驱动与数据源插件，切勿挂载空目录覆盖 /home/nacos/plugins）
+      - ./nacos/application.properties:/home/nacos/conf/application.properties:ro
     networks:
       - cudx-net
 

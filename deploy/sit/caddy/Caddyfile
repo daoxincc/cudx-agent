@@ -1,0 +1,24 @@
+{$CUDX_DOMAIN} {
+    encode zstd gzip
+
+    # 后端网关反代（保留前端 /login 路由，开启 SSE 零缓冲与 120MB 上传上限）
+    @backend path /api/* /oauth2/* /.well-known/* /userinfo /cudx-*-service/* /cudx-platform-admin/* /cudx-agent-runtime/*
+    handle @backend {
+        request_body {
+            max_size 120MB
+        }
+        reverse_proxy cudx-gateway:8090 {
+            flush_interval -1
+            transport http {
+                read_timeout 600s
+            }
+        }
+    }
+
+    # 前端 Vue SPA 静态托管
+    handle {
+        root * /srv/web
+        try_files {path} /index.html
+        file_server
+    }
+}
