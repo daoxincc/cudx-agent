@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.engine.model;
 
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashSet;
@@ -39,7 +40,9 @@ public record WorkflowGraph(
         if (nodes == null) {
             return null;
         }
-        return nodes.stream().filter(n -> "START".equalsIgnoreCase(n.type())).findFirst().orElse(null);
+        return nodes.stream()
+                .filter(n -> WorkflowNodeType.START.name().equalsIgnoreCase(n.type()))
+                .findFirst().orElse(null);
     }
 
     /**

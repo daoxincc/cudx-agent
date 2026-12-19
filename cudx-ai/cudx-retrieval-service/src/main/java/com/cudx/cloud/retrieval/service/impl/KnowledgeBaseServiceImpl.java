@@ -10,6 +10,8 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.file.client.FileBizRelationClient;
 import com.cudx.cloud.api.file.dto.FileBizBindRequest;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
+import com.cudx.cloud.common.enums.VisibilityScope;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
@@ -157,7 +159,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setDescription(cmd.description() != null ? cmd.description() : "");
         entity.setEmbeddingModelId(cmd.embeddingModelId());
         entity.setRerankModelId(cmd.rerankModelId());
-        entity.setVisibilityScope("ORG");
+        entity.setVisibilityScope(VisibilityScope.ORG.name());
         entity.setChunkStrategy(normalizeStrategy(cmd.chunkStrategy()));
         entity.setChunkDelimiter(cmd.chunkDelimiter() != null ? cmd.chunkDelimiter() : "");
         entity.setChunkSize(cmd.chunkSize() != null && cmd.chunkSize() >= 150 ? cmd.chunkSize() : 800);
@@ -372,7 +374,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             int totalChunkCount;
             int embeddedCount = 0;
 
-            if ("PARENT_CHILD".equals(p.strategy())) {
+            if (ChunkStrategy.PARENT_CHILD.name().equals(p.strategy())) {
                 List<DocumentParsingService.ParentChildChunk> pcChunks =
                         parsingService.chunkParentChild(fullText, p.chunkSize(), p.chunkOverlap());
                 List<String> childTexts = pcChunks.stream().map(DocumentParsingService.ParentChildChunk::childContent).toList();
@@ -454,7 +456,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return items.stream()
                 .map(m -> new CitationItem(
                         String.valueOf(m.get("id")),
-                        "DOC",
+                        CitationSourceType.DOC,
                         String.valueOf(m.get("title")),
                         String.valueOf(m.get("urlOrFileName")),
                         String.valueOf(m.get("snippet")),
@@ -611,7 +613,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("id", c.id);
                     item.put("docId", c.docId);
-                    item.put("sourceType", "DOC");
+                    item.put("sourceType", CitationSourceType.DOC.name());
                     item.put("title", "PARENT_CHILD".equals(c.chunkMode) && c.parentIndex != null
                             ? c.fileName + " · 父块 #" + (c.parentIndex + 1)
                             : c.fileName + " #" + (c.chunkIndex + 1));

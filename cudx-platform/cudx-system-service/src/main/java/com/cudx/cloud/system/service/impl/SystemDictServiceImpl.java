@@ -7,6 +7,7 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.system.dto.DictItemVO;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -53,8 +54,6 @@ public class SystemDictServiceImpl implements SystemDictService {
     private static final Logger log = LoggerFactory.getLogger(SystemDictServiceImpl.class);
     private static final String CACHE_KEY_PREFIX = "cudx:dict:";
     private static final Duration CACHE_TTL = Duration.ofHours(24);
-    private static final String STATUS_ACTIVE = "ACTIVE";
-    private static final String STATUS_DISABLED = "DISABLED";
     private static final TypeReference<List<DictItemVO>> ITEM_LIST_TYPE = new TypeReference<>() {};
 
     private final SysDictTypeMapper dictTypeMapper;
@@ -402,7 +401,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         List<SysDictTypeEntity> activeTypes = dictTypeMapper.selectList(
                 new LambdaQueryWrapper<SysDictTypeEntity>()
                         .eq(SysDictTypeEntity::getTenantId, tenantId)
-                        .eq(SysDictTypeEntity::getStatus, STATUS_ACTIVE));
+                        .eq(SysDictTypeEntity::getStatus, EnableStatus.ACTIVE.name()));
         for (SysDictTypeEntity type : activeTypes) {
             List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode());
             writeCache(tenantId, type.getDictCode(), items);
@@ -414,13 +413,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         SysDictTypeEntity type = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
                 .eq(SysDictTypeEntity::getDictCode, dictCode));
-        if (type == null || !STATUS_ACTIVE.equalsIgnoreCase(type.getStatus())) {
+        if (type == null || !EnableStatus.isActive(type.getStatus())) {
             return List.of();
         }
         List<SysDictItemEntity> items = dictItemMapper.selectList(new LambdaQueryWrapper<SysDictItemEntity>()
                 .eq(SysDictItemEntity::getTenantId, tenantId)
                 .eq(SysDictItemEntity::getDictCode, dictCode)
-                .eq(SysDictItemEntity::getStatus, STATUS_ACTIVE)
+                .eq(SysDictItemEntity::getStatus, EnableStatus.ACTIVE.name())
                 .orderByAsc(SysDictItemEntity::getSortOrder)
                 .orderByAsc(SysDictItemEntity::getCreatedAt));
         List<DictItemVO> result = new ArrayList<>(items.size());
@@ -546,13 +545,13 @@ public class SystemDictServiceImpl implements SystemDictService {
 
     private String normalizeStatus(String status) {
         if (!StringUtils.hasText(status)) {
-            return STATUS_ACTIVE;
+            return EnableStatus.ACTIVE.name();
         }
-        String upper = status.trim().toUpperCase(Locale.ROOT);
-        if (!STATUS_ACTIVE.equals(upper) && !STATUS_DISABLED.equals(upper)) {
+        try {
+            return EnableStatus.parseOrDefault(status).name();
+        } catch (IllegalArgumentException ex) {
             throw BusinessException.badRequest("无效的字典状态：" + status);
         }
-        return upper;
     }
 
     private String normalizeStatusNullable(String status) {

@@ -1,5 +1,6 @@
 package com.cudx.cloud.job.scheduler;
 
+import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
@@ -184,14 +185,14 @@ public class JobSchedulerEngine {
             }
 
             if (JobScheduleType.ONCE.name().equalsIgnoreCase(job.getScheduleType())) {
-                job.setStatus(0);
+                job.setStatus(JobStatusConstants.STATUS_STOPPED);
                 job.setNextTriggerTime(null);
             } else {
                 OffsetDateTime base = isMisfire ? now : (scheduledAt != null ? scheduledAt : now);
                 OffsetDateTime nextTime = timeCalculator.computeNext(job.getScheduleType(), job.getScheduleConf(), base);
                 job.setNextTriggerTime(nextTime);
                 if (nextTime == null) {
-                    job.setStatus(0);
+                    job.setStatus(JobStatusConstants.STATUS_STOPPED);
                 }
             }
             job.setUpdatedAt(now);

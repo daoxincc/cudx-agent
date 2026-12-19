@@ -3,6 +3,7 @@ package com.cudx.cloud.job.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
@@ -10,11 +11,15 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.dto.ExecutorServiceVO;
 import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.enums.JobExecutorType;
+import com.cudx.cloud.job.enums.JobMisfireStrategy;
+import com.cudx.cloud.job.enums.JobRouteStrategy;
+import com.cudx.cloud.job.enums.JobScheduleType;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
@@ -108,8 +113,9 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setOrgId(user != null ? user.activeOrgUuid() : null);
         entity.setOwnerUserId(parseUuid(user != null ? user.userId() : null));
         applyFields(entity, request);
-        entity.setStatus(request.getStatus() != null && request.getStatus() == 1 ? 1 : 0);
-        entity.setNextTriggerTime(entity.getStatus() == 1
+        entity.setStatus(request.getStatus() != null && request.getStatus() == JobStatusConstants.STATUS_RUNNING
+                ? JobStatusConstants.STATUS_RUNNING : JobStatusConstants.STATUS_STOPPED);
+        entity.setNextTriggerTime(entity.getStatus() == JobStatusConstants.STATUS_RUNNING
                 ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
                 : null);
         String operator = currentUsername();
@@ -143,9 +149,10 @@ public class JobInfoServiceImpl implements JobInfoService {
         OffsetDateTime now = OffsetDateTime.now();
         applyFields(entity, request);
         if (request.getStatus() != null) {
-            entity.setStatus(request.getStatus() == 1 ? 1 : 0);
+            entity.setStatus(request.getStatus() == JobStatusConstants.STATUS_RUNNING
+                    ? JobStatusConstants.STATUS_RUNNING : JobStatusConstants.STATUS_STOPPED);
         }
-        entity.setNextTriggerTime(entity.getStatus() != null && entity.getStatus() == 1
+        entity.setNextTriggerTime(entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING
                 ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
                 : null);
         entity.setUpdatedBy(currentUsername());
@@ -173,7 +180,7 @@ public class JobInfoServiceImpl implements JobInfoService {
         if (next == null) {
             throw BusinessException.badRequest("当前调度配置不存在未来可触发时间，无法启动");
         }
-        entity.setStatus(1);
+        entity.setStatus(JobStatusConstants.STATUS_RUNNING);
         entity.setNextTriggerTime(next);
         entity.setUpdatedBy(currentUsername());
         entity.setUpdatedAt(now);
@@ -186,7 +193,7 @@ public class JobInfoServiceImpl implements JobInfoService {
     @DataChangeAudit("暂停定时任务")
     public JobInfoEntity stop(UUID id) {
         JobInfoEntity entity = getById(id);
-        entity.setStatus(0);
+        entity.setStatus(JobStatusConstants.STATUS_STOPPED);
         entity.setNextTriggerTime(null);
         entity.setUpdatedBy(currentUsername());
         entity.setUpdatedAt(OffsetDateTime.now());
@@ -235,19 +242,19 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setJobName(req.getJobName().trim());
         entity.setJobGroup(StringUtils.hasText(req.getJobGroup()) ? req.getJobGroup().trim() : "platform");
         entity.setExecutorType(StringUtils.hasText(req.getExecutorType())
-                ? req.getExecutorType().trim().toUpperCase(Locale.ROOT) : "BEAN");
+                ? req.getExecutorType().trim().toUpperCase(Locale.ROOT) : JobExecutorType.BEAN.name());
         entity.setServiceName(StringUtils.hasText(req.getServiceName()) ? req.getServiceName().trim() : null);
         entity.setHandlerName(req.getHandlerName().trim());
         entity.setJobParam(req.getJobParam() != null ? req.getJobParam().trim() : "");
         entity.setScheduleType(StringUtils.hasText(req.getScheduleType())
-                ? req.getScheduleType().trim().toUpperCase(Locale.ROOT) : "CRON");
+                ? req.getScheduleType().trim().toUpperCase(Locale.ROOT) : JobScheduleType.CRON.name());
         entity.setScheduleConf(req.getScheduleConf().trim());
         entity.setRouteStrategy(StringUtils.hasText(req.getRouteStrategy())
-                ? req.getRouteStrategy().trim().toUpperCase(Locale.ROOT) : "ROUND_ROBIN");
+                ? req.getRouteStrategy().trim().toUpperCase(Locale.ROOT) : JobRouteStrategy.ROUND_ROBIN.name());
         entity.setBlockStrategy(StringUtils.hasText(req.getBlockStrategy())
-                ? req.getBlockStrategy().trim().toUpperCase(Locale.ROOT) : "DISCARD_LATER");
+                ? req.getBlockStrategy().trim().toUpperCase(Locale.ROOT) : JobBlockStrategy.DISCARD_LATER.name());
         entity.setMisfireStrategy(StringUtils.hasText(req.getMisfireStrategy())
-                ? req.getMisfireStrategy().trim().toUpperCase(Locale.ROOT) : "IGNORE");
+                ? req.getMisfireStrategy().trim().toUpperCase(Locale.ROOT) : JobMisfireStrategy.IGNORE.name());
         entity.setTimeoutSeconds(req.getTimeoutSeconds() != null && req.getTimeoutSeconds() > 0 ? req.getTimeoutSeconds() : 60);
         entity.setRetryCount(req.getRetryCount() != null && req.getRetryCount() >= 0 ? req.getRetryCount() : 0);
         entity.setAlarmUserIds(req.getAlarmUserIds() != null ? req.getAlarmUserIds().trim() : "");

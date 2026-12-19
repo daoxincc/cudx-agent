@@ -4,6 +4,7 @@ import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.integration.service.IntegrationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,7 +39,8 @@ public class IntegrationInternalController {
 
     @Operation(summary = "查询指定租户启用中的外部接口摘要列表")
     @GetMapping("/endpoints")
-    public R<List<IntegrationEndpointSummary>> listEnabledEndpoints(@RequestParam(defaultValue = "default") String tenantId) {
+    public R<List<IntegrationEndpointSummary>> listEnabledEndpoints(
+            @RequestParam(defaultValue = TenantConstants.DEFAULT_TENANT) String tenantId) {
         return R.ok(integrationService.listEnabledEndpoints(tenantId));
     }
 }

@@ -1,5 +1,7 @@
 package com.cudx.cloud.workflow.engine;
 
+import com.cudx.cloud.api.system.enums.StarterRuleType;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
@@ -113,7 +115,8 @@ public class WorkflowParticipantResolver {
                     rule.put("level", extractLevel(item.get("extra")));
                     rule.put("escalateIfStarter", extractEscalateIfStarter(item.get("extra")));
                     starterRules.add(rule);
-                    if ("SELF".equals(ruleType) && instance.getStarterId() != null && !instance.getStarterId().isBlank()) {
+                    if (StarterRuleType.SELF.name().equals(ruleType)
+                            && instance.getStarterId() != null && !instance.getStarterId().isBlank()) {
                         String starterName = (instance.getStarterName() != null && !instance.getStarterName().isBlank())
                                 ? instance.getStarterName()
                                 : instance.getStarterId();
@@ -150,7 +153,7 @@ public class WorkflowParticipantResolver {
 
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("tenantId", tenantId != null && !tenantId.isBlank() ? tenantId : "default");
+            payload.put("tenantId", tenantId != null && !tenantId.isBlank() ? tenantId : TenantConstants.DEFAULT_TENANT);
             payload.put("userIds", userIds);
             payload.put("roleCodes", roleCodes);
             payload.put("orgMemberIds", orgMemberIds);
@@ -213,7 +216,7 @@ public class WorkflowParticipantResolver {
         }
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("tenantId", tenantId != null && !tenantId.isBlank() ? tenantId : "default");
+            payload.put("tenantId", tenantId != null && !tenantId.isBlank() ? tenantId : TenantConstants.DEFAULT_TENANT);
             payload.put("userIds", new ArrayList<>(uniqueIds));
             payload.put("roleCodes", List.of());
             payload.put("orgMemberIds", List.of());

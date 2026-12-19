@@ -2,6 +2,7 @@ package com.cudx.cloud.system.controller;
 
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.dto.UserPageQuery;
@@ -114,7 +115,7 @@ public class SystemUserController {
     public R<List<SystemRbacService.UserOption>> listUserOptions(
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "ids", required = false) List<UUID> ids,
-            @RequestParam(value = "status", defaultValue = "ACTIVE") String status,
+            @RequestParam(value = "status", defaultValue = EnableStatus.ACTIVE_CODE) String status,
             @RequestParam(value = "limit", defaultValue = "20") int limit
     ) {
         return R.ok(rbacService.listUserOptions(keyword, ids, status, limit));

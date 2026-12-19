@@ -19,7 +19,9 @@ import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
@@ -1336,10 +1338,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
     private boolean isAdmin(UserContext user) {
         return user != null && user.roles() != null
-                && user.roles().stream().anyMatch("ADMIN"::equalsIgnoreCase);
+                && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase);
     }
 
     private String normalizeTenant(String tenantId) {
-        return (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }
 }

@@ -3,6 +3,7 @@ package com.cudx.cloud.api.audit;
 import com.cudx.cloud.api.audit.client.AuditInternalClient;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
 import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditActorType;
 import com.cudx.cloud.common.audit.AuditDiffUtil;
@@ -13,6 +14,7 @@ import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import lombok.extern.slf4j.Slf4j;
@@ -103,7 +105,7 @@ public class AuditReporter implements AutoCloseable {
         UserContext user = UserContextHolder.get();
         AuditRequestContext reqCtx = AuditRequestContextHolder.get();
 
-        String tenantId = user != null && user.tenantId() != null ? user.tenantId() : "default";
+        String tenantId = user != null && user.tenantId() != null ? user.tenantId() : TenantConstants.DEFAULT_TENANT;
         AuditActorType actorType = (user != null && user.isAuthenticated())
                 ? AuditActorType.USER
                 : AuditActorType.SYSTEM;
@@ -111,7 +113,7 @@ public class AuditReporter implements AutoCloseable {
         String actorName = user != null && user.username() != null ? user.username() : "system";
         String actorRole = (user != null && user.roles() != null && !user.roles().isEmpty())
                 ? String.join(",", user.roles())
-                : "SYSTEM";
+                : AuditActorType.SYSTEM.name();
 
         String traceId = resolveTraceId(reqCtx);
         String sessionId = reqCtx != null ? reqCtx.sessionId() : null;
@@ -161,7 +163,7 @@ public class AuditReporter implements AutoCloseable {
 
         String tenantId = hasText(raw.tenantId())
                 ? raw.tenantId()
-                : (user != null && hasText(user.tenantId()) ? user.tenantId() : "default");
+                : (user != null && hasText(user.tenantId()) ? user.tenantId() : TenantConstants.DEFAULT_TENANT);
         String traceId = hasText(raw.traceId()) ? raw.traceId() : resolveTraceId(reqCtx);
         String actorId = hasText(raw.actorId()) ? raw.actorId() : (user != null ? user.userId() : null);
         String actorName = hasText(raw.actorName()) ? raw.actorName() : (user != null ? user.username() : "anonymous");
@@ -225,11 +227,11 @@ public class AuditReporter implements AutoCloseable {
         if (raw.riskLevel() != null) {
             return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
         }
-        String stepType = raw.stepType() != null ? raw.stepType().trim().toUpperCase() : "";
-        if ("TOOL_CALL".equals(stepType) || "MCP_CALL".equals(stepType)) {
+        AgentAuditEventType stepType = AgentAuditEventType.parseOrNull(raw.stepType());
+        if (stepType == AgentAuditEventType.TOOL_CALL || stepType == AgentAuditEventType.MCP_CALL) {
             return AuditRiskAssessor.assessToolCall(raw.toolName(), raw.toolArgs());
         }
-        if ("USER_INPUT".equals(stepType) || "LLM_CALL".equals(stepType)) {
+        if (stepType == AgentAuditEventType.USER_INPUT || stepType == AgentAuditEventType.LLM_CALL) {
             return AuditRiskAssessor.assessPrompt(raw.inputSummary());
         }
         return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);

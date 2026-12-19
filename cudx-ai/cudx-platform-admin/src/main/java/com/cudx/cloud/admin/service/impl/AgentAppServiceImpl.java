@@ -2,6 +2,7 @@ package com.cudx.cloud.admin.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.admin.constant.AgentAppConstants;
 import com.cudx.cloud.admin.entity.AgentAppEntity;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
 import com.cudx.cloud.admin.entity.PromptVersionEntity;
@@ -15,6 +16,8 @@ import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.AgentMode;
 import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.enums.VisibilityScope;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -96,7 +99,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         UserContext ctx = requireUser();
         List<AgentAppEntity> apps = appMapper.selectList(new LambdaQueryWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getTenantId, ctx.tenantId())
-                .eq(AgentAppEntity::getStatus, "ACTIVE")
+                .eq(AgentAppEntity::getStatus, EnableStatus.ACTIVE.name())
                 .isNotNull(AgentAppEntity::getPublishedVersionId)
                 .orderByDesc(AgentAppEntity::getUpdatedAt));
         List<Map<String, Object>> visible = new ArrayList<>();
@@ -169,7 +172,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         app.setDescription(cmd.description() != null ? cmd.description().trim() : "");
         app.setMode(AgentMode.parseOrDefault(cmd.mode()).name());
         app.setVisibility(normalizeVisibility(cmd.visibility()));
-        app.setStatus("ACTIVE");
+        app.setStatus(EnableStatus.ACTIVE.name());
         app.setCreatedBy(ctx.userId());
         app.setCreatedAt(now);
         app.setUpdatedAt(now);
@@ -200,7 +203,8 @@ public class AgentAppServiceImpl implements AgentAppService {
             app.setVisibility(normalizeVisibility(cmd.visibility()));
         }
         if (cmd.status() != null && !cmd.status().isBlank()) {
-            app.setStatus("DISABLED".equalsIgnoreCase(cmd.status()) ? "DISABLED" : "ACTIVE");
+            app.setStatus(EnableStatus.DISABLED.name().equalsIgnoreCase(cmd.status())
+                    ? EnableStatus.DISABLED.name() : EnableStatus.ACTIVE.name());
         }
         app.setUpdatedAt(OffsetDateTime.now());
         appMapper.updateById(app);
@@ -381,7 +385,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
         List<AgentAppEntity> apps = appMapper.selectList(new LambdaQueryWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getTenantId, tenantId.trim())
-                .eq(AgentAppEntity::getStatus, "ACTIVE")
+                .eq(AgentAppEntity::getStatus, EnableStatus.ACTIVE.name())
                 .isNotNull(AgentAppEntity::getPublishedVersionId)
                 .orderByDesc(AgentAppEntity::getUpdatedAt));
         List<AgentAppRuntimeConfig> out = new ArrayList<>();
@@ -441,10 +445,10 @@ public class AgentAppServiceImpl implements AgentAppService {
         if (!grantedRoles.isEmpty()) {
             return grantedRoles.stream().anyMatch(userRoles::contains);
         }
-        if ("PRIVATE".equalsIgnoreCase(app.getVisibility())) {
+        if (VisibilityScope.PRIVATE.matches(app.getVisibility())) {
             return false;
         }
-        if ("ORG".equalsIgnoreCase(app.getVisibility()) && app.getOrgId() != null) {
+        if (VisibilityScope.ORG.matches(app.getVisibility()) && app.getOrgId() != null) {
             return ctx.canAccessAllOrgs() || ctx.allowedOrgUuids().contains(app.getOrgId());
         }
         return true;
@@ -466,7 +470,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setId(UuidV7Util.nextId());
         draft.setTenantId(app.getTenantId());
         draft.setAppId(app.getId());
-        draft.setVersionNo(0);
+        draft.setVersionNo(AgentAppConstants.DRAFT_VERSION_NO);
         draft.setDraft(true);
         draft.setSystemPromptOverride("你是一名专业的企业智能助手，请基于企业知识库与授权能力严谨作答。");
         draft.setToolIds("[]");
@@ -560,10 +564,7 @@ public class AgentAppServiceImpl implements AgentAppService {
 
     /** 规范化可见性枚举。 */
     private String normalizeVisibility(String visibility) {
-        if ("PRIVATE".equalsIgnoreCase(visibility) || "ORG".equalsIgnoreCase(visibility)) {
-            return visibility.toUpperCase();
-        }
-        return "TENANT";
+        return VisibilityScope.parseOrDefault(visibility, VisibilityScope.TENANT).name();
     }
 
     /** 序列化对象为 JSON 字符串。 */

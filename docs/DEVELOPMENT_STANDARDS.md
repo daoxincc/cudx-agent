@@ -51,6 +51,8 @@ com.cudx.cloud.<module>
 ├── mapper/                        // MyBatis-Plus Mapper 接口（继承 BaseMapper<T>）
 ├── entity/                        // 数据库表实体类
 ├── dto/                           // 供 @ModelAttribute / @RequestBody 绑定的入参对象
+├── enums/                         // 模块内状态/类型/动作等强类型枚举
+├── constant/                      // 模块内业务常量类（final class *Constants + 私有构造）
 ├── client/                        // 跨微服务 HTTP / 外部模型客户端
 └── config/                        // Schema 初始化、组件配置等
 ```
@@ -95,9 +97,9 @@ com.cudx.cloud.<module>
    - `ThreadLocal` 必须在拦截器 `afterCompletion` 或 `finally` 块中调用 `remove()` 清理；
    - `SseEmitter` 长连接必须同时注册 `onCompletion`、`onTimeout`、`onError` 三重清理回调，配置心跳保活与单用户连接数上限，并在失效时主动摘除引用，严禁连接与内存泄漏；
    - 后台定时轮询严禁高频无意义空查库，优先事件驱动/推送或设置合理轮询间隔与索引过滤。
-6. **枚举与魔法值强类型规范**：
-   - 跨服务契约（`cudx-*-api` 的 DTO / Command / VO）及业务状态、类型、动作等有限离散字段，**严禁使用裸 `String` 魔法值**；
-   - 共享枚举统一沉淀在对应域内 `cudx-*-api` 的 `enums` 包下，必要时提供容错解析方法（如 `parseOrDefault`）兼容历史数据或外部入参。
+6. **枚举、常量类与魔法值规范**：
+   - **固定字符串状态/类型强制枚举化**：业务状态、类型、模式、动作等有限离散的固定字符串值（涵盖跨服务契约 `cudx-*-api` 的 DTO / Command / VO 与模块内业务逻辑），**严禁以裸 `String` 魔法值散落在代码各处**，必须定义为强类型枚举；按作用域分别沉淀在全局 `cudx-common` 的 `enums` 包、跨服务域内 `cudx-*-api` 的 `enums` 包或模块内 `com.cudx.cloud.<module>.enums` 包下，必要时提供容错解析方法（如 `parseOrDefault` / `fromCode`）兼容历史数据或外部入参；
+   - **数字编码与魔法值集中收敛为常量类**：对于 `0` / `1` / `2` 等具有业务含义的离散数值（如启停状态、审批/处理标记、类型编码、默认阈值、公共前缀等），**严禁作为裸数字散落在条件判断、赋值或查询构造中**，必须统一沉淀到 `constant/` 包下的常量类（命名 `*Constants`，声明为 `public final class` 并提供私有构造方法防止实例化；跨服务放 `cudx-*-api` 的 `constant` 包，全局放 `cudx-common` 的 `constant` 包，模块私有放 `com.cudx.cloud.<module>.constant`）；若数字编码对应完整的状态机或类型集合，也可封装为携带 `code` 属性的强类型枚举。
 7. **异常与日志规范**：
    - 禁止 `System.out`、`System.err`、`e.printStackTrace()`；
    - 禁止宽泛 `catch (Throwable)` 吞掉 JVM `Error`，反射/可选依赖降级应精确捕获 `LinkageError | RuntimeException` 或 `Exception`；
@@ -240,7 +242,7 @@ cudx-agent-web/src
 在提交任意新功能前，须逐项核对以下内容：
 
 - [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
-- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无裸 `String` 魔法值；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
+- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
 - [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；管理页复用 `CudxPage` / `CudxTable` / `CudxDialog` / `CudxDrawer` / `CudxUpload`；表格 `link` 按钮均配语义化 `:icon`；业务组件采用 `Biz` 前缀；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
 - [ ] **测试、可观测性与构建**：核心逻辑具备单元测试（`mvn test` 通过）；静态扫描零 Bugs / Vulnerabilities / Code Smells；`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由、内部路径拦截与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。

@@ -1,5 +1,6 @@
 package com.cudx.cloud.job.scheduler;
 
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
@@ -8,6 +9,7 @@ import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.enums.JobExecutorType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -63,14 +65,14 @@ public class JobAlarmService {
         if (recipients.isEmpty()) {
             return;
         }
-        String statusLabel = "TIMEOUT".equalsIgnoreCase(jobLog.getHandleStatus()) ? "执行超时" : "执行失败";
+        String statusLabel = JobHandleStatus.TIMEOUT.name().equalsIgnoreCase(jobLog.getHandleStatus()) ? "执行超时" : "执行失败";
         String title = String.format("【定时任务%s】%s (%s)", statusLabel, job.getJobName(), job.getJobCode());
         String briefReason = reason != null && reason.length() > 300 ? reason.substring(0, 300) + "..." : reason;
         String content = String.format(
                 "任务：%s（编码：%s）\n目标服务：%s / 处理器：%s\n执行状态：%s\nTraceId：%s\n详情：%s",
                 job.getJobName(),
                 job.getJobCode(),
-                StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : "HTTP",
+                StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : JobExecutorType.HTTP.name(),
                 job.getHandlerName(),
                 jobLog.getHandleStatus(),
                 jobLog.getTraceId() != null ? jobLog.getTraceId() : "-",

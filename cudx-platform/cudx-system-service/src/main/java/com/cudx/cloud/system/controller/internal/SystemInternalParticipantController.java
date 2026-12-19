@@ -1,7 +1,10 @@
 package com.cudx.cloud.system.controller.internal;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.cudx.cloud.api.system.enums.StarterRuleType;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.entity.SysUserEntity;
@@ -34,8 +37,6 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/system/internal/participants")
 public class SystemInternalParticipantController {
-
-    private static final String STATUS_ACTIVE = "ACTIVE";
 
     private final SysUserMapper userMapper;
     private final SysOrgMapper orgMapper;
@@ -111,7 +112,8 @@ public class SystemInternalParticipantController {
         if (req == null) {
             return R.ok(List.of());
         }
-        String tenantId = (req.tenantId() == null || req.tenantId().isBlank()) ? "default" : req.tenantId().trim();
+        String tenantId = (req.tenantId() == null || req.tenantId().isBlank())
+                ? TenantConstants.DEFAULT_TENANT : req.tenantId().trim();
         Set<UUID> candidateUserIds = new LinkedHashSet<>();
 
         // 1. 直接指定的人员
@@ -125,7 +127,7 @@ public class SystemInternalParticipantController {
             List<SysUserAssignmentEntity> roleAssignments = assignmentMapper.selectList(
                     new LambdaQueryWrapper<SysUserAssignmentEntity>()
                             .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                            .eq(SysUserAssignmentEntity::getStatus, STATUS_ACTIVE)
+                            .eq(SysUserAssignmentEntity::getStatus, EnableStatus.ACTIVE.name())
                             .in(SysUserAssignmentEntity::getRoleCode, roleCodes)
             );
             for (SysUserAssignmentEntity assignment : roleAssignments) {
@@ -141,7 +143,7 @@ public class SystemInternalParticipantController {
             List<SysUserAssignmentEntity> orgAssignments = assignmentMapper.selectList(
                     new LambdaQueryWrapper<SysUserAssignmentEntity>()
                             .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                            .eq(SysUserAssignmentEntity::getStatus, STATUS_ACTIVE)
+                            .eq(SysUserAssignmentEntity::getStatus, EnableStatus.ACTIVE.name())
                             .in(SysUserAssignmentEntity::getOrgId, memberOrgIds)
             );
             for (SysUserAssignmentEntity assignment : orgAssignments) {
@@ -157,7 +159,7 @@ public class SystemInternalParticipantController {
             List<SysOrgEntity> orgs = orgMapper.selectList(
                     new LambdaQueryWrapper<SysOrgEntity>()
                             .eq(SysOrgEntity::getTenantId, tenantId)
-                            .eq(SysOrgEntity::getStatus, STATUS_ACTIVE)
+                            .eq(SysOrgEntity::getStatus, EnableStatus.ACTIVE.name())
                             .in(SysOrgEntity::getId, leaderOrgIds)
             );
             for (SysOrgEntity org : orgs) {
@@ -180,7 +182,7 @@ public class SystemInternalParticipantController {
         List<SysUserEntity> activeUsers = userMapper.selectList(
                 new LambdaQueryWrapper<SysUserEntity>()
                         .eq(SysUserEntity::getTenantId, tenantId)
-                        .eq(SysUserEntity::getStatus, STATUS_ACTIVE)
+                        .eq(SysUserEntity::getStatus, EnableStatus.ACTIVE.name())
                         .in(SysUserEntity::getId, candidateUserIds)
         );
         Map<UUID, SysUserEntity> activeMap = new LinkedHashMap<>();
@@ -220,7 +222,7 @@ public class SystemInternalParticipantController {
                 continue;
             }
             String type = rule.ruleType().trim().toUpperCase(Locale.ROOT);
-            if ("SELF".equals(type)) {
+            if (StarterRuleType.SELF.name().equals(type)) {
                 candidateUserIds.add(starterUuid);
                 continue;
             }
@@ -233,22 +235,22 @@ public class SystemInternalParticipantController {
                 continue;
             }
             boolean escalate = Boolean.TRUE.equals(rule.escalateIfStarter());
-            if ("DEPT_LEADER".equals(type)) {
+            if (StarterRuleType.DEPT_LEADER.name().equals(type)) {
                 UUID leader = resolveOrgLeaderWithEscalation(tenantId, starterOrg, starterUuid, escalate);
                 if (leader != null) {
                     candidateUserIds.add(leader);
                 }
-            } else if ("UPPER_LEADER".equals(type)) {
+            } else if (StarterRuleType.UPPER_LEADER.name().equals(type)) {
                 int level = (rule.level() == null || rule.level() < 1) ? 1 : Math.min(rule.level(), 10);
                 UUID leader = resolveUpperOrgLeader(tenantId, starterOrg, level, escalate ? starterUuid : null);
                 if (leader != null) {
                     candidateUserIds.add(leader);
                 }
-            } else if ("DEPT_MEMBERS".equals(type)) {
+            } else if (StarterRuleType.DEPT_MEMBERS.name().equals(type)) {
                 List<SysUserAssignmentEntity> members = assignmentMapper.selectList(
                         new LambdaQueryWrapper<SysUserAssignmentEntity>()
                                 .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                                .eq(SysUserAssignmentEntity::getStatus, STATUS_ACTIVE)
+                                .eq(SysUserAssignmentEntity::getStatus, EnableStatus.ACTIVE.name())
                                 .eq(SysUserAssignmentEntity::getOrgId, starterOrg.getId())
                 );
                 for (SysUserAssignmentEntity m : members) {
@@ -271,7 +273,7 @@ public class SystemInternalParticipantController {
         List<SysUserAssignmentEntity> assignments = assignmentMapper.selectList(
                 new LambdaQueryWrapper<SysUserAssignmentEntity>()
                         .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                        .eq(SysUserAssignmentEntity::getStatus, STATUS_ACTIVE)
+                        .eq(SysUserAssignmentEntity::getStatus, EnableStatus.ACTIVE.name())
                         .eq(SysUserAssignmentEntity::getUserId, starterUuid)
         );
         for (SysUserAssignmentEntity a : assignments) {
@@ -308,7 +310,7 @@ public class SystemInternalParticipantController {
         return orgMapper.selectOne(
                 new LambdaQueryWrapper<SysOrgEntity>()
                         .eq(SysOrgEntity::getTenantId, tenantId)
-                        .eq(SysOrgEntity::getStatus, STATUS_ACTIVE)
+                        .eq(SysOrgEntity::getStatus, EnableStatus.ACTIVE.name())
                         .eq(SysOrgEntity::getId, orgId)
         );
     }
@@ -345,7 +347,7 @@ public class SystemInternalParticipantController {
         List<SysOrgEntity> ancestorOrgs = orgMapper.selectList(
                 new LambdaQueryWrapper<SysOrgEntity>()
                         .eq(SysOrgEntity::getTenantId, tenantId)
-                        .eq(SysOrgEntity::getStatus, STATUS_ACTIVE)
+                        .eq(SysOrgEntity::getStatus, EnableStatus.ACTIVE.name())
                         .in(SysOrgEntity::getId, ancestorChain)
         );
         Map<UUID, SysOrgEntity> orgMap = new LinkedHashMap<>();

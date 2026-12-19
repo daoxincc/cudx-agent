@@ -8,6 +8,7 @@ import com.cudx.cloud.admin.mapper.PromptTemplateMapper;
 import com.cudx.cloud.admin.mapper.PromptVersionMapper;
 import com.cudx.cloud.admin.service.PromptService;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -120,7 +121,7 @@ public class PromptServiceImpl implements PromptService {
         entity.setName(cmd.name().trim());
         entity.setCategory(normalizeCategory(cmd.category()));
         entity.setDescription(cmd.description() != null ? cmd.description().trim() : "");
-        entity.setStatus("ACTIVE");
+        entity.setStatus(EnableStatus.ACTIVE.name());
         entity.setCreatedBy(ctx.userId());
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);

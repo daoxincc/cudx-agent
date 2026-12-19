@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, markRaw } from 'vue'
-import { VueFlow, type Edge, type Node } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
-import '@vue-flow/core/dist/style.css'
-import '@vue-flow/core/dist/theme-default.css'
+import { Background, VueFlow, type Edge, type Node } from '@xyflow/vue'
+import '@xyflow/vue/dist/style.css'
 import type { WorkflowGraphData, WorkflowNodeExecution } from '../../api/workflow'
 import FlowNodeCard from '../../views/workflow/definitions/FlowNodeCard.vue'
 
@@ -82,9 +80,9 @@ const flowEdges = computed<Edge[]>(() =>
         :nodes-draggable="false"
         :nodes-connectable="false"
         :elements-selectable="false"
-        fit-view-on-init
+        fit-view
       >
-        <Background pattern-color="#cbd5e1" :gap="18" />
+        <Background color="#cbd5e1" :gap="18" />
       </VueFlow>
     </div>
   </div>

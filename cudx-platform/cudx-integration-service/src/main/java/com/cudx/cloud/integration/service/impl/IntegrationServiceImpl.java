@@ -7,8 +7,10 @@ import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
+import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -383,7 +385,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
                 tenantId,
                 endpoint.getEndpointCode(),
-                "DEBUG",
+                IntegrationCallerModule.DEBUG.name(),
                 endpointId.toString(),
                 req != null && req.params() != null ? req.params() : Map.of(),
                 req != null && req.extraHeaders() != null ? req.extraHeaders() : Map.of()
@@ -460,7 +462,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         IntegrationInvokeRequest retryReq = new IntegrationInvokeRequest(
                 tenantId,
                 oldLog.getEndpointCode(),
-                "RETRY",
+                IntegrationCallerModule.RETRY.name(),
                 oldLog.getCallerRefId(),
                 params,
                 Map.of()
@@ -510,7 +512,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         logEntity.setProtocol(protocol.name());
         logEntity.setCallerModule(request.callerModule() != null && !request.callerModule().isBlank()
                 ? request.callerModule().trim().toUpperCase(Locale.ROOT)
-                : "INTERNAL");
+                : IntegrationCallerModule.INTERNAL.name());
         logEntity.setCallerRefId(request.callerRefId() != null ? request.callerRefId() : "");
         logEntity.setRequestUrl(truncate(execResult.requestUrl(), 1000));
         logEntity.setHttpMethod(execResult.httpMethod() != null ? execResult.httpMethod() : "POST");
@@ -666,7 +668,7 @@ public class IntegrationServiceImpl implements IntegrationService {
     }
 
     private String normalizeTenant(String tenantId) {
-        return (tenantId == null || tenantId.isBlank()) ? "default" : tenantId.trim();
+        return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId.trim();
     }
 
     private String operatorName(UserContext user) {

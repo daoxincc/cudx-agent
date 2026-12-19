@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
+import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
 import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
 import com.cudx.cloud.common.audit.AuditRiskAssessor;
@@ -261,7 +262,7 @@ public class AgentChatController {
         // 评估本轮用户输入风险等级并上报 Agent 用户输入轨迹
         final AuditRiskAssessment promptRisk = AuditRiskAssessor.assessPrompt(req.message());
         auditReporter.recordAgentEvent(new AgentAuditEventRequest(
-                auditTenantId, sessionId.toString(), runId, "user-input", "USER_INPUT",
+                auditTenantId, sessionId.toString(), runId, "user-input", AgentAuditEventType.USER_INPUT.name(),
                 auditTraceId, auditActorId, auditActorName, "cudx-agent",
                 null, null, null, null,
                 null, null, null, promptRisk.level(),
@@ -477,7 +478,8 @@ public class AgentChatController {
                         if (!skillScope.canUseSkill(trimmed)) {
                             log.warn("Blocked unauthorized skill invocation '{}' for roles [{}]", trimmed, userRoles);
                             auditReporter.recordAgentEvent(new AgentAuditEventRequest(
-                                    auditTenantId, sessionId.toString(), runId, "guardrail-skill-" + trimmed, "GUARDRAIL",
+                                    auditTenantId, sessionId.toString(), runId, "guardrail-skill-" + trimmed,
+                                    AgentAuditEventType.GUARDRAIL.name(),
                                     auditTraceId, auditActorId, auditActorName, effectiveAgentCode,
                                     null, null, null, null,
                                     trimmed, Map.of("requestedSkill", trimmed, "userRoles", userRoles != null ? userRoles : ""),
@@ -643,7 +645,8 @@ public class AgentChatController {
                                     log.error("Chat stream failed: runId={}, sessionId={}, error={}", runId, sessionId, errMsg, err);
                                     long errDurationMs = Instant.now().toEpochMilli() - startMs;
                                     auditReporter.recordAgentEvent(new AgentAuditEventRequest(
-                                            auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
+                                            auditTenantId, sessionId.toString(), runId, "llm-call",
+                                            AgentAuditEventType.LLM_CALL.name(),
                                             auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                             null, null, null, null,
                                             null, null, null, AuditRiskAssessor.max(promptRisk.level(), AuditRiskLevel.MEDIUM),
@@ -683,7 +686,8 @@ public class AgentChatController {
                                     long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
                                     BigDecimal estCost = computeEstimatedCost(cfg, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
                                     auditReporter.recordAgentEvent(new AgentAuditEventRequest(
-                                            auditTenantId, sessionId.toString(), runId, "llm-call", "LLM_CALL",
+                                            auditTenantId, sessionId.toString(), runId, "llm-call",
+                                            AgentAuditEventType.LLM_CALL.name(),
                                             auditTraceId, auditActorId, auditActorName, effectiveAgentCode,
                                             null, null, null, null,
                                             null, null, null, promptRisk.level(),

@@ -1,5 +1,6 @@
 package com.cudx.cloud.common.security;
 
+import com.cudx.cloud.common.constant.TenantConstants;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
@@ -60,7 +61,8 @@ public final class JwtTokenUtil {
                 long expiresAtEpochSec
         ) {
             this(userId, username, nickname, tenantId, roles, permissions, isAdmin,
-                    issuedAtEpochSec, expiresAtEpochSec, "", "", isAdmin ? "ALL" : "SELF", List.of());
+                    issuedAtEpochSec, expiresAtEpochSec, "", "",
+                    isAdmin ? DataScopeType.ALL.name() : DataScopeType.SELF.name(), List.of());
         }
 
         /**
@@ -173,7 +175,7 @@ public final class JwtTokenUtil {
                     sub,
                     fields.getOrDefault("username", ""),
                     fields.getOrDefault("nickname", ""),
-                    fields.getOrDefault("tenantId", "default"),
+                    fields.getOrDefault("tenantId", TenantConstants.DEFAULT_TENANT),
                     List.copyOf(roles),
                     List.copyOf(perms),
                     isAdmin,

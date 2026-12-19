@@ -1,6 +1,7 @@
 package com.cudx.cloud.system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
 import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
 import com.cudx.cloud.system.service.RolePermissionCacheService;
@@ -198,7 +199,7 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
     }
 
     private String buildKey(String tenantId) {
-        String safeTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId.trim();
+        String safeTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId.trim();
         return CACHE_KEY_PREFIX + safeTenant;
     }
 }

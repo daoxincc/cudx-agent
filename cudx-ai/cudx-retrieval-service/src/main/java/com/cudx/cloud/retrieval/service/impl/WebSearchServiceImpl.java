@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.service.impl;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.retrieval.service.WebSearchService;
 import lombok.extern.slf4j.Slf4j;
@@ -84,7 +85,7 @@ public class WebSearchServiceImpl implements WebSearchService {
                         double score = r.get("score") instanceof Number n ? n.doubleValue() : 0.0;
                         if (!url.isBlank()) {
                             idx++;
-                            items.add(new CitationItem("web-" + idx, "WEB", title, url, content, score));
+                            items.add(new CitationItem("web-" + idx, CitationSourceType.WEB, title, url, content, score));
                         }
                     }
                 }

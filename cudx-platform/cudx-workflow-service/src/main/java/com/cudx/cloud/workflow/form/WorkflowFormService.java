@@ -1,6 +1,7 @@
 package com.cudx.cloud.workflow.form;
 
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import lombok.extern.slf4j.Slf4j;
@@ -218,7 +219,8 @@ public class WorkflowFormService {
         }
 
         WorkflowGraph.WorkflowNode targetNode = graph != null ? graph.findNode(nodeId) : null;
-        FieldPermission defaultPerm = (targetNode != null && "START".equalsIgnoreCase(targetNode.type()))
+        FieldPermission defaultPerm = (targetNode != null
+                && WorkflowNodeType.START.name().equalsIgnoreCase(targetNode.type()))
                 ? FieldPermission.EDIT
                 : FieldPermission.READONLY;
         Map<String, FieldPermission> perms = resolveNodePermissions(graph, nodeId, fields, defaultPerm);

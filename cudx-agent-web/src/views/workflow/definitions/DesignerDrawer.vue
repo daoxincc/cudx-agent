@@ -16,14 +16,17 @@ import {
   Stamp,
   Upload
 } from '@element-plus/icons-vue'
-import { VueFlow, useVueFlow, type Connection as FlowConnection, type Edge, type Node } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
-import { Controls } from '@vue-flow/controls'
-import { MiniMap } from '@vue-flow/minimap'
-import '@vue-flow/core/dist/style.css'
-import '@vue-flow/core/dist/theme-default.css'
-import '@vue-flow/controls/dist/style.css'
-import '@vue-flow/minimap/dist/style.css'
+import {
+  Background,
+  Controls,
+  MiniMap,
+  VueFlow,
+  setupVueFlow,
+  type Connection as FlowConnection,
+  type Edge,
+  type Node
+} from '@xyflow/vue'
+import '@xyflow/vue/dist/style.css'
 import {
   workflowApi,
   type FieldPermission,
@@ -87,7 +90,7 @@ const defaultPermForSelectedNode = computed<FieldPermission>(() =>
   selectedNode.value?.data?.nodeType === 'START' ? 'EDIT' : 'READONLY'
 )
 
-const { screenToFlowCoordinate } = useVueFlow('wf-designer-flow')
+const { screenToFlowPosition } = setupVueFlow({ id: 'wf-designer-flow' })
 const isDraggingOver = ref(false)
 
 interface PaletteItem {
@@ -305,7 +308,7 @@ function onCanvasDrop(event: DragEvent) {
   isDraggingOver.value = false
   const type = event.dataTransfer?.getData('application/x-wf-node-type') as WorkflowNodeType | undefined
   if (!type) return
-  const flowPos = screenToFlowCoordinate({
+  const flowPos = screenToFlowPosition({
     x: event.clientX,
     y: event.clientY
   })
@@ -725,13 +728,13 @@ defineExpose({ open })
           :node-types="nodeTypes"
           :delete-key-code="null"
           :default-viewport="{ zoom: 0.95, x: 40, y: 40 }"
-          fit-view-on-init
+          fit-view
           @connect="handleConnect"
           @node-click="handleNodeClick"
           @edge-click="handleEdgeClick"
           @pane-click="handlePaneClick"
         >
-          <Background pattern-color="#cbd5e1" :gap="18" />
+          <Background color="#cbd5e1" :gap="18" />
           <Controls />
           <MiniMap />
         </VueFlow>

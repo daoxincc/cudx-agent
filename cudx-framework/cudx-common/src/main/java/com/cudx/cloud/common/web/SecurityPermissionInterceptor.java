@@ -3,6 +3,7 @@ package com.cudx.cloud.common.web;
 import cn.hutool.core.util.IdUtil;
 import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
@@ -126,7 +127,7 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         String username = request.getHeader(AuthHeaderConstants.HEADER_USER_NAME);
         String tenantId = request.getHeader(AuthHeaderConstants.HEADER_TENANT_ID);
         if (tenantId == null || tenantId.isBlank()) {
-            tenantId = "default";
+            tenantId = TenantConstants.DEFAULT_TENANT;
         }
         Set<String> roles = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_USER_ROLES), true);
         Set<String> permissions = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_USER_PERMISSIONS), false);

@@ -1,5 +1,11 @@
 package com.cudx.cloud.job.dto;
 
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
+import com.cudx.cloud.job.constant.JobStatusConstants;
+import com.cudx.cloud.job.enums.JobExecutorType;
+import com.cudx.cloud.job.enums.JobMisfireStrategy;
+import com.cudx.cloud.job.enums.JobRouteStrategy;
+import com.cudx.cloud.job.enums.JobScheduleType;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -16,25 +22,25 @@ public class JobInfoSaveRequest {
     private String jobName;
 
     private String jobGroup = "platform";
-    private String executorType = "BEAN";
+    private String executorType = JobExecutorType.BEAN.name();
     private String serviceName;
 
     @NotBlank(message = "处理器名称或目标 URL 不能为空")
     private String handlerName;
 
     private String jobParam = "";
-    private String scheduleType = "CRON";
+    private String scheduleType = JobScheduleType.CRON.name();
 
     @NotBlank(message = "调度配置不能为空")
     private String scheduleConf;
 
-    private String routeStrategy = "ROUND_ROBIN";
-    private String blockStrategy = "DISCARD_LATER";
-    private String misfireStrategy = "IGNORE";
+    private String routeStrategy = JobRouteStrategy.ROUND_ROBIN.name();
+    private String blockStrategy = JobBlockStrategy.DISCARD_LATER.name();
+    private String misfireStrategy = JobMisfireStrategy.IGNORE.name();
     private Integer timeoutSeconds = 60;
     private Integer retryCount = 0;
     private String alarmUserIds = "";
     /** 0=暂停 / 1=运行中 */
-    private Integer status = 0;
+    private Integer status = JobStatusConstants.STATUS_STOPPED;
     private String remark = "";
 }

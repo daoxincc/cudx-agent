@@ -9,7 +9,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 完整规范见 `docs/DEVELOPMENT_STANDARDS.md` 第二章。编辑任何 `.java`、`pom.xml` 或数据库脚本时必须严格执行以下规则：
 
 ## 1. 分层与模块边界
-- 根包统一为 `com.cudx.cloud.<module>`，标准目录：`controller/`、`controller/internal/`、`service/`、`service/impl/`、`mapper/`、`entity/`、`dto/`、`client/`、`config/`，**禁止使用 `api` 替代 `controller`**；仅供微服务内网调用的 `*InternalController` 统一放在 `controller/internal/` 子包下。
+- 根包统一为 `com.cudx.cloud.<module>`，标准目录：`controller/`、`controller/internal/`、`service/`、`service/impl/`、`mapper/`、`entity/`、`dto/`、`enums/`、`constant/`、`client/`、`config/`，**禁止使用 `api` 替代 `controller`**；仅供微服务内网调用的 `*InternalController` 统一放在 `controller/internal/` 子包下。
 - 持久层微服务统一引入 `cudx-common-mybatis`，**严禁重复编写 `MybatisPlusConfig.java`**；`cudx-gateway`（WebFlux）严禁引入 `cudx-common-mybatis`。
 - 单向依赖：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；`cudx-platform` 严禁反向依赖上层 API。
 
@@ -29,7 +29,9 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
   - 禁止 `catch (Throwable)`；
   - **严禁空 `catch` 块及无日志静默吞异常**：未重抛的 `catch` 必须按场景记录 SLF4J 日志（业务/解析/远程调用回退用 `log.warn`，预期降级如断连/反射探测用 `log.debug`），日志使用 `{}` 占位符，异常对象放末位参数。
 - **并发、长连接与轮询**：禁止 `Executors.newFixedThreadPool` / `newCachedThreadPool`；虚拟线程执行器须命名并通过 `AutoCloseable` / `@PreDestroy` 优雅关闭；`ThreadLocal` 必须在 `afterCompletion` / `finally` 中 `remove()`；`SseEmitter` 须注册 `onCompletion` / `onTimeout` / `onError` 三重清理回调并设连接上限；后台轮询禁止高频无意义空查库。
-- **枚举与魔法值**：跨服务契约 DTO/Command/VO 与业务状态/类型字段严禁裸 `String` 魔法值，共享枚举统一沉淀在 `cudx-*-api` 的 `enums` 包下。
+- **枚举、常量类与魔法值**：
+  - 状态、类型、模式、动作等固定字符串值（含跨服务契约 DTO/Command/VO 与模块内业务字段）必须定义为强类型枚举，**严禁散落裸 `String` 魔法值**（跨服务放 `cudx-*-api` 的 `enums` 包，全局放 `cudx-common` 的 `enums` 包，模块私有放 `enums` 包）；
+  - `0` / `1` / `2` 等具业务含义的数字编码、开关标记、默认阈值等必须集中收敛至 `constant/` 包下的常量类（`public final class *Constants` + 私有构造；若为完整状态/类型集合亦可封装为带 `code` 的枚举），**严禁以裸数字散落在代码各处**。
 - **对象拷贝**：拷贝 Java `record` 时统一用 `CudxBeanUtil.copyProperties`（禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）；类型不一致字段在 `CopyOptions` 中忽略并单独赋值。
 - **中文 Javadoc**：所有接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
 

@@ -1852,7 +1852,8 @@ public class SystemRbacServiceImpl implements SystemRbacService {
                 }
             }
         }
-        String grantedBy = (operator != null && !operator.isBlank()) ? operator.trim() : "admin";
+        String grantedBy = (operator != null && !operator.isBlank())
+                ? operator.trim() : BuiltInRoleConstants.USERNAME_ADMIN;
         OffsetDateTime now = OffsetDateTime.now();
         for (String skill : normalized) {
             SysRoleSkillGrantEntity grant = new SysRoleSkillGrantEntity();

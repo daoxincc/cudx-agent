@@ -1,5 +1,7 @@
 package com.cudx.cloud.auth.security;
 
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.DataScopeType;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -60,7 +62,7 @@ public class CudxUserDetails implements UserDetails {
      */
     public CudxUserDetails(InitSpec spec) {
         this.userId = spec.userId();
-        this.tenantId = spec.tenantId() != null ? spec.tenantId() : "default";
+        this.tenantId = spec.tenantId() != null ? spec.tenantId() : TenantConstants.DEFAULT_TENANT;
         this.username = spec.username();
         this.nickname = spec.nickname() != null ? spec.nickname() : spec.username();
         this.passwordHash = spec.passwordHash();
@@ -69,7 +71,8 @@ public class CudxUserDetails implements UserDetails {
         this.activeOrgId = spec.activeOrgId() != null ? spec.activeOrgId() : "";
         this.activeOrgCode = spec.activeOrgCode() != null ? spec.activeOrgCode() : "";
         this.activeOrgName = spec.activeOrgName() != null ? spec.activeOrgName() : "";
-        this.dataScope = spec.dataScope() != null ? spec.dataScope() : (spec.admin() ? "ALL" : "SELF");
+        this.dataScope = spec.dataScope() != null ? spec.dataScope()
+                : (spec.admin() ? DataScopeType.ALL.name() : DataScopeType.SELF.name());
         this.allowedOrgIds = spec.allowedOrgIds() != null ? List.copyOf(spec.allowedOrgIds()) : List.of();
         this.roles = spec.roles() != null ? List.copyOf(spec.roles()) : List.of();
         this.permissions = spec.permissions() != null ? List.copyOf(spec.permissions()) : List.of();

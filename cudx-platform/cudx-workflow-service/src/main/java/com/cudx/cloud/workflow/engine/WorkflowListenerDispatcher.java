@@ -5,6 +5,7 @@ import com.cudx.cloud.api.integration.client.IntegrationClient;
 import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
+import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerExecMode;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerFailurePolicy;
@@ -14,6 +15,7 @@ import com.cudx.cloud.api.workflow.listener.WorkflowListenerHandlerMeta;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerMetadataPostProcessor;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerResult;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
@@ -235,7 +237,7 @@ public class WorkflowListenerDispatcher {
     public List<IntegrationEndpointSummary> listIntegrationEndpoints(String tenantId) {
         try {
             R<List<IntegrationEndpointSummary>> resp = integrationClient.listEnabledEndpoints(
-                    tenantId != null && !tenantId.isBlank() ? tenantId : "default");
+                    tenantId != null && !tenantId.isBlank() ? tenantId : TenantConstants.DEFAULT_TENANT);
             return (resp != null && resp.data() != null) ? resp.data() : List.of();
         } catch (Exception ex) {
             log.warn("Failed to list integration endpoints from cudx-integration-service: {}", ex.getMessage());
@@ -251,7 +253,7 @@ public class WorkflowListenerDispatcher {
      * @return 监听日志列表
      */
     public List<WfListenerLogEntity> listLogsByInstance(String tenantId, UUID instanceId) {
-        String safeTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        String safeTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
         return logMapper.selectList(
                 new LambdaQueryWrapper<WfListenerLogEntity>()
                         .eq(WfListenerLogEntity::getTenantId, safeTenant)
@@ -268,7 +270,7 @@ public class WorkflowListenerDispatcher {
      * @return 重试后的最新日志记录
      */
     public WfListenerLogEntity retryLog(String tenantId, UUID logId) {
-        String safeTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        String safeTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
         WfListenerLogEntity oldLog = logMapper.selectOne(
                 new LambdaQueryWrapper<WfListenerLogEntity>()
                         .eq(WfListenerLogEntity::getTenantId, safeTenant)
@@ -409,7 +411,7 @@ public class WorkflowListenerDispatcher {
             IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
                     event.tenantId(),
                     spec.endpointCode().trim(),
-                    "WORKFLOW",
+                    IntegrationCallerModule.WORKFLOW.name(),
                     event.instanceId(),
                     params,
                     Map.of()
@@ -480,7 +482,7 @@ public class WorkflowListenerDispatcher {
         return new WorkflowListenerEvent(
                 UuidV7Util.nextId().toString(),
                 ctx.eventType().name(),
-                inst.getTenantId() != null ? inst.getTenantId() : "default",
+                inst.getTenantId() != null ? inst.getTenantId() : TenantConstants.DEFAULT_TENANT,
                 inst.getOrgId() != null ? inst.getOrgId().toString() : "",
                 inst.getId().toString(),
                 inst.getBizKey() != null ? inst.getBizKey() : "",

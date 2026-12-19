@@ -44,10 +44,10 @@
 ## 3. 核心规范速查（高频踩坑项）
 
 ### 后端（详见 `.agents/rules/backend-java.md`）
-- **包结构**：`com.cudx.cloud.<module>`（`controller` / `controller/internal` / `service/impl` / `mapper` / `entity` / `dto` / `client` / `config`），禁止用 `api` 替代 `controller`；仅供内网 `@HttpExchange` 调用的 `*InternalController` 统一置于 `controller/internal/`。
+- **包结构**：`com.cudx.cloud.<module>`（`controller` / `controller/internal` / `service/impl` / `mapper` / `entity` / `dto` / `enums` / `constant` / `client` / `config`），禁止用 `api` 替代 `controller`；仅供内网 `@HttpExchange` 调用的 `*InternalController` 统一置于 `controller/internal/`。
 - **数据库**：**严禁物理外键**；主键统一用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()` + `IdType.INPUT`）；表结构与种子数据同步至 `deploy/postgres/init.sql`；禁止 `SELECT *` 与 `.last("LIMIT ...")`。
 - **P3C 强制项**：方法参数 **≤ 4 个**；`@Transactional(rollbackFor = Exception.class)`；Entity 布尔字段严禁 `is` 前缀；**严禁通配符导入 `import *`**；**严禁空 `catch` 或无日志静默吞异常**；禁止 `catch (Throwable)`；全量中文 Javadoc。
-- **契约、安全与治理**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`；跨服务状态/类型统一用强类型枚举（放 `*-api/enums`）；能力发现先按服务元数据过滤（禁止盲目探测）；强制落实 `tenant_id` 与 `DataScopeType` 隔离；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设 TTL；禁止全局禁用 CSRF 与 ReDoS 正则；SSE 须注册三重清理回调。
+- **契约、安全与治理**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`；状态/类型等固定字符串必须枚举化（跨服务放 `*-api/enums`，模块内放 `enums`），`0`/`1`/`2` 等业务数字编码必须收敛至 `constant/*Constants` 常量类，严禁散落魔法值；能力发现先按服务元数据过滤（禁止盲目探测）；强制落实 `tenant_id` 与 `DataScopeType` 隔离；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设 TTL；禁止全局禁用 CSRF 与 ReDoS 正则；SSE 须注册三重清理回调。
 
 ### 前端（详见 `.agents/rules/frontend-vue.md`）
 - **标准组件强约束**：管理页统一使用 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 及 `Biz*` 业务组件（`BizUserSelector`、`BizParticipantSelector`、`BizDictSelect` / `Tag` / `Radio` / `CheckBox` 等），严禁在业务页重复造轮子。
@@ -74,7 +74,7 @@
 
 ### 交付前必查清单
 - [ ] 数据库无物理外键、使用 `UUIDv7`、DDL 与菜单/权限种子数据已同步 `deploy/postgres/init.sql`
-- [ ] 后端无 `import *`、无空 `catch`、方法参数 ≤ 4、`@Transactional(rollbackFor = Exception.class)`、关键写操作已接入审计、中文 Javadoc 完整
+- [ ] 后端无 `import *`、无空 `catch`、方法参数 ≤ 4、`@Transactional(rollbackFor = Exception.class)`、无散落字符串/数字魔法值（状态/类型枚举化、数字编码收敛至 `*Constants`）、关键写操作已接入审计、中文 Javadoc 完整
 - [ ] 前后端双端权限标识一致，前端页面使用 `CudxPage` / `CudxTable` / `CudxDialog` / `CudxDrawer`、表格 `link` 按钮均带 `:icon`、日期格式化走 `src/utils/date.ts`、无底层设施词汇泄露
 - [ ] 对应后端 `mvn` 与前端 `pnpm run build` 均零错误通过
 

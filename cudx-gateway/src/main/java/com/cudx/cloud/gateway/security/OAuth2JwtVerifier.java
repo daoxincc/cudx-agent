@@ -1,6 +1,8 @@
 package com.cudx.cloud.gateway.security;
 
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.common.security.OAuth2SessionConstants;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -239,7 +241,7 @@ public class OAuth2JwtVerifier {
         String nickname = safeString(claimsSet.getClaim("nickname"));
         String tenantId = safeString(claimsSet.getClaim("tenantId"));
         if (tenantId.isEmpty()) {
-            tenantId = "default";
+            tenantId = TenantConstants.DEFAULT_TENANT;
         }
         List<String> roles = splitCsv(safeString(claimsSet.getClaim("roles")));
         List<String> perms = splitCsv(safeString(claimsSet.getClaim("perms")));
@@ -249,7 +251,7 @@ public class OAuth2JwtVerifier {
         String orgCode = safeString(claimsSet.getClaim("orgCode"));
         String dataScope = safeString(claimsSet.getClaim("dataScope"));
         if (dataScope.isEmpty()) {
-            dataScope = admin ? "ALL" : "SELF";
+            dataScope = admin ? DataScopeType.ALL.name() : DataScopeType.SELF.name();
         }
         List<String> allowedOrgIds = splitCsv(safeString(claimsSet.getClaim("allowedOrgIds")));
         long iat = claimsSet.getIssueTime() != null ? claimsSet.getIssueTime().toInstant().getEpochSecond() : 0L;

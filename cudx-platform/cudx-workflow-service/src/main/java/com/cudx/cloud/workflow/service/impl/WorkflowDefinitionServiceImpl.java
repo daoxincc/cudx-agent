@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -290,6 +291,6 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     }
 
     private String normalizeTenant(String tenantId) {
-        return (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }
 }

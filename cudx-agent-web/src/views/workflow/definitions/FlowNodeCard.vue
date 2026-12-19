@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue'
-import { Handle, Position } from '@vue-flow/core'
+import { Handle, Position } from '@xyflow/vue'
 import {
   CircleCheck,
   Connection,

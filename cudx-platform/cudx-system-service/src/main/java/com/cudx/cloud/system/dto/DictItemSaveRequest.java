@@ -1,5 +1,6 @@
 package com.cudx.cloud.system.dto;
 
+import com.cudx.cloud.common.enums.EnableStatus;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -25,7 +26,7 @@ public class DictItemSaveRequest {
     private Integer sortOrder = 0;
 
     /** ACTIVE / DISABLED */
-    private String status = "ACTIVE";
+    private String status = EnableStatus.ACTIVE.name();
 
     private String remark = "";
 }

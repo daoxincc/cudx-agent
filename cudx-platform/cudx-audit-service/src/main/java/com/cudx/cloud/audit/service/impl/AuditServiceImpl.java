@@ -29,8 +29,10 @@ import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -338,7 +340,8 @@ public class AuditServiceImpl implements AuditService {
         long highRiskOrBlocked = agentTraceMapper.selectCount(
                 new LambdaQueryWrapper<AuditAgentTraceEntity>()
                         .and(w -> w.eq(AuditAgentTraceEntity::getBlocked, true)
-                                .or().in(AuditAgentTraceEntity::getRiskLevel, List.of("HIGH", "CRITICAL")))
+                                .or().in(AuditAgentTraceEntity::getRiskLevel,
+                                        List.of(AuditRiskLevel.HIGH.name(), AuditRiskLevel.CRITICAL.name())))
         );
         long openAlerts = alertMapper.selectCount(
                 new LambdaQueryWrapper<AuditAlertEntity>().eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
@@ -426,12 +429,12 @@ public class AuditServiceImpl implements AuditService {
         if (alert == null) {
             throw BusinessException.notFound("告警记录不存在");
         }
-        String normalized = defaultIfBlank(status, "ACKNOWLEDGED").toUpperCase(Locale.ROOT);
+        String normalized = defaultIfBlank(status, AuditAlertStatus.ACKNOWLEDGED.name()).toUpperCase(Locale.ROOT);
         if (!AuditAlertStatus.isValidHandleTarget(normalized)) {
             throw BusinessException.badRequest("无效的告警处理状态：" + status);
         }
         alert.setStatus(normalized);
-        alert.setHandledBy(defaultIfBlank(handledBy, "admin"));
+        alert.setHandledBy(defaultIfBlank(handledBy, BuiltInRoleConstants.USERNAME_ADMIN));
         alert.setHandledComment(comment);
         alert.setHandledAt(OffsetDateTime.now());
         alertMapper.updateById(alert);
@@ -512,17 +515,19 @@ public class AuditServiceImpl implements AuditService {
     private void evaluateRealtimeAlerts(AuditAgentTraceEntity event) {
         try {
             // 1. 高频工具调用失败告警
-            if (("TOOL_CALL".equals(event.getStepType()) || "MCP_CALL".equals(event.getStepType()))
+            if ((AgentAuditEventType.TOOL_CALL.matches(event.getStepType())
+                    || AgentAuditEventType.MCP_CALL.matches(event.getStepType()))
                     && !AuditStatus.SUCCESS.name().equalsIgnoreCase(event.getStatus())) {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(toolFailureWindowMinutes);
                 long failCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
-                                .in(AuditAgentTraceEntity::getStepType, List.of("TOOL_CALL", "MCP_CALL"))
+                                .in(AuditAgentTraceEntity::getStepType,
+                                        List.of(AgentAuditEventType.TOOL_CALL.name(), AgentAuditEventType.MCP_CALL.name()))
                                 .ne(AuditAgentTraceEntity::getStatus, AuditStatus.SUCCESS.name())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
                 if (failCount >= toolFailureThreshold) {
-                    createAlertIfAbsent(new AlertCommand("TOOL_FAILURE_SPIKE", "HIGH",
+                    createAlertIfAbsent(new AlertCommand("TOOL_FAILURE_SPIKE", AuditRiskLevel.HIGH.name(),
                             "高频工具调用失败告警",
                             String.format("近 %d 分钟内工具/MCP 调用累计失败 %d 次（最新工具：%s，错误：%s）",
                                     toolFailureWindowMinutes, failCount, event.getToolName(), event.getErrorMessage()),
@@ -535,7 +540,7 @@ public class AuditServiceImpl implements AuditService {
                 Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getSessionId());
                 if (sessionTokens != null && sessionTokens >= sessionTokenSpikeThreshold) {
                     OffsetDateTime recent = OffsetDateTime.now().minusHours(1);
-                    createAlertIfAbsent(new AlertCommand("TOKEN_SPIKE", "MEDIUM",
+                    createAlertIfAbsent(new AlertCommand("TOKEN_SPIKE", AuditRiskLevel.MEDIUM.name(),
                             "单次会话 Token 消耗异常飙升",
                             String.format("会话 %s 累计 Token 消耗已达 %d（超过告警阈值 %d）",
                                     event.getSessionId(), sessionTokens, sessionTokenSpikeThreshold),
@@ -544,7 +549,7 @@ public class AuditServiceImpl implements AuditService {
             }
 
             // 3. 安全护栏 / 连续越权拦截告警
-            if (Boolean.TRUE.equals(event.getBlocked()) || "GUARDRAIL".equals(event.getStepType())) {
+            if (Boolean.TRUE.equals(event.getBlocked()) || AgentAuditEventType.GUARDRAIL.matches(event.getStepType())) {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
                 long blockedCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
@@ -552,8 +557,9 @@ public class AuditServiceImpl implements AuditService {
                                 .eq(hasText(event.getActorName()), AuditAgentTraceEntity::getActorName, event.getActorName())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
-                if (blockedCount >= guardrailThreshold || "CRITICAL".equalsIgnoreCase(event.getRiskLevel())) {
-                    createAlertIfAbsent(new AlertCommand("GUARDRAIL_VIOLATION", "CRITICAL",
+                if (blockedCount >= guardrailThreshold
+                        || AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
+                    createAlertIfAbsent(new AlertCommand("GUARDRAIL_VIOLATION", AuditRiskLevel.CRITICAL.name(),
                             "安全护栏 / 越权访问拦截告警",
                             String.format("操作人 %s 近 %d 分钟内触发安全拦截 %d 次（类型：%s，详情：%s）",
                                     event.getActorName(), guardrailWindowMinutes, blockedCount,
@@ -563,13 +569,13 @@ public class AuditServiceImpl implements AuditService {
             }
 
             // 4. 极高危操作意图或高危工具调用告警（Prompt 极高危意图 / ToolCall 破坏性调用）
-            if (("USER_INPUT".equals(event.getStepType())
-                    || "TOOL_CALL".equals(event.getStepType())
-                    || "MCP_CALL".equals(event.getStepType()))
-                    && "CRITICAL".equalsIgnoreCase(event.getRiskLevel())) {
+            if ((AgentAuditEventType.USER_INPUT.matches(event.getStepType())
+                    || AgentAuditEventType.TOOL_CALL.matches(event.getStepType())
+                    || AgentAuditEventType.MCP_CALL.matches(event.getStepType()))
+                    && AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
-                boolean isTool = !"USER_INPUT".equals(event.getStepType());
-                createAlertIfAbsent(new AlertCommand("HIGH_RISK_INTENT", "CRITICAL",
+                boolean isTool = !AgentAuditEventType.USER_INPUT.matches(event.getStepType());
+                createAlertIfAbsent(new AlertCommand("HIGH_RISK_INTENT", AuditRiskLevel.CRITICAL.name(),
                         isTool ? "Agent 极高危工具调用告警" : "Agent 极高危操作意图告警",
                         isTool
                                 ? String.format("操作人 %s 触发极高危工具调用（工具：%s，类型：%s，详情：%s）",

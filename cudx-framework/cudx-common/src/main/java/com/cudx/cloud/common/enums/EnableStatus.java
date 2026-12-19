@@ -13,6 +13,12 @@ public enum EnableStatus {
     /** 禁用 / 停用状态。 */
     DISABLED;
 
+    /** 启用状态编码常量（用于注解默认值等编译期常量场景）。 */
+    public static final String ACTIVE_CODE = "ACTIVE";
+
+    /** 禁用状态编码常量（用于注解默认值等编译期常量场景）。 */
+    public static final String DISABLED_CODE = "DISABLED";
+
     /**
      * 判断给定状态字符串是否为启用状态（大小写不敏感）。
      *

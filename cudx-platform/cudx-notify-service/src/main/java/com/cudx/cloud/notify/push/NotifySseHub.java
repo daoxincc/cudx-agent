@@ -1,5 +1,6 @@
 package com.cudx.cloud.notify.push;
 
+import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.notify.dto.NoticePushEvent;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -183,7 +184,7 @@ public class NotifySseHub {
      * @return 复合连接键
      */
     private String buildKey(String tenantId, String userId) {
-        String effectiveTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
+        String effectiveTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
         return effectiveTenant + ":" + userId;
     }
 

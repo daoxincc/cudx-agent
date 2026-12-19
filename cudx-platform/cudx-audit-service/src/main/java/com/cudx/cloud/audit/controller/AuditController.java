@@ -7,6 +7,7 @@ import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -162,7 +163,7 @@ public class AuditController {
             @RequestBody HandleAlertRequest request
     ) {
         UserContext user = UserContextHolder.get();
-        String operator = user != null && user.username() != null ? user.username() : "admin";
+        String operator = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
         return R.ok(auditService.handleAlert(id, request.status(), request.comment(), operator));
     }
 
@@ -189,7 +190,7 @@ public class AuditController {
     @PostMapping("/archives/run")
     public R<List<AuditArchiveLogEntity>> runArchive(@RequestBody(required = false) RunArchiveRequest request) {
         UserContext user = UserContextHolder.get();
-        String operator = user != null && user.username() != null ? user.username() : "admin";
+        String operator = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
         Integer days = request != null ? request.retentionDays() : null;
         return R.ok(auditService.runArchive(days, operator));
     }
@@ -205,7 +206,7 @@ public class AuditController {
     @GetMapping("/data-changes/export")
     public ResponseEntity<byte[]> exportDataChanges(@ModelAttribute DataChangeQuery query) {
         UserContext user = UserContextHolder.get();
-        String exporter = user != null && user.username() != null ? user.username() : "admin";
+        String exporter = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
         AuditService.ExportPayload payload = auditService.exportDataChanges(query, exporter);
         return toFileResponse(payload);
     }
@@ -221,7 +222,7 @@ public class AuditController {
     @GetMapping("/agent-traces/export")
     public ResponseEntity<byte[]> exportAgentTraces(@ModelAttribute AgentTraceQuery query) {
         UserContext user = UserContextHolder.get();
-        String exporter = user != null && user.username() != null ? user.username() : "admin";
+        String exporter = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
         AuditService.ExportPayload payload = auditService.exportAgentTraces(query, exporter);
         return toFileResponse(payload);
     }
