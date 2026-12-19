@@ -191,29 +191,29 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
 <template>
   <template v-if="canUseChat">
     <transition name="chat-fab-fade">
-      <el-tooltip
-        v-show="!chatDrawerStore.visible"
-        :disabled="isDragging"
-        :content="chatDrawerStore.isStreaming ? 'AI 正在生成回复，点击查看（可拖拽移动）' : '打开 AI 对话工作台（可拖拽移动）'"
-        :placement="tooltipPlacement"
-      >
-        <el-button
-          ref="fabRef"
-          type="primary"
-          round
-          size="large"
-          :icon="ChatDotRound"
-          class="biz-chat-fab"
-          :class="{ 'is-streaming': chatDrawerStore.isStreaming, 'is-dragging': isDragging }"
-          :style="fabStyle"
-          aria-label="打开 AI 对话工作台"
-          @pointerdown="handlePointerDown"
-          @click="handleFabClick"
+      <div v-show="!chatDrawerStore.visible" class="biz-chat-fab-wrap" :style="fabStyle">
+        <el-tooltip
+          :disabled="isDragging || chatDrawerStore.visible"
+          :content="chatDrawerStore.isStreaming ? 'AI 正在生成回复，点击查看（可拖拽移动）' : '打开 AI 对话工作台（可拖拽移动）'"
+          :placement="tooltipPlacement"
         >
-          <span>AI 助手</span>
-          <span v-if="chatDrawerStore.isStreaming" class="biz-chat-fab__pulse" />
-        </el-button>
-      </el-tooltip>
+          <el-button
+            ref="fabRef"
+            type="primary"
+            round
+            size="large"
+            :icon="ChatDotRound"
+            class="biz-chat-fab"
+            :class="{ 'is-streaming': chatDrawerStore.isStreaming, 'is-dragging': isDragging }"
+            aria-label="打开 AI 对话工作台"
+            @pointerdown="handlePointerDown"
+            @click="handleFabClick"
+          >
+            <span>AI 助手</span>
+            <span v-if="chatDrawerStore.isStreaming" class="biz-chat-fab__pulse" />
+          </el-button>
+        </el-tooltip>
+      </div>
     </transition>
 
     <CudxDrawer
@@ -260,11 +260,15 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
 </template>
 
 <style scoped>
-.biz-chat-fab {
+.biz-chat-fab-wrap {
   position: fixed;
   right: 24px;
   bottom: 24px;
   z-index: 1500;
+}
+
+.biz-chat-fab {
+  position: relative;
   height: 46px;
   padding: 0 20px;
   font-size: 14px;

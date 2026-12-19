@@ -37,10 +37,13 @@ public class ModelDefinitionEntity {
     /** 上下文窗口大小 */
     private Integer contextWindow;
     /** 输入单价（每千 Token） */
+    @TableField("input_price_per_1k")
     private BigDecimal inputPricePer1k;
     /** 输出单价（每千 Token） */
+    @TableField("output_price_per_1k")
     private BigDecimal outputPricePer1k;
     /** 命中缓存单价（每千 Token） */
+    @TableField("cached_price_per_1k")
     private BigDecimal cachedPricePer1k;
     /** 计费币种（默认 CNY） */
     private String currency;
