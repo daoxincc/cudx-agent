@@ -79,34 +79,54 @@ const rightTab = ref<'node' | 'perm'>('node')
 const chatModels = ref<ModelDefinition[]>([])
 const promptTemplates = ref<PromptTemplateItem[]>([])
 const publishedAgentApps = ref<AgentAppItem[]>([])
+/** 节点配置变更版本号：用于在 @xyflow/vue 浅层更新 node.data 时强制驱动属性面板实时重渲染 */
+const nodeConfigRev = ref(0)
+
+const selectedNode = computed(() => {
+  void nodeConfigRev.value
+  return nodes.value.find((n) => n.id === selectedNodeId.value) || null
+})
+
+const selectedNodeConfig = computed<Record<string, any>>(() => {
+  void nodeConfigRev.value
+  return selectedNode.value?.data?.config || {}
+})
 
 const activeLlmPromptTemplate = computed(() => {
-  const code = selectedNode.value?.data?.config?.promptCode
+  const code = selectedNodeConfig.value.promptCode
   if (!code) return null
   return promptTemplates.value.find((p) => p.code === code) || null
 })
 
 function patchSelectedNodeConfig(patch: Record<string, any>) {
-  const node = selectedNode.value
-  if (!node) return
-  const nextConfig = {
-    ...(node.data.config || {}),
-    ...patch
-  }
-  node.data = { ...node.data, config: nextConfig }
-  nodes.value = [...nodes.value]
+  const targetId = selectedNodeId.value
+  if (!targetId) return
+  nodes.value = nodes.value.map((n) => {
+    if (n.id !== targetId) return n
+    const nextConfig = {
+      ...(n.data?.config || {}),
+      ...patch
+    }
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        config: nextConfig
+      }
+    }
+  })
+  nodeConfigRev.value += 1
 }
 
 const selectedLlmPromptSource = computed<'TEMPLATE' | 'CUSTOM'>({
   get() {
-    const cfg = selectedNode.value?.data?.config
-    if (!cfg) return 'CUSTOM'
+    const cfg = selectedNodeConfig.value
     return cfg.promptSource === 'TEMPLATE' || (!cfg.promptSource && Boolean(cfg.promptCode))
       ? 'TEMPLATE'
       : 'CUSTOM'
   },
   set(val) {
-    const existingVars = selectedNode.value?.data?.config?.promptVariables
+    const existingVars = selectedNodeConfig.value.promptVariables
     patchSelectedNodeConfig({
       promptSource: val,
       promptVariables: existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
@@ -115,8 +135,8 @@ const selectedLlmPromptSource = computed<'TEMPLATE' | 'CUSTOM'>({
 })
 
 function handleLlmPromptTemplateChange(code: string) {
-  if (!selectedNode.value) return
-  const existingVars = selectedNode.value.data.config?.promptVariables
+  if (!selectedNodeId.value) return
+  const existingVars = selectedNodeConfig.value.promptVariables
   const nextVars: Record<string, string> =
     existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
   const tpl = promptTemplates.value.find((p) => p.code === code)
@@ -135,8 +155,8 @@ function handleLlmPromptTemplateChange(code: string) {
 }
 
 function updateLlmPromptVariable(varName: string, val: string) {
-  if (!selectedNode.value) return
-  const existingVars = selectedNode.value.data.config?.promptVariables
+  if (!selectedNodeId.value) return
+  const existingVars = selectedNodeConfig.value.promptVariables
   const nextVars: Record<string, string> =
     existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
   nextVars[varName] = val
@@ -144,7 +164,7 @@ function updateLlmPromptVariable(varName: string, val: string) {
 }
 
 function handleAgentAppSelect(appId: string) {
-  if (!selectedNode.value) return
+  if (!selectedNodeId.value) return
   const app = publishedAgentApps.value.find((a) => a.id === appId)
   patchSelectedNodeConfig({
     agentAppId: appId || '',
@@ -153,7 +173,6 @@ function handleAgentAppSelect(appId: string) {
   })
 }
 
-const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedNodeId.value) || null)
 const allFormFields = computed(() => flattenFormFields(formSchema.value))
 const WORKFLOW_PARTICIPANT_TYPES: ParticipantType[] = ['USER', 'ROLE', 'ORG', 'STARTER', 'FORM_USER']
 const formUserFields = computed<FormUserFieldOption[]>(() =>
@@ -1082,7 +1101,7 @@ defineExpose({ open })
                   <template v-if="selectedLlmPromptSource === 'TEMPLATE'">
                     <el-form-item label="Prompt 模板（跟随线上发布版本）">
                       <el-select
-                        :model-value="selectedNode.data.config.promptCode || ''"
+                        :model-value="selectedNodeConfig.promptCode || ''"
                         filterable
                         clearable
                         placeholder="选择 Prompt 工坊已发布模板"
@@ -1104,7 +1123,7 @@ defineExpose({ open })
                         :label="`模板变量 {{${v}}}（支持 {{start.字段}}）`"
                       >
                         <el-input
-                          :model-value="selectedNode.data.config.promptVariables?.[v] || ''"
+                          :model-value="selectedNodeConfig.promptVariables?.[v] || ''"
                           placeholder="如 {{start.itemName}}"
                           @update:model-value="(val: string) => updateLlmPromptVariable(v, val)"
                         />
