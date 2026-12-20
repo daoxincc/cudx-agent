@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Check,
@@ -79,98 +79,98 @@ const rightTab = ref<'node' | 'perm'>('node')
 const chatModels = ref<ModelDefinition[]>([])
 const promptTemplates = ref<PromptTemplateItem[]>([])
 const publishedAgentApps = ref<AgentAppItem[]>([])
-/** 节点配置变更版本号：用于在 @xyflow/vue 浅层更新 node.data 时强制驱动属性面板实时重渲染 */
-const nodeConfigRev = ref(0)
 
-const selectedNode = computed(() => {
-  void nodeConfigRev.value
-  return nodes.value.find((n) => n.id === selectedNodeId.value) || null
-})
+/**
+ * 当前选中节点的深度响应式副本。
+ * 注意：@xyflow/vue 内部对 GraphNode 使用了浅层/markRaw 管理，直接对 nodes 中节点做 v-model 修改
+ * 不会触发属性面板重渲染；通过独立 ref 双向同步可彻底解决所有节点类型的响应式失效问题。
+ */
+const selectedNode = ref<Node | null>(null)
+let syncingSelectedNode = false
 
-const selectedNodeConfig = computed<Record<string, any>>(() => {
-  void nodeConfigRev.value
-  return selectedNode.value?.data?.config || {}
-})
+watch(
+  selectedNodeId,
+  (id) => {
+    syncingSelectedNode = true
+    if (!id) {
+      selectedNode.value = null
+    } else {
+      const target = nodes.value.find((n) => n.id === id)
+      selectedNode.value = target
+        ? {
+            ...target,
+            data: JSON.parse(JSON.stringify(target.data || {}))
+          }
+        : null
+    }
+    nextTick(() => {
+      syncingSelectedNode = false
+    })
+  },
+  { immediate: true }
+)
+
+watch(
+  () => selectedNode.value?.data,
+  (newData) => {
+    if (syncingSelectedNode || !selectedNode.value || !newData) return
+    const targetId = selectedNode.value.id
+    const clonedData = JSON.parse(JSON.stringify(newData))
+    nodes.value = nodes.value.map((n) => (n.id === targetId ? { ...n, data: clonedData } : n))
+  },
+  { deep: true }
+)
 
 const activeLlmPromptTemplate = computed(() => {
-  const code = selectedNodeConfig.value.promptCode
+  const code = selectedNode.value?.data?.config?.promptCode
   if (!code) return null
   return promptTemplates.value.find((p) => p.code === code) || null
 })
 
-function patchSelectedNodeConfig(patch: Record<string, any>) {
-  const targetId = selectedNodeId.value
-  if (!targetId) return
-  nodes.value = nodes.value.map((n) => {
-    if (n.id !== targetId) return n
-    const nextConfig = {
-      ...(n.data?.config || {}),
-      ...patch
-    }
-    return {
-      ...n,
-      data: {
-        ...n.data,
-        config: nextConfig
-      }
-    }
-  })
-  nodeConfigRev.value += 1
-}
-
 const selectedLlmPromptSource = computed<'TEMPLATE' | 'CUSTOM'>({
   get() {
-    const cfg = selectedNodeConfig.value
+    const cfg = selectedNode.value?.data?.config
+    if (!cfg) return 'CUSTOM'
     return cfg.promptSource === 'TEMPLATE' || (!cfg.promptSource && Boolean(cfg.promptCode))
       ? 'TEMPLATE'
       : 'CUSTOM'
   },
   set(val) {
-    const existingVars = selectedNodeConfig.value.promptVariables
-    patchSelectedNodeConfig({
-      promptSource: val,
-      promptVariables: existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
-    })
+    if (!selectedNode.value) return
+    if (!selectedNode.value.data.config) selectedNode.value.data.config = {}
+    selectedNode.value.data.config.promptSource = val
+    if (!selectedNode.value.data.config.promptVariables || typeof selectedNode.value.data.config.promptVariables !== 'object') {
+      selectedNode.value.data.config.promptVariables = {}
+    }
   }
 })
 
 function handleLlmPromptTemplateChange(code: string) {
-  if (!selectedNodeId.value) return
-  const existingVars = selectedNodeConfig.value.promptVariables
-  const nextVars: Record<string, string> =
-    existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
+  if (!selectedNode.value) return
+  if (!selectedNode.value.data.config) selectedNode.value.data.config = {}
+  const cfg = selectedNode.value.data.config
+  cfg.promptSource = 'TEMPLATE'
+  cfg.promptCode = code || ''
+  if (!cfg.promptVariables || typeof cfg.promptVariables !== 'object') {
+    cfg.promptVariables = {}
+  }
   const tpl = promptTemplates.value.find((p) => p.code === code)
   if (tpl?.publishedVariables) {
     for (const v of tpl.publishedVariables) {
-      if (!(v in nextVars)) {
-        nextVars[v] = ''
+      if (!(v in cfg.promptVariables)) {
+        cfg.promptVariables[v] = ''
       }
     }
   }
-  patchSelectedNodeConfig({
-    promptSource: 'TEMPLATE',
-    promptCode: code || '',
-    promptVariables: nextVars
-  })
-}
-
-function updateLlmPromptVariable(varName: string, val: string) {
-  if (!selectedNodeId.value) return
-  const existingVars = selectedNodeConfig.value.promptVariables
-  const nextVars: Record<string, string> =
-    existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
-  nextVars[varName] = val
-  patchSelectedNodeConfig({ promptVariables: nextVars })
 }
 
 function handleAgentAppSelect(appId: string) {
-  if (!selectedNodeId.value) return
+  if (!selectedNode.value) return
+  if (!selectedNode.value.data.config) selectedNode.value.data.config = {}
   const app = publishedAgentApps.value.find((a) => a.id === appId)
-  patchSelectedNodeConfig({
-    agentAppId: appId || '',
-    agentAppCode: app?.appCode || '',
-    agentAppName: app?.name || ''
-  })
+  selectedNode.value.data.config.agentAppId = appId || ''
+  selectedNode.value.data.config.agentAppCode = app?.appCode || ''
+  selectedNode.value.data.config.agentAppName = app?.name || ''
 }
 
 const allFormFields = computed(() => flattenFormFields(formSchema.value))
@@ -642,14 +642,18 @@ function setAllNodeFieldPermissions(perm: FieldPermission) {
 }
 
 function serializeGraph(): string {
+  const activeNode = selectedNode.value
   const payload: WorkflowGraphData = {
-    nodes: nodes.value.map((n) => ({
-      id: n.id,
-      type: n.data.nodeType,
-      label: n.data.label,
-      position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
-      config: n.data.config || {}
-    })),
+    nodes: nodes.value.map((n) => {
+      const effectiveData = activeNode && activeNode.id === n.id ? activeNode.data : n.data
+      return {
+        id: n.id,
+        type: effectiveData.nodeType,
+        label: effectiveData.label,
+        position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+        config: effectiveData.config || {}
+      }
+    }),
     edges: edges.value.map((e) => ({
       id: e.id,
       source: e.source,
@@ -1101,7 +1105,7 @@ defineExpose({ open })
                   <template v-if="selectedLlmPromptSource === 'TEMPLATE'">
                     <el-form-item label="Prompt 模板（跟随线上发布版本）">
                       <el-select
-                        :model-value="selectedNodeConfig.promptCode || ''"
+                        v-model="selectedNode.data.config.promptCode"
                         filterable
                         clearable
                         placeholder="选择 Prompt 工坊已发布模板"
@@ -1123,9 +1127,8 @@ defineExpose({ open })
                         :label="`模板变量 {{${v}}}（支持 {{start.字段}}）`"
                       >
                         <el-input
-                          :model-value="selectedNodeConfig.promptVariables?.[v] || ''"
+                          v-model="selectedNode.data.config.promptVariables[v]"
                           placeholder="如 {{start.itemName}}"
-                          @update:model-value="(val: string) => updateLlmPromptVariable(v, val)"
                         />
                       </el-form-item>
                     </template>
