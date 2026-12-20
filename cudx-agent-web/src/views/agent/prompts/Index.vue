@@ -30,6 +30,9 @@ const createForm = reactive({
 const editorForm = reactive({
   systemPrompt: '',
   userPromptTemplate: '',
+  temperature: undefined as number | undefined,
+  topP: undefined as number | undefined,
+  maxTokens: undefined as number | undefined,
   changeLog: '',
   publishImmediately: true
 })
@@ -73,6 +76,10 @@ async function selectTemplate(id: string) {
 function loadVersionToEditor(v: PromptVersionItem) {
   editorForm.systemPrompt = v.systemPrompt || ''
   editorForm.userPromptTemplate = v.userPromptTemplate || ''
+  const mp = v.modelParams || {}
+  editorForm.temperature = typeof mp.temperature === 'number' ? mp.temperature : undefined
+  editorForm.topP = typeof mp.topP === 'number' ? mp.topP : undefined
+  editorForm.maxTokens = typeof mp.maxTokens === 'number' ? mp.maxTokens : undefined
   editorForm.changeLog = ''
 }
 
@@ -118,9 +125,20 @@ async function handleSaveNewVersion() {
   if (!activeTemplateId.value) return
   savingVersion.value = true
   try {
+    const modelParams: Record<string, any> = {}
+    if (typeof editorForm.temperature === 'number' && !Number.isNaN(editorForm.temperature)) {
+      modelParams.temperature = editorForm.temperature
+    }
+    if (typeof editorForm.topP === 'number' && !Number.isNaN(editorForm.topP)) {
+      modelParams.topP = editorForm.topP
+    }
+    if (typeof editorForm.maxTokens === 'number' && editorForm.maxTokens > 0) {
+      modelParams.maxTokens = editorForm.maxTokens
+    }
     await promptApi.createVersion(activeTemplateId.value, {
       systemPrompt: editorForm.systemPrompt,
       userPromptTemplate: editorForm.userPromptTemplate,
+      modelParams,
       changeLog: editorForm.changeLog || '更新提示词内容',
       publishImmediately: editorForm.publishImmediately
     })
@@ -228,8 +246,24 @@ onMounted(loadTemplates)
           <el-form-item label="系统提示词 (System Prompt，支持 {{variable}} 变量占位符)">
             <el-input v-model="editorForm.systemPrompt" type="textarea" :rows="7" placeholder="定义智能体角色、职责、约束与输出风格..." />
           </el-form-item>
-          <el-form-item label="用户提示词模板 (可选)">
+          <el-form-item label="用户提示词模板 (可选，支持 {{variable}} 或 {{input}} 占位符)">
             <el-input v-model="editorForm.userPromptTemplate" type="textarea" :rows="3" placeholder="可选，定义结构化输入模板，例如：请针对 {{topic}} 输出分析报告" />
+          </el-form-item>
+          <el-form-item label="推荐推理参数 (可选，留空继承模型默认参数)">
+            <div class="model-params-row">
+              <div class="param-item">
+                <span class="param-label">Temperature</span>
+                <el-input-number v-model="editorForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" placeholder="默认" size="small" />
+              </div>
+              <div class="param-item">
+                <span class="param-label">Top-P</span>
+                <el-input-number v-model="editorForm.topP" :min="0" :max="1" :step="0.05" :precision="2" placeholder="默认" size="small" />
+              </div>
+              <div class="param-item">
+                <span class="param-label">Max Tokens</span>
+                <el-input-number v-model="editorForm.maxTokens" :min="64" :max="128000" :step="256" placeholder="默认" size="small" />
+              </div>
+            </div>
           </el-form-item>
           <el-form-item label="版本变更说明">
             <el-input v-model="editorForm.changeLog" placeholder="简要记录本次调整动机与变更点" />
@@ -250,7 +284,12 @@ onMounted(loadTemplates)
               <template #prepend>{{ v }}</template>
             </el-input>
           </div>
+          <div class="preview-sub-label">System Prompt 渲染结果</div>
           <pre class="preview-code">{{ previewResult.renderedSystemPrompt }}</pre>
+          <template v-if="previewResult.renderedUserPrompt">
+            <div class="preview-sub-label" style="margin-top: 8px">User Prompt 渲染结果</div>
+            <pre class="preview-code">{{ previewResult.renderedUserPrompt }}</pre>
+          </template>
         </div>
 
         <div class="versions-section">
@@ -405,6 +444,26 @@ onMounted(loadTemplates)
   margin: 0;
   white-space: pre-wrap;
   font-size: 13px;
+}
+.preview-sub-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 4px;
+}
+.model-params-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.param-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.param-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .versions-section {
   margin-top: 12px;

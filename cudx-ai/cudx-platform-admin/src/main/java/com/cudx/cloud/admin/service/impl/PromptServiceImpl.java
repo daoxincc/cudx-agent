@@ -7,6 +7,9 @@ import com.cudx.cloud.admin.entity.PromptVersionEntity;
 import com.cudx.cloud.admin.mapper.PromptTemplateMapper;
 import com.cudx.cloud.admin.mapper.PromptVersionMapper;
 import com.cudx.cloud.admin.service.PromptService;
+import com.cudx.cloud.api.admin.dto.PromptRenderRequest;
+import com.cudx.cloud.api.admin.dto.PromptRenderResult;
+import com.cudx.cloud.api.admin.dto.PromptRuntimeConfig;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -87,6 +90,8 @@ public class PromptServiceImpl implements PromptService {
             item.put("description", t.getDescription());
             item.put("publishedVersionId", t.getPublishedVersionId());
             item.put("publishedVersionNo", published != null ? published.getVersionNo() : null);
+            item.put("publishedVariables", published != null ? parseJsonList(published.getVariablesSchema()) : List.of());
+            item.put("publishedModelParams", published != null ? parseJsonMap(published.getModelParams()) : Map.of());
             item.put("versionCount", versionCount != null ? versionCount : 0L);
             item.put("status", t.getStatus());
             item.put("createdBy", t.getCreatedBy());
@@ -290,6 +295,135 @@ public class PromptServiceImpl implements PromptService {
                 "renderedSystemPrompt", applyVariables(sys, safeVars),
                 "renderedUserPrompt", applyVariables(usr, safeVars)
         );
+    }
+
+    /** 内部接口：按租户与模板编码查询当前线上已发布版本配置。 */
+    @Override
+    public PromptRuntimeConfig getPublishedByCode(String code, String tenantId) {
+        String safeTenant = requireTenant(tenantId);
+        if (code == null || code.isBlank()) {
+            throw BusinessException.badRequest("Prompt 模板编码不能为空");
+        }
+        PromptTemplateEntity tpl = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getTenantId, safeTenant)
+                .eq(PromptTemplateEntity::getCode, code.trim()));
+        if (tpl == null) {
+            throw BusinessException.notFound("Prompt 模板不存在：" + code);
+        }
+        if (tpl.getPublishedVersionId() == null) {
+            throw BusinessException.notFound("Prompt 模板尚未发布可用版本：" + code);
+        }
+        PromptVersionEntity version = versionMapper.selectById(tpl.getPublishedVersionId());
+        if (version == null) {
+            throw BusinessException.notFound("Prompt 已发布版本不存在：" + code);
+        }
+        return toRuntimeConfig(tpl, version);
+    }
+
+    /** 内部接口：按租户与版本 ID 查询指定 Prompt 不可变版本配置。 */
+    @Override
+    public PromptRuntimeConfig getByVersionId(UUID versionId, String tenantId) {
+        String safeTenant = requireTenant(tenantId);
+        if (versionId == null) {
+            throw BusinessException.badRequest("Prompt 版本 ID 不能为空");
+        }
+        PromptVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getId, versionId)
+                .eq(PromptVersionEntity::getTenantId, safeTenant));
+        if (version == null) {
+            throw BusinessException.notFound("Prompt 版本不存在");
+        }
+        PromptTemplateEntity tpl = templateMapper.selectById(version.getTemplateId());
+        if (tpl == null) {
+            throw BusinessException.notFound("所属 Prompt 模板不存在");
+        }
+        return toRuntimeConfig(tpl, version);
+    }
+
+    /** 内部接口：按模板编码或版本 ID 执行变量渲染并返回最终提示词与模型参数。 */
+    @Override
+    public PromptRenderResult render(PromptRenderRequest request) {
+        if (request == null) {
+            throw BusinessException.badRequest("渲染请求不能为空");
+        }
+        PromptRuntimeConfig cfg = request.versionId() != null
+                ? getByVersionId(request.versionId(), request.tenantId())
+                : getPublishedByCode(request.promptCode(), request.tenantId());
+        Map<String, String> strVars = toStringVariables(request.variables());
+        List<String> missing = new ArrayList<>();
+        for (String v : cfg.variables()) {
+            if (!strVars.containsKey(v)) {
+                missing.add(v);
+            }
+        }
+        String renderedSys = applyVariables(cfg.systemPrompt(), strVars);
+        String renderedUser = applyVariables(cfg.userPromptTemplate(), strVars);
+        return new PromptRenderResult(
+                cfg.templateId(),
+                cfg.code(),
+                cfg.versionId(),
+                cfg.versionNo(),
+                renderedSys,
+                renderedUser,
+                cfg.modelParams(),
+                missing
+        );
+    }
+
+    /** 将模板与版本实体封装为内部运行期配置 DTO。 */
+    private PromptRuntimeConfig toRuntimeConfig(PromptTemplateEntity tpl, PromptVersionEntity version) {
+        List<String> vars = parseStringList(version.getVariablesSchema());
+        if (vars.isEmpty()) {
+            vars = extractVariables(version.getSystemPrompt(), version.getUserPromptTemplate());
+        }
+        return new PromptRuntimeConfig(
+                tpl.getId(),
+                tpl.getCode(),
+                tpl.getName(),
+                version.getId(),
+                version.getVersionNo() != null ? version.getVersionNo() : 1,
+                version.getSystemPrompt(),
+                version.getUserPromptTemplate(),
+                vars,
+                parseJsonMap(version.getModelParams())
+        );
+    }
+
+    /** 将通用对象变量映射转为字符串映射供模板替换使用。 */
+    private Map<String, String> toStringVariables(Map<String, Object> rawVars) {
+        if (rawVars == null || rawVars.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : rawVars.entrySet()) {
+            if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
+                out.put(entry.getKey().trim(), String.valueOf(entry.getValue()));
+            }
+        }
+        return out;
+    }
+
+    /** 校验并返回规范化租户标识。 */
+    private String requireTenant(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.badRequest("租户标识不能为空");
+        }
+        return tenantId.trim();
+    }
+
+    /** 解析 JSON 数组为字符串列表。 */
+    private List<String> parseStringList(String json) {
+        List<Object> raw = parseJsonList(json);
+        if (raw.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(raw.size());
+        for (Object item : raw) {
+            if (item != null && !String.valueOf(item).isBlank()) {
+                out.add(String.valueOf(item).trim());
+            }
+        }
+        return out;
     }
 
     /** 提取文本中所有 {{var}} 占位符名称（去重保序）。 */

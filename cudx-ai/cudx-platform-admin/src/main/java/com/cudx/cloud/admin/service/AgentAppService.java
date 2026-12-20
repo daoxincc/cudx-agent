@@ -40,6 +40,8 @@ public interface AgentAppService {
      * @param systemPromptOverride 系统提示词覆盖内容
      * @param kbIds                绑定的知识库 ID 列表
      * @param skillNames           绑定的技能名称列表
+     * @param toolCodes            绑定的外部业务接口编码列表
+     * @param mcpServerIds         绑定的扩展 MCP 服务标识列表
      * @param memoryEnabled        是否启用三级记忆
      * @param webSearchEnabled     是否默认开启联网搜索
      * @param openingStatement     开场白文案
@@ -51,6 +53,8 @@ public interface AgentAppService {
             String systemPromptOverride,
             List<UUID> kbIds,
             List<String> skillNames,
+            List<String> toolCodes,
+            List<String> mcpServerIds,
             boolean memoryEnabled,
             boolean webSearchEnabled,
             String openingStatement,
@@ -90,6 +94,12 @@ public interface AgentAppService {
     /** 内部接口：按租户与应用 ID 解析运行期配置快照（支持草稿调试）。 */
     AgentAppRuntimeConfig resolveRuntimeConfig(UUID appId, String tenantId, boolean useDraft);
 
+    /** 内部接口：按租户与应用编码解析已发布版本的运行期配置快照。 */
+    AgentAppRuntimeConfig resolveRuntimeConfigByCode(String appCode, String tenantId);
+
     /** 内部接口：按租户查询全部已发布应用的运行期配置列表。 */
     List<AgentAppRuntimeConfig> listPublishedRuntimeConfigs(String tenantId);
+
+    /** 内部接口：按租户与资产类型查询全量角色白名单映射（key=assetId，value=角色编码列表）。 */
+    Map<String, List<String>> listAssetGrantMap(String assetType, String tenantId);
 }

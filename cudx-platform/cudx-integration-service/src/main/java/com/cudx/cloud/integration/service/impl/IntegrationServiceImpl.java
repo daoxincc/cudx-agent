@@ -25,6 +25,7 @@ import com.cudx.cloud.integration.engine.ProtocolAdapter;
 import com.cudx.cloud.integration.engine.ProtocolExecutionContext;
 import com.cudx.cloud.integration.engine.ProtocolExecutionResult;
 import com.cudx.cloud.integration.engine.SecretCryptoService;
+import com.cudx.cloud.integration.engine.TemplateRenderUtil;
 import com.cudx.cloud.integration.entity.IntEndpointEntity;
 import com.cudx.cloud.integration.entity.IntInvokeLogEntity;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
@@ -300,10 +301,12 @@ public class IntegrationServiceImpl implements IntegrationService {
         for (IntEndpointEntity ep : endpoints) {
             IntSystemEntity sys = sysMap.get(ep.getSystemId());
             if (sys != null) {
+                List<String> paramNames = TemplateRenderUtil.extractParamNames(
+                        ep.getPath(), ep.getQueryTemplate(), ep.getHeadersTemplate(), ep.getBodyTemplate());
                 result.add(new IntegrationEndpointSummary(
                         ep.getId(), sys.getId(), sys.getSystemCode(), sys.getSystemName(),
                         ep.getEndpointCode(), ep.getEndpointName(), IntegrationProtocol.parseOrDefault(ep.getProtocol()),
-                        ep.getHttpMethod(), ep.getPath()
+                        ep.getHttpMethod(), ep.getPath(), ep.getDescription(), paramNames
                 ));
             }
         }

@@ -57,6 +57,8 @@ export interface IntegrationEndpointSummary {
   protocol: IntegrationProtocol
   httpMethod: string
   path: string
+  description?: string
+  paramNames?: string[]
 }
 
 export interface IntegrationInvokeResponse {

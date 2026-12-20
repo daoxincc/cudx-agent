@@ -1,5 +1,9 @@
 package com.cudx.cloud.admin.service;
 
+import com.cudx.cloud.api.admin.dto.PromptRenderRequest;
+import com.cudx.cloud.api.admin.dto.PromptRenderResult;
+import com.cudx.cloud.api.admin.dto.PromptRuntimeConfig;
+
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -101,4 +105,30 @@ public interface PromptService {
      * @return 包含变量名列表与渲染结果的映射
      */
     Map<String, Object> renderPreview(String systemPrompt, String userPromptTemplate, Map<String, String> variables);
+
+    /**
+     * 内部接口：按租户与模板编码查询当前线上已发布版本运行期配置。
+     *
+     * @param code     模板编码
+     * @param tenantId 租户标识
+     * @return Prompt 运行期配置快照
+     */
+    PromptRuntimeConfig getPublishedByCode(String code, String tenantId);
+
+    /**
+     * 内部接口：按租户与不可变版本 ID 查询指定 Prompt 版本运行期配置。
+     *
+     * @param versionId 版本 ID
+     * @param tenantId  租户标识
+     * @return Prompt 运行期配置快照
+     */
+    PromptRuntimeConfig getByVersionId(UUID versionId, String tenantId);
+
+    /**
+     * 内部接口：按模板编码或版本 ID 执行服务端变量渲染。
+     *
+     * @param request 渲染请求
+     * @return 渲染后的提示词与推荐推理参数
+     */
+    PromptRenderResult render(PromptRenderRequest request);
 }

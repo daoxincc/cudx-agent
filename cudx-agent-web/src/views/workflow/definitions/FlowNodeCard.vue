@@ -8,6 +8,7 @@ import {
   MagicStick,
   Message,
   Operation,
+  Promotion,
   Reading,
   Share,
   Stamp,
@@ -37,6 +38,7 @@ const META_MAP: Record<
   AI_LLM: { tag: 'AI 大模型', color: '#2563eb', bg: '#eff6ff', border: '#93c5fd', icon: Cpu },
   AI_RAG: { tag: 'AI 知识检索', color: '#0891b2', bg: '#ecfeff', border: '#67e8f9', icon: Reading },
   AI_SKILL: { tag: 'AI 技能', color: '#4f46e5', bg: '#eef2ff', border: '#a5b4fc', icon: MagicStick },
+  AI_AGENT: { tag: 'AI 智能体', color: '#0284c7', bg: '#f0f9ff', border: '#7dd3fc', icon: Promotion },
   CC: { tag: '抄送', color: '#0d9488', bg: '#f0fdfa', border: '#5eead4', icon: Message },
   PARALLEL: { tag: '并行网关', color: '#db2777', bg: '#fdf2f8', border: '#f9a8d4', icon: Operation },
   HTTP: { tag: 'HTTP 调用', color: '#ea580c', bg: '#fff7ed', border: '#fdba74', icon: Connection }
@@ -90,6 +92,9 @@ const summaryText = computed(() => {
     return `${modeMap[cfg.approvalMode] || '或签'}${names ? ` · ${names}` : ' · 未选审批对象'}`
   }
   if (props.data.nodeType === 'AI_LLM') {
+    if (cfg.promptSource === 'TEMPLATE' && cfg.promptCode) {
+      return `Prompt 工坊：${cfg.promptCode}${cfg.outputJson ? ' · JSON' : ''}`
+    }
     return cfg.outputJson ? '结构化 JSON 输出' : '自然语言推理'
   }
   if (props.data.nodeType === 'AI_RAG') {
@@ -97,6 +102,13 @@ const summaryText = computed(() => {
   }
   if (props.data.nodeType === 'AI_SKILL') {
     return cfg.skillName ? `技能：${cfg.skillName}` : '未选择技能'
+  }
+  if (props.data.nodeType === 'AI_AGENT') {
+    return cfg.agentAppName
+      ? `智能体：${cfg.agentAppName}`
+      : cfg.agentAppCode
+        ? `智能体：${cfg.agentAppCode}`
+        : '未选择 Agent 应用'
   }
   if (props.data.nodeType === 'CC') {
     if (Array.isArray(cfg.ccTargets) && cfg.ccTargets.length > 0) {

@@ -22,6 +22,7 @@ export interface ChatStreamPayload {
   attachmentDocIds?: string[]
   mentionedSkills?: string[]
   promptKey?: string | null
+  promptVariables?: Record<string, any>
 }
 
 export const chatApi = {

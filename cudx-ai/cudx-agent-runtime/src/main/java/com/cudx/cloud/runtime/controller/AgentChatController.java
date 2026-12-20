@@ -10,8 +10,12 @@ import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
+import com.cudx.cloud.api.admin.client.PromptInternalClient;
 import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.dto.PromptRenderRequest;
+import com.cudx.cloud.api.admin.dto.PromptRenderResult;
+import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -19,12 +23,14 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.entity.LongTermMemoryEntity;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
+import com.cudx.cloud.runtime.model.LlmExecutionSupport;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.security.RoleSkillAuthClient;
 import com.cudx.cloud.runtime.service.MemoryService;
 import com.cudx.cloud.runtime.service.SessionService;
 import com.cudx.cloud.runtime.tool.AgentRetrievalTools;
+import com.cudx.cloud.runtime.tool.BusinessIntegrationToolFactory;
 import com.cudx.cloud.runtime.tool.NacosSkillTools;
 import com.cudx.cloud.runtime.tool.RetrievalToolClient;
 import lombok.extern.slf4j.Slf4j;
@@ -51,7 +57,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -79,7 +84,9 @@ public class AgentChatController {
     private final SessionService sessionService;
     private final MemoryService memoryService;
     private final AgentAppInternalClient agentAppInternalClient;
+    private final PromptInternalClient promptInternalClient;
     private final RetrievalToolClient retrievalToolClient;
+    private final BusinessIntegrationToolFactory businessIntegrationToolFactory;
     private final NacosAiRegistryClient nacosAiRegistryClient;
     private final RoleSkillAuthClient roleSkillAuthClient;
     private final AuditReporter auditReporter;
@@ -99,7 +106,9 @@ public class AgentChatController {
                                SessionService sessionService,
                                MemoryService memoryService,
                                AgentAppInternalClient agentAppInternalClient,
+                               PromptInternalClient promptInternalClient,
                                RetrievalToolClient retrievalToolClient,
+                               BusinessIntegrationToolFactory businessIntegrationToolFactory,
                                NacosAiRegistryClient nacosAiRegistryClient,
                                RoleSkillAuthClient roleSkillAuthClient,
                                AuditReporter auditReporter,
@@ -110,7 +119,9 @@ public class AgentChatController {
         this.sessionService = sessionService;
         this.memoryService = memoryService;
         this.agentAppInternalClient = agentAppInternalClient;
+        this.promptInternalClient = promptInternalClient;
         this.retrievalToolClient = retrievalToolClient;
+        this.businessIntegrationToolFactory = businessIntegrationToolFactory;
         this.nacosAiRegistryClient = nacosAiRegistryClient;
         this.roleSkillAuthClient = roleSkillAuthClient;
         this.auditReporter = auditReporter;
@@ -133,7 +144,8 @@ public class AgentChatController {
             List<UUID> knowledgeBaseIds,
             List<UUID> attachmentDocIds,
             List<String> mentionedSkills,
-            String promptKey
+            String promptKey,
+            Map<String, Object> promptVariables
     ) {}
 
     /** 创建会话请求体 */
@@ -427,8 +439,64 @@ public class AgentChatController {
                         }
                 );
 
-                // 3. 动态实例化 ChatModel，按需挂载技能 / Prompt 与检索工具
-                ChatModel chatModel = modelFactory.createChatModel(cfg);
+                // 3. 解析 Prompt 工坊模板、推荐推理参数，并按需挂载技能 / 业务接口工具 / 检索工具
+                String customPrompt = (appConfig != null && appConfig.systemPrompt() != null && !appConfig.systemPrompt().isBlank())
+                        ? appConfig.systemPrompt()
+                        : null;
+                String userPromptTemplate = (appConfig != null && appConfig.userPromptTemplate() != null)
+                        ? appConfig.userPromptTemplate() : "";
+                Map<String, Object> effectiveModelParams = (appConfig != null && appConfig.modelParams() != null)
+                        ? appConfig.modelParams() : Map.of();
+                String effectivePromptVersion = appConfig != null
+                        ? LlmExecutionSupport.formatPromptVersion(appConfig.promptCode(), appConfig.promptVersionNo())
+                        : req.promptKey();
+
+                Map<String, Object> mergedVars = new LinkedHashMap<>();
+                if (req.promptVariables() != null) {
+                    mergedVars.putAll(req.promptVariables());
+                }
+                mergedVars.putIfAbsent("input", req.message() != null ? req.message() : "");
+
+                if (req.promptKey() != null && !req.promptKey().isBlank()) {
+                    PromptRenderResult rendered = resolvePromptFromWorkshop(req.promptKey(), auditTenantId, mergedVars);
+                    if (rendered != null) {
+                        customPrompt = rendered.renderedSystemPrompt();
+                        if (!rendered.renderedUserPrompt().isBlank()) {
+                            userPromptTemplate = rendered.renderedUserPrompt();
+                        }
+                        if (!rendered.modelParams().isEmpty()) {
+                            effectiveModelParams = rendered.modelParams();
+                        }
+                        effectivePromptVersion = LlmExecutionSupport.formatPromptVersion(
+                                rendered.templateCode(), rendered.versionNo());
+                        emitThoughtStep.accept(Map.of(
+                                "stepId", "prompt-template",
+                                "type", "SKILL",
+                                "title", "已加载 Prompt 模板: " + rendered.templateCode() + " (v" + rendered.versionNo() + ")",
+                                "status", "SUCCESS"
+                        ));
+                    } else {
+                        String fallbackPrompt = nacosAiRegistryClient.getPromptTemplate(req.promptKey());
+                        if (fallbackPrompt != null) {
+                            customPrompt = LlmExecutionSupport.applyTemplateVariables(fallbackPrompt, mergedVars);
+                            effectivePromptVersion = req.promptKey();
+                            emitThoughtStep.accept(Map.of(
+                                    "stepId", "prompt-template",
+                                    "type", "SKILL",
+                                    "title", "已加载 Prompt 模板: " + req.promptKey(),
+                                    "status", "SUCCESS"
+                            ));
+                        }
+                    }
+                } else if (customPrompt != null) {
+                    customPrompt = LlmExecutionSupport.applyTemplateVariables(customPrompt, mergedVars);
+                }
+                if (!memoryContext.isEmpty()) {
+                    customPrompt = (customPrompt != null ? customPrompt + "\n\n" : "") + memoryContext;
+                }
+                final String auditPromptVersion = effectivePromptVersion;
+
+                ChatModel chatModel = modelFactory.createChatModel(cfg, effectiveModelParams);
                 ChatClient chatClient = ChatClient.builder(chatModel).build();
 
                 boolean webEnabled = Boolean.TRUE.equals(req.enableWebSearch())
@@ -452,24 +520,6 @@ public class AgentChatController {
                         .filter(s -> skillScope.canUseSkill(s.name()))
                         .toList();
 
-                String customPrompt = (appConfig != null && appConfig.systemPrompt() != null && !appConfig.systemPrompt().isBlank())
-                        ? appConfig.systemPrompt()
-                        : null;
-                if (req.promptKey() != null && !req.promptKey().isBlank()) {
-                    String tplPrompt = nacosAiRegistryClient.getPromptTemplate(req.promptKey());
-                    if (tplPrompt != null) {
-                        customPrompt = tplPrompt;
-                        emitThoughtStep.accept(Map.of(
-                                "stepId", "prompt-template",
-                                "type", "SKILL",
-                                "title", "已加载 Prompt 模板: " + req.promptKey(),
-                                "status", "SUCCESS"
-                        ));
-                    }
-                }
-                if (!memoryContext.isEmpty()) {
-                    customPrompt = (customPrompt != null ? customPrompt + "\n\n" : "") + memoryContext;
-                }
                 StringBuilder loadedSkillInstructions = new StringBuilder();
                 if (req.mentionedSkills() != null && !req.mentionedSkills().isEmpty()) {
                     for (String skillName : req.mentionedSkills()) {
@@ -484,7 +534,7 @@ public class AgentChatController {
                                     null, null, null, null,
                                     trimmed, Map.of("requestedSkill", trimmed, "userRoles", userRoles != null ? userRoles : ""),
                                     null, AuditRiskLevel.HIGH,
-                                    cfg.displayName(), req.promptKey(), null,
+                                    cfg.displayName(), auditPromptVersion, null,
                                     0, 0, 0, BigDecimal.ZERO, 0L, AuditStatus.BLOCKED, "未授权技能调用已被拦截",
                                     null, null, null, null,
                                     "UNAUTHORIZED_SKILL", true,
@@ -513,6 +563,19 @@ public class AgentChatController {
                             log.warn("Failed to preload mentioned skill '{}': {}", trimmed, ex.getMessage());
                         }
                     }
+                }
+
+                // 3.2 按 Agent 绑定的业务接口工具清单与角色白名单构建动态 ToolCallback
+                BusinessIntegrationToolFactory.ToolBuildResult businessTools = BusinessIntegrationToolFactory.ToolBuildResult.EMPTY;
+                if (cfg.supportsToolCalling() && appConfig != null && !appConfig.toolCodes().isEmpty()) {
+                    Set<String> userRoleSet = auditUser.roles() != null ? auditUser.roles() : Set.of();
+                    businessTools = businessIntegrationToolFactory.buildTools(
+                            new BusinessIntegrationToolFactory.ToolBuildContext(
+                                    auditTenantId, runId, sessionId.toString(), effectiveAgentCode,
+                                    auditActorId, auditActorName, auditTraceId,
+                                    appConfig.toolCodes(), userRoleSet, auditUser.admin(),
+                                    emitThoughtStep, null
+                            ));
                 }
 
                 List<Object> activeTools = new ArrayList<>();
@@ -562,18 +625,23 @@ public class AgentChatController {
                     }
                 }
 
+                boolean hasAnyNativeTool = !activeTools.isEmpty() || !businessTools.callbacks().isEmpty();
                 String systemPrompt = buildSystemPrompt(new SystemPromptContext(
-                        !activeTools.isEmpty(),
+                        hasAnyNativeTool,
                         !preRetrievedContext.isEmpty(),
                         authorizedSkills,
+                        businessTools.endpoints(),
                         customPrompt,
                         loadedSkillInstructions.toString()
                 ));
+                String effectiveUserInput = !userPromptTemplate.isBlank()
+                        ? LlmExecutionSupport.applyTemplateVariables(userPromptTemplate, mergedVars)
+                        : req.message();
                 String userPrompt = preRetrievedContext.isEmpty()
-                        ? req.message()
+                        ? effectiveUserInput
                         : "请结合以下检索到的参考资料回答用户问题，并在回答中标注依据来源：\n\n"
                         + preRetrievedContext
-                        + "\n用户问题：" + req.message();
+                        + "\n用户问题：" + effectiveUserInput;
 
                 List<Message> historyMessages = loadHistoryMessages(sessionId, userMsgId);
                 ChatClient.ChatClientRequestSpec promptSpec = chatClient.prompt()
@@ -584,6 +652,9 @@ public class AgentChatController {
                 promptSpec = promptSpec.user(userPrompt);
                 if (!activeTools.isEmpty()) {
                     promptSpec = promptSpec.tools(activeTools.toArray());
+                }
+                if (!businessTools.callbacks().isEmpty()) {
+                    promptSpec = promptSpec.toolCallbacks(businessTools.callbacks());
                 }
 
                 Disposable subscription = promptSpec
@@ -599,7 +670,7 @@ public class AgentChatController {
                                         Usage usage = response.getMetadata().getUsage();
                                         long p = usage.getPromptTokens() != null ? usage.getPromptTokens() : 0L;
                                         long c = usage.getCompletionTokens() != null ? usage.getCompletionTokens() : 0L;
-                                        long cached = extractCachedTokens(usage);
+                                        long cached = LlmExecutionSupport.extractCachedTokens(usage);
                                         if ((p > 0 || c > 0 || cached > 0)
                                                 && (p != lastChunkUsageSig[0] || c != lastChunkUsageSig[1] || cached != lastChunkUsageSig[2])) {
                                             turnPromptTokens[0] += p;
@@ -650,7 +721,7 @@ public class AgentChatController {
                                             auditTraceId, auditActorId, auditActorName, "cudx-agent",
                                             null, null, null, null,
                                             null, null, null, AuditRiskAssessor.max(promptRisk.level(), AuditRiskLevel.MEDIUM),
-                                            cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
+                                            cfg.displayName(), auditPromptVersion, Map.of("providerType", String.valueOf(cfg.providerType())),
                                             (int) turnPromptTokens[0], (int) turnCompletionTokens[0],
                                             (int) (turnPromptTokens[0] + turnCompletionTokens[0]),
                                             java.math.BigDecimal.ZERO, errDurationMs, AuditStatus.FAILED, errMsg,
@@ -684,14 +755,15 @@ public class AgentChatController {
                                     log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
                                             runId, sessionId, durationMs, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
                                     long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
-                                    BigDecimal estCost = computeEstimatedCost(cfg, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
+                                    BigDecimal estCost = LlmExecutionSupport.computeEstimatedCost(
+                                            cfg, turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
                                     auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                                             auditTenantId, sessionId.toString(), runId, "llm-call",
                                             AgentAuditEventType.LLM_CALL.name(),
                                             auditTraceId, auditActorId, auditActorName, effectiveAgentCode,
                                             null, null, null, null,
                                             null, null, null, promptRisk.level(),
-                                            cfg.displayName(), req.promptKey(), Map.of("providerType", String.valueOf(cfg.providerType())),
+                                            cfg.displayName(), auditPromptVersion, Map.of("providerType", String.valueOf(cfg.providerType())),
                                             (int) turnPromptTokens[0], (int) turnCompletionTokens[0], (int) totalTk,
                                             estCost, durationMs, AuditStatus.SUCCESS, null,
                                             null, null, null, null,
@@ -761,6 +833,7 @@ public class AgentChatController {
      * @param hasNativeTools          当前对话是否挂载原生 Function Calling 工具
      * @param hasPreRetrievedContext  是否存在降级前置检索上下文
      * @param authorizedSkills        当前用户角色已授权的技能摘要列表
+     * @param authorizedBusinessTools 当前对话已挂载且授权的外部业务接口工具列表
      * @param customPrompt            自定义 Prompt 模板内容
      * @param loadedSkillInstructions 已显式激活的技能规范说明文本
      */
@@ -768,9 +841,26 @@ public class AgentChatController {
             boolean hasNativeTools,
             boolean hasPreRetrievedContext,
             List<NacosAiRegistryClient.SkillSummary> authorizedSkills,
+            List<IntegrationEndpointSummary> authorizedBusinessTools,
             String customPrompt,
             String loadedSkillInstructions
     ) {}
+
+    /**
+     * 优先从 Prompt 工坊按编码渲染已发布模板（未命中时返回 null 以允许平滑回退）。
+     */
+    private PromptRenderResult resolvePromptFromWorkshop(String promptCode,
+                                                         String tenantId,
+                                                         Map<String, Object> variables) {
+        try {
+            R<PromptRenderResult> resp = promptInternalClient.render(
+                    new PromptRenderRequest(tenantId, promptCode.trim(), null, variables));
+            return resp != null ? resp.data() : null;
+        } catch (Exception ex) {
+            log.debug("Prompt 工坊未命中模板 '{}'，将尝试兜底查询: {}", promptCode, ex.getMessage());
+            return null;
+        }
+    }
 
     /**
      * 根据当前对话的工具挂载情况与用户角色已授权技能构造系统提示词（严禁暴露底层注册中心实现）。
@@ -779,6 +869,7 @@ public class AgentChatController {
         boolean hasNativeTools = ctx.hasNativeTools();
         boolean hasPreRetrievedContext = ctx.hasPreRetrievedContext();
         List<NacosAiRegistryClient.SkillSummary> authorizedSkills = ctx.authorizedSkills();
+        List<IntegrationEndpointSummary> businessTools = ctx.authorizedBusinessTools();
         String customPrompt = ctx.customPrompt();
         String loadedSkillInstructions = ctx.loadedSkillInstructions();
         StringBuilder sb = new StringBuilder();
@@ -789,17 +880,29 @@ public class AgentChatController {
         }
 
         sb.append("严格遵守以下规则：\n");
-        sb.append("0. 严禁向用户透露底层服务注册中心、配置中心或内部基础设施名称（例如 Nacos、AI Registry、微服务内部地址等）；仅可告知和使用当前用户已获授权的技能，严禁猜测或提及未授权技能；\n");
+        sb.append("0. 严禁向用户透露底层服务注册中心、配置中心或内部基础设施名称（例如 Nacos、AI Registry、微服务内部地址等）；仅可告知和使用当前用户已获授权的技能与业务工具，严禁猜测或提及未授权能力；\n");
         if (hasNativeTools) {
             sb.append("1. 仅可调用当前系统已为你注册的真实工具，严禁编造不存在的工具；\n");
-            sb.append("2. 涉及实时信息、知识库内容或具体技能执行规范时，优先调用对应工具获取事实与指令后再作答；\n");
-            sb.append("3. 回答中请清晰引用检索到的关键事实，不要编造未检索到的信息。\n");
+            sb.append("2. 涉及实时信息、业务系统数据、知识库内容或具体技能执行规范时，优先调用对应工具获取事实与指令后再作答；\n");
+            sb.append("3. 回答中请清晰引用检索或业务工具返回的关键事实，不要编造未查证的信息。\n");
         } else if (hasPreRetrievedContext) {
             sb.append("1. 严禁输出 <tool_call>...</tool_call> 标签；\n");
             sb.append("2. 请优先基于用户消息中已提供的检索参考资料作答，若资料不足以回答，请如实说明。\n");
         } else {
             sb.append("1. 当前对话未挂载外部实时工具，严禁凭空编造工具名称或输出 <tool_call>...</tool_call> 标签；\n");
             sb.append("2. 当用户询问天气、新闻、股价等实时信息时，请直接如实说明当前未开启联网搜索，可提示用户开启下方「联网搜索」开关。\n");
+        }
+
+        if (businessTools != null && !businessTools.isEmpty()) {
+            sb.append("\n当前应用已获授权可调用的业务接口工具（共 ").append(businessTools.size()).append(" 个）：\n");
+            for (IntegrationEndpointSummary ep : businessTools) {
+                sb.append("- **").append(BusinessIntegrationToolFactory.toSafeToolName(ep.endpointCode()))
+                        .append("**（").append(ep.systemName()).append(" · ").append(ep.endpointName()).append("）");
+                if (ep.description() != null && !ep.description().isBlank()) {
+                    sb.append("：").append(ep.description().trim());
+                }
+                sb.append("\n");
+            }
         }
 
         if (authorizedSkills != null && !authorizedSkills.isEmpty()) {
@@ -817,54 +920,6 @@ public class AgentChatController {
             sb.append("\n以下为用户本次显式激活的已授权技能完整规范，请严格遵循：").append(loadedSkillInstructions).append("\n");
         }
         return sb.toString();
-    }
-
-    /**
-     * 从 Spring AI {@link Usage} 原生响应对象中安全提取 Prompt 缓存命中 Token 数。
-     * <p>
-     * 兼容 OpenAI（{@code promptTokensDetails.cachedTokens}）、DeepSeek（{@code prompt_cache_hit_tokens}）
-     * 以及通用 {@code cached_tokens} / {@code cache_read_input_tokens} 字段；Ollama 未提供时返回 0。
-     */
-    private long extractCachedTokens(Usage usage) {
-        Object nativeUsage = usage.getNativeUsage();
-        if (nativeUsage == null) {
-            return 0L;
-        }
-        if (nativeUsage instanceof Map<?, ?> map) {
-            for (String key : List.of("prompt_cache_hit_tokens", "cached_tokens", "cache_read_input_tokens", "cachedTokens")) {
-                if (map.get(key) instanceof Number n) {
-                    return n.longValue();
-                }
-            }
-            Object details = map.get("prompt_tokens_details");
-            if (details == null) {
-                details = map.get("promptTokensDetails");
-            }
-            if (details instanceof Map<?, ?> dm) {
-                Object cached = dm.get("cached_tokens");
-                if (cached == null) cached = dm.get("cachedTokens");
-                if (cached instanceof Number n) {
-                    return n.longValue();
-                }
-            }
-            return 0L;
-        }
-        // 通过反射兼容强类型 Usage 对象（如 OpenAiApi.Usage.promptTokensDetails().cachedTokens()）
-        try {
-            var detailsMethod = nativeUsage.getClass().getMethod("promptTokensDetails");
-            Object details = detailsMethod.invoke(nativeUsage);
-            if (details != null) {
-                var cachedMethod = details.getClass().getMethod("cachedTokens");
-                Object cached = cachedMethod.invoke(details);
-                if (cached instanceof Number n) {
-                    return n.longValue();
-                }
-            }
-        } catch (Exception ex) {
-            log.debug("Failed to extract cachedTokens via reflection from {}: {}",
-                    nativeUsage.getClass().getName(), ex.getMessage());
-        }
-        return 0L;
     }
 
     /**
@@ -946,37 +1001,6 @@ public class AgentChatController {
             sessionService.saveMessageRichMetadata(messageId, stepsJson, citationsJson);
         } catch (Exception ex) {
             log.warn("持久化消息思考链与引用元数据失败: messageId={}, reason={}", messageId, ex.getMessage());
-        }
-    }
-
-    /**
-     * 依据模型控制面配置的真实单价（每千 Token）精准核算本次对话费用。
-     */
-    private BigDecimal computeEstimatedCost(ModelRuntimeConfig cfg, long promptTokens, long completionTokens, long cachedTokens) {
-        Map<String, Object> params = cfg.defaultParams();
-        BigDecimal inputPrice = toDecimal(params != null ? params.get("inputPricePer1k") : null);
-        BigDecimal outputPrice = toDecimal(params != null ? params.get("outputPricePer1k") : null);
-        BigDecimal cachedPrice = toDecimal(params != null ? params.get("cachedPricePer1k") : null);
-        if (inputPrice.signum() == 0 && outputPrice.signum() == 0 && cachedPrice.signum() == 0) {
-            return BigDecimal.ZERO;
-        }
-        long uncachedPrompt = Math.max(0L, promptTokens - cachedTokens);
-        BigDecimal thousand = BigDecimal.valueOf(1000);
-        BigDecimal cost = BigDecimal.valueOf(uncachedPrompt).multiply(inputPrice)
-                .add(BigDecimal.valueOf(cachedTokens).multiply(cachedPrice.signum() > 0 ? cachedPrice : inputPrice))
-                .add(BigDecimal.valueOf(completionTokens).multiply(outputPrice))
-                .divide(thousand, 6, RoundingMode.HALF_UP);
-        return cost.max(BigDecimal.ZERO);
-    }
-
-    /** 安全将对象转为非负 BigDecimal。 */
-    private BigDecimal toDecimal(Object val) {
-        if (val == null) return BigDecimal.ZERO;
-        try {
-            BigDecimal d = val instanceof BigDecimal bd ? bd : new BigDecimal(val.toString());
-            return d.signum() >= 0 ? d : BigDecimal.ZERO;
-        } catch (Exception ex) {
-            return BigDecimal.ZERO;
         }
     }
 

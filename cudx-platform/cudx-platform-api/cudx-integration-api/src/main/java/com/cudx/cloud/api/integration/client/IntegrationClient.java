@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * 外部接口集成中心声明式内部调用客户端（基于 Spring HTTP Interface）。
  */
-@HttpExchange("/api/v1/integration/internal")
+@HttpExchange("http://cudx-integration-service/api/v1/integration/internal")
 public interface IntegrationClient {
 
     /**

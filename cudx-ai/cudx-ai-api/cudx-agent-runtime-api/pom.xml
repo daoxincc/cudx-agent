@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cudx.cloud</groupId>
+        <artifactId>cudx-ai-api</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>cudx-agent-runtime-api</artifactId>
+    <name>cudx-agent-runtime-api</name>
+    <description>智能体核心执行引擎（cudx-agent-runtime）统一无状态 AI 能力内部契约与客户端</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-retrieval-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+        </dependency>
+    </dependencies>
+</project>

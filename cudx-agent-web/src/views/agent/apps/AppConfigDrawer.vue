@@ -6,6 +6,7 @@ import { agentAppApi, type AgentAppDetail } from '../../../api/agentApp'
 import { modelApi, type ModelDefinition } from '../../../api/model'
 import { kbApi, type KnowledgeBase } from '../../../api/kb'
 import { promptApi, type PromptTemplateItem } from '../../../api/prompt'
+import { integrationApi, type IntegrationEndpointSummary } from '../../../api/integration'
 import { systemApi } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import { formatDateTime } from '../../../utils/date'
@@ -24,6 +25,7 @@ const detail = ref<AgentAppDetail | null>(null)
 const chatModels = ref<ModelDefinition[]>([])
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const promptTemplates = ref<PromptTemplateItem[]>([])
+const integrationEndpoints = ref<IntegrationEndpointSummary[]>([])
 const allRoles = ref<Array<{ roleCode: string; roleName: string }>>([])
 
 const draftForm = reactive({
@@ -32,6 +34,7 @@ const draftForm = reactive({
   systemPromptOverride: '',
   kbIds: [] as string[],
   skillNamesText: '',
+  toolCodes: [] as string[],
   memoryEnabled: true,
   webSearchEnabled: false,
   openingStatement: '',
@@ -43,17 +46,19 @@ async function open(appId: string) {
   visible.value = true
   loading.value = true
   try {
-    const [appDetail, mList, kbList, pList, roleList] = await Promise.all([
+    const [appDetail, mList, kbList, pList, endpointList, roleList] = await Promise.all([
       agentAppApi.getDetail(appId),
       modelApi.listModels().catch(() => [] as ModelDefinition[]),
       kbApi.listKbs().catch(() => [] as KnowledgeBase[]),
       promptApi.listTemplates().catch(() => [] as PromptTemplateItem[]),
+      integrationApi.listEnabledEndpoints().catch(() => [] as IntegrationEndpointSummary[]),
       systemApi.listRoles().catch(() => [] as any[])
     ])
     detail.value = appDetail
     chatModels.value = mList.filter((m) => m.model_type === 'CHAT' && m.enabled)
     knowledgeBases.value = kbList
     promptTemplates.value = pList.filter((p) => Boolean(p.publishedVersionId))
+    integrationEndpoints.value = endpointList
     allRoles.value = (roleList || []).map((r: any) => ({
       roleCode: r.roleCode || r.role_code,
       roleName: r.roleName || r.role_name
@@ -65,6 +70,7 @@ async function open(appId: string) {
     draftForm.systemPromptOverride = d.systemPromptOverride || ''
     draftForm.kbIds = d.kbIds || []
     draftForm.skillNamesText = (d.skillNames || []).join(', ')
+    draftForm.toolCodes = d.toolCodes || []
     draftForm.memoryEnabled = d.memoryEnabled !== false
     draftForm.webSearchEnabled = Boolean(d.webSearchEnabled)
     draftForm.openingStatement = d.openingStatement || ''
@@ -95,6 +101,7 @@ async function handleSaveDraft() {
       systemPromptOverride: draftForm.systemPromptOverride,
       kbIds: draftForm.kbIds,
       skillNames,
+      toolCodes: draftForm.toolCodes,
       memoryEnabled: draftForm.memoryEnabled,
       webSearchEnabled: draftForm.webSearchEnabled,
       openingStatement: draftForm.openingStatement,
@@ -167,6 +174,28 @@ defineExpose({ open })
         <el-form-item label="启用技能名称">
           <el-input v-model="draftForm.skillNamesText" placeholder="多个技能名用英文逗号分隔，留空则按角色授权自动加载" />
         </el-form-item>
+        <el-form-item label="绑定业务接口工具">
+          <el-select
+            v-model="draftForm.toolCodes"
+            multiple
+            filterable
+            clearable
+            placeholder="选择允许该 Agent 调用的外部系统接口（来自外部接口集成中心）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="ep in integrationEndpoints"
+              :key="ep.endpointCode"
+              :label="`${ep.systemName} · ${ep.endpointName} (${ep.endpointCode})`"
+              :value="ep.endpointCode"
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                <span>{{ ep.systemName }} · {{ ep.endpointName }}</span>
+                <el-tag size="small" type="info">{{ ep.httpMethod || ep.protocol }}</el-tag>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
         <el-form-item label="增强能力">
           <el-checkbox v-model="draftForm.memoryEnabled">启用三级记忆（长期语义记忆 + 滚动摘要）</el-checkbox>
           <el-checkbox v-model="draftForm.webSearchEnabled">默认开启联网搜索</el-checkbox>
@@ -200,10 +229,13 @@ defineExpose({ open })
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="知识库数" width="90">
+        <el-table-column label="知识库数" width="85">
           <template #default="{ row }">{{ (row.kbIds || []).length }}</template>
         </el-table-column>
-        <el-table-column label="记忆" width="80">
+        <el-table-column label="业务工具" width="85">
+          <template #default="{ row }">{{ (row.toolCodes || []).length }}</template>
+        </el-table-column>
+        <el-table-column label="记忆" width="75">
           <template #default="{ row }">{{ row.memoryEnabled ? '开启' : '关闭' }}</template>
         </el-table-column>
         <el-table-column label="发布时间">

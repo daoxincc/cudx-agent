@@ -206,6 +206,8 @@ cudx:
       - /api/v1/models/internal/**
       - /api/v1/models/runtime/**
       - /api/v1/agents/internal/**
+      - /api/v1/prompts/internal/**
+      - /api/v1/ai/internal/**
     # 免登录放行白名单路径（支持 Ant 通配符，可在 Nacos cudx-gateway.yaml 中覆盖维护）
     whitelist:
       - /api/v1/auth/login

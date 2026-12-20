@@ -1,184 +1,149 @@
 package com.cudx.cloud.workflow.engine.executor;
 
-import com.cudx.cloud.api.admin.client.PlatformAdminClient;
-import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
-import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
-import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
+import com.cudx.cloud.workflow.engine.spi.WorkflowAiInvoker;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * AI 大模型推理节点执行器。
+ * AI 大模型推理节点执行器（AI_LLM）。
  * <p>
- * 从平台模型中心拉取指定模型（或默认对话模型）运行期配置，渲染 Prompt 变量模板后调用
- * OpenAI 兼容或 Ollama 接口；开启 {@code outputJson} 时自动提取结构化 JSON 字段写入上下文，
- * 供下游条件分支与审批节点直接消费。
+ * 通过 {@link WorkflowAiInvoker} SPI 调用统一 AI 能力引擎，支持两种提示词来源模式：
+ * <ul>
+ *     <li><b>引用 Prompt 工坊（{@code TEMPLATE}）</b>：按 {@code promptCode} 或 {@code promptVersionId} 渲染受控模板；</li>
+ *     <li><b>节点自定义（{@code CUSTOM}）</b>：兼容存量流程，直接渲染节点内手写的 {@code systemPrompt} 与 {@code userPrompt}。</li>
+ * </ul>
+ * 开启 {@code outputJson} 时自动将结构化 JSON 字段平铺写入节点输出，供下游条件分支直接消费。
  */
 @Slf4j
 @Component
 public class AiLlmNodeExecutor implements NodeExecutor {
 
-    private final PlatformAdminClient platformAdminClient;
+    private static final String MODE_PROMPT = "PROMPT";
+    private static final String MODE_DIRECT = "DIRECT";
+    private static final String SOURCE_TEMPLATE = "TEMPLATE";
+
+    private final WorkflowAiInvoker aiInvoker;
     private final TemplateExpressionResolver expressionResolver;
     private final ObjectMapper objectMapper;
-    private final RestClient plainRestClient;
 
-    public AiLlmNodeExecutor(
-            PlatformAdminClient platformAdminClient,
-            TemplateExpressionResolver expressionResolver,
-            ObjectMapper objectMapper
-    ) {
-        this.platformAdminClient = platformAdminClient;
+    /**
+     * 构造 AI 大模型推理节点执行器。
+     *
+     * @param aiInvoker          工作流 AI 调用 SPI
+     * @param expressionResolver 流程上下文模板渲染器
+     * @param objectMapper       JSON 序列化工具
+     */
+    public AiLlmNodeExecutor(WorkflowAiInvoker aiInvoker,
+                             TemplateExpressionResolver expressionResolver,
+                             ObjectMapper objectMapper) {
+        this.aiInvoker = aiInvoker;
         this.expressionResolver = expressionResolver;
         this.objectMapper = objectMapper;
-        this.plainRestClient = RestClient.builder().build();
     }
 
+    /** 返回支持的节点类型 {@link WorkflowNodeType#AI_LLM}。 */
     @Override
     public WorkflowNodeType supportedType() {
         return WorkflowNodeType.AI_LLM;
     }
 
+    /** 执行 AI_LLM 节点推理并写入模型响应、结构化字段与 Token 消耗。 */
     @Override
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
+        String tenantId = resolveTenantId(context);
+        String instanceId = context.instance() != null && context.instance().getId() != null
+                ? context.instance().getId().toString() : "";
         UUID modelId = parseUuid(config.get("modelDefinitionId"));
-        String tenantId = (context.instance() != null && context.instance().getTenantId() != null
-                && !context.instance().getTenantId().isBlank())
-                ? context.instance().getTenantId().trim()
-                : TenantConstants.DEFAULT_TENANT;
-        ModelRuntimeConfig modelConfig = resolveModelConfig(modelId, tenantId);
-
-        String systemPrompt = expressionResolver.render(stringVal(config.get("systemPrompt")), context.variables());
-        String userPrompt = expressionResolver.render(stringVal(config.get("userPrompt")), context.variables());
-        if (userPrompt.isBlank()) {
-            userPrompt = "请根据当前流程上下文给出处理意见：" + writeJsonSafe(context.variables());
-        }
         boolean outputJson = Boolean.TRUE.equals(config.get("outputJson"));
 
-        LlmInvokeResult invokeResult = ModelProviderType.OLLAMA == modelConfig.providerType()
-                ? invokeOllama(modelConfig, systemPrompt, userPrompt)
-                : invokeOpenAiCompatible(modelConfig, systemPrompt, userPrompt);
+        String promptSource = stringVal(config.get("promptSource")).trim();
+        String promptCode = stringVal(config.get("promptCode")).trim();
+        UUID promptVersionId = parseUuid(config.get("promptVersionId"));
+        boolean usePromptWorkshop = SOURCE_TEMPLATE.equalsIgnoreCase(promptSource)
+                || (!promptCode.isBlank() || promptVersionId != null);
 
-        Map<String, Object> output = new LinkedHashMap<>();
-        output.put("modelName", modelConfig.modelName());
-        output.put("text", invokeResult.content());
-
-        if (outputJson) {
-            Map<String, Object> parsed = tryParseJsonObject(invokeResult.content());
-            if (!parsed.isEmpty()) {
-                output.putAll(parsed);
+        WorkflowAiInvoker.WorkflowAiCommand command;
+        if (usePromptWorkshop && (!promptCode.isBlank() || promptVersionId != null)) {
+            Map<String, Object> renderedVars = renderPromptVariables(config.get("promptVariables"), context.variables());
+            String extraUserPrompt = expressionResolver.render(stringVal(config.get("userPrompt")), context.variables());
+            command = new WorkflowAiInvoker.WorkflowAiCommand(
+                    MODE_PROMPT, tenantId, instanceId,
+                    null, null, promptCode, promptVersionId, null,
+                    null, extraUserPrompt, renderedVars, modelId,
+                    List.of(), List.of(), false, outputJson
+            );
+        } else {
+            String systemPrompt = expressionResolver.render(stringVal(config.get("systemPrompt")), context.variables());
+            String userPrompt = expressionResolver.render(stringVal(config.get("userPrompt")), context.variables());
+            if (userPrompt.isBlank()) {
+                userPrompt = "请根据当前流程上下文给出处理意见：" + writeJsonSafe(context.variables());
             }
+            command = new WorkflowAiInvoker.WorkflowAiCommand(
+                    MODE_DIRECT, tenantId, instanceId,
+                    null, null, null, null, null,
+                    systemPrompt, userPrompt, Map.of(), modelId,
+                    List.of(), List.of(), false, outputJson
+            );
         }
 
-        Map<String, Object> tokenUsage = new LinkedHashMap<>();
-        tokenUsage.put("promptTokens", invokeResult.promptTokens());
-        tokenUsage.put("completionTokens", invokeResult.completionTokens());
-        tokenUsage.put("totalTokens", invokeResult.promptTokens() + invokeResult.completionTokens());
-
-        return NodeExecutionResult.continueWith(output, tokenUsage);
-    }
-
-    private ModelRuntimeConfig resolveModelConfig(UUID modelId, String tenantId) {
-        R<ModelRuntimeConfig> resp = modelId != null
-                ? platformAdminClient.getRuntimeConfig(modelId, tenantId)
-                : platformAdminClient.getDefaultRuntimeConfig(tenantId);
-        if (resp == null || resp.code() != 0 || resp.data() == null) {
-            throw new IllegalStateException("无法从模型管理服务获取可用的对话模型配置，请先在模型管理中启用默认对话模型");
+        WorkflowAiInvoker.WorkflowAiResult result = aiInvoker.invoke(command);
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("runId", result.runId());
+        output.put("modelName", result.modelName());
+        if (result.promptVersion() != null && !result.promptVersion().isBlank()) {
+            output.put("promptVersion", result.promptVersion());
         }
-        return resp.data();
-    }
-
-    private LlmInvokeResult invokeOpenAiCompatible(ModelRuntimeConfig cfg, String systemPrompt, String userPrompt) {
-        String baseUrl = trimTrailingSlash(cfg.baseUrl());
-        String url = baseUrl.endsWith("/v1") ? baseUrl + "/chat/completions" : baseUrl + "/v1/chat/completions";
-
-        List<Map<String, String>> messages = buildMessages(systemPrompt, userPrompt);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", cfg.modelName());
-        body.put("messages", messages);
-        body.put("stream", false);
-
-        RestClient.RequestBodySpec spec = plainRestClient.post()
-                .uri(url)
-                .contentType(MediaType.APPLICATION_JSON);
-        if (cfg.apiKey() != null && !cfg.apiKey().isBlank()) {
-            spec = spec.header("Authorization", "Bearer " + cfg.apiKey().trim());
+        output.put("text", result.content());
+        output.put("estimatedCost", result.estimatedCost());
+        if (outputJson && result.structuredData() != null && !result.structuredData().isEmpty()) {
+            output.putAll(result.structuredData());
         }
-
-        String rawResponse = spec.body(body).retrieve().body(String.class);
-        JsonNode root = objectMapper.readTree(rawResponse);
-        String content = root.path("choices").path(0).path("message").path("content").asText("");
-        int promptTokens = root.path("usage").path("prompt_tokens").asInt(0);
-        int completionTokens = root.path("usage").path("completion_tokens").asInt(0);
-        return new LlmInvokeResult(content, promptTokens, completionTokens);
+        return NodeExecutionResult.continueWith(output, result.tokenUsage());
     }
 
-    private LlmInvokeResult invokeOllama(ModelRuntimeConfig cfg, String systemPrompt, String userPrompt) {
-        String url = trimTrailingSlash(cfg.baseUrl()) + "/api/chat";
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", cfg.modelName());
-        body.put("messages", buildMessages(systemPrompt, userPrompt));
-        body.put("stream", false);
-
-        String rawResponse = plainRestClient.post()
-                .uri(url)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(String.class);
-        JsonNode root = objectMapper.readTree(rawResponse);
-        String content = root.path("message").path("content").asText("");
-        int promptTokens = root.path("prompt_eval_count").asInt(0);
-        int completionTokens = root.path("eval_count").asInt(0);
-        return new LlmInvokeResult(content, promptTokens, completionTokens);
-    }
-
-    private List<Map<String, String>> buildMessages(String systemPrompt, String userPrompt) {
-        List<Map<String, String>> messages = new ArrayList<>();
-        if (systemPrompt != null && !systemPrompt.isBlank()) {
-            messages.add(Map.of("role", "system", "content", systemPrompt));
-        }
-        messages.add(Map.of("role", "user", "content", userPrompt));
-        return messages;
-    }
-
-    private Map<String, Object> tryParseJsonObject(String raw) {
-        if (raw == null || raw.isBlank()) {
+    /** 将节点配置的 Prompt 变量映射表用流程上下文依次渲染。 */
+    private Map<String, Object> renderPromptVariables(Object rawMap, Map<String, Object> wfVars) {
+        if (!(rawMap instanceof Map<?, ?> map) || map.isEmpty()) {
             return Map.of();
         }
-        String trimmed = raw.trim();
-        int firstBrace = trimmed.indexOf('{');
-        int lastBrace = trimmed.lastIndexOf('}');
-        if (firstBrace < 0 || lastBrace <= firstBrace) {
-            return Map.of();
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            String key = String.valueOf(entry.getKey()).trim();
+            if (key.isEmpty()) {
+                continue;
+            }
+            String expr = entry.getValue() != null ? String.valueOf(entry.getValue()) : "";
+            resolved.put(key, expressionResolver.render(expr, wfVars));
         }
-        String candidate = trimmed.substring(firstBrace, lastBrace + 1);
-        try {
-            return objectMapper.readValue(candidate, new TypeReference<Map<String, Object>>() {});
-        } catch (Exception ex) {
-            log.warn("Failed to parse AI_LLM structured JSON output: {}", ex.getMessage());
-            return Map.of();
-        }
+        return resolved;
     }
 
+    /** 解析当前流程实例所属租户标识。 */
+    private String resolveTenantId(NodeExecutionContext context) {
+        if (context.instance() != null && context.instance().getTenantId() != null
+                && !context.instance().getTenantId().isBlank()) {
+            return context.instance().getTenantId().trim();
+        }
+        return TenantConstants.DEFAULT_TENANT;
+    }
+
+    /** 安全序列化流程变量为 JSON 文本。 */
     private String writeJsonSafe(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
@@ -188,6 +153,7 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         }
     }
 
+    /** 安全解析 UUID 字段，非法时记告警并回退为 null。 */
     private UUID parseUuid(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
             return null;
@@ -195,21 +161,13 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         try {
             return UUID.fromString(String.valueOf(raw).trim());
         } catch (IllegalArgumentException ex) {
-            log.warn("Invalid modelDefinitionId UUID '{}', fallback to default model", raw);
+            log.warn("Invalid UUID '{}' in AI_LLM node config, fallback to null", raw);
             return null;
         }
     }
 
+    /** 空安全转字符串。 */
     private String stringVal(Object value) {
         return value != null ? String.valueOf(value) : "";
     }
-
-    private String trimTrailingSlash(String url) {
-        if (url == null) {
-            return "";
-        }
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-    }
-
-    private record LlmInvokeResult(String content, int promptTokens, int completionTokens) {}
 }

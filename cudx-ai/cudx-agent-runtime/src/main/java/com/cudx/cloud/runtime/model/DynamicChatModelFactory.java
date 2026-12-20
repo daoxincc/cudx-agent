@@ -1,12 +1,12 @@
 package com.cudx.cloud.runtime.model;
 
+import com.cudx.cloud.api.admin.client.PlatformAdminClient;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
-import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
-import com.cudx.cloud.api.admin.enums.ModelProviderType;
-import com.cudx.cloud.api.admin.client.PlatformAdminClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.ollama.OllamaChatModel;
 import org.springframework.ai.ollama.api.OllamaApi;
@@ -15,13 +15,16 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
  * 动态 ChatModel 工厂。
  * <p>
  * 负责从 {@code cudx-platform-admin} 拉取最新模型运行期配置，并按协议类型
- * （{@code OPENAI_COMPATIBLE} 或 {@code OLLAMA}）动态构建对应的 Spring AI {@link ChatModel} 实例。
+ * （{@code OPENAI_COMPATIBLE} 或 {@code OLLAMA}）动态构建对应的 Spring AI {@link ChatModel} 实例，
+ * 支持合并模型默认参数与 Prompt 推荐推理参数（temperature / topP / maxTokens）。
  */
 @Service
 public class DynamicChatModelFactory {
@@ -73,32 +76,109 @@ public class DynamicChatModelFactory {
      * 根据运行期配置实例化对应的 {@link ChatModel}。
      *
      * @param cfg 模型运行期配置
-     * @return 可直接用于 ChatClient / ReactAgent 的 ChatModel 实例
+     * @return 可直接用于 ChatClient 的 ChatModel 实例
      */
     public ChatModel createChatModel(ModelRuntimeConfig cfg) {
+        return createChatModel(cfg, Map.of());
+    }
+
+    /**
+     * 根据运行期配置与覆盖推理参数（如 Prompt 模板推荐参数）实例化 {@link ChatModel}。
+     *
+     * @param cfg            模型运行期配置
+     * @param overrideParams 覆盖推理参数（支持 temperature / topP / maxTokens）
+     * @return 可直接用于 ChatClient 的 ChatModel 实例
+     */
+    public ChatModel createChatModel(ModelRuntimeConfig cfg, Map<String, Object> overrideParams) {
+        Map<String, Object> mergedParams = mergeParams(cfg.defaultParams(), overrideParams);
+        Double temperature = toDouble(mergedParams.get("temperature"));
+        Double topP = toDouble(mergedParams.get("topP"));
+        Integer maxTokens = toPositiveInt(mergedParams.get("maxTokens"));
+
         // 1. 本地 Ollama 协议分支
         if (ModelProviderType.OLLAMA == cfg.providerType()) {
             OllamaApi ollamaApi = OllamaApi.builder()
                     .baseUrl(cfg.baseUrl())
                     .build();
-            OllamaChatOptions options = OllamaChatOptions.builder()
-                    .model(cfg.modelName())
-                    .build();
+            OllamaChatOptions.Builder builder = OllamaChatOptions.builder()
+                    .model(cfg.modelName());
+            if (temperature != null) {
+                builder.temperature(temperature);
+            }
+            if (topP != null) {
+                builder.topP(topP);
+            }
+            if (maxTokens != null) {
+                builder.numPredict(maxTokens);
+            }
             return OllamaChatModel.builder()
                     .ollamaApi(ollamaApi)
-                    .options(options)
+                    .options(builder.build())
                     .build();
         }
         // 2. OpenAI 兼容协议分支（覆盖 OpenAI / DeepSeek / 通义千问兼容模式 / vLLM 等）
         String apiKey = cfg.apiKey() != null && !cfg.apiKey().isBlank() ? cfg.apiKey() : "no-key";
-        OpenAiChatOptions options = OpenAiChatOptions.builder()
+        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder()
                 .baseUrl(cfg.baseUrl())
                 .apiKey(apiKey)
                 .model(cfg.modelName())
-                .streamUsage(true)
-                .build();
+                .streamUsage(true);
+        if (temperature != null) {
+            builder.temperature(temperature);
+        }
+        if (topP != null) {
+            builder.topP(topP);
+        }
+        if (maxTokens != null) {
+            builder.maxTokens(maxTokens);
+        }
         return OpenAiChatModel.builder()
-                .options(options)
+                .options(builder.build())
                 .build();
+    }
+
+    /** 合并模型默认参数与覆盖参数（后者优先）。 */
+    private Map<String, Object> mergeParams(Map<String, Object> defaults, Map<String, Object> overrides) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (defaults != null && !defaults.isEmpty()) {
+            merged.putAll(defaults);
+        }
+        if (overrides != null && !overrides.isEmpty()) {
+            for (Map.Entry<String, Object> e : overrides.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    merged.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        return merged;
+    }
+
+    /** 安全将参数值转换为 Double。 */
+    private Double toDouble(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            if (raw instanceof Number n) {
+                return n.doubleValue();
+            }
+            String s = String.valueOf(raw).trim();
+            return s.isEmpty() ? null : Double.parseDouble(s);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** 安全将参数值转换为正整数。 */
+    private Integer toPositiveInt(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            int val = raw instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(raw).trim());
+            return val > 0 ? val : null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 }

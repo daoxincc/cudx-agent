@@ -8,6 +8,7 @@ export type WorkflowNodeType =
   | 'AI_LLM'
   | 'AI_RAG'
   | 'AI_SKILL'
+  | 'AI_AGENT'
   | 'CC'
   | 'PARALLEL'
   | 'HTTP'

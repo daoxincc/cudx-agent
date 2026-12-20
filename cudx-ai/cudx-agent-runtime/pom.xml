@@ -36,6 +36,14 @@
         </dependency>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-agent-runtime-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
+            <artifactId>cudx-integration-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.cudx.cloud</groupId>
             <artifactId>cudx-system-api</artifactId>
         </dependency>
         <dependency>
@@ -77,6 +85,11 @@
         <dependency>
             <groupId>com.github.xiaoymin</groupId>
             <artifactId>knife4j-openapi3-ui</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

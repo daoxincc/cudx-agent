@@ -8,6 +8,7 @@ import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -30,6 +31,17 @@ public interface AgentAppInternalClient {
                                               @RequestParam(value = "useDraft", required = false) Boolean useDraft);
 
     /**
+     * 按租户与应用编码获取其最新已发布的运行期配置。
+     *
+     * @param appCode  Agent 应用唯一编码
+     * @param tenantId 租户标识
+     * @return 运行期 Agent 应用配置
+     */
+    @GetExchange("/by-code/{appCode}/runtime")
+    R<AgentAppRuntimeConfig> getRuntimeConfigByCode(@PathVariable("appCode") String appCode,
+                                                    @RequestParam("tenantId") String tenantId);
+
+    /**
      * 获取当前租户下所有已发布且启用的 Agent 应用简要运行期配置列表。
      *
      * @param tenantId 租户标识
@@ -37,4 +49,16 @@ public interface AgentAppInternalClient {
      */
     @GetExchange("/published")
     R<List<AgentAppRuntimeConfig>> listPublishedApps(@RequestParam("tenantId") String tenantId);
+
+    /**
+     * 查询指定租户下某类资产（如 {@code TOOL}）的角色白名单映射（key=assetId，value=已授权角色编码列表）。
+     * 未出现在返回 Map 中的资产表示未配置角色白名单限制。
+     *
+     * @param assetType 资产类型（AGENT / TOOL / MCP / KB / SKILL）
+     * @param tenantId  租户标识
+     * @return 资产 ID 到授权角色列表的映射
+     */
+    @GetExchange("/grants/{assetType}")
+    R<Map<String, List<String>>> listAssetGrantMap(@PathVariable("assetType") String assetType,
+                                                   @RequestParam("tenantId") String tenantId);
 }

@@ -1,6 +1,10 @@
 package com.cudx.cloud.integration.engine;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -9,9 +13,32 @@ import java.util.regex.Pattern;
  */
 public final class TemplateRenderUtil {
 
-    private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_.-]+)\\s*}}");
+    private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_.-]{1,64})\\s*}}");
 
     private TemplateRenderUtil() {}
+
+    /**
+     * 从一组模板文本中提取去重保序的占位符参数名称列表。
+     *
+     * @param templates 路径、Query、Header、Body 等模板文本
+     * @return 提取出的参数名称列表
+     */
+    public static List<String> extractParamNames(String... templates) {
+        if (templates == null || templates.length == 0) {
+            return List.of();
+        }
+        Set<String> params = new LinkedHashSet<>();
+        for (String tpl : templates) {
+            if (tpl == null || tpl.isBlank()) {
+                continue;
+            }
+            Matcher matcher = PLACEHOLDER_PATTERN.matcher(tpl);
+            while (matcher.find()) {
+                params.add(matcher.group(1));
+            }
+        }
+        return new ArrayList<>(params);
+    }
 
     /**
      * 渲染模板字符串（不做 XML 转义，适用于 URL / Header / Query / JSON Body）。

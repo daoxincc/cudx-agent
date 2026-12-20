@@ -13,10 +13,11 @@
     <artifactId>cudx-ai-api</artifactId>
     <packaging>pom</packaging>
     <name>cudx-ai-api</name>
-    <description>CUDX AI 核心服务层内部接口契约聚合模块（platform-admin / retrieval）</description>
+    <description>CUDX AI 核心服务层内部接口契约聚合模块（platform-admin / retrieval / agent-runtime）</description>
 
     <modules>
         <module>cudx-platform-admin-api</module>
         <module>cudx-retrieval-api</module>
+        <module>cudx-agent-runtime-api</module>
     </modules>
 </project>

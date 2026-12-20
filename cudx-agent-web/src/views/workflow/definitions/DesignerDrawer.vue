@@ -11,6 +11,7 @@ import {
   Message,
   Operation,
   Plus,
+  Promotion,
   Reading,
   Share,
   Stamp,
@@ -36,6 +37,8 @@ import {
   type WorkflowNodeType
 } from '../../../api/workflow'
 import { modelApi, type ModelDefinition } from '../../../api/model'
+import { promptApi, type PromptTemplateItem } from '../../../api/prompt'
+import { agentAppApi, type AgentAppItem } from '../../../api/agentApp'
 import { showApiError } from '../../../utils/http'
 import {
   createEmptyFormSchema,
@@ -74,6 +77,81 @@ const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
 const rightTab = ref<'node' | 'perm'>('node')
 const chatModels = ref<ModelDefinition[]>([])
+const promptTemplates = ref<PromptTemplateItem[]>([])
+const publishedAgentApps = ref<AgentAppItem[]>([])
+
+const activeLlmPromptTemplate = computed(() => {
+  const code = selectedNode.value?.data?.config?.promptCode
+  if (!code) return null
+  return promptTemplates.value.find((p) => p.code === code) || null
+})
+
+function patchSelectedNodeConfig(patch: Record<string, any>) {
+  const node = selectedNode.value
+  if (!node) return
+  const nextConfig = {
+    ...(node.data.config || {}),
+    ...patch
+  }
+  node.data = { ...node.data, config: nextConfig }
+  nodes.value = [...nodes.value]
+}
+
+const selectedLlmPromptSource = computed<'TEMPLATE' | 'CUSTOM'>({
+  get() {
+    const cfg = selectedNode.value?.data?.config
+    if (!cfg) return 'CUSTOM'
+    return cfg.promptSource === 'TEMPLATE' || (!cfg.promptSource && Boolean(cfg.promptCode))
+      ? 'TEMPLATE'
+      : 'CUSTOM'
+  },
+  set(val) {
+    const existingVars = selectedNode.value?.data?.config?.promptVariables
+    patchSelectedNodeConfig({
+      promptSource: val,
+      promptVariables: existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
+    })
+  }
+})
+
+function handleLlmPromptTemplateChange(code: string) {
+  if (!selectedNode.value) return
+  const existingVars = selectedNode.value.data.config?.promptVariables
+  const nextVars: Record<string, string> =
+    existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
+  const tpl = promptTemplates.value.find((p) => p.code === code)
+  if (tpl?.publishedVariables) {
+    for (const v of tpl.publishedVariables) {
+      if (!(v in nextVars)) {
+        nextVars[v] = ''
+      }
+    }
+  }
+  patchSelectedNodeConfig({
+    promptSource: 'TEMPLATE',
+    promptCode: code || '',
+    promptVariables: nextVars
+  })
+}
+
+function updateLlmPromptVariable(varName: string, val: string) {
+  if (!selectedNode.value) return
+  const existingVars = selectedNode.value.data.config?.promptVariables
+  const nextVars: Record<string, string> =
+    existingVars && typeof existingVars === 'object' ? { ...existingVars } : {}
+  nextVars[varName] = val
+  patchSelectedNodeConfig({ promptVariables: nextVars })
+}
+
+function handleAgentAppSelect(appId: string) {
+  if (!selectedNode.value) return
+  const app = publishedAgentApps.value.find((a) => a.id === appId)
+  patchSelectedNodeConfig({
+    agentAppId: appId || '',
+    agentAppCode: app?.appCode || '',
+    agentAppName: app?.name || ''
+  })
+}
 
 const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedNodeId.value) || null)
 const allFormFields = computed(() => flattenFormFields(formSchema.value))
@@ -118,7 +196,8 @@ const PALETTE_GROUPS: Array<{ title: string; badge?: string; items: PaletteItem[
     title: 'AI 编排节点',
     badge: 'AI',
     items: [
-      { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 推理与 JSON 输出', icon: Cpu, color: '#2563eb', bg: '#eff6ff' },
+      { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 工坊或自定义 JSON 推理', icon: Cpu, color: '#2563eb', bg: '#eff6ff' },
+      { type: 'AI_AGENT', label: 'AI 智能体', desc: '调用已发布 Agent（知识库+业务工具）', icon: Promotion, color: '#0284c7', bg: '#f0f9ff' },
       { type: 'AI_RAG', label: 'AI 知识检索', desc: '知识库混合检索生成上下文', icon: Reading, color: '#0891b2', bg: '#ecfeff' },
       { type: 'AI_SKILL', label: 'AI 技能执行', desc: '加载技能中心规范执行任务', icon: MagicStick, color: '#4f46e5', bg: '#eef2ff' }
     ]
@@ -134,12 +213,16 @@ async function open(def: WorkflowDefinition) {
   visible.value = true
 
   try {
-    const [latest, models] = await Promise.all([
+    const [latest, models, prompts, apps] = await Promise.all([
       workflowApi.getDefinition(def.id),
-      modelApi.listModels().catch(() => [])
+      modelApi.listModels().catch(() => [] as ModelDefinition[]),
+      promptApi.listTemplates().catch(() => [] as PromptTemplateItem[]),
+      agentAppApi.listApps().catch(() => [] as AgentAppItem[])
     ])
     activeDef.value = latest
     chatModels.value = models.filter((m) => m.enabled !== false && (!m.model_type || m.model_type === 'CHAT'))
+    promptTemplates.value = prompts.filter((p) => Boolean(p.publishedVersionId))
+    publishedAgentApps.value = apps.filter((a) => a.status === 'ACTIVE' && Boolean(a.publishedVersionId))
     loadGraphAndForm(latest.draftGraph, latest.draftForm)
   } catch (err: any) {
     showApiError(err, '加载流程画布失败')
@@ -155,6 +238,15 @@ function loadGraphAndForm(graphJson: string, formJson: string) {
   }
   nodes.value = (parsedGraph.nodes || []).map((n) => {
     const cfg = n.config ? JSON.parse(JSON.stringify(n.config)) : {}
+    // 兼容旧版 AI_LLM 节点补齐 promptSource 与 promptVariables
+    if (n.type === 'AI_LLM') {
+      if (!cfg.promptSource) {
+        cfg.promptSource = cfg.promptCode ? 'TEMPLATE' : 'CUSTOM'
+      }
+      if (!cfg.promptVariables || typeof cfg.promptVariables !== 'object') {
+        cfg.promptVariables = {}
+      }
+    }
     // 兼容旧版 assigneeIds -> assignees 与 ccUserIds -> ccTargets
     if (n.type === 'APPROVAL') {
       if (!Array.isArray(cfg.assignees) && Array.isArray(cfg.assigneeIds) && cfg.assigneeIds.length > 0) {
@@ -217,11 +309,24 @@ function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
       : type === 'AI_LLM'
         ? {
             modelDefinitionId: '',
+            promptSource: 'CUSTOM',
+            promptCode: '',
+            promptVariables: {},
             systemPrompt: '你是企业智能审批助手，请分析上下文并输出结构化结论。',
             userPrompt: '申请信息：{{start.summary}}',
             outputJson: true
           }
-        : type === 'AI_RAG'
+        : type === 'AI_AGENT'
+          ? {
+              agentAppId: '',
+              agentAppCode: '',
+              agentAppName: '',
+              modelDefinitionId: '',
+              inputTemplate: '请结合申请信息分析并处理：{{start.summary}}',
+              enableTools: true,
+              outputJson: false
+            }
+          : type === 'AI_RAG'
           ? {
               queryTemplate: '{{start.summary}}',
               kbIds: [],
@@ -260,6 +365,7 @@ function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
     APPROVAL: '人工审批',
     CONDITION: '条件分支',
     AI_LLM: 'AI 大模型',
+    AI_AGENT: 'AI 智能体',
     AI_RAG: 'AI 知识检索',
     AI_SKILL: 'AI 技能执行',
     CC: '抄送节点',
@@ -925,6 +1031,41 @@ defineExpose({ open })
                   </el-form-item>
                 </template>
 
+                <!-- AI 智能体应用节点配置 -->
+                <template v-else-if="selectedNode.data.nodeType === 'AI_AGENT'">
+                  <el-form-item label="已发布 Agent 应用">
+                    <el-select
+                      v-model="selectedNode.data.config.agentAppId"
+                      filterable
+                      clearable
+                      placeholder="选择已发布的业务 Agent 应用"
+                      style="width: 100%"
+                      @change="handleAgentAppSelect"
+                    >
+                      <el-option
+                        v-for="app in publishedAgentApps"
+                        :key="app.id"
+                        :label="`${app.name} (${app.appCode} · v${app.publishedVersionNo})`"
+                        :value="app.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="对话模型覆盖（留空继承应用默认模型）">
+                    <el-select v-model="selectedNode.data.config.modelDefinitionId" clearable placeholder="继承 Agent 应用绑定模型" style="width: 100%">
+                      <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="任务输入模板（支持 {{start.字段}}）">
+                    <el-input v-model="selectedNode.data.config.inputTemplate" type="textarea" :rows="4" />
+                  </el-form-item>
+                  <el-form-item label="启用应用绑定的知识库与业务接口工具">
+                    <el-switch v-model="selectedNode.data.config.enableTools" />
+                  </el-form-item>
+                  <el-form-item label="结构化 JSON 输出（自动解析字段供下游分支判断）">
+                    <el-switch v-model="selectedNode.data.config.outputJson" />
+                  </el-form-item>
+                </template>
+
                 <!-- AI 大模型节点配置 -->
                 <template v-else-if="selectedNode.data.nodeType === 'AI_LLM'">
                   <el-form-item label="对话模型（留空使用平台默认模型）">
@@ -932,12 +1073,55 @@ defineExpose({ open })
                       <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
                     </el-select>
                   </el-form-item>
-                  <el-form-item label="System Prompt（角色设定）">
-                    <el-input v-model="selectedNode.data.config.systemPrompt" type="textarea" :rows="4" />
+                  <el-form-item label="提示词来源">
+                    <el-radio-group v-model="selectedLlmPromptSource">
+                      <el-radio-button value="TEMPLATE">引用 Prompt 工坊</el-radio-button>
+                      <el-radio-button value="CUSTOM">自定义手写</el-radio-button>
+                    </el-radio-group>
                   </el-form-item>
-                  <el-form-item label="User Prompt（支持 {{start.字段}} 引用）">
-                    <el-input v-model="selectedNode.data.config.userPrompt" type="textarea" :rows="4" />
-                  </el-form-item>
+                  <template v-if="selectedLlmPromptSource === 'TEMPLATE'">
+                    <el-form-item label="Prompt 模板（跟随线上发布版本）">
+                      <el-select
+                        :model-value="selectedNode.data.config.promptCode || ''"
+                        filterable
+                        clearable
+                        placeholder="选择 Prompt 工坊已发布模板"
+                        style="width: 100%"
+                        @change="handleLlmPromptTemplateChange"
+                      >
+                        <el-option
+                          v-for="p in promptTemplates"
+                          :key="p.id"
+                          :label="`${p.name} (${p.code} · v${p.publishedVersionNo})`"
+                          :value="p.code"
+                        />
+                      </el-select>
+                    </el-form-item>
+                    <template v-if="activeLlmPromptTemplate && (activeLlmPromptTemplate.publishedVariables || []).length > 0">
+                      <el-form-item
+                        v-for="v in activeLlmPromptTemplate.publishedVariables"
+                        :key="v"
+                        :label="`模板变量 {{${v}}}（支持 {{start.字段}}）`"
+                      >
+                        <el-input
+                          :model-value="selectedNode.data.config.promptVariables?.[v] || ''"
+                          placeholder="如 {{start.itemName}}"
+                          @update:model-value="(val: string) => updateLlmPromptVariable(v, val)"
+                        />
+                      </el-form-item>
+                    </template>
+                    <el-form-item label="补充用户输入（可选，支持 {{start.字段}}）">
+                      <el-input v-model="selectedNode.data.config.userPrompt" type="textarea" :rows="2" placeholder="若模板未定义用户提示词模板，将使用此处内容" />
+                    </el-form-item>
+                  </template>
+                  <template v-else>
+                    <el-form-item label="System Prompt（角色设定）">
+                      <el-input v-model="selectedNode.data.config.systemPrompt" type="textarea" :rows="4" />
+                    </el-form-item>
+                    <el-form-item label="User Prompt（支持 {{start.字段}} 引用）">
+                      <el-input v-model="selectedNode.data.config.userPrompt" type="textarea" :rows="4" />
+                    </el-form-item>
+                  </template>
                   <el-form-item label="结构化 JSON 输出（自动解析字段供下游分支判断）">
                     <el-switch v-model="selectedNode.data.config.outputJson" />
                   </el-form-item>

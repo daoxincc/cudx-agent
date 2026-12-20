@@ -5,14 +5,14 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.admin.constant.AgentAppConstants;
 import com.cudx.cloud.admin.entity.AgentAppEntity;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
-import com.cudx.cloud.admin.entity.PromptVersionEntity;
 import com.cudx.cloud.admin.entity.RoleAssetGrantEntity;
 import com.cudx.cloud.admin.mapper.AgentAppMapper;
 import com.cudx.cloud.admin.mapper.AgentAppVersionMapper;
-import com.cudx.cloud.admin.mapper.PromptVersionMapper;
 import com.cudx.cloud.admin.mapper.RoleAssetGrantMapper;
 import com.cudx.cloud.admin.service.AgentAppService;
+import com.cudx.cloud.admin.service.PromptService;
 import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
+import com.cudx.cloud.api.admin.dto.PromptRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.AgentMode;
 import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
@@ -47,27 +47,27 @@ public class AgentAppServiceImpl implements AgentAppService {
 
     private final AgentAppMapper appMapper;
     private final AgentAppVersionMapper versionMapper;
-    private final PromptVersionMapper promptVersionMapper;
+    private final PromptService promptService;
     private final RoleAssetGrantMapper grantMapper;
     private final ObjectMapper objectMapper;
 
     /**
      * 构造 Agent 应用治理服务实现。
      *
-     * @param appMapper           应用主表 Mapper
-     * @param versionMapper       应用版本快照 Mapper
-     * @param promptVersionMapper Prompt 版本 Mapper
-     * @param grantMapper         统一角色资产授权 Mapper
-     * @param objectMapper        JSON 序列化工具
+     * @param appMapper     应用主表 Mapper
+     * @param versionMapper 应用版本快照 Mapper
+     * @param promptService Prompt 工坊业务服务
+     * @param grantMapper   统一角色资产授权 Mapper
+     * @param objectMapper  JSON 序列化工具
      */
     public AgentAppServiceImpl(AgentAppMapper appMapper,
                                AgentAppVersionMapper versionMapper,
-                               PromptVersionMapper promptVersionMapper,
+                               PromptService promptService,
                                RoleAssetGrantMapper grantMapper,
                                ObjectMapper objectMapper) {
         this.appMapper = appMapper;
         this.versionMapper = versionMapper;
-        this.promptVersionMapper = promptVersionMapper;
+        this.promptService = promptService;
         this.grantMapper = grantMapper;
         this.objectMapper = objectMapper;
     }
@@ -118,6 +118,8 @@ public class AgentAppServiceImpl implements AgentAppService {
             item.put("modelDefinitionId", pub.getModelDefinitionId());
             item.put("kbIds", parseUuidList(pub.getKbIds()));
             item.put("skillNames", parseStringList(pub.getSkillNames()));
+            item.put("toolCodes", parseStringList(pub.getToolIds()));
+            item.put("mcpServerIds", parseStringList(pub.getMcpServerIds()));
             item.put("webSearchEnabled", extractBool(pub.getGuardrailConfig(), "webSearchEnabled", false));
             item.put("memoryEnabled", extractBool(pub.getMemoryConfig(), "enabled", true));
             visible.add(item);
@@ -225,6 +227,8 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setSystemPromptOverride(cmd.systemPromptOverride() != null ? cmd.systemPromptOverride() : "");
         draft.setKbIds(toJson(cmd.kbIds() != null ? cmd.kbIds() : List.of(), "[]"));
         draft.setSkillNames(toJson(cmd.skillNames() != null ? cmd.skillNames() : List.of(), "[]"));
+        draft.setToolIds(toJson(cmd.toolCodes() != null ? cmd.toolCodes() : List.of(), "[]"));
+        draft.setMcpServerIds(toJson(cmd.mcpServerIds() != null ? cmd.mcpServerIds() : List.of(), "[]"));
         draft.setMemoryConfig(toJson(Map.of(
                 "enabled", cmd.memoryEnabled(),
                 "rollingSummary", cmd.memoryEnabled(),
@@ -377,6 +381,31 @@ public class AgentAppServiceImpl implements AgentAppService {
         return toRuntimeConfig(app, version);
     }
 
+    /** 内部接口：按租户与应用编码解析已发布版本的运行期配置快照。 */
+    @Override
+    public AgentAppRuntimeConfig resolveRuntimeConfigByCode(String appCode, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.badRequest("租户标识不能为空");
+        }
+        if (appCode == null || appCode.isBlank()) {
+            throw BusinessException.badRequest("应用编码不能为空");
+        }
+        AgentAppEntity app = appMapper.selectOne(new LambdaQueryWrapper<AgentAppEntity>()
+                .eq(AgentAppEntity::getTenantId, tenantId.trim())
+                .eq(AgentAppEntity::getAppCode, appCode.trim()));
+        if (app == null) {
+            throw BusinessException.notFound("Agent 应用不存在：" + appCode);
+        }
+        if (app.getPublishedVersionId() == null) {
+            throw BusinessException.notFound("该 Agent 应用尚未发布可用版本：" + appCode);
+        }
+        AgentAppVersionEntity pub = versionMapper.selectById(app.getPublishedVersionId());
+        if (pub == null) {
+            throw BusinessException.notFound("Agent 应用已发布版本不存在：" + appCode);
+        }
+        return toRuntimeConfig(app, pub);
+    }
+
     /** 内部接口：按租户查询全部已发布应用的运行期配置列表。 */
     @Override
     public List<AgentAppRuntimeConfig> listPublishedRuntimeConfigs(String tenantId) {
@@ -398,13 +427,48 @@ public class AgentAppServiceImpl implements AgentAppService {
         return out;
     }
 
-    /** 将应用与版本快照合并为运行期配置（合并绑定的 Prompt 模板正文与覆盖提示词）。 */
+    /** 内部接口：按租户与资产类型查询全量角色白名单映射。 */
+    @Override
+    public Map<String, List<String>> listAssetGrantMap(String assetType, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return Map.of();
+        }
+        String normalizedType = AssetType.parseStrict(assetType).name();
+        List<RoleAssetGrantEntity> grants = grantMapper.selectList(new LambdaQueryWrapper<RoleAssetGrantEntity>()
+                .eq(RoleAssetGrantEntity::getTenantId, tenantId.trim())
+                .eq(RoleAssetGrantEntity::getAssetType, normalizedType));
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        for (RoleAssetGrantEntity grant : grants) {
+            if (grant.getAssetId() == null || grant.getRoleCode() == null) {
+                continue;
+            }
+            result.computeIfAbsent(grant.getAssetId(), k -> new ArrayList<>()).add(grant.getRoleCode());
+        }
+        return result;
+    }
+
+    /** 将应用与版本快照合并为运行期配置（合并绑定的 Prompt 模板正文、用户模板、模型参数与业务工具）。 */
     private AgentAppRuntimeConfig toRuntimeConfig(AgentAppEntity app, AgentAppVersionEntity v) {
         StringBuilder promptBuilder = new StringBuilder();
+        String promptCode = "";
+        int promptVersionNo = 0;
+        String userPromptTemplate = "";
+        List<String> promptVariables = List.of();
+        Map<String, Object> modelParams = Map.of();
         if (v.getPromptVersionId() != null) {
-            PromptVersionEntity pv = promptVersionMapper.selectById(v.getPromptVersionId());
-            if (pv != null && pv.getSystemPrompt() != null && !pv.getSystemPrompt().isBlank()) {
-                promptBuilder.append(pv.getSystemPrompt().trim());
+            try {
+                PromptRuntimeConfig pv = promptService.getByVersionId(v.getPromptVersionId(), app.getTenantId());
+                promptCode = pv.code();
+                promptVersionNo = pv.versionNo();
+                userPromptTemplate = pv.userPromptTemplate();
+                promptVariables = pv.variables();
+                modelParams = pv.modelParams();
+                if (pv.systemPrompt() != null && !pv.systemPrompt().isBlank()) {
+                    promptBuilder.append(pv.systemPrompt().trim());
+                }
+            } catch (Exception ex) {
+                log.warn("加载 Agent 应用关联的 Prompt 版本失败，将仅使用覆盖提示词: appId={}, promptVersionId={}, reason={}",
+                        app.getId(), v.getPromptVersionId(), ex.getMessage());
             }
         }
         if (v.getSystemPromptOverride() != null && !v.getSystemPromptOverride().isBlank()) {
@@ -421,9 +485,16 @@ public class AgentAppServiceImpl implements AgentAppService {
                 v.getVersionNo() != null ? v.getVersionNo() : 0,
                 AgentMode.parseOrDefault(app.getMode()),
                 v.getModelDefinitionId(),
+                promptCode,
+                promptVersionNo,
                 promptBuilder.toString(),
+                userPromptTemplate,
+                promptVariables,
+                modelParams,
                 parseUuidList(v.getKbIds()),
                 parseStringList(v.getSkillNames()),
+                parseStringList(v.getToolIds()),
+                parseStringList(v.getMcpServerIds()),
                 extractBool(v.getMemoryConfig(), "enabled", true),
                 extractBool(v.getGuardrailConfig(), "webSearchEnabled", false),
                 v.getOpeningStatement() != null ? v.getOpeningStatement() : "",
@@ -523,6 +594,8 @@ public class AgentAppServiceImpl implements AgentAppService {
         item.put("systemPromptOverride", v.getSystemPromptOverride());
         item.put("kbIds", parseUuidList(v.getKbIds()));
         item.put("skillNames", parseStringList(v.getSkillNames()));
+        item.put("toolCodes", parseStringList(v.getToolIds()));
+        item.put("mcpServerIds", parseStringList(v.getMcpServerIds()));
         item.put("memoryEnabled", extractBool(v.getMemoryConfig(), "enabled", true));
         item.put("webSearchEnabled", extractBool(v.getGuardrailConfig(), "webSearchEnabled", false));
         item.put("openingStatement", v.getOpeningStatement());

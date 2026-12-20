@@ -18,6 +18,8 @@ public enum WorkflowNodeType {
     AI_RAG,
     /** AI 技能/工具调用节点（Phase 2） */
     AI_SKILL,
+    /** AI 智能体应用执行节点（复用已发布 Agent 应用的提示词、知识库与业务工具） */
+    AI_AGENT,
     /** 抄送节点（Phase 2） */
     CC,
     /** 并行分叉/汇聚节点（Phase 2） */

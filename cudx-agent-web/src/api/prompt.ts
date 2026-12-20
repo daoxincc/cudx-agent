@@ -8,6 +8,8 @@ export interface PromptTemplateItem {
   description: string
   publishedVersionId?: string | null
   publishedVersionNo?: number | null
+  publishedVariables?: string[]
+  publishedModelParams?: Record<string, any>
   versionCount: number
   status: string
   createdBy: string

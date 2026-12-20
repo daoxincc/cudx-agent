@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -48,6 +49,19 @@ public class AgentAppInternalController {
     }
 
     /**
+     * 按租户与应用编码获取最新已发布版本的运行期配置快照。
+     *
+     * @param appCode  应用编码
+     * @param tenantId 租户标识
+     * @return 运行期 Agent 应用配置
+     */
+    @GetMapping("/by-code/{appCode}/runtime")
+    public R<AgentAppRuntimeConfig> getRuntimeConfigByCode(@PathVariable("appCode") String appCode,
+                                                           @RequestParam("tenantId") String tenantId) {
+        return R.ok(agentAppService.resolveRuntimeConfigByCode(appCode, tenantId));
+    }
+
+    /**
      * 获取当前租户下全部已发布且启用的 Agent 应用运行期配置列表。
      *
      * @param tenantId 租户标识
@@ -56,5 +70,18 @@ public class AgentAppInternalController {
     @GetMapping("/published")
     public R<List<AgentAppRuntimeConfig>> listPublishedApps(@RequestParam("tenantId") String tenantId) {
         return R.ok(agentAppService.listPublishedRuntimeConfigs(tenantId));
+    }
+
+    /**
+     * 按租户与资产类型查询角色白名单映射。
+     *
+     * @param assetType 资产类型（AGENT / TOOL / MCP / KB / SKILL）
+     * @param tenantId  租户标识
+     * @return 资产 ID 到授权角色列表的映射
+     */
+    @GetMapping("/grants/{assetType}")
+    public R<Map<String, List<String>>> listAssetGrantMap(@PathVariable("assetType") String assetType,
+                                                          @RequestParam("tenantId") String tenantId) {
+        return R.ok(agentAppService.listAssetGrantMap(assetType, tenantId));
     }
 }

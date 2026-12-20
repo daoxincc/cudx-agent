@@ -21,6 +21,8 @@ export interface AgentAppItem {
   modelDefinitionId?: string | null
   kbIds?: string[]
   skillNames?: string[]
+  toolCodes?: string[]
+  mcpServerIds?: string[]
   webSearchEnabled?: boolean
   memoryEnabled?: boolean
 }
@@ -35,6 +37,8 @@ export interface AgentAppVersion {
   systemPromptOverride: string
   kbIds: string[]
   skillNames: string[]
+  toolCodes?: string[]
+  mcpServerIds?: string[]
   memoryEnabled: boolean
   webSearchEnabled: boolean
   openingStatement: string
@@ -84,6 +88,8 @@ export const agentAppApi = {
       systemPromptOverride: string
       kbIds: string[]
       skillNames: string[]
+      toolCodes?: string[]
+      mcpServerIds?: string[]
       memoryEnabled: boolean
       webSearchEnabled: boolean
       openingStatement: string

@@ -17,7 +17,10 @@ public enum IntegrationCallerModule {
     INTERNAL,
 
     /** 工作流引擎或事件监听器发起的调用。 */
-    WORKFLOW;
+    WORKFLOW,
+
+    /** 智能体运行时或无状态 AI 引擎发起的调用。 */
+    AGENT;
 
     /**
      * 安全解析调用来源模块字符串，为空或非法时返回 {@link #INTERNAL}。
