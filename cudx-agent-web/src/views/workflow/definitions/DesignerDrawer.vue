@@ -855,6 +855,10 @@ defineExpose({ open })
           v-model:nodes="nodes"
           v-model:edges="edges"
           :node-types="nodeTypes"
+          :nodes-connectable="true"
+          no-drag-class-name="nodrag"
+          :connection-radius="28"
+          :connection-drag-threshold="0"
           :delete-key-code="null"
           :default-viewport="{ zoom: 0.95, x: 40, y: 40 }"
           fit-view

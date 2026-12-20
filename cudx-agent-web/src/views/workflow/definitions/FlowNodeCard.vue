@@ -16,6 +16,11 @@ import {
 } from '@element-plus/icons-vue'
 import type { WorkflowConditionBranch, WorkflowNodeType } from '../../../api/workflow'
 
+defineOptions({
+  name: 'FlowNodeCard',
+  inheritAttrs: false
+})
+
 const props = defineProps<{
   id: string
   data: {
@@ -141,8 +146,16 @@ const summaryText = computed(() => {
       data.execStatus ? `is-exec-${data.execStatus.toLowerCase()}` : ''
     ]"
     :style="{ '--node-color': meta.color, '--node-bg': meta.bg, '--node-border': meta.border }"
+    @dragstart.prevent
   >
-    <Handle v-if="data.nodeType !== 'START'" type="target" :position="Position.Left" class="wf-handle" />
+    <Handle
+      v-if="data.nodeType !== 'START'"
+      type="target"
+      :position="Position.Left"
+      class="wf-handle nodrag nopan"
+      @mousedown.stop
+      @touchstart.stop
+    />
 
     <div class="wf-node-card__header">
       <span class="wf-node-card__tag">
@@ -165,12 +178,21 @@ const summaryText = computed(() => {
             :id="branch.id"
             type="source"
             :position="Position.Right"
-            class="wf-handle wf-handle--branch"
+            class="wf-handle wf-handle--branch nodrag nopan"
+            @mousedown.stop
+            @touchstart.stop
           />
         </div>
       </div>
     </template>
-    <Handle v-else-if="data.nodeType !== 'END'" type="source" :position="Position.Right" class="wf-handle" />
+    <Handle
+      v-else-if="data.nodeType !== 'END'"
+      type="source"
+      :position="Position.Right"
+      class="wf-handle nodrag nopan"
+      @mousedown.stop
+      @touchstart.stop
+    />
   </div>
 </template>
 
@@ -291,10 +313,35 @@ const summaryText = computed(() => {
 }
 
 .wf-handle {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   background: var(--node-color);
   border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--node-color) 40%, transparent);
+  z-index: 20;
+  transition: box-shadow 0.15s ease, width 0.15s ease, height 0.15s ease;
+}
+
+.wf-handle.connectable,
+.wf-handle.connectionindicator {
+  pointer-events: all !important;
+  cursor: crosshair !important;
+}
+
+/* 扩大不可见点击热区至 28x28px，避免缩放画布时误触节点卡片触发整卡拖动 */
+.wf-handle.connectable::before,
+.wf-handle.connectionindicator::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+
+.wf-handle.connectable:hover,
+.wf-handle.connectionindicator:hover {
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--node-color) 28%, transparent);
 }
 
 .wf-handle--branch {
