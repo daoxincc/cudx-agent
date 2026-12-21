@@ -186,7 +186,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (cmd.chunkDelimiter() != null) uw.set(KnowledgeBaseEntity::getChunkDelimiter, cmd.chunkDelimiter());
         if (cmd.chunkSize() != null && cmd.chunkSize() >= 150) uw.set(KnowledgeBaseEntity::getChunkSize, cmd.chunkSize());
         if (cmd.chunkOverlap() != null && cmd.chunkOverlap() >= 0) uw.set(KnowledgeBaseEntity::getChunkOverlap, cmd.chunkOverlap());
-        kbMapper.update(null, uw);
+        kbMapper.update(uw);
     }
 
     /** 删除知识库，并在应用层事务内级联清理关联切片与文档 */
@@ -362,7 +362,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      * 执行文档提取、分块、动态向量化与落库，并实时流转 {@code PARSING -> READY / FAILED} 状态。
      */
     private Map<String, Object> parseAndIndexDocument(ParseIndexContext p) {
-        docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
+        docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, p.docId())
                 .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.PARSING.name())
                 .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
@@ -414,7 +414,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 }
             }
 
-            docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
+            docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
                     .eq(DocumentFileEntity::getId, p.docId())
                     .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.READY.name())
                     .set(DocumentFileEntity::getChunkCount, totalChunkCount)
@@ -436,7 +436,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             );
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            docMapper.update(null, new LambdaUpdateWrapper<DocumentFileEntity>()
+            docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
                     .eq(DocumentFileEntity::getId, p.docId())
                     .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.FAILED.name())
                     .set(DocumentFileEntity::getErrorMessage, err)

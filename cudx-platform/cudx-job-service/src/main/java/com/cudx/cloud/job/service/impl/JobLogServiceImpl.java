@@ -136,7 +136,7 @@ public class JobLogServiceImpl implements JobLogService {
         }
         // 仅局部更新执行阶段字段，严禁覆盖调度器并发写入的 trigger_status / trigger_msg
         if (hasChanges) {
-            jobLogMapper.update(null, uw);
+            jobLogMapper.update(uw);
         }
 
         // 失败或超时：优先判断是否仍有剩余重试次数，重试耗尽后发送站内信告警
@@ -169,7 +169,7 @@ public class JobLogServiceImpl implements JobLogService {
         long durationMs = entity.getTriggerTime() != null
                 ? Math.max(0L, Duration.between(entity.getTriggerTime(), now).toMillis()) : 0L;
         String killMsg = killed ? "已向执行器下发终止指令并中断执行" : "已人工标记为终止（执行器未响应或任务已结束）";
-        jobLogMapper.update(null, new LambdaUpdateWrapper<JobLogEntity>()
+        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, entity.getId())
                 .set(JobLogEntity::getHandleStatus, JobHandleStatus.KILLED.name())
                 .set(JobLogEntity::getHandleEndTime, now)

@@ -110,7 +110,7 @@ public class MemoryServiceImpl implements MemoryService {
     public void deleteMyMemory(UUID memoryId) {
         UserContext ctx = requireUser();
         requireOwnedMemory(memoryId, ctx);
-        memoryMapper.update(null, new LambdaUpdateWrapper<LongTermMemoryEntity>()
+        memoryMapper.update(new LambdaUpdateWrapper<LongTermMemoryEntity>()
                 .eq(LongTermMemoryEntity::getId, memoryId)
                 .eq(LongTermMemoryEntity::getTenantId, ctx.tenantId())
                 .eq(LongTermMemoryEntity::getUserId, ctx.userId())
@@ -145,7 +145,7 @@ public class MemoryServiceImpl implements MemoryService {
         OffsetDateTime now = OffsetDateTime.now();
         for (LongTermMemoryEntity m : ranked) {
             int nextCount = (m.getAccessCount() != null ? m.getAccessCount() : 0) + 1;
-            memoryMapper.update(null, new LambdaUpdateWrapper<LongTermMemoryEntity>()
+            memoryMapper.update(new LambdaUpdateWrapper<LongTermMemoryEntity>()
                     .eq(LongTermMemoryEntity::getId, m.getId())
                     .set(LongTermMemoryEntity::getAccessCount, nextCount)
                     .set(LongTermMemoryEntity::getLastAccessedAt, now));

@@ -288,7 +288,7 @@ public class JobDispatcher {
      * @param triggerMsg      调度受理回执消息
      */
     private void updateTriggerSuccess(UUID logId, String executorAddress, String triggerMsg) {
-        jobLogMapper.update(null, new LambdaUpdateWrapper<JobLogEntity>()
+        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, logId)
                 .set(JobLogEntity::getExecutorAddress, executorAddress)
                 .set(JobLogEntity::getTriggerStatus, "SUCCESS")
@@ -309,7 +309,7 @@ public class JobDispatcher {
         logEntity.setHandleMsg(errorMsg);
         logEntity.setHandleEndTime(now);
         logEntity.setDurationMs(0L);
-        jobLogMapper.update(null, new LambdaUpdateWrapper<JobLogEntity>()
+        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, logEntity.getId())
                 .set(JobLogEntity::getTriggerStatus, "FAILED")
                 .set(JobLogEntity::getTriggerMsg, errorMsg)

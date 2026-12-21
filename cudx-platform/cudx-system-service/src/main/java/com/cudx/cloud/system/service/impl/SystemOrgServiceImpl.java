@@ -217,7 +217,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 || !Objects.equals(oldParentIds, newParentIds);
 
         OffsetDateTime now = OffsetDateTime.now();
-        orgMapper.update(null, new LambdaUpdateWrapper<SysOrgEntity>()
+        orgMapper.update(new LambdaUpdateWrapper<SysOrgEntity>()
                 .eq(SysOrgEntity::getId, id)
                 .set(SysOrgEntity::getOrgName, cmd.orgName().trim())
                 .set(SysOrgEntity::getParentId, newParentId)
@@ -245,7 +245,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 } else {
                     continue;
                 }
-                orgMapper.update(null, new LambdaUpdateWrapper<SysOrgEntity>()
+                orgMapper.update(new LambdaUpdateWrapper<SysOrgEntity>()
                         .eq(SysOrgEntity::getId, child.getId())
                         .set(SysOrgEntity::getParentIds, updatedChildPath)
                         .set(SysOrgEntity::getUpdatedAt, now));

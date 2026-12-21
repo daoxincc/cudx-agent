@@ -77,7 +77,7 @@ com.cudx.cloud.<module>
    - 禁止 `SELECT *`。
 5. **局部字段更新与防并发覆盖（严禁并发场景全实体 `updateById`）**：
    - 凡涉及异步回调、状态机流转、定时任务调度与执行回写、工作流节点推进、人工终止/重试等**同一行记录可能被多个线程或服务并发更新不同字段组**的场景，**严禁**使用 `selectById` + `updateById(entity)` 全实体回写——MyBatis-Plus 会把实体上所有非空旧值一并拼入 `UPDATE ... SET ...`，极易引发隐蔽的并发失写（Lost Update，例如执行回调将调度器刚写入的 `trigger_status = 'SUCCESS'` 覆盖回旧值 `'PENDING'`）；
-   - 必须统一采用 `mapper.update(null, new LambdaUpdateWrapper<Entity>().eq(Entity::getId, id).set(...))` 仅更新当前职责所属字段，严格做到“**谁负责哪些列，就只 `SET` 哪些列**”；涉及状态跃迁时应同时在 `WHERE` 中附加前置状态条件（如 `.eq(Entity::getStatus, expected)` 或 `.notIn(...)`）实现数据库层 CAS 保护；
+   - 必须统一采用 `mapper.update(new LambdaUpdateWrapper<Entity>().eq(Entity::getId, id).set(...))` 仅更新当前职责所属字段，严格做到“**谁负责哪些列，就只 `SET` 哪些列**”；涉及状态跃迁时应同时在 `WHERE` 中附加前置状态条件（如 `.eq(Entity::getStatus, expected)` 或 `.notIn(...)`）实现数据库层 CAS 保护；
    - `updateById(entity)` 仅允许用于无并发写源冲突的管理端表单全量编辑场景。
 6. **开发环境 SQL 日志（P6Spy）**：
    - `cudx-common-mybatis` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；

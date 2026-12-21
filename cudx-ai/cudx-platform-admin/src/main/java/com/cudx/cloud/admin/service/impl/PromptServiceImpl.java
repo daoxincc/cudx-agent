@@ -149,7 +149,7 @@ public class PromptServiceImpl implements PromptService {
         v1.setCreatedAt(now);
         versionMapper.insert(v1);
 
-        templateMapper.update(null, new LambdaUpdateWrapper<PromptTemplateEntity>()
+        templateMapper.update(new LambdaUpdateWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, id)
                 .set(PromptTemplateEntity::getPublishedVersionId, v1Id));
         return id;
@@ -253,7 +253,7 @@ public class PromptServiceImpl implements PromptService {
         if (cmd.publishImmediately()) {
             uw.set(PromptTemplateEntity::getPublishedVersionId, versionId);
         }
-        templateMapper.update(null, uw);
+        templateMapper.update(uw);
         return versionId;
     }
 
@@ -272,10 +272,10 @@ public class PromptServiceImpl implements PromptService {
             throw BusinessException.notFound("目标 Prompt 版本不存在");
         }
         OffsetDateTime now = OffsetDateTime.now();
-        versionMapper.update(null, new LambdaUpdateWrapper<PromptVersionEntity>()
+        versionMapper.update(new LambdaUpdateWrapper<PromptVersionEntity>()
                 .eq(PromptVersionEntity::getId, versionId)
                 .set(PromptVersionEntity::getPublishedAt, now));
-        templateMapper.update(null, new LambdaUpdateWrapper<PromptTemplateEntity>()
+        templateMapper.update(new LambdaUpdateWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, templateId)
                 .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
                 .set(PromptTemplateEntity::getPublishedVersionId, versionId)

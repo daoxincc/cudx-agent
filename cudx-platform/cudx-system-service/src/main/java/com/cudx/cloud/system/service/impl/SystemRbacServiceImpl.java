@@ -960,7 +960,7 @@ public class SystemRbacServiceImpl implements SystemRbacService {
             }
             wrapper.set(SysUserEntity::getPasswordHash, PasswordHashUtil.hash(newPassword));
         }
-        userMapper.update(null, wrapper);
+        userMapper.update(wrapper);
         if (nickname != null && !nickname.isBlank()) {
             userNameCacheService.putUserName(userId, nickname.trim());
         }

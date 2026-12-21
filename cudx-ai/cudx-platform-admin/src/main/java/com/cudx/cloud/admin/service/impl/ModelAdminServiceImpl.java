@@ -138,7 +138,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     public void toggleProviderEnabled(UUID providerId, boolean enabled) {
         String tenantId = requireTenantId();
         requireProvider(providerId, tenantId);
-        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+        providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
                 .set(ModelProviderEntity::getEnabled, enabled)
@@ -176,7 +176,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         long latencyMs = System.currentTimeMillis() - start;
         String healthStatus = reachable ? "UP" : "DOWN";
         OffsetDateTime now = OffsetDateTime.now();
-        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+        providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
                 .set(ModelProviderEntity::getHealthStatus, healthStatus)
@@ -264,7 +264,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     public void toggleModelEnabled(UUID modelId, boolean enabled) {
         String tenantId = requireTenantId();
         requireModel(modelId, tenantId);
-        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+        definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
                 .eq(ModelDefinitionEntity::getId, modelId)
                 .eq(ModelDefinitionEntity::getTenantId, tenantId)
                 .set(ModelDefinitionEntity::getEnabled, enabled)
@@ -281,7 +281,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         String tenantId = requireTenantId();
         ModelDefinitionEntity model = requireModel(modelId, tenantId);
         clearDefaultForType(tenantId, model.getModelType());
-        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+        definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
                 .eq(ModelDefinitionEntity::getId, modelId)
                 .eq(ModelDefinitionEntity::getTenantId, tenantId)
                 .set(ModelDefinitionEntity::getDefaultModel, true)
@@ -350,7 +350,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                                 supportsToolCalling, supportsThinking, DEFAULT_CONTEXT_WINDOW,
                                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, false));
                     } else {
-                        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                        definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
                                 .eq(ModelDefinitionEntity::getTenantId, tenantId)
                                 .eq(ModelDefinitionEntity::getProviderId, providerId)
                                 .eq(ModelDefinitionEntity::getModelName, name)
@@ -363,7 +363,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 }
             }
         }
-        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+        providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
                 .set(ModelProviderEntity::getHealthStatus, "UP")
@@ -413,7 +413,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
         Map<String, RemoteModelItem> deduped = parseRemoteModels(provider.getProviderType(), response, existingNames);
 
-        providerMapper.update(null, new LambdaUpdateWrapper<ModelProviderEntity>()
+        providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
                 .set(ModelProviderEntity::getHealthStatus, "UP")
@@ -554,7 +554,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * 清除当前租户指定用途类型下的所有默认模型标记。
      */
     private void clearDefaultForType(String tenantId, String modelType) {
-        definitionMapper.update(null, new LambdaUpdateWrapper<ModelDefinitionEntity>()
+        definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
                 .eq(ModelDefinitionEntity::getTenantId, tenantId)
                 .eq(ModelDefinitionEntity::getModelType, modelType)
                 .set(ModelDefinitionEntity::getDefaultModel, false));

@@ -242,7 +242,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setUpdatedAt(now);
         versionMapper.updateById(draft);
 
-        appMapper.update(null, new LambdaUpdateWrapper<AgentAppEntity>()
+        appMapper.update(new LambdaUpdateWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getId, appId)
                 .set(AgentAppEntity::getUpdatedAt, now));
     }
@@ -289,7 +289,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         snapshot.setUpdatedAt(now);
         versionMapper.insert(snapshot);
 
-        appMapper.update(null, new LambdaUpdateWrapper<AgentAppEntity>()
+        appMapper.update(new LambdaUpdateWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getId, appId)
                 .set(AgentAppEntity::getPublishedVersionId, newVersionId)
                 .set(AgentAppEntity::getUpdatedAt, now));

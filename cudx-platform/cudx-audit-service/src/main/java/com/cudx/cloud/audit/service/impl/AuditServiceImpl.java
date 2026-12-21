@@ -761,7 +761,7 @@ public class AuditServiceImpl implements AuditService {
         return writeArchiveFile(new ArchiveJob("DATA_CHANGE", cutoff, candidates, triggeredBy, () -> {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditDataChangeEntity::getId).toList();
-                dataChangeMapper.update(null, new LambdaUpdateWrapper<AuditDataChangeEntity>()
+                dataChangeMapper.update(new LambdaUpdateWrapper<AuditDataChangeEntity>()
                         .in(AuditDataChangeEntity::getId, ids)
                         .set(AuditDataChangeEntity::getArchived, true));
             }
@@ -785,7 +785,7 @@ public class AuditServiceImpl implements AuditService {
         return writeArchiveFile(new ArchiveJob("AGENT_TRACE", cutoff, candidates, triggeredBy, () -> {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditAgentTraceEntity::getId).toList();
-                agentTraceMapper.update(null, new LambdaUpdateWrapper<AuditAgentTraceEntity>()
+                agentTraceMapper.update(new LambdaUpdateWrapper<AuditAgentTraceEntity>()
                         .in(AuditAgentTraceEntity::getId, ids)
                         .set(AuditAgentTraceEntity::getArchived, true));
             }

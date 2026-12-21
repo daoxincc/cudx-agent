@@ -156,7 +156,7 @@ public class SessionServiceImpl implements SessionService {
      */
     @Override
     public void updateRollingSummaryInternal(UUID sessionId, String summary, UUID untilMsgId) {
-        sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
+        sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
                 .set(ChatSessionEntity::getRollingSummary, summary)
                 .set(ChatSessionEntity::getSummaryUntilMsgId, untilMsgId)
@@ -173,7 +173,7 @@ public class SessionServiceImpl implements SessionService {
     public void updateSessionModel(UUID sessionId, UUID modelDefinitionId) {
         UserContext ctx = requireUser();
         requireOwnedSession(sessionId, ctx);
-        sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
+        sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
                 .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
                 .eq(ChatSessionEntity::getUserId, ctx.userId())
@@ -195,7 +195,7 @@ public class SessionServiceImpl implements SessionService {
         if (normalized.length() > 256) {
             normalized = normalized.substring(0, 256);
         }
-        sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
+        sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
                 .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
                 .eq(ChatSessionEntity::getUserId, ctx.userId())
@@ -213,7 +213,7 @@ public class SessionServiceImpl implements SessionService {
     public void updateSessionPin(UUID sessionId, boolean pinned) {
         UserContext ctx = requireUser();
         requireOwnedSession(sessionId, ctx);
-        sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
+        sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
                 .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
                 .eq(ChatSessionEntity::getUserId, ctx.userId())
@@ -334,7 +334,7 @@ public class SessionServiceImpl implements SessionService {
         entity.setCreatedAt(now);
         messageMapper.insert(entity);
 
-        sessionMapper.update(null, new LambdaUpdateWrapper<ChatSessionEntity>()
+        sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()
                 .eq(ChatSessionEntity::getId, sessionId)
                 .set(ChatSessionEntity::getUpdatedAt, now));
         return id;
@@ -361,7 +361,7 @@ public class SessionServiceImpl implements SessionService {
     @Override
     public void updateMessage(MessageUpdateCommand cmd) {
         String normalizedThinking = (cmd.thinkingContent() == null || cmd.thinkingContent().isBlank()) ? null : cmd.thinkingContent();
-        messageMapper.update(null, new LambdaUpdateWrapper<ChatMessageEntity>()
+        messageMapper.update(new LambdaUpdateWrapper<ChatMessageEntity>()
                 .eq(ChatMessageEntity::getId, cmd.messageId())
                 .set(ChatMessageEntity::getContent, cmd.content())
                 .set(ChatMessageEntity::getThinkingContent, normalizedThinking)

@@ -175,7 +175,7 @@ public class SystemDictServiceImpl implements SystemDictService {
                 throw BusinessException.badRequest("字典编码已存在：" + newCode);
             }
             // 级联更新子字典项的 dict_code
-            dictItemMapper.update(null, new LambdaUpdateWrapper<SysDictItemEntity>()
+            dictItemMapper.update(new LambdaUpdateWrapper<SysDictItemEntity>()
                     .eq(SysDictItemEntity::getTenantId, tenantId)
                     .eq(SysDictItemEntity::getDictCode, oldCode)
                     .set(SysDictItemEntity::getDictCode, newCode)
@@ -446,7 +446,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         if (excludeId != null) {
             wrapper.ne(SysDictItemEntity::getId, excludeId);
         }
-        dictItemMapper.update(null, wrapper);
+        dictItemMapper.update(wrapper);
     }
 
     private SysDictTypeEntity requireType(String tenantId, UUID id) {
