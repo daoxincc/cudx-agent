@@ -1,15 +1,15 @@
 package com.cudx.cloud.job.scheduler;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
-import com.cudx.cloud.api.job.enums.JobHandleStatus;
-import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobMisfireStrategy;
 import com.cudx.cloud.job.enums.JobScheduleType;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
-import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -25,28 +25,33 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 定时任务高可用分布式调度内核。
  * <p>
  * 包含两大后台守护循环：
  * <ul>
- *     <li><b>主预读调度循环</b>：每秒在数据库事务内通过 {@code FOR UPDATE SKIP LOCKED} 抢占未来 N 秒到期任务，
- *         计算下一轮触发时间并交由延时调度器精准投递至 {@link JobDispatcher}</li>
- *     <li><b>超时巡检循环</b>：通过 {@code job_scheduler_lock} 互斥抢锁，定期标记超时未回调日志为 {@code TIMEOUT} 并发送站内信告警</li>
+ *     <li><b>主预读调度循环</b>：基于数据库权威时钟 {@code CURRENT_TIMESTAMP} 与行级锁
+ *         {@code FOR UPDATE SKIP LOCKED} 抢占未来 N 秒到期任务，局部更新下一轮触发时间，
+ *         并结合空闲期自适应休眠与变更事件即时唤醒机制降低空查库开销</li>
+ *     <li><b>超时巡检循环</b>：基于 {@code FOR UPDATE OF l SKIP LOCKED} 并发认领超时日志，
+ *         通过带终态 CAS 条件的局部更新标记 {@code TIMEOUT}，事务提交后异步发送站内信告警</li>
  * </ul>
  */
 @Component
 public class JobSchedulerEngine {
 
     private static final Logger log = LoggerFactory.getLogger(JobSchedulerEngine.class);
-    private static final String TIMEOUT_LOCK_NAME = "job-timeout-monitor";
+    private static final long MIN_SCAN_DELAY_MS = 1000L;
+    private static final String TIMEOUT_HANDLE_MSG = "调度中心巡检超时：执行器在设定超时时间窗口内未回报结果";
 
     private final CudxJobSchedulerProperties properties;
     private final JobInfoMapper jobInfoMapper;
     private final JobLogMapper jobLogMapper;
-    private final JobSchedulerLockMapper lockMapper;
     private final ScheduleTimeCalculator timeCalculator;
     private final JobDispatcher dispatcher;
     private final JobAlarmService alarmService;
@@ -55,6 +60,9 @@ public class JobSchedulerEngine {
     private final String instanceId;
     private final ScheduledExecutorService loopExecutor;
     private final ScheduledExecutorService triggerWheel;
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean scanInProgress = new AtomicBoolean(false);
+    private final AtomicReference<ScheduledFuture<?>> nextScanFuture = new AtomicReference<>();
 
     /**
      * 构造高可用分布式调度引擎。
@@ -62,7 +70,6 @@ public class JobSchedulerEngine {
      * @param properties          调度配置属性
      * @param jobInfoMapper       任务定义 Mapper
      * @param jobLogMapper        任务日志 Mapper
-     * @param lockMapper          守护锁 Mapper
      * @param timeCalculator      触发时间计算器
      * @param dispatcher          任务分发器
      * @param alarmService        失败告警服务
@@ -72,7 +79,6 @@ public class JobSchedulerEngine {
             CudxJobSchedulerProperties properties,
             JobInfoMapper jobInfoMapper,
             JobLogMapper jobLogMapper,
-            JobSchedulerLockMapper lockMapper,
             ScheduleTimeCalculator timeCalculator,
             JobDispatcher dispatcher,
             JobAlarmService alarmService,
@@ -81,7 +87,6 @@ public class JobSchedulerEngine {
         this.properties = properties;
         this.jobInfoMapper = jobInfoMapper;
         this.jobLogMapper = jobLogMapper;
-        this.lockMapper = lockMapper;
         this.timeCalculator = timeCalculator;
         this.dispatcher = dispatcher;
         this.alarmService = alarmService;
@@ -108,20 +113,59 @@ public class JobSchedulerEngine {
             log.info("CUDX Job Scheduler is disabled by configuration.");
             return;
         }
-        loopExecutor.scheduleWithFixedDelay(this::scanAndScheduleOnce, 3, 1, TimeUnit.SECONDS);
+        running.set(true);
+        scheduleNextScan(3000L);
         int checkSec = Math.max(10, properties.getTimeoutCheckSeconds());
         loopExecutor.scheduleWithFixedDelay(this::scanTimedOutLogs, checkSec, checkSec, TimeUnit.SECONDS);
-        log.info("CUDX Job Scheduler started (instanceId={}, preReadSeconds={}s, timeoutCheckSeconds={}s)",
-                instanceId, properties.getPreReadSeconds(), checkSec);
+        log.info("CUDX Job Scheduler started (instanceId={}, preReadSeconds={}s, maxIdleSleepSeconds={}s, timeoutCheckSeconds={}s)",
+                instanceId, properties.getPreReadSeconds(), properties.getMaxIdleSleepSeconds(), checkSec);
     }
 
     /**
-     * 优雅关闭调度器线程池。
+     * 优雅关闭调度器线程池：先停止抢占新任务，再排空已预读入时间轮的待触发任务。
      */
     @PreDestroy
     public void stop() {
-        loopExecutor.shutdownNow();
-        triggerWheel.shutdownNow();
+        running.set(false);
+        ScheduledFuture<?> pending = nextScanFuture.getAndSet(null);
+        if (pending != null) {
+            pending.cancel(false);
+        }
+        loopExecutor.shutdown();
+        try {
+            if (!loopExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                loopExecutor.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            loopExecutor.shutdownNow();
+        }
+
+        triggerWheel.shutdown();
+        long drainSeconds = Math.max(1L, properties.getPreReadSeconds()) + 5L;
+        try {
+            if (!triggerWheel.awaitTermination(drainSeconds, TimeUnit.SECONDS)) {
+                log.warn("Trigger wheel did not drain within {}s, forcing shutdown.", drainSeconds);
+                triggerWheel.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            triggerWheel.shutdownNow();
+        }
+    }
+
+    /**
+     * 立即唤醒处于空闲休眠状态的调度扫描循环（在新增、修改或启动任务时调用）。
+     */
+    public void wakeUp() {
+        if (!running.get() || loopExecutor.isShutdown()) {
+            return;
+        }
+        ScheduledFuture<?> existing = nextScanFuture.getAndSet(null);
+        if (existing != null) {
+            existing.cancel(false);
+        }
+        scheduleNextScan(0L);
     }
 
     /**
@@ -133,6 +177,10 @@ public class JobSchedulerEngine {
      * @param param        执行参数
      */
     public void scheduleRetry(JobInfoEntity job, long delaySeconds, int nextAttempt, String param) {
+        if (triggerWheel.isShutdown()) {
+            log.warn("Skip retry schedule for jobCode={} because scheduler is shutting down.", job.getJobCode());
+            return;
+        }
         triggerWheel.schedule(() -> {
             try {
                 dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.RETRY, param, null, nextAttempt));
@@ -142,94 +190,191 @@ public class JobSchedulerEngine {
         }, Math.max(1L, delaySeconds), TimeUnit.SECONDS);
     }
 
+    /**
+     * 计算下一次扫描的自适应休眠时长（毫秒）。
+     *
+     * @param hasClaimedJobs         本轮是否抢占到到期任务
+     * @param secondsUntilNextDue    距离最早到期任务的剩余秒数（无运行中任务时为 {@code null}）
+     * @param preReadSeconds         预读窗口（秒）
+     * @param maxIdleSleepSeconds    最大空闲休眠时长（秒）
+     * @return 下一次扫描延迟毫秒数
+     */
+    static long computeNextScanDelayMs(
+            boolean hasClaimedJobs,
+            Long secondsUntilNextDue,
+            int preReadSeconds,
+            int maxIdleSleepSeconds
+    ) {
+        if (hasClaimedJobs) {
+            return MIN_SCAN_DELAY_MS;
+        }
+        long maxSleepMs = Math.max(1L, maxIdleSleepSeconds) * 1000L;
+        if (secondsUntilNextDue == null) {
+            return maxSleepMs;
+        }
+        long waitSeconds = secondsUntilNextDue - Math.max(1, preReadSeconds);
+        if (waitSeconds <= 1L) {
+            return MIN_SCAN_DELAY_MS;
+        }
+        return Math.min(waitSeconds * 1000L, maxSleepMs);
+    }
+
+    private void scheduleNextScan(long delayMs) {
+        if (!running.get() || loopExecutor.isShutdown()) {
+            return;
+        }
+        long safeDelay = Math.max(0L, delayMs);
+        ScheduledFuture<?> future = loopExecutor.schedule(this::scanAndScheduleOnce, safeDelay, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> previous = nextScanFuture.getAndSet(future);
+        if (previous != null && previous != future && !previous.isDone()) {
+            previous.cancel(false);
+        }
+    }
+
     private void scanAndScheduleOnce() {
+        if (!running.get() || !scanInProgress.compareAndSet(false, true)) {
+            return;
+        }
+        long nextDelayMs = MIN_SCAN_DELAY_MS;
         try {
             List<PlannedTrigger> planned = transactionTemplate.execute(status -> claimDueJobsInTx());
-            if (planned == null || planned.isEmpty()) {
-                return;
-            }
-            for (PlannedTrigger item : planned) {
-                triggerWheel.schedule(() -> {
-                    try {
-                        dispatcher.dispatch(new JobDispatcher.DispatchCommand(item.job(), JobTriggerType.CRON, null, null, 0));
-                    } catch (Exception ex) {
-                        log.error("Scheduled dispatch failed for jobCode={}: {}",
-                                item.job().getJobCode(), ex.getMessage(), ex);
+            boolean hasClaimed = planned != null && !planned.isEmpty();
+            if (hasClaimed) {
+                for (PlannedTrigger item : planned) {
+                    if (triggerWheel.isShutdown()) {
+                        break;
                     }
-                }, Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
+                    triggerWheel.schedule(() -> {
+                        try {
+                            dispatcher.dispatch(new JobDispatcher.DispatchCommand(item.job(), JobTriggerType.CRON, null, null, 0));
+                        } catch (Exception ex) {
+                            log.error("Scheduled dispatch failed for jobCode={}: {}",
+                                    item.job().getJobCode(), ex.getMessage(), ex);
+                        }
+                    }, Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
+                }
             }
+            Long secondsUntilNext = hasClaimed ? null : jobInfoMapper.selectSecondsUntilNextTrigger();
+            nextDelayMs = computeNextScanDelayMs(
+                    hasClaimed,
+                    secondsUntilNext,
+                    properties.getPreReadSeconds(),
+                    properties.getMaxIdleSleepSeconds()
+            );
         } catch (Exception ex) {
             log.warn("Job scheduler scan tick error: {}", ex.getMessage());
+            nextDelayMs = MIN_SCAN_DELAY_MS;
+        } finally {
+            scanInProgress.set(false);
+            if (running.get()) {
+                scheduleNextScan(nextDelayMs);
+            }
         }
     }
 
     private List<PlannedTrigger> claimDueJobsInTx() {
-        OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime deadline = now.plusSeconds(Math.max(1, properties.getPreReadSeconds()));
-        List<JobInfoEntity> dueJobs = jobInfoMapper.lockDueJobs(deadline, Math.max(10, properties.getBatchSize()));
+        int preReadSec = Math.max(1, properties.getPreReadSeconds());
+        List<JobInfoEntity> dueJobs = jobInfoMapper.lockDueJobs(preReadSec, Math.max(10, properties.getBatchSize()));
         if (dueJobs == null || dueJobs.isEmpty()) {
             return List.of();
+        }
+        OffsetDateTime dbNow = jobInfoMapper.selectDbNow();
+        if (dbNow == null) {
+            dbNow = OffsetDateTime.now();
         }
         List<PlannedTrigger> planned = new ArrayList<>(dueJobs.size());
         for (JobInfoEntity job : dueJobs) {
             OffsetDateTime scheduledAt = job.getNextTriggerTime();
-            boolean isMisfire = scheduledAt != null && scheduledAt.isBefore(now.minusSeconds(properties.getPreReadSeconds()));
+            boolean isMisfire = scheduledAt != null && scheduledAt.isBefore(dbNow.minusSeconds(preReadSec));
 
             boolean shouldFire = !isMisfire
                     || JobMisfireStrategy.FIRE_ONCE_NOW.name().equalsIgnoreCase(job.getMisfireStrategy());
 
+            LambdaUpdateWrapper<JobInfoEntity> uw = new LambdaUpdateWrapper<JobInfoEntity>()
+                    .eq(JobInfoEntity::getId, job.getId())
+                    .set(JobInfoEntity::getUpdatedAt, dbNow);
+
             if (shouldFire) {
-                long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(now, scheduledAt).toMillis()) : 0L;
+                long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(dbNow, scheduledAt).toMillis()) : 0L;
                 planned.add(new PlannedTrigger(job, delayMs));
-                job.setLastTriggerTime(now);
+                job.setLastTriggerTime(dbNow);
+                uw.set(JobInfoEntity::getLastTriggerTime, dbNow);
             }
 
             if (JobScheduleType.ONCE.name().equalsIgnoreCase(job.getScheduleType())) {
                 job.setStatus(JobStatusConstants.STATUS_STOPPED);
                 job.setNextTriggerTime(null);
+                uw.set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED)
+                        .set(JobInfoEntity::getNextTriggerTime, null);
             } else {
-                OffsetDateTime base = isMisfire ? now : (scheduledAt != null ? scheduledAt : now);
+                OffsetDateTime base = isMisfire ? dbNow : (scheduledAt != null ? scheduledAt : dbNow);
                 OffsetDateTime nextTime = timeCalculator.computeNext(job.getScheduleType(), job.getScheduleConf(), base);
                 job.setNextTriggerTime(nextTime);
+                uw.set(JobInfoEntity::getNextTriggerTime, nextTime);
                 if (nextTime == null) {
                     job.setStatus(JobStatusConstants.STATUS_STOPPED);
+                    uw.set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED);
                 }
             }
-            job.setUpdatedAt(now);
-            jobInfoMapper.updateById(job);
+            // 定向局部更新调度时间与状态字段，支持显式置 NULL 且不覆盖管理端并发修改的配置字段
+            jobInfoMapper.update(uw);
         }
         return planned;
     }
 
     private void scanTimedOutLogs() {
+        if (!running.get()) {
+            return;
+        }
         try {
-            OffsetDateTime now = OffsetDateTime.now();
-            int acquired = lockMapper.tryAcquire(
-                    TIMEOUT_LOCK_NAME,
-                    now.plusSeconds(Math.max(15, properties.getTimeoutCheckSeconds() - 2L)),
-                    instanceId,
-                    now
-            );
-            if (acquired <= 0) {
+            List<JobLogEntity> confirmed = transactionTemplate.execute(status -> claimTimedOutLogsInTx());
+            if (confirmed == null || confirmed.isEmpty()) {
                 return;
             }
-            List<JobLogEntity> timedOut = jobLogMapper.selectTimedOutLogs(now);
-            if (timedOut == null || timedOut.isEmpty()) {
-                return;
+            for (JobLogEntity item : confirmed) {
+                try {
+                    JobInfoEntity job = jobInfoMapper.selectById(item.getJobId());
+                    alarmService.sendFailureAlarm(job, item, item.getHandleMsg());
+                } catch (Exception ex) {
+                    log.warn("Send timeout alarm failed for logId={}: {}", item.getId(), ex.getMessage());
+                }
             }
-            for (JobLogEntity item : timedOut) {
-                item.setHandleStatus(JobHandleStatus.TIMEOUT.name());
-                item.setHandleEndTime(now);
-                item.setDurationMs(Math.max(0L, Duration.between(item.getTriggerTime(), now).toMillis()));
-                item.setHandleMsg("调度中心巡检超时：执行器在设定超时时间窗口内未回报结果");
-                jobLogMapper.updateById(item);
-                JobInfoEntity job = jobInfoMapper.selectById(item.getJobId());
-                alarmService.sendFailureAlarm(job, item, item.getHandleMsg());
-            }
-            log.warn("Marked {} timed-out job log(s) as TIMEOUT", timedOut.size());
+            log.warn("Marked {} timed-out job log(s) as TIMEOUT", confirmed.size());
         } catch (Exception ex) {
             log.warn("Timeout log monitor tick error: {}", ex.getMessage());
         }
+    }
+
+    private List<JobLogEntity> claimTimedOutLogsInTx() {
+        List<JobLogEntity> timedOut = jobLogMapper.lockTimedOutLogs();
+        if (timedOut == null || timedOut.isEmpty()) {
+            return List.of();
+        }
+        OffsetDateTime dbNow = jobInfoMapper.selectDbNow();
+        if (dbNow == null) {
+            dbNow = OffsetDateTime.now();
+        }
+        List<JobLogEntity> confirmed = new ArrayList<>(timedOut.size());
+        for (JobLogEntity item : timedOut) {
+            long durationMs = item.getTriggerTime() != null
+                    ? Math.max(0L, Duration.between(item.getTriggerTime(), dbNow).toMillis()) : 0L;
+            // 带前置非终态 CAS 条件的局部更新，严禁覆盖执行器并发回调已写入的终态及 trigger_status
+            int updated = jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                    .eq(JobLogEntity::getId, item.getId())
+                    .in(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name(), JobHandleStatus.RUNNING.name())
+                    .set(JobLogEntity::getHandleStatus, JobHandleStatus.TIMEOUT.name())
+                    .set(JobLogEntity::getHandleEndTime, dbNow)
+                    .set(JobLogEntity::getDurationMs, durationMs)
+                    .set(JobLogEntity::getHandleMsg, TIMEOUT_HANDLE_MSG));
+            if (updated > 0) {
+                item.setHandleStatus(JobHandleStatus.TIMEOUT.name());
+                item.setHandleEndTime(dbNow);
+                item.setDurationMs(durationMs);
+                item.setHandleMsg(TIMEOUT_HANDLE_MSG);
+                confirmed.add(item);
+            }
+        }
+        return confirmed;
     }
 
     private String resolveInstanceId() {

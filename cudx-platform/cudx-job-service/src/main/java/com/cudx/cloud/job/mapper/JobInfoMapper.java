@@ -16,12 +16,13 @@ import java.util.List;
 public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
 
     /**
-     * 使用 PostgreSQL 行级锁（{@code FOR UPDATE SKIP LOCKED}）抢占未来一段时间内到期的运行中任务。
+     * 使用 PostgreSQL 行级锁（{@code FOR UPDATE SKIP LOCKED}）与数据库权威时钟
+     * {@code CURRENT_TIMESTAMP} 抢占未来一段时间内到期的运行中任务。
      * <p>
-     * 必须在事务内调用，确保多实例调度中心并发扫描时不重复抢占同一任务。
+     * 必须在事务内调用，确保多实例调度中心并发扫描时不重复抢占同一任务，且不受各节点本地时钟漂移影响。
      *
-     * @param deadline 预读截止时间
-     * @param limit    单次最大抢占条数
+     * @param preReadSeconds 预读时间窗口（秒）
+     * @param limit          单次最大抢占条数
      * @return 已加锁的到期任务列表
      */
     @Select("""
@@ -35,10 +36,32 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
             WHERE deleted = FALSE
               AND status = 1
               AND next_trigger_time IS NOT NULL
-              AND next_trigger_time <= #{deadline}
+              AND next_trigger_time <= CURRENT_TIMESTAMP + make_interval(secs => #{preReadSeconds})
             ORDER BY next_trigger_time ASC
             LIMIT #{limit}
             FOR UPDATE SKIP LOCKED
             """)
-    List<JobInfoEntity> lockDueJobs(@Param("deadline") OffsetDateTime deadline, @Param("limit") int limit);
+    List<JobInfoEntity> lockDueJobs(@Param("preReadSeconds") int preReadSeconds, @Param("limit") int limit);
+
+    /**
+     * 获取数据库当前权威时间戳，用于多实例调度计算统一时钟基准。
+     *
+     * @return 数据库当前时间
+     */
+    @Select("SELECT CURRENT_TIMESTAMP")
+    OffsetDateTime selectDbNow();
+
+    /**
+     * 查询距离下一次最早到期任务的剩余秒数（基于数据库权威时钟），用于空闲期自适应休眠计算。
+     *
+     * @return 剩余秒数；无运行中任务时返回 {@code null}
+     */
+    @Select("""
+            SELECT CAST(EXTRACT(EPOCH FROM (MIN(next_trigger_time) - CURRENT_TIMESTAMP)) AS BIGINT)
+            FROM job_center.job_info
+            WHERE deleted = FALSE
+              AND status = 1
+              AND next_trigger_time IS NOT NULL
+            """)
+    Long selectSecondsUntilNextTrigger();
 }

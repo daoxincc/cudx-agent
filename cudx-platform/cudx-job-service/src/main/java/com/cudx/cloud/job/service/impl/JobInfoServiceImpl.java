@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.job.enums.JobBlockStrategy;
@@ -22,6 +23,7 @@ import com.cudx.cloud.job.enums.JobRouteStrategy;
 import com.cudx.cloud.job.enums.JobScheduleType;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.scheduler.JobDispatcher;
+import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
 import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
 import com.cudx.cloud.job.service.JobInfoService;
 import org.springframework.stereotype.Service;
@@ -42,22 +44,26 @@ public class JobInfoServiceImpl implements JobInfoService {
     private final JobInfoMapper jobInfoMapper;
     private final ScheduleTimeCalculator timeCalculator;
     private final JobDispatcher dispatcher;
+    private final JobSchedulerEngine schedulerEngine;
 
     /**
      * 构造定时任务管理服务。
      *
-     * @param jobInfoMapper  任务定义 Mapper
-     * @param timeCalculator 触发时间计算器
-     * @param dispatcher     任务分发器
+     * @param jobInfoMapper   任务定义 Mapper
+     * @param timeCalculator  触发时间计算器
+     * @param dispatcher      任务分发器
+     * @param schedulerEngine 分布式调度引擎
      */
     public JobInfoServiceImpl(
             JobInfoMapper jobInfoMapper,
             ScheduleTimeCalculator timeCalculator,
-            JobDispatcher dispatcher
+            JobDispatcher dispatcher,
+            JobSchedulerEngine schedulerEngine
     ) {
         this.jobInfoMapper = jobInfoMapper;
         this.timeCalculator = timeCalculator;
         this.dispatcher = dispatcher;
+        this.schedulerEngine = schedulerEngine;
     }
 
     @Override
@@ -126,6 +132,9 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setDeleted(false);
 
         jobInfoMapper.insert(entity);
+        if (entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING) {
+            schedulerEngine.wakeUp();
+        }
         return entity;
     }
 
@@ -159,6 +168,13 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setUpdatedAt(now);
 
         jobInfoMapper.updateById(entity);
+        if (entity.getNextTriggerTime() == null) {
+            jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                    .eq(JobInfoEntity::getId, id)
+                    .set(JobInfoEntity::getNextTriggerTime, null));
+        } else {
+            schedulerEngine.wakeUp();
+        }
         return entity;
     }
 
@@ -180,11 +196,18 @@ public class JobInfoServiceImpl implements JobInfoService {
         if (next == null) {
             throw BusinessException.badRequest("当前调度配置不存在未来可触发时间，无法启动");
         }
+        String operator = currentUsername();
         entity.setStatus(JobStatusConstants.STATUS_RUNNING);
         entity.setNextTriggerTime(next);
-        entity.setUpdatedBy(currentUsername());
+        entity.setUpdatedBy(operator);
         entity.setUpdatedAt(now);
-        jobInfoMapper.updateById(entity);
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id)
+                .set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_RUNNING)
+                .set(JobInfoEntity::getNextTriggerTime, next)
+                .set(JobInfoEntity::getUpdatedBy, operator)
+                .set(JobInfoEntity::getUpdatedAt, now));
+        schedulerEngine.wakeUp();
         return entity;
     }
 
@@ -193,11 +216,18 @@ public class JobInfoServiceImpl implements JobInfoService {
     @DataChangeAudit("暂停定时任务")
     public JobInfoEntity stop(UUID id) {
         JobInfoEntity entity = getById(id);
+        OffsetDateTime now = OffsetDateTime.now();
+        String operator = currentUsername();
         entity.setStatus(JobStatusConstants.STATUS_STOPPED);
         entity.setNextTriggerTime(null);
-        entity.setUpdatedBy(currentUsername());
-        entity.setUpdatedAt(OffsetDateTime.now());
-        jobInfoMapper.updateById(entity);
+        entity.setUpdatedBy(operator);
+        entity.setUpdatedAt(now);
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id)
+                .set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED)
+                .set(JobInfoEntity::getNextTriggerTime, null)
+                .set(JobInfoEntity::getUpdatedBy, operator)
+                .set(JobInfoEntity::getUpdatedAt, now));
         return entity;
     }
 

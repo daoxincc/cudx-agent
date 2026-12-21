@@ -31,4 +31,9 @@ public class CudxJobSchedulerProperties {
      * 超时日志巡检周期（秒）。
      */
     private int timeoutCheckSeconds = 30;
+
+    /**
+     * 无到期任务时的最大自适应休眠时长（秒），用于降低空闲期轮询数据库压力。
+     */
+    private int maxIdleSleepSeconds = 15;
 }

@@ -17,10 +17,11 @@ import java.util.List;
 public interface JobLogMapper extends BaseMapper<JobLogEntity> {
 
     /**
-     * 查询所有已超出任务配置超时时间仍处于 WAITING / RUNNING 的日志记录。
+     * 使用数据库权威时钟与 {@code FOR UPDATE OF l SKIP LOCKED} 行级锁并发认领已超时的执行日志。
+     * <p>
+     * 必须在事务内调用，多实例巡检时天然无锁竞争分摊处理，无需依赖全局互斥锁表。
      *
-     * @param now 当前时间
-     * @return 超时日志列表
+     * @return 已加锁的超时日志列表
      */
     @Select("""
             SELECT l.id, l.tenant_id, l.job_id, l.job_code, l.job_name, l.trigger_type,
@@ -31,11 +32,12 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
             FROM job_center.job_log l
             LEFT JOIN job_center.job_info j ON j.id = l.job_id
             WHERE l.handle_status IN ('WAITING', 'RUNNING')
-              AND l.trigger_time + make_interval(secs => GREATEST(COALESCE(j.timeout_seconds, 60), 10) + 15) < #{now}
+              AND l.trigger_time + make_interval(secs => GREATEST(COALESCE(j.timeout_seconds, 60), 10) + 15) < CURRENT_TIMESTAMP
             ORDER BY l.trigger_time ASC
             LIMIT 100
+            FOR UPDATE OF l SKIP LOCKED
             """)
-    List<JobLogEntity> selectTimedOutLogs(@Param("now") OffsetDateTime now);
+    List<JobLogEntity> lockTimedOutLogs();
 
     /**
      * 按截止时间清理历史执行日志。
