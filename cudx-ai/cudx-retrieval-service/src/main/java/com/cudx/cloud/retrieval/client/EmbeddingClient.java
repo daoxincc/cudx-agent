@@ -6,6 +6,7 @@ import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
+import com.cudx.cloud.retrieval.constant.RagConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -26,31 +27,45 @@ import java.util.stream.Collectors;
  * <p>
  * 优先按知识库绑定的 {@code embeddingModelId} 或租户默认 {@code EMBEDDING} 模型从模型控制面动态解析配置
  * （兼容 OpenAI 兼容协议 {@code /v1/embeddings} 与本地 Ollama {@code /api/embed}），
- * 未配置时安全降级到配置文件中的默认向量模型。
+ * 同时自动探测返回向量维度以支撑局部 HNSW 索引与多模型安全隔离。
  */
 @Slf4j
 @Service
 public class EmbeddingClient {
 
-    private static final int BATCH_SIZE = 16;
     private static final int CACHE_CAPACITY = 256;
-    private static final long MODEL_CACHE_TTL_MS = 60_000L;
+
+    /**
+     * 批量向量化结果（含向量字面量列表与自动探测到的向量维度）。
+     *
+     * @param vectors   与输入文本等长的向量字面量列表（失败项为 {@code null}）
+     * @param dimension 探测到的向量维度（全部失败时为 {@code null}）
+     */
+    public record BatchEmbeddingResult(List<String> vectors, Integer dimension) {}
+
+    /**
+     * 单条查询文本向量化结果。
+     *
+     * @param vectorLiteral 向量字面量（失败时为 {@code null}）
+     * @param dimension     探测到的向量维度（失败时为 {@code null}）
+     */
+    public record QueryEmbeddingResult(String vectorLiteral, Integer dimension) {}
+
+    private record CachedModelConfig(ModelRuntimeConfig config, long expiresAt) {}
 
     private final RestClient restClient;
     private final PlatformAdminClient platformAdminClient;
     private final String fallbackOllamaBaseUrl;
     private final String fallbackEmbeddingModel;
 
-    private record CachedModelConfig(ModelRuntimeConfig config, long expiresAt) {}
-
     /** 动态模型配置短周期缓存，避免每次检索重复往返模型控制面 */
     private final Map<String, CachedModelConfig> modelConfigCache = new ConcurrentHashMap<>();
 
     /** 轻量线程安全 LRU 缓存，加速高频检索测试与重复问句 */
-    private final Map<String, String> queryEmbeddingCache = Collections.synchronizedMap(
+    private final Map<String, QueryEmbeddingResult> queryEmbeddingCache = Collections.synchronizedMap(
             new LinkedHashMap<>(CACHE_CAPACITY, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, QueryEmbeddingResult> eldest) {
                     return size() > CACHE_CAPACITY;
                 }
             }
@@ -91,21 +106,38 @@ public class EmbeddingClient {
      * @return 向量字面量；异常或空文本时返回 {@code null}
      */
     public String embedToPgVectorLiteral(String text, UUID embeddingModelId, String tenantId) {
+        QueryEmbeddingResult result = embedQueryWithDimension(text, embeddingModelId, tenantId);
+        return result != null ? result.vectorLiteral() : null;
+    }
+
+    /**
+     * 为单段查询文本计算向量并同时返回探测到的向量维度（带 LRU 缓存）。
+     *
+     * @param text             待向量化文本
+     * @param embeddingModelId 知识库绑定的向量模型 ID（可为空）
+     * @param tenantId         租户标识（可为空）
+     * @return 含向量字面量与维度的结果对象
+     */
+    public QueryEmbeddingResult embedQueryWithDimension(String text, UUID embeddingModelId, String tenantId) {
         if (text == null || text.isBlank()) {
-            return null;
+            return new QueryEmbeddingResult(null, null);
         }
-        String truncated = text.length() > 2000 ? text.substring(0, 2000) : text;
-        String cacheKey = (tenantId != null ? tenantId : "") + "|" + (embeddingModelId != null ? embeddingModelId : "default") + "|" + truncated;
-        String cached = queryEmbeddingCache.get(cacheKey);
+        String truncated = text.length() > RagConstants.EMBEDDING_QUERY_MAX_CHARS
+                ? text.substring(0, RagConstants.EMBEDDING_QUERY_MAX_CHARS)
+                : text;
+        String cacheKey = (tenantId != null ? tenantId : "") + "|"
+                + (embeddingModelId != null ? embeddingModelId : "default") + "|" + truncated;
+        QueryEmbeddingResult cached = queryEmbeddingCache.get(cacheKey);
         if (cached != null) {
             return cached;
         }
-        List<String> batch = embedBatchToPgVectorLiterals(List.of(truncated), embeddingModelId, tenantId);
-        String vec = batch.isEmpty() ? null : batch.getFirst();
+        BatchEmbeddingResult batch = embedBatchWithDimension(List.of(truncated), embeddingModelId, tenantId);
+        String vec = batch.vectors().isEmpty() ? null : batch.vectors().getFirst();
+        QueryEmbeddingResult res = new QueryEmbeddingResult(vec, batch.dimension());
         if (vec != null) {
-            queryEmbeddingCache.put(cacheKey, vec);
+            queryEmbeddingCache.put(cacheKey, res);
         }
-        return vec;
+        return res;
     }
 
     /**
@@ -119,25 +151,44 @@ public class EmbeddingClient {
      * 按动态模型配置批量为多段切片计算向量。
      *
      * @param texts            切片文本列表
-     * @param embeddingModelId 知识库绑定的向量模型 ID（可为空，为空时尝试租户默认 EMBEDDING 模型）
+     * @param embeddingModelId 知识库绑定的向量模型 ID（可为空）
      * @param tenantId         租户标识
      * @return 与入参等长的向量字面量列表（失败项为 {@code null}）
      */
     public List<String> embedBatchToPgVectorLiterals(List<String> texts, UUID embeddingModelId, String tenantId) {
+        return embedBatchWithDimension(texts, embeddingModelId, tenantId).vectors();
+    }
+
+    /**
+     * 按动态模型配置批量计算向量，并返回探测到的向量维度。
+     *
+     * @param texts            待向量化文本列表
+     * @param embeddingModelId 知识库绑定的向量模型 ID（可为空）
+     * @param tenantId         租户标识
+     * @return 含向量列表与维度的批量结果对象
+     */
+    public BatchEmbeddingResult embedBatchWithDimension(List<String> texts, UUID embeddingModelId, String tenantId) {
         if (texts == null || texts.isEmpty()) {
-            return List.of();
+            return new BatchEmbeddingResult(List.of(), null);
         }
         ModelRuntimeConfig runtimeConfig = resolveEmbeddingConfig(embeddingModelId, tenantId);
         List<String> results = new ArrayList<>(Collections.nCopies(texts.size(), null));
-        for (int start = 0; start < texts.size(); start += BATCH_SIZE) {
-            int end = Math.min(texts.size(), start + BATCH_SIZE);
+        Integer detectedDim = null;
+        for (int start = 0; start < texts.size(); start += RagConstants.EMBEDDING_BATCH_SIZE) {
+            int end = Math.min(texts.size(), start + RagConstants.EMBEDDING_BATCH_SIZE);
             List<String> batchInputs = texts.subList(start, end).stream()
-                    .map(t -> t == null ? "" : (t.length() > 4000 ? t.substring(0, 4000) : t))
+                    .map(t -> t == null ? "" : (t.length() > RagConstants.EMBEDDING_MAX_INPUT_CHARS
+                            ? t.substring(0, RagConstants.EMBEDDING_MAX_INPUT_CHARS)
+                            : t))
                     .toList();
             try {
-                List<String> batchVectors = runtimeConfig != null
+                BatchEmbeddingResult batchRes = runtimeConfig != null
                         ? invokeDynamicEmbedding(runtimeConfig, batchInputs)
                         : invokeOllamaEmbedding(fallbackOllamaBaseUrl, fallbackEmbeddingModel, batchInputs);
+                if (detectedDim == null && batchRes.dimension() != null) {
+                    detectedDim = batchRes.dimension();
+                }
+                List<String> batchVectors = batchRes.vectors();
                 for (int i = 0; i < Math.min(batchVectors.size(), batchInputs.size()); i++) {
                     results.set(start + i, batchVectors.get(i));
                 }
@@ -148,11 +199,11 @@ public class EmbeddingClient {
                 break;
             }
         }
-        return results;
+        return new BatchEmbeddingResult(results, detectedDim);
     }
 
     /**
-     * 从模型控制面解析当前租户生效的向量模型配置（带 60 秒本地缓存），无配置时返回 {@code null} 触发兜底回退。
+     * 从模型控制面解析当前租户生效的向量模型配置（带 60 秒本地缓存）。
      */
     private ModelRuntimeConfig resolveEmbeddingConfig(UUID embeddingModelId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
@@ -169,20 +220,18 @@ public class EmbeddingClient {
                     ? platformAdminClient.getRuntimeConfig(embeddingModelId, tenantId)
                     : platformAdminClient.getDefaultRuntimeConfigByType(ModelType.EMBEDDING.name(), tenantId);
             ModelRuntimeConfig cfg = resp != null ? resp.data() : null;
-            modelConfigCache.put(key, new CachedModelConfig(cfg, now + MODEL_CACHE_TTL_MS));
+            modelConfigCache.put(key, new CachedModelConfig(cfg, now + RagConstants.MODEL_CONFIG_CACHE_TTL_MS));
             return cfg;
         } catch (Exception ex) {
             log.debug("动态解析向量模型失败，将回退至默认向量服务: tenantId={}, modelId={}, reason={}",
                     tenantId, embeddingModelId, ex.getMessage());
-            modelConfigCache.put(key, new CachedModelConfig(null, now + 15_000L));
+            modelConfigCache.put(key, new CachedModelConfig(null, now + RagConstants.MODEL_CONFIG_FAIL_CACHE_TTL_MS));
             return null;
         }
     }
 
-    /**
-     * 根据动态模型协议类型分发至 OpenAI 兼容或本地 Ollama 向量接口。
-     */
-    private List<String> invokeDynamicEmbedding(ModelRuntimeConfig cfg, List<String> batchInputs) {
+    /** 根据动态模型协议类型分发至 OpenAI 兼容或本地 Ollama 向量接口。 */
+    private BatchEmbeddingResult invokeDynamicEmbedding(ModelRuntimeConfig cfg, List<String> batchInputs) {
         String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().trim() : "";
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
@@ -192,11 +241,9 @@ public class EmbeddingClient {
         return invokeOpenAiEmbedding(normalized, cfg.apiKey(), cfg.modelName(), batchInputs);
     }
 
-    /**
-     * 调用本地 Ollama {@code /api/embed} 批量接口。
-     */
+    /** 调用本地 Ollama {@code /api/embed} 批量接口。 */
     @SuppressWarnings("unchecked")
-    private List<String> invokeOllamaEmbedding(String baseUrl, String modelName, List<String> batchInputs) {
+    private BatchEmbeddingResult invokeOllamaEmbedding(String baseUrl, String modelName, List<String> batchInputs) {
         Map<String, Object> body = Map.of("model", modelName, "input", batchInputs);
         Map<String, Object> resp = restClient.post()
                 .uri(baseUrl + "/api/embed")
@@ -204,21 +251,23 @@ public class EmbeddingClient {
                 .retrieve()
                 .body(Map.class);
         List<String> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
+        Integer dim = null;
         if (resp != null && resp.get("embeddings") instanceof List<?> embeddings) {
             for (int i = 0; i < Math.min(embeddings.size(), batchInputs.size()); i++) {
                 if (embeddings.get(i) instanceof List<?> vec && !vec.isEmpty()) {
+                    if (dim == null) {
+                        dim = vec.size();
+                    }
                     out.set(i, toVectorLiteral(vec));
                 }
             }
         }
-        return out;
+        return new BatchEmbeddingResult(out, dim);
     }
 
-    /**
-     * 调用 OpenAI 兼容 {@code /v1/embeddings} 批量接口。
-     */
+    /** 调用 OpenAI 兼容 {@code /v1/embeddings} 批量接口。 */
     @SuppressWarnings("unchecked")
-    private List<String> invokeOpenAiEmbedding(String baseUrl, String apiKey, String modelName, List<String> batchInputs) {
+    private BatchEmbeddingResult invokeOpenAiEmbedding(String baseUrl, String apiKey, String modelName, List<String> batchInputs) {
         String endpoint = baseUrl.endsWith("/v1") ? baseUrl + "/embeddings" : baseUrl + "/v1/embeddings";
         RestClient.RequestBodySpec req = restClient.post().uri(endpoint);
         if (apiKey != null && !apiKey.isBlank()) {
@@ -228,9 +277,13 @@ public class EmbeddingClient {
                 .retrieve()
                 .body(Map.class);
         List<String> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
+        Integer dim = null;
         if (resp != null && resp.get("data") instanceof List<?> dataList) {
             for (int i = 0; i < dataList.size(); i++) {
                 if (dataList.get(i) instanceof Map<?, ?> item && item.get("embedding") instanceof List<?> vec && !vec.isEmpty()) {
+                    if (dim == null) {
+                        dim = vec.size();
+                    }
                     int idx = item.get("index") instanceof Number n ? n.intValue() : i;
                     if (idx >= 0 && idx < out.size()) {
                         out.set(idx, toVectorLiteral(vec));
@@ -238,7 +291,7 @@ public class EmbeddingClient {
                 }
             }
         }
-        return out;
+        return new BatchEmbeddingResult(out, dim);
     }
 
     /** 将数值向量列表序列化为向量字面量字符串。 */

@@ -405,11 +405,14 @@ CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
     description        TEXT         NOT NULL DEFAULT '',
     embedding_model_id UUID,
     rerank_model_id    UUID,
+    embedding_dim      INT,
     visibility_scope   VARCHAR(32)  NOT NULL DEFAULT 'ORG',
-    chunk_strategy     VARCHAR(32)  NOT NULL DEFAULT 'RECURSIVE', -- RECURSIVE / MARKDOWN / SENTENCE / DELIMITER
+    chunk_strategy     VARCHAR(32)  NOT NULL DEFAULT 'RECURSIVE', -- RECURSIVE / MARKDOWN / PARAGRAPH / FIXED / PARENT_CHILD
     chunk_delimiter    VARCHAR(64)  NOT NULL DEFAULT '',
     chunk_size         INT          NOT NULL DEFAULT 800,
     chunk_overlap      INT          NOT NULL DEFAULT 120,
+    ingestion_config   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    retrieval_config   JSONB        NOT NULL DEFAULT '{}'::jsonb,
     created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -418,7 +421,10 @@ CREATE INDEX IF NOT EXISTS idx_kb_tenant_org
     ON retrieval.knowledge_base(tenant_id, org_id);
 
 ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS rerank_model_id UUID;
+ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS embedding_dim INT;
 ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS visibility_scope VARCHAR(32) NOT NULL DEFAULT 'ORG';
+ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS ingestion_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS retrieval_config JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -453,22 +459,32 @@ CREATE INDEX IF NOT EXISTS idx_doc_file_session
     ON retrieval.document_file(session_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
-    id          UUID        PRIMARY KEY DEFAULT uuidv7(),
-    tenant_id   VARCHAR(64) NOT NULL DEFAULT 'default',
-    org_id      UUID,
-    kb_id       UUID,
-    doc_id      UUID        NOT NULL,
-    session_id  UUID,
-    chunk_index INT         NOT NULL,
-    content     TEXT        NOT NULL,
-    metadata    JSONB       NOT NULL DEFAULT '{}'::jsonb,
-    embedding   VECTOR,
-    content_tsv TSVECTOR,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    id              UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id       VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id          UUID,
+    kb_id           UUID,
+    doc_id          UUID        NOT NULL,
+    session_id      UUID,
+    parent_chunk_id UUID,
+    chunk_type      VARCHAR(16) NOT NULL DEFAULT 'STANDARD', -- STANDARD / PARENT / CHILD
+    chunk_index     INT         NOT NULL,
+    content         TEXT        NOT NULL,
+    index_content   TEXT,
+    metadata        JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    embedding       VECTOR,
+    embedding_dim   INT,
+    token_count     INT         NOT NULL DEFAULT 0,
+    content_tsv     TSVECTOR,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(64) NOT NULL DEFAULT 'default';
 ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS parent_chunk_id UUID;
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS chunk_type VARCHAR(16) NOT NULL DEFAULT 'STANDARD';
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS index_content TEXT;
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS embedding_dim INT;
+ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS token_count INT NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_tenant_kb
     ON retrieval.document_chunk(tenant_id, kb_id);
@@ -476,10 +492,26 @@ CREATE INDEX IF NOT EXISTS idx_doc_chunk_doc
     ON retrieval.document_chunk(doc_id, chunk_index ASC);
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_kb
     ON retrieval.document_chunk(kb_id);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_parent
+    ON retrieval.document_chunk(parent_chunk_id)
+    WHERE parent_chunk_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_tsv
     ON retrieval.document_chunk USING GIN (content_tsv);
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_trgm
     ON retrieval.document_chunk USING GIN (content gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_emb_768_hnsw
+    ON retrieval.document_chunk USING hnsw ((embedding::vector(768)) vector_cosine_ops)
+    WHERE embedding_dim = 768;
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_emb_1024_hnsw
+    ON retrieval.document_chunk USING hnsw ((embedding::vector(1024)) vector_cosine_ops)
+    WHERE embedding_dim = 1024;
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_emb_1536_hnsw
+    ON retrieval.document_chunk USING hnsw ((embedding::vector(1536)) vector_cosine_ops)
+    WHERE embedding_dim = 1536;
+
+UPDATE retrieval.document_chunk
+SET embedding_dim = vector_dims(embedding)
+WHERE embedding IS NOT NULL AND embedding_dim IS NULL;
 
 -- =====================================================================
 -- 5. audit_center（数据变更审计、Agent 全链路轨迹、实时告警、冷热归档）

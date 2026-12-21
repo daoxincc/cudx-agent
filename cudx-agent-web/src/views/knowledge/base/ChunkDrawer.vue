@@ -27,30 +27,36 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" :title="title" size="50%">
+  <CudxDrawer v-model="visible" :title="title" size="52%">
     <div v-if="loading" style="color: #64748b">正在加载切片详情...</div>
     <div v-else-if="chunks.length === 0" style="color: #94a3b8">该文档暂无切片</div>
     <div v-else class="chunk-drawer-list">
       <div v-for="c in chunks" :key="c.id" class="chunk-card">
         <div class="chunk-card-head">
-          <strong>
-            切片 #{{ c.chunk_index + 1 }}
+          <div class="chunk-title-row">
+            <strong>切片 #{{ c.chunk_index + 1 }}</strong>
+            <span v-if="c.page_no" class="score-pill page-tag">P{{ c.page_no }}</span>
             <span
               v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_index !== null && c.parent_index !== undefined"
               class="score-pill parent-tag"
-              style="margin-left: 6px"
             >
               所属父块 #{{ c.parent_index + 1 }}
             </span>
-          </strong>
-          <div style="display: flex; gap: 8px; align-items: center">
+            <span v-if="c.heading_path" class="score-pill heading-tag">{{ c.heading_path }}</span>
+          </div>
+          <div class="chunk-meta-row">
             <span class="score-pill">{{ c.char_count }} 字</span>
+            <span v-if="c.token_count" class="score-pill">~{{ c.token_count }} tok</span>
             <span class="score-pill" :class="c.has_embedding ? 'primary' : ''">
-              {{ c.has_embedding ? '已向量化' : '仅全文索引' }}
+              {{ c.has_embedding ? (c.embedding_dim ? `已向量化 (${c.embedding_dim}d)` : '已向量化') : '仅词法索引' }}
             </span>
           </div>
         </div>
         <div class="chunk-card-body">{{ c.content }}</div>
+        <details v-if="c.index_content && c.index_content !== c.content" class="parent-preview">
+          <summary>查看上下文增强建索文本</summary>
+          <div class="parent-preview-body">{{ c.index_content }}</div>
+        </details>
         <details v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_content" class="parent-preview">
           <summary>查看所属父块全文（{{ c.parent_content.length }} 字）</summary>
           <div class="parent-preview-body">{{ c.parent_content }}</div>
@@ -80,10 +86,20 @@ defineExpose({ open })
 .chunk-card-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 8px;
   font-size: 13px;
   color: #1e293b;
+}
+
+.chunk-title-row,
+.chunk-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .chunk-card-body {
@@ -112,6 +128,21 @@ defineExpose({ open })
   background: #fef3c7;
   color: #b45309;
   font-weight: 600;
+}
+
+.score-pill.page-tag {
+  background: #e0f2fe;
+  color: #0369a1;
+  font-weight: 600;
+}
+
+.score-pill.heading-tag {
+  background: #f3e8ff;
+  color: #6b21a8;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .parent-preview {

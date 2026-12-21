@@ -38,6 +38,7 @@ deploy/
 | Nacos 存储后端 | 内嵌 Derby | 外接 PostgreSQL（`./nacos/custom.properties`） |
 | MinIO 端口（API / Console） | `9000` / `9001` | `29000` / `29001` |
 | SearXNG 端口 | `8088` | `28088` |
+| Rerank 精排端口（`bge-reranker-v2-m3`） | `8082`（`cpu-latest`） | `28082`（`cpu-arm64-latest`） |
 | Crawl4AI 端口（`crawl` profile） | `11235` | `31235` |
 | SkyWalking 端口（`skywalking` profile） | `11800` / `12800` / `18080` | `31800` / `32800` / `38080` |
 | Docker 网络 | Compose 默认网络 | 专用桥接网络 `cudx-net` |
@@ -51,7 +52,7 @@ cd deploy/local
 # 可选：如需自定义端口或凭据
 # cp .env.example .env
 
-docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng
+docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng cudx-rerank
 
 # 可选扩展组件
 # docker compose --profile crawl up -d cudx-crawl4ai
@@ -66,7 +67,7 @@ cp .env.example .env
 # 编辑 .env，填写全部必填强密码、Nacos Base64 密钥（openssl rand -base64 48）、后端密钥与站点域名
 
 # 2.1 启动数据库与缓存中间件，初始化 Nacos PostgreSQL 表结构
-docker compose up -d cudx-postgres cudx-redis cudx-minio cudx-searxng
+docker compose up -d cudx-postgres cudx-redis cudx-minio cudx-searxng cudx-rerank
 docker exec cudx-postgres psql -U cudx -d postgres -c "CREATE DATABASE nacos;"
 docker run --rm --entrypoint cat nacos/nacos-server:v3.3.0 /home/nacos/conf/pg-schema.sql \
   | docker exec -i cudx-postgres psql -U cudx -d nacos -v ON_ERROR_STOP=1

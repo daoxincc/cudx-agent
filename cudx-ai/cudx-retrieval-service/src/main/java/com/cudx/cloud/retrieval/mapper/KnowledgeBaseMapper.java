@@ -14,16 +14,19 @@ import java.util.Map;
 public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
 
     /**
-     * 按租户查询知识库列表并附带文档数与切片总数统计。
+     * 按租户查询知识库列表并附带文档数、切片总数及结构化摄取/检索配置。
      *
      * @param tenantId 租户标识
      * @return 知识库统计列表
      */
     @Select("""
             SELECT kb.id, kb.org_id, kb.user_id, kb.name, kb.description,
-                   kb.embedding_model_id, kb.rerank_model_id, kb.visibility_scope,
+                   kb.embedding_model_id, kb.rerank_model_id, kb.embedding_dim, kb.visibility_scope,
                    kb.chunk_strategy, kb.chunk_delimiter,
-                   kb.chunk_size, kb.chunk_overlap, kb.created_at, kb.updated_at,
+                   kb.chunk_size, kb.chunk_overlap,
+                   kb.ingestion_config::text AS ingestion_config,
+                   kb.retrieval_config::text AS retrieval_config,
+                   kb.created_at, kb.updated_at,
                    (SELECT COUNT(*) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS doc_count,
                    (SELECT COALESCE(SUM(d.chunk_count), 0) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS total_chunks
             FROM retrieval.knowledge_base kb

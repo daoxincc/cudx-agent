@@ -1,16 +1,45 @@
 import { request, uploadFormData } from '../utils/http'
 
+export interface KbIngestionConfig {
+  parseMode?: string
+  enableContextPrefix?: boolean
+  preserveTableHeader?: boolean
+  stripPdfHeaderFooter?: boolean
+}
+
+export interface KbRetrievalConfig {
+  vectorWeight?: number
+  keywordWeight?: number
+  minScoreThreshold?: number
+  adjacentWindow?: number
+  enableRerank?: boolean
+}
+
+export interface RagCapabilityDescriptor {
+  category: string
+  code: string
+  displayName: string
+  description: string
+  available: boolean
+  metadata?: Record<string, unknown>
+}
+
+export type RagCapabilitiesMap = Record<string, RagCapabilityDescriptor[]>
+
 export interface KnowledgeBase {
   id: string
   name: string
   description: string
   embedding_model_id?: string | null
   rerank_model_id?: string | null
+  embedding_dim?: number | null
   visibility_scope?: string
   chunk_strategy?: string
   chunk_delimiter?: string
   chunk_size: number
   chunk_overlap: number
+  ingestion_config?: KbIngestionConfig
+  retrieval_config?: KbRetrievalConfig
   doc_count: number
   total_chunks: number
   created_at: string
@@ -20,9 +49,15 @@ export interface DocumentChunkItem {
   id: string
   chunk_index: number
   content: string
+  index_content?: string | null
   char_count: number
+  token_count?: number
   has_embedding: boolean
+  embedding_dim?: number | null
+  chunk_type?: string
   chunk_mode?: string
+  heading_path?: string | null
+  page_no?: number | null
   parent_index?: number | null
   parent_content?: string | null
   created_at: string
@@ -36,6 +71,10 @@ export interface RagDebugHit {
   urlOrFileName: string
   chunkIndex: number
   chunkMode?: string
+  chunkType?: string
+  headingPath?: string | null
+  pageNo?: number | null
+  adjacentExpanded?: boolean
   parentIndex?: number | null
   matchedChildContent?: string | null
   charCount: number
@@ -58,6 +97,13 @@ export interface RagDebugResponse {
     rerankMs: number
     rerankApplied: boolean
     rerankMessage: string
+    vectorHits?: number
+    keywordHits?: number
+    filteredByThreshold?: number
+    vectorWeight?: number
+    keywordWeight?: number
+    minScoreThreshold?: number
+    adjacentWindow?: number
   }
 }
 
@@ -86,14 +132,17 @@ export interface CitationItem {
 export interface UploadDocResult {
   id: string
   fileName: string
+  parserCode?: string
   chunkStrategy?: string
   chunkCount: number
   embeddedCount?: number
+  embeddingDim?: number | null
   elapsedMs?: number
   parseStatus: string
 }
 
 export const kbApi = {
+  listCapabilities: () => request<RagCapabilitiesMap>('/api/v1/rag/capabilities'),
   listKbs: () => request<KnowledgeBase[]>('/api/v1/kb'),
   createKb: (body: {
     name: string
@@ -104,6 +153,8 @@ export const kbApi = {
     chunkDelimiter?: string
     chunkSize?: number
     chunkOverlap?: number
+    ingestionConfig?: KbIngestionConfig
+    retrievalConfig?: KbRetrievalConfig
   }) => request<{ id: string }>('/api/v1/kb', { method: 'POST', body: JSON.stringify(body) }),
   updateKbConfig: (
     id: string,
@@ -114,6 +165,8 @@ export const kbApi = {
       chunkDelimiter?: string
       chunkSize?: number
       chunkOverlap?: number
+      ingestionConfig?: KbIngestionConfig
+      retrievalConfig?: KbRetrievalConfig
     }
   ) => request<void>(`/api/v1/kb/${id}/config`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteKb: (id: string) => request<void>(`/api/v1/kb/${id}`, { method: 'DELETE' }),
@@ -140,6 +193,15 @@ export const kbApi = {
   },
   searchDocs: (query: string, kbIds?: string[]) =>
     request<CitationItem[]>('/api/v1/search/docs', { method: 'POST', body: JSON.stringify({ query, kbIds, topK: 5 }) }),
-  debugSearchDocs: (body: { query: string; kbIds?: string[]; topK?: number; enableRerank?: boolean; rerankUrl?: string }) =>
-    request<RagDebugResponse>('/api/v1/search/docs/debug', { method: 'POST', body: JSON.stringify(body) })
+  debugSearchDocs: (body: {
+    query: string
+    kbIds?: string[]
+    topK?: number
+    enableRerank?: boolean
+    rerankUrl?: string
+    vectorWeight?: number
+    keywordWeight?: number
+    minScoreThreshold?: number
+    adjacentWindow?: number
+  }) => request<RagDebugResponse>('/api/v1/search/docs/debug', { method: 'POST', body: JSON.stringify(body) })
 }

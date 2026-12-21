@@ -1,0 +1,91 @@
+package com.cudx.cloud.retrieval.constant;
+
+import java.util.Set;
+
+/**
+ * RAG 文档解析、切片与混合检索核心常量定义。
+ */
+public final class RagConstants {
+
+    private RagConstants() {
+    }
+
+    /** 默认目标切片大小（字符/近似 Token 基准） */
+    public static final int DEFAULT_CHUNK_SIZE = 800;
+    /** 最小允许切片大小 */
+    public static final int MIN_CHUNK_SIZE = 150;
+    /** 默认相邻切片重叠长度 */
+    public static final int DEFAULT_CHUNK_OVERLAP = 120;
+    /** 父子分块最小父块大小 */
+    public static final int MIN_PARENT_CHUNK_SIZE = 1200;
+    /** 父子分块最大子块大小 */
+    public static final int MAX_CHILD_CHUNK_SIZE = 400;
+    /** 父子分块最小重叠长度 */
+    public static final int MIN_PARENT_OVERLAP = 120;
+    /** 父子分块最小子块重叠长度 */
+    public static final int MIN_CHILD_OVERLAP = 40;
+    /** Markdown 章节正文最小保留预算 */
+    public static final int MIN_SECTION_BODY_LIMIT = 120;
+    /** Excel 单个表格切片最大数据行数（含表头复写保护） */
+    public static final int MAX_TABLE_ROWS_PER_CHUNK = 25;
+    /** PDF 判定为高频页眉/页脚的最低页面出现比例 */
+    public static final double PDF_HEADER_FOOTER_FREQ_THRESHOLD = 0.6;
+    /** PDF 页眉/页脚候选行的最大长度 */
+    public static final int PDF_HEADER_FOOTER_MAX_LINE_LEN = 80;
+    /** 判定启用 PDF 页眉页脚去噪的最小总页数 */
+    public static final int PDF_HEADER_FOOTER_MIN_PAGES = 3;
+
+    /** RRF 倒数排名融合平滑常数 K（收紧平滑度以放大头部排名区分度，防止尾部双路噪声挤压冠军） */
+    public static final double RRF_K = 20.0;
+    /** 默认语义向量路权重 */
+    public static final double DEFAULT_VECTOR_WEIGHT = 0.75;
+    /** 默认多语言词法路权重 */
+    public static final double DEFAULT_KEYWORD_WEIGHT = 0.25;
+    /** 词法通道置信度平滑饱和基准值（kw / (kw + pivot) 映射到 [0, 1)） */
+    public static final double LEXICAL_CONFIDENCE_PIVOT = 0.6;
+    /** 通道未提供原始分时的默认置信度兜底值 */
+    public static final double DEFAULT_CHANNEL_CONFIDENCE = 0.5;
+    /** 默认相关性最低分阈值（0 表示不截断） */
+    public static final double DEFAULT_MIN_SCORE_THRESHOLD = 0.0;
+    /** 默认 TopK 召回条数 */
+    public static final int DEFAULT_TOP_K = 5;
+    /** 允许的最大 TopK 上限 */
+    public static final int MAX_TOP_K = 20;
+    /** 召回候选池最小条数 */
+    public static final int MIN_CANDIDATE_LIMIT = 12;
+    /** 召回候选池倍率 */
+    public static final int CANDIDATE_POOL_MULTIPLIER = 3;
+    /** 默认邻接窗口扩展半径（0 表示关闭，1 表示前后各扩展 1 个相邻切片） */
+    public static final int DEFAULT_ADJACENT_WINDOW = 0;
+    /** 邻接窗口最大扩展半径 */
+    public static final int MAX_ADJACENT_WINDOW = 2;
+    /** 摘要片段截断最大字符数 */
+    public static final int SNIPPET_MAX_CHARS = 360;
+    /** 词法查询最多保留的查询词数量（防超长问句构造过大 tsquery） */
+    public static final int MAX_LEXICAL_QUERY_TERMS = 24;
+    /** 文本向量化单批大小 */
+    public static final int EMBEDDING_BATCH_SIZE = 16;
+    /** 单段切片送入向量模型的最大字符截断长度 */
+    public static final int EMBEDDING_MAX_INPUT_CHARS = 4000;
+    /** 单条检索查询送入向量模型的最大字符截断长度 */
+    public static final int EMBEDDING_QUERY_MAX_CHARS = 2000;
+    /** 精排服务本地配置缓存过期时间（毫秒） */
+    public static final long MODEL_CONFIG_CACHE_TTL_MS = 60_000L;
+    /** 精排/向量服务解析失败后的短暂负缓存时间（毫秒） */
+    public static final long MODEL_CONFIG_FAIL_CACHE_TTL_MS = 15_000L;
+    /** 已建立数据库 HNSW 局部表达式索引的标准向量维度集合 */
+    public static final Set<Integer> INDEXED_VECTOR_DIMENSIONS = Set.of(768, 1024, 1536);
+
+    /** 默认召回器通道标识：向量语义召回 */
+    public static final String CHANNEL_VECTOR = "VECTOR";
+    /** 默认召回器通道标识：多语言词法召回 */
+    public static final String CHANNEL_LEXICAL = "LEXICAL";
+    /** 默认解析器扩展点编码：本地结构化解析 */
+    public static final String PARSER_LOCAL_STRUCTURED = "LOCAL_STRUCTURED";
+    /** 默认分词器编码：Unicode ICU 多语言分词 */
+    public static final String TOKENIZER_ICU_MULTILINGUAL = "ICU_MULTILINGUAL";
+    /** 默认融合策略编码：加权 RRF */
+    public static final String FUSION_WEIGHTED_RRF = "WEIGHTED_RRF";
+    /** 默认精排扩展编码：动态模型精排 */
+    public static final String RERANK_DYNAMIC = "DYNAMIC_MODEL_RERANK";
+}

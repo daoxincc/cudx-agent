@@ -114,6 +114,28 @@ services:
     networks:
       - cudx-net
 
+  cudx-rerank:
+    image: ${RERANK_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-latest}
+    container_name: cudx-rerank
+    restart: unless-stopped
+    command:
+      - "--model-id"
+      - "${RERANK_MODEL_ID:-BAAI/bge-reranker-v2-m3}"
+      - "--port"
+      - "80"
+      - "--max-batch-tokens"
+      - "${RERANK_MAX_BATCH_TOKENS:-2048}"
+      - "--auto-truncate"
+    environment:
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${RERANK_PORT:-28082}:80"
+    volumes:
+      - cudx_rerank_data:/data
+    networks:
+      - cudx-net
+
   cudx-crawl4ai:
     image: unclecode/crawl4ai:latest
     container_name: cudx-crawl4ai
@@ -165,3 +187,4 @@ volumes:
   cudx_nacos_data:
   cudx_nacos_logs:
   cudx_minio_data:
+  cudx_rerank_data:

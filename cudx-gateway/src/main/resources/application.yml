@@ -65,7 +65,7 @@ spring:
             - id: cudx-retrieval-service
               uri: lb://cudx-retrieval-service
               predicates:
-                - Path=/api/v1/kb/**,/api/v1/docs/**,/api/v1/search/**
+                - Path=/api/v1/kb/**,/api/v1/docs/**,/api/v1/search/**,/api/v1/rag/**
             - id: cudx-audit-service
               uri: lb://cudx-audit-service
               predicates:

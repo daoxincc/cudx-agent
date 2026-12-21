@@ -1,0 +1,27 @@
+# =====================================================================
+# 本地开发 NVIDIA GPU 加速覆盖配置（叠加在 docker-compose.yml 之上）
+# 使用方式：
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d cudx-rerank
+# 说明：
+#   - RTX 50 系列（Blackwell / sm_120）使用 120-latest
+#   - RTX 40 系列（Ada / sm_89）可在 .env 设置 RERANK_GPU_IMAGE=ghcr.io/huggingface/text-embeddings-inference:89-latest
+#   - RTX 30 系列（Ampere / sm_86）可设置 RERANK_GPU_IMAGE=ghcr.io/huggingface/text-embeddings-inference:86-latest
+# =====================================================================
+services:
+  cudx-rerank:
+    image: ${RERANK_GPU_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:120-latest}
+    command:
+      - "--model-id"
+      - "${RERANK_MODEL_ID:-BAAI/bge-reranker-v2-m3}"
+      - "--port"
+      - "80"
+      - "--max-batch-tokens"
+      - "${RERANK_MAX_BATCH_TOKENS:-16384}"
+      - "--auto-truncate"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

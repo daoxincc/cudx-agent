@@ -129,6 +129,8 @@ services:
     environment:
       <<: *common-env
       SEARXNG_BASE_URL: http://cudx-searxng:8080
+      RERANK_BASE_URL: ${RERANK_BASE_URL:-http://cudx-rerank:80/rerank}
+      RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
       RETRIEVAL_STORAGE_DIR: /data/uploads
     volumes:
       - cudx_retrieval_uploads:/data/uploads

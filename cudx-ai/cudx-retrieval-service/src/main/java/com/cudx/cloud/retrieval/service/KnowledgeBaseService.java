@@ -2,6 +2,8 @@ package com.cudx.cloud.retrieval.service;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
+import com.cudx.cloud.retrieval.model.KbIngestionConfig;
+import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -24,6 +26,8 @@ public interface KnowledgeBaseService {
      * @param chunkDelimiter   自定义切块分隔符
      * @param chunkSize        默认切块目标字符数
      * @param chunkOverlap     相邻切块重叠字符数
+     * @param ingestionConfig  结构化摄取配置（可为空，默认自动填充）
+     * @param retrievalConfig  结构化检索配置（可为空，默认自动填充）
      */
     record CreateKbCommand(
             String name,
@@ -33,11 +37,13 @@ public interface KnowledgeBaseService {
             String chunkStrategy,
             String chunkDelimiter,
             Integer chunkSize,
-            Integer chunkOverlap
+            Integer chunkOverlap,
+            KbIngestionConfig ingestionConfig,
+            KbRetrievalConfig retrievalConfig
     ) {}
 
     /**
-     * 更新知识库切块与模型配置命令参数。
+     * 更新知识库切块、模型及摄取/检索配置命令参数。
      *
      * @param embeddingModelId 绑定的向量模型 ID
      * @param rerankModelId    绑定的精排模型 ID
@@ -45,6 +51,8 @@ public interface KnowledgeBaseService {
      * @param chunkDelimiter   自定义切块分隔符
      * @param chunkSize        切块目标字符数
      * @param chunkOverlap     相邻切块重叠字符数
+     * @param ingestionConfig  结构化摄取配置（可为空）
+     * @param retrievalConfig  结构化检索配置（可为空）
      */
     record UpdateKbConfigCommand(
             UUID embeddingModelId,
@@ -52,19 +60,25 @@ public interface KnowledgeBaseService {
             String chunkStrategy,
             String chunkDelimiter,
             Integer chunkSize,
-            Integer chunkOverlap
+            Integer chunkOverlap,
+            KbIngestionConfig ingestionConfig,
+            KbRetrievalConfig retrievalConfig
     ) {}
 
     /**
      * 本地文档 Hybrid RAG 混合检索查询参数。
      *
-     * @param query        用户检索问句或关键词
-     * @param kbIds        限定的知识库 ID 列表
-     * @param docIds       限定的文档 ID 列表
-     * @param sessionId    关联的会话 ID
-     * @param topK         返回的最大结果条数
-     * @param enableRerank 是否启用 Reranker 语义精排
-     * @param rerankUrl    可选的临时覆盖 Reranker 服务地址
+     * @param query             用户检索问句或关键词
+     * @param kbIds             限定的知识库 ID 列表
+     * @param docIds            限定的文档 ID 列表
+     * @param sessionId         关联的会话 ID
+     * @param topK              返回的最大结果条数
+     * @param enableRerank      是否启用精排（为空时自动沿用知识库默认配置）
+     * @param rerankUrl         可选的临时覆盖精排服务地址
+     * @param vectorWeight      可选覆盖的语义向量权重（0~1）
+     * @param keywordWeight     可选覆盖的多语言词法权重（0~1）
+     * @param minScoreThreshold 可选覆盖的最低相关性得分阈值（0~1）
+     * @param adjacentWindow    可选覆盖的邻接窗口扩展半径（0~2）
      */
     record HybridSearchQuery(
             String query,
@@ -72,8 +86,12 @@ public interface KnowledgeBaseService {
             List<UUID> docIds,
             UUID sessionId,
             int topK,
-            boolean enableRerank,
-            String rerankUrl
+            Boolean enableRerank,
+            String rerankUrl,
+            Double vectorWeight,
+            Double keywordWeight,
+            Double minScoreThreshold,
+            Integer adjacentWindow
     ) {}
 
     /**
@@ -92,7 +110,7 @@ public interface KnowledgeBaseService {
     UUID createKnowledgeBase(CreateKbCommand cmd);
 
     /**
-     * 更新指定知识库的默认切块策略与参数。
+     * 更新指定知识库的默认切块策略、模型与检索配置。
      *
      * @param kbId 知识库 ID
      * @param cmd  更新配置命令参数
@@ -130,7 +148,7 @@ public interface KnowledgeBaseService {
     void deleteDocument(UUID docId);
 
     /**
-     * 上传文档并同步执行文本解析、切块、向量化与混合索引入库。
+     * 上传文档并执行结构化解析、切片、上下文增强、多语言分词与向量化建索。
      *
      * @param file 上传的文件对象
      * @param req  上传归属与切块覆盖参数
@@ -139,7 +157,7 @@ public interface KnowledgeBaseService {
     Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req);
 
     /**
-     * 执行本地文档 Hybrid RAG 混合检索（向量 + 全文 + 三元组 RRF 融合及可选精排）。
+     * 执行本地文档 Hybrid RAG 混合检索（返回标准引用条目列表）。
      *
      * @param query 混合检索查询参数
      * @return 命中的引用条目列表

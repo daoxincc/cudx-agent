@@ -1,8 +1,14 @@
 package com.cudx.cloud.retrieval.client;
 
+import com.cudx.cloud.api.admin.client.PlatformAdminClient;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelType;
+import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
+import com.cudx.cloud.retrieval.constant.RagConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -10,99 +16,196 @@ import org.springframework.web.client.RestClient;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 检索精排（Reranker）客户端。
  * <p>
- * 同时兼容两类主流私有化/云端 Rerank HTTP 协议：
- * <ol>
- *     <li><b>TEI（HuggingFace Text Embeddings Inference，如本地 {@code bge-reranker}）</b>：
- *         {@code POST /rerank}，请求体 {@code {"query": "...", "texts": [...]}}，返回 JSON 数组 {@code [{"index":0,"score":0.96}]}；</li>
- *     <li><b>Jina / Cohere / Xinference / SiliconFlow 兼容协议</b>：
- *         {@code POST /v1/rerank}，请求体 {@code {"model":"...","query":"...","documents":[...]}}，返回 {@code {"results":[{"index":0,"relevance_score":0.96}]}}。</li>
- * </ol>
+ * 优先按知识库绑定的 {@code rerankModelId} 或租户默认 {@code RERANK} 模型从模型控制面动态解析配置，
+ * 同时兼容两类主流精排 HTTP 协议（TEI {@code /rerank} 与 Jina / Cohere / Xinference / SiliconFlow {@code /v1/rerank}），
+ * 并保留可选临时地址覆盖与安全 SSRF 校验。
  */
 @Slf4j
 @Service
 public class RerankClient {
 
+    /**
+     * 动态精排请求参数封装（控制方法参数数量 ≤ 4）。
+     *
+     * @param query         用户检索问句
+     * @param documents     候选切片文本列表
+     * @param rerankModelId 知识库绑定的精排模型 ID（可为空）
+     * @param tenantId      租户标识（可为空）
+     * @param overrideUrl   可选的临时覆盖精排服务地址（可为空）
+     */
+    public record RerankRequest(
+            String query,
+            List<String> documents,
+            UUID rerankModelId,
+            String tenantId,
+            String overrideUrl
+    ) {}
+
+    /**
+     * 精排执行结果（含得分映射与实际生效的模型/来源说明）。
+     *
+     * @param scores     候选下标 -> 精排相关度得分（0~1）的映射
+     * @param modelLabel 生效的模型名称或服务端点描述
+     */
+    public record RerankResult(Map<Integer, Double> scores, String modelLabel) {}
+
+    private record CachedModelConfig(ModelRuntimeConfig config, long expiresAt) {}
+
     private final RestClient restClient;
+    private final PlatformAdminClient platformAdminClient;
     private final String defaultRerankUrl;
     private final String defaultRerankModel;
     private final String defaultRerankApiKey;
 
+    /** 动态精排模型配置短周期缓存 */
+    private final Map<String, CachedModelConfig> modelConfigCache = new ConcurrentHashMap<>();
+
     /**
      * 构造检索精排客户端。
      *
+     * @param platformAdminClient 模型控制面内部客户端
      * @param defaultRerankUrl    默认精排服务地址
      * @param defaultRerankModel  默认精排模型名称
      * @param defaultRerankApiKey 默认精排服务鉴权密钥（可为空）
      */
     public RerankClient(
+            PlatformAdminClient platformAdminClient,
             @Value("${cudx.retrieval.rerank-base-url:http://127.0.0.1:8082/rerank}") String defaultRerankUrl,
             @Value("${cudx.retrieval.rerank-model:BAAI/bge-reranker-v2-m3}") String defaultRerankModel,
             @Value("${cudx.retrieval.rerank-api-key:}") String defaultRerankApiKey) {
         this.restClient = RestClient.create();
+        this.platformAdminClient = platformAdminClient;
         this.defaultRerankUrl = defaultRerankUrl;
         this.defaultRerankModel = defaultRerankModel;
         this.defaultRerankApiKey = defaultRerankApiKey;
     }
 
     /**
-     * 对候选文本列表执行语义精排打分。
+     * 兼容旧签名：对候选文本列表执行语义精排打分。
      *
      * @param query       用户检索问句
      * @param documents   候选切片文本列表
-     * @param overrideUrl 可选的本次请求临时覆盖 Rerank URL
-     * @return 候选下标 -> 精排相关度得分（0~1）的映射
+     * @param overrideUrl 可选临时覆盖地址
+     * @return 候选下标 -> 精排得分映射
      */
-    @SuppressWarnings("unchecked")
     public Map<Integer, Double> rerank(String query, List<String> documents, String overrideUrl) {
-        if (documents == null || documents.isEmpty()) {
-            return Map.of();
-        }
-        boolean hasOverride = overrideUrl != null && !overrideUrl.isBlank();
-        String trimmedOverride = hasOverride ? overrideUrl.trim() : null;
-        boolean usingCustomOverride = hasOverride && !trimmedOverride.equals(defaultRerankUrl);
-        String targetUrl = hasOverride ? trimmedOverride : defaultRerankUrl;
-        if (usingCustomOverride) {
-            // 严禁用户传入内网/回环/元数据地址，防止 SSRF 与内网探测
-            targetUrl = UrlSafetyValidator.validateExternalUrl(targetUrl).toString();
-        }
-        boolean isOpenAiLikeV1 = targetUrl.contains("/v1/rerank");
-
-        // 根据目标端点自动选择 TEI 或 Jina/Cohere 兼容请求体
-        Map<String, Object> body = isOpenAiLikeV1
-                ? Map.of("model", defaultRerankModel, "query", query, "documents", documents)
-                : Map.of("query", query, "texts", documents, "truncate", true);
-
-        RestClient.RequestBodySpec req = restClient.post()
-                .uri(targetUrl)
-                .contentType(MediaType.APPLICATION_JSON);
-        // 仅在访问服务端受控默认精排地址时附加服务端 API Key，严禁向自定义地址透传密钥
-        if (!usingCustomOverride && defaultRerankApiKey != null && !defaultRerankApiKey.isBlank()) {
-            req = req.header("Authorization", "Bearer " + defaultRerankApiKey);
-        }
-
-        Object raw = req.body(body).retrieve().body(Object.class);
-        Map<Integer, Double> scoreMap = new HashMap<>();
-
-        if (raw instanceof List<?> list) {
-            // TEI 格式: [{"index": 0, "score": 0.98}, ...]
-            parseScoreEntries(list, scoreMap);
-        } else if (raw instanceof Map<?, ?> map && map.get("results") instanceof List<?> results) {
-            // Jina / Cohere / Xinference 格式: {"results": [{"index": 0, "relevance_score": 0.98}, ...]}
-            parseScoreEntries(results, scoreMap);
-        }
-        return scoreMap;
+        return rerankDynamic(new RerankRequest(query, documents, null, null, overrideUrl)).scores();
     }
 
     /**
-     * 从精排服务返回的得分条目列表中解析候选下标与相关度得分。
+     * 执行动态模型路由的语义精排打分。
      *
-     * @param entries  接口返回的原始得分条目列表
-     * @param scoreMap 用于汇总下标到得分映射的目标 Map
+     * @param req 精排请求参数
+     * @return 精排得分映射与生效模型说明
      */
+    public RerankResult rerankDynamic(RerankRequest req) {
+        if (req == null || req.documents() == null || req.documents().isEmpty()) {
+            return new RerankResult(Map.of(), "");
+        }
+        boolean hasOverride = req.overrideUrl() != null && !req.overrideUrl().isBlank();
+        String trimmedOverride = hasOverride ? req.overrideUrl().trim() : null;
+        boolean usingCustomOverride = hasOverride && !trimmedOverride.equals(defaultRerankUrl);
+
+        String targetUrl;
+        String targetModel;
+        String targetApiKey = null;
+        String modelLabel;
+
+        if (usingCustomOverride) {
+            // 严禁用户传入内网/回环/元数据地址，防止 SSRF 与内网探测，且绝不透传服务端 API Key
+            targetUrl = UrlSafetyValidator.validateExternalUrl(trimmedOverride).toString();
+            targetModel = defaultRerankModel;
+            modelLabel = "自定义精排端点";
+        } else {
+            ModelRuntimeConfig runtimeCfg = resolveRerankConfig(req.rerankModelId(), req.tenantId());
+            if (runtimeCfg != null && runtimeCfg.baseUrl() != null && !runtimeCfg.baseUrl().isBlank()) {
+                String baseUrl = runtimeCfg.baseUrl().trim();
+                UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
+                targetUrl = normalizeRerankEndpoint(baseUrl);
+                targetModel = runtimeCfg.modelName() != null && !runtimeCfg.modelName().isBlank()
+                        ? runtimeCfg.modelName()
+                        : defaultRerankModel;
+                targetApiKey = runtimeCfg.apiKey();
+                modelLabel = targetModel;
+            } else {
+                targetUrl = hasOverride ? trimmedOverride : defaultRerankUrl;
+                targetModel = defaultRerankModel;
+                targetApiKey = defaultRerankApiKey;
+                modelLabel = targetModel;
+            }
+        }
+
+        boolean isOpenAiLikeV1 = targetUrl.contains("/v1/rerank") || targetUrl.contains("/rerank") && targetApiKey != null && !targetApiKey.isBlank();
+        // 对明确包含 /v1/rerank 的端点使用 OpenAI/Cohere/Jina 兼容体；其余默认 TEI 格式
+        boolean useStandardV1Payload = targetUrl.contains("/v1/rerank") || (targetUrl.endsWith("/rerank") && targetModel != null && isOpenAiLikeV1 && !targetUrl.contains("127.0.0.1:8082"));
+        Map<String, Object> body = useStandardV1Payload
+                ? Map.of("model", targetModel, "query", req.query(), "documents", req.documents())
+                : Map.of("query", req.query(), "texts", req.documents(), "truncate", true);
+
+        RestClient.RequestBodySpec httpReq = restClient.post()
+                .uri(targetUrl)
+                .contentType(MediaType.APPLICATION_JSON);
+        if (targetApiKey != null && !targetApiKey.isBlank()) {
+            httpReq = httpReq.header(HttpHeaders.AUTHORIZATION, "Bearer " + targetApiKey);
+        }
+
+        Object raw = httpReq.body(body).retrieve().body(Object.class);
+        Map<Integer, Double> scoreMap = new HashMap<>();
+        if (raw instanceof List<?> list) {
+            parseScoreEntries(list, scoreMap);
+        } else if (raw instanceof Map<?, ?> map && map.get("results") instanceof List<?> results) {
+            parseScoreEntries(results, scoreMap);
+        }
+        return new RerankResult(scoreMap, modelLabel);
+    }
+
+    /**
+     * 从模型控制面解析当前知识库或租户默认精排模型配置（带短周期缓存）。
+     */
+    private ModelRuntimeConfig resolveRerankConfig(UUID rerankModelId, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return null;
+        }
+        String key = tenantId + ":" + (rerankModelId != null ? rerankModelId : "DEFAULT_RERANK");
+        CachedModelConfig cached = modelConfigCache.get(key);
+        long now = System.currentTimeMillis();
+        if (cached != null && cached.expiresAt() > now) {
+            return cached.config();
+        }
+        try {
+            R<ModelRuntimeConfig> resp = rerankModelId != null
+                    ? platformAdminClient.getRuntimeConfig(rerankModelId, tenantId)
+                    : platformAdminClient.getDefaultRuntimeConfigByType(ModelType.RERANK.name(), tenantId);
+            ModelRuntimeConfig cfg = resp != null ? resp.data() : null;
+            modelConfigCache.put(key, new CachedModelConfig(cfg, now + RagConstants.MODEL_CONFIG_CACHE_TTL_MS));
+            return cfg;
+        } catch (Exception ex) {
+            log.debug("动态解析精排模型失败，将回退至默认精排服务: tenantId={}, modelId={}, reason={}",
+                    tenantId, rerankModelId, ex.getMessage());
+            modelConfigCache.put(key, new CachedModelConfig(null, now + RagConstants.MODEL_CONFIG_FAIL_CACHE_TTL_MS));
+            return null;
+        }
+    }
+
+    /** 规范化模型控制面下发的精排服务端点路径。 */
+    private String normalizeRerankEndpoint(String baseUrl) {
+        String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        if (normalized.endsWith("/rerank") || normalized.endsWith("/v1/rerank")) {
+            return normalized;
+        }
+        if (normalized.endsWith("/v1")) {
+            return normalized + "/rerank";
+        }
+        return normalized + "/v1/rerank";
+    }
+
+    /** 从精排服务返回的得分条目列表中解析候选下标与相关度得分。 */
     private void parseScoreEntries(List<?> entries, Map<Integer, Double> scoreMap) {
         for (Object item : entries) {
             if (item instanceof Map<?, ?> m && m.get("index") instanceof Number idxNum) {
