@@ -45,7 +45,7 @@
 
 ### 后端（详见 `.agents/rules/backend-java.md`）
 - **包结构**：`com.cudx.cloud.<module>`（`controller` / `controller/internal` / `service/impl` / `mapper` / `entity` / `dto` / `enums` / `constant` / `client` / `config`），禁止用 `api` 替代 `controller`；仅供内网 `@HttpExchange` 调用的 `*InternalController` 统一置于 `controller/internal/`。
-- **数据库**：**严禁物理外键**；主键统一用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()` + `IdType.INPUT`）；表结构与种子数据同步至 `deploy/postgres/init.sql`；禁止 `SELECT *` 与 `.last("LIMIT ...")`。
+- **数据库**：**严禁物理外键**；主键统一用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()` + `IdType.INPUT`）；表结构与种子数据同步至 `deploy/postgres/init.sql`；禁止 `SELECT *` 与 `.last("LIMIT ...")`；异步回调/状态流转/多方并发写同一行时**严禁** `updateById` 全实体回写，一律用 `mapper.update(null, LambdaUpdateWrapper.set(...))` 定向局部更新防并发覆盖。
 - **P3C 强制项**：方法参数 **≤ 4 个**；`@Transactional(rollbackFor = Exception.class)`；Entity 布尔字段严禁 `is` 前缀；**严禁通配符导入 `import *`**；**严禁空 `catch` 或无日志静默吞异常**；禁止 `catch (Throwable)`；全量中文 Javadoc。
 - **契约、安全与治理**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`；状态/类型等固定字符串必须枚举化（跨服务放 `*-api/enums`，模块内放 `enums`），`0`/`1`/`2` 等业务数字编码必须收敛至 `constant/*Constants` 常量类，严禁散落魔法值；能力发现先按服务元数据过滤（禁止盲目探测）；强制落实 `tenant_id` 与 `DataScopeType` 隔离；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设 TTL；禁止全局禁用 CSRF 与 ReDoS 正则；SSE 须注册三重清理回调。
 
