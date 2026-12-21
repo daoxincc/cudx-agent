@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.common.api.PageResult;
@@ -105,22 +106,38 @@ public class JobLogServiceImpl implements JobLogService {
             return;
         }
 
+        LambdaUpdateWrapper<JobLogEntity> uw = new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, logEntity.getId());
+        boolean hasChanges = false;
         if (request.handleStatus() != null) {
             logEntity.setHandleStatus(request.handleStatus().name());
+            uw.set(JobLogEntity::getHandleStatus, request.handleStatus().name());
+            hasChanges = true;
         }
         if (request.handleStartTime() != null) {
             logEntity.setHandleStartTime(request.handleStartTime());
+            uw.set(JobLogEntity::getHandleStartTime, request.handleStartTime());
+            hasChanges = true;
         }
         if (request.handleEndTime() != null) {
             logEntity.setHandleEndTime(request.handleEndTime());
+            uw.set(JobLogEntity::getHandleEndTime, request.handleEndTime());
+            hasChanges = true;
         }
         if (request.durationMs() != null) {
             logEntity.setDurationMs(request.durationMs());
+            uw.set(JobLogEntity::getDurationMs, request.durationMs());
+            hasChanges = true;
         }
         if (request.handleMsg() != null) {
             logEntity.setHandleMsg(request.handleMsg());
+            uw.set(JobLogEntity::getHandleMsg, request.handleMsg());
+            hasChanges = true;
         }
-        jobLogMapper.updateById(logEntity);
+        // 仅局部更新执行阶段字段，严禁覆盖调度器并发写入的 trigger_status / trigger_msg
+        if (hasChanges) {
+            jobLogMapper.update(null, uw);
+        }
 
         // 失败或超时：优先判断是否仍有剩余重试次数，重试耗尽后发送站内信告警
         if (JobHandleStatus.FAILED.name().equals(logEntity.getHandleStatus())
@@ -149,13 +166,15 @@ public class JobLogServiceImpl implements JobLogService {
         }
         boolean killed = dispatcher.killRemote(entity);
         OffsetDateTime now = OffsetDateTime.now();
-        entity.setHandleStatus(JobHandleStatus.KILLED.name());
-        entity.setHandleEndTime(now);
-        if (entity.getTriggerTime() != null) {
-            entity.setDurationMs(Math.max(0L, Duration.between(entity.getTriggerTime(), now).toMillis()));
-        }
-        entity.setHandleMsg(killed ? "已向执行器下发终止指令并中断执行" : "已人工标记为终止（执行器未响应或任务已结束）");
-        jobLogMapper.updateById(entity);
+        long durationMs = entity.getTriggerTime() != null
+                ? Math.max(0L, Duration.between(entity.getTriggerTime(), now).toMillis()) : 0L;
+        String killMsg = killed ? "已向执行器下发终止指令并中断执行" : "已人工标记为终止（执行器未响应或任务已结束）";
+        jobLogMapper.update(null, new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, entity.getId())
+                .set(JobLogEntity::getHandleStatus, JobHandleStatus.KILLED.name())
+                .set(JobLogEntity::getHandleEndTime, now)
+                .set(JobLogEntity::getDurationMs, durationMs)
+                .set(JobLogEntity::getHandleMsg, killMsg));
         return killed;
     }
 

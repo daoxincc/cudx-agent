@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.scheduler;
 
 import cn.hutool.core.util.IdUtil;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.job.config.CudxJobExecutorMetadataPostProcessor;
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.dto.JobExecuteRequest;
@@ -246,10 +247,7 @@ public class JobDispatcher {
             String baseUrl = instance.getUri().toString();
             try {
                 String ack = postRunRequest(baseUrl, cmd, logEntity, ShardSpec.SINGLE);
-                logEntity.setExecutorAddress(baseUrl);
-                logEntity.setTriggerStatus("SUCCESS");
-                logEntity.setTriggerMsg("FAILOVER 命中节点 " + baseUrl + "：" + ack);
-                jobLogMapper.updateById(logEntity);
+                updateTriggerSuccess(logEntity.getId(), baseUrl, "FAILOVER 命中节点 " + baseUrl + "：" + ack);
                 return logEntity.getId();
             } catch (Exception ex) {
                 log.warn("FAILOVER node {} failed for jobCode={}: {}", baseUrl, job.getJobCode(), ex.getMessage());
@@ -258,13 +256,7 @@ public class JobDispatcher {
         }
 
         String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均触发失败：" + errorTrace;
-        logEntity.setTriggerStatus("FAILED");
-        logEntity.setTriggerMsg(finalErr);
-        logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
-        logEntity.setHandleMsg(finalErr);
-        logEntity.setHandleEndTime(OffsetDateTime.now());
-        logEntity.setDurationMs(0L);
-        jobLogMapper.updateById(logEntity);
+        updateTriggerFailure(logEntity, finalErr);
         alarmService.sendFailureAlarm(job, logEntity, finalErr);
         return logEntity.getId();
     }
@@ -278,22 +270,53 @@ public class JobDispatcher {
 
         try {
             String ack = postRunRequest(baseUrl, cmd, logEntity, shard);
-            logEntity.setTriggerStatus("SUCCESS");
-            logEntity.setTriggerMsg(ack);
-            jobLogMapper.updateById(logEntity);
+            updateTriggerSuccess(logEntity.getId(), baseUrl, ack);
         } catch (Exception ex) {
             String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
             log.warn("Job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), err);
-            logEntity.setTriggerStatus("FAILED");
-            logEntity.setTriggerMsg(err);
-            logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
-            logEntity.setHandleMsg(err);
-            logEntity.setHandleEndTime(OffsetDateTime.now());
-            logEntity.setDurationMs(0L);
-            jobLogMapper.updateById(logEntity);
+            updateTriggerFailure(logEntity, err);
             alarmService.sendFailureAlarm(job, logEntity, err);
         }
         return logEntity.getId();
+    }
+
+    /**
+     * 仅局部更新调度成功相关字段，避免与执行器异步回调并发执行 {@code updateById} 时互相覆盖状态。
+     *
+     * @param logId           执行日志 ID
+     * @param executorAddress 命中的执行器地址
+     * @param triggerMsg      调度受理回执消息
+     */
+    private void updateTriggerSuccess(UUID logId, String executorAddress, String triggerMsg) {
+        jobLogMapper.update(null, new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, logId)
+                .set(JobLogEntity::getExecutorAddress, executorAddress)
+                .set(JobLogEntity::getTriggerStatus, "SUCCESS")
+                .set(JobLogEntity::getTriggerMsg, triggerMsg));
+    }
+
+    /**
+     * 局部更新调度失败状态与终止信息，并同步填充内存对象供告警服务消费。
+     *
+     * @param logEntity 日志实体
+     * @param errorMsg  调度失败原因
+     */
+    private void updateTriggerFailure(JobLogEntity logEntity, String errorMsg) {
+        OffsetDateTime now = OffsetDateTime.now();
+        logEntity.setTriggerStatus("FAILED");
+        logEntity.setTriggerMsg(errorMsg);
+        logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
+        logEntity.setHandleMsg(errorMsg);
+        logEntity.setHandleEndTime(now);
+        logEntity.setDurationMs(0L);
+        jobLogMapper.update(null, new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, logEntity.getId())
+                .set(JobLogEntity::getTriggerStatus, "FAILED")
+                .set(JobLogEntity::getTriggerMsg, errorMsg)
+                .set(JobLogEntity::getHandleStatus, JobHandleStatus.FAILED.name())
+                .set(JobLogEntity::getHandleMsg, errorMsg)
+                .set(JobLogEntity::getHandleEndTime, now)
+                .set(JobLogEntity::getDurationMs, 0L));
     }
 
     private String postRunRequest(String baseUrl, DispatchCommand cmd, JobLogEntity logEntity, ShardSpec shard) {
