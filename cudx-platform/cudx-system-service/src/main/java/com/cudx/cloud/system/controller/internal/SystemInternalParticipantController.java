@@ -35,7 +35,7 @@ import java.util.UUID;
 @Slf4j
 @Hidden
 @RestController
-@RequestMapping("/api/v1/system/internal/participants")
+@RequestMapping("/system/internal/participants")
 public class SystemInternalParticipantController {
 
     private final SysUserMapper userMapper;

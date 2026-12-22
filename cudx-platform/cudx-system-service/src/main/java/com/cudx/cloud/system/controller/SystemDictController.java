@@ -35,7 +35,7 @@ import java.util.UUID;
  */
 @Tag(name = "数据字典管理", description = "维护系统字典类型、字典数据项与 Redis 字典缓存，并提供业务端快速查询接口")
 @RestController
-@RequestMapping("/api/v1/system/dicts")
+@RequestMapping("/system/dicts")
 public class SystemDictController {
 
     private final SystemDictService dictService;

@@ -40,7 +40,7 @@ import java.util.UUID;
  */
 @Tag(name = "站内信通知中心")
 @RestController
-@RequestMapping("/api/v1/notify")
+@RequestMapping("/notify")
 public class NotifyController {
 
     private final NotifyService notifyService;

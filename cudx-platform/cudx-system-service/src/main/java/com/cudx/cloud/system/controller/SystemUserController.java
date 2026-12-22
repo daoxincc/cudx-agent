@@ -28,7 +28,7 @@ import java.util.UUID;
  */
 @Tag(name = "用户管理", description = "用户分页检索、增删改查、角色绑定与权限字典")
 @RestController
-@RequestMapping("/api/v1/system")
+@RequestMapping("/system")
 public class SystemUserController {
 
     private final SystemRbacService rbacService;

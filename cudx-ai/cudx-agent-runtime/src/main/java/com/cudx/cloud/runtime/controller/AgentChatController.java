@@ -43,9 +43,6 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -70,14 +67,14 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Agent 对话与会话管理 REST/SSE 控制器。
+ * Agent SSE 流式对话与运行控制 REST 控制器。
  * <p>
- * 提供会话增删查、历史消息读取、SSE 流式对话（对齐前端 vue-element-plus-x 事件协议）以及运行中任务主动中止。
+ * 提供 SSE 流式对话（对齐前端 vue-element-plus-x 事件协议）以及运行中任务主动中止。
  */
 @Slf4j
-@Tag(name = "智能体对话", description = "会话管理、历史消息查询与 SSE 流式对话")
+@Tag(name = "智能体对话", description = "SSE 流式对话与运行任务控制")
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping("/chat")
 public class AgentChatController {
 
     private final DynamicChatModelFactory modelFactory;
@@ -148,72 +145,8 @@ public class AgentChatController {
             Map<String, Object> promptVariables
     ) {}
 
-    /** 创建会话请求体 */
-    public record CreateSessionRequest(String title, UUID modelId, UUID agentAppId) {}
-
-    /** 更新会话绑定模型请求体 */
-    public record UpdateSessionModelRequest(UUID modelId) {}
-
-    /** 更新会话属性（重命名 / 置顶）请求体 */
-    public record UpdateSessionRequest(String title, Boolean pinned) {}
-
-    /** 获取会话列表 */
-    @GetMapping("/sessions")
-    public R<List<Map<String, Object>>> listSessions() {
-        return R.ok(sessionService.listSessions());
-    }
-
-    /** 创建新会话 */
-    @PostMapping("/sessions")
-    public R<Map<String, Object>> createSession(@RequestBody(required = false) CreateSessionRequest req) {
-        String title = req != null ? req.title() : "新对话";
-        UUID modelId = req != null ? req.modelId() : null;
-        UUID agentAppId = req != null ? req.agentAppId() : null;
-        return R.ok(Map.of("id", sessionService.createSession(title, modelId, agentAppId)));
-    }
-
-    /** 更新指定会话属性（支持重命名与置顶/取消置顶） */
-    @PatchMapping("/sessions/{id}")
-    public R<Void> updateSession(@PathVariable("id") UUID id, @RequestBody UpdateSessionRequest req) {
-        if (req != null) {
-            if (req.title() != null) {
-                sessionService.renameSession(id, req.title());
-            }
-            if (req.pinned() != null) {
-                sessionService.updateSessionPin(id, req.pinned());
-            }
-        }
-        return R.ok();
-    }
-
-    /** 更新指定会话绑定的模型 */
-    @PatchMapping("/sessions/{id}/model")
-    public R<Void> updateSessionModel(@PathVariable("id") UUID id, @RequestBody UpdateSessionModelRequest req) {
-        sessionService.updateSessionModel(id, req.modelId());
-        return R.ok();
-    }
-
-    /** 删除指定会话 */
-    @DeleteMapping("/sessions/{id}")
-    public R<Void> deleteSession(@PathVariable("id") UUID id) {
-        sessionService.deleteSession(id);
-        return R.ok();
-    }
-
-    /** 获取指定会话的历史消息 */
-    @GetMapping("/sessions/{id}/messages")
-    public R<List<Map<String, Object>>> listMessages(@PathVariable("id") UUID id) {
-        return R.ok(sessionService.listMessages(id));
-    }
-
-    /** 获取指定会话的累计 Token 消耗统计（输入 / 输出 / 缓存） */
-    @GetMapping("/sessions/{id}/usage")
-    public R<Map<String, Long>> getSessionUsage(@PathVariable("id") UUID id) {
-        return R.ok(sessionService.getSessionTokenUsage(id));
-    }
-
     /** 主动中止指定 runId 对应的流式生成任务（强校验任务归属，禁止跨用户中止） */
-    @PostMapping("/chat/{runId}/cancel")
+    @PostMapping("/{runId}/cancel")
     public R<Void> cancelRun(@PathVariable("runId") String runId) {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated()) {
@@ -240,7 +173,7 @@ public class AgentChatController {
      * 依次推送 {@code ack}（服务端签收回执）-> {@code meta} -> {@code thought_step} -> {@code text_delta} -> {@code done/error} 事件，
      * 使用 JDK 21 虚拟线程异步驱动并透传 {@link UserContext}，避免阻塞 Web 容器线程。
      */
-    @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamChat(@RequestBody ChatStreamRequest req) {
         final UserContext auditUser = UserContextHolder.get();
         if (auditUser == null || !auditUser.isAuthenticated() || auditUser.tenantId() == null || auditUser.tenantId().isBlank()) {

@@ -32,7 +32,7 @@ import java.util.UUID;
  */
 @Tag(name = "定时任务管理")
 @RestController
-@RequestMapping("/api/v1/jobs")
+@RequestMapping("/jobs")
 public class JobInfoController {
 
     private final JobInfoService jobInfoService;

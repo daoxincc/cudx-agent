@@ -19,7 +19,7 @@ import java.util.UUID;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/notify/internal")
+@RequestMapping("/notify/internal")
 public class NotifyInternalController {
 
     private final NotifyService notifyService;

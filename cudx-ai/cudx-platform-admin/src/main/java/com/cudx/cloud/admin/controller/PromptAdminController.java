@@ -24,7 +24,7 @@ import java.util.UUID;
  */
 @Tag(name = "Prompt 工坊", description = "提示词模板、变量渲染与不可变版本管理")
 @RestController
-@RequestMapping("/api/v1/prompts")
+@RequestMapping("/prompts")
 public class PromptAdminController {
 
     private final PromptService promptService;

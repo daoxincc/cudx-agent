@@ -23,7 +23,7 @@ import java.util.UUID;
  */
 @Tag(name = "组织机构管理", description = "组织机构上下级树形结构维护（自动维护 parentIds 祖先路径）")
 @RestController
-@RequestMapping("/api/v1/system/orgs")
+@RequestMapping("/system/orgs")
 public class SystemOrgController {
 
     private final SystemOrgService orgService;

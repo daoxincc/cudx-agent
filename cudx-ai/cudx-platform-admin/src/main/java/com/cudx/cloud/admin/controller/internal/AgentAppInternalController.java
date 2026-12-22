@@ -19,7 +19,7 @@ import java.util.UUID;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/agents/internal")
+@RequestMapping("/agents/internal")
 public class AgentAppInternalController {
 
     private final AgentAppService agentAppService;

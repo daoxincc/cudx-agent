@@ -117,8 +117,9 @@ com.cudx.cloud.<module>
 
 ### 2.4 接口契约、安全与可观测性
 
-1. **统一响应与 Jackson 3 兼容**：
+1. **统一响应、统一 API 前缀与 Jackson 3 兼容**：
    - 普通接口统一返回 `R<T>`，分页接口统一返回 `PageResult<T>`；
+   - **统一 API 前缀**：`cudx-common` 的 `CommonWebAutoConfiguration` 通过 Spring MVC `PathMatchConfigurer#addPathPrefix` 为 `com.cudx.cloud.` 下所有 Servlet `@RestController` 自动挂载 `/api/v1` 前缀（可通过 `cudx.web.api.*` 配置）。业务 Controller 的 `@RequestMapping` **禁止重复硬编码 `/api/v1`**（直接写领域路径如 `@RequestMapping("/system/dicts")`）；如需协议级根路径或完全自定义路径，标注 `@IgnoreApiPrefix`；如需多版本并存（如 `/api/v2/...`），显式声明以 `/api/` 开头的类级路径即可自动豁免叠加。`cudx-gateway`（WebFlux）控制器不受 Servlet 自动装配影响；
    - Spring Boot 4.x（Jackson 3）默认开启 `FAIL_ON_NULL_FOR_PRIMITIVES`，请求体 `record` 中所有可选布尔/数值字段必须使用包装类型（`Boolean`、`Integer`）。
 2. **内部微服务调用规范（域内 `*-api` + `@HttpExchange` + `@ImportHttpServices`）**：
    - 微服务对外暴露的内部 HTTP 接口按所属领域抽离至对应的域内 API 聚合模块（`cudx-platform/cudx-platform-api/`、`cudx-ai/cudx-ai-api/`、`cudx-biz/cudx-biz-api/`），客户端接口统一放在 **`com.cudx.cloud.api.<service>.client`** 包下并标注 `@HttpExchange("http://<nacos-service-name>/...")`，跨服务 DTO 放在 **`com.cudx.cloud.api.<service>.dto`** 包下（服务提供方与调用方共享同一份 DTO，避免重复定义）；

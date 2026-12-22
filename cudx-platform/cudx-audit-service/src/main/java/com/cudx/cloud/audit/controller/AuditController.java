@@ -35,7 +35,7 @@ import java.util.UUID;
  */
 @Tag(name = "审计中心")
 @RestController
-@RequestMapping("/api/v1/audit")
+@RequestMapping("/audit")
 public class AuditController {
 
     private final AuditService auditService;

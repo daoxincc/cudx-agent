@@ -26,7 +26,7 @@ import java.util.UUID;
  */
 @Tag(name = "外部接口调用日志")
 @RestController
-@RequestMapping("/api/v1/integration/logs")
+@RequestMapping("/integration/logs")
 public class IntegrationLogController {
 
     private final IntegrationService integrationService;

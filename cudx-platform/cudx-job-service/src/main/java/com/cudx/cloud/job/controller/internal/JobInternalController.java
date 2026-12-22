@@ -20,7 +20,7 @@ import java.util.Objects;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/jobs/internal")
+@RequestMapping("/jobs/internal")
 public class JobInternalController {
 
     private final JobLogService jobLogService;

@@ -21,7 +21,7 @@ import java.util.UUID;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/prompts/internal")
+@RequestMapping("/prompts/internal")
 public class PromptInternalController {
 
     private final PromptService promptService;

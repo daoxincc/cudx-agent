@@ -21,7 +21,7 @@ import java.util.UUID;
  */
 @Tag(name = "菜单管理", description = "系统目录、动态路由菜单与按钮权限树管理")
 @RestController
-@RequestMapping("/api/v1/system/menus")
+@RequestMapping("/system/menus")
 public class SystemMenuController {
 
     private final SystemRbacService rbacService;

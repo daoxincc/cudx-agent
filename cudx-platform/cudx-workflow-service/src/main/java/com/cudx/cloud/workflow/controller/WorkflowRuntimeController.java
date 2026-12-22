@@ -36,7 +36,7 @@ import java.util.UUID;
  */
 @Tag(name = "工作流实例与任务")
 @RestController
-@RequestMapping("/api/v1/workflow")
+@RequestMapping("/workflow")
 public class WorkflowRuntimeController {
 
     private final WorkflowRuntimeService runtimeService;

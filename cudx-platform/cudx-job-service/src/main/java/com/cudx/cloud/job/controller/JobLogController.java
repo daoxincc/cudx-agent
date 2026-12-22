@@ -24,7 +24,7 @@ import java.util.UUID;
  */
 @Tag(name = "定时任务执行日志")
 @RestController
-@RequestMapping("/api/v1/jobs/logs")
+@RequestMapping("/jobs/logs")
 public class JobLogController {
 
     private final JobLogService jobLogService;

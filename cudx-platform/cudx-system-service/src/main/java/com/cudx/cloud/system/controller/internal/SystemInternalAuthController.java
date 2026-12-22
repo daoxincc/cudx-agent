@@ -17,7 +17,7 @@ import java.util.UUID;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/system/internal/auth")
+@RequestMapping("/system/internal/auth")
 public class SystemInternalAuthController {
 
     private final SystemRbacService rbacService;

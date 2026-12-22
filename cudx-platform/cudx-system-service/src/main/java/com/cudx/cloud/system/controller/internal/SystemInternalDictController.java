@@ -20,7 +20,7 @@ import java.util.Map;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/system/internal/dicts")
+@RequestMapping("/system/internal/dicts")
 public class SystemInternalDictController {
 
     private final SystemDictService dictService;

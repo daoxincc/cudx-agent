@@ -29,7 +29,7 @@ import java.util.UUID;
  */
 @Tag(name = "外部系统连接器管理")
 @RestController
-@RequestMapping("/api/v1/integration/systems")
+@RequestMapping("/integration/systems")
 public class IntegrationSystemController {
 
     private final IntegrationService integrationService;

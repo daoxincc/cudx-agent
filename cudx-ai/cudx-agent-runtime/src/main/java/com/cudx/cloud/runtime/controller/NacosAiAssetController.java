@@ -24,7 +24,7 @@ import java.util.Map;
  */
 @Tag(name = "技能中心", description = "已授权技能列表、详情与提示词目录")
 @RestController
-@RequestMapping("/api/v1/ai-registry")
+@RequestMapping("/ai-registry")
 public class NacosAiAssetController {
 
     private final NacosAiRegistryClient registryClient;

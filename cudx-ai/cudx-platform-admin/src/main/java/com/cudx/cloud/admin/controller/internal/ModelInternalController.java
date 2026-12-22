@@ -18,7 +18,7 @@ import java.util.UUID;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/models/internal")
+@RequestMapping("/models/internal")
 public class ModelInternalController {
 
     private final ModelAdminService modelAdminService;

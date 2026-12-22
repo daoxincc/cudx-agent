@@ -20,11 +20,11 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 企业级 Agent 应用管理与角色资产授权 REST 控制器。
+ * 企业级 Agent 应用管理 REST 控制器。
  */
-@Tag(name = "Agent 应用管理", description = "多 Agent 应用定义、草稿调试、版本发布与角色可见性授权")
+@Tag(name = "Agent 应用管理", description = "多 Agent 应用定义、草稿调试与版本发布")
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping("/agents")
 public class AgentAppController {
 
     private final AgentAppService agentAppService;
@@ -64,26 +64,23 @@ public class AgentAppController {
             List<String> suggestedQuestions
     ) {}
 
-    /** 更新资产角色授权请求体 */
-    public record UpdateGrantsRequest(List<String> roleCodes) {}
-
     /** 查询 Agent 应用管理列表 */
     @Operation(summary = "查询 Agent 应用列表")
-    @GetMapping("/agents")
+    @GetMapping
     public R<List<Map<String, Object>>> listApps(@RequestParam(value = "keyword", required = false) String keyword) {
         return R.ok(agentAppService.listApps(keyword));
     }
 
     /** 查询当前用户在工作台可用的已发布 Agent 应用列表 */
     @Operation(summary = "查询工作台可用 Agent 应用")
-    @GetMapping("/agents/workspace")
+    @GetMapping("/workspace")
     public R<List<Map<String, Object>>> listWorkspaceApps() {
         return R.ok(agentAppService.listWorkspaceApps());
     }
 
     /** 查询指定 Agent 应用详情（含草稿、版本历史与授权角色） */
     @Operation(summary = "查询 Agent 应用详情")
-    @GetMapping("/agents/{id}")
+    @GetMapping("/{id}")
     public R<Map<String, Object>> getAppDetail(@PathVariable("id") UUID id) {
         return R.ok(agentAppService.getAppDetail(id));
     }
@@ -91,7 +88,7 @@ public class AgentAppController {
     /** 新建 Agent 应用 */
     @Operation(summary = "新建 Agent 应用")
     @RequirePermission("agent:manage")
-    @PostMapping("/agents")
+    @PostMapping
     public R<Map<String, Object>> createApp(@RequestBody SaveAppRequest req) {
         UUID id = agentAppService.createApp(new AgentAppService.SaveAppCommand(
                 req.appCode(), req.name(), req.icon(), req.description(), req.mode(), req.visibility(), req.status()));
@@ -101,7 +98,7 @@ public class AgentAppController {
     /** 编辑 Agent 应用基础信息 */
     @Operation(summary = "编辑 Agent 应用基础信息")
     @RequirePermission("agent:manage")
-    @PutMapping("/agents/{id}")
+    @PutMapping("/{id}")
     public R<Void> updateAppMeta(@PathVariable("id") UUID id, @RequestBody SaveAppRequest req) {
         agentAppService.updateAppMeta(id, new AgentAppService.SaveAppCommand(
                 req.appCode(), req.name(), req.icon(), req.description(), req.mode(), req.visibility(), req.status()));
@@ -111,7 +108,7 @@ public class AgentAppController {
     /** 保存 Agent 应用草稿配置 */
     @Operation(summary = "保存 Agent 应用草稿配置")
     @RequirePermission("agent:manage")
-    @PutMapping("/agents/{id}/draft")
+    @PutMapping("/{id}/draft")
     public R<Void> saveDraft(@PathVariable("id") UUID id, @RequestBody SaveDraftRequest req) {
         agentAppService.saveDraft(id, new AgentAppService.SaveDraftCommand(
                 req.modelDefinitionId(),
@@ -132,7 +129,7 @@ public class AgentAppController {
     /** 发布 Agent 应用新版本 */
     @Operation(summary = "发布 Agent 应用新版本")
     @RequirePermission("agent:manage")
-    @PostMapping("/agents/{id}/publish")
+    @PostMapping("/{id}/publish")
     public R<Map<String, Object>> publishApp(@PathVariable("id") UUID id) {
         return R.ok(agentAppService.publishApp(id));
     }
@@ -140,28 +137,9 @@ public class AgentAppController {
     /** 删除 Agent 应用 */
     @Operation(summary = "删除 Agent 应用")
     @RequirePermission("agent:manage")
-    @DeleteMapping("/agents/{id}")
+    @DeleteMapping("/{id}")
     public R<Void> deleteApp(@PathVariable("id") UUID id) {
         agentAppService.deleteApp(id);
-        return R.ok();
-    }
-
-    /** 查询指定资产已授权的角色列表 */
-    @Operation(summary = "查询资产已授权角色")
-    @GetMapping("/grants/{assetType}/{assetId}")
-    public R<List<String>> listAssetGrants(@PathVariable("assetType") String assetType,
-                                           @PathVariable("assetId") String assetId) {
-        return R.ok(agentAppService.listAssetGrantRoles(assetType, assetId));
-    }
-
-    /** 更新指定资产的角色授权白名单 */
-    @Operation(summary = "更新资产角色授权")
-    @RequirePermission("agent:manage")
-    @PutMapping("/grants/{assetType}/{assetId}")
-    public R<Void> updateAssetGrants(@PathVariable("assetType") String assetType,
-                                     @PathVariable("assetId") String assetId,
-                                     @RequestBody UpdateGrantsRequest req) {
-        agentAppService.updateAssetGrants(assetType, assetId, req != null ? req.roleCodes() : List.of());
         return R.ok();
     }
 }

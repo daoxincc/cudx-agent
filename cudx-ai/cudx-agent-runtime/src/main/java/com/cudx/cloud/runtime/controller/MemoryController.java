@@ -24,7 +24,7 @@ import java.util.UUID;
  */
 @Tag(name = "长期记忆管理", description = "用户个人长期记忆的查询、新增、编辑与删除")
 @RestController
-@RequestMapping("/api/v1/memories")
+@RequestMapping("/memories")
 public class MemoryController {
 
     private final MemoryService memoryService;

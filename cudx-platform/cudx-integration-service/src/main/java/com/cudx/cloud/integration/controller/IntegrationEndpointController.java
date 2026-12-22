@@ -33,7 +33,7 @@ import java.util.UUID;
  */
 @Tag(name = "外部接口定义管理")
 @RestController
-@RequestMapping("/api/v1/integration/endpoints")
+@RequestMapping("/integration/endpoints")
 public class IntegrationEndpointController {
 
     private final IntegrationService integrationService;

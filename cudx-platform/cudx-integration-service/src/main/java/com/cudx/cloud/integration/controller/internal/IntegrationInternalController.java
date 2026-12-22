@@ -22,7 +22,7 @@ import java.util.List;
  */
 @Tag(name = "外部接口内部代理")
 @RestController
-@RequestMapping("/api/v1/integration/internal")
+@RequestMapping("/integration/internal")
 public class IntegrationInternalController {
 
     private final IntegrationService integrationService;

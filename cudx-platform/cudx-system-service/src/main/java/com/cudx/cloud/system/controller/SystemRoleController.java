@@ -24,7 +24,7 @@ import java.util.UUID;
  */
 @Tag(name = "角色授权", description = "角色管理、功能权限授权与 Agent 技能白名单授权")
 @RestController
-@RequestMapping("/api/v1/roles")
+@RequestMapping("/roles")
 public class SystemRoleController {
 
     private final SystemRbacService rbacService;

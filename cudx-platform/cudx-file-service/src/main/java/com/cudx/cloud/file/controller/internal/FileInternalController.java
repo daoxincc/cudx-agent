@@ -24,7 +24,7 @@ import java.util.Map;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/files/internal/relations")
+@RequestMapping("/files/internal/relations")
 public class FileInternalController {
 
     private final FileBizRelationService relationService;

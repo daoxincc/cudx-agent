@@ -24,7 +24,7 @@ import java.util.Objects;
  * 在内网通过 Nacos 实例直连调用；外网访问已被网关 {@code blocked-internal-paths} 拦截。
  */
 @RestController
-@RequestMapping("/api/v1/job-executor")
+@RequestMapping("/job-executor")
 public class CudxJobExecutorController {
 
     private final JobExecutionEngine executionEngine;

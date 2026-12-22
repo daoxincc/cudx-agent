@@ -40,7 +40,7 @@ import java.util.UUID;
  */
 @Tag(name = "文件存储服务")
 @RestController
-@RequestMapping("/api/v1/files")
+@RequestMapping("/files")
 public class FileController {
 
     private final FileStorageService fileStorageService;

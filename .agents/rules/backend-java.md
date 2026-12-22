@@ -37,7 +37,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 - **中文 Javadoc**：所有接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
 
 ## 4. 契约、跨服务调用、安全与审计
-- **统一响应 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `message()`），分页返回 `PageResult<T>`；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。
+- **统一响应、统一 API 前缀 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `message()`），分页返回 `PageResult<T>`；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 前缀（`cudx.web.api.*`），**严禁在业务 Controller 中重复硬编码 `/api/v1`**（协议根路径或自定义前缀用 `@IgnoreApiPrefix`，`v2` 显式写 `/api/v2/...` 自动豁免）；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。
 - **内部跨服务调用与能力发现**：抽离至域内 `cudx-*-api`（`com.cudx.cloud.api.<service>.client` + `@HttpExchange`），由 `cudx-common` 自动扫描注入，禁止手写内部服务的 `RestClient` 样板代码（调用外部动态地址服务除外）；调度/编排服务严禁向全量微服务盲目发探测请求，必须通过 `EnvironmentPostProcessor` 注入服务元数据并在调用前过滤。
 - **多租户、数据权限与缓存**：业务读写必须强制绑定 `UserContextHolder.get().tenantId()` 与 `DataScopeType` 过滤，严禁信任前端传入的身份参数；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设置合理 TTL，禁止生产使用 `KEYS *`。
 - **鉴权、安全与审计**：受控接口标注 `@RequirePermission`；内部回调路径须配置到网关 `blocked-internal-paths`；有状态表单登录必须保留 CSRF 防护（禁止全局 `csrf().disable()`）；正则防 ReDoS 且 Unicode 场景加 `Pattern.UNICODE_CASE`；动态表名/列名须白名单校验；关键数据变更接入 `AuditReporter.recordDataChange`（或 `@DataChangeAudit`）；Controller 标注 `@Tag`、`@Operation`；核心逻辑补齐无外部依赖的 JUnit 5 单元测试。

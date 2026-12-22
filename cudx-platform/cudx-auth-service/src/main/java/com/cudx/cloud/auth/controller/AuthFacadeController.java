@@ -24,7 +24,7 @@ import java.util.UUID;
  */
 @Tag(name = "OAuth2 认证中心", description = "标准 OAuth2 令牌签发、刷新、注销与在线会话管理")
 @RestController
-@RequestMapping("/api/v1/auth")
+@RequestMapping("/auth")
 public class AuthFacadeController {
 
     private final AuthFacadeService authFacadeService;

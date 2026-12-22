@@ -32,7 +32,7 @@ import java.util.UUID;
  */
 @Tag(name = "工作流定义管理")
 @RestController
-@RequestMapping("/api/v1/workflow/definitions")
+@RequestMapping("/workflow/definitions")
 public class WorkflowDefinitionController {
 
     private final WorkflowDefinitionService definitionService;

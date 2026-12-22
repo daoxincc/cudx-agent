@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @Hidden
 @RestController
-@RequestMapping("/api/v1/ai/internal")
+@RequestMapping("/ai/internal")
 public class AiExecutionInternalController {
 
     private final UnifiedAiExecutionService executionService;

@@ -26,7 +26,7 @@ import java.util.UUID;
  */
 @Tag(name = "模型管理", description = "模型提供商与模型配置全生命周期治理")
 @RestController
-@RequestMapping("/api/v1/models")
+@RequestMapping("/models")
 public class ModelAdminController {
 
     private final ModelAdminService modelAdminService;

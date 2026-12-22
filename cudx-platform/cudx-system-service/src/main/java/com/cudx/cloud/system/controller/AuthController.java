@@ -18,7 +18,7 @@ import java.util.UUID;
  */
 @Tag(name = "认证管理", description = "登录认证、当前用户信息与修改密码")
 @RestController
-@RequestMapping("/api/v1/auth")
+@RequestMapping("/auth")
 public class AuthController {
 
     private final SystemRbacService rbacService;

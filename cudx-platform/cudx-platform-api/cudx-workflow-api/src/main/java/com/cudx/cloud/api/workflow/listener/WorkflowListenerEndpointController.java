@@ -23,7 +23,7 @@ import java.util.Map;
  * 任意业务微服务引入 {@code cudx-workflow-api} 并注册 {@link WorkflowEventListener} Bean 后自动生效。
  */
 @RestController
-@RequestMapping("/api/v1/workflow-listener")
+@RequestMapping("/workflow-listener")
 public class WorkflowListenerEndpointController {
 
     private static final Logger log = LoggerFactory.getLogger(WorkflowListenerEndpointController.class);

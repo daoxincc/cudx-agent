@@ -26,7 +26,7 @@ import java.util.UUID;
  */
 @Tag(name = "工作流业务监听")
 @RestController
-@RequestMapping("/api/v1/workflow/listeners")
+@RequestMapping("/workflow/listeners")
 public class WorkflowListenerController {
 
     private final WorkflowListenerDispatcher dispatcher;
