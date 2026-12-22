@@ -98,6 +98,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setName(cmd.name().trim());
         entity.setProviderType(ModelProviderType.parseOrDefault(cmd.providerType()).name());
         entity.setBaseUrl(cmd.baseUrl().trim());
+        entity.setHealthCheckPath(normalizeHealthCheckPath(cmd.healthCheckPath()));
         entity.setApiKey(SecretCryptoUtil.encrypt(cmd.apiKey(), secretMasterKey));
         entity.setTimeoutMs(normalizePositive(cmd.timeoutMs(), DEFAULT_TIMEOUT_MS));
         entity.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
@@ -121,6 +122,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setName(cmd.name().trim());
         existing.setProviderType(ModelProviderType.parseOrDefault(cmd.providerType()).name());
         existing.setBaseUrl(cmd.baseUrl().trim());
+        existing.setHealthCheckPath(normalizeHealthCheckPath(cmd.healthCheckPath()));
         if (cmd.apiKey() != null && !cmd.apiKey().isBlank()) {
             existing.setApiKey(SecretCryptoUtil.encrypt(cmd.apiKey().trim(), secretMasterKey));
         }
@@ -155,7 +157,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         String baseUrl = provider.getBaseUrl().trim();
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        String probeUrl = resolveProbeUrl(normalized, provider.getProviderType());
+        String probeUrl = resolveProbeUrl(normalized, provider.getProviderType(), provider.getHealthCheckPath());
         String plainApiKey = SecretCryptoUtil.decrypt(provider.getApiKey(), secretMasterKey);
 
         long start = System.currentTimeMillis();
@@ -387,7 +389,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         String baseUrl = provider.getBaseUrl().trim();
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        String endpointUrl = resolveProbeUrl(normalized, provider.getProviderType());
+        String endpointUrl = resolveModelsUrl(normalized, provider.getProviderType());
         String plainApiKey = SecretCryptoUtil.decrypt(provider.getApiKey(), secretMasterKey);
 
         Map<String, Object> response;
@@ -571,12 +573,38 @@ public class ModelAdminServiceImpl implements ModelAdminService {
             throw BusinessException.badRequest("服务基础地址不能为空");
         }
         UrlSafetyValidator.validateControlledEndpointUrl(cmd.baseUrl());
+        normalizeHealthCheckPath(cmd.healthCheckPath());
     }
 
     /**
-     * 根据供应商协议类型构造轻量探活地址。
+     * 规范化并校验可选自定义健康检查相对路径（防路径穿越与绝对 URL 注入）。
      */
-    private String resolveProbeUrl(String normalizedBaseUrl, String providerType) {
+    private String normalizeHealthCheckPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return null;
+        }
+        String trimmed = rawPath.trim();
+        if (trimmed.contains("://") || trimmed.startsWith("//") || trimmed.contains("..")
+                || trimmed.contains(" ") || trimmed.contains("\r") || trimmed.contains("\n")) {
+            throw BusinessException.badRequest("自定义探活路径必须为合法相对路径，例如 /health 或 /v1/models");
+        }
+        return trimmed.startsWith("/") ? trimmed : "/" + trimmed;
+    }
+
+    /**
+     * 根据供应商协议类型与可选自定义探活路径构造轻量探活地址。
+     */
+    private String resolveProbeUrl(String normalizedBaseUrl, String providerType, String customHealthPath) {
+        String normalizedCustom = normalizeHealthCheckPath(customHealthPath);
+        if (normalizedCustom != null) {
+            String root = ModelProviderType.TEI.name().equalsIgnoreCase(providerType)
+                    ? stripTeiEndpointSuffix(normalizedBaseUrl)
+                    : normalizedBaseUrl;
+            return root + normalizedCustom;
+        }
+        if (ModelProviderType.TEI.name().equalsIgnoreCase(providerType)) {
+            return stripTeiEndpointSuffix(normalizedBaseUrl) + "/health";
+        }
         if (ModelProviderType.OLLAMA.name().equalsIgnoreCase(providerType)) {
             return normalizedBaseUrl + "/api/tags";
         }
@@ -584,6 +612,29 @@ public class ModelAdminServiceImpl implements ModelAdminService {
             return normalizedBaseUrl + "/models";
         }
         return normalizedBaseUrl + "/v1/models";
+    }
+
+    /**
+     * 根据供应商协议类型构造远程模型清单查询地址。
+     */
+    private String resolveModelsUrl(String normalizedBaseUrl, String providerType) {
+        if (ModelProviderType.TEI.name().equalsIgnoreCase(providerType)) {
+            return stripTeiEndpointSuffix(normalizedBaseUrl) + "/info";
+        }
+        return resolveProbeUrl(normalizedBaseUrl, providerType, null);
+    }
+
+    /**
+     * 去除 TEI 服务基础地址尾部冗余的 {@code /rerank}、{@code /v1/rerank} 或 {@code /embed} 路径，
+     * 便于拼接 {@code /health} 与 {@code /info}。
+     */
+    private String stripTeiEndpointSuffix(String normalizedBaseUrl) {
+        for (String suffix : List.of("/v1/rerank", "/rerank", "/embed")) {
+            if (normalizedBaseUrl.endsWith(suffix)) {
+                return normalizedBaseUrl.substring(0, normalizedBaseUrl.length() - suffix.length());
+            }
+        }
+        return normalizedBaseUrl;
     }
 
     /**
@@ -613,7 +664,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     }
 
     /**
-     * 解析远程供应商返回的模型清单，兼容 OpenAI {@code data[]} 与 Ollama {@code models[]} 结构。
+     * 解析远程供应商返回的模型清单，兼容 OpenAI {@code data[]}、Ollama {@code models[]} 与 TEI {@code /info} 结构。
      */
     private Map<String, RemoteModelItem> parseRemoteModels(
             String providerType,
@@ -622,6 +673,17 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     ) {
         Map<String, RemoteModelItem> result = new LinkedHashMap<>();
         if (response == null) {
+            return result;
+        }
+        if (ModelProviderType.TEI.name().equalsIgnoreCase(providerType)) {
+            Object rawModelId = response.get("model_id") != null ? response.get("model_id") : response.get("id");
+            if (rawModelId instanceof String idStr && !idStr.isBlank()) {
+                String modelName = idStr.trim();
+                String modelType = resolveTeiModelType(response, modelName);
+                result.putIfAbsent(modelName, new RemoteModelItem(
+                        modelName, modelName, modelType, false, false,
+                        "tei", existingNames.contains(modelName)));
+            }
             return result;
         }
         boolean isOllama = ModelProviderType.OLLAMA.name().equalsIgnoreCase(providerType);
@@ -679,6 +741,25 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 || lowerName.startsWith("o1")
                 || lowerName.startsWith("o3")
                 || lowerName.startsWith("o4");
+    }
+
+    /**
+     * 从 TEI 服务的 {@code /info} 元信息中识别模型用途类型（支持 {@code EMBEDDING} 与 {@code RERANK}）。
+     */
+    private String resolveTeiModelType(Map<String, Object> info, String modelName) {
+        if (info.get("model_type") instanceof Map<?, ?> typeMap) {
+            if (typeMap.containsKey("reranker") || typeMap.containsKey("classifier")) {
+                return ModelType.RERANK.name();
+            }
+            if (typeMap.containsKey("embedding")) {
+                return ModelType.EMBEDDING.name();
+            }
+        }
+        String lowerName = modelName.toLowerCase();
+        if (lowerName.contains("embed") && !lowerName.contains("rerank")) {
+            return ModelType.EMBEDDING.name();
+        }
+        return ModelType.RERANK.name();
     }
 
     /**

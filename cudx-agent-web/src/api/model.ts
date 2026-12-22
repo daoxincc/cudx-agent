@@ -4,7 +4,7 @@ export interface ModelDefinition {
   id: string
   provider_id: string
   provider_name: string
-  provider_type: 'OPENAI_COMPATIBLE' | 'OLLAMA'
+  provider_type: 'OPENAI_COMPATIBLE' | 'OLLAMA' | 'TEI'
   base_url: string
   model_name: string
   display_name: string
@@ -25,8 +25,9 @@ export interface ModelDefinition {
 export interface ModelProvider {
   id: string
   name: string
-  provider_type: 'OPENAI_COMPATIBLE' | 'OLLAMA'
+  provider_type: 'OPENAI_COMPATIBLE' | 'OLLAMA' | 'TEI'
   base_url: string
+  health_check_path?: string | null
   api_key_masked: string
   timeout_ms: number
   max_retries: number
@@ -39,6 +40,7 @@ export interface SaveProviderPayload {
   name: string
   providerType: string
   baseUrl: string
+  healthCheckPath?: string
   apiKey: string
   timeoutMs?: number
   maxRetries?: number

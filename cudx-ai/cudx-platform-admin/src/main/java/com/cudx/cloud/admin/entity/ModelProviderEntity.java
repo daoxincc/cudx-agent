@@ -22,11 +22,13 @@ public class ModelProviderEntity {
     private String tenantId;
     /** 供应商名称 */
     private String name;
-    /** 协议类型（OPENAI_COMPATIBLE / OLLAMA） */
+    /** 协议类型（OPENAI_COMPATIBLE / OLLAMA / TEI） */
     private String providerType;
     /** 服务基础地址 */
     private String baseUrl;
-    /** 访问密钥（Ollama 可为空，静态加密存储） */
+    /** 可选自定义健康检查相对路径（如 /health、/healthz；为空时按协议默认探测） */
+    private String healthCheckPath;
+    /** 访问密钥（本地服务可为空，静态加密存储） */
     private String apiKey;
     /** 请求超时时间（毫秒） */
     private Integer timeoutMs;

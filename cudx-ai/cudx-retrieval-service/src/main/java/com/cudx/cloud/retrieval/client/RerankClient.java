@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.client;
 
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
@@ -116,6 +117,7 @@ public class RerankClient {
         String targetModel;
         String targetApiKey = null;
         String modelLabel;
+        ModelProviderType targetProviderType = null;
 
         if (usingCustomOverride) {
             // 严禁用户传入内网/回环/元数据地址，防止 SSRF 与内网探测，且绝不透传服务端 API Key
@@ -127,7 +129,8 @@ public class RerankClient {
             if (runtimeCfg != null && runtimeCfg.baseUrl() != null && !runtimeCfg.baseUrl().isBlank()) {
                 String baseUrl = runtimeCfg.baseUrl().trim();
                 UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
-                targetUrl = normalizeRerankEndpoint(baseUrl);
+                targetProviderType = runtimeCfg.providerType();
+                targetUrl = normalizeRerankEndpoint(baseUrl, targetProviderType);
                 targetModel = runtimeCfg.modelName() != null && !runtimeCfg.modelName().isBlank()
                         ? runtimeCfg.modelName()
                         : defaultRerankModel;
@@ -141,9 +144,12 @@ public class RerankClient {
             }
         }
 
-        boolean isOpenAiLikeV1 = targetUrl.contains("/v1/rerank") || targetUrl.contains("/rerank") && targetApiKey != null && !targetApiKey.isBlank();
-        // 对明确包含 /v1/rerank 的端点使用 OpenAI/Cohere/Jina 兼容体；其余默认 TEI 格式
-        boolean useStandardV1Payload = targetUrl.contains("/v1/rerank") || (targetUrl.endsWith("/rerank") && targetModel != null && isOpenAiLikeV1 && !targetUrl.contains("127.0.0.1:8082"));
+        boolean isTeiService = targetProviderType == ModelProviderType.TEI;
+        boolean isOpenAiLikeV1 = !isTeiService
+                && (targetUrl.contains("/v1/rerank") || targetUrl.contains("/rerank") && targetApiKey != null && !targetApiKey.isBlank());
+        // TEI 协议强制使用 {query, texts, truncate} 请求体；其余对 /v1/rerank 走标准兼容体
+        boolean useStandardV1Payload = !isTeiService
+                && (targetUrl.contains("/v1/rerank") || (targetUrl.endsWith("/rerank") && targetModel != null && isOpenAiLikeV1 && !targetUrl.contains("127.0.0.1:8082")));
         Map<String, Object> body = useStandardV1Payload
                 ? Map.of("model", targetModel, "query", req.query(), "documents", req.documents())
                 : Map.of("query", req.query(), "texts", req.documents(), "truncate", true);
@@ -194,10 +200,13 @@ public class RerankClient {
     }
 
     /** 规范化模型控制面下发的精排服务端点路径。 */
-    private String normalizeRerankEndpoint(String baseUrl) {
+    private String normalizeRerankEndpoint(String baseUrl, ModelProviderType providerType) {
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         if (normalized.endsWith("/rerank") || normalized.endsWith("/v1/rerank")) {
             return normalized;
+        }
+        if (providerType == ModelProviderType.TEI) {
+            return normalized + "/rerank";
         }
         if (normalized.endsWith("/v1")) {
             return normalized + "/rerank";

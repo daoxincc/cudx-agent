@@ -16,17 +16,19 @@ public interface ModelAdminService {
     /**
      * 新增或更新模型供应商命令参数。
      *
-     * @param name         供应商名称
-     * @param providerType 协议类型（OPENAI_COMPATIBLE / OLLAMA）
-     * @param baseUrl      服务基础地址
-     * @param apiKey       访问密钥（编辑时为空表示保持原密钥不变）
-     * @param timeoutMs    请求超时毫秒数（可为空，默认 30000）
-     * @param maxRetries   失败最大重试次数（可为空，默认 2）
+     * @param name            供应商名称
+     * @param providerType    协议类型（OPENAI_COMPATIBLE / OLLAMA / TEI）
+     * @param baseUrl         服务基础地址
+     * @param healthCheckPath 可选自定义健康检查相对路径（留空按协议默认探测）
+     * @param apiKey          访问密钥（编辑时为空表示保持原密钥不变）
+     * @param timeoutMs       请求超时毫秒数（可为空，默认 30000）
+     * @param maxRetries      失败最大重试次数（可为空，默认 2）
      */
     record SaveProviderCommand(
             String name,
             String providerType,
             String baseUrl,
+            String healthCheckPath,
             String apiKey,
             Integer timeoutMs,
             Integer maxRetries

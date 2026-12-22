@@ -124,6 +124,12 @@ function healthTagType(status?: string) {
   return 'info'
 }
 
+function providerTypeLabel(type?: string) {
+  if (type === 'OLLAMA') return 'Ollama 协议'
+  if (type === 'TEI') return 'TEI 协议'
+  return 'OpenAI 兼容'
+}
+
 function formatPrice(row: ModelDefinition) {
   const inP = Number(row.input_price_per_1k || 0)
   const outP = Number(row.output_price_per_1k || 0)
@@ -156,7 +162,11 @@ onMounted(loadData)
         row-key="id"
       >
         <el-table-column prop="name" label="名称" min-width="150" />
-        <el-table-column prop="provider_type" label="协议类型" width="160" />
+        <el-table-column prop="provider_type" label="协议类型" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ providerTypeLabel(row.provider_type) }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="base_url" label="服务地址" min-width="220" show-overflow-tooltip />
         <el-table-column label="健康状态" width="110">
           <template #default="{ row }">

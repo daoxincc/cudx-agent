@@ -45,6 +45,7 @@ public class ModelAdminController {
             String name,
             String providerType,
             String baseUrl,
+            String healthCheckPath,
             String apiKey,
             Integer timeoutMs,
             Integer maxRetries
@@ -230,7 +231,8 @@ public class ModelAdminController {
     /** 将请求体转换为供应商保存命令。 */
     private ModelAdminService.SaveProviderCommand toProviderCommand(SaveProviderRequest req) {
         return new ModelAdminService.SaveProviderCommand(
-                req.name(), req.providerType(), req.baseUrl(), req.apiKey(), req.timeoutMs(), req.maxRetries());
+                req.name(), req.providerType(), req.baseUrl(), req.healthCheckPath(),
+                req.apiKey(), req.timeoutMs(), req.maxRetries());
     }
 
     /** 将请求体转换为模型保存命令。 */

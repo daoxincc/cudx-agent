@@ -20,7 +20,7 @@ public interface ModelProviderMapper extends BaseMapper<ModelProviderEntity> {
      * @return 脱敏后的供应商列表
      */
     @Select("""
-            SELECT id, name, provider_type, base_url,
+            SELECT id, name, provider_type, base_url, health_check_path,
                    CASE WHEN api_key IS NOT NULL AND api_key <> '' THEN '******' ELSE '' END AS api_key_masked,
                    timeout_ms, max_retries, enabled, health_status, last_checked_at, created_at, updated_at
             FROM platform_admin.model_provider

@@ -30,21 +30,25 @@ CREATE SCHEMA IF NOT EXISTS workflow_center;
 -- 1. platform_admin（模型供应商与模型定义）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
-    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
-    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
-    name            VARCHAR(128) NOT NULL,
-    provider_type   VARCHAR(32)  NOT NULL, -- OPENAI_COMPATIBLE / OLLAMA
-    base_url        VARCHAR(512) NOT NULL,
-    api_key         VARCHAR(512),
-    extra_headers   JSONB        NOT NULL DEFAULT '{}'::jsonb,
-    timeout_ms      INT          NOT NULL DEFAULT 30000,
-    max_retries     INT          NOT NULL DEFAULT 2,
-    enabled         BOOLEAN      NOT NULL DEFAULT TRUE,
-    health_status   VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
-    last_checked_at TIMESTAMPTZ,
-    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+    name              VARCHAR(128) NOT NULL,
+    provider_type     VARCHAR(32)  NOT NULL, -- OPENAI_COMPATIBLE / OLLAMA / TEI
+    base_url          VARCHAR(512) NOT NULL,
+    health_check_path VARCHAR(256),          -- 可选自定义健康检查相对路径（留空按协议默认探测）
+    api_key           VARCHAR(512),
+    extra_headers     JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    timeout_ms        INT          NOT NULL DEFAULT 30000,
+    max_retries       INT          NOT NULL DEFAULT 2,
+    enabled           BOOLEAN      NOT NULL DEFAULT TRUE,
+    health_status     VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
+    last_checked_at   TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE platform_admin.model_provider
+    ADD COLUMN IF NOT EXISTS health_check_path VARCHAR(256);
 
 CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
     id                    UUID         PRIMARY KEY DEFAULT uuidv7(),

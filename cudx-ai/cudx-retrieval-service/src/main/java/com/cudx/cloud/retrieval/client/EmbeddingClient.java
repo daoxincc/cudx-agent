@@ -230,7 +230,7 @@ public class EmbeddingClient {
         }
     }
 
-    /** 根据动态模型协议类型分发至 OpenAI 兼容或本地 Ollama 向量接口。 */
+    /** 根据动态模型协议类型分发至 OpenAI 兼容、本地 Ollama 或 TEI 向量接口。 */
     private BatchEmbeddingResult invokeDynamicEmbedding(ModelRuntimeConfig cfg, List<String> batchInputs) {
         String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().trim() : "";
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
@@ -238,7 +238,35 @@ public class EmbeddingClient {
         if (cfg.providerType() == ModelProviderType.OLLAMA) {
             return invokeOllamaEmbedding(normalized, cfg.modelName(), batchInputs);
         }
+        if (cfg.providerType() == ModelProviderType.TEI) {
+            return invokeTeiEmbedding(normalized, cfg.apiKey(), batchInputs);
+        }
         return invokeOpenAiEmbedding(normalized, cfg.apiKey(), cfg.modelName(), batchInputs);
+    }
+
+    /** 调用 TEI {@code /embed} 批量向量化接口。 */
+    private BatchEmbeddingResult invokeTeiEmbedding(String baseUrl, String apiKey, List<String> batchInputs) {
+        String endpoint = baseUrl.endsWith("/embed") ? baseUrl : baseUrl + "/embed";
+        RestClient.RequestBodySpec req = restClient.post().uri(endpoint);
+        if (apiKey != null && !apiKey.isBlank()) {
+            req = req.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
+        }
+        List<?> resp = req.body(Map.of("inputs", batchInputs, "truncate", true))
+                .retrieve()
+                .body(List.class);
+        List<String> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
+        Integer dim = null;
+        if (resp != null) {
+            for (int i = 0; i < Math.min(resp.size(), batchInputs.size()); i++) {
+                if (resp.get(i) instanceof List<?> vec && !vec.isEmpty()) {
+                    if (dim == null) {
+                        dim = vec.size();
+                    }
+                    out.set(i, toVectorLiteral(vec));
+                }
+            }
+        }
+        return new BatchEmbeddingResult(out, dim);
     }
 
     /** 调用本地 Ollama {@code /api/embed} 批量接口。 */

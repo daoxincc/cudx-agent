@@ -11,7 +11,10 @@ public enum ModelProviderType {
     OPENAI_COMPATIBLE,
 
     /** 本地 Ollama 推理服务。 */
-    OLLAMA;
+    OLLAMA,
+
+    /** Text Embeddings Inference (TEI) 协议服务（支持 /health、/info、/embed 与 /rerank）。 */
+    TEI;
 
     /**
      * 安全解析供应商协议类型，为空或非法时默认返回 {@link #OPENAI_COMPATIBLE}。
