@@ -10,6 +10,7 @@
 [![Spring AI Alibaba](https://img.shields.io/badge/Spring%20AI%20Alibaba-2.1.0.1-FF6A00)](https://github.com/alibaba/spring-ai-alibaba)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5%20%2B%20Element%20Plus%20X-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [核心特性](#核心特性) · [系统架构](#系统架构) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md)
 
@@ -334,3 +335,9 @@ cudx-agent/
 - **本地模型与精排容器接入**：
   - **Ollama 聊天/向量模型**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「连通测试」或「同步模型」，即可自动拉取模型列表与能力标记；配置 `EMBEDDING` 模型并设为默认后，知识库建索与检索将自动使用该向量模型。
   - **独立 Rerank 容器（`bge-reranker-v2-m3`）**：启动 `cudx-rerank` 容器后，在「模型管理」新增供应商（协议选 `OPENAI_COMPATIBLE`，Base URL 填 `http://127.0.0.1:8082/rerank` 或 SIT 内网 `http://cudx-rerank:80/rerank`，API Key 留空），并在其下手动新增用途为 `RERANK`、模型标识为 `BAAI/bge-reranker-v2-m3` 的模型即可生效。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源，你可以自由地使用、修改、分发以及用于商业用途，只需保留原始版权声明与许可声明即可。

@@ -11,6 +11,14 @@
     <name>cudx-agent-parent</name>
     <description>CUDX Autonomous Agent Microservice Platform</description>
 
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/licenses/MIT</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <modules>
         <module>cudx-framework</module>
         <module>cudx-gateway</module>
