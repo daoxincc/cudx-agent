@@ -12,7 +12,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5%20%2B%20Element%20Plus%20X-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[核心特性](#核心特性) · [系统架构](#系统架构) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md)
+[核心特性](#核心特性) · [RAG 基准评测](#rag-基准评测) · [系统架构](#系统架构) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md)
 
 </div>
 
@@ -60,6 +60,27 @@
 - **公共 Starter 与全栈东八区**：`cudx-common` 与 `cudx-common-mybatis` 统一封装 `R` / `PageResult`、全局异常处理、内部 `@HttpExchange` 上下文自动透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper` 与开发态 P6Spy SQL 日志。
 - **现代 PostgreSQL 18 实践**：全库零物理外键，全量 **11 个 Schema / 47 张表**统一采用 PostgreSQL 18 原生 `uuidv7()` 与 `UuidV7Util` 主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化与增量同步。
 - **规范化前端工作台**：沉淀 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 与 `Biz*` 业务组件，全站零全局滚动条 Flex 架构，对终端用户严格屏蔽底层基础设施词汇。
+
+---
+
+## RAG 基准评测
+
+CUDX Agent RAG 系统（`qllama/bge-m3:latest` 1024 维向量 + 置信度调制加权 RRF + `BAAI/bge-reranker-v2-m3` 精排 + 轻量级查询路由）已完成 **100% 纯 HTTP API 黑盒评测**，覆盖三大国际/中文权威公开基准，共 **1,532 篇/段多领域语料（约 3,248 个切片）**、**314 道正负评测题**、**1,700+ 次检索调用**，三基准综合均分达到 **`97.58 / 100`（全部 S+，20 个细分场景零退化）**：
+
+| 评测基准 | 语料规模与题量 | 基线得分 | **最新得分（V2）** | 评级 | 核心量化亮点 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **[BCEmbedding](https://github.com/netease-youdao/BCEmbedding)**（多语学术 PDF + 跨语言） | 8 篇（558 切片）<br>42 题 | 96.10 | **97.85 / 100** | **S+** | `Hit@5=100%`、`Hit@1=91.67%`、`MRR@5=95.83%`、`NDCG@5=98.97%`；跨语言 `zh↔en` 双 `100% Hit@1`；`P50=183ms` |
+| **[FlagEmbedding C-MTEB](https://github.com/FlagOpen/FlagEmbedding/tree/master/C_MTEB)**（中文 8 大垂类混池） | 1,044 段落（1,793 切片）<br>136 题 | 95.12 | **95.78 / 100** | **S+** | `NDCG@10=92.66%`、`MRR@10=93.04%`、`Hit@5=97.50%`；电商短词路由调优 `+0.88pp`；OOD 100% 拒识 |
+| **[IAAR-Shanghai CRUD-RAG](https://github.com/IAAR-Shanghai/CRUD_RAG)**（长新闻多跳 + CRUD） | 480 篇 / 31.5 万字（897 切片）<br>136 题 | 98.54 | **99.12 / 100** | **S+** | `NDCG@10=99.40%`、`Hit@1=99.17%`；2-Docs/3-Docs 多跳 `Full-Recall@10=100%`；续写与幻觉纠错双 `100%`；CRUD 零残留 |
+| **三基准综合均分** | **1,532 文档/段落 · 314 题** | **96.59** | **97.58 / 100** | **S+** | **全线正向跃升，20 个细分任务零退化** |
+
+**生产级专项实测亮点**：
+- **GPU 精排并发压测**：单卡 RTX 5080（每请求 15 条中文候选）在 `≤ 20 QPS` 下保持 **`P99 < 80ms`**，算力饱和上限 **`48.58 QPS`**（~729 docs/s），全压测 100% 成功率。
+- **双层防幻觉防线（LLM-as-a-Judge）**：Far-OOD 由精排阈值 `0.05` 实现 **100% 拒识**；高危 Near-OOD 配合生成侧严控拒答约束实现 **100% 拒答率、0% 幻觉率、平均忠实度 `10.0 / 10`**。
+- **7 格式企业复杂文档回归**：覆盖双栏学术 PDF 坐标重排、奇偶页眉去噪、XLSX/DOCX/HTML 合并表格无损 HTML 化与图片锚点，受支持能力达成 **13/13（100%）`Hit@1`**。
+- **5 万切片 `pgvector` HNSW 扩容摸底**：底库扩大 **472 倍**（106 → 50,106 切片）下线上 API `Hit@1 / MRR@10 / Recall@10` 保持 **0.00pp 零衰减**，推荐 `hnsw.ef_search = 80`（`ANN Recall@10 = 99.50%`、`Top-1 = 100%`、`P99 = 51ms`）。
+
+> 📘 **完整测试报告**：查看详细消融实验、各垂类细项数据、压测曲线与生产参数基线，请参阅独立报告 [《CUDX Agent RAG 系统优化后复测综合评测报告（V2）》](docs/RAG_EVALUATION_REPORT_V2.md)（基线演进记录归档于 [docs/RAG_EVALUATION_REPORT.md](docs/RAG_EVALUATION_REPORT.md)）。
 
 ---
 
@@ -307,7 +328,10 @@ cudx-agent/
 │   ├── postgres/init.sql              # 统一幂等数据库初始化脚本（11 Schema / 47 表 / 种子数据）
 │   └── searxng/settings.yml           # SearXNG 引擎配置
 ├── docs/
-│   └── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
+│   ├── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
+│   ├── RAG_EVALUATION_REPORT_V2.md    # RAG 三大权威基准复测报告与生产级专项压测（最新）
+│   └── RAG_EVALUATION_REPORT.md       # RAG 基线评测与 V1→V3 优化演进归档报告
+├── LICENSE                            # MIT 开源协议
 └── AGENTS.md                          # AI Coding Agent 顶层强制约束入口
 ```
 
