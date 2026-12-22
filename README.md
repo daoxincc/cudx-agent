@@ -19,7 +19,7 @@
 
 ## 项目简介
 
-**CUDX Agent** 是一套面向企业生产场景设计的微服务自主 AI Agent 平台。项目基于 **Java 21 + Spring Boot 4.2 + Spring Cloud / Alibaba 2025.1 + Spring Security 7 OAuth2 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + PostgreSQL 18 (`pgvector`) + Redis 7 + MinIO + Vue 3 (`vue-element-plus-x` / Vue Flow)** 构建，将 **多 Agent 应用管理与版本发布、Prompt 工坊、长期语义记忆与富结构对话工作台、多模型全生命周期治理、安全异步多格式 Hybrid RAG** 与 **八大企业级平台底座**（OAuth2/OIDC 认证、多组织五级数据权限 RBAC、统一对象存储、站内信实时通知、合规防篡改审计、分布式定时任务、统一 DAG 工作流审批引擎、外部接口多协议集成中心）深度融合为开箱即用的完整产品。
+**CUDX Agent** 是一套面向企业生产场景设计的微服务自主 AI Agent 平台。项目基于 **Java 21 + Spring Boot 4.2 + Spring Cloud / Alibaba 2025.1 + Spring Security 7 OAuth2 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + PostgreSQL 18 (`pgvector`) + Redis 7 + MinIO + Vue 3 (`vue-element-plus-x` / `@xyflow/vue`)** 构建，将 **多 Agent 应用管理与版本发布、Prompt 工坊全链路消费、统一无状态 AI 执行引擎、长期语义记忆与富结构对话工作台、多模型全生命周期治理、安全异步多格式 Hybrid RAG（含独立 `bge-reranker-v2-m3` 精排容器）** 与 **八大企业级平台底座**（OAuth2/OIDC 认证、多组织五级数据权限 RBAC、统一对象存储、站内信实时通知、合规防篡改审计、PG 行锁高可用分布式定时任务、统一 DAG 工作流与 AI 节点 SPI 引擎、外部接口多协议集成中心）深度融合为开箱即用的完整产品。
 
 > 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md) 及顶层约束入口 [AGENTS.md](AGENTS.md)。
 
@@ -29,31 +29,33 @@
 
 ### 1. 多 Agent 应用工作台、Prompt 工坊与三级记忆闭环
 - **多 Agent 应用管理与不可变发布**：控制面支持创建与配置多个垂直领域 Agent 应用（绑定对话模型、Prompt 模板版本、知识库集合、受控技能、记忆与联网开关、开场白与推荐问题），采用 **草稿编排 + 不可变版本发布** 机制，并支持按租户/组织可见性与角色白名单（`role_asset_grant`）精确授权；对话工作台顶栏可一键切换已发布 Agent 应用。
-- **Prompt 工坊**：提供 Prompt 模板目录、系统/用户提示词编辑器、`{{variable}}` 变量自动识别与在线渲染预览、不可变版本历史及一键发布/回滚。
+- **Prompt 工坊全链路消费**：提供 Prompt 模板目录、系统/用户提示词编辑器、`{{variable}}` 变量自动识别与在线渲染预览、不可变版本历史及一键发布/回滚；已全链路打通 Agent 应用、对话工作台与工作流 `AI_LLM` 节点（支持引用 Prompt 工坊模板或自定义编写）。
+- **外部接口动态工具与统一 AI 执行引擎**：`cudx-integration-service` 纳管的外部 REST / SOAP 业务接口支持动态转换为 Agent `ToolCallback` 工具并参与对话调用；新增 `cudx-agent-runtime-api` 统一无状态 AI 执行契约，支持工作流与外部业务通过 SPI 统一调用大模型、RAG 检索与 Agent 推理。
 - **长期语义记忆与富结构落库**：激活 `long_term_memory` 与会话 `rolling_summary`，支持对话前按用户与 Agent 自动召回相关记忆、对话后异步提炼高价值偏好/事实；前端提供「我的记忆」透明可控抽屉（随时查看、编辑或遗忘）；消息流式结束时将 `thought_steps`（思考链）与 `citations`（引用来源）完整落库，刷新页面 100% 还原。
 - **流式交互体验**：内置多轮上下文窗口、SSE 签收回执（`ack`）、深度思考（Thinking）过程分离展示、实时中断取消（带归属鉴权防越权中止）、会话置顶/重命名/删除与 `/` 快捷挂载受控技能。
 
 ### 2. 模型控制面全生命周期治理与单价计量
 - **全生命周期管理与静态加密**：统一纳管 OpenAI 兼容协议与本地 Ollama 供应商及模型（`CHAT` / `EMBEDDING` / `RERANK`），支持增删改查、启停开关、连通性探活（自动刷新 `UP`/`DOWN` 状态与响应延迟）、一键设为同用途默认模型；API Key 采用 **AES-256-GCM 静态加密**落库，内部配置接口迁至 `/api/v1/models/internal/**` 并由网关阻断外部访问。
-- **能力探测与单价计费**：一键同步本地 Ollama 模型清单并自动探测 `tools` / `thinking` / `embedding` 能力标记；支持配置输入/输出/缓存单价（每千 Token）、币种及 RPM/TPM 限流，运行期依据真实单价精准核算对话成本并上报审计轨迹。
+- **远程清单导入与单价计费**：支持 OpenAI 兼容与本地 Ollama 供应商远程拉取并勾选导入模型清单，自动探测 `tools` / `thinking` / `embedding` 能力标记；支持配置输入/输出/缓存单价（每千 Token）、币种及 RPM/TPM 限流，运行期依据真实单价精准核算对话成本并上报审计轨迹。
 
-### 3. 企业级安全异步 Hybrid RAG 与联网搜索
-- **多格式异步解析与动态向量模型**：基于 Apache PDFBox + Apache POI 支持 **PDF / Word (`.docx`) / Excel (`.xlsx`) / PPT (`.pptx`) / Markdown / HTML / 纯文本** 解析，提供递归、父子分块（Parent-Child）、Markdown 结构、段落/自定义分隔符、固定滑窗 5 种切片策略；知识库上传默认进入虚拟线程异步解析管线（`PENDING → PARSING → READY/FAILED`），支持联动 `cudx-file-service` 绑定原件关联，并按知识库配置动态绑定 `EMBEDDING` / `RERANK` 模型（兼容 OpenAI `/v1/embeddings` 与本地 Ollama `/api/embed`）。
+### 3. 企业级安全异步 Hybrid RAG、独立精排容器与联网搜索
+- **多格式异步解析与动态向量/精排模型**：基于 Apache PDFBox + Apache POI 支持 **PDF / Word (`.docx`) / Excel (`.xlsx`) / PPT (`.pptx`) / Markdown / HTML / 纯文本** 解析，提供递归、父子分块（Parent-Child）、Markdown 结构、段落/自定义分隔符、固定滑窗 5 种切片策略；知识库上传默认进入虚拟线程异步解析管线（`PENDING → PARSING → READY/FAILED`），支持 768/1024/1536 维 HNSW 局部向量索引自适应、`cudx-file-service` 原件关联，并按知识库配置动态绑定 `EMBEDDING` / `RERANK` 模型（兼容 OpenAI `/v1/embeddings`、Ollama `/api/embed`、TEI `/rerank` 与 `/v1/rerank`）。
+- **开箱即用 `bge-reranker-v2-m3` 精排容器**：`deploy/` 内置基于 HuggingFace Text Embeddings Inference（TEI）的 `cudx-rerank` 容器（本地默认 `cpu-latest`，SIT 默认 `cpu-arm64-latest`，配置 `--max-batch-tokens` 与 `--auto-truncate` 适配纯 CPU 快速预热与精排）。
 - **权限强隔离混合检索**：基于 PostgreSQL 18 `pgvector` + `tsvector` + `pg_trgm` 实现语义与关键词并行召回及 RRF 融合精排；SQL 层与 Service 层强制校验 `tenant_id` 与五级数据权限（`DataScopeValidator`），杜绝跨租户/跨组织检索越权。
 - **受控联网搜索与三重 SSRF 防护**：内置隐私聚合搜索引擎与可选无头浏览器抓取，全部外部地址、自定义 Rerank 与模型端点均通过 `UrlSafetyValidator` 执行严格 SSRF 校验并禁止重定向绕过。
 
 ### 4. 企业级八大平台底座（`cudx-platform`）
 - **标准 OAuth2 / OIDC 认证与字段级加解密（`cudx-auth-service`）**：基于 Spring Security 7 实现 `authorization_code`（PKCE）/ `refresh_token` / `client_credentials`、RS256 + JWKS 公钥发现、Redis 在线会话托管与强踢下线；全站支持 `X-Encrypt-Fields` 声明式字段级前端加密（RSA-OAEP-256 + AES-256-GCM）与网关透明解密。
 - **多组织任职 RBAC 与五级数据权限（`cudx-system-service`）**：支持一人多组织任职（`sys_user_assignment`）与顶栏实时切换组织（`switch-org` 重签 Token），五级数据权限（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）零 RPC 透传下游；覆盖用户、角色、动态菜单/按钮树、组织机构树与系统字典。
-- **统一 DAG 工作流引擎（`cudx-workflow-service`）**：集成 Vue Flow 可视化流程设计器与动态表单，支持业务审批流（会签/或签/抄送/转办）与 AI 节点（LLM / RAG / Skill）混合编排，内置 `WorkflowEventListener` 跨服务事件监听与回调日志（`wf_listener_log`）。
-- **外部接口多协议集成中心（`cudx-integration-service`）**：统一纳管企业外部 REST / SOAP 系统接口、凭据鉴权代理与全量调用日志（`int_invoke_log`），为 Agent 调用外部业务系统提供安全通道。
-- **分布式定时任务中心（`cudx-job-service`）**：支持 Cron 表达式调度、分片/路由策略、跨服务声明式执行器发现与任务执行日志追踪。
+- **统一 DAG 工作流引擎（`cudx-workflow-service`）**：基于 `@xyflow/vue` v2 可视化流程设计器与动态表单，支持业务审批流（会签/或签/抄送/转办）与 AI 节点（`AI_LLM` / `AI_RAG` / `AI_AGENT`）混合编排；通过 `WorkflowAiInvoker` SPI 插件接口解耦 AI 执行，内置 `WorkflowEventListener` 跨服务事件监听与回调日志（`wf_listener_log`）。
+- **外部接口多协议集成中心（`cudx-integration-service`）**：统一纳管企业外部 REST / SOAP 系统接口、凭据鉴权代理与全量调用日志（`int_invoke_log`），并支持动态暴露为 Agent `ToolCallback` 工具。
+- **分布式定时任务中心（`cudx-job-service`）**：基于 PostgreSQL 18 `FOR UPDATE SKIP LOCKED` 与数据库权威时钟 `CURRENT_TIMESTAMP` 实现多实例无锁竞争抢占，支持空闲期自适应休眠与变更即时唤醒、超时巡检 CAS 局部更新防并发覆盖、滚动发布优雅停机排空，以及 Cron/路由/分片调度与执行日志追踪。
 - **统一文件中心（`cudx-file-service`）**：基于 MinIO 提供中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开预览与业务单据关联（`FileBizRelationClient`）。
 - **可插拔站内信通知中心（`cudx-notify-service`）**：默认基于 Redis Stream 消费组异步削峰 + `biz_event_id` 幂等去重 + SSE 实时推送与 Redis Pub/Sub 跨实例广播，前端顶栏 `BizNotifyBell` 实时提醒。
 - **防篡改合规审计中心（`cudx-audit-service`）**：Append-Only 存储 + SHA-256 哈希链校验、`@DataChangeAudit` + `AuditSqlCaptureInterceptor` 自动采集脱敏 SQL 与前后快照 Diff、Agent 全链路轨迹与风险告警、冷热归档与带水印导出。
 
 ### 5. 生产级工程规范与可观测性
-- **两级 Maven 聚合与单向依赖**：全仓 **31 个 Maven 模块**，按 `cudx-framework` / `cudx-gateway` / `cudx-platform` / `cudx-ai` / `cudx-biz` 清晰分层，采用 CI-Friendly `${revision}` + `flatten-maven-plugin` 统一管理版本。
+- **两级 Maven 聚合与单向依赖**：全仓 **32 个 Maven 模块**，按 `cudx-framework` / `cudx-gateway` / `cudx-platform` / `cudx-ai` / `cudx-biz` 清晰分层，采用 CI-Friendly `${revision}` + `flatten-maven-plugin` 统一管理版本，配合强类型枚举/常量类与并发场景局部更新（`mapper.update(LambdaUpdateWrapper)`）约束。
 - **公共 Starter 与全栈东八区**：`cudx-common` 与 `cudx-common-mybatis` 统一封装 `R` / `PageResult`、全局异常处理、内部 `@HttpExchange` 上下文自动透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper` 与开发态 P6Spy SQL 日志。
 - **现代 PostgreSQL 18 实践**：全库零物理外键，全量 **11 个 Schema / 47 张表**统一采用 PostgreSQL 18 原生 `uuidv7()` 与 `UuidV7Util` 主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化与增量同步。
 - **规范化前端工作台**：沉淀 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 与 `Biz*` 业务组件，全站零全局滚动条 Flex 架构，对终端用户严格屏蔽底层基础设施词汇。
@@ -90,6 +92,8 @@ flowchart LR
 
     RT -. "@HttpExchange" .-> ADMIN
     RT -. "@HttpExchange" .-> RAG
+    RT -. "@HttpExchange / 动态工具" .-> INT
+    WF -. "WorkflowAiInvoker SPI" .-> RT
     RAG -. "@HttpExchange" .-> ADMIN
     RAG -. "@HttpExchange" .-> FILE
     AI -. "@HttpExchange / 异步上报" .-> SYS & AUDIT & NOTIFY
@@ -99,6 +103,7 @@ flowchart LR
         RD[("Redis 7<br/>Cache / Stream / PubSub")]
         NC["Nacos 3.3"]
         MINIO[("MinIO")]
+        RERANK["TEI Reranker<br/>bge-reranker-v2-m3"]
         SX["SearXNG / Crawl4AI"]
         SW["SkyWalking 10 (可选)"]
     end
@@ -114,13 +119,13 @@ flowchart LR
 | `cudx-file-service` | `8097` | `file_storage` | 基于 MinIO 的统一对象存储服务：中转上传、预签名 PUT 直传与 SHA-256 秒传、预签名下载、公开预览与业务单据关联治理 |
 | `cudx-audit-service` | `8096` | `audit_center` | Append-Only 数据变更审计（脱敏 SQL / 快照 Diff）、Agent 全链路轨迹审计、SHA-256 哈希链防篡改、实时异常告警、冷热归档与带水印导出 |
 | `cudx-notify-service` | `8099` | `notify_center` | 站内信通知中心：Redis Stream 消费组异步消费、`biz_event_id` 幂等去重、SSE 实时推送 + Redis Pub/Sub 跨实例广播 |
-| `cudx-job-service` | `8100` | `job_center` | 分布式定时任务调度中心：Cron 触发、分片/路由策略、执行器自动发现与任务执行日志 |
-| `cudx-workflow-service` | `8110` | `workflow_center` | 统一 DAG 工作流引擎：Vue Flow 审批流与 AI 节点编排、会签/或签/抄送、跨服务 `WorkflowEventListener` 回调与执行日志 |
-| `cudx-integration-service` | `8111` | `integration_center` | 外部接口集成中心：统一配置外部 REST/SOAP 端点、多鉴权方式代理调用与全量调用日志留痕 |
-| `cudx-platform-admin` | `8091` | `platform_admin` | AI 控制面：模型供应商/定义全生命周期治理（AES-256-GCM 加密、探活、单价、限流）、Agent 应用与版本发布、Prompt 工坊与不可变版本、统一角色资产授权（`role_asset_grant`） |
-| `cudx-agent-runtime` | `8092` | `agent_runtime` | AI 运行时引擎：多 Agent 配置加载、多轮上下文、SSE 流式输出与思考分离、长期语义记忆召回/提炼/管理、消息富结构落库（`thought_steps`/`citations`）、真实单价计费与受控技能/工具调用 |
-| `cudx-retrieval-service` | `8093` | `retrieval` | 企业级安全 Hybrid RAG：租户与五级数据权限强隔离检索、PDF/Office(docx/xlsx/pptx)/MD/HTML 异步解析切块、动态绑定 Embedding/Rerank 模型与受控联网搜索 |
-| `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部契约聚合层：含 `system` / `file` / `audit` / `notify` / `job` / `workflow` / `integration` / `platform-admin` / `retrieval` 共 9 个 `*-api` 模块，统一托管 `@HttpExchange` 客户端、强类型枚举与跨服务 DTO |
+| `cudx-job-service` | `8100` | `job_center` | 分布式定时任务调度中心：PG18 `SKIP LOCKED` + DB 权威时钟抢占、自适应休眠与即时唤醒、超时巡检 CAS、优雅停机排空与执行器自动发现 |
+| `cudx-workflow-service` | `8110` | `workflow_center` | 统一 DAG 工作流引擎：`@xyflow/vue` v2 审批流与 `AI_LLM` / `AI_RAG` / `AI_AGENT` 节点编排、`WorkflowAiInvoker` SPI 插件解耦与 `WorkflowEventListener` 回调 |
+| `cudx-integration-service` | `8111` | `integration_center` | 外部接口集成中心：统一配置外部 REST/SOAP 端点、多鉴权方式代理调用、动态暴露为 Agent 工具与全量调用日志留痕 |
+| `cudx-platform-admin` | `8091` | `platform_admin` | AI 控制面：模型供应商/定义全生命周期治理（AES-256-GCM 加密、远程拉取导入、探活、单价、限流）、Agent 应用与版本发布、Prompt 工坊与不可变版本、统一角色资产授权（`role_asset_grant`） |
+| `cudx-agent-runtime` | `8092` | `agent_runtime` | AI 运行时引擎：多 Agent 配置加载、统一无状态 AI 执行接口、多轮上下文、SSE 流式输出与思考分离、长期语义记忆召回/提炼/管理、富结构落库、真实单价计费与动态外部工具调用 |
+| `cudx-retrieval-service` | `8093` | `retrieval` | 企业级安全 Hybrid RAG：租户与五级数据权限强隔离检索、PDF/Office(docx/xlsx/pptx)/MD/HTML 异步解析切块、多维 HNSW 索引、动态绑定 Embedding/Rerank 模型与受控联网搜索 |
+| `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部契约聚合层：含 `system` / `file` / `audit` / `notify` / `job` / `workflow` / `integration` / `platform-admin` / `retrieval` / `agent-runtime` 共 10 个 `*-api` 模块，统一托管 `@HttpExchange` 客户端、强类型枚举与跨服务 DTO |
 | `cudx-common` / `cudx-common-mybatis` | - | - | 公共基础库与持久层 Starter（`R` / `PageResult`、鉴权与内部头透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper`、P6Spy 日志） |
 | `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` + Vue Flow 前端工作台 |
 
@@ -131,8 +136,9 @@ flowchart LR
 | PostgreSQL 18 | `pgvector/pgvector:pg18` | `5432` | 默认库 `cudx_agent`，账号 `cudx / cudx123456` |
 | Redis 7 | `redis:7-alpine` | `6379` | AOF 持久化，用于缓存、令牌会话托管、RSA 密钥共享、站内信 Stream 与 Pub/Sub |
 | Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Registry |
-| MinIO | `minio/minio:latest` | `9000` / `9001` | 对象存储服务（API `9000` / 控制台 `9001`，默认账号 `cudxadmin / cudx123456`） |
+| MinIO | `cgr.dev/chainguard/minio:latest` | `9000` / `9001` | 对象存储服务（API `9000` / 控制台 `9001`，默认账号 `cudxadmin / cudx123456`） |
 | SearXNG | `searxng/searxng:latest` | `8088` | 自托管隐私聚合搜索引擎 |
+| TEI Reranker | `ghcr.io/huggingface/text-embeddings-inference:cpu-latest` | `8082` | 独立精排容器（默认 `BAAI/bge-reranker-v2-m3`，SIT 环境默认 `cpu-arm64-latest` / `28082`） |
 | Crawl4AI（可选） | `unclecode/crawl4ai:latest` | `11235` | `--profile crawl` 启用，重 JS 网页抓取 |
 | SkyWalking（可选） | `apache/skywalking-oap-server:10.1.0` | `11800` / `12800` / `18080` | `--profile skywalking` 启用，UI 默认 `http://localhost:18080` |
 
@@ -146,7 +152,7 @@ flowchart LR
 | **安全与认证** | Spring Security `7.2.0`（OAuth2 / OIDC）、Nimbus JOSE+JWT `10.9.1`（RS256 + JWKS）、RSA-OAEP-256 / AES-256-GCM 加解密、SSRF 校验与 Redis 会话托管 |
 | **AI 与文档解析** | Spring AI `2.1.0`、Spring AI Alibaba `2.1.0.1`、Nacos `3.3.0` AI Registry、Apache PDFBox `3.0.4`、Apache POI `5.4.0`、Jsoup `1.18.3` |
 | **数据与存储** | PostgreSQL `18`（`pgvector` + `pg_trgm` + 原生 `uuidv7()`）、MyBatis-Plus `3.5.18.1`、P6Spy `3.9.1`、Redis `7`、MinIO `8.5.17` |
-| **前端工作台** | Vue `3.5`、TypeScript `5.8`、Vite `6`、Pinia `3`、Axios、Element Plus、`vue-element-plus-x`、Vue Flow |
+| **前端工作台** | Vue `3.5`、TypeScript `5.8`、Vite `6`、Pinia `3`、Axios、Element Plus、`vue-element-plus-x`、`@xyflow/vue` v2 |
 | **工程与观测** | Hutool Core `5.8.35`、Maven CI-Friendly `${revision}` + `flatten-maven-plugin`、SpringDoc + Knife4j、Logback、SkyWalking Toolkit `9.4.0` |
 
 ---
@@ -166,7 +172,7 @@ flowchart LR
 
 ```bash
 cd deploy/local
-docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng
+docker compose up -d cudx-postgres cudx-redis cudx-nacos cudx-minio cudx-searxng cudx-rerank
 
 # 可选：启用无头浏览器网页抓取（Crawl4AI）
 # docker compose --profile crawl up -d cudx-crawl4ai
@@ -216,7 +222,23 @@ pnpm run dev
 
 ## Docker 镜像构建与运行
 
-### 1. 构建后端服务镜像
+### 1. 构建并推送后端服务镜像
+
+#### 方式 A：Maven Jib 一键构建推送（推荐，无需本地 Docker Daemon）
+
+全部 12 个后端微服务均已集成 `jib-maven-plugin`，可直接跨架构构建 ARM64 / AMD64 镜像并推送至镜像仓库：
+
+```bash
+# 示例：仅构建推送单个服务（自动安装其上游依赖模块）
+mvn -B install jib:build -DskipTests -pl cudx-platform/cudx-job-service -am
+
+# 在 SIT 服务器拉取最新镜像并滚动重建
+cd deploy/sit
+docker compose --env-file .env -f docker-compose.backend.yml pull
+docker compose --env-file .env -f docker-compose.backend.yml up -d
+```
+
+#### 方式 B：本地 Dockerfile 手动构建
 
 请在**仓库根目录**执行（Docker 构建上下文需包含根 `pom.xml`、`cudx-framework` 及各分组聚合 `pom.xml`）：
 
@@ -271,16 +293,16 @@ cudx-agent/
 │   ├── cudx-workflow-service/         # 统一 DAG 审批流与 AI 节点编排引擎
 │   └── cudx-integration-service/      # 外部 REST/SOAP 接口代理与调用日志中心
 ├── cudx-ai/                           # AI 核心服务层
-│   ├── cudx-ai-api/                   # AI 核心内部 API 聚合（cudx-platform-admin-api / cudx-retrieval-api）
+│   ├── cudx-ai-api/                   # AI 核心内部 API 聚合（cudx-platform-admin-api / cudx-retrieval-api / cudx-agent-runtime-api）
 │   ├── cudx-platform-admin/           # AI 控制面（模型全生命周期治理 / Agent 应用与发布 / Prompt 工坊 / 角色资产授权）
-│   ├── cudx-agent-runtime/            # AI 运行时（多 Agent 执行 / 三级记忆 / 富结构落库 / SSE / 受控技能与工具）
-│   └── cudx-retrieval-service/        # 企业级安全 Hybrid RAG（权限强隔离 / 异步多格式解析 / 动态 Embedding / 联网搜索）
+│   ├── cudx-agent-runtime/            # AI 运行时（多 Agent 执行 / 统一无状态 AI 执行 / 三级记忆 / 富结构落库 / SSE / 动态外部工具）
+│   └── cudx-retrieval-service/        # 企业级安全 Hybrid RAG（权限强隔离 / 异步多格式解析 / 多维 HNSW / 动态 Embedding & Rerank / 联网搜索）
 ├── cudx-biz/                          # 外围业务服务层（垂直领域微服务扩展目录）
 │   └── cudx-biz-api/                  # 外围业务内部 API 聚合
-├── cudx-agent-web/                    # Vue 3 + Element Plus X + Vue Flow 前端工作台
+├── cudx-agent-web/                    # Vue 3 + Element Plus X + @xyflow/vue v2 前端工作台
 ├── deploy/
-│   ├── local/                         # 本地开发环境 Compose 与环境变量模板（标准端口 / 内嵌 Nacos）
-│   ├── sit/                           # SIT 环境 Compose、环境变量模板与 Nacos PG 数据源配置（高位端口 / 强鉴权）
+│   ├── local/                         # 本地开发环境 Compose 与环境变量模板（标准端口 / 内嵌 Nacos / TEI Reranker）
+│   ├── sit/                           # SIT 全栈 Compose（基础设施 + 12 后端服务 + Caddy HTTPS 前端托管）与 Nacos PG 配置
 │   ├── postgres/init.sql              # 统一幂等数据库初始化脚本（11 Schema / 47 表 / 种子数据）
 │   └── searxng/settings.yml           # SearXNG 引擎配置
 ├── docs/
@@ -294,7 +316,7 @@ cudx-agent/
 
 - [x] **Phase 0**：安全与越权底座加固（模型密钥静态加密与内网隔离、三重 SSRF 防护、RAG 检索期租户/组织强隔离、会话防 IDOR、双端权限规范化）
 - [x] **Phase 1**：企业级多 Agent 核心闭环（模型编辑/探活/单价治理、安全异步多格式 RAG 与动态向量模型、多 Agent 应用与不可变版本发布、Prompt 工坊、长期语义记忆与富结构落库）
-- [ ] **Phase 2**：企业级工具与 MCP 生态 + HITL 人工审批闭环（统一工具目录、`cudx-integration-service` 外部 API 一键转 Tool、标准 MCP 运行时、高风险工具挂起审批与回调续跑）
+- [ ] **Phase 2（进行中）**：企业级工具与 MCP 生态 + HITL 人工审批闭环（`cudx-integration-service` 外部 API 一键转 Agent Tool、Prompt 工坊全链路与工作流 `AI_AGENT` 节点 SPI 已落地；下一阶段补齐标准外部 MCP 运行时与高风险工具挂起审批续跑）
 - [ ] **Phase 3**：可视化 Graph 编排与多 Agent 协作（Spring AI Alibaba `StateGraph` + Vue Flow AI 编排画布、Supervisor/Handoff 协作、联动 `cudx-job-service` 定时自主 Agent）
 - [ ] **Phase 4**：AI 治理完善、自动化评测（Eval）与对外开放发布（模型路由熔断、配额成本看板、评测中心、OpenAI 兼容 API 与嵌入式 Widget）
 
@@ -309,4 +331,6 @@ cudx-agent/
   ```
 - **如何彻底重置本地数据库？**
   在 `deploy/local/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
-- **本地模型接入**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「连通测试」或「同步模型」，即可自动拉取模型列表与能力标记；配置 `EMBEDDING` 模型并设为默认后，知识库建索与检索将自动使用该向量模型。
+- **本地模型与精排容器接入**：
+  - **Ollama 聊天/向量模型**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「连通测试」或「同步模型」，即可自动拉取模型列表与能力标记；配置 `EMBEDDING` 模型并设为默认后，知识库建索与检索将自动使用该向量模型。
+  - **独立 Rerank 容器（`bge-reranker-v2-m3`）**：启动 `cudx-rerank` 容器后，在「模型管理」新增供应商（协议选 `OPENAI_COMPATIBLE`，Base URL 填 `http://127.0.0.1:8082/rerank` 或 SIT 内网 `http://cudx-rerank:80/rerank`，API Key 留空），并在其下手动新增用途为 `RERANK`、模型标识为 `BAAI/bge-reranker-v2-m3` 的模型即可生效。
