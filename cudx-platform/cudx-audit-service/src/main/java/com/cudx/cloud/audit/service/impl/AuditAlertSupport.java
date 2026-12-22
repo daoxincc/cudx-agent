@@ -1,0 +1,250 @@
+package com.cudx.cloud.audit.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
+import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
+import com.cudx.cloud.audit.entity.AuditAlertEntity;
+import com.cudx.cloud.audit.enums.AuditAlertStatus;
+import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
+import com.cudx.cloud.audit.mapper.AuditAlertMapper;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditRiskLevel;
+import com.cudx.cloud.common.audit.AuditSanitizer;
+import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.BuiltInRoleConstants;
+import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.UuidV7Util;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * 审计实时异常告警协作者：负责安全规则评估、去重告警生成、告警分页查询与处置。
+ */
+@Slf4j
+@Component
+public class AuditAlertSupport {
+
+    private final AuditAgentTraceMapper agentTraceMapper;
+    private final AuditAlertMapper alertMapper;
+
+    @Value("${cudx.audit.alert.session-token-spike-threshold:50000}")
+    private long sessionTokenSpikeThreshold;
+
+    @Value("${cudx.audit.alert.tool-failure-window-minutes:10}")
+    private int toolFailureWindowMinutes;
+
+    @Value("${cudx.audit.alert.tool-failure-threshold:5}")
+    private long toolFailureThreshold;
+
+    @Value("${cudx.audit.alert.guardrail-window-minutes:10}")
+    private int guardrailWindowMinutes;
+
+    @Value("${cudx.audit.alert.guardrail-threshold:3}")
+    private long guardrailThreshold;
+
+    /**
+     * 构造方法，注入 Agent 轨迹 Mapper 与实时告警 Mapper。
+     *
+     * @param agentTraceMapper Agent 审计轨迹 Mapper
+     * @param alertMapper      实时异常告警 Mapper
+     */
+    public AuditAlertSupport(
+            AuditAgentTraceMapper agentTraceMapper,
+            AuditAlertMapper alertMapper
+    ) {
+        this.agentTraceMapper = agentTraceMapper;
+        this.alertMapper = alertMapper;
+    }
+
+    /**
+     * 实时异常告警创建命令。
+     */
+    private record AlertCommand(
+            String alertType,
+            String severity,
+            String title,
+            String detail,
+            String traceId,
+            String sessionId,
+            String actorName,
+            OffsetDateTime dedupSince
+    ) {}
+
+    /**
+     * 分页查询实时异常告警列表。
+     *
+     * @param status    告警状态（可选）
+     * @param alertType 告警类型（可选）
+     * @param pageNum   页码，从 1 开始
+     * @param pageSize  每页条数
+     * @return 告警分页结果
+     */
+    public PageResult<AuditAlertEntity> queryAlerts(String status, String alertType, int pageNum, int pageSize) {
+        int safePage = Math.max(pageNum, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        LambdaQueryWrapper<AuditAlertEntity> wrapper = new LambdaQueryWrapper<AuditAlertEntity>()
+                .eq(hasText(status), AuditAlertEntity::getStatus, status)
+                .eq(hasText(alertType), AuditAlertEntity::getAlertType, alertType)
+                .orderByDesc(AuditAlertEntity::getCreatedAt);
+        Page<AuditAlertEntity> page = alertMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+        return PageResult.of(page.getRecords(), page.getTotal(), safePage, safeSize);
+    }
+
+    /**
+     * 处置指定异常告警并更新处理状态、处理人与备注信息。
+     *
+     * @param alertId   告警 ID
+     * @param status    目标处理状态（ACKNOWLEDGED / RESOLVED / IGNORED）
+     * @param comment   处理备注
+     * @param handledBy 处理人用户名
+     * @return 更新后的告警实体
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public AuditAlertEntity handleAlert(UUID alertId, String status, String comment, String handledBy) {
+        AuditAlertEntity alert = alertMapper.selectById(alertId);
+        if (alert == null) {
+            throw BusinessException.notFound("告警记录不存在");
+        }
+        String normalized = defaultIfBlank(status, AuditAlertStatus.ACKNOWLEDGED.name()).toUpperCase(Locale.ROOT);
+        if (!AuditAlertStatus.isValidHandleTarget(normalized)) {
+            throw BusinessException.badRequest("无效的告警处理状态：" + status);
+        }
+        alert.setStatus(normalized);
+        alert.setHandledBy(defaultIfBlank(handledBy, BuiltInRoleConstants.USERNAME_ADMIN));
+        alert.setHandledComment(comment);
+        alert.setHandledAt(OffsetDateTime.now());
+        alertMapper.updateById(alert);
+        return alert;
+    }
+
+    /**
+     * 基于新写入的 Agent 审计事件执行实时异常告警规则评估（工具高频失败、Token 飙升、护栏拦截及极高危意图）。
+     *
+     * @param event 新写入的 Agent 审计轨迹实体
+     */
+    public void evaluateRealtimeAlerts(AuditAgentTraceEntity event) {
+        try {
+            // 1. 高频工具调用失败告警
+            if ((AgentAuditEventType.TOOL_CALL.matches(event.getStepType())
+                    || AgentAuditEventType.MCP_CALL.matches(event.getStepType()))
+                    && !AuditStatus.SUCCESS.name().equalsIgnoreCase(event.getStatus())) {
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(toolFailureWindowMinutes);
+                long failCount = agentTraceMapper.selectCount(
+                        new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                                .in(AuditAgentTraceEntity::getStepType,
+                                        List.of(AgentAuditEventType.TOOL_CALL.name(), AgentAuditEventType.MCP_CALL.name()))
+                                .ne(AuditAgentTraceEntity::getStatus, AuditStatus.SUCCESS.name())
+                                .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
+                );
+                if (failCount >= toolFailureThreshold) {
+                    createAlertIfAbsent(new AlertCommand("TOOL_FAILURE_SPIKE", AuditRiskLevel.HIGH.name(),
+                            "高频工具调用失败告警",
+                            String.format("近 %d 分钟内工具/MCP 调用累计失败 %d 次（最新工具：%s，错误：%s）",
+                                    toolFailureWindowMinutes, failCount, event.getToolName(), event.getErrorMessage()),
+                            event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
+                }
+            }
+
+            // 2. 单次会话 Token 异常飙升告警
+            if (hasText(event.getSessionId()) && event.getTotalTokens() != null && event.getTotalTokens() > 0) {
+                Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getSessionId());
+                if (sessionTokens != null && sessionTokens >= sessionTokenSpikeThreshold) {
+                    OffsetDateTime recent = OffsetDateTime.now().minusHours(1);
+                    createAlertIfAbsent(new AlertCommand("TOKEN_SPIKE", AuditRiskLevel.MEDIUM.name(),
+                            "单次会话 Token 消耗异常飙升",
+                            String.format("会话 %s 累计 Token 消耗已达 %d（超过告警阈值 %d）",
+                                    event.getSessionId(), sessionTokens, sessionTokenSpikeThreshold),
+                            event.getTraceId(), event.getSessionId(), event.getActorName(), recent));
+                }
+            }
+
+            // 3. 安全护栏 / 连续越权拦截告警
+            if (Boolean.TRUE.equals(event.getBlocked()) || AgentAuditEventType.GUARDRAIL.matches(event.getStepType())) {
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
+                long blockedCount = agentTraceMapper.selectCount(
+                        new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                                .eq(AuditAgentTraceEntity::getBlocked, true)
+                                .eq(hasText(event.getActorName()), AuditAgentTraceEntity::getActorName, event.getActorName())
+                                .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
+                );
+                if (blockedCount >= guardrailThreshold
+                        || AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
+                    createAlertIfAbsent(new AlertCommand("GUARDRAIL_VIOLATION", AuditRiskLevel.CRITICAL.name(),
+                            "安全护栏 / 越权访问拦截告警",
+                            String.format("操作人 %s 近 %d 分钟内触发安全拦截 %d 次（类型：%s，详情：%s）",
+                                    event.getActorName(), guardrailWindowMinutes, blockedCount,
+                                    event.getGuardrailType(), event.getGuardrailDetail()),
+                            event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
+                }
+            }
+
+            // 4. 极高危操作意图或高危工具调用告警
+            if ((AgentAuditEventType.USER_INPUT.matches(event.getStepType())
+                    || AgentAuditEventType.TOOL_CALL.matches(event.getStepType())
+                    || AgentAuditEventType.MCP_CALL.matches(event.getStepType()))
+                    && AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
+                boolean isTool = !AgentAuditEventType.USER_INPUT.matches(event.getStepType());
+                createAlertIfAbsent(new AlertCommand("HIGH_RISK_INTENT", AuditRiskLevel.CRITICAL.name(),
+                        isTool ? "Agent 极高危工具调用告警" : "Agent 极高危操作意图告警",
+                        isTool
+                                ? String.format("操作人 %s 触发极高危工具调用（工具：%s，类型：%s，详情：%s）",
+                                        event.getActorName(),
+                                        defaultIfBlank(event.getToolName(), "unknown"),
+                                        defaultIfBlank(event.getGuardrailType(), "TOOL_CRITICAL"),
+                                        defaultIfBlank(event.getGuardrailDetail(), "命中工具极高危风险规则"))
+                                : String.format("操作人 %s 发起极高危指令（类型：%s，详情：%s，输入摘要：%s）",
+                                        event.getActorName(),
+                                        defaultIfBlank(event.getGuardrailType(), "CRITICAL_INTENT"),
+                                        defaultIfBlank(event.getGuardrailDetail(), "命中极高危风险规则"),
+                                        AuditSanitizer.truncate(event.getInputSummary(), 120)),
+                        event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
+            }
+        } catch (Exception ex) {
+            log.warn("Realtime alert evaluation failed: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * 在去重时间窗口内不存在同类未关闭告警时创建新的实时异常告警。
+     *
+     * @param cmd 告警创建命令
+     */
+    private void createAlertIfAbsent(AlertCommand cmd) {
+        long existing = alertMapper.selectCount(
+                new LambdaQueryWrapper<AuditAlertEntity>()
+                        .eq(AuditAlertEntity::getAlertType, cmd.alertType())
+                        .eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
+                        .eq(hasText(cmd.sessionId()), AuditAlertEntity::getSessionId, cmd.sessionId())
+                        .ge(AuditAlertEntity::getCreatedAt, cmd.dedupSince())
+        );
+        if (existing > 0) {
+            return;
+        }
+        AuditAlertEntity alert = new AuditAlertEntity();
+        CudxBeanUtil.copyProperties(cmd, alert);
+        alert.setId(UuidV7Util.nextId());
+        alert.setTenantId(TenantConstants.DEFAULT_TENANT);
+        alert.setStatus(AuditAlertStatus.OPEN.name());
+        alert.setCreatedAt(OffsetDateTime.now());
+        alertMapper.insert(alert);
+    }
+
+    private static boolean hasText(String val) {
+        return val != null && !val.isBlank();
+    }
+
+    private static String defaultIfBlank(String val, String fallback) {
+        return hasText(val) ? val.trim() : fallback;
+    }
+}
