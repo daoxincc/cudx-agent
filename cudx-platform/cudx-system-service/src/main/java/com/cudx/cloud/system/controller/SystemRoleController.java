@@ -4,6 +4,7 @@ import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -82,6 +83,7 @@ public class SystemRoleController {
      *
      * @return 角色列表
      */
+    @Operation(summary = "查询角色列表")
     @RequirePermission({"menu:system:roles", "menu:system:users", "sys:role:manage", "sys:user:manage", "sys:skill:grant"})
     @GetMapping
     public R<List<SystemRbacService.RoleItem>> listRoles() {
@@ -94,6 +96,7 @@ public class SystemRoleController {
      * @param req 新增角色请求体
      * @return 新创建的角色信息
      */
+    @Operation(summary = "新增系统角色")
     @RequirePermission("sys:role:create")
     @PostMapping
     public R<SystemRbacService.RoleItem> createRole(@RequestBody CreateRoleRequest req) {
@@ -109,6 +112,7 @@ public class SystemRoleController {
      * @param req      数据权限配置请求体
      * @return 更新后的角色信息
      */
+    @Operation(summary = "更新角色数据权限范围")
     @RequirePermission({"sys:role:edit", "sys:role:auth", "sys:role:manage"})
     @PutMapping("/{roleCode}/data-scope")
     public R<SystemRbacService.RoleItem> updateRoleDataScope(
@@ -125,6 +129,7 @@ public class SystemRoleController {
      * @param req      权限编码集合请求体
      * @return 更新后的权限编码列表
      */
+    @Operation(summary = "更新角色功能与菜单权限")
     @RequirePermission({"sys:role:edit", "sys:role:auth", "sys:role:manage"})
     @PutMapping("/{roleCode}/permissions")
     public R<List<String>> updateRolePermissions(
@@ -142,6 +147,7 @@ public class SystemRoleController {
      * @param req      技能名称集合请求体
      * @return 更新后的技能名称列表
      */
+    @Operation(summary = "更新角色技能白名单")
     @RequirePermission({"sys:skill:grant", "sys:role:edit", "sys:role:auth"})
     @PutMapping("/{roleCode}/skills")
     public R<List<String>> updateRoleSkills(
@@ -158,6 +164,7 @@ public class SystemRoleController {
      * @param roleCode 目标角色编码
      * @return 空结果响应
      */
+    @Operation(summary = "删除系统角色")
     @RequirePermission("sys:role:delete")
     @DeleteMapping("/{roleCode}")
     public R<Void> deleteRole(@PathVariable String roleCode) {
@@ -171,6 +178,7 @@ public class SystemRoleController {
      * @param roles 角色编码列表
      * @return 允许使用的技能白名单及管理员标识
      */
+    @Operation(summary = "解析角色允许使用的技能白名单")
     @GetMapping("/allowed-skills")
     public R<SystemRbacService.AllowedSkillsResult> resolveAllowedSkills(
             @RequestParam(name = "roles", required = false) List<String> roles

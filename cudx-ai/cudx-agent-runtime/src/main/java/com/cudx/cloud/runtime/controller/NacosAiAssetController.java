@@ -7,6 +7,7 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.security.RoleSkillAuthClient;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,6 +44,7 @@ public class NacosAiAssetController {
     }
 
     /** 查询当前用户角色已获授权可用的技能列表 */
+    @Operation(summary = "查询当前用户可用技能列表")
     @RequirePermission("menu:skills")
     @GetMapping("/skills")
     public R<List<NacosAiRegistryClient.SkillSummary>> listSkills() {
@@ -58,6 +60,7 @@ public class NacosAiAssetController {
     }
 
     /** 管理端：查询全量已上线技能目录（用于给各角色赋权） */
+    @Operation(summary = "查询管理端全量技能目录")
     @RequirePermission("sys:skill:grant")
     @GetMapping("/admin/skills")
     public R<List<NacosAiRegistryClient.SkillSummary>> listAllSkillsForAdmin() {
@@ -66,6 +69,7 @@ public class NacosAiAssetController {
     }
 
     /** 查看指定技能的详情（仅允许查看已获授权的技能，或具备技能赋权管理权限时预览） */
+    @Operation(summary = "查询技能详情")
     @RequirePermission("menu:skills")
     @GetMapping("/skills/{name}")
     public R<NacosAiRegistryClient.SkillDetail> getSkillDetail(@PathVariable("name") String name) {
@@ -79,6 +83,7 @@ public class NacosAiAssetController {
     }
 
     /** 查询 Prompt 模板列表 */
+    @Operation(summary = "查询提示词模板列表")
     @RequirePermission("menu:skills")
     @GetMapping("/prompts")
     public R<List<Map<String, Object>>> listPrompts() {
@@ -87,6 +92,7 @@ public class NacosAiAssetController {
     }
 
     /** 查询已注册扩展工具服务列表（仅具备技能管理权限的角色可见） */
+    @Operation(summary = "查询扩展工具服务列表")
     @RequirePermission("sys:skill:grant")
     @GetMapping("/mcp")
     public R<List<Map<String, Object>>> listMcpServers() {

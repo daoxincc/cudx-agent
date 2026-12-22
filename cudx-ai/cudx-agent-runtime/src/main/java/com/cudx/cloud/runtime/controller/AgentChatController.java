@@ -34,6 +34,7 @@ import com.cudx.cloud.runtime.tool.BusinessIntegrationToolFactory;
 import com.cudx.cloud.runtime.tool.NacosSkillTools;
 import com.cudx.cloud.runtime.tool.RetrievalToolClient;
 import lombok.extern.slf4j.Slf4j;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -146,6 +147,7 @@ public class AgentChatController {
     ) {}
 
     /** 主动中止指定 runId 对应的流式生成任务（强校验任务归属，禁止跨用户中止） */
+    @Operation(summary = "中止流式对话任务")
     @PostMapping("/{runId}/cancel")
     public R<Void> cancelRun(@PathVariable("runId") String runId) {
         UserContext ctx = UserContextHolder.get();
@@ -173,6 +175,7 @@ public class AgentChatController {
      * 依次推送 {@code ack}（服务端签收回执）-> {@code meta} -> {@code thought_step} -> {@code text_delta} -> {@code done/error} 事件，
      * 使用 JDK 21 虚拟线程异步驱动并透传 {@link UserContext}，避免阻塞 Web 容器线程。
      */
+    @Operation(summary = "发起 SSE 流式对话")
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamChat(@RequestBody ChatStreamRequest req) {
         final UserContext auditUser = UserContextHolder.get();

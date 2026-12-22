@@ -7,6 +7,7 @@ import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.dto.UserPageQuery;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -96,6 +97,7 @@ public class SystemUserController {
      * @param query 分页与筛选查询参数
      * @return 用户分页结果
      */
+    @Operation(summary = "分页查询用户列表")
     @RequirePermission({"menu:system:users", "sys:user:manage"})
     @GetMapping("/users")
     public R<PageResult<SystemRbacService.UserItem>> listUsers(@ModelAttribute UserPageQuery query) {
@@ -111,6 +113,7 @@ public class SystemUserController {
      * @param limit   最大返回条数
      * @return 脱敏用户下拉选项列表
      */
+    @Operation(summary = "查询选人下拉选项列表")
     @GetMapping("/users/options")
     public R<List<SystemRbacService.UserOption>> listUserOptions(
             @RequestParam(value = "keyword", required = false) String keyword,
@@ -127,6 +130,7 @@ public class SystemUserController {
      * @param req 新增用户请求体
      * @return 新创建的用户信息
      */
+    @Operation(summary = "新增系统用户")
     @RequirePermission("sys:user:create")
     @PostMapping("/users")
     public R<SystemRbacService.UserItem> createUser(@RequestBody CreateUserRequest req) {
@@ -142,6 +146,7 @@ public class SystemUserController {
      * @param req 更新用户请求体
      * @return 空结果响应
      */
+    @Operation(summary = "更新用户信息")
     @RequirePermission("sys:user:edit")
     @PutMapping("/users/{id}")
     public R<Void> updateUser(
@@ -161,6 +166,7 @@ public class SystemUserController {
      * @param req 多组织任职配置请求体
      * @return 更新后的任职详情列表
      */
+    @Operation(summary = "更新用户多组织任职关系")
     @RequirePermission("sys:user:edit")
     @PutMapping("/users/{id}/assignments")
     public R<List<SystemRbacService.UserAssignmentItem>> updateUserAssignments(
@@ -177,6 +183,7 @@ public class SystemUserController {
      * @param req 角色编码列表请求体
      * @return 更新后的角色编码列表
      */
+    @Operation(summary = "更新用户角色绑定")
     @RequirePermission("sys:user:edit")
     @PutMapping("/users/{id}/roles")
     public R<List<String>> updateUserRoles(
@@ -193,6 +200,7 @@ public class SystemUserController {
      * @param id             待删除用户 ID
      * @return 空结果响应
      */
+    @Operation(summary = "删除系统用户")
     @RequirePermission("sys:user:delete")
     @DeleteMapping("/users/{id}")
     public R<Void> deleteUser(
@@ -208,6 +216,7 @@ public class SystemUserController {
      *
      * @return 权限字典列表
      */
+    @Operation(summary = "查询系统全量权限字典")
     @RequirePermission({"menu:system:roles", "sys:role:manage", "sys:role:auth"})
     @GetMapping("/permissions")
     public R<List<SystemRbacService.PermissionItem>> listPermissions() {

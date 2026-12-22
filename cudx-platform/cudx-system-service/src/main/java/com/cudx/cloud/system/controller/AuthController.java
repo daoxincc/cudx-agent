@@ -3,6 +3,7 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,6 +55,7 @@ public class AuthController {
      * @param req 登录请求体
      * @return 包含 JWT 令牌与当前用户画像的登录结果
      */
+    @Operation(summary = "用户名密码登录")
     @PostMapping("/login")
     public R<SystemRbacService.LoginResult> login(@RequestBody LoginRequest req) {
         return R.ok(rbacService.login(req.username(), req.password()));
@@ -66,6 +68,7 @@ public class AuthController {
      * @param orgId  网关注入的当前激活组织 ID 请求头
      * @return 当前激活组织下的用户最新画像
      */
+    @Operation(summary = "获取当前登录用户信息")
     @GetMapping("/me")
     public R<SystemRbacService.UserProfile> me(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
@@ -89,6 +92,7 @@ public class AuthController {
      * @param req    修改密码请求体
      * @return 空结果响应
      */
+    @Operation(summary = "修改当前用户密码")
     @PostMapping("/password")
     public R<Void> changePassword(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,

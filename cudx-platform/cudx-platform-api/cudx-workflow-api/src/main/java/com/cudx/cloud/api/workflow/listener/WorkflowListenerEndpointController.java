@@ -1,6 +1,7 @@
 package com.cudx.cloud.api.workflow.listener;
 
 import com.cudx.cloud.common.api.R;
+import io.swagger.v3.oas.annotations.Hidden;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.AnnotationUtils;
@@ -22,6 +23,7 @@ import java.util.Map;
  * <p>
  * 任意业务微服务引入 {@code cudx-workflow-api} 并注册 {@link WorkflowEventListener} Bean 后自动生效。
  */
+@Hidden
 @RestController
 @RequestMapping("/workflow-listener")
 public class WorkflowListenerEndpointController {

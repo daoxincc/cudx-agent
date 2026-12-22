@@ -3,6 +3,7 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.service.SystemRbacService;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -71,6 +72,7 @@ public class SystemMenuController {
      *
      * @return 完整菜单与按钮权限树
      */
+    @Operation(summary = "查询完整菜单与按钮权限树")
     @RequirePermission({"menu:system:menus", "sys:menu:manage", "sys:role:manage", "sys:role:auth"})
     @GetMapping
     public R<List<SystemRbacService.MenuTreeNode>> listMenuTree() {
@@ -83,6 +85,7 @@ public class SystemMenuController {
      * @param req 新增菜单请求体
      * @return 新创建的菜单树节点
      */
+    @Operation(summary = "新增菜单或按钮权限节点")
     @RequirePermission("sys:menu:create")
     @PostMapping
     public R<SystemRbacService.MenuTreeNode> createMenu(@RequestBody SaveMenuRequest req) {
@@ -96,6 +99,7 @@ public class SystemMenuController {
      * @param req 更新菜单请求体
      * @return 更新后的菜单树节点
      */
+    @Operation(summary = "更新菜单或按钮权限节点")
     @RequirePermission("sys:menu:edit")
     @PutMapping("/{id}")
     public R<SystemRbacService.MenuTreeNode> updateMenu(
@@ -126,6 +130,7 @@ public class SystemMenuController {
      * @param id 菜单权限节点 ID
      * @return 空结果响应
      */
+    @Operation(summary = "删除菜单或按钮权限节点")
     @RequirePermission("sys:menu:delete")
     @DeleteMapping("/{id}")
     public R<Void> deleteMenu(@PathVariable UUID id) {

@@ -6,6 +6,7 @@ import com.cudx.cloud.api.job.dto.JobHandlerMeta;
 import com.cudx.cloud.api.job.dto.JobKillRequest;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,6 +24,7 @@ import java.util.Objects;
  * 由 {@code cudx-job-api} 自动装配到引入该依赖的业务微服务中，仅供 {@code cudx-job-service}
  * 在内网通过 Nacos 实例直连调用；外网访问已被网关 {@code blocked-internal-paths} 拦截。
  */
+@Hidden
 @RestController
 @RequestMapping("/job-executor")
 public class CudxJobExecutorController {
