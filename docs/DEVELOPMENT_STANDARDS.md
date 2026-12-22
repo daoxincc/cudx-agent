@@ -166,7 +166,18 @@ com.cudx.cloud.<module>
 
 ## 三、前端开发规范（Vue 3 + TypeScript + Element Plus）
 
-### 3.1 目录与文件组织
+### 3.1 设计原则、依赖治理与工程目标
+
+1. **优先复用成熟组件库**：优先复用 Element Plus、`vue-element-plus-x`、`@xyflow/vue` 及工程内已有 `Cudx*` / `Biz*` 组件，避免重复造轮子，确保组件源码可控、易于维护。
+2. **统一设计语言**：全站保持颜色、字体、间距、圆角、图标与动画风格一致，遵循既有视觉体系与 CSS 变量约定，禁止单页随意偏离主题风格。
+3. **高质量视觉与克制设计**：追求简洁现代、布局合理、交互流畅的页面质感，避免过度装饰、花哨渐变或无意义的视觉噪音。
+4. **严格控制依赖**：按需安装第三方依赖，严禁重复引入功能相似的库；新增依赖前必须先核查 `package.json` 现有依赖是否已覆盖。
+5. **功能完整与全状态覆盖**：支持响应式布局，保证清晰即时的交互反馈，并完整覆盖必要的**加载态（Loading）、错误态（Error）与空状态（Empty）**。
+
+> **开发要求**：优先检查现有项目结构与依赖，复用已有组件与工具，按需选择最合适的技术方案；保持代码简洁、结构清晰、性能良好，并在开发完成后完成功能自测与生产构建验证。
+> **最终目标**：用最少的必要代码和依赖，实现生产级的视觉效果、交互体验与工程质量。
+
+### 3.2 目录与文件组织
 
 ```text
 cudx-agent-web/src
@@ -209,7 +220,7 @@ cudx-agent-web/src
 - 业务页面内的局部表单、弹窗、详情抽屉写在对应 `views/<模块>/<功能>/` 目录下（如 `Form.vue`），**不要**把仅单页使用的面板抽到 `src/components/` 中污染公共组件目录。
 - 新增菜单页面时，必须在 `src/router/viewComponentMap.ts` 中注册对应组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 字段保持一致。
 
-### 3.2 布局、组件与交互规范
+### 3.3 布局、组件与交互规范
 
 1. **零全局滚动条与统一页头容器（`CudxPage.vue`）**：
    - 页面整体采用 `height: 100%; display: flex; flex-direction: column; overflow: hidden;` 架构，主内容区与表格/消息列表在各自容器内部滚动，禁止出现浏览器窗口级双滚动条；
@@ -249,7 +260,7 @@ cudx-agent-web/src
 - [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
 - [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
-- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；无全局滚动条；管理页复用 `CudxPage` / `CudxTable` / `CudxDialog` / `CudxDrawer` / `CudxUpload`；表格 `link` 按钮均配语义化 `:icon`；业务组件采用 `Biz` 前缀；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
+- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；优先复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余新依赖；设计语言统一、无全局滚动条且支持响应式；完整覆盖加载/错误/空状态与交互反馈；表格 `link` 按钮均配语义化 `:icon`；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
 - [ ] **测试、可观测性与构建**：核心逻辑具备单元测试（`mvn test` 通过）；静态扫描零 Bugs / Vulnerabilities / Code Smells；`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由、内部路径拦截与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
 
 ---

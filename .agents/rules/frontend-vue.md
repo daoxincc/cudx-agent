@@ -8,7 +8,16 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 
 完整规范见 `docs/DEVELOPMENT_STANDARDS.md` 第三章。编辑 `cudx-agent-web/` 下任何文件时必须严格执行以下规则：
 
-## 1. 目录与命名强约束
+## 1. 设计原则、依赖治理与工程目标
+- **优先复用成熟组件库**：优先复用 Element Plus、`vue-element-plus-x`、`@xyflow/vue` 及工程内现有 `Cudx*` / `Biz*` 组件，避免重复造轮子，确保组件源码可控、易于维护。
+- **统一设计语言**：保持颜色、字体、间距、圆角、图标与动画风格全站一致。
+- **高质量视觉效果**：页面简洁现代、布局合理、交互流畅，避免过度装饰。
+- **严格控制依赖**：按需安装，不重复引入功能相似的库；引入新库前先检查 `cudx-agent-web/package.json`。
+- **完整功能与状态覆盖**：支持响应式布局，提供清晰交互反馈及必要的加载态（Loading）、错误态（Error）和空状态（Empty）。
+- **开发要求**：优先检查现有项目和依赖，复用已有组件，按需选择技术方案；保持代码简洁、结构清晰、性能良好，完成后验证功能与 `pnpm --dir cudx-agent-web run build`。
+- **最终目标**：用最少的必要代码和依赖，实现生产级的视觉效果、交互体验与工程质量。
+
+## 2. 目录与命名强约束
 - **包管理器**：统一使用 `pnpm`，严禁使用 `npm` 或 `yarn`。
 - **页面目录**：严格按 `src/views/<模块>/<功能>/Index.vue`（及同目录局部 `Form.vue` / `*Drawer.vue` / `*Dialog.vue`）组织；**禁止**将仅单页使用的局部弹窗/抽屉塞入 `src/components/`。
 - **公共组件命名**：
@@ -16,7 +25,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
   - 跨页通用业务组件以 `Biz` 为前缀：`BizUserSelector.vue`、`BizParticipantSelector.vue`、`BizDictSelect.vue`、`BizDictTag.vue`、`BizDictRadio.vue`、`BizDictCheckBox.vue`、`BizChatFloat.vue`、`BizNotifyBell.vue`。
 - **菜单路由与外链映射**：新增菜单页面必须在 `src/router/viewComponentMap.ts` 注册组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 完全一致；外链菜单支持 `INTERNAL` / `IFRAME` / `EXTERNAL` 三种 `link_type`，外部地址须校验 `http://` / `https://` 协议。
 
-## 2. 布局、组件与交互强约束
+## 3. 布局、组件与交互强约束
 - **零全局滚动条**：页面保持 `height: 100%; display: flex; flex-direction: column; overflow: hidden;`，滚动仅发生在表格或内容容器内部。
 - **统一页头容器（`CudxPage`）**：管理类页面必须用 `CudxPage` 包裹（表格页默认不滚动，看板/卡片流页传 `scrollable` / `plain`），禁止重复手写页头样式。
 - **统一数据表格（`CudxTable`）**：
@@ -28,7 +37,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
   - 字典渲染与选择复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox`；
   - **日期时间格式化**：统一使用 `src/utils/date.ts` 工具函数，禁止在各页面散落手写 `replace('T', ' ')` 或临时日期格式化逻辑。
 
-## 3. 权限、接口异常与文案红线
+## 4. 权限、接口异常与文案红线
 - **按钮级权限**：所有新增、编辑、删除、授权、导出、执行、重试、归档等操作按钮必须用 `<AuthPermission code="...">` 包裹，严禁按角色名硬编码显隐。
 - **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/api/http.ts`；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
 - **按需请求**：页面仅在挂载时请求自身所需数据，禁止在全局布局预加载无关模块数据。

@@ -50,6 +50,7 @@
 - **契约、安全与治理**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 统一前缀（业务 Controller 禁止重复写 `/api/v1`，特殊端点用 `@IgnoreApiPrefix`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`；状态/类型等固定字符串必须枚举化（跨服务放 `*-api/enums`，模块内放 `enums`），`0`/`1`/`2` 等业务数字编码必须收敛至 `constant/*Constants` 常量类，严禁散落魔法值；能力发现先按服务元数据过滤（禁止盲目探测）；强制落实 `tenant_id` 与 `DataScopeType` 隔离；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设 TTL；禁止全局禁用 CSRF 与 ReDoS 正则；SSE 须注册三重清理回调。
 
 ### 前端（详见 `.agents/rules/frontend-vue.md`）
+- **设计原则与依赖治理**：优先检查现有项目与依赖，复用成熟组件库与已有组件，避免重复造轮子，确保源码可控易维护；保持颜色、字体、间距、圆角、图标与动画风格统一，追求简洁现代、无过度装饰的高质量视觉效果；严格控制依赖按需安装、不重复引入同类库；支持响应式布局、交互反馈及加载/错误/空状态。**最终目标：用最少的必要代码和依赖，实现生产级的视觉效果、交互体验与工程质量。**
 - **标准组件强约束**：管理页统一使用 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 及 `Biz*` 业务组件（`BizUserSelector`、`BizParticipantSelector`、`BizDictSelect` / `Tag` / `Radio` / `CheckBox` 等），严禁在业务页重复造轮子。
 - **布局与交互**：严格零全局滚动条；表格操作列 `<el-button>` 统一用 `link` 且**必须配语义化 `:icon`**；日期时间统一走 `src/utils/date.ts`；接口统一走 `src/api/http.ts`，错误提示用 `showApiError`；仅用 `pnpm` 管理依赖。
 - **路由与菜单**：新增菜单页必须同步登记 `cudx-agent-web/src/router/viewComponentMap.ts` 与 `deploy/postgres/init.sql` 的 `sys_permission`。
@@ -75,7 +76,7 @@
 ### 交付前必查清单
 - [ ] 数据库无物理外键、使用 `UUIDv7`、DDL 与菜单/权限种子数据已同步 `deploy/postgres/init.sql`
 - [ ] 后端无 `import *`、无空 `catch`、方法参数 ≤ 4、`@Transactional(rollbackFor = Exception.class)`、无散落字符串/数字魔法值（状态/类型枚举化、数字编码收敛至 `*Constants`）、关键写操作已接入审计、中文 Javadoc 完整
-- [ ] 前后端双端权限标识一致，前端页面使用 `CudxPage` / `CudxTable` / `CudxDialog` / `CudxDrawer`、表格 `link` 按钮均带 `:icon`、日期格式化走 `src/utils/date.ts`、无底层设施词汇泄露
+- [ ] 前后端双端权限标识一致，前端页面复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余依赖、设计风格统一且覆盖加载/错误/空状态与响应式、表格 `link` 按钮均带 `:icon`、日期格式化走 `src/utils/date.ts`、无底层设施词汇泄露
 - [ ] 对应后端 `mvn` 与前端 `pnpm run build` 均零错误通过
 
 ---
