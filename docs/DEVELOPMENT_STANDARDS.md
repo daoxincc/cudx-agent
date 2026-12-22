@@ -99,6 +99,9 @@ com.cudx.cloud.<module>
    - 禁止使用 `Executors.newFixedThreadPool` / `newCachedThreadPool`；
    - 虚拟线程执行器必须指定有意义的线程名前缀（如 `Thread.ofVirtual().name("cudx-xxx-", 0).factory()`），并在 Bean 销毁时通过 `AutoCloseable` 或 `@PreDestroy` 调用 `shutdown()` 优雅停机；
    - `ThreadLocal` 必须在拦截器 `afterCompletion` 或 `finally` 块中调用 `remove()` 清理；
+   - **跨线程与反应式链路用户上下文传播（Micrometer Context Propagation，严禁引入外部 TTL 或裸线程丢失上下文）**：
+     - `cudx-common` 已通过 `io.micrometer:context-propagation` + `UserContextThreadLocalAccessor`（SPI 自动注册）及 `UserContextPropagationAutoConfiguration` 统一提供全局上下文传播能力（`@Async` 经 `ContextPropagatingTaskDecorator` 自动透传，Reactor 链路自动开启 `Hooks.enableAutomaticContextPropagation()`）；
+     - 凡向自定义线程池、Java 21 虚拟线程或 `CompletableFuture` 提交依赖 `UserContext`（含内部 `@HttpExchange` 跨服务调用与多租户审计）的异步任务，**必须**使用 `UserContextHolder.wrapExecutor(executor)`、`UserContextHolder.wrap(runnable)`、`UserContextHolder.wrapSupplier(supplier)`、`UserContextHolder.wrapCallable(callable)` 或 `UserContextHolder.runWith(ctx, action)`，严禁直接手写无 `finally` 还原的 `UserContextHolder.set/clear` 或不透传上下文直接跨线程调用导致 `401`/租户串号；
    - `SseEmitter` 长连接必须同时注册 `onCompletion`、`onTimeout`、`onError` 三重清理回调，配置心跳保活与单用户连接数上限，并在失效时主动摘除引用，严禁连接与内存泄漏；
    - 后台定时轮询严禁高频无意义空查库，优先事件驱动/推送或设置合理轮询间隔与索引过滤。
 6. **枚举、常量类与魔法值规范**：

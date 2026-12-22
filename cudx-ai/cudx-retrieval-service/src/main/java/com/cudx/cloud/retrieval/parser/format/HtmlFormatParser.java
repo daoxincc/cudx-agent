@@ -21,7 +21,8 @@ import java.util.Set;
 /**
  * HTML 文档格式解析器。
  * <p>
- * 剔除脚本/样式/导航噪声节点，按 DOM 顺序提取标题层级、段落、列表、代码块与 Markdown 表格块。
+ * 剔除脚本/样式/导航噪声节点，按 DOM 顺序提取标题层级、段落、列表、代码块、图文混排图注（{@code figure}/{@code img}）
+ * 以及保留 {@code colspan}/{@code rowspan} 合并结构的表格块。
  */
 @Component
 public class HtmlFormatParser implements FormatDocumentParser {
@@ -41,7 +42,7 @@ public class HtmlFormatParser implements FormatDocumentParser {
         int order = 0;
 
         Elements nodes = doc.body() != null
-                ? doc.body().select("h1, h2, h3, h4, h5, h6, p, pre, table, li")
+                ? doc.body().select("h1, h2, h3, h4, h5, h6, p, pre, table, li, figure, img")
                 : new Elements();
         for (Element el : nodes) {
             String tag = el.tagName().toLowerCase(Locale.ROOT);
@@ -58,9 +59,11 @@ public class HtmlFormatParser implements FormatDocumentParser {
             } else if ("table".equals(tag)) {
                 StructuredParserSupport.TableExtraction ext = extractHtmlTable(el);
                 if (!ext.markdown().isBlank()) {
+                    Map<String, Object> extra = ext.hasMergedCells()
+                            ? Map.of("tableFormat", "html", "hasMergedCells", true) : Map.of();
                     blocks.add(new DocumentBlock(
                             order++, BlockType.TABLE, 0, StructuredParserSupport.snapshotPath(headingStack),
-                            null, ext.markdown(), ext.headers(), Map.of()
+                            null, ext.markdown(), ext.headers(), extra
                     ));
                 }
             } else if ("pre".equals(tag)) {
@@ -71,7 +74,22 @@ public class HtmlFormatParser implements FormatDocumentParser {
                             null, "```\n" + codeText + "\n```", List.of(), Map.of()
                     ));
                 }
-            } else if (el.closest("table") == null) {
+            } else if ("figure".equals(tag)) {
+                String figureAnchor = extractFigureAnchor(el);
+                if (!figureAnchor.isEmpty()) {
+                    blocks.add(DocumentBlock.ofText(order++, BlockType.PARAGRAPH,
+                            StructuredParserSupport.snapshotPath(headingStack), figureAnchor));
+                }
+            } else if ("img".equals(tag)) {
+                if (el.closest("figure") != null || el.closest("table") != null) {
+                    continue;
+                }
+                String imgAnchor = StructuredParserSupport.formatImageAnchor(el.attr("alt"), el.attr("title"));
+                if (!imgAnchor.isEmpty()) {
+                    blocks.add(DocumentBlock.ofText(order++, BlockType.PARAGRAPH,
+                            StructuredParserSupport.snapshotPath(headingStack), imgAnchor));
+                }
+            } else if (el.closest("table") == null && el.closest("figure") == null) {
                 String text = el.text().trim();
                 if (!text.isEmpty()) {
                     BlockType type = "li".equals(tag) ? BlockType.LIST : BlockType.PARAGRAPH;
@@ -89,18 +107,50 @@ public class HtmlFormatParser implements FormatDocumentParser {
         return new ParsedDocument(ctx.fileName(), ctx.fileType(), ctx.parserCode(), 0, Map.of(), blocks);
     }
 
-    /** 将 HTML 表格节点转换为 Markdown 表格结构。 */
+    /** 提取 {@code <figure>} 图文混排块中的图片说明与图注。 */
+    private String extractFigureAnchor(Element figureEl) {
+        Element caption = figureEl.selectFirst("figcaption");
+        Element img = figureEl.selectFirst("img");
+        String capText = caption != null ? caption.text().trim() : "";
+        String altText = img != null ? img.attr("alt").trim() : "";
+        if (!capText.isEmpty() && !altText.isEmpty() && !capText.equals(altText)) {
+            return StructuredParserSupport.formatImageAnchor(altText + " - " + capText, "");
+        }
+        return StructuredParserSupport.formatImageAnchor(!capText.isEmpty() ? capText : altText, "");
+    }
+
+    /** 将 HTML 表格节点转换为无损结构（含合并单元格时保留 colspan/rowspan HTML，否则转 Markdown）。 */
     private StructuredParserSupport.TableExtraction extractHtmlTable(Element tableEl) {
-        List<List<String>> rows = new ArrayList<>();
+        List<List<StructuredParserSupport.TableCellData>> rows = new ArrayList<>();
         for (Element tr : tableEl.select("tr")) {
-            List<String> cells = new ArrayList<>();
+            List<StructuredParserSupport.TableCellData> cells = new ArrayList<>();
+            boolean hasText = false;
             for (Element cell : tr.select("th, td")) {
-                cells.add(StructuredParserSupport.sanitizeTableCell(cell.text()));
+                String text = cell.text().trim();
+                if (!text.isEmpty()) {
+                    hasText = true;
+                }
+                int rowSpan = parseSpanAttr(cell.attr("rowspan"));
+                int colSpan = parseSpanAttr(cell.attr("colspan"));
+                boolean isHeader = "th".equalsIgnoreCase(cell.tagName());
+                cells.add(new StructuredParserSupport.TableCellData(text, rowSpan, colSpan, isHeader));
             }
-            if (cells.stream().anyMatch(c -> !c.isEmpty())) {
+            if (hasText || !cells.isEmpty()) {
                 rows.add(cells);
             }
         }
-        return StructuredParserSupport.buildMarkdownTable(rows);
+        return StructuredParserSupport.buildStructuredTable(rows);
+    }
+
+    /** 安全解析表格单元格的 colspan / rowspan 整数属性。 */
+    private int parseSpanAttr(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return 1;
+        }
+        try {
+            return Math.max(1, Integer.parseInt(raw.trim()));
+        } catch (NumberFormatException ex) {
+            return 1;
+        }
     }
 }

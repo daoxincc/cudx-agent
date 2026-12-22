@@ -57,6 +57,18 @@ public final class RagConstants {
     public static final double SHORT_QUERY_RERANK_ADAPT_MAX_THRESHOLD = 0.30;
     /** 精排短词动态阈值平滑衰减系数 */
     public static final double SHORT_QUERY_RERANK_DECAY_FACTOR = 0.5;
+    /** 短词/编号查询路由后的默认语义向量权重（适当向关键词倾斜） */
+    public static final double SHORT_KEYWORD_VECTOR_WEIGHT = 0.55;
+    /** 短词/编号查询路由后的默认词法关键词权重 */
+    public static final double SHORT_KEYWORD_LEXICAL_WEIGHT = 0.45;
+    /** 判定为非问答长文本（续写/摘要/查重）的最小字符长度 */
+    public static final int NON_QA_LONG_PASSAGE_MIN_CHARS = 140;
+    /** 触发复合多跳问题拆解的最小查询字符长度 */
+    public static final int COMPLEX_QUERY_MIN_CHARS = 28;
+    /** 复合问题自动拆解生成的最大原子子查询数量 */
+    public static final int MAX_DECOMPOSED_SUB_QUERIES = 3;
+    /** 轻量查询路由与改写器扩展编码 */
+    public static final String ROUTER_LIGHTWEIGHT = "LIGHTWEIGHT_QUERY_ROUTER";
 
     /** RRF 倒数排名融合平滑常数 K（收紧平滑度以放大头部排名区分度，防止尾部双路噪声挤压冠军） */
     public static final double RRF_K = 20.0;

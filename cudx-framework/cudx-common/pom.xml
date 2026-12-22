@@ -22,6 +22,11 @@
             <groupId>cn.hutool</groupId>
             <artifactId>hutool-core</artifactId>
         </dependency>
+        <!-- Spring Boot 4 / Reactor / 虚拟线程原生跨线程上下文传播（替代传统 TTL） -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>context-propagation</artifactId>
+        </dependency>
         <!-- SkyWalking 轻量级工具包（纯客户端占位实现，未挂载 -javaagent 时零依赖安全降级） -->
         <dependency>
             <groupId>org.apache.skywalking</groupId>

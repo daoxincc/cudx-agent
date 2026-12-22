@@ -1,13 +1,33 @@
 package com.cudx.cloud.common.security;
 
+import io.micrometer.context.ContextExecutorService;
+import io.micrometer.context.ContextSnapshot;
+import io.micrometer.context.ContextSnapshotFactory;
+
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
+
 /**
- * 请求级用户上下文持有器（ThreadLocal，请求结束由拦截器自动清理）。
+ * 请求级用户上下文持有器（基于 ThreadLocal + Micrometer Context Propagation）。
+ * <p>
+ * <ul>
+ *     <li>单线程请求链路：由安全拦截器在请求入口绑定、{@code afterCompletion} 自动清理；</li>
+ *     <li>跨线程 / 虚拟线程 / {@code CompletableFuture}：统一使用 {@link #wrap(Runnable)}、{@link #wrapSupplier(Supplier)}、{@link #wrapCallable(Callable)}
+ *     或 {@link #wrapExecutor(ExecutorService)} 自动捕获并透传上下文，严禁手写无清理的裸线程切换；</li>
+ *     <li>Reactor / {@code @Async}：通过 SPI {@link UserContextThreadLocalAccessor} 与自动装配自动完成上下文传播。</li>
+ * </ul>
  */
 public final class UserContextHolder {
 
-    private static final ThreadLocal<UserContext> HOLDER = new ThreadLocal<>();
+    /** Micrometer ContextRegistry 全局注册键 */
+    public static final String CONTEXT_KEY = "cudx.user.context";
 
-    private UserContextHolder() {}
+    private static final ThreadLocal<UserContext> HOLDER = new ThreadLocal<>();
+    private static final ContextSnapshotFactory SNAPSHOT_FACTORY = ContextSnapshotFactory.builder().build();
+
+    private UserContextHolder() {
+    }
 
     /**
      * 绑定当前线程的用户上下文。
@@ -15,6 +35,10 @@ public final class UserContextHolder {
      * @param context 已认证用户上下文
      */
     public static void set(UserContext context) {
+        if (context == null) {
+            HOLDER.remove();
+            return;
+        }
         HOLDER.set(context);
     }
 
@@ -32,5 +56,80 @@ public final class UserContextHolder {
      */
     public static void clear() {
         HOLDER.remove();
+    }
+
+    /**
+     * 捕获当前线程上下文并包装 {@link Runnable}，在目标线程执行时自动恢复并在结束后还原/清理。
+     *
+     * @param task 原始异步任务
+     * @return 已绑定上下文传播能力的任务
+     */
+    public static Runnable wrap(Runnable task) {
+        ContextSnapshot snapshot = SNAPSHOT_FACTORY.captureAll();
+        return snapshot.wrap(task);
+    }
+
+    /**
+     * 捕获当前线程上下文并包装 {@link Callable}，在目标线程执行时自动恢复并在结束后还原/清理。
+     *
+     * @param task 原始异步任务
+     * @param <T>  返回值类型
+     * @return 已绑定上下文传播能力的任务
+     */
+    public static <T> Callable<T> wrapCallable(Callable<T> task) {
+        ContextSnapshot snapshot = SNAPSHOT_FACTORY.captureAll();
+        return snapshot.wrap(task);
+    }
+
+    /**
+     * 捕获当前线程上下文并包装 {@link Supplier}（适用于 {@code CompletableFuture.supplyAsync}）。
+     *
+     * @param supplier 原始异步供应器
+     * @param <T>      返回值类型
+     * @return 已绑定上下文传播能力的供应器
+     */
+    public static <T> Supplier<T> wrapSupplier(Supplier<T> supplier) {
+        ContextSnapshot snapshot = SNAPSHOT_FACTORY.captureAll();
+        return () -> {
+            try (ContextSnapshot.Scope ignored = snapshot.setThreadLocals()) {
+                return supplier.get();
+            }
+        };
+    }
+
+    /**
+     * 包装 {@link ExecutorService}（含 Java 21 虚拟线程执行器），自动将提交线程的上下文透传至工作线程。
+     *
+     * @param delegate 原始执行器
+     * @return 支持上下文自动透传的执行器包装实例
+     */
+    public static ExecutorService wrapExecutor(ExecutorService delegate) {
+        return ContextExecutorService.wrap(delegate, SNAPSHOT_FACTORY::captureAll);
+    }
+
+    /**
+     * 在显式指定的用户上下文中执行给定逻辑，并在结束时安全还原原线程上下文（防止线程复用串号）。
+     *
+     * @param context 目标用户上下文（允许为空）
+     * @param action  执行动作
+     * @param <T>     返回值类型
+     * @return 动作返回值
+     */
+    public static <T> T runWith(UserContext context, Supplier<T> action) {
+        UserContext previous = HOLDER.get();
+        if (context != null) {
+            HOLDER.set(context);
+        } else {
+            HOLDER.remove();
+        }
+        try {
+            return action.get();
+        } finally {
+            if (previous != null) {
+                HOLDER.set(previous);
+            } else {
+                HOLDER.remove();
+            }
+        }
     }
 }

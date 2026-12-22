@@ -10,8 +10,11 @@ import com.cudx.cloud.retrieval.model.RetrievalContext;
 import com.cudx.cloud.retrieval.model.ScoredChunk;
 import com.cudx.cloud.retrieval.postprocessor.RetrievalPostProcessor;
 import com.cudx.cloud.retrieval.retriever.Retriever;
+import com.cudx.cloud.retrieval.router.LightweightQueryRouter;
+import com.cudx.cloud.retrieval.router.QueryRouter;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -49,9 +52,10 @@ public class RetrievalPipeline {
     private final RerankClient rerankClient;
     private final List<RetrievalPostProcessor> preRerankProcessors;
     private final List<RetrievalPostProcessor> postRerankProcessors;
+    private QueryRouter queryRouter = new LightweightQueryRouter();
 
-    private final ExecutorService retrievalExecutor = Executors.newThreadPerTaskExecutor(
-            Thread.ofVirtual().name("cudx-rag-retrieve-", 0).factory()
+    private final ExecutorService retrievalExecutor = UserContextHolder.wrapExecutor(
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("cudx-rag-retrieve-", 0).factory())
     );
 
     /**
@@ -75,6 +79,14 @@ public class RetrievalPipeline {
                 .toList();
     }
 
+    /** 注入可插拔查询路由与改写器（未注册自定义实现时使用内置轻量路由器）。 */
+    @Autowired(required = false)
+    public void setQueryRouter(QueryRouter queryRouter) {
+        if (queryRouter != null) {
+            this.queryRouter = queryRouter;
+        }
+    }
+
     /** 容器销毁时优雅关闭虚拟线程执行器。 */
     @PreDestroy
     public void shutdown() {
@@ -90,59 +102,81 @@ public class RetrievalPipeline {
     public RetrievalResult execute(RetrievalContext context) {
         long totalStart = System.currentTimeMillis();
         UserContext user = context.userContext();
-        KbRetrievalConfig cfg = context.retrievalConfig() != null ? context.retrievalConfig() : KbRetrievalConfig.defaults();
+        KbRetrievalConfig rawCfg = context.retrievalConfig() != null ? context.retrievalConfig() : KbRetrievalConfig.defaults();
 
-        // 1. 虚拟线程并行执行所有召回器
-        List<CompletableFuture<Retriever.RetrievalChannelResult>> futures = new ArrayList<>(retrievers.size());
-        for (Retriever retriever : retrievers) {
-            futures.add(CompletableFuture.supplyAsync(() -> {
-                UserContextHolder.set(user);
-                try {
-                    return retriever.retrieve(context);
-                } finally {
-                    UserContextHolder.clear();
-                }
-            }, retrievalExecutor));
+        // 0. 查询意图路由与复合问题拆解
+        QueryRouter.QueryRoutePlan routePlan = queryRouter.route(context);
+        KbRetrievalConfig effectiveCfg = new KbRetrievalConfig(
+                routePlan.effectiveVectorWeight(),
+                routePlan.effectiveKeywordWeight(),
+                rawCfg.minScoreThreshold(),
+                rawCfg.adjacentWindow(),
+                rawCfg.enableRerank()
+        );
+        boolean effectiveEnableRerank = context.enableRerank() && !routePlan.skipRerank();
+        List<String> recallQueries = (routePlan.subQueries() != null && !routePlan.subQueries().isEmpty())
+                ? routePlan.subQueries() : List.of(context.query());
+
+        // 1. 虚拟线程并行执行所有召回器（复合多跳时并发执行拆解后的多路子查询并按最高分合并）
+        List<CompletableFuture<Retriever.RetrievalChannelResult>> futures = new ArrayList<>(retrievers.size() * recallQueries.size());
+        for (String subQuery : recallQueries) {
+            RetrievalContext subCtx = withSubQuery(context, subQuery, effectiveCfg);
+            for (Retriever retriever : retrievers) {
+                futures.add(CompletableFuture.supplyAsync(
+                        UserContextHolder.wrapSupplier(() -> retriever.retrieve(subCtx)),
+                        retrievalExecutor
+                ));
+            }
         }
 
-        Map<String, List<ScoredChunk>> channelResults = new LinkedHashMap<>();
+        Map<String, Map<String, ScoredChunk>> mergedByChannel = new LinkedHashMap<>();
         long embedMs = 0L;
         long vectorMs = 0L;
         long keywordMs = 0L;
-        int vectorHits = 0;
-        int keywordHits = 0;
         String tsQueryExpr = "";
 
         for (CompletableFuture<Retriever.RetrievalChannelResult> future : futures) {
             Retriever.RetrievalChannelResult res = future.join();
-            channelResults.put(res.channelCode(), res.chunks());
+            Map<String, ScoredChunk> channelMap = mergedByChannel.computeIfAbsent(res.channelCode(), k -> new LinkedHashMap<>());
+            mergeChannelChunks(channelMap, res.channelCode(), res.chunks());
             if (RagConstants.CHANNEL_VECTOR.equals(res.channelCode())) {
-                vectorHits = res.chunks().size();
-                embedMs = asLong(res.metrics().get("embedMs"));
-                vectorMs = asLong(res.metrics().get("vectorMs"));
+                embedMs = Math.max(embedMs, asLong(res.metrics().get("embedMs")));
+                vectorMs = Math.max(vectorMs, asLong(res.metrics().get("vectorMs")));
             } else if (RagConstants.CHANNEL_LEXICAL.equals(res.channelCode())) {
-                keywordHits = res.chunks().size();
-                keywordMs = asLong(res.metrics().get("keywordMs"));
+                keywordMs = Math.max(keywordMs, asLong(res.metrics().get("keywordMs")));
                 Object expr = res.metrics().get("tsQueryExpr");
-                if (expr != null) {
+                if (tsQueryExpr.isEmpty() && expr != null) {
                     tsQueryExpr = expr.toString();
                 }
             }
         }
 
-        // 2. 加权 RRF 融合
-        List<ScoredChunk> candidates = fusionStrategy.fuse(channelResults, cfg);
+        Map<String, List<ScoredChunk>> channelResults = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, ScoredChunk>> entry : mergedByChannel.entrySet()) {
+            List<ScoredChunk> sortedChannel = new ArrayList<>(entry.getValue().values());
+            boolean isVector = RagConstants.CHANNEL_VECTOR.equals(entry.getKey());
+            sortedChannel.sort(Comparator.comparingDouble(
+                    (ScoredChunk c) -> isVector ? c.getVectorScore() : c.getKeywordScore()
+            ).reversed());
+            channelResults.put(entry.getKey(), sortedChannel);
+        }
+        int vectorHits = channelResults.getOrDefault(RagConstants.CHANNEL_VECTOR, List.of()).size();
+        int keywordHits = channelResults.getOrDefault(RagConstants.CHANNEL_LEXICAL, List.of()).size();
+
+        // 2. 置信度加权 RRF 融合
+        List<ScoredChunk> candidates = fusionStrategy.fuse(channelResults, effectiveCfg);
 
         // 3. 精排前后处理器（父块去重等）
+        RetrievalContext effectiveCtx = withSubQuery(context, context.query(), effectiveCfg);
         for (RetrievalPostProcessor processor : preRerankProcessors) {
-            candidates = processor.process(candidates, context);
+            candidates = processor.process(candidates, effectiveCtx);
         }
 
         // 4. 可选动态模型精排（优先使用知识库 rerank_model_id 或租户默认 RERANK 模型）
         long rerankMs = 0L;
         boolean rerankApplied = false;
-        String rerankMessage = "";
-        if (context.enableRerank() && !candidates.isEmpty()) {
+        String rerankMessage = routePlan.skipRerank() && context.enableRerank() ? routePlan.routeReason() : "";
+        if (effectiveEnableRerank && !candidates.isEmpty()) {
             long t0 = System.currentTimeMillis();
             List<ScoredChunk> rerankPool = new ArrayList<>(candidates.subList(0, Math.min(candidates.size(), context.candidateLimit())));
             try {
@@ -179,7 +213,7 @@ public class RetrievalPipeline {
         // 5. 精排后处理器（相关性阈值截断、邻接窗口上下文扩展等）
         int beforePostCount = candidates.size();
         for (RetrievalPostProcessor processor : postRerankProcessors) {
-            candidates = processor.process(candidates, context);
+            candidates = processor.process(candidates, effectiveCtx);
         }
         int filteredCount = Math.max(0, beforePostCount - candidates.size());
 
@@ -197,13 +231,43 @@ public class RetrievalPipeline {
         metrics.put("vectorHits", vectorHits);
         metrics.put("keywordHits", keywordHits);
         metrics.put("filteredByThreshold", filteredCount);
-        metrics.put("vectorWeight", cfg.resolvedVectorWeight());
-        metrics.put("keywordWeight", cfg.resolvedKeywordWeight());
-        metrics.put("minScoreThreshold", cfg.resolvedMinScoreThreshold());
-        metrics.put("adjacentWindow", cfg.resolvedAdjacentWindow());
+        metrics.put("vectorWeight", effectiveCfg.resolvedVectorWeight());
+        metrics.put("keywordWeight", effectiveCfg.resolvedKeywordWeight());
+        metrics.put("minScoreThreshold", effectiveCfg.resolvedMinScoreThreshold());
+        metrics.put("adjacentWindow", effectiveCfg.resolvedAdjacentWindow());
         metrics.put("tsQueryExpr", tsQueryExpr);
+        metrics.put("queryIntent", routePlan.intent().name());
+        metrics.put("subQueries", recallQueries);
+        metrics.put("rerankSkippedByRouter", routePlan.skipRerank() && context.enableRerank());
+        metrics.put("routeReason", routePlan.routeReason());
 
         return new RetrievalResult(finalHits, metrics);
+    }
+
+    /** 派生携带指定子查询与路由后检索配置的上下文副本。 */
+    private RetrievalContext withSubQuery(RetrievalContext origin, String subQuery, KbRetrievalConfig effectiveCfg) {
+        return new RetrievalContext(
+                origin.userContext(), subQuery, origin.effectiveKbIds(), origin.effectiveDocIds(),
+                origin.sessionId(), origin.authorizedKbMap(), effectiveCfg, origin.topK(),
+                origin.candidateLimit(), origin.enableRerank(), origin.rerankUrlOverride(), origin.rerankModelId()
+        );
+    }
+
+    /** 合并多路子查询在同一通道召回的候选切片（同 chunkId 保留该通道最高原始相关性分）。 */
+    private void mergeChannelChunks(Map<String, ScoredChunk> target, String channelCode, List<ScoredChunk> incoming) {
+        boolean isVector = RagConstants.CHANNEL_VECTOR.equals(channelCode);
+        for (ScoredChunk chunk : incoming) {
+            ScoredChunk existing = target.get(chunk.getChunkId());
+            if (existing == null) {
+                target.put(chunk.getChunkId(), chunk);
+                continue;
+            }
+            double oldScore = isVector ? existing.getVectorScore() : existing.getKeywordScore();
+            double newScore = isVector ? chunk.getVectorScore() : chunk.getKeywordScore();
+            if (newScore > oldScore) {
+                target.put(chunk.getChunkId(), chunk);
+            }
+        }
     }
 
     /** 安全读取长整型耗时指标。 */

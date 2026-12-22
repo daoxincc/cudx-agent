@@ -4,3 +4,4 @@ com.cudx.cloud.common.openapi.CommonOpenApiAutoConfiguration
 com.cudx.cloud.common.config.ServiceClientConfig
 com.cudx.cloud.common.config.CudxTimeZoneAutoConfiguration
 com.cudx.cloud.common.config.CudxAuditSanitizerAutoConfiguration
+com.cudx.cloud.common.config.UserContextPropagationAutoConfiguration

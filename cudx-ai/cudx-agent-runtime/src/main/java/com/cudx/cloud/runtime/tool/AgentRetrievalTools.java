@@ -1,6 +1,10 @@
 package com.cudx.cloud.runtime.tool;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
@@ -16,6 +20,8 @@ import java.util.function.Consumer;
  * 在工具执行前后通过回调实时向前端 SSE 推送 {@code thought_step} 与 {@code citation} 事件。
  */
 public final class AgentRetrievalTools {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AgentRetrievalTools.class);
 
     /**
      * 私有构造方法，禁止工具类实例化。
@@ -33,6 +39,7 @@ public final class AgentRetrievalTools {
         private final UUID sessionId;
         private final Consumer<Map<String, Object>> onThoughtStep;
         private final Consumer<CitationItem> onCitation;
+        private final UserContext callerContext;
 
         /**
          * 构造本地知识库与会话附件检索工具实例。
@@ -56,6 +63,7 @@ public final class AgentRetrievalTools {
             this.sessionId = sessionId;
             this.onThoughtStep = onThoughtStep;
             this.onCitation = onCitation;
+            this.callerContext = UserContextHolder.get();
         }
 
         /**
@@ -75,8 +83,8 @@ public final class AgentRetrievalTools {
                     "status", "RUNNING"
             ));
             try {
-                List<CitationItem> hits = client.searchDocs(
-                        new RetrievalToolClient.DocSearchQuery(query, kbIds, docIds, sessionId, 5));
+                List<CitationItem> hits = UserContextHolder.runWith(callerContext, () -> client.searchDocs(
+                        new RetrievalToolClient.DocSearchQuery(query, kbIds, docIds, sessionId, 5)));
                 hits.forEach(onCitation);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
@@ -89,13 +97,14 @@ public final class AgentRetrievalTools {
                 }
                 return formatCitations(hits);
             } catch (Exception ex) {
+                LOG.warn("知识库检索工具调用失败: query={}, reason={}", query, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "RAG",
-                        "title", "知识库检索失败: " + ex.getMessage(),
+                        "title", "知识库检索暂不可用，请稍后重试",
                         "status", "ERROR"
                 ));
-                return "知识库检索服务调用失败: " + ex.getMessage();
+                return "知识库检索暂不可用，当前无法获取知识库文档内容，请勿基于猜测作答。";
             }
         }
     }
@@ -107,6 +116,7 @@ public final class AgentRetrievalTools {
         private final RetrievalToolClient client;
         private final Consumer<Map<String, Object>> onThoughtStep;
         private final Consumer<CitationItem> onCitation;
+        private final UserContext callerContext;
 
         /**
          * 构造联网搜索与网页正文抓取工具实例。
@@ -121,6 +131,7 @@ public final class AgentRetrievalTools {
             this.client = client;
             this.onThoughtStep = onThoughtStep;
             this.onCitation = onCitation;
+            this.callerContext = UserContextHolder.get();
         }
 
         /**
@@ -140,7 +151,7 @@ public final class AgentRetrievalTools {
                     "status", "RUNNING"
             ));
             try {
-                List<CitationItem> hits = client.searchWeb(query, 5);
+                List<CitationItem> hits = UserContextHolder.runWith(callerContext, () -> client.searchWeb(query, 5));
                 hits.forEach(onCitation);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
@@ -153,13 +164,14 @@ public final class AgentRetrievalTools {
                 }
                 return formatCitations(hits);
             } catch (Exception ex) {
+                LOG.warn("联网搜索工具调用失败: query={}, reason={}", query, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
-                        "title", "联网搜索失败: " + ex.getMessage(),
+                        "title", "联网搜索暂不可用",
                         "status", "ERROR"
                 ));
-                return "联网搜索失败: " + ex.getMessage();
+                return "联网搜索暂不可用，请稍后重试。";
             }
         }
 
@@ -180,22 +192,23 @@ public final class AgentRetrievalTools {
                     "status", "RUNNING"
             ));
             try {
-                Map<String, Object> result = client.fetchWeb(url, 4000);
+                Map<String, Object> result = UserContextHolder.runWith(callerContext, () -> client.fetchWeb(url, 4000));
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
-                        "title", "网页抓取完成（引擎: " + result.getOrDefault("engine", "unknown") + "）",
+                        "title", "网页正文提取完成",
                         "status", "SUCCESS"
                 ));
                 return String.valueOf(result.getOrDefault("content", "未能提取到有效正文"));
             } catch (Exception ex) {
+                LOG.warn("网页抓取工具调用失败: url={}, reason={}", url, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
-                        "title", "网页抓取失败: " + ex.getMessage(),
+                        "title", "网页正文提取暂不可用",
                         "status", "ERROR"
                 ));
-                return "网页抓取失败: " + ex.getMessage();
+                return "网页正文提取暂不可用，请稍后重试。";
             }
         }
     }

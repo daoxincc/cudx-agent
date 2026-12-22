@@ -19,8 +19,16 @@ public final class StructuredParserSupport {
     /** 标题层级栈元素。 */
     public record HeadingEntry(int level, String title) {}
 
-    /** 表格提取中间结果（Markdown 文本与表头列列表）。 */
-    public record TableExtraction(String markdown, List<String> headers) {}
+    /** 表格提取中间结果（Markdown 或保留合并结构的 HTML 文本、表头列列表及是否含合并单元格）。 */
+    public record TableExtraction(String markdown, List<String> headers, boolean hasMergedCells) {
+        /** 兼容无合并标记的两参构造器。 */
+        public TableExtraction(String markdown, List<String> headers) {
+            this(markdown, headers, false);
+        }
+    }
+
+    /** 结构化表格单元格模型（支持跨行/跨列合并信息）。 */
+    public record TableCellData(String text, int rowSpan, int colSpan, boolean header) {}
 
     private StructuredParserSupport() {
     }
@@ -113,5 +121,83 @@ public final class StructuredParserSupport {
             headers.add(col.trim());
         }
         return headers;
+    }
+
+    /**
+     * 构建结构化表格：若包含跨行/跨列合并单元格则输出无损 HTML {@code <table>}，否则输出简洁 Markdown 表格。
+     */
+    public static TableExtraction buildStructuredTable(List<List<TableCellData>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return new TableExtraction("", List.of(), false);
+        }
+        boolean hasMerged = false;
+        for (List<TableCellData> row : rows) {
+            for (TableCellData cell : row) {
+                if (cell.rowSpan() > 1 || cell.colSpan() > 1) {
+                    hasMerged = true;
+                    break;
+                }
+            }
+            if (hasMerged) {
+                break;
+            }
+        }
+        if (!hasMerged) {
+            List<List<String>> plainRows = rows.stream()
+                    .map(r -> r.stream().map(c -> sanitizeTableCell(c.text())).toList())
+                    .toList();
+            return buildMarkdownTable(plainRows);
+        }
+        List<String> headers = rows.getFirst().stream()
+                .map(c -> sanitizeTableCell(c.text()))
+                .filter(s -> !s.isEmpty())
+                .toList();
+        StringBuilder sb = new StringBuilder("<table>\n");
+        for (int r = 0; r < rows.size(); r++) {
+            sb.append("  <tr>");
+            for (TableCellData cell : rows.get(r)) {
+                String tag = (r == 0 || cell.header()) ? "th" : "td";
+                sb.append('<').append(tag);
+                if (cell.rowSpan() > 1) {
+                    sb.append(" rowspan=\"").append(cell.rowSpan()).append('"');
+                }
+                if (cell.colSpan() > 1) {
+                    sb.append(" colspan=\"").append(cell.colSpan()).append('"');
+                }
+                sb.append('>').append(escapeHtml(sanitizeHtmlCellText(cell.text()))).append("</").append(tag).append('>');
+            }
+            sb.append("</tr>\n");
+        }
+        sb.append("</table>");
+        return new TableExtraction(sb.toString(), headers, true);
+    }
+
+    /** 规范化图文混排中的图片语义锚点文本。 */
+    public static String formatImageAnchor(String description, String fallbackName) {
+        String label = (description != null && !description.isBlank()) ? description.trim()
+                : (fallbackName != null && !fallbackName.isBlank() ? fallbackName.trim() : "");
+        if (label.isEmpty()) {
+            return "";
+        }
+        return "[图片：" + normalizeLineBreaks(label).replace('\n', ' ').trim() + "]";
+    }
+
+    /** 清洗 HTML 表格单元格中的换行与多余空白。 */
+    private static String sanitizeHtmlCellText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return normalizeLineBreaks(raw).replace('\n', ' ').trim();
+    }
+
+    /** 对 HTML 特殊字符进行基础转义。 */
+    private static String escapeHtml(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        return text.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;");
     }
 }

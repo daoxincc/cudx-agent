@@ -20,13 +20,18 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
+import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.junit.jupiter.api.Test;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTcPr;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STMerge;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -243,5 +248,96 @@ class StructuredParsingAndChunkingTest {
         cs.newLineAtOffset(x, y);
         cs.showText(text);
         cs.endText();
+    }
+
+    @Test
+    void shouldPreserveMergedCellsInDocxAndXlsxAndHtmlAsStructuredHtmlTable() throws Exception {
+        // 1. Word 复杂合并表格（含 gridSpan=2 跨列 + vMerge 跨行）
+        byte[] docxBytes;
+        try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            XWPFTable table = doc.createTable(3, 3);
+            XWPFTableCell r0c0 = table.getRow(0).getCell(0);
+            r0c0.setText("区域");
+            XWPFTableCell r0c1 = table.getRow(0).getCell(1);
+            r0c1.setText("2026年业绩");
+            r0c1.getCTTc().addNewTcPr().addNewGridSpan().setVal(BigInteger.TWO);
+            table.getRow(0).removeCell(2);
+
+            XWPFTableCell r1c0 = table.getRow(1).getCell(0);
+            r1c0.setText("华东区");
+            CTTcPr r1c0Pr = r1c0.getCTTc().addNewTcPr();
+            r1c0Pr.addNewVMerge().setVal(STMerge.RESTART);
+            table.getRow(1).getCell(1).setText("Q1: 1200万");
+            table.getRow(1).getCell(2).setText("达成率 105%");
+
+            XWPFTableCell r2c0 = table.getRow(2).getCell(0);
+            r2c0.getCTTc().addNewTcPr().addNewVMerge().setVal(STMerge.CONTINUE);
+            table.getRow(2).getCell(1).setText("Q2: 1500万");
+            table.getRow(2).getCell(2).setText("达成率 112%");
+
+            doc.write(out);
+            docxBytes = out.toByteArray();
+        }
+        ParsedDocument docxParsed = parser.parse(new DocumentParser.ParseInput(
+                "merged_report.docx", "docx", docxBytes, KbIngestionConfig.defaults()
+        ));
+        DocumentBlock docxTable = docxParsed.blocks().stream()
+                .filter(b -> b.type() == BlockType.TABLE).findFirst().orElseThrow();
+        assertThat(docxTable.content())
+                .contains("<table>")
+                .contains("colspan=\"2\"")
+                .contains("rowspan=\"2\"")
+                .contains("华东区")
+                .contains("Q2: 1500万");
+
+        // 2. Excel 合并单元格工作表
+        byte[] xlsxBytes;
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("成本汇总");
+            Row r0 = sheet.createRow(0);
+            r0.createCell(0).setCellValue("部门");
+            r0.createCell(1).setCellValue("年度预算汇总");
+            sheet.addMergedRegion(new CellRangeAddress(0, 0, 1, 2));
+            Row r1 = sheet.createRow(1);
+            r1.createCell(0).setCellValue("研发中心");
+            r1.createCell(1).setCellValue("人力 500万");
+            r1.createCell(2).setCellValue("算力 300万");
+            wb.write(out);
+            xlsxBytes = out.toByteArray();
+        }
+        ParsedDocument xlsxParsed = parser.parse(new DocumentParser.ParseInput(
+                "merged_budget.xlsx", "xlsx", xlsxBytes, KbIngestionConfig.defaults()
+        ));
+        DocumentBlock xlsxTable = xlsxParsed.blocks().stream()
+                .filter(b -> b.type() == BlockType.TABLE).findFirst().orElseThrow();
+        assertThat(xlsxTable.content())
+                .contains("<table>")
+                .contains("colspan=\"2\"")
+                .contains("年度预算汇总")
+                .contains("算力 300万");
+
+        // 3. HTML 图文混排 + 合并表格
+        String html = """
+                <html><body>
+                  <h1>系统架构说明</h1>
+                  <figure>
+                    <img src="arch.png" alt="检索管线拓扑图" />
+                    <figcaption>图1：多路召回与精排架构</figcaption>
+                  </figure>
+                  <table>
+                    <tr><th rowspan="2">模块</th><th colspan="2">延迟指标</th></tr>
+                    <tr><td>P50</td><td>P95</td></tr>
+                    <tr><td>混合检索</td><td>49ms</td><td>85ms</td></tr>
+                  </table>
+                </body></html>
+                """;
+        ParsedDocument htmlParsed = parser.parse(new DocumentParser.ParseInput(
+                "arch.html", "html", html.getBytes(StandardCharsets.UTF_8), KbIngestionConfig.defaults()
+        ));
+        String htmlAll = htmlParsed.toPlainText();
+        assertThat(htmlAll)
+                .contains("[图片：检索管线拓扑图 - 图1：多路召回与精排架构]")
+                .contains("rowspan=\"2\"")
+                .contains("colspan=\"2\"");
     }
 }
