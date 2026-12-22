@@ -103,4 +103,13 @@ public interface SystemOrgService {
      * @param id 组织机构 ID
      */
     void deleteOrg(UUID id);
+
+    /**
+     * 利用 {@code sys_org.parent_ids} 祖先路径查询指定组织及所有子孙组织 ID 列表。
+     *
+     * @param tenantId  租户 ID
+     * @param rootOrgId 根组织 ID
+     * @return 包含自身及全部子孙组织的 ID 列表
+     */
+    List<UUID> resolveOrgSubtreeIds(String tenantId, UUID rootOrgId);
 }

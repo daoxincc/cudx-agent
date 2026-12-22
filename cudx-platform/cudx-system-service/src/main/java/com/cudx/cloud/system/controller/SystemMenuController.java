@@ -2,7 +2,7 @@ package com.cudx.cloud.system.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.RequirePermission;
-import com.cudx.cloud.system.service.SystemRbacService;
+import com.cudx.cloud.system.service.SystemMenuService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -25,15 +25,15 @@ import java.util.UUID;
 @RequestMapping("/system/menus")
 public class SystemMenuController {
 
-    private final SystemRbacService rbacService;
+    private final SystemMenuService menuService;
 
     /**
-     * 构造方法，注入 RBAC 业务服务。
+     * 构造方法，注入菜单权限树服务。
      *
-     * @param rbacService 系统 RBAC 服务
+     * @param menuService 系统菜单服务
      */
-    public SystemMenuController(SystemRbacService rbacService) {
-        this.rbacService = rbacService;
+    public SystemMenuController(SystemMenuService menuService) {
+        this.menuService = menuService;
     }
 
     /**
@@ -75,8 +75,8 @@ public class SystemMenuController {
     @Operation(summary = "查询完整菜单与按钮权限树")
     @RequirePermission({"menu:system:menus", "sys:menu:manage", "sys:role:manage", "sys:role:auth"})
     @GetMapping
-    public R<List<SystemRbacService.MenuTreeNode>> listMenuTree() {
-        return R.ok(rbacService.listFullMenuTree());
+    public R<List<SystemMenuService.MenuTreeNode>> listMenuTree() {
+        return R.ok(menuService.listFullMenuTree());
     }
 
     /**
@@ -88,8 +88,8 @@ public class SystemMenuController {
     @Operation(summary = "新增菜单或按钮权限节点")
     @RequirePermission("sys:menu:create")
     @PostMapping
-    public R<SystemRbacService.MenuTreeNode> createMenu(@RequestBody SaveMenuRequest req) {
-        return R.ok(rbacService.createMenu(toSaveMenuCommand(req)));
+    public R<SystemMenuService.MenuTreeNode> createMenu(@RequestBody SaveMenuRequest req) {
+        return R.ok(menuService.createMenu(toSaveMenuCommand(req)));
     }
 
     /**
@@ -102,11 +102,11 @@ public class SystemMenuController {
     @Operation(summary = "更新菜单或按钮权限节点")
     @RequirePermission("sys:menu:edit")
     @PutMapping("/{id}")
-    public R<SystemRbacService.MenuTreeNode> updateMenu(
+    public R<SystemMenuService.MenuTreeNode> updateMenu(
             @PathVariable UUID id,
             @RequestBody SaveMenuRequest req
     ) {
-        return R.ok(rbacService.updateMenu(id, toSaveMenuCommand(req)));
+        return R.ok(menuService.updateMenu(id, toSaveMenuCommand(req)));
     }
 
     /**
@@ -115,8 +115,8 @@ public class SystemMenuController {
      * @param req 接口层保存菜单请求
      * @return 服务层保存菜单命令
      */
-    private SystemRbacService.SaveMenuCommand toSaveMenuCommand(SaveMenuRequest req) {
-        return new SystemRbacService.SaveMenuCommand(
+    private SystemMenuService.SaveMenuCommand toSaveMenuCommand(SaveMenuRequest req) {
+        return new SystemMenuService.SaveMenuCommand(
                 req.permCode(), req.permName(), req.permType(), req.parentCode(),
                 req.routePath(), req.component(), req.linkType(), req.linkUrl(), req.icon(),
                 req.visible() == null || req.visible(),
@@ -134,7 +134,7 @@ public class SystemMenuController {
     @RequirePermission("sys:menu:delete")
     @DeleteMapping("/{id}")
     public R<Void> deleteMenu(@PathVariable UUID id) {
-        rbacService.deleteMenu(id);
+        menuService.deleteMenu(id);
         return R.ok(null);
     }
 }

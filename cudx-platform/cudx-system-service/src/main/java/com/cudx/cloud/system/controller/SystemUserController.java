@@ -6,7 +6,8 @@ import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.system.dto.UserPageQuery;
-import com.cudx.cloud.system.service.SystemRbacService;
+import com.cudx.cloud.system.service.SystemMenuService;
+import com.cudx.cloud.system.service.SystemUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,15 +33,18 @@ import java.util.UUID;
 @RequestMapping("/system")
 public class SystemUserController {
 
-    private final SystemRbacService rbacService;
+    private final SystemUserService userService;
+    private final SystemMenuService menuService;
 
     /**
-     * 构造方法，注入 RBAC 业务服务。
+     * 构造方法，注入用户管理服务与菜单权限字典服务。
      *
-     * @param rbacService 系统 RBAC 服务
+     * @param userService 系统用户服务
+     * @param menuService 系统菜单服务
      */
-    public SystemUserController(SystemRbacService rbacService) {
-        this.rbacService = rbacService;
+    public SystemUserController(SystemUserService userService, SystemMenuService menuService) {
+        this.userService = userService;
+        this.menuService = menuService;
     }
 
     /**
@@ -59,7 +63,7 @@ public class SystemUserController {
             String nickname,
             String email,
             List<String> roleCodes,
-            List<SystemRbacService.UserAssignmentCommand> assignments
+            List<SystemUserService.UserAssignmentCommand> assignments
     ) {}
 
     /**
@@ -82,7 +86,7 @@ public class SystemUserController {
      *
      * @param assignments 目标任职列表
      */
-    public record UpdateUserAssignmentsRequest(List<SystemRbacService.UserAssignmentCommand> assignments) {}
+    public record UpdateUserAssignmentsRequest(List<SystemUserService.UserAssignmentCommand> assignments) {}
 
     /**
      * 更新用户角色绑定请求参数（兼容旧接口）。
@@ -100,8 +104,8 @@ public class SystemUserController {
     @Operation(summary = "分页查询用户列表")
     @RequirePermission({"menu:system:users", "sys:user:manage"})
     @GetMapping("/users")
-    public R<PageResult<SystemRbacService.UserItem>> listUsers(@ModelAttribute UserPageQuery query) {
-        return R.ok(rbacService.pageUsers(query));
+    public R<PageResult<SystemUserService.UserItem>> listUsers(@ModelAttribute UserPageQuery query) {
+        return R.ok(userService.pageUsers(query));
     }
 
     /**
@@ -115,13 +119,13 @@ public class SystemUserController {
      */
     @Operation(summary = "查询选人下拉选项列表")
     @GetMapping("/users/options")
-    public R<List<SystemRbacService.UserOption>> listUserOptions(
+    public R<List<SystemUserService.UserOption>> listUserOptions(
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "ids", required = false) List<UUID> ids,
             @RequestParam(value = "status", defaultValue = EnableStatus.ACTIVE_CODE) String status,
             @RequestParam(value = "limit", defaultValue = "20") int limit
     ) {
-        return R.ok(rbacService.listUserOptions(keyword, ids, status, limit));
+        return R.ok(userService.listUserOptions(keyword, ids, status, limit));
     }
 
     /**
@@ -133,8 +137,8 @@ public class SystemUserController {
     @Operation(summary = "新增系统用户")
     @RequirePermission("sys:user:create")
     @PostMapping("/users")
-    public R<SystemRbacService.UserItem> createUser(@RequestBody CreateUserRequest req) {
-        return R.ok(rbacService.createUser(new SystemRbacService.CreateUserCommand(
+    public R<SystemUserService.UserItem> createUser(@RequestBody CreateUserRequest req) {
+        return R.ok(userService.createUser(new SystemUserService.CreateUserCommand(
                 req.username(), req.password(), req.nickname(), req.email(), req.roleCodes(), req.assignments()
         )));
     }
@@ -153,7 +157,7 @@ public class SystemUserController {
             @PathVariable UUID id,
             @RequestBody UpdateUserRequest req
     ) {
-        rbacService.updateUser(id, new SystemRbacService.UpdateUserCommand(
+        userService.updateUser(id, new SystemUserService.UpdateUserCommand(
                 req.nickname(), req.email(), req.status(), req.newPassword()
         ));
         return R.ok(null);
@@ -169,11 +173,11 @@ public class SystemUserController {
     @Operation(summary = "更新用户多组织任职关系")
     @RequirePermission("sys:user:edit")
     @PutMapping("/users/{id}/assignments")
-    public R<List<SystemRbacService.UserAssignmentItem>> updateUserAssignments(
+    public R<List<SystemUserService.UserAssignmentItem>> updateUserAssignments(
             @PathVariable UUID id,
             @RequestBody UpdateUserAssignmentsRequest req
     ) {
-        return R.ok(rbacService.updateUserAssignments(id, req.assignments()));
+        return R.ok(userService.updateUserAssignments(id, req.assignments()));
     }
 
     /**
@@ -190,7 +194,7 @@ public class SystemUserController {
             @PathVariable UUID id,
             @RequestBody UpdateUserRolesRequest req
     ) {
-        return R.ok(rbacService.updateUserRoles(id, req.roleCodes()));
+        return R.ok(userService.updateUserRoles(id, req.roleCodes()));
     }
 
     /**
@@ -207,7 +211,7 @@ public class SystemUserController {
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String operatorUserId,
             @PathVariable UUID id
     ) {
-        rbacService.deleteUser(id, operatorUserId);
+        userService.deleteUser(id, operatorUserId);
         return R.ok(null);
     }
 
@@ -219,7 +223,7 @@ public class SystemUserController {
     @Operation(summary = "查询系统全量权限字典")
     @RequirePermission({"menu:system:roles", "sys:role:manage", "sys:role:auth"})
     @GetMapping("/permissions")
-    public R<List<SystemRbacService.PermissionItem>> listPermissions() {
-        return R.ok(rbacService.listPermissions());
+    public R<List<SystemMenuService.PermissionItem>> listPermissions() {
+        return R.ok(menuService.listPermissions());
     }
 }

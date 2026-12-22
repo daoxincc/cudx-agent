@@ -2,7 +2,7 @@ package com.cudx.cloud.system.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
-import com.cudx.cloud.system.service.SystemRbacService;
+import com.cudx.cloud.system.service.SystemAuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,15 +22,15 @@ import java.util.UUID;
 @RequestMapping("/auth")
 public class AuthController {
 
-    private final SystemRbacService rbacService;
+    private final SystemAuthService authService;
 
     /**
-     * 构造方法，注入 RBAC 业务服务。
+     * 构造方法，注入认证与用户画像服务。
      *
-     * @param rbacService 系统 RBAC 服务
+     * @param authService 系统认证服务
      */
-    public AuthController(SystemRbacService rbacService) {
-        this.rbacService = rbacService;
+    public AuthController(SystemAuthService authService) {
+        this.authService = authService;
     }
 
     /**
@@ -57,8 +57,8 @@ public class AuthController {
      */
     @Operation(summary = "用户名密码登录")
     @PostMapping("/login")
-    public R<SystemRbacService.LoginResult> login(@RequestBody LoginRequest req) {
-        return R.ok(rbacService.login(req.username(), req.password()));
+    public R<SystemAuthService.LoginResult> login(@RequestBody LoginRequest req) {
+        return R.ok(authService.login(req.username(), req.password()));
     }
 
     /**
@@ -70,7 +70,7 @@ public class AuthController {
      */
     @Operation(summary = "获取当前登录用户信息")
     @GetMapping("/me")
-    public R<SystemRbacService.UserProfile> me(
+    public R<SystemAuthService.UserProfile> me(
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
             @RequestHeader(value = AuthHeaderConstants.HEADER_ORG_ID, required = false) String orgId
     ) {
@@ -82,7 +82,7 @@ public class AuthController {
                 activeOrgId = null;
             }
         }
-        return R.ok(rbacService.getUserProfile(userId, activeOrgId));
+        return R.ok(authService.getUserProfile(userId, activeOrgId));
     }
 
     /**
@@ -98,7 +98,7 @@ public class AuthController {
             @RequestHeader(value = AuthHeaderConstants.HEADER_USER_ID, required = false) String userId,
             @RequestBody ChangePasswordRequest req
     ) {
-        rbacService.changePassword(userId, req.oldPassword(), req.newPassword());
+        authService.changePassword(userId, req.oldPassword(), req.newPassword());
         return R.ok(null);
     }
 }

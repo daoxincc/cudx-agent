@@ -1,7 +1,8 @@
 package com.cudx.cloud.system.controller.internal;
 
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.system.service.SystemRbacService;
+import com.cudx.cloud.system.service.SystemAuthService;
+import com.cudx.cloud.system.service.SystemUserService;
 import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,15 +21,18 @@ import java.util.UUID;
 @RequestMapping("/system/internal/auth")
 public class SystemInternalAuthController {
 
-    private final SystemRbacService rbacService;
+    private final SystemAuthService authService;
+    private final SystemUserService userService;
 
     /**
-     * 构造方法，注入 RBAC 业务服务。
+     * 构造方法，注入认证服务与用户管理服务。
      *
-     * @param rbacService 系统 RBAC 服务
+     * @param authService 系统认证服务
+     * @param userService 系统用户服务
      */
-    public SystemInternalAuthController(SystemRbacService rbacService) {
-        this.rbacService = rbacService;
+    public SystemInternalAuthController(SystemAuthService authService, SystemUserService userService) {
+        this.authService = authService;
+        this.userService = userService;
     }
 
     /**
@@ -38,8 +42,8 @@ public class SystemInternalAuthController {
      * @return 用户认证详情
      */
     @GetMapping("/user/{username}")
-    public R<SystemRbacService.UserAuthDetails> loadUserByUsername(@PathVariable("username") String username) {
-        return R.ok(rbacService.loadUserAuthByUsername(username));
+    public R<SystemAuthService.UserAuthDetails> loadUserByUsername(@PathVariable("username") String username) {
+        return R.ok(authService.loadUserAuthByUsername(username));
     }
 
     /**
@@ -51,11 +55,11 @@ public class SystemInternalAuthController {
      * @return 目标组织下的认证详情
      */
     @GetMapping("/user-id/{userId}")
-    public R<SystemRbacService.UserAuthDetails> loadUserByIdAndOrg(
+    public R<SystemAuthService.UserAuthDetails> loadUserByIdAndOrg(
             @PathVariable("userId") UUID userId,
             @RequestParam(value = "orgId", required = false) UUID orgId,
             @RequestParam(value = "strict", defaultValue = "false") boolean strict) {
-        return R.ok(rbacService.loadUserAuthByUserIdAndOrg(userId, orgId, strict));
+        return R.ok(authService.loadUserAuthByUserIdAndOrg(userId, orgId, strict));
     }
 
     /**
@@ -66,10 +70,10 @@ public class SystemInternalAuthController {
      * @return 用户完整画像
      */
     @GetMapping("/profile/{userId}")
-    public R<SystemRbacService.UserProfile> getUserProfile(
+    public R<SystemAuthService.UserProfile> getUserProfile(
             @PathVariable("userId") String userId,
             @RequestParam(value = "orgId", required = false) UUID orgId) {
-        return R.ok(rbacService.getUserProfile(userId, orgId));
+        return R.ok(authService.getUserProfile(userId, orgId));
     }
 
     /**
@@ -81,6 +85,6 @@ public class SystemInternalAuthController {
     @GetMapping("/active-user-ids")
     public R<List<String>> listActiveUserIds(
             @RequestParam(value = "tenantId", required = false) String tenantId) {
-        return R.ok(rbacService.listActiveUserIds(tenantId));
+        return R.ok(userService.listActiveUserIds(tenantId));
     }
 }

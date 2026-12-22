@@ -3,7 +3,7 @@ package com.cudx.cloud.system.controller;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.RequirePermission;
-import com.cudx.cloud.system.service.SystemRbacService;
+import com.cudx.cloud.system.service.SystemRoleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -28,15 +28,15 @@ import java.util.UUID;
 @RequestMapping("/roles")
 public class SystemRoleController {
 
-    private final SystemRbacService rbacService;
+    private final SystemRoleService roleService;
 
     /**
-     * 构造方法，注入 RBAC 业务服务。
+     * 构造方法，注入角色授权服务。
      *
-     * @param rbacService 系统 RBAC 服务
+     * @param roleService 系统角色服务
      */
-    public SystemRoleController(SystemRbacService rbacService) {
-        this.rbacService = rbacService;
+    public SystemRoleController(SystemRoleService roleService) {
+        this.roleService = roleService;
     }
 
     /**
@@ -86,8 +86,8 @@ public class SystemRoleController {
     @Operation(summary = "查询角色列表")
     @RequirePermission({"menu:system:roles", "menu:system:users", "sys:role:manage", "sys:user:manage", "sys:skill:grant"})
     @GetMapping
-    public R<List<SystemRbacService.RoleItem>> listRoles() {
-        return R.ok(rbacService.listRoles());
+    public R<List<SystemRoleService.RoleItem>> listRoles() {
+        return R.ok(roleService.listRoles());
     }
 
     /**
@@ -99,8 +99,8 @@ public class SystemRoleController {
     @Operation(summary = "新增系统角色")
     @RequirePermission("sys:role:create")
     @PostMapping
-    public R<SystemRbacService.RoleItem> createRole(@RequestBody CreateRoleRequest req) {
-        return R.ok(rbacService.createRole(new SystemRbacService.CreateRoleCommand(
+    public R<SystemRoleService.RoleItem> createRole(@RequestBody CreateRoleRequest req) {
+        return R.ok(roleService.createRole(new SystemRoleService.CreateRoleCommand(
                 req.roleCode(), req.roleName(), req.description(), req.dataScope(), req.customOrgIds()
         )));
     }
@@ -115,11 +115,11 @@ public class SystemRoleController {
     @Operation(summary = "更新角色数据权限范围")
     @RequirePermission({"sys:role:edit", "sys:role:auth", "sys:role:manage"})
     @PutMapping("/{roleCode}/data-scope")
-    public R<SystemRbacService.RoleItem> updateRoleDataScope(
+    public R<SystemRoleService.RoleItem> updateRoleDataScope(
             @PathVariable String roleCode,
             @RequestBody UpdateRoleDataScopeRequest req
     ) {
-        return R.ok(rbacService.updateRoleDataScope(roleCode, req.dataScope(), req.customOrgIds()));
+        return R.ok(roleService.updateRoleDataScope(roleCode, req.dataScope(), req.customOrgIds()));
     }
 
     /**
@@ -136,7 +136,7 @@ public class SystemRoleController {
             @PathVariable String roleCode,
             @RequestBody UpdateRolePermissionsRequest req
     ) {
-        return R.ok(rbacService.updateRolePermissions(roleCode, req.permCodes()));
+        return R.ok(roleService.updateRolePermissions(roleCode, req.permCodes()));
     }
 
     /**
@@ -155,7 +155,7 @@ public class SystemRoleController {
             @PathVariable String roleCode,
             @RequestBody UpdateRoleSkillsRequest req
     ) {
-        return R.ok(rbacService.updateRoleSkills(roleCode, req.skillNames(), operator));
+        return R.ok(roleService.updateRoleSkills(roleCode, req.skillNames(), operator));
     }
 
     /**
@@ -168,7 +168,7 @@ public class SystemRoleController {
     @RequirePermission("sys:role:delete")
     @DeleteMapping("/{roleCode}")
     public R<Void> deleteRole(@PathVariable String roleCode) {
-        rbacService.deleteRole(roleCode);
+        roleService.deleteRole(roleCode);
         return R.ok(null);
     }
 
@@ -180,9 +180,9 @@ public class SystemRoleController {
      */
     @Operation(summary = "解析角色允许使用的技能白名单")
     @GetMapping("/allowed-skills")
-    public R<SystemRbacService.AllowedSkillsResult> resolveAllowedSkills(
+    public R<SystemRoleService.AllowedSkillsResult> resolveAllowedSkills(
             @RequestParam(name = "roles", required = false) List<String> roles
     ) {
-        return R.ok(rbacService.resolveAllowedSkills(roles));
+        return R.ok(roleService.resolveAllowedSkills(roles));
     }
 }

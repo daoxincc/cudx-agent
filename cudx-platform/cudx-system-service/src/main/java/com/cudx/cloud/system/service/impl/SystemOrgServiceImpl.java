@@ -468,6 +468,43 @@ public class SystemOrgServiceImpl implements SystemOrgService {
     }
 
     /**
+     * 利用 {@code sys_org.parent_ids} 祖先路径查询指定组织及所有子孙组织 ID 列表。
+     *
+     * @param tenantId  租户 ID
+     * @param rootOrgId 根组织 ID
+     * @return 包含自身及全部子孙组织的 ID 列表
+     */
+    @Override
+    public List<UUID> resolveOrgSubtreeIds(String tenantId, UUID rootOrgId) {
+        if (rootOrgId == null) {
+            return List.of();
+        }
+        String rootStr = rootOrgId.toString();
+        List<SysOrgEntity> allOrgs = orgMapper.selectList(
+                new LambdaQueryWrapper<SysOrgEntity>()
+                        .select(SysOrgEntity::getId, SysOrgEntity::getParentIds)
+                        .eq(SysOrgEntity::getTenantId, tenantId)
+        );
+        List<UUID> result = new ArrayList<>();
+        result.add(rootOrgId);
+        for (SysOrgEntity org : allOrgs) {
+            if (rootOrgId.equals(org.getId())) {
+                continue;
+            }
+            String parentIds = org.getParentIds();
+            if (parentIds != null && !parentIds.isBlank()) {
+                for (String pid : parentIds.split(",")) {
+                    if (rootStr.equals(pid.trim())) {
+                        result.add(org.getId());
+                        break;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
      * 规范化机构状态值，仅识别 {@code DISABLED}，其余均归为 {@code ACTIVE}。
      *
      * @param status 原始状态字符串
