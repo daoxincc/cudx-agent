@@ -4,10 +4,8 @@ import { ElMessage } from 'element-plus'
 import type { FileAccessLevel, FileObjectItem } from '../../../api/file'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import CudxUpload from '../../../components/CudxUpload.vue'
-
-defineProps<{
-  bizTypeOptions: Array<{ label: string; value: string }>
-}>()
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictRadio from '../../../components/BizDictRadio.vue'
 
 const emit = defineEmits<{
   (e: 'uploaded', file: FileObjectItem): void
@@ -44,20 +42,10 @@ defineExpose({ open })
         </el-radio-group>
       </el-form-item>
       <el-form-item label="业务分类">
-        <el-select v-model="config.bizType" style="width: 100%">
-          <el-option
-            v-for="item in bizTypeOptions"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </el-select>
+        <BizDictSelect v-model="config.bizType" code="file_biz_type" :clearable="false" />
       </el-form-item>
       <el-form-item label="访问级别">
-        <el-radio-group v-model="config.accessLevel">
-          <el-radio value="PRIVATE">私有（需鉴权/临时链接）</el-radio>
-          <el-radio value="PUBLIC">公开（免登录预览）</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="config.accessLevel" code="file_access_level" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="config.remark" placeholder="可选：记录文件用途" clearable />

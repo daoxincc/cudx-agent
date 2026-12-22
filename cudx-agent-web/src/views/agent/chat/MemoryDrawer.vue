@@ -7,6 +7,8 @@ import { showApiError } from '../../../utils/http'
 import { formatDateTime } from '../../../utils/date'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 
 const visible = ref(false)
 const loading = ref(false)
@@ -84,23 +86,20 @@ async function handleDelete(row: LongTermMemoryItem) {
   }
 }
 
-function categoryLabel(cat: string) {
-  if (cat === 'PROFILE') return '个人偏好'
-  if (cat === 'EPISODIC') return '关键事件'
-  return '业务事实'
-}
-
 defineExpose({ open })
 </script>
 
 <template>
   <CudxDrawer v-model="visible" title="我的长期记忆（透明可控）" size="560px">
     <div class="memory-toolbar">
-      <el-select v-model="categoryFilter" clearable placeholder="全部类别" size="small" style="width: 120px" @change="loadMemories">
-        <el-option label="个人偏好" value="PROFILE" />
-        <el-option label="业务事实" value="FACT" />
-        <el-option label="关键事件" value="EPISODIC" />
-      </el-select>
+      <BizDictSelect
+        v-model="categoryFilter"
+        code="ai_memory_type"
+        placeholder="全部类别"
+        size="small"
+        style="width: 120px"
+        @change="loadMemories"
+      />
       <el-input
         v-model="keyword"
         size="small"
@@ -117,9 +116,7 @@ defineExpose({ open })
     <div v-loading="loading" class="memory-list">
       <div v-for="m in memories" :key="m.id" class="memory-card">
         <div class="memory-card-head">
-          <el-tag size="small" :type="m.category === 'PROFILE' ? 'success' : 'primary'">
-            {{ categoryLabel(m.category) }}
-          </el-tag>
+          <BizDictTag code="ai_memory_type" :value="m.category" />
           <span class="memory-meta">召回 {{ m.accessCount || 0 }} 次 · {{ formatDateTime(m.updatedAt) }}</span>
           <div class="memory-ops">
             <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(m)">编辑</el-button>
@@ -134,11 +131,7 @@ defineExpose({ open })
     <CudxDialog v-model="editVisible" :title="editingId ? '编辑长期记忆' : '新增长期记忆'" width="460px">
       <el-form :model="form" label-width="82px">
         <el-form-item label="类别">
-          <el-select v-model="form.category" style="width: 100%">
-            <el-option label="个人偏好 (PROFILE)" value="PROFILE" />
-            <el-option label="业务事实 (FACT)" value="FACT" />
-            <el-option label="关键事件 (EPISODIC)" value="EPISODIC" />
-          </el-select>
+          <BizDictSelect v-model="form.category" code="ai_memory_type" :clearable="false" />
         </el-form-item>
         <el-form-item label="记忆内容" required>
           <el-input v-model="form.content" type="textarea" :rows="4" placeholder="如：回答技术方案时请优先使用 Java 21 与表格对比" />

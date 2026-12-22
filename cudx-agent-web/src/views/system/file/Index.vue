@@ -8,18 +8,12 @@ import { formatDateTime } from '../../../utils/date'
 import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import UploadForm from './UploadForm.vue'
 import PreviewDrawer from './PreviewDrawer.vue'
 
 defineOptions({ name: 'SystemFilesView' })
-
-const BIZ_TYPE_OPTIONS = [
-  { label: '通用文件 (GENERAL)', value: 'GENERAL' },
-  { label: '用户头像 (AVATAR)', value: 'AVATAR' },
-  { label: '知识库文档 (KB_DOC)', value: 'KB_DOC' },
-  { label: '对话附件 (CHAT_ATTACHMENT)', value: 'CHAT_ATTACHMENT' },
-  { label: '审计归档 (AUDIT_ARCHIVE)', value: 'AUDIT_ARCHIVE' }
-]
 
 const tableRef = ref<InstanceType<typeof CudxTable<FileObjectItem>> | null>(null)
 const uploadFormRef = ref<InstanceType<typeof UploadForm> | null>(null)
@@ -97,30 +91,20 @@ async function handleDelete(row: FileObjectItem) {
           @keyup.enter="search"
           @clear="search"
         />
-        <el-select
+        <BizDictSelect
           v-model="query.bizType"
+          code="file_biz_type"
           placeholder="业务分类"
-          clearable
-          style="width: 180px"
+          style="width: 160px"
           @change="search"
-        >
-          <el-option
-            v-for="item in BIZ_TYPE_OPTIONS"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </el-select>
-        <el-select
+        />
+        <BizDictSelect
           v-model="query.accessLevel"
+          code="file_access_level"
           placeholder="访问级别"
-          clearable
           style="width: 130px"
           @change="search"
-        >
-          <el-option label="私有 (PRIVATE)" value="PRIVATE" />
-          <el-option label="公开 (PUBLIC)" value="PUBLIC" />
-        </el-select>
+        />
       </template>
 
       <el-table-column prop="originalName" label="文件名" min-width="220" show-overflow-tooltip>
@@ -134,7 +118,7 @@ async function handleDelete(row: FileObjectItem) {
 
       <el-table-column prop="bizType" label="业务分类" width="145">
         <template #default="{ row }">
-          <el-tag size="small" effect="plain">{{ row.bizType }}</el-tag>
+          <BizDictTag code="file_biz_type" :value="row.bizType" effect="plain" />
         </template>
       </el-table-column>
 
@@ -146,9 +130,7 @@ async function handleDelete(row: FileObjectItem) {
 
       <el-table-column prop="accessLevel" label="访问级别" width="100" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.accessLevel === 'PUBLIC' ? 'success' : 'info'" size="small">
-            {{ row.accessLevel === 'PUBLIC' ? '公开' : '私有' }}
-          </el-tag>
+          <BizDictTag code="file_access_level" :value="row.accessLevel" />
         </template>
       </el-table-column>
 
@@ -197,11 +179,7 @@ async function handleDelete(row: FileObjectItem) {
       </el-table-column>
     </CudxTable>
 
-    <UploadForm
-      ref="uploadFormRef"
-      :biz-type-options="BIZ_TYPE_OPTIONS"
-      @uploaded="handleUploaded"
-    />
+    <UploadForm ref="uploadFormRef" @uploaded="handleUploaded" />
     <PreviewDrawer ref="previewDrawerRef" />
   </CudxPage>
 </template>

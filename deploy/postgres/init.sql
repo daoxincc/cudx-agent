@@ -1212,10 +1212,41 @@ ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 INSERT INTO system_admin.sys_dict_type
     (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
 VALUES
-    ('60000000-0000-0000-0000-000000000001', 'default', 'sys_common_status', '通用状态',     'ACTIVE', TRUE, '系统通用启停状态枚举', 'system', 'system'),
-    ('60000000-0000-0000-0000-000000000002', 'default', 'sys_notice_level',  '站内信级别',   'ACTIVE', TRUE, '站内信消息严重级别',   'system', 'system'),
-    ('60000000-0000-0000-0000-000000000003', 'default', 'job_group',         '定时任务分组', 'ACTIVE', TRUE, '分布式定时任务业务分组', 'system', 'system'),
-    ('60000000-0000-0000-0000-000000000004', 'default', 'audit_risk_level',  '审计风险等级', 'ACTIVE', TRUE, '安全审计风险等级分类', 'system', 'system')
+    ('60000000-0000-0000-0000-000000000001', 'default', 'sys_common_status',         '通用状态',           'ACTIVE', TRUE, '系统通用启停状态枚举', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000002', 'default', 'sys_notice_level',          '站内信级别',         'ACTIVE', TRUE, '站内信消息紧急级别', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000003', 'default', 'job_group',                 '定时任务分组',       'ACTIVE', TRUE, '分布式定时任务业务分组', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000004', 'default', 'audit_risk_level',          '审计风险等级',       'ACTIVE', TRUE, '安全审计风险等级分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000005', 'default', 'sys_notice_category',       '站内信分类',         'ACTIVE', TRUE, '站内信通知业务分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000006', 'default', 'sys_perm_type',             '权限节点类型',       'ACTIVE', TRUE, '菜单与权限树节点类型', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000007', 'default', 'sys_menu_link_type',        '菜单打开方式',       'ACTIVE', TRUE, '菜单路由与外链打开方式', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000008', 'default', 'file_access_level',         '文件访问级别',       'ACTIVE', TRUE, '文件资源公开或私有访问策略', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000035', 'default', 'file_biz_type',             '文件业务分类',       'ACTIVE', TRUE, '对象存储文件所属业务分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000009', 'default', 'job_executor_type',         '任务执行器类型',     'ACTIVE', TRUE, '定时任务执行方式', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000010', 'default', 'job_schedule_type',         '任务调度类型',       'ACTIVE', TRUE, '定时任务触发调度模式', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000011', 'default', 'job_route_strategy',        '任务路由策略',       'ACTIVE', TRUE, '多实例执行器路由分发策略', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000012', 'default', 'job_block_strategy',        '任务阻塞策略',       'ACTIVE', TRUE, '并发调度冲突阻塞处理策略', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000013', 'default', 'job_misfire_strategy',      '任务过期策略',       'ACTIVE', TRUE, '调度错过触发时的补偿策略', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000014', 'default', 'job_trigger_type',          '任务触发方式',       'ACTIVE', TRUE, '定时任务调度日志触发来源', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000015', 'default', 'job_exec_status',           '任务执行状态',       'ACTIVE', TRUE, '定时任务单次执行结果状态', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000016', 'default', 'audit_agent_event_type',    'Agent 审计事件类型', 'ACTIVE', TRUE, 'Agent 运行轨迹审计事件分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000017', 'default', 'audit_biz_module',          '审计业务模块',       'ACTIVE', TRUE, '数据变更审计归属业务域', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000018', 'default', 'audit_change_action',       '数据变更动作',       'ACTIVE', TRUE, '数据变更审计操作动作类型', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000019', 'default', 'audit_operator_type',       '审计操作主体',       'ACTIVE', TRUE, '触发变更的操作主体类型', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000020', 'default', 'audit_alert_handle_status', '告警处理状态',       'ACTIVE', TRUE, '安全告警工单处置状态', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000021', 'default', 'ai_provider_type',          '模型供应商协议',     'ACTIVE', TRUE, '大模型服务接入协议类型', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000022', 'default', 'ai_model_type',             '模型用途类型',       'ACTIVE', TRUE, 'AI 模型能力与用途分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000023', 'default', 'ai_currency',               '计费币种',           'ACTIVE', TRUE, '模型调用成本结算币种', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000024', 'default', 'ai_app_mode',               '智能体应用模式',     'ACTIVE', TRUE, '智能体编排与运行模式', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000025', 'default', 'ai_visibility_scope',       '资源可见范围',       'ACTIVE', TRUE, '智能体与应用资源可见性边界', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000026', 'default', 'ai_prompt_category',        'Prompt 模板分类',    'ACTIVE', TRUE, '提示词工坊业务场景分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000027', 'default', 'ai_memory_type',            '长期记忆类型',       'ACTIVE', TRUE, '智能体长期记忆条目分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000028', 'default', 'integration_protocol',      '外部集成协议',       'ACTIVE', TRUE, '外部系统对接接口协议类型', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000029', 'default', 'integration_auth_type',     '外部集成鉴权方式',   'ACTIVE', TRUE, '外部系统接口认证鉴权机制', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000030', 'default', 'integration_http_method',   'HTTP 请求方法',      'ACTIVE', TRUE, '外部 REST 接口 HTTP 方法', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000031', 'default', 'integration_trigger_source','集成调用来源',       'ACTIVE', TRUE, '外部集成日志调用触发来源', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000032', 'default', 'wf_category',               '工作流分类',         'ACTIVE', TRUE, '统一工作流业务类型分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000033', 'default', 'wf_def_status',             '流程定义状态',       'ACTIVE', TRUE, '工作流模板发布生命周期状态', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000034', 'default', 'wf_instance_status',        '流程实例状态',       'ACTIVE', TRUE, '工作流运行实例状态枚举', 'system', 'system')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO system_admin.sys_dict_item
@@ -1224,10 +1255,9 @@ VALUES
     ('61000000-0000-0000-0000-000000000001', 'default', 'sys_common_status', '启用', 'ACTIVE',   'success', TRUE,  10, 'ACTIVE', '正常启用状态', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000002', 'default', 'sys_common_status', '停用', 'DISABLED', 'danger',  FALSE, 20, 'ACTIVE', '已停用状态',   'system', 'system'),
 
-    ('61000000-0000-0000-0000-000000000011', 'default', 'sys_notice_level',  '通知', 'INFO',     'info',    TRUE,  10, 'ACTIVE', '普通消息通知', 'system', 'system'),
-    ('61000000-0000-0000-0000-000000000012', 'default', 'sys_notice_level',  '成功', 'SUCCESS',  'success', FALSE, 20, 'ACTIVE', '操作成功提示', 'system', 'system'),
-    ('61000000-0000-0000-0000-000000000013', 'default', 'sys_notice_level',  '警告', 'WARNING',  'warning', FALSE, 30, 'ACTIVE', '告警提醒消息', 'system', 'system'),
-    ('61000000-0000-0000-0000-000000000014', 'default', 'sys_notice_level',  '严重', 'ERROR',    'danger',  FALSE, 40, 'ACTIVE', '严重错误告警', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000011', 'default', 'sys_notice_level',  '普通', 'INFO',     'info',    TRUE,  10, 'ACTIVE', '常规消息通知', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000013', 'default', 'sys_notice_level',  '重要', 'WARNING',  'warning', FALSE, 20, 'ACTIVE', '重要告警提醒', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000015', 'default', 'sys_notice_level',  '紧急', 'URGENT',   'danger',  FALSE, 30, 'ACTIVE', '紧急高优通知', 'system', 'system'),
 
     ('61000000-0000-0000-0000-000000000021', 'default', 'job_group',         '平台', 'platform', 'primary', TRUE,  10, 'ACTIVE', '平台基础定时任务', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000022', 'default', 'job_group',         'AI',   'ai',       'success', FALSE, 20, 'ACTIVE', '智能体与检索任务', 'system', 'system'),
@@ -1236,7 +1266,154 @@ VALUES
     ('61000000-0000-0000-0000-000000000031', 'default', 'audit_risk_level',  '低风险', 'LOW',      'info',    TRUE,  10, 'ACTIVE', '常规操作', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000032', 'default', 'audit_risk_level',  '中风险', 'MEDIUM',   'warning', FALSE, 20, 'ACTIVE', '需关注操作', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000033', 'default', 'audit_risk_level',  '高风险', 'HIGH',     'danger',  FALSE, 30, 'ACTIVE', '敏感高危操作', 'system', 'system'),
-    ('61000000-0000-0000-0000-000000000034', 'default', 'audit_risk_level',  '极高危', 'CRITICAL', 'danger',  FALSE, 40, 'ACTIVE', '严重越权或破坏性操作', 'system', 'system')
+    ('61000000-0000-0000-0000-000000000034', 'default', 'audit_risk_level',  '极高危', 'CRITICAL', 'danger',  FALSE, 40, 'ACTIVE', '严重越权或破坏性操作', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000041', 'default', 'sys_notice_category', '系统通知',   'SYSTEM',      'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000042', 'default', 'sys_notice_category', '审计告警',   'AUDIT_ALERT', 'danger',  FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000043', 'default', 'sys_notice_category', '审批提醒',   'APPROVAL',    'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000044', 'default', 'sys_notice_category', 'Agent 任务', 'AGENT_TASK',  'primary', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000045', 'default', 'sys_notice_category', '安全提醒',   'SECURITY',    'warning', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000051', 'default', 'sys_perm_type', '目录',     'DIR',    'primary', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000052', 'default', 'sys_perm_type', '菜单',     'MENU',   'success', TRUE,  20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000053', 'default', 'sys_perm_type', '按钮权限', 'BUTTON', 'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000061', 'default', 'sys_menu_link_type', '内部页面',        'INTERNAL', 'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000062', 'default', 'sys_menu_link_type', '系统内嵌 (iframe)','IFRAME',   'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000063', 'default', 'sys_menu_link_type', '新窗口打开',      'EXTERNAL', 'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000071', 'default', 'file_access_level', '私有', 'PRIVATE', 'info',    TRUE,  10, 'ACTIVE', '需鉴权或临时链接访问', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000072', 'default', 'file_access_level', '公开', 'PUBLIC',  'success', FALSE, 20, 'ACTIVE', '允许公开链接预览',     'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000341', 'default', 'file_biz_type', '通用文件',   'GENERAL',         'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000342', 'default', 'file_biz_type', '用户头像',   'AVATAR',          'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000343', 'default', 'file_biz_type', '知识库文档', 'KB_DOC',          'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000344', 'default', 'file_biz_type', '对话附件',   'CHAT_ATTACHMENT', 'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000345', 'default', 'file_biz_type', '审计归档',   'AUDIT_ARCHIVE',   'danger',  FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000081', 'default', 'job_executor_type', '服务处理器 (BEAN)', 'BEAN', 'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000082', 'default', 'job_executor_type', 'HTTP Webhook',      'HTTP', 'warning', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000091', 'default', 'job_schedule_type', 'CRON 表达式',    'CRON',     'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000092', 'default', 'job_schedule_type', '固定频率（秒）', 'FIX_RATE', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000093', 'default', 'job_schedule_type', '一次性',         'ONCE',     'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000101', 'default', 'job_route_strategy', '轮询',     'ROUND_ROBIN',        'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000102', 'default', 'job_route_strategy', '随机',     'RANDOM',             'info',    FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000103', 'default', 'job_route_strategy', '第一个',   'FIRST',              'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000104', 'default', 'job_route_strategy', '故障转移', 'FAILOVER',           'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000105', 'default', 'job_route_strategy', '分片广播', 'SHARDING_BROADCAST', 'success', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000111', 'default', 'job_block_strategy', '丢弃后续调度', 'DISCARD_LATER', 'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000112', 'default', 'job_block_strategy', '单机串行',     'SERIAL',        'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000113', 'default', 'job_block_strategy', '覆盖之前调度', 'COVER_EARLY',   'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000121', 'default', 'job_misfire_strategy', '忽略',         'IGNORE',        'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000122', 'default', 'job_misfire_strategy', '立即补发一次', 'FIRE_ONCE_NOW', 'warning', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000131', 'default', 'job_trigger_type', '定时触发', 'CRON',   'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000132', 'default', 'job_trigger_type', '手动触发', 'MANUAL', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000133', 'default', 'job_trigger_type', '失败重试', 'RETRY',  'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000134', 'default', 'job_trigger_type', '接口触发', 'API',    'info',    FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000141', 'default', 'job_exec_status', '等待中', 'WAITING', 'info',    FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000142', 'default', 'job_exec_status', '运行中', 'RUNNING', 'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000143', 'default', 'job_exec_status', '成功',   'SUCCESS', 'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000144', 'default', 'job_exec_status', '失败',   'FAILED',  'danger',  FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000145', 'default', 'job_exec_status', '超时',   'TIMEOUT', 'warning', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000146', 'default', 'job_exec_status', '已终止', 'KILLED',  'info',    FALSE, 60, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000151', 'default', 'audit_agent_event_type', '用户输入',      'USER_INPUT',    'info',    FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000152', 'default', 'audit_agent_event_type', '模型调用',      'LLM_CALL',      'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000153', 'default', 'audit_agent_event_type', '工具调用',      'TOOL_CALL',     'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000154', 'default', 'audit_agent_event_type', 'MCP 调用',      'MCP_CALL',      'success', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000155', 'default', 'audit_agent_event_type', '人工审批',      'HITL_APPROVAL', 'warning', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000156', 'default', 'audit_agent_event_type', '多Agent协作',   'HANDOFF',       'primary', FALSE, 60, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000157', 'default', 'audit_agent_event_type', '安全护栏',      'GUARDRAIL',     'danger',  FALSE, 70, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000161', 'default', 'audit_biz_module', '系统管理', 'system',       'primary', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000162', 'default', 'audit_biz_module', '文件存储', 'file-storage', 'info',    FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000163', 'default', 'audit_biz_module', '平台管理', 'platform',     'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000164', 'default', 'audit_biz_module', '知识库',   'retrieval',    'success', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000165', 'default', 'audit_biz_module', 'Agent',    'agent',        'primary', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000171', 'default', 'audit_change_action', '新增', 'CREATE', 'success', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000172', 'default', 'audit_change_action', '修改', 'UPDATE', 'warning', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000173', 'default', 'audit_change_action', '删除', 'DELETE', 'danger',  FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000181', 'default', 'audit_operator_type', '人工用户', 'USER',   'primary', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000182', 'default', 'audit_operator_type', 'Agent',    'AGENT',  'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000183', 'default', 'audit_operator_type', '系统任务', 'SYSTEM', 'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000191', 'default', 'audit_alert_handle_status', '已确认', 'ACKNOWLEDGED', 'warning', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000192', 'default', 'audit_alert_handle_status', '已解决', 'RESOLVED',     'success', TRUE,  20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000193', 'default', 'audit_alert_handle_status', '已忽略', 'IGNORED',      'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000201', 'default', 'ai_provider_type', 'OpenAI 兼容',         'OPENAI_COMPATIBLE', 'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000202', 'default', 'ai_provider_type', 'Ollama 协议',         'OLLAMA',            'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000203', 'default', 'ai_provider_type', 'TEI 协议（向量/精排）','TEI',               'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000211', 'default', 'ai_model_type', '对话模型', 'CHAT',      'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000212', 'default', 'ai_model_type', '向量模型', 'EMBEDDING', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000213', 'default', 'ai_model_type', '精排模型', 'RERANK',    'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000221', 'default', 'ai_currency', '人民币 (CNY)', 'CNY', 'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000222', 'default', 'ai_currency', '美元 (USD)',   'USD', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000231', 'default', 'ai_app_mode', '声明式 ReAct 对话', 'REACT',       'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000232', 'default', 'ai_app_mode', '可视化图编排',      'GRAPH',       'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000233', 'default', 'ai_app_mode', '多智能体协作',      'MULTI_AGENT', 'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000241', 'default', 'ai_visibility_scope', '全租户可见',       'TENANT',  'success', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000242', 'default', 'ai_visibility_scope', '本组织及下级可见', 'ORG',     'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000243', 'default', 'ai_visibility_scope', '仅创建人私有',     'PRIVATE', 'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000251', 'default', 'ai_prompt_category', '通用助手', 'GENERAL',  'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000252', 'default', 'ai_prompt_category', '知识问答', 'RAG',      'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000253', 'default', 'ai_prompt_category', '代码研发', 'CODING',   'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000254', 'default', 'ai_prompt_category', '数据分析', 'ANALYSIS', 'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000261', 'default', 'ai_memory_type', '个人偏好', 'PROFILE',  'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000262', 'default', 'ai_memory_type', '业务事实', 'FACT',     'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000263', 'default', 'ai_memory_type', '关键事件', 'EPISODIC', 'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000271', 'default', 'integration_protocol', 'REST（HTTP / JSON）', 'REST',     'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000272', 'default', 'integration_protocol', 'SOAP 1.1',            'SOAP_1_1', 'warning', FALSE, 20, 'ACTIVE', 'Axis1 / Axis2 / CXF 通用', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000273', 'default', 'integration_protocol', 'SOAP 1.2',            'SOAP_1_2', 'info',    FALSE, 30, 'ACTIVE', 'CXF / .NET WCF / SAP', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000281', 'default', 'integration_auth_type', '无鉴权',                    'NONE',          'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000282', 'default', 'integration_auth_type', 'API Key（Header / Query）', 'API_KEY',       'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000283', 'default', 'integration_auth_type', 'Bearer Token（静态令牌）',  'BEARER',        'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000284', 'default', 'integration_auth_type', 'Basic Auth（用户名密码）',  'BASIC',         'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000285', 'default', 'integration_auth_type', 'OAuth2 Client Credentials', 'OAUTH2_CLIENT', 'danger',  FALSE, 50, 'ACTIVE', '自动刷新令牌', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000291', 'default', 'integration_http_method', 'POST',   'POST',   'success', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000292', 'default', 'integration_http_method', 'GET',    'GET',    'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000293', 'default', 'integration_http_method', 'PUT',    'PUT',    'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000294', 'default', 'integration_http_method', 'DELETE', 'DELETE', 'danger',  FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000295', 'default', 'integration_http_method', 'PATCH',  'PATCH',  'info',    FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000301', 'default', 'integration_trigger_source', '在线调试', 'DEBUG',    'info',    FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000302', 'default', 'integration_trigger_source', '工作流',   'WORKFLOW', 'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000303', 'default', 'integration_trigger_source', '定时任务', 'JOB',      'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000306', 'default', 'integration_trigger_source', '智能体',   'AGENT',    'primary', FALSE, 35, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000304', 'default', 'integration_trigger_source', '手动重放', 'RETRY',    'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000305', 'default', 'integration_trigger_source', '内部调用', 'INTERNAL', 'info',    FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000311', 'default', 'wf_category', '业务审批',   'APPROVAL',    'primary', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000312', 'default', 'wf_category', 'AI 编排',    'AI_PIPELINE', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000313', 'default', 'wf_category', '智能混合流', 'HYBRID',      'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000321', 'default', 'wf_def_status', '草稿',   'DRAFT',     'info',    TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000322', 'default', 'wf_def_status', '已发布', 'PUBLISHED', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000323', 'default', 'wf_def_status', '已停用', 'DISABLED',  'danger',  FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000331', 'default', 'wf_instance_status', '待审批',   'WAITING_HUMAN', 'warning', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000332', 'default', 'wf_instance_status', '执行中',   'RUNNING',       'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000333', 'default', 'wf_instance_status', '已完成',   'COMPLETED',     'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000334', 'default', 'wf_instance_status', '已驳回',   'REJECTED',      'danger',  FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000335', 'default', 'wf_instance_status', '已终止',   'CANCELLED',     'info',    FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000336', 'default', 'wf_instance_status', '执行失败', 'FAILED',        'danger',  FALSE, 60, 'ACTIVE', '', 'system', 'system')
 ON CONFLICT (id) DO NOTHING;
 
 -- =====================================================================

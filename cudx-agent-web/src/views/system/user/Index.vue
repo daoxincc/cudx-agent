@@ -8,6 +8,8 @@ import { useAuthStore } from '../../../stores/auth'
 import { registerDynamicRoutes } from '../../../router'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import UserForm from './Form.vue'
 
 const authStore = useAuthStore()
@@ -101,16 +103,13 @@ onMounted(async () => {
           @keyup.enter="search"
           @clear="search"
         />
-        <el-select
+        <BizDictSelect
           v-model="query.status"
+          code="sys_common_status"
           placeholder="账号状态"
-          clearable
           style="width: 130px"
           @change="search"
-        >
-          <el-option label="启用" value="ACTIVE" />
-          <el-option label="禁用" value="DISABLED" />
-        </el-select>
+        />
         <el-tree-select
           v-model="query.orgId"
           :data="orgTree"
@@ -146,9 +145,7 @@ onMounted(async () => {
       <el-table-column prop="email" label="邮箱" min-width="180" />
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'danger'" size="small">
-            {{ row.status === 'ACTIVE' ? '启用' : '禁用' }}
-          </el-tag>
+          <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
       <el-table-column label="组织与任职" min-width="260">

@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
 import { handleAuditAlert, type AuditAlertItem } from '../../../api/audit'
 import { showApiError } from '../../../utils/http'
 
@@ -47,11 +48,7 @@ defineExpose({ open })
   <CudxDialog v-model="visible" title="处置审计告警" width="460px" destroy-on-close>
     <el-form :model="form" label-width="88px">
       <el-form-item label="处置状态">
-        <el-select v-model="form.status" style="width: 100%">
-          <el-option label="已确认 (ACKNOWLEDGED)" value="ACKNOWLEDGED" />
-          <el-option label="已解决 (RESOLVED)" value="RESOLVED" />
-          <el-option label="已忽略 (IGNORED)" value="IGNORED" />
-        </el-select>
+        <BizDictSelect v-model="form.status" code="audit_alert_handle_status" :clearable="false" />
       </el-form-item>
       <el-form-item label="处置说明">
         <el-input v-model="form.comment" type="textarea" :rows="3" placeholder="请输入核查结论或处置意见" />

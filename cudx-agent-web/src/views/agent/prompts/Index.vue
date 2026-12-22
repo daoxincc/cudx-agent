@@ -8,8 +8,12 @@ import { formatDateTime } from '../../../utils/date'
 import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import { useDict } from '../../../composables/useDict'
 
 defineOptions({ name: 'PromptsView' })
+
+const { getLabel: getDictLabel } = useDict('ai_prompt_category')
 
 const loading = ref(false)
 const keyword = ref('')
@@ -213,7 +217,9 @@ onMounted(loadTemplates)
             <span class="prompt-name">{{ tpl.name }}</span>
             <el-tag size="small" type="success" v-if="tpl.publishedVersionNo">v{{ tpl.publishedVersionNo }}</el-tag>
           </div>
-          <div class="prompt-meta">{{ tpl.code }} · {{ tpl.category }} · {{ tpl.versionCount }} 版本</div>
+          <div class="prompt-meta">
+            {{ tpl.code }} · {{ getDictLabel('ai_prompt_category', tpl.category, tpl.category) }} · {{ tpl.versionCount }} 版本
+          </div>
           <div class="prompt-actions">
             <AuthPermission perm="prompt:manage">
               <el-button size="small" type="danger" link :icon="Delete" @click.stop="handleDeleteTemplate(tpl)">
@@ -343,12 +349,7 @@ onMounted(loadTemplates)
           <el-input v-model="createForm.name" placeholder="如 客服工单分析专家" />
         </el-form-item>
         <el-form-item label="分类">
-          <el-select v-model="createForm.category" style="width: 100%">
-            <el-option label="通用助手 (GENERAL)" value="GENERAL" />
-            <el-option label="知识问答 (RAG)" value="RAG" />
-            <el-option label="代码研发 (CODING)" value="CODING" />
-            <el-option label="数据分析 (ANALYSIS)" value="ANALYSIS" />
-          </el-select>
+          <BizDictSelect v-model="createForm.category" code="ai_prompt_category" :clearable="false" />
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="createForm.description" type="textarea" :rows="2" placeholder="可选描述" />

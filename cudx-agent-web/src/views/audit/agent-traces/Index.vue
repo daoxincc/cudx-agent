@@ -7,6 +7,8 @@ import { Connection, Download, Refresh, View } from '@element-plus/icons-vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import TimelineDrawer from './TimelineDrawer.vue'
 import {
@@ -60,20 +62,6 @@ async function onExport(format: 'csv' | 'json') {
   }
 }
 
-function riskTagType(level: string) {
-  if (level === 'CRITICAL' || level === 'HIGH') return 'danger'
-  if (level === 'MEDIUM') return 'warning'
-  return 'info'
-}
-
-function stepTagType(stepType: string) {
-  if (stepType === 'GUARDRAIL') return 'danger'
-  if (stepType === 'HITL_APPROVAL') return 'warning'
-  if (stepType === 'TOOL_CALL' || stepType === 'MCP_CALL') return 'success'
-  if (stepType === 'LLM_CALL') return 'primary'
-  return 'info'
-}
-
 </script>
 
 <template>
@@ -110,21 +98,20 @@ function stepTagType(stepType: string) {
           @keyup.enter="search"
           @clear="search"
         />
-        <el-select v-model="query.stepType" placeholder="步骤类型" clearable style="width: 155px" @change="search">
-          <el-option label="用户输入 (USER_INPUT)" value="USER_INPUT" />
-          <el-option label="模型调用 (LLM_CALL)" value="LLM_CALL" />
-          <el-option label="工具调用 (TOOL_CALL)" value="TOOL_CALL" />
-          <el-option label="MCP 调用 (MCP_CALL)" value="MCP_CALL" />
-          <el-option label="人工审批 (HITL)" value="HITL_APPROVAL" />
-          <el-option label="多Agent协作 (HANDOFF)" value="HANDOFF" />
-          <el-option label="安全护栏 (GUARDRAIL)" value="GUARDRAIL" />
-        </el-select>
-        <el-select v-model="query.riskLevel" placeholder="风险等级" clearable style="width: 115px" @change="search">
-          <el-option label="LOW" value="LOW" />
-          <el-option label="MEDIUM" value="MEDIUM" />
-          <el-option label="HIGH" value="HIGH" />
-          <el-option label="CRITICAL" value="CRITICAL" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.stepType"
+          code="audit_agent_event_type"
+          placeholder="步骤类型"
+          style="width: 155px"
+          @change="search"
+        />
+        <BizDictSelect
+          v-model="query.riskLevel"
+          code="audit_risk_level"
+          placeholder="风险等级"
+          style="width: 115px"
+          @change="search"
+        />
         <el-select v-model="query.blocked" placeholder="安全拦截" clearable style="width: 110px" @change="search">
           <el-option label="已拦截" value="true" />
           <el-option label="未拦截" value="false" />
@@ -144,7 +131,7 @@ function stepTagType(stepType: string) {
       </el-table-column>
       <el-table-column prop="stepType" label="步骤类型" width="135">
         <template #default="{ row }">
-          <el-tag :type="stepTagType(row.stepType)" size="small">{{ row.stepType }}</el-tag>
+          <BizDictTag code="audit_agent_event_type" :value="row.stepType" />
         </template>
       </el-table-column>
       <el-table-column prop="actorName" label="操作人" width="105" />
@@ -164,7 +151,7 @@ function stepTagType(stepType: string) {
       </el-table-column>
       <el-table-column prop="riskLevel" label="风险" width="90">
         <template #default="{ row }">
-          <el-tag :type="riskTagType(row.riskLevel)" size="small">{{ row.riskLevel }}</el-tag>
+          <BizDictTag code="audit_risk_level" :value="row.riskLevel" />
         </template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="95">

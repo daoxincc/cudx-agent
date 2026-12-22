@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { modelApi, type ModelProvider } from '../../../api/model'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
@@ -37,8 +38,8 @@ const healthCheckPlaceholder = computed(() => {
   return '留空默认探测 /v1/models（可填如 /health）'
 })
 
-function handleProviderTypeChange(val: string) {
-  if (editingId.value) return
+function handleProviderTypeChange(val: string | string[]) {
+  if (editingId.value || typeof val !== 'string') return
   const defaults = new Set(['https://api.openai.com', 'http://127.0.0.1:11434', 'http://127.0.0.1:8082', ''])
   if (defaults.has(form.baseUrl.trim())) {
     if (val === 'OLLAMA') form.baseUrl = 'http://127.0.0.1:11434'
@@ -103,11 +104,12 @@ defineExpose({ openCreate, openEdit })
         <el-input v-model="form.name" placeholder="如 DeepSeek / 本地模型集群" />
       </el-form-item>
       <el-form-item label="协议类型" required>
-        <el-select v-model="form.providerType" style="width: 100%" @change="handleProviderTypeChange">
-          <el-option label="OpenAI 兼容" value="OPENAI_COMPATIBLE" />
-          <el-option label="Ollama 协议" value="OLLAMA" />
-          <el-option label="TEI 协议（向量/精排）" value="TEI" />
-        </el-select>
+        <BizDictSelect
+          v-model="form.providerType"
+          code="ai_provider_type"
+          :clearable="false"
+          @change="handleProviderTypeChange"
+        />
       </el-form-item>
       <el-form-item label="Base URL" required>
         <el-input v-model="form.baseUrl" :placeholder="baseUrlPlaceholder" />

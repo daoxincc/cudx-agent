@@ -6,6 +6,8 @@ import { workflowApi, type WorkflowDefinition } from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import DefinitionForm from './Form.vue'
 import DesignerDrawer from './DesignerDrawer.vue'
 
@@ -17,24 +19,6 @@ const query = reactive({
   keyword: '',
   status: ''
 })
-
-const CATEGORY_LABEL: Record<string, string> = {
-  APPROVAL: '业务审批',
-  AI_PIPELINE: 'AI 编排',
-  HYBRID: '智能混合流'
-}
-
-function statusTagType(status: string) {
-  if (status === 'PUBLISHED') return 'success'
-  if (status === 'DISABLED') return 'danger'
-  return 'info'
-}
-
-function statusLabel(status: string) {
-  if (status === 'PUBLISHED') return '已发布'
-  if (status === 'DISABLED') return '已停用'
-  return '草稿'
-}
 
 async function fetchDefinitions(params: { pageNum: number; pageSize: number }) {
   return workflowApi.pageDefinitions({
@@ -104,18 +88,19 @@ async function handleDelete(row: WorkflowDefinition) {
     >
       <template #search>
         <el-input v-model="query.keyword" placeholder="搜索流程名称或编码" clearable style="width: 220px" />
-        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 140px">
-          <el-option label="已发布" value="PUBLISHED" />
-          <el-option label="草稿" value="DRAFT" />
-          <el-option label="已停用" value="DISABLED" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.status"
+          code="wf_def_status"
+          placeholder="全部状态"
+          style="width: 140px"
+        />
       </template>
 
       <el-table-column prop="flowName" label="流程名称" min-width="170" />
       <el-table-column prop="flowCode" label="流程编码" min-width="160" />
       <el-table-column label="分类" width="110" align="center">
         <template #default="{ row }">
-          <el-tag size="small" effect="plain">{{ CATEGORY_LABEL[row.category] || row.category }}</el-tag>
+          <BizDictTag code="wf_category" :value="row.category" effect="plain" />
         </template>
       </el-table-column>
       <el-table-column label="当前版本" width="96" align="center">
@@ -125,7 +110,7 @@ async function handleDelete(row: WorkflowDefinition) {
       </el-table-column>
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">
-          <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+          <BizDictTag code="wf_def_status" :value="row.status" />
         </template>
       </el-table-column>
       <el-table-column prop="description" label="说明" min-width="200" show-overflow-tooltip />

@@ -31,8 +31,8 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: string | string[] | null): void
-  (e: 'change', value: string | string[] | null, selected: DictOptionVO | DictOptionVO[] | null): void
+  (e: 'update:modelValue', value: any): void
+  (e: 'change', value: string | string[], selected: DictOptionVO | DictOptionVO[] | null): void
 }>()
 
 const dictStore = useDictStore()
@@ -57,7 +57,7 @@ const innerValue = computed<string | string[]>({
     return typeof props.modelValue === 'string' ? props.modelValue : ''
   },
   set(val) {
-    const normalized = props.multiple ? (Array.isArray(val) ? val : []) : val || null
+    const normalized = props.multiple ? (Array.isArray(val) ? val : []) : val || ''
     emit('update:modelValue', normalized)
     if (props.multiple) {
       const valSet = new Set(Array.isArray(normalized) ? normalized : [])
@@ -77,13 +77,13 @@ const innerValue = computed<string | string[]>({
 <template>
   <el-select
     v-model="innerValue"
+    class="biz-dict-select"
     :multiple="multiple"
     :placeholder="placeholder"
     :clearable="clearable"
     :filterable="filterable"
     :disabled="disabled"
     :size="size"
-    style="width: 100%"
   >
     <el-option
       v-for="item in options"
@@ -93,3 +93,9 @@ const innerValue = computed<string | string[]>({
     />
   </el-select>
 </template>
+
+<style scoped>
+.biz-dict-select {
+  width: 100%;
+}
+</style>

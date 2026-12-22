@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { modelApi, type ModelDefinition, type ModelProvider } from '../../../api/model'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
 
 const props = defineProps<{
   providers: ModelProvider[]
@@ -112,11 +113,7 @@ defineExpose({ openCreate, openEdit })
         </el-col>
         <el-col :span="12">
           <el-form-item label="用途类型" required>
-            <el-select v-model="form.modelType" style="width: 100%">
-              <el-option label="对话模型 (CHAT)" value="CHAT" />
-              <el-option label="向量模型 (EMBEDDING)" value="EMBEDDING" />
-              <el-option label="精排模型 (RERANK)" value="RERANK" />
-            </el-select>
+            <BizDictSelect v-model="form.modelType" code="ai_model_type" :clearable="false" />
           </el-form-item>
         </el-col>
       </el-row>
@@ -140,10 +137,7 @@ defineExpose({ openCreate, openEdit })
         </el-col>
         <el-col :span="12">
           <el-form-item label="计费币种">
-            <el-select v-model="form.currency" style="width: 100%">
-              <el-option label="人民币 (CNY)" value="CNY" />
-              <el-option label="美元 (USD)" value="USD" />
-            </el-select>
+            <BizDictSelect v-model="form.currency" code="ai_currency" :clearable="false" />
           </el-form-item>
         </el-col>
       </el-row>

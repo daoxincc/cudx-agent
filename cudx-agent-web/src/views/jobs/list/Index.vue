@@ -16,6 +16,8 @@ import {
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import JobForm from './Form.vue'
 import TriggerDialog from './TriggerDialog.vue'
 import { jobApi, type ExecutorServiceItem, type JobInfoItem } from '../../../api/job'
@@ -124,11 +126,13 @@ onMounted(() => {
           @keyup.enter="search"
           @clear="search"
         />
-        <el-select v-model="query.jobGroup" placeholder="任务分组" clearable style="width: 130px" @change="search">
-          <el-option label="平台 (platform)" value="platform" />
-          <el-option label="AI (ai)" value="ai" />
-          <el-option label="业务 (biz)" value="biz" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.jobGroup"
+          code="job_group"
+          placeholder="任务分组"
+          style="width: 130px"
+          @change="search"
+        />
         <el-select
           v-model="query.serviceName"
           placeholder="目标服务"
@@ -161,16 +165,14 @@ onMounted(() => {
 
       <el-table-column prop="jobGroup" label="分组" width="95" align="center">
         <template #default="{ row }">
-          <el-tag size="small" effect="plain">{{ row.jobGroup }}</el-tag>
+          <BizDictTag code="job_group" :value="row.jobGroup" effect="plain" />
         </template>
       </el-table-column>
 
       <el-table-column label="执行目标" min-width="220" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="target-cell">
-            <el-tag size="small" :type="row.executorType === 'HTTP' ? 'warning' : 'primary'" effect="light">
-              {{ row.executorType }}
-            </el-tag>
+            <BizDictTag code="job_executor_type" :value="row.executorType" effect="light" />
             <span class="target-text">
               {{ row.executorType === 'BEAN' ? `${row.serviceName || '-'} / ${row.handlerName}` : row.handlerName }}
             </span>
@@ -178,9 +180,9 @@ onMounted(() => {
         </template>
       </el-table-column>
 
-      <el-table-column label="调度规则" min-width="175" show-overflow-tooltip>
+      <el-table-column label="调度规则" min-width="195" show-overflow-tooltip>
         <template #default="{ row }">
-          <el-tag size="small" type="info" effect="plain" style="margin-right: 6px">{{ row.scheduleType }}</el-tag>
+          <BizDictTag code="job_schedule_type" :value="row.scheduleType" effect="plain" style="margin-right: 6px" />
           <code>{{ row.scheduleConf }}</code>
         </template>
       </el-table-column>

@@ -9,6 +9,8 @@ import AuthPermission from '../../../components/AuthPermission.vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import AppConfigDrawer from './AppConfigDrawer.vue'
 
 defineOptions({ name: 'AgentAppsView' })
@@ -132,14 +134,14 @@ onMounted(loadApps)
     >
       <el-table-column prop="name" label="应用名称" min-width="160" />
       <el-table-column prop="appCode" label="应用编码" min-width="140" />
-      <el-table-column prop="mode" label="执行模式" width="120">
+      <el-table-column prop="mode" label="执行模式" width="145">
         <template #default="{ row }">
-          <el-tag size="small">{{ row.mode }}</el-tag>
+          <BizDictTag code="ai_app_mode" :value="row.mode" />
         </template>
       </el-table-column>
-      <el-table-column prop="visibility" label="可见范围" width="110">
+      <el-table-column prop="visibility" label="可见范围" width="135">
         <template #default="{ row }">
-          <el-tag size="small" type="info">{{ row.visibility }}</el-tag>
+          <BizDictTag code="ai_visibility_scope" :value="row.visibility" />
         </template>
       </el-table-column>
       <el-table-column label="线上版本" width="110">
@@ -178,18 +180,10 @@ onMounted(loadApps)
           <el-input v-model="form.name" placeholder="如 财务制度问答专家" />
         </el-form-item>
         <el-form-item label="执行模式">
-          <el-select v-model="form.mode" style="width: 100%">
-            <el-option label="声明式 ReAct 对话 (REACT)" value="REACT" />
-            <el-option label="可视化图编排 (GRAPH)" value="GRAPH" />
-            <el-option label="多智能体协作 (MULTI_AGENT)" value="MULTI_AGENT" />
-          </el-select>
+          <BizDictSelect v-model="form.mode" code="ai_app_mode" :clearable="false" />
         </el-form-item>
         <el-form-item label="可见范围">
-          <el-select v-model="form.visibility" style="width: 100%">
-            <el-option label="全租户可见 (TENANT)" value="TENANT" />
-            <el-option label="本组织及下级可见 (ORG)" value="ORG" />
-            <el-option label="仅创建人私有 (PRIVATE)" value="PRIVATE" />
-          </el-select>
+          <BizDictSelect v-model="form.visibility" code="ai_visibility_scope" :clearable="false" />
         </el-form-item>
         <el-form-item label="应用描述">
           <el-input v-model="form.description" type="textarea" :rows="3" placeholder="说明该智能体适用的业务场景与能力边界" />

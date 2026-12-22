@@ -5,6 +5,8 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
 import BizUserSelector from '../../../components/BizUserSelector.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictRadio from '../../../components/BizDictRadio.vue'
 import {
   jobApi,
   type ExecutorServiceItem,
@@ -187,17 +189,10 @@ defineExpose({ openCreate, openEdit })
         <el-input v-model="form.jobName" placeholder="任务中文描述名称" />
       </el-form-item>
       <el-form-item label="任务分组" prop="jobGroup">
-        <el-select v-model="form.jobGroup" style="width: 100%">
-          <el-option label="平台 (platform)" value="platform" />
-          <el-option label="AI (ai)" value="ai" />
-          <el-option label="业务 (biz)" value="biz" />
-        </el-select>
+        <BizDictSelect v-model="form.jobGroup" code="job_group" :clearable="false" />
       </el-form-item>
       <el-form-item label="执行模式" prop="executorType">
-        <el-radio-group v-model="form.executorType">
-          <el-radio-button value="BEAN">BEAN（服务处理器）</el-radio-button>
-          <el-radio-button value="HTTP">HTTP Webhook</el-radio-button>
-        </el-radio-group>
+        <BizDictRadio v-model="form.executorType" code="job_executor_type" option-type="button" />
       </el-form-item>
       <el-form-item v-if="form.executorType === 'BEAN'" label="目标服务" prop="serviceName">
         <el-select
@@ -249,11 +244,7 @@ defineExpose({ openCreate, openEdit })
         />
       </el-form-item>
       <el-form-item label="调度类型" prop="scheduleType">
-        <el-radio-group v-model="form.scheduleType">
-          <el-radio-button value="CRON">CRON 表达式</el-radio-button>
-          <el-radio-button value="FIX_RATE">固定频率（秒）</el-radio-button>
-          <el-radio-button value="ONCE">一次性</el-radio-button>
-        </el-radio-group>
+        <BizDictRadio v-model="form.scheduleType" code="job_schedule_type" option-type="button" />
       </el-form-item>
       <el-form-item label="调度配置" prop="scheduleConf">
         <div class="schedule-row">
@@ -268,26 +259,13 @@ defineExpose({ openCreate, openEdit })
         </div>
       </el-form-item>
       <el-form-item v-if="form.executorType === 'BEAN'" label="路由策略" prop="routeStrategy">
-        <el-select v-model="form.routeStrategy" style="width: 100%">
-          <el-option label="轮询 (ROUND_ROBIN)" value="ROUND_ROBIN" />
-          <el-option label="随机 (RANDOM)" value="RANDOM" />
-          <el-option label="第一个 (FIRST)" value="FIRST" />
-          <el-option label="故障转移 (FAILOVER)" value="FAILOVER" />
-          <el-option label="分片广播 (SHARDING_BROADCAST)" value="SHARDING_BROADCAST" />
-        </el-select>
+        <BizDictSelect v-model="form.routeStrategy" code="job_route_strategy" :clearable="false" />
       </el-form-item>
       <el-form-item label="阻塞策略" prop="blockStrategy">
-        <el-select v-model="form.blockStrategy" style="width: 100%">
-          <el-option label="丢弃后续调度 (DISCARD_LATER)" value="DISCARD_LATER" />
-          <el-option label="单机串行 (SERIAL)" value="SERIAL" />
-          <el-option label="覆盖之前调度 (COVER_EARLY)" value="COVER_EARLY" />
-        </el-select>
+        <BizDictSelect v-model="form.blockStrategy" code="job_block_strategy" :clearable="false" />
       </el-form-item>
       <el-form-item label="过期策略" prop="misfireStrategy">
-        <el-select v-model="form.misfireStrategy" style="width: 100%">
-          <el-option label="忽略 (IGNORE)" value="IGNORE" />
-          <el-option label="立即补发一次 (FIRE_ONCE_NOW)" value="FIRE_ONCE_NOW" />
-        </el-select>
+        <BizDictSelect v-model="form.misfireStrategy" code="job_misfire_strategy" :clearable="false" />
       </el-form-item>
       <el-row :gutter="16">
         <el-col :span="12">

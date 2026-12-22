@@ -6,6 +6,8 @@ import { systemApi, type OrgTreeNode } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import OrgForm from './Form.vue'
 
 const orgTree = ref<OrgTreeNode[]>([])
@@ -87,16 +89,13 @@ async function handleDelete(row: OrgTreeNode) {
           @keyup.enter="search"
           @clear="search"
         />
-        <el-select
+        <BizDictSelect
           v-model="query.status"
+          code="sys_common_status"
           placeholder="机构状态"
-          clearable
           style="width: 130px"
           @change="search"
-        >
-          <el-option label="启用" value="ACTIVE" />
-          <el-option label="停用" value="DISABLED" />
-        </el-select>
+        />
       </template>
 
       <el-table-column prop="orgName" label="机构名称" min-width="200" />
@@ -117,9 +116,7 @@ async function handleDelete(row: OrgTreeNode) {
       <el-table-column prop="sortOrder" label="排序" width="76" align="center" />
       <el-table-column label="状态" width="84" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'danger'" size="small">
-            {{ row.status === 'ACTIVE' ? '启用' : '停用' }}
-          </el-tag>
+          <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
       <el-table-column label="操作" width="245" fixed="right">

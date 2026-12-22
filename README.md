@@ -22,7 +22,7 @@
 
 **CUDX Agent** 是一套面向企业生产场景设计的微服务自主 AI Agent 平台。项目基于 **Java 21 + Spring Boot 4.2 + Spring Cloud / Alibaba 2025.1 + Spring Security 7 OAuth2 + Spring AI Alibaba 2.1 + MyBatis-Plus 3.5 + PostgreSQL 18 (`pgvector`) + Redis 7 + MinIO + Vue 3 (`vue-element-plus-x` / `@xyflow/vue`)** 构建，将 **多 Agent 应用管理与版本发布、Prompt 工坊全链路消费、统一无状态 AI 执行引擎、长期语义记忆与富结构对话工作台、多模型全生命周期治理、安全异步多格式 Hybrid RAG（含独立 `bge-reranker-v2-m3` 精排容器）** 与 **八大企业级平台底座**（OAuth2/OIDC 认证、多组织五级数据权限 RBAC、统一对象存储、站内信实时通知、合规防篡改审计、PG 行锁高可用分布式定时任务、统一 DAG 工作流与 AI 节点 SPI 引擎、外部接口多协议集成中心）深度融合为开箱即用的完整产品。
 
-> 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md) 及顶层约束入口 [AGENTS.md](AGENTS.md)。
+> 📘 **研发必读**：新增功能与代码提交请严格遵循 [《CUDX Agent 产品前后端开发规范》](docs/DEVELOPMENT_STANDARDS.md) 及顶层约束入口 [AGENTS.md](AGENTS.md)。新手学习 RAG 模块推荐阅读 [《RAG 架构与设计思想学习指南》](docs/RAG_LEARNING_GUIDE.md)。
 
 ---
 
@@ -80,7 +80,9 @@ CUDX Agent RAG 系统（`qllama/bge-m3:latest` 1024 维向量 + 置信度调制�
 - **7 格式企业复杂文档回归**：覆盖双栏学术 PDF 坐标重排、奇偶页眉去噪、XLSX/DOCX/HTML 合并表格无损 HTML 化与图片锚点，受支持能力达成 **13/13（100%）`Hit@1`**。
 - **5 万切片 `pgvector` HNSW 扩容摸底**：底库扩大 **472 倍**（106 → 50,106 切片）下线上 API `Hit@1 / MRR@10 / Recall@10` 保持 **0.00pp 零衰减**，推荐 `hnsw.ef_search = 80`（`ANN Recall@10 = 99.50%`、`Top-1 = 100%`、`P99 = 51ms`）。
 
-> 📘 **完整测试报告**：查看详细消融实验、各垂类细项数据、压测曲线与生产参数基线，请参阅独立报告 [《CUDX Agent RAG 系统优化后复测综合评测报告（V2）》](docs/RAG_EVALUATION_REPORT_V2.md)（基线演进记录归档于 [docs/RAG_EVALUATION_REPORT.md](docs/RAG_EVALUATION_REPORT.md)）。
+> 📘 **延伸阅读**：
+> - **新手入门指南**：想从零理解本项目的 RAG 架构、核心算法与源码阅读路线，请参阅 [《CUDX Agent RAG 架构与设计思想学习指南》](docs/RAG_LEARNING_GUIDE.md)。
+> - **完整测试报告**：查看详细消融实验、各垂类细项数据、压测曲线与生产参数基线，请参阅独立报告 [《CUDX Agent RAG 系统优化后复测综合评测报告（V2）》](docs/RAG_EVALUATION_REPORT_V2.md)（基线演进记录归档于 [docs/RAG_EVALUATION_REPORT.md](docs/RAG_EVALUATION_REPORT.md)）。
 
 ---
 
@@ -329,6 +331,7 @@ cudx-agent/
 │   └── searxng/settings.yml           # SearXNG 引擎配置
 ├── docs/
 │   ├── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
+│   ├── RAG_LEARNING_GUIDE.md          # RAG 架构、设计思想、技术选型与新手源码学习指南
 │   ├── RAG_EVALUATION_REPORT_V2.md    # RAG 三大权威基准复测报告与生产级专项压测（最新）
 │   └── RAG_EVALUATION_REPORT.md       # RAG 基线评测与 V1→V3 优化演进归档报告
 ├── LICENSE                            # MIT 开源协议

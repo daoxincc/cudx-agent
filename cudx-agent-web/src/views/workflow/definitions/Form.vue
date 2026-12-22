@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { workflowApi, type WorkflowCategory, type WorkflowDefinition } from '../../../api/workflow'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictRadio from '../../../components/BizDictRadio.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
@@ -88,11 +89,7 @@ defineExpose({ openCreate, openEdit })
         <el-input v-model="form.flowName" placeholder="如 采购智能审批流" />
       </el-form-item>
       <el-form-item label="流程分类" required>
-        <el-radio-group v-model="form.category">
-          <el-radio value="APPROVAL">业务审批</el-radio>
-          <el-radio value="AI_PIPELINE">AI 编排</el-radio>
-          <el-radio value="HYBRID">智能混合流</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="form.category" code="wf_category" />
       </el-form-item>
       <el-form-item label="流程描述">
         <el-input v-model="form.description" type="textarea" :rows="3" placeholder="说明该流程的业务场景与自动化规则" />

@@ -8,6 +8,9 @@ import { formatDateTime } from '../../../utils/date'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
+import { useDict } from '../../../composables/useDict'
 
 const tableRef = ref<InstanceType<typeof CudxTable<IntegrationInvokeLog>> | null>(null)
 const detailVisible = ref(false)
@@ -21,20 +24,7 @@ const query = reactive({
   success: '' as boolean | ''
 })
 
-const PROTOCOL_LABEL: Record<string, string> = {
-  REST: 'REST',
-  SOAP_1_1: 'SOAP 1.1',
-  SOAP_1_2: 'SOAP 1.2'
-}
-
-const CALLER_LABEL: Record<string, string> = {
-  DEBUG: '在线调试',
-  WORKFLOW: '工作流',
-  JOB: '定时任务',
-  AGENT: '智能体',
-  RETRY: '手动重放',
-  INTERNAL: '内部调用'
-}
+const { getLabel: getDictLabel } = useDict('integration_protocol', 'integration_trigger_source')
 
 async function fetchLogs(params: { pageNum: number; pageSize: number }) {
   return integrationApi.pageLogs({
@@ -112,18 +102,18 @@ async function handleRetry(row: IntegrationInvokeLog) {
           clearable
           style="width: 240px"
         />
-        <el-select v-model="query.protocol" placeholder="全部协议" clearable style="width: 130px">
-          <el-option label="REST" value="REST" />
-          <el-option label="SOAP 1.1" value="SOAP_1_1" />
-          <el-option label="SOAP 1.2" value="SOAP_1_2" />
-        </el-select>
-        <el-select v-model="query.callerModule" placeholder="调用来源" clearable style="width: 130px">
-          <el-option label="在线调试" value="DEBUG" />
-          <el-option label="工作流" value="WORKFLOW" />
-          <el-option label="定时任务" value="JOB" />
-          <el-option label="手动重放" value="RETRY" />
-          <el-option label="内部调用" value="INTERNAL" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.protocol"
+          code="integration_protocol"
+          placeholder="全部协议"
+          style="width: 140px"
+        />
+        <BizDictSelect
+          v-model="query.callerModule"
+          code="integration_trigger_source"
+          placeholder="调用来源"
+          style="width: 130px"
+        />
         <el-select v-model="query.success" placeholder="执行状态" clearable style="width: 120px">
           <el-option label="成功" :value="true" />
           <el-option label="失败" :value="false" />
@@ -139,18 +129,14 @@ async function handleRetry(row: IntegrationInvokeLog) {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="协议" width="96" align="center">
+      <el-table-column label="协议" width="115" align="center">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.protocol === 'REST' ? 'primary' : 'warning'" effect="plain">
-            {{ PROTOCOL_LABEL[row.protocol] || row.protocol }}
-          </el-tag>
+          <BizDictTag code="integration_protocol" :value="row.protocol" effect="plain" />
         </template>
       </el-table-column>
-      <el-table-column label="来源" width="96" align="center">
+      <el-table-column label="来源" width="100" align="center">
         <template #default="{ row }">
-          <el-tag size="small" type="info" effect="plain">
-            {{ CALLER_LABEL[row.callerModule] || row.callerModule }}
-          </el-tag>
+          <BizDictTag code="integration_trigger_source" :value="row.callerModule" effect="plain" />
         </template>
       </el-table-column>
       <el-table-column label="状态" width="110" align="center">
@@ -193,7 +179,7 @@ async function handleRetry(row: IntegrationInvokeLog) {
           <el-descriptions-item label="外部系统">{{ activeLog.systemCode }}</el-descriptions-item>
           <el-descriptions-item label="接口编码">{{ activeLog.endpointCode }}</el-descriptions-item>
           <el-descriptions-item label="协议 / 方法">
-            {{ PROTOCOL_LABEL[activeLog.protocol] || activeLog.protocol }} · {{ activeLog.httpMethod }}
+            {{ getDictLabel('integration_protocol', activeLog.protocol, activeLog.protocol) }} · {{ activeLog.httpMethod }}
           </el-descriptions-item>
           <el-descriptions-item label="状态 / 耗时">
             <el-tag size="small" :type="activeLog.success ? 'success' : 'danger'">
@@ -205,7 +191,7 @@ async function handleRetry(row: IntegrationInvokeLog) {
             <span class="mono-inline">{{ activeLog.requestUrl }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="调用来源">
-            {{ CALLER_LABEL[activeLog.callerModule] || activeLog.callerModule }}
+            {{ getDictLabel('integration_trigger_source', activeLog.callerModule, activeLog.callerModule) }}
             <span v-if="activeLog.callerRefId">（{{ activeLog.callerRefId }}）</span>
           </el-descriptions-item>
           <el-descriptions-item label="调用时间">

@@ -11,6 +11,7 @@ import {
 import { useAuthStore } from '../../../stores/auth'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictRadio from '../../../components/BizDictRadio.vue'
 
 interface AssignmentDraft {
   orgId: string
@@ -211,10 +212,7 @@ defineExpose({ openCreate, openEdit })
         <el-input v-model="form.email" placeholder="可选，如 alice@company.com" />
       </el-form-item>
       <el-form-item v-if="mode === 'edit'" label="账号状态">
-        <el-radio-group v-model="form.status" :disabled="form.username === 'admin'">
-          <el-radio value="ACTIVE">启用</el-radio>
-          <el-radio value="DISABLED">禁用</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="form.status" code="sys_common_status" :disabled="form.username === 'admin'" />
       </el-form-item>
       <el-form-item label="组织任职" required>
         <div class="assignments-box">

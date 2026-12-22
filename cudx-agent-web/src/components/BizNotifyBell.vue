@@ -14,6 +14,9 @@ import { formatDateTime } from '../utils/date'
 import CudxDrawer from './CudxDrawer.vue'
 import CudxDialog from './CudxDialog.vue'
 import BizUserSelector from './BizUserSelector.vue'
+import BizDictSelect from './BizDictSelect.vue'
+import BizDictRadio from './BizDictRadio.vue'
+import { useDict } from '../composables/useDict'
 
 defineOptions({ name: 'BizNotifyBell' })
 
@@ -44,19 +47,7 @@ let streamAbort: AbortController | null = null
 let reconnectTimer: number | null = null
 let unmounted = false
 
-const CATEGORY_LABEL: Record<string, string> = {
-  SYSTEM: '系统通知',
-  AUDIT_ALERT: '审计告警',
-  APPROVAL: '审批提醒',
-  AGENT_TASK: 'Agent 任务',
-  SECURITY: '安全提醒'
-}
-
-function levelTagType(level: string) {
-  if (level === 'URGENT') return 'danger'
-  if (level === 'WARNING') return 'warning'
-  return 'info'
-}
+const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict('sys_notice_category', 'sys_notice_level')
 
 async function fetchUnreadCount() {
   try {
@@ -283,8 +274,8 @@ onBeforeUnmount(() => {
             <div class="notify-card-head">
               <div class="notify-card-title-row">
                 <span v-if="!item.read" class="unread-dot" />
-                <el-tag :type="levelTagType(item.level)" size="small" effect="plain">
-                  {{ CATEGORY_LABEL[item.category] || item.category }}
+                <el-tag :type="getDictTagType('sys_notice_level', item.level) || 'info'" size="small" effect="plain">
+                  {{ getDictLabel('sys_notice_category', item.category, item.category) }}
                 </el-tag>
                 <span class="notify-card-title">{{ item.title }}</span>
               </div>
@@ -348,20 +339,10 @@ onBeforeUnmount(() => {
           <el-input v-model="sendForm.title" maxlength="100" placeholder="请输入通知标题" />
         </el-form-item>
         <el-form-item label="消息分类">
-          <el-select v-model="sendForm.category" style="width: 100%">
-            <el-option label="系统通知 (SYSTEM)" value="SYSTEM" />
-            <el-option label="审计告警 (AUDIT_ALERT)" value="AUDIT_ALERT" />
-            <el-option label="审批提醒 (APPROVAL)" value="APPROVAL" />
-            <el-option label="Agent 任务 (AGENT_TASK)" value="AGENT_TASK" />
-            <el-option label="安全提醒 (SECURITY)" value="SECURITY" />
-          </el-select>
+          <BizDictSelect v-model="sendForm.category" code="sys_notice_category" :clearable="false" />
         </el-form-item>
         <el-form-item label="紧急级别">
-          <el-radio-group v-model="sendForm.level">
-            <el-radio value="INFO">普通</el-radio>
-            <el-radio value="WARNING">重要</el-radio>
-            <el-radio value="URGENT">紧急</el-radio>
-          </el-radio-group>
+          <BizDictRadio v-model="sendForm.level" code="sys_notice_level" />
         </el-form-item>
         <el-form-item label="正文内容">
           <el-input v-model="sendForm.content" type="textarea" :rows="3" placeholder="请输入通知详细内容" />

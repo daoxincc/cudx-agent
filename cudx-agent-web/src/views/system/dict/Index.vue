@@ -5,6 +5,8 @@ import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import TypeForm from './TypeForm.vue'
 import ItemForm from './ItemForm.vue'
 import { dictApi, type DictItemEntity, type DictTypeItem } from '../../../api/dict'
@@ -221,17 +223,14 @@ function resolveTagType(val?: string) {
               @keyup.enter="search"
               @clear="search"
             />
-            <el-select
+            <BizDictSelect
               v-model="typeQuery.status"
+              code="sys_common_status"
               placeholder="状态"
-              clearable
               size="small"
               style="width: 96px; flex-shrink: 0"
               @change="search"
-            >
-              <el-option label="启用" value="ACTIVE" />
-              <el-option label="停用" value="DISABLED" />
-            </el-select>
+            />
           </template>
 
           <el-table-column label="字典类型" min-width="170">
@@ -297,13 +296,7 @@ function resolveTagType(val?: string) {
             <el-tag v-if="selectedType" size="small" type="info" effect="plain">
               {{ selectedType.dictCode }}
             </el-tag>
-            <el-tag
-              v-if="selectedType"
-              size="small"
-              :type="selectedType.status === 'ACTIVE' ? 'success' : 'danger'"
-            >
-              {{ selectedType.status === 'ACTIVE' ? '启用' : '停用' }}
-            </el-tag>
+            <BizDictTag v-if="selectedType" code="sys_common_status" :value="selectedType.status" />
           </div>
           <AuthPermission perm="sys:dict:create">
             <el-button
@@ -338,17 +331,14 @@ function resolveTagType(val?: string) {
               @keyup.enter="search"
               @clear="search"
             />
-            <el-select
+            <BizDictSelect
               v-model="itemQuery.status"
+              code="sys_common_status"
               placeholder="状态"
-              clearable
               style="width: 110px"
               :disabled="!selectedType"
               @change="search"
-            >
-              <el-option label="启用" value="ACTIVE" />
-              <el-option label="停用" value="DISABLED" />
-            </el-select>
+            />
           </template>
 
           <template #empty>
@@ -389,9 +379,7 @@ function resolveTagType(val?: string) {
 
           <el-table-column prop="status" label="状态" width="85" align="center">
             <template #default="{ row }">
-              <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'danger'" size="small">
-                {{ row.status === 'ACTIVE' ? '启用' : '停用' }}
-              </el-tag>
+              <BizDictTag code="sys_common_status" :value="row.status" />
             </template>
           </el-table-column>
 

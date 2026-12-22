@@ -7,6 +7,8 @@ import { Download, Refresh, View } from '@element-plus/icons-vue'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import AuthPermission from '../../../components/AuthPermission.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import {
   exportDataChangesFile,
@@ -52,13 +54,6 @@ async function onExport(format: 'csv' | 'json') {
   }
 }
 
-function actionTagType(action: string) {
-  if (action === 'CREATE') return 'success'
-  if (action === 'UPDATE') return 'warning'
-  if (action === 'DELETE') return 'danger'
-  return 'info'
-}
-
 </script>
 
 <template>
@@ -79,13 +74,13 @@ function actionTagType(action: string) {
       error-message="加载数据变更审计日志失败"
     >
       <template #search="{ search }">
-        <el-select v-model="query.bizModule" placeholder="业务模块" clearable style="width: 130px" @change="search">
-          <el-option label="系统管理" value="system" />
-          <el-option label="文件存储" value="file-storage" />
-          <el-option label="平台管理" value="platform" />
-          <el-option label="知识库" value="retrieval" />
-          <el-option label="Agent" value="agent" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.bizModule"
+          code="audit_biz_module"
+          placeholder="业务模块"
+          style="width: 130px"
+          @change="search"
+        />
         <el-input
           v-model="query.bizTable"
           placeholder="数据表名"
@@ -94,16 +89,20 @@ function actionTagType(action: string) {
           @keyup.enter="search"
           @clear="search"
         />
-        <el-select v-model="query.action" placeholder="动作类型" clearable style="width: 135px" @change="search">
-          <el-option label="新增 (CREATE)" value="CREATE" />
-          <el-option label="修改 (UPDATE)" value="UPDATE" />
-          <el-option label="删除 (DELETE)" value="DELETE" />
-        </el-select>
-        <el-select v-model="query.actorType" placeholder="操作主体" clearable style="width: 120px" @change="search">
-          <el-option label="人工用户" value="USER" />
-          <el-option label="Agent" value="AGENT" />
-          <el-option label="系统任务" value="SYSTEM" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.action"
+          code="audit_change_action"
+          placeholder="动作类型"
+          style="width: 135px"
+          @change="search"
+        />
+        <BizDictSelect
+          v-model="query.actorType"
+          code="audit_operator_type"
+          placeholder="操作主体"
+          style="width: 120px"
+          @change="search"
+        />
         <el-input
           v-model="query.actorName"
           placeholder="操作人"
@@ -125,11 +124,15 @@ function actionTagType(action: string) {
       <el-table-column prop="createdAt" label="变更时间" width="170">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column prop="bizModule" label="模块" width="95" />
+      <el-table-column prop="bizModule" label="模块" width="105">
+        <template #default="{ row }">
+          <BizDictTag code="audit_biz_module" :value="row.bizModule" effect="plain" />
+        </template>
+      </el-table-column>
       <el-table-column prop="bizTable" label="数据表" width="145" show-overflow-tooltip />
       <el-table-column prop="action" label="动作" width="95">
         <template #default="{ row }">
-          <el-tag :type="actionTagType(row.action)" size="small">{{ row.action }}</el-tag>
+          <BizDictTag code="audit_change_action" :value="row.action" />
         </template>
       </el-table-column>
       <el-table-column label="变更字段" min-width="180" show-overflow-tooltip>
@@ -149,9 +152,9 @@ function actionTagType(action: string) {
           <span v-if="!row.changedFields || row.changedFields.length === 0">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作主体" width="145">
+      <el-table-column label="操作主体" width="155">
         <template #default="{ row }">
-          <el-tag size="small" effect="plain" style="margin-right: 4px">{{ row.actorType }}</el-tag>
+          <BizDictTag code="audit_operator_type" :value="row.actorType" effect="plain" style="margin-right: 4px" />
           <span>{{ row.actorName }}</span>
         </template>
       </el-table-column>

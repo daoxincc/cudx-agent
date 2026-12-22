@@ -6,6 +6,7 @@ import { systemApi } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import { VIEW_COMPONENT_OPTIONS } from '../../../router/viewComponentMap'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictRadio from '../../../components/BizDictRadio.vue'
 
 const props = defineProps<{
   menuTree: MenuTreeNode[]
@@ -219,11 +220,7 @@ defineExpose({ openCreate, openEdit })
   >
     <el-form :model="form" label-width="96px">
       <el-form-item label="节点类型" required>
-        <el-radio-group v-model="form.permType">
-          <el-radio value="DIR">目录 (DIR)</el-radio>
-          <el-radio value="MENU">菜单 (MENU)</el-radio>
-          <el-radio value="BUTTON">按钮权限 (BUTTON)</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="form.permType" code="sys_perm_type" />
       </el-form-item>
       <el-form-item label="上级菜单">
         <el-select v-model="form.parentCode" filterable style="width: 100%">
@@ -242,11 +239,7 @@ defineExpose({ openCreate, openEdit })
       </el-form-item>
       <template v-if="form.permType !== 'BUTTON'">
         <el-form-item v-if="form.permType === 'MENU'" label="打开方式" required>
-          <el-radio-group v-model="form.linkType">
-            <el-radio value="INTERNAL">内部页面</el-radio>
-            <el-radio value="IFRAME">系统内嵌 (iframe)</el-radio>
-            <el-radio value="EXTERNAL">新窗口打开</el-radio>
-          </el-radio-group>
+          <BizDictRadio v-model="form.linkType" code="sys_menu_link_type" />
         </el-form-item>
         <el-form-item v-if="form.permType === 'MENU' && form.linkType !== 'INTERNAL'" label="外链地址" required>
           <el-input v-model="form.linkUrl" placeholder="请输入以 http:// 或 https:// 开头的完整地址" />
@@ -282,10 +275,7 @@ defineExpose({ openCreate, openEdit })
         <el-input-number v-model="form.sortOrder" :min="0" :max="9999" style="width: 160px" />
       </el-form-item>
       <el-form-item label="状态">
-        <el-radio-group v-model="form.status">
-          <el-radio value="ACTIVE">启用</el-radio>
-          <el-radio value="DISABLED">停用</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="form.status" code="sys_common_status" />
       </el-form-item>
     </el-form>
     <template #footer>

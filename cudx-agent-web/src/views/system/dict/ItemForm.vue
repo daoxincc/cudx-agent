@@ -2,6 +2,7 @@
 import { nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictRadio from '../../../components/BizDictRadio.vue'
 import {
   dictApi,
   type DictItemEntity,
@@ -168,10 +169,7 @@ defineExpose({ openCreate, openEdit })
         </el-col>
       </el-row>
       <el-form-item label="状态" prop="status">
-        <el-radio-group v-model="form.status">
-          <el-radio value="ACTIVE">启用</el-radio>
-          <el-radio value="DISABLED">停用</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="form.status" code="sys_common_status" />
       </el-form-item>
       <el-form-item label="备注" prop="remark">
         <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="可选备注信息" />

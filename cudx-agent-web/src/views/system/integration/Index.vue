@@ -24,6 +24,8 @@ import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import CudxDrawer from '../../../components/CudxDrawer.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 
 const systems = ref<IntegrationSystem[]>([])
 const systemsLoading = ref(false)
@@ -537,13 +539,7 @@ onMounted(() => {
             <div class="system-item__code">{{ sys.systemCode }}</div>
             <div class="system-item__tags">
               <el-tag size="small" effect="plain">{{ AUTH_LABEL[sys.authType] || sys.authType }}</el-tag>
-              <el-tag
-                size="small"
-                :type="sys.defaultProtocol === 'REST' ? 'primary' : 'warning'"
-                effect="plain"
-              >
-                {{ sys.defaultProtocol }}
-              </el-tag>
+              <BizDictTag code="integration_protocol" :value="sys.defaultProtocol" effect="plain" />
             </div>
             <div class="system-item__actions" @click.stop>
               <AuthPermission perm="integration:system:manage">
@@ -586,11 +582,12 @@ onMounted(() => {
               clearable
               style="width: 240px"
             />
-            <el-select v-model="endpointQuery.protocol" placeholder="全部协议" clearable style="width: 170px">
-              <el-option label="REST" value="REST" />
-              <el-option label="SOAP 1.1 (Axis/CXF)" value="SOAP_1_1" />
-              <el-option label="SOAP 1.2 (CXF/.NET)" value="SOAP_1_2" />
-            </el-select>
+            <BizDictSelect
+              v-model="endpointQuery.protocol"
+              code="integration_protocol"
+              placeholder="全部协议"
+              style="width: 170px"
+            />
           </template>
 
           <el-table-column label="接口名称 / 编码" min-width="200" show-overflow-tooltip>
@@ -606,13 +603,7 @@ onMounted(() => {
           </el-table-column>
           <el-table-column label="协议类型" width="160" align="center">
             <template #default="{ row }">
-              <el-tag
-                size="small"
-                :type="row.protocol === 'REST' ? 'primary' : 'warning'"
-                effect="plain"
-              >
-                {{ PROTOCOL_LABEL[row.protocol as IntegrationProtocol] || row.protocol }}
-              </el-tag>
+              <BizDictTag code="integration_protocol" :value="row.protocol" effect="plain" />
             </template>
           </el-table-column>
           <el-table-column label="方法 / 路径" min-width="200" show-overflow-tooltip>
@@ -671,20 +662,10 @@ onMounted(() => {
           <el-input v-model="systemForm.baseUrl" placeholder="https://api.example.com" />
         </el-form-item>
         <el-form-item label="默认协议">
-          <el-select v-model="systemForm.defaultProtocol" style="width: 100%">
-            <el-option label="REST（HTTP / JSON）" value="REST" />
-            <el-option label="SOAP 1.1（Axis1 / Axis2 / CXF 通用）" value="SOAP_1_1" />
-            <el-option label="SOAP 1.2（CXF / .NET WCF / SAP）" value="SOAP_1_2" />
-          </el-select>
+          <BizDictSelect v-model="systemForm.defaultProtocol" code="integration_protocol" :clearable="false" />
         </el-form-item>
         <el-form-item label="鉴权方式">
-          <el-select v-model="systemForm.authType" style="width: 100%">
-            <el-option label="无鉴权（NONE）" value="NONE" />
-            <el-option label="API Key（Header / Query）" value="API_KEY" />
-            <el-option label="Bearer Token（静态令牌）" value="BEARER" />
-            <el-option label="Basic Auth（用户名密码）" value="BASIC" />
-            <el-option label="OAuth2 Client Credentials（自动刷新令牌）" value="OAUTH2_CLIENT" />
-          </el-select>
+          <BizDictSelect v-model="systemForm.authType" code="integration_auth_type" :clearable="false" />
         </el-form-item>
 
         <!-- 动态鉴权配置 -->
@@ -779,21 +760,16 @@ onMounted(() => {
           <el-input v-model="endpointForm.endpointName" placeholder="如 同步订单审批结果" />
         </el-form-item>
         <el-form-item label="通信协议" required>
-          <el-select v-model="endpointForm.protocol" style="width: 100%">
-            <el-option label="REST（HTTP / JSON）" value="REST" />
-            <el-option label="SOAP 1.1（Axis1 / Axis2 / CXF 通用）" value="SOAP_1_1" />
-            <el-option label="SOAP 1.2（CXF / .NET WCF / SAP）" value="SOAP_1_2" />
-          </el-select>
+          <BizDictSelect v-model="endpointForm.protocol" code="integration_protocol" :clearable="false" />
         </el-form-item>
 
         <el-form-item v-if="!isSoapProtocol" label="HTTP 方法">
-          <el-select v-model="endpointForm.httpMethod" style="width: 160px">
-            <el-option label="POST" value="POST" />
-            <el-option label="GET" value="GET" />
-            <el-option label="PUT" value="PUT" />
-            <el-option label="DELETE" value="DELETE" />
-            <el-option label="PATCH" value="PATCH" />
-          </el-select>
+          <BizDictSelect
+            v-model="endpointForm.httpMethod"
+            code="integration_http_method"
+            :clearable="false"
+            style="width: 160px"
+          />
         </el-form-item>
 
         <el-form-item label="相对路径">
@@ -883,9 +859,7 @@ onMounted(() => {
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="接口编码">{{ debuggingEndpoint.endpointCode }}</el-descriptions-item>
           <el-descriptions-item label="通信协议">
-            <el-tag size="small" :type="debuggingEndpoint.protocol === 'REST' ? 'primary' : 'warning'">
-              {{ PROTOCOL_LABEL[debuggingEndpoint.protocol] || debuggingEndpoint.protocol }}
-            </el-tag>
+            <BizDictTag code="integration_protocol" :value="debuggingEndpoint.protocol" />
           </el-descriptions-item>
           <el-descriptions-item label="方法 / 路径" :span="2">
             {{ debuggingEndpoint.httpMethod }} {{ debuggingEndpoint.path || '/' }}

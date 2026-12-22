@@ -7,6 +7,8 @@ import { showApiError } from '../../../utils/http'
 import { formatDateTime } from '../../../utils/date'
 import CudxPage from '../../../components/CudxPage.vue'
 import CudxTable from '../../../components/CudxTable.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
+import BizDictTag from '../../../components/BizDictTag.vue'
 import InstanceDetailDrawer from '../tasks/InstanceDetailDrawer.vue'
 
 const tableRef = ref<InstanceType<typeof CudxTable<WorkflowInstance>> | null>(null)
@@ -16,22 +18,6 @@ const query = reactive({
   keyword: '',
   status: ''
 })
-
-const STATUS_LABEL: Record<string, string> = {
-  RUNNING: '执行中',
-  WAITING_HUMAN: '待审批',
-  COMPLETED: '已完成',
-  REJECTED: '已驳回',
-  CANCELLED: '已终止',
-  FAILED: '执行失败'
-}
-
-function statusTagType(status: string) {
-  if (status === 'COMPLETED') return 'success'
-  if (status === 'WAITING_HUMAN' || status === 'RUNNING') return 'warning'
-  if (status === 'REJECTED' || status === 'FAILED') return 'danger'
-  return 'info'
-}
 
 async function fetchInstances(params: { pageNum: number; pageSize: number }) {
   return workflowApi.pageInstances({
@@ -91,14 +77,12 @@ async function handleTerminate(row: WorkflowInstance) {
     >
       <template #search>
         <el-input v-model="query.keyword" placeholder="搜索标题 / 流程名称 / 发起人" clearable style="width: 240px" />
-        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 140px">
-          <el-option label="待审批" value="WAITING_HUMAN" />
-          <el-option label="执行中" value="RUNNING" />
-          <el-option label="已完成" value="COMPLETED" />
-          <el-option label="已驳回" value="REJECTED" />
-          <el-option label="已终止" value="CANCELLED" />
-          <el-option label="执行失败" value="FAILED" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.status"
+          code="wf_instance_status"
+          placeholder="全部状态"
+          style="width: 140px"
+        />
       </template>
 
       <el-table-column prop="title" label="流程标题" min-width="220" show-overflow-tooltip />
@@ -109,7 +93,7 @@ async function handleTerminate(row: WorkflowInstance) {
       <el-table-column prop="starterName" label="发起人" width="110" />
       <el-table-column label="状态" width="96" align="center">
         <template #default="{ row }">
-          <el-tag :type="statusTagType(row.status)" size="small">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
+          <BizDictTag code="wf_instance_status" :value="row.status" />
         </template>
       </el-table-column>
       <el-table-column label="发起时间" width="180">

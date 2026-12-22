@@ -10,6 +10,7 @@ import {
 } from '../../../api/model'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
+import BizDictSelect from '../../../components/BizDictSelect.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
@@ -22,7 +23,7 @@ const currentProvider = ref<ModelProvider | null>(null)
 const remoteModels = ref<RemoteModelItem[]>([])
 const selectedMap = ref<Map<string, RemoteModelItem>>(new Map())
 const keyword = ref('')
-const filterType = ref<string>('ALL')
+const filterType = ref<string>('')
 const onlyUnimported = ref(false)
 const tableRef = ref<TableInstance | null>(null)
 
@@ -36,7 +37,7 @@ const filteredModels = computed(() => {
     if (onlyUnimported.value && item.imported) {
       return false
     }
-    if (filterType.value !== 'ALL' && item.modelType !== filterType.value) {
+    if (filterType.value && item.modelType !== filterType.value) {
       return false
     }
     if (kw) {
@@ -55,7 +56,7 @@ const selectedCount = computed(() => selectedMap.value.size)
 async function open(provider: ModelProvider) {
   currentProvider.value = provider
   keyword.value = ''
-  filterType.value = 'ALL'
+  filterType.value = ''
   onlyUnimported.value = false
   remoteModels.value = []
   selectedMap.value = new Map()
@@ -138,12 +139,12 @@ defineExpose({ open })
           style="width: 240px"
           :prefix-icon="Search"
         />
-        <el-select v-model="filterType" style="width: 130px">
-          <el-option label="全部用途" value="ALL" />
-          <el-option label="CHAT" value="CHAT" />
-          <el-option label="EMBEDDING" value="EMBEDDING" />
-          <el-option label="RERANK" value="RERANK" />
-        </el-select>
+        <BizDictSelect
+          v-model="filterType"
+          code="ai_model_type"
+          placeholder="全部用途"
+          style="width: 130px"
+        />
         <el-checkbox v-model="onlyUnimported">仅看未导入</el-checkbox>
       </div>
       <div class="sync-actions">
@@ -173,11 +174,13 @@ defineExpose({ open })
       </el-table-column>
       <el-table-column label="用途" width="130">
         <template #default="{ row }">
-          <el-select v-model="row.modelType" size="small" :disabled="row.imported">
-            <el-option label="CHAT" value="CHAT" />
-            <el-option label="EMBEDDING" value="EMBEDDING" />
-            <el-option label="RERANK" value="RERANK" />
-          </el-select>
+          <BizDictSelect
+            v-model="row.modelType"
+            code="ai_model_type"
+            size="small"
+            :clearable="false"
+            :disabled="row.imported"
+          />
         </template>
       </el-table-column>
       <el-table-column label="工具调用" width="84" align="center">
