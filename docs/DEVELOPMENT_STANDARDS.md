@@ -238,7 +238,10 @@ cudx-agent-web/src
    - 表格操作列中的 `<el-button>` 统一使用 `link` 属性，禁止使用 `text` 或实心按钮；且**必须通过 `:icon` 属性搭配语义化的 `@element-plus/icons-vue` 图标**（如：新增/下级 `Plus`、编辑 `Edit`、删除 `Delete`、查看详情 `View`、授权 `Key`、执行/启停 `CaretRight` / `VideoPlay` / `VideoPause`、下载 `Download` 等），并按按钮数量预留足够列宽避免换行。
 4. **业务通用组件与日期工具复用**：
    - 选人与多维参与者选择分别统一复用 `BizUserSelector` / `BizParticipantSelector`，提交保存 ID，列表展示由后端 Redis 缓存拼接名称返回；
-   - 数据字典渲染与选择统一复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox`；
+   - **数据字典强制规范**：
+     - **严禁前端硬编码业务枚举选项**：凡涉及业务状态、分类、类型、策略、等级等离散枚举的下拉选择、单选/多选与列表 Tag 渲染，**严禁**在页面手写静态 `<el-option>`、`<el-radio>` 或散落的 `*_LABEL` / `*TagType` 映射函数，必须统一复用 `BizDictSelect` / `BizDictRadio` / `BizDictCheckBox` / `BizDictTag` 或 `useDict(...codes)`；
+     - **种子数据同步与前后端对齐**：新增业务枚举字典时，必须同步在 `deploy/postgres/init.sql` 的 `system_admin.sys_dict_type` / `sys_dict_item` 中以幂等 `ON CONFLICT (id) DO NOTHING` 预置内置种子数据（`system_built_in = TRUE`），且 `item_value` 须与后端强类型枚举值严格一致；若目标库已初始化，须同步补录并刷新字典缓存；
+     - **合理边界（避免过度字典化）**：纯布尔/数值开关参数（如是否拦截、Top K、邻接窗口）、与流程/表单引擎强耦合的内部 DSL 算子及 UI 布局切换（如条件比较符 `EQ`/`GT`、画布模式切换）、以及动态业务实体列表（角色、模型、知识库、组织树等）**不应**强行塞入数据字典；
    - **全局日期时间格式化**：所有日期时间展示统一调用 `src/utils/date.ts`，严禁在各页面散落手写 `replace('T', ' ')` 等临时格式化逻辑；
    - **外链菜单规范**：菜单支持 `INTERNAL`（内部路由）、`IFRAME`（站内嵌入）与 `EXTERNAL`（新窗口打开）三种 `link_type`，外部 URL 须校验 `http://` / `https://` 协议。
 5. **按需请求与防闪烁**：
@@ -263,7 +266,7 @@ cudx-agent-web/src
 - [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
 - [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
-- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；优先复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余新依赖；设计语言统一、无全局滚动条且支持响应式；完整覆盖加载/错误/空状态与交互反馈；表格 `link` 按钮均配语义化 `:icon`；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
+- [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；优先复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余新依赖；业务枚举下拉/单选/Tag 均已接入平台数据字典（无硬编码 `<el-option>` / `<el-radio>` 及本地状态映射，且新增字典种子数据已同步 `deploy/postgres/init.sql`）；设计语言统一、无全局滚动条且支持响应式；完整覆盖加载/错误/空状态与交互反馈；表格 `link` 按钮均配语义化 `:icon`；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
 - [ ] **测试、可观测性与构建**：核心逻辑具备单元测试（`mvn test` 通过）；静态扫描零 Bugs / Vulnerabilities / Code Smells；`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由、内部路径拦截与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。
 
 ---

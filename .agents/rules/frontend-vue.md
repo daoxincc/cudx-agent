@@ -34,7 +34,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **统一弹窗与抽屉**：新增/编辑弹窗统一复用 `CudxDialog`（默认禁用点击遮罩关闭）；侧滑详情/设计器统一复用 `CudxDrawer`；文件上传复用 `CudxUpload`。
 - **业务组件与工具复用**：
   - 选人/选参与者分别复用 `BizUserSelector` / `BizParticipantSelector`；
-  - 字典渲染与选择复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox`；
+  - **数据字典强制复用**：业务状态、分类、类型、策略、等级等离散枚举的下拉/单选/多选/Tag 渲染，**严禁**在页面手写静态 `<el-option>`、`<el-radio>` 或本地 `*_LABEL` / `*TagType` 映射，必须统一复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox` 或 `useDict(...codes)`；新增内置字典须同步 `deploy/postgres/init.sql`（`system_built_in = TRUE`、`item_value` 与后端枚举一致）；纯布尔/数值开关、流程/表单引擎内部 DSL 算子及动态业务实体列表不做过度字典化；
   - **日期时间格式化**：统一使用 `src/utils/date.ts` 工具函数，禁止在各页面散落手写 `replace('T', ' ')` 或临时日期格式化逻辑。
 
 ## 4. 权限、接口异常与文案红线
