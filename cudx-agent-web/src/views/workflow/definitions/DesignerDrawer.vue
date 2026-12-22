@@ -249,7 +249,7 @@ async function open(def: WorkflowDefinition) {
 }
 
 function loadGraphAndForm(graphJson: string, formJson: string) {
-  let parsedGraph: WorkflowGraphData = { nodes: [], edges: [] }
+  let parsedGraph: WorkflowGraphData
   try {
     parsedGraph = JSON.parse(graphJson || '{"nodes":[],"edges":[]}')
   } catch {

@@ -6,7 +6,7 @@ defineOptions({
   name: 'FormDesignerCanvasNode'
 })
 
-const props = defineProps<{
+defineProps<{
   items: FormItem[]
   selectedId: string | null
   activeContainerId: string | null

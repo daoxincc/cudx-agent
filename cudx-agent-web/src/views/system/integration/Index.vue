@@ -105,12 +105,6 @@ const AUTH_LABEL: Record<IntegrationAuthType, string> = {
   OAUTH2_CLIENT: 'OAuth2'
 }
 
-const PROTOCOL_LABEL: Record<IntegrationProtocol, string> = {
-  REST: 'REST',
-  SOAP_1_1: 'SOAP 1.1 (Axis/CXF)',
-  SOAP_1_2: 'SOAP 1.2 (CXF/.NET)'
-}
-
 const filteredSystems = computed(() => {
   const kw = systemKeyword.value.trim().toLowerCase()
   if (!kw) return systems.value
@@ -431,8 +425,8 @@ function openDebugDrawer(ep: IntegrationEndpoint) {
 
 async function runDebug() {
   if (!debuggingEndpoint.value) return
-  let parsedParams: Record<string, any> = {}
-  let parsedHeaders: Record<string, string> = {}
+  let parsedParams: Record<string, unknown>
+  let parsedHeaders: Record<string, string>
   try {
     parsedParams = debugParamsJson.value.trim() ? JSON.parse(debugParamsJson.value) : {}
   } catch {

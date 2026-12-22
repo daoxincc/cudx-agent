@@ -12,6 +12,11 @@ node_modules/
 dist/
 .vite/
 *.local
+coverage/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 
 # IDE
 .idea/

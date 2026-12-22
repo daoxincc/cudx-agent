@@ -1,0 +1,9 @@
+dist/
+node_modules/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+pnpm-lock.yaml
+*.min.js
+*.min.css
