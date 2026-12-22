@@ -132,6 +132,39 @@ class FusionAndPostProcessorTest {
         assertThat(thresholdFilter.process(fused, ctx)).isEmpty();
     }
 
+    @Test
+    void shouldAdaptScoreThresholdForShortRerankedQueriesWhileBlockingOod() {
+        ScoredChunk shortPositive = createChunk("short-pos", "d1", 0);
+        shortPositive.setRerankScore(0.07);
+        shortPositive.setFinalScore(0.07);
+
+        ScoredChunk oodNoise = createChunk("ood-noise", "d2", 0);
+        oodNoise.setRerankScore(0.02);
+        oodNoise.setFinalScore(0.02);
+
+        KbRetrievalConfig stdCfg = new KbRetrievalConfig(0.75, 0.25, 0.10, 0, true);
+        RetrievalContext shortQueryCtx = new RetrievalContext(
+                null, "无线耳机", List.of(), List.of(), null, Map.of(),
+                stdCfg, 5, 15, true, null, null
+        );
+        List<ScoredChunk> shortRes = thresholdFilter.process(List.of(shortPositive, oodNoise), shortQueryCtx);
+        assertThat(shortRes).extracting(ScoredChunk::getChunkId).containsExactly("short-pos");
+
+        RetrievalContext longQueryCtx = new RetrievalContext(
+                null, "无线降噪蓝牙耳机续航能力评测对比", List.of(), List.of(), null, Map.of(),
+                stdCfg, 5, 15, true, null, null
+        );
+        List<ScoredChunk> longRes = thresholdFilter.process(List.of(shortPositive, oodNoise), longQueryCtx);
+        assertThat(longRes).isEmpty();
+
+        KbRetrievalConfig strictCfg = new KbRetrievalConfig(0.75, 0.25, 0.50, 0, true);
+        RetrievalContext strictShortCtx = new RetrievalContext(
+                null, "无线耳机", List.of(), List.of(), null, Map.of(),
+                strictCfg, 5, 15, true, null, null
+        );
+        assertThat(thresholdFilter.process(List.of(shortPositive), strictShortCtx)).isEmpty();
+    }
+
     private ScoredChunk createChunk(String id, String docId, int index) {
         ScoredChunk c = new ScoredChunk();
         c.setChunkId(id);

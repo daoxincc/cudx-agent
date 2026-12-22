@@ -34,6 +34,29 @@ public final class RagConstants {
     public static final int PDF_HEADER_FOOTER_MAX_LINE_LEN = 80;
     /** 判定启用 PDF 页眉页脚去噪的最小总页数 */
     public static final int PDF_HEADER_FOOTER_MIN_PAGES = 3;
+    /** 判定启用 PDF 奇偶页交替页眉/页脚去噪的最小总页数 */
+    public static final int PDF_ALTERNATING_HEADER_MIN_PAGES = 4;
+    /** PDF 奇偶页组内判定为交替页眉/页脚的最小命中页数 */
+    public static final int PDF_ALTERNATING_HEADER_MIN_GROUP_HITS = 2;
+    /** PDF 双栏版面判定时单侧最少独立文本段数量 */
+    public static final int PDF_TWO_COLUMN_MIN_LINES_PER_SIDE = 4;
+    /** PDF 双栏中轴空白沟搜索起点（相对页宽比例） */
+    public static final double PDF_TWO_COLUMN_GUTTER_MIN_RATIO = 0.40;
+    /** PDF 双栏中轴空白沟搜索终点（相对页宽比例） */
+    public static final double PDF_TWO_COLUMN_GUTTER_MAX_RATIO = 0.60;
+    /** PDF 双栏中轴最小有效空白沟宽度（相对页宽比例） */
+    public static final double PDF_TWO_COLUMN_GUTTER_MIN_GAP_RATIO = 0.015;
+    /** PDF 双栏版面允许的最大跨中轴通栏段比例 */
+    public static final double PDF_TWO_COLUMN_MAX_SPANNING_RATIO = 0.35;
+
+    /** 精排短词动态阈值适配的最大有效查询字符数（不含空白与标点） */
+    public static final int SHORT_QUERY_MAX_EFFECTIVE_CHARS = 6;
+    /** 精排短词动态阈值衰减安全下限（保障域外负样本防幻觉底线） */
+    public static final double SHORT_QUERY_RERANK_THRESHOLD_FLOOR = 0.05;
+    /** 触发精排短词动态阈值适配的最高配置阈值上限（超过此值视为强严格过滤，不做衰减） */
+    public static final double SHORT_QUERY_RERANK_ADAPT_MAX_THRESHOLD = 0.30;
+    /** 精排短词动态阈值平滑衰减系数 */
+    public static final double SHORT_QUERY_RERANK_DECAY_FACTOR = 0.5;
 
     /** RRF 倒数排名融合平滑常数 K（收紧平滑度以放大头部排名区分度，防止尾部双路噪声挤压冠军） */
     public static final double RRF_K = 20.0;

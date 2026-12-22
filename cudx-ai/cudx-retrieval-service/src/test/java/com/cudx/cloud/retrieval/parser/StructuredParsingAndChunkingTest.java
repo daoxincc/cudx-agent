@@ -12,6 +12,12 @@ import com.cudx.cloud.retrieval.model.DocumentBlock;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 import com.cudx.cloud.retrieval.tokenizer.IcuMultilingualTokenizer;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -153,5 +159,89 @@ class StructuredParsingAndChunkingTest {
                 .doesNotContain("\u0000")
                 .doesNotContain("\u0007")
                 .contains("第一段正文包含非法空字节与控制符");
+    }
+
+    @Test
+    void shouldReorderTwoColumnPdfByReadingOrder() throws Exception {
+        byte[] pdfBytes;
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                writePdfLine(cs, font, 120f, 780f, "Spanning Paper Title Across Both Columns");
+                for (int i = 1; i <= 6; i++) {
+                    float y = 730f - i * 24f;
+                    writePdfLine(cs, font, 50f, y, "LEFT_COL_LINE_" + i + " alpha content");
+                    writePdfLine(cs, font, 330f, y, "RIGHT_COL_LINE_" + i + " beta content");
+                }
+            }
+            doc.save(out);
+            pdfBytes = out.toByteArray();
+        }
+
+        ParsedDocument parsed = parser.parse(new DocumentParser.ParseInput(
+                "two_col.pdf", "pdf", pdfBytes, KbIngestionConfig.defaults()
+        ));
+
+        assertThat(parsed.docMetadata().get("twoColumnPages")).isEqualTo(1);
+        String combined = parsed.blocks().stream()
+                .map(DocumentBlock::content)
+                .reduce("", (a, b) -> a + "\n" + b);
+        int titleIdx = combined.indexOf("Spanning Paper Title");
+        int leftLastIdx = combined.indexOf("LEFT_COL_LINE_6");
+        int rightFirstIdx = combined.indexOf("RIGHT_COL_LINE_1");
+        assertThat(titleIdx).isGreaterThanOrEqualTo(0);
+        assertThat(leftLastIdx).isGreaterThan(titleIdx);
+        assertThat(rightFirstIdx).isGreaterThan(leftLastIdx);
+    }
+
+    @Test
+    void shouldStripAlternatingOddEvenPdfHeaders() throws Exception {
+        byte[] pdfBytes;
+        String[] pageBodies = {
+                "Introduction to neural information retrieval and dense vector search.",
+                "Experimental setup using multilingual academic benchmarks and evaluation.",
+                "Quantitative ablation study comparing hybrid fusion and reranking latency.",
+                "Conclusion and future directions for enterprise document understanding."
+        };
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            for (int p = 1; p <= 4; p++) {
+                PDPage page = new PDPage(PDRectangle.A4);
+                doc.addPage(page);
+                try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                    String header = (p % 2 == 1)
+                            ? "Journal of Artificial Intelligence Page " + p
+                            : "Author Running Header " + p;
+                    writePdfLine(cs, font, 50f, 800f, header);
+                    writePdfLine(cs, font, 50f, 700f, pageBodies[p - 1]);
+                }
+            }
+            doc.save(out);
+            pdfBytes = out.toByteArray();
+        }
+
+        ParsedDocument parsed = parser.parse(new DocumentParser.ParseInput(
+                "alternating_header.pdf", "pdf", pdfBytes, KbIngestionConfig.defaults()
+        ));
+
+        String combined = parsed.blocks().stream()
+                .map(DocumentBlock::content)
+                .reduce("", (a, b) -> a + "\n" + b);
+        assertThat(combined)
+                .doesNotContain("Journal of Artificial Intelligence")
+                .doesNotContain("Author Running Header")
+                .contains("Introduction to neural information retrieval")
+                .contains("Conclusion and future directions");
+    }
+
+    private void writePdfLine(PDPageContentStream cs, PDType1Font font, float x, float y, String text)
+            throws Exception {
+        cs.beginText();
+        cs.setFont(font, 10f);
+        cs.newLineAtOffset(x, y);
+        cs.showText(text);
+        cs.endText();
     }
 }
