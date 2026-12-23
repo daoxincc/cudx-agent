@@ -223,13 +223,28 @@
         </dependencies>
     </dependencyManagement>
 
-    <!-- 所有子模块统一引入 Lombok（编译期生效，不打入运行时 Fat Jar） -->
+    <!-- 所有子模块统一引入 Lombok（编译期生效，不打入运行时 Fat Jar）及统一单元测试基础依赖 -->
     <dependencies>
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <version>${lombok.version}</version>
             <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

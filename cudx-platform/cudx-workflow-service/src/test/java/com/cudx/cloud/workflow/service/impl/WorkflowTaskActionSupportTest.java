@@ -1,0 +1,327 @@
+package com.cudx.cloud.workflow.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.common.mybatis.handler.PostgresOffsetDateTimeTypeHandler;
+import com.cudx.cloud.common.mybatis.handler.PostgresUuidTypeHandler;
+import com.cudx.cloud.api.notify.NoticeSender;
+import com.cudx.cloud.api.workflow.enums.AddSignMode;
+import com.cudx.cloud.api.workflow.enums.ApprovalMode;
+import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
+import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
+import com.cudx.cloud.workflow.dto.TransferTaskRequest;
+import com.cudx.cloud.workflow.engine.WorkflowEngine;
+import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
+import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.form.WorkflowFormService;
+import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link WorkflowTaskActionSupport} 会签/或签/依次审批、转办、加签、驳回退回及越权拦截单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class WorkflowTaskActionSupportTest {
+
+    @Mock
+    private WfDefinitionVersionMapper versionMapper;
+    @Mock
+    private WfInstanceMapper instanceMapper;
+    @Mock
+    private WfNodeExecutionMapper nodeExecutionMapper;
+    @Mock
+    private WfTaskMapper taskMapper;
+    @Mock
+    private WorkflowEngine workflowEngine;
+    @Mock
+    private WorkflowFormService workflowFormService;
+    @Mock
+    private WorkflowParticipantResolver participantResolver;
+    @Mock
+    private WorkflowListenerDispatcher listenerDispatcher;
+    @Mock
+    private NoticeSender noticeSender;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private WorkflowTaskActionSupport taskSupport;
+
+    @BeforeAll
+    static void initMybatisMeta() {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.getTypeHandlerRegistry().register(UUID.class, new PostgresUuidTypeHandler());
+        configuration.getTypeHandlerRegistry().register(
+                java.time.OffsetDateTime.class, new PostgresOffsetDateTimeTypeHandler());
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
+        TableInfoHelper.initTableInfo(assistant, WfTaskEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        taskSupport = new WorkflowTaskActionSupport(
+                versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, workflowFormService, participantResolver,
+                listenerDispatcher, noticeSender, objectMapper
+        );
+    }
+
+    @Test
+    @DisplayName("非指定审批人办理待办任务时返回 403，已处理任务重复办理返回 400")
+    void handleTask_rejectsUnauthorizedOrAlreadyHandledTask() {
+        UserContext otherUser = user("u-other", "other", false);
+        WfTaskEntity pendingTask = buildTask("u-approver-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        when(taskMapper.selectOne(any())).thenReturn(pendingTask);
+
+        BusinessException forbidden = assertThrows(BusinessException.class,
+                () -> taskSupport.handleTask(otherUser, pendingTask.getId(),
+                        new HandleTaskRequest(TaskHandleAction.APPROVE, "同意", Map.of())));
+        assertEquals(403, forbidden.getCode());
+
+        WfTaskEntity doneTask = buildTask("u-approver-1", ApprovalMode.ANY, WorkflowTaskStatus.APPROVED, 1);
+        when(taskMapper.selectOne(any())).thenReturn(doneTask);
+        BusinessException badReq = assertThrows(BusinessException.class,
+                () -> taskSupport.handleTask(user("u-approver-1", "a1", false), doneTask.getId(),
+                        new HandleTaskRequest(TaskHandleAction.APPROVE, "重复同意", Map.of())));
+        assertEquals(400, badReq.getCode());
+    }
+
+    @Test
+    @DisplayName("或签（ANY）模式：一人同意后自动取消其余待办并唤醒引擎推进下一节点")
+    void handleTask_anyModeCancelsSiblingsAndResumesEngine() {
+        UserContext approver1 = user("u-1", "alice", false);
+        WfTaskEntity t1 = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity t2 = buildTask("u-2", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 2);
+        t2.setInstanceId(t1.getInstanceId());
+        t2.setNodeExecutionId(t1.getNodeExecutionId());
+
+        WfInstanceEntity instance = buildWaitingInstance(t1.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of());
+        stubApprovalEnvironment(t1, instance, graph, List.of(t1, t2));
+
+        taskSupport.handleTask(approver1, t1.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "或签通过", Map.of()));
+
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), t1.getStatus());
+        assertEquals(WorkflowTaskStatus.CANCELLED.name(), t2.getStatus());
+        verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
+    }
+
+    @Test
+    @DisplayName("会签（ALL）模式：未达到通过比例时不推进流程，达到比例后取消剩余并推进")
+    void handleTask_allModeEnforcesPassRatio() {
+        UserContext approver1 = user("u-1", "alice", false);
+        WfTaskEntity t1 = buildTask("u-1", ApprovalMode.ALL, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity t2 = buildTask("u-2", ApprovalMode.ALL, WorkflowTaskStatus.PENDING, 2);
+        WfTaskEntity t3 = buildTask("u-3", ApprovalMode.ALL, WorkflowTaskStatus.PENDING, 3);
+        t2.setInstanceId(t1.getInstanceId());
+        t2.setNodeExecutionId(t1.getNodeExecutionId());
+        t3.setInstanceId(t1.getInstanceId());
+        t3.setNodeExecutionId(t1.getNodeExecutionId());
+
+        WfInstanceEntity instance = buildWaitingInstance(t1.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("passRatio", 60));
+        stubApprovalEnvironment(t1, instance, graph, List.of(t1, t2, t3));
+
+        // 1/3 = 33% < 60%，不应推进
+        taskSupport.handleTask(approver1, t1.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "第一票同意", Map.of()));
+        verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
+
+        // 第二人同意后 2/3 = 66.7% >= 60%，应取消 t3 并推进
+        when(taskMapper.selectOne(any())).thenReturn(t2);
+        taskSupport.handleTask(user("u-2", "bob", false), t2.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "第二票同意", Map.of()));
+        assertEquals(WorkflowTaskStatus.CANCELLED.name(), t3.getStatus());
+        verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
+    }
+
+    @Test
+    @DisplayName("依次审批（SEQUENTIAL）模式：前一审批人通过后激活下一位 WAITING_TURN，不提前推进流程")
+    void handleTask_sequentialModeActivatesNextTurn() {
+        UserContext approver1 = user("u-1", "alice", false);
+        WfTaskEntity t1 = buildTask("u-1", ApprovalMode.SEQUENTIAL, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity t2 = buildTask("u-2", ApprovalMode.SEQUENTIAL, WorkflowTaskStatus.WAITING_TURN, 2);
+        t2.setInstanceId(t1.getInstanceId());
+        t2.setNodeExecutionId(t1.getNodeExecutionId());
+
+        WfInstanceEntity instance = buildWaitingInstance(t1.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of());
+        stubApprovalEnvironment(t1, instance, graph, List.of(t1, t2));
+
+        taskSupport.handleTask(approver1, t1.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "首轮通过", Map.of()));
+
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), t1.getStatus());
+        assertEquals(WorkflowTaskStatus.PENDING.name(), t2.getStatus());
+        verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("前加签（BEFORE）将当前任务挂起为 WAITING_TURN 并插入新的 PENDING 任务，转办禁止转给自己")
+    void addSignAndTransfer_mutatesTaskChainCorrectly() {
+        UserContext approver1 = user("u-1", "alice", false);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        when(taskMapper.selectOne(any())).thenReturn(task);
+
+        BusinessException selfTransfer = assertThrows(BusinessException.class,
+                () -> taskSupport.transferTask(approver1, task.getId(),
+                        new TransferTaskRequest("u-1", "alice", "自转")));
+        assertEquals(400, selfTransfer.getCode());
+
+        taskSupport.addSignTask(approver1, task.getId(),
+                new AddSignTaskRequest(AddSignMode.BEFORE, "u-expert", "法务专家", "请先审核"));
+
+        assertEquals(WorkflowTaskStatus.WAITING_TURN.name(), task.getStatus());
+        assertEquals(2, task.getSequenceOrder());
+        ArgumentCaptor<WfTaskEntity> insertedCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
+        verify(taskMapper).insert(insertedCaptor.capture());
+        assertEquals("u-expert", insertedCaptor.getValue().getAssigneeId());
+        assertEquals(WorkflowTaskStatus.PENDING.name(), insertedCaptor.getValue().getStatus());
+        assertEquals(1, insertedCaptor.getValue().getSequenceOrder());
+    }
+
+    @Test
+    @DisplayName("驳回退回至开始节点：作废在途待办、标记节点 RETURNED 并为发起人创建重提待办")
+    void returnTask_toStartNodeCreatesStarterResubmitTask() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfInstanceEntity instance = buildWaitingInstance(task.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("rejectStrategy", "TO_START"));
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{}");
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        when(instanceMapper.selectById(instance.getId())).thenReturn(instance);
+        when(versionMapper.selectOne(any())).thenReturn(ver);
+        when(workflowEngine.parseGraph(any())).thenReturn(graph);
+
+        WfNodeExecutionEntity startExec = new WfNodeExecutionEntity();
+        startExec.setId(UUID.randomUUID());
+        when(workflowEngine.pauseAtStartNode(eq(instance), any())).thenReturn(startExec);
+
+        taskSupport.returnTask(approver, task.getId(), new ReturnTaskRequest("start", "金额填写有误，请修改后重提"));
+
+        assertEquals(WorkflowTaskStatus.REJECTED.name(), task.getStatus());
+        verify(taskMapper).update(any());
+        verify(workflowEngine).pauseAtStartNode(eq(instance), any());
+        ArgumentCaptor<WfTaskEntity> resubmitCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
+        verify(taskMapper).insert(resubmitCaptor.capture());
+        assertEquals(instance.getStarterId(), resubmitCaptor.getValue().getAssigneeId());
+        assertEquals("start", resubmitCaptor.getValue().getNodeId());
+    }
+
+    private void stubApprovalEnvironment(
+            WfTaskEntity task,
+            WfInstanceEntity instance,
+            WorkflowGraph graph,
+            List<WfTaskEntity> siblings
+    ) {
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        version.setFormSchema("[]");
+
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        when(instanceMapper.selectById(instance.getId())).thenReturn(instance);
+        when(versionMapper.selectOne(any())).thenReturn(version);
+        when(workflowEngine.parseGraph(any())).thenReturn(graph);
+        when(workflowFormService.mergeAndValidateForApproval(any()))
+                .thenReturn(new WorkflowFormService.FormMergeResult(Map.of(), List.of()));
+        when(taskMapper.selectList(any())).thenReturn(siblings);
+    }
+
+    private WorkflowGraph simpleApprovalGraph(Map<String, Object> approvalConfig) {
+        return new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("approve-1", WorkflowNodeType.APPROVAL.name(), "审批节点", Map.of(), approvalConfig),
+                        new WorkflowGraph.WorkflowNode("end", WorkflowNodeType.END.name(), "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "approve-1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "approve-1", "end", null, "")
+                )
+        );
+    }
+
+    private WfInstanceEntity buildWaitingInstance(UUID instanceId) {
+        WfInstanceEntity instance = new WfInstanceEntity();
+        instance.setId(instanceId);
+        instance.setTenantId("default");
+        instance.setDefinitionId(UUID.randomUUID());
+        instance.setVersion(1);
+        instance.setFlowName("费用报销");
+        instance.setTitle("差旅费报销申请");
+        instance.setStarterId("u-starter");
+        instance.setStarterName("发起人");
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setFormData("{}");
+        instance.setVariables("{}");
+        return instance;
+    }
+
+    private WfTaskEntity buildTask(String assigneeId, ApprovalMode mode, WorkflowTaskStatus status, int seq) {
+        WfTaskEntity task = new WfTaskEntity();
+        task.setId(UUID.randomUUID());
+        task.setTenantId("default");
+        task.setInstanceId(UUID.randomUUID());
+        task.setNodeExecutionId(UUID.randomUUID());
+        task.setFlowName("费用报销");
+        task.setInstanceTitle("差旅费报销申请");
+        task.setStarterName("发起人");
+        task.setNodeId("approve-1");
+        task.setNodeName("审批节点");
+        task.setAssigneeId(assigneeId);
+        task.setAssigneeName("审批人-" + assigneeId);
+        task.setApprovalMode(mode.name());
+        task.setSequenceOrder(seq);
+        task.setStatus(status.name());
+        return task;
+    }
+
+    private UserContext user(String id, String username, boolean admin) {
+        return new UserContext(
+                id, username, "default",
+                admin ? Set.of("ADMIN") : Set.of("USER"),
+                Set.of(), admin, null, null,
+                admin ? DataScopeType.ALL : DataScopeType.SELF, Set.of()
+        );
+    }
+}

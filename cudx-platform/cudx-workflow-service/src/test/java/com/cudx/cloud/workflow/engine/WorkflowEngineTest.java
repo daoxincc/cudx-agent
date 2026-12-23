@@ -1,0 +1,250 @@
+package com.cudx.cloud.workflow.engine;
+
+import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
+
+/**
+ * {@link WorkflowEngine} DAG 工作流状态机推进、条件分支、人工挂起/唤醒、并行收敛与防环保护单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class WorkflowEngineTest {
+
+    @Mock
+    private WfInstanceMapper instanceMapper;
+    @Mock
+    private WfNodeExecutionMapper nodeExecutionMapper;
+    @Mock
+    private WorkflowListenerDispatcher listenerDispatcher;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private WorkflowEngine engine;
+
+    @BeforeEach
+    void setUp() {
+        NodeExecutor startExec = stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of()));
+        NodeExecutor conditionExec = stubExecutor(WorkflowNodeType.CONDITION,
+                ctx -> NodeExecutionResult.continueBranch("high", Map.of("matched", "high")));
+        NodeExecutor approvalExec = stubExecutor(WorkflowNodeType.APPROVAL,
+                ctx -> NodeExecutionResult.waitHuman(Map.of("pending", true)));
+        NodeExecutor endExec = stubExecutor(WorkflowNodeType.END,
+                ctx -> NodeExecutionResult.completeWorkflow(Map.of("done", true)));
+
+        engine = new WorkflowEngine(
+                List.of(startExec, conditionExec, approvalExec, endExec),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+    }
+
+    @Test
+    @DisplayName("START -> CONDITION -> END 按分支句柄自动推进并完成流程，输出写入实例变量")
+    void start_advancesConditionBranchToCompleted() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("cond", WorkflowNodeType.CONDITION, "金额分支"),
+                        node("end-high", WorkflowNodeType.END, "高额结束"),
+                        node("end-low", WorkflowNodeType.END, "低额结束")
+                ),
+                List.of(
+                        edge("e1", "start", "cond", null),
+                        edge("e2", "cond", "end-high", "high"),
+                        edge("e3", "cond", "end-low", "low")
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        engine.start(instance, graph);
+
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        assertEquals("[]", instance.getCurrentNodeIds());
+        assertNotNull(instance.getFinishedAt());
+        assertTrue(instance.getVariables().contains("\"matched\":\"high\""));
+        verify(instanceMapper, atLeastOnce()).updateById(instance);
+    }
+
+    @Test
+    @DisplayName("遇到人工审批节点挂起为 WAITING_HUMAN，审批通过调用 resumeAfterNode 唤醒并推进至完成")
+    void startAndResume_handlesHumanApprovalLifecycle() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("approve-1", WorkflowNodeType.APPROVAL, "主管审批"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "approve-1", null),
+                        edge("e2", "approve-1", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        engine.start(instance, graph);
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        assertTrue(instance.getCurrentNodeIds().contains("approve-1"));
+
+        engine.resumeAfterNode(instance, graph, "approve-1");
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        assertEquals("[]", instance.getCurrentNodeIds());
+    }
+
+    @Test
+    @DisplayName("并行双审批分支挂起时，仅完成其一保持 WAITING_HUMAN，全部完成后收敛为 COMPLETED")
+    void resumeAfterNode_waitsForSiblingParallelHumanNodes() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("approve-a", WorkflowNodeType.APPROVAL, "法务审批"),
+                        node("approve-b", WorkflowNodeType.APPROVAL, "财务审批")
+                ),
+                List.of(
+                        edge("e1", "start", "approve-a", null),
+                        edge("e2", "start", "approve-b", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        engine.start(instance, graph);
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        assertTrue(instance.getCurrentNodeIds().contains("approve-a"));
+        assertTrue(instance.getCurrentNodeIds().contains("approve-b"));
+
+        engine.resumeAfterNode(instance, graph, "approve-a");
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        assertEquals("[\"approve-b\"]", instance.getCurrentNodeIds());
+
+        engine.resumeAfterNode(instance, graph, "approve-b");
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+    }
+
+    @Test
+    @DisplayName("存在死循环连线时触发最大步数保护并标记实例 FAILED")
+    void start_failsWhenExceedingMaxExecutionSteps() {
+        WorkflowGraph cyclicGraph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("cond-a", WorkflowNodeType.CONDITION, "循环节点A"),
+                        node("cond-b", WorkflowNodeType.CONDITION, "循环节点B")
+                ),
+                List.of(
+                        edge("e1", "start", "cond-a", null),
+                        edge("e2", "cond-a", "cond-b", "high"),
+                        edge("e3", "cond-b", "cond-a", "high")
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        engine.start(instance, cyclicGraph);
+
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        assertTrue(instance.getErrorMessage().contains("死循环"));
+    }
+
+    @Test
+    @DisplayName("节点执行抛出异常时标记节点与实例为 FAILED 并记录错误原因")
+    void start_marksFailedOnExecutorException() {
+        NodeExecutor failingExec = stubExecutor(WorkflowNodeType.CONDITION, ctx -> {
+            throw new IllegalStateException("规则表达式解析异常");
+        });
+        WorkflowEngine failingEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        failingExec
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("cond", WorkflowNodeType.CONDITION, "异常网关")
+                ),
+                List.of(edge("e1", "start", "cond", null))
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        failingEngine.start(instance, graph);
+
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        assertTrue(instance.getErrorMessage().contains("规则表达式解析异常"));
+        verify(nodeExecutionMapper, atLeastOnce()).updateById(any(WfNodeExecutionEntity.class));
+    }
+
+    @Test
+    @DisplayName("pauseAtStartNode 挂起在开始节点等待重提，jumpToNode 可重置状态并从目标节点推进")
+    void pauseAtStartNodeAndJumpToNode_transitionsStateProperly() {
+        WorkflowGraph.WorkflowNode startNode = node("start", WorkflowNodeType.START, "发起节点");
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(startNode, node("end", WorkflowNodeType.END, "结束")),
+                List.of(edge("e1", "start", "end", null))
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        WfNodeExecutionEntity exec = engine.pauseAtStartNode(instance, startNode);
+        assertEquals("WAITING", exec.getStatus());
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        assertEquals("[\"start\"]", instance.getCurrentNodeIds());
+
+        engine.jumpToNode(instance, graph, "end");
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+    }
+
+    private NodeExecutor stubExecutor(
+            WorkflowNodeType type,
+            java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn
+    ) {
+        return new NodeExecutor() {
+            @Override
+            public WorkflowNodeType supportedType() {
+                return type;
+            }
+
+            @Override
+            public NodeExecutionResult execute(NodeExecutionContext ctx) {
+                return fn.apply(ctx);
+            }
+        };
+    }
+
+    private WorkflowGraph.WorkflowNode node(String id, WorkflowNodeType type, String label) {
+        return new WorkflowGraph.WorkflowNode(id, type.name(), label, Map.of(), Map.of());
+    }
+
+    private WorkflowGraph.WorkflowEdge edge(String id, String source, String target, String handle) {
+        return new WorkflowGraph.WorkflowEdge(id, source, target, handle, "");
+    }
+
+    private WfInstanceEntity buildInstance() {
+        WfInstanceEntity instance = new WfInstanceEntity();
+        instance.setId(UUID.randomUUID());
+        instance.setTenantId("default");
+        instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
+        instance.setStarterId("u-starter");
+        instance.setStarterName("发起人");
+        instance.setVariables("{}");
+        instance.setCurrentNodeIds("[]");
+        return instance;
+    }
+}
