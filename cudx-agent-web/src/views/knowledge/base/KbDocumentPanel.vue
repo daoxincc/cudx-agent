@@ -1,0 +1,476 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Loading, Refresh, Upload, View } from '@element-plus/icons-vue'
+import { kbApi, type DocumentFile } from '@/api/kb'
+import { showApiError } from '@/utils/http'
+import { formatDateTime } from '@/utils/date'
+import AuthPermission from '@/components/AuthPermission.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import type { KbChunkConfigState } from './KbStrategyConfigPanel.vue'
+
+const props = defineProps<{
+  kbId: string
+  chunkConfig: KbChunkConfigState
+}>()
+
+const emit = defineEmits<{
+  'view-chunks': [doc: DocumentFile]
+  'stats-changed': []
+}>()
+
+const PARSE_STATUS_OPTIONS = [
+  { label: '待解析', value: 'PENDING' },
+  { label: '解析中', value: 'PARSING' },
+  { label: '已就绪', value: 'READY' },
+  { label: '解析失败', value: 'FAILED' }
+] as const
+
+const FILE_TYPE_OPTIONS = [
+  { label: 'PDF', value: 'pdf' },
+  { label: 'Word (docx)', value: 'docx' },
+  { label: 'Excel (xlsx)', value: 'xlsx' },
+  { label: 'PPT (pptx)', value: 'pptx' },
+  { label: 'Markdown', value: 'md' },
+  { label: '纯文本 (txt)', value: 'txt' },
+  { label: 'CSV', value: 'csv' },
+  { label: 'JSON', value: 'json' },
+  { label: 'HTML', value: 'html' }
+] as const
+
+const ACCEPT_FILE_TYPES = '.pdf,.docx,.xlsx,.pptx,.md,.txt,.html,.json,.csv,.yaml,.yml,.java,.py,.ts'
+
+const tableRef = ref<InstanceType<typeof CudxTable<DocumentFile>> | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const uploading = shallowRef(false)
+const uploadProgressText = shallowRef('')
+const currentPageDocs = ref<DocumentFile[]>([])
+
+const query = reactive({
+  keyword: '',
+  parseStatus: '',
+  fileType: ''
+})
+
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+const parsingCount = computed(
+  () => currentPageDocs.value.filter((d) => d.parse_status === 'PENDING' || d.parse_status === 'PARSING').length
+)
+
+function stopPoll() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function syncPollState(docs: DocumentFile[]) {
+  currentPageDocs.value = docs
+  const hasParsing = docs.some((d) => d.parse_status === 'PENDING' || d.parse_status === 'PARSING')
+  if (!hasParsing) {
+    if (pollTimer) {
+      stopPoll()
+      emit('stats-changed')
+    }
+    return
+  }
+  if (pollTimer) return
+  pollTimer = setInterval(async () => {
+    try {
+      await tableRef.value?.reload(false)
+    } catch {
+      stopPoll()
+    }
+  }, 3000)
+}
+
+async function fetchDocuments(params: { pageNum: number; pageSize: number }) {
+  return kbApi.pageKbDocs(props.kbId, {
+    keyword: query.keyword,
+    parseStatus: query.parseStatus,
+    fileType: query.fileType,
+    pageNum: params.pageNum,
+    pageSize: params.pageSize
+  })
+}
+
+function handleLoaded(records: DocumentFile[]) {
+  syncPollState(records)
+}
+
+watch(
+  () => props.kbId,
+  () => {
+    stopPoll()
+    query.keyword = ''
+    query.parseStatus = ''
+    query.fileType = ''
+    void tableRef.value?.reload(true)
+  }
+)
+
+function triggerUpload() {
+  fileInputRef.value?.click()
+}
+
+async function handleFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = input.files ? Array.from(input.files) : []
+  input.value = ''
+  if (files.length === 0) return
+
+  uploading.value = true
+  let successCount = 0
+  let failCount = 0
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]
+      uploadProgressText.value = files.length > 1 ? `上传中 (${i + 1}/${files.length})` : '上传中...'
+      try {
+        await kbApi.uploadDoc(file, props.kbId, null, {
+          chunkStrategy: props.chunkConfig.chunkStrategy,
+          chunkSize: props.chunkConfig.chunkSize,
+          chunkOverlap: props.chunkConfig.chunkOverlap,
+          chunkDelimiter: props.chunkConfig.chunkDelimiter
+        })
+        successCount++
+      } catch (err: unknown) {
+        failCount++
+        if (files.length === 1) {
+          showApiError(err, `文档「${file.name}」上传失败`)
+        }
+      }
+    }
+    if (successCount > 0) {
+      const msg =
+        files.length === 1
+          ? `「${files[0].name}」已加入异步解析队列，系统正在后台结构化解析与建索`
+          : failCount === 0
+            ? `已批量上传 ${successCount} 个文档至解析队列`
+            : `批量上传完成：成功 ${successCount} 个，失败 ${failCount} 个`
+      ElMessage.success(msg)
+      emit('stats-changed')
+      await tableRef.value?.reload(true)
+    } else if (files.length > 1 && failCount > 0) {
+      ElMessage.error(`批量上传失败（${failCount} 个文件均未成功）`)
+    }
+  } finally {
+    uploading.value = false
+    uploadProgressText.value = ''
+  }
+}
+
+async function handleDeleteDoc(row: DocumentFile) {
+  try {
+    await ElMessageBox.confirm(`确认删除文档「${row.file_name}」及其全部切片吗？`, '删除确认', {
+      type: 'warning',
+      confirmButtonText: '确定删除',
+      cancelButtonText: '取消'
+    })
+    await kbApi.deleteDoc(row.id)
+    ElMessage.success('文档已删除')
+    emit('stats-changed')
+    await tableRef.value?.removeAndReload(1)
+  } catch (err: unknown) {
+    if (err !== 'cancel' && err !== 'close') {
+      showApiError(err, '删除文档失败')
+    }
+  }
+}
+
+function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '-'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function getStatusMeta(status?: string): { label: string; type: 'success' | 'danger' | 'warning' | 'info' } {
+  switch (status) {
+    case 'READY':
+      return { label: '已就绪', type: 'success' }
+    case 'FAILED':
+      return { label: '解析失败', type: 'danger' }
+    case 'PARSING':
+      return { label: '解析中', type: 'warning' }
+    case 'PENDING':
+      return { label: '待解析', type: 'info' }
+    default:
+      return { label: status || '未知', type: 'info' }
+  }
+}
+
+function getFileExtClass(ext?: string): string {
+  const normalized = (ext || '').toLowerCase()
+  if (normalized === 'pdf') return 'ext-pdf'
+  if (normalized === 'doc' || normalized === 'docx') return 'ext-word'
+  if (normalized === 'xls' || normalized === 'xlsx' || normalized === 'csv') return 'ext-excel'
+  if (normalized === 'ppt' || normalized === 'pptx') return 'ext-ppt'
+  if (normalized === 'md' || normalized === 'markdown') return 'ext-md'
+  return 'ext-default'
+}
+
+function reload(resetPage = false) {
+  return tableRef.value?.reload(resetPage)
+}
+
+onBeforeUnmount(stopPoll)
+
+defineExpose({
+  triggerUpload,
+  reload
+})
+</script>
+
+<template>
+  <div class="kb-doc-panel">
+    <input
+      ref="fileInputRef"
+      type="file"
+      multiple
+      :accept="ACCEPT_FILE_TYPES"
+      style="display: none"
+      @change="handleFileChange"
+    />
+
+    <CudxTable
+      ref="tableRef"
+      :request="fetchDocuments"
+      :query="query"
+      :default-page-size="10"
+      :page-sizes="[10, 20, 50, 100]"
+      row-key="id"
+      error-message="加载知识库文档失败"
+      @loaded="handleLoaded"
+    >
+      <template #search="{ search }">
+        <el-input
+          v-model="query.keyword"
+          placeholder="搜索文件名"
+          clearable
+          style="width: 240px"
+          @keyup.enter="search"
+        />
+        <el-select
+          v-model="query.parseStatus"
+          placeholder="全部解析状态"
+          clearable
+          style="width: 150px"
+          @change="search"
+        >
+          <el-option
+            v-for="opt in PARSE_STATUS_OPTIONS"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
+          />
+        </el-select>
+        <el-select
+          v-model="query.fileType"
+          placeholder="全部文件类型"
+          clearable
+          style="width: 150px"
+          @change="search"
+        >
+          <el-option
+            v-for="opt in FILE_TYPE_OPTIONS"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
+          />
+        </el-select>
+      </template>
+
+      <template #toolbar="{ reload: reloadTable }">
+        <div class="kb-doc-toolbar-left">
+          <div v-if="parsingCount > 0" class="parsing-banner">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            <span>当前页有 {{ parsingCount }} 个文档正在后台解析建索，状态将自动刷新</span>
+          </div>
+        </div>
+        <div class="kb-doc-toolbar-right">
+          <el-button :icon="Refresh" @click="reloadTable(false)">刷新</el-button>
+          <AuthPermission :perm="['kb:manage', 'kb:create']">
+            <el-button type="primary" :icon="Upload" :loading="uploading" @click="triggerUpload">
+              {{ uploading ? uploadProgressText : '上传文档' }}
+            </el-button>
+          </AuthPermission>
+        </div>
+      </template>
+
+      <el-table-column label="文档名称" min-width="260" show-overflow-tooltip>
+        <template #default="{ row }">
+          <div class="doc-name-cell">
+            <span class="doc-ext-badge" :class="getFileExtClass(row.file_type)">
+              {{ (row.file_type || 'txt').toUpperCase() }}
+            </span>
+            <div class="doc-name-meta">
+              <span class="doc-file-name">{{ row.file_name }}</span>
+              <span class="doc-file-size">{{ formatFileSize(row.file_size) }}</span>
+            </div>
+          </div>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="解析状态" width="116" align="center">
+        <template #default="{ row }">
+          <el-tooltip :disabled="!row.error_message" :content="row.error_message" placement="top">
+            <el-tag :type="getStatusMeta(row.parse_status).type" size="small" effect="light">
+              {{ getStatusMeta(row.parse_status).label }}
+            </el-tag>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="切片数" width="96" align="right">
+        <template #default="{ row }">
+          <span class="doc-chunk-count">
+            {{ row.chunk_count > 0 ? row.chunk_count : '-' }}
+          </span>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="上传时间" width="170">
+        <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+      </el-table-column>
+
+      <el-table-column label="操作" width="176" fixed="right">
+        <template #default="{ row }">
+          <el-button
+            size="small"
+            type="primary"
+            link
+            :icon="View"
+            :disabled="row.parse_status !== 'READY' && row.chunk_count <= 0"
+            @click="emit('view-chunks', row)"
+          >
+            查看切片
+          </el-button>
+          <AuthPermission :perm="['kb:delete', 'kb:manage']">
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteDoc(row)">
+              删除
+            </el-button>
+          </AuthPermission>
+        </template>
+      </el-table-column>
+
+      <template #empty>
+        <el-empty description="当前知识库暂无匹配的文档，可点击「上传文档」导入资料" :image-size="68" />
+      </template>
+    </CudxTable>
+  </div>
+</template>
+
+<style scoped>
+.kb-doc-panel {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kb-doc-toolbar-left {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.kb-doc-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.parsing-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+  font-size: 12.5px;
+}
+
+.doc-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doc-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.ext-pdf {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.ext-word {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.ext-excel {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.ext-ppt {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.ext-md {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+
+.ext-default {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.doc-name-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.doc-file-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-file-size {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.doc-chunk-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: #334155;
+}
+</style>

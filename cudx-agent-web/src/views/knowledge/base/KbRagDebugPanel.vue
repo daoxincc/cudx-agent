@@ -75,8 +75,17 @@ function formatPercent(v?: number | null): string {
 
 <template>
   <div class="rag-test-box">
-    <div class="rag-test-header">
-      <h4 class="rag-test-title">混合检索与精排调试台</h4>
+    <div class="rag-test-top">
+      <div class="rag-search-row">
+        <el-input
+          v-model="query"
+          placeholder="输入测试问题验证多语言词法 + 语义向量 + 精排召回效果..."
+          clearable
+          @keyup.enter="handleTest"
+        />
+        <el-button type="primary" :icon="Search" :loading="testing" @click="handleTest">检索测试</el-button>
+      </div>
+
       <div class="rag-test-controls">
         <span class="chunk-config-unit">
           语义 {{ Math.round(vectorWeight * 100) }}% / 词法 {{ Math.round((1 - vectorWeight) * 100) }}%
@@ -114,15 +123,6 @@ function formatPercent(v?: number | null): string {
       </div>
     </div>
 
-    <div class="rag-search-row">
-      <el-input
-        v-model="query"
-        placeholder="输入测试问题验证多语言词法 + 语义向量 + 精排召回效果..."
-        @keyup.enter="handleTest"
-      />
-      <el-button type="primary" :icon="Search" :loading="testing" @click="handleTest">检索测试</el-button>
-    </div>
-
     <div v-if="metrics" class="rag-metrics-bar">
       <span>总耗时 <strong>{{ metrics.totalMs }}ms</strong></span>
       <span>向量化 {{ metrics.embedMs }}ms</span>
@@ -141,59 +141,69 @@ function formatPercent(v?: number | null): string {
       </span>
     </div>
 
-    <div v-for="r in results" :key="r.id" class="rag-hit">
-      <div class="rag-hit-head">
-        <div class="rag-hit-title">
-          <strong>{{ r.title }} <span class="rag-char-count">({{ r.charCount }} 字)</span></strong>
-          <span v-if="r.headingPath" class="score-pill heading-tag">{{ r.headingPath }}</span>
+    <div v-loading="testing" class="rag-hits-scroll">
+      <div v-for="r in results" :key="r.id" class="rag-hit">
+        <div class="rag-hit-head">
+          <div class="rag-hit-title">
+            <strong>{{ r.title }} <span class="rag-char-count">({{ r.charCount }} 字)</span></strong>
+            <span v-if="r.headingPath" class="score-pill heading-tag">{{ r.headingPath }}</span>
+          </div>
+          <div class="rag-score-badges">
+            <span v-if="r.chunkMode === 'PARENT_CHILD'" class="score-pill parent-tag">父子回溯</span>
+            <span v-if="r.adjacentExpanded" class="score-pill window-tag">邻接扩展</span>
+            <span class="score-pill primary">综合 {{ formatPercent(r.score) }}</span>
+            <span class="score-pill">语义 {{ formatPercent(r.vectorScore) }}</span>
+            <span class="score-pill">词法 {{ r.keywordScore.toFixed(3) }}</span>
+            <span class="score-pill">融合 {{ formatPercent(r.rrfScore) }}</span>
+            <span v-if="r.rerankScore !== null" class="score-pill rerank">
+              精排 {{ formatPercent(r.rerankScore) }}
+            </span>
+            <el-button
+              size="small"
+              type="primary"
+              link
+              :icon="expandedHitIds[r.id] ? ArrowUp : ArrowDown"
+              @click="expandedHitIds[r.id] = !expandedHitIds[r.id]"
+            >
+              {{ expandedHitIds[r.id] ? '收起全文' : '展开全文' }}
+            </el-button>
+          </div>
         </div>
-        <div class="rag-score-badges">
-          <span v-if="r.chunkMode === 'PARENT_CHILD'" class="score-pill parent-tag">父子回溯</span>
-          <span v-if="r.adjacentExpanded" class="score-pill window-tag">邻接扩展</span>
-          <span class="score-pill primary">综合 {{ formatPercent(r.score) }}</span>
-          <span class="score-pill">语义 {{ formatPercent(r.vectorScore) }}</span>
-          <span class="score-pill">词法 {{ r.keywordScore.toFixed(3) }}</span>
-          <span class="score-pill">融合 {{ formatPercent(r.rrfScore) }}</span>
-          <span v-if="r.rerankScore !== null" class="score-pill rerank">
-            精排 {{ formatPercent(r.rerankScore) }}
-          </span>
-          <el-button
-            size="small"
-            type="primary"
-            link
-            :icon="expandedHitIds[r.id] ? ArrowUp : ArrowDown"
-            @click="expandedHitIds[r.id] = !expandedHitIds[r.id]"
-          >
-            {{ expandedHitIds[r.id] ? '收起全文' : '展开全文' }}
-          </el-button>
+        <div v-if="r.matchedChildContent" class="matched-child-box">
+          <strong>命中子块：</strong>{{ r.matchedChildContent }}
         </div>
+        <div class="rag-hit-body">{{ expandedHitIds[r.id] ? r.fullContent : r.snippet }}</div>
       </div>
-      <div v-if="r.matchedChildContent" class="matched-child-box">
-        <strong>命中子块：</strong>{{ r.matchedChildContent }}
-      </div>
-      <div class="rag-hit-body">{{ expandedHitIds[r.id] ? r.fullContent : r.snippet }}</div>
+
+      <el-empty
+        v-if="!testing && results.length === 0"
+        :description="metrics ? '未检索到满足条件的文档片段，可尝试调低阈值或调整关键词' : '输入问题并点击「检索测试」，实时评估知识库召回效果'"
+        :image-size="68"
+      />
     </div>
   </div>
 </template>
 
 <style scoped>
 .rag-test-box {
-  padding: 14px;
-  border-radius: 10px;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.rag-test-top {
+  padding: 12px 14px;
+  border-radius: 8px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
-}
-
-.rag-test-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 10px;
-}
-
-.rag-test-title {
-  margin: 0;
+  flex-shrink: 0;
 }
 
 .rag-test-controls {
@@ -211,19 +221,26 @@ function formatPercent(v?: number | null): string {
 .rag-search-row {
   display: flex;
   gap: 8px;
-  margin: 12px 0;
 }
 
 .rag-metrics-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 6px 10px;
-  margin-bottom: 10px;
+  padding: 8px 12px;
   border-radius: 6px;
   background: #eff6ff;
+  border: 1px solid #dbeafe;
   font-size: 12px;
   color: #334155;
+  flex-shrink: 0;
+}
+
+.rag-hits-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .metric-ok {

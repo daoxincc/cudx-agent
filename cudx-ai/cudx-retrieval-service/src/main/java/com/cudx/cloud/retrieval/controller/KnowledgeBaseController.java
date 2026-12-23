@@ -1,7 +1,9 @@
 package com.cudx.cloud.retrieval.controller;
 
+import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.RequirePermission;
+import com.cudx.cloud.retrieval.dto.DocumentPageQuery;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
@@ -9,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -110,5 +113,14 @@ public class KnowledgeBaseController {
     @GetMapping("/{id}/docs")
     public R<List<Map<String, Object>>> listKbDocs(@PathVariable("id") UUID id) {
         return R.ok(kbService.listDocuments(id));
+    }
+
+    /** 分页查询指定知识库下的文档清单（支持文件名、解析状态与文件类型筛选） */
+    @Operation(summary = "分页查询知识库文档清单")
+    @GetMapping("/{id}/docs/page")
+    public R<PageResult<Map<String, Object>>> pageKbDocs(
+            @PathVariable("id") UUID id,
+            @ModelAttribute DocumentPageQuery query) {
+        return R.ok(kbService.pageDocuments(id, query));
     }
 }

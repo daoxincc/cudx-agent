@@ -1,87 +1,221 @@
 <script setup lang="ts">
-import { Delete } from '@element-plus/icons-vue'
+import { computed, shallowRef } from 'vue'
+import { Delete, Document, Search } from '@element-plus/icons-vue'
 import type { KnowledgeBase } from '@/api/kb'
 import AuthPermission from '@/components/AuthPermission.vue'
 
-defineProps<{
+const props = defineProps<{
   knowledgeBases: KnowledgeBase[]
+  loading?: boolean
   activeKbId: string | null
+  strategyLabelMap: Record<string, string>
 }>()
 
 const emit = defineEmits<{
   select: [id: string]
   delete: [id: string]
 }>()
+
+const keyword = shallowRef('')
+
+const filteredKbs = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return props.knowledgeBases
+  return props.knowledgeBases.filter(
+    (kb) =>
+      kb.name.toLowerCase().includes(kw) ||
+      (kb.description && kb.description.toLowerCase().includes(kw))
+  )
+})
 </script>
 
 <template>
-  <div class="kb-sidebar">
-    <div
-      v-for="kb in knowledgeBases"
-      :key="kb.id"
-      class="kb-item"
-      :class="{ active: kb.id === activeKbId }"
-      @click="emit('select', kb.id)"
-    >
-      <div>
-        <div class="kb-name">{{ kb.name }}</div>
-        <div class="kb-meta">
-          {{ kb.chunk_strategy || 'RECURSIVE' }} · {{ kb.doc_count }} 文档 · {{ kb.total_chunks }} 切片
-          <span v-if="kb.embedding_dim"> · {{ kb.embedding_dim }}d</span>
+  <aside class="kb-sidebar">
+    <div class="kb-sidebar__header">
+      <div class="kb-sidebar__title-row">
+        <span class="kb-sidebar__title">知识库列表</span>
+        <el-tag size="small" effect="plain" type="info">{{ knowledgeBases.length }}</el-tag>
+      </div>
+      <el-input
+        v-model="keyword"
+        placeholder="搜索知识库名称或描述"
+        :prefix-icon="Search"
+        clearable
+        size="small"
+      />
+    </div>
+
+    <div v-loading="loading" class="kb-sidebar__list">
+      <div
+        v-for="kb in filteredKbs"
+        :key="kb.id"
+        class="kb-card"
+        :class="{ 'is-active': kb.id === activeKbId }"
+        @click="emit('select', kb.id)"
+      >
+        <div class="kb-card__top">
+          <strong class="kb-card__name" :title="kb.name">{{ kb.name }}</strong>
+          <el-tag size="small" effect="plain" :type="kb.id === activeKbId ? 'primary' : 'info'">
+            {{ kb.doc_count }} 文档
+          </el-tag>
+        </div>
+
+        <p v-if="kb.description" class="kb-card__desc" :title="kb.description">
+          {{ kb.description }}
+        </p>
+
+        <div class="kb-card__meta">
+          <span class="kb-card__stat">
+            <el-icon><Document /></el-icon>
+            {{ kb.total_chunks }} 切片
+          </span>
+          <span class="kb-card__dot">·</span>
+          <span>{{ strategyLabelMap[kb.chunk_strategy || 'RECURSIVE'] || kb.chunk_strategy || '语义分块' }}</span>
+          <template v-if="kb.embedding_dim">
+            <span class="kb-card__dot">·</span>
+            <span>{{ kb.embedding_dim }}d</span>
+          </template>
+        </div>
+
+        <div class="kb-card__actions" @click.stop>
+          <AuthPermission :perm="['kb:delete', 'kb:manage']">
+            <el-button
+              size="small"
+              type="danger"
+              link
+              :icon="Delete"
+              @click="emit('delete', kb.id)"
+            >
+              删除
+            </el-button>
+          </AuthPermission>
         </div>
       </div>
-      <AuthPermission :perm="['kb:delete', 'kb:manage']">
-        <el-button size="small" type="danger" link :icon="Delete" @click.stop="emit('delete', kb.id)">
-          删除
-        </el-button>
-      </AuthPermission>
+
+      <el-empty
+        v-if="!loading && filteredKbs.length === 0"
+        :description="keyword.trim() ? '未找到匹配的知识库' : '暂无知识库，请点击右上角新建'"
+        :image-size="60"
+      />
     </div>
-    <div v-if="knowledgeBases.length === 0" class="kb-empty">
-      暂无知识库，请先新建或确认检索服务已启动
-    </div>
-  </div>
+  </aside>
 </template>
 
 <style scoped>
 .kb-sidebar {
-  width: 260px;
+  width: 288px;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.kb-sidebar__header {
+  padding: 12px;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kb-sidebar__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kb-sidebar__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.kb-sidebar__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.kb-item {
+.kb-card {
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  background: #ffffff;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.kb-card:hover {
+  border-color: #93c5fd;
+  background: #f8fafc;
+}
+
+.kb-card.is-active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.08);
+}
+
+.kb-card__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #e5e7eb;
-  cursor: pointer;
-  background: #ffffff;
+  gap: 8px;
 }
 
-.kb-item.active {
-  border-color: #409eff;
-  background: #ecf5ff;
-}
-
-.kb-name {
+.kb-card__name {
+  font-size: 13.5px;
   font-weight: 600;
-  font-size: 14px;
-  color: #111827;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.kb-meta {
+.kb-card__desc {
+  margin: 4px 0 0;
   font-size: 12px;
-  color: #6b7280;
-  margin-top: 2px;
+  color: #64748b;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.kb-empty {
-  font-size: 13px;
-  color: #9ca3af;
-  padding: 16px 0;
+.kb-card__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.kb-card__stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.kb-card__dot {
+  color: #cbd5e1;
+}
+
+.kb-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #e2e8f0;
 }
 </style>

@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus, View } from '@element-plus/icons-vue'
+import { Document, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
 import { kbApi, type DocumentFile, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
 import { showApiError } from '@/utils/http'
-import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
 import KbForm from './Form.vue'
 import ChunkDrawer from './ChunkDrawer.vue'
 import KbSidebar from './KbSidebar.vue'
-import KbChunkConfigBar, { type KbChunkConfigState } from './KbChunkConfigBar.vue'
+import KbDocumentPanel from './KbDocumentPanel.vue'
+import KbStrategyConfigPanel, { type KbChunkConfigState } from './KbStrategyConfigPanel.vue'
 import KbRagDebugPanel from './KbRagDebugPanel.vue'
 
 defineOptions({ name: 'KnowledgeBaseView' })
@@ -25,19 +24,30 @@ const CHUNK_STRATEGY_OPTIONS = [
   { label: '固定字符滑窗', value: 'FIXED' }
 ]
 
+const STRATEGY_SHORT_LABELS: Record<string, string> = {
+  RECURSIVE: '语义分块',
+  PARENT_CHILD: '父子分块',
+  MARKDOWN: 'Markdown 分块',
+  PARAGRAPH: '段落分块',
+  FIXED: '固定滑窗'
+}
+
 const knowledgeBases = ref<KnowledgeBase[]>([])
+const kbsLoading = shallowRef(false)
 const activeKbId = shallowRef<string | null>(null)
-const kbDocs = ref<DocumentFile[]>([])
-const kbDocsLoading = shallowRef(false)
-const kbUploading = shallowRef(false)
+const activeTab = shallowRef<'docs' | 'debug' | 'config'>('docs')
+const savingConfig = shallowRef(false)
 const allModels = ref<ModelDefinition[]>([])
+
 const embeddingModels = computed(() => allModels.value.filter((m) => m.model_type === 'EMBEDDING' && m.enabled))
 const rerankModels = computed(() => allModels.value.filter((m) => m.model_type === 'RERANK' && m.enabled))
+const activeKb = computed(() => knowledgeBases.value.find((k) => k.id === activeKbId.value) || null)
+
 const kbFormRef = ref<InstanceType<typeof KbForm> | null>(null)
 const chunkDrawerRef = ref<InstanceType<typeof ChunkDrawer> | null>(null)
-let pollTimer: ReturnType<typeof setInterval> | null = null
+const docPanelRef = ref<InstanceType<typeof KbDocumentPanel> | null>(null)
 
-const uploadChunkConfig = reactive<KbChunkConfigState>({
+const chunkConfig = reactive<KbChunkConfigState>({
   embeddingModelId: '',
   rerankModelId: '',
   chunkStrategy: 'RECURSIVE',
@@ -53,107 +63,86 @@ const uploadChunkConfig = reactive<KbChunkConfigState>({
   defaultEnableRerank: false
 })
 
+function syncConfigFromKb(target: KnowledgeBase) {
+  const ing = target.ingestion_config || {}
+  const ret = target.retrieval_config || {}
+  chunkConfig.embeddingModelId = target.embedding_model_id || ''
+  chunkConfig.rerankModelId = target.rerank_model_id || ''
+  chunkConfig.chunkStrategy = target.chunk_strategy || 'RECURSIVE'
+  chunkConfig.chunkDelimiter = target.chunk_delimiter || ''
+  chunkConfig.chunkSize = target.chunk_size || 800
+  chunkConfig.chunkOverlap = target.chunk_overlap ?? 120
+  chunkConfig.enableContextPrefix = ing.enableContextPrefix ?? true
+  chunkConfig.preserveTableHeader = ing.preserveTableHeader ?? true
+  chunkConfig.stripPdfHeaderFooter = ing.stripPdfHeaderFooter ?? true
+  chunkConfig.vectorWeight = ret.vectorWeight ?? 0.65
+  chunkConfig.minScoreThreshold = ret.minScoreThreshold ?? 0
+  chunkConfig.adjacentWindow = ret.adjacentWindow ?? 0
+  chunkConfig.defaultEnableRerank = ret.enableRerank ?? false
+}
+
 async function refreshKbs() {
-  knowledgeBases.value = await kbApi.listKbs()
-}
-
-function stopPoll() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-function schedulePollIfParsing() {
-  const hasParsing = kbDocs.value.some((d) => d.parse_status === 'PENDING' || d.parse_status === 'PARSING')
-  if (!hasParsing) {
-    stopPoll()
-    return
-  }
-  if (pollTimer) return
-  pollTimer = setInterval(async () => {
-    if (!activeKbId.value) {
-      stopPoll()
-      return
-    }
-    try {
-      kbDocs.value = await kbApi.listKbDocs(activeKbId.value)
-      const stillParsing = kbDocs.value.some((d) => d.parse_status === 'PENDING' || d.parse_status === 'PARSING')
-      if (!stillParsing) {
-        stopPoll()
-        await refreshKbs()
+  kbsLoading.value = true
+  try {
+    knowledgeBases.value = await kbApi.listKbs()
+    if (activeKbId.value) {
+      const target = knowledgeBases.value.find((k) => k.id === activeKbId.value)
+      if (!target) {
+        activeKbId.value = knowledgeBases.value[0]?.id ?? null
       }
-    } catch {
-      stopPoll()
     }
-  }, 2500)
+  } finally {
+    kbsLoading.value = false
+  }
 }
 
-async function selectKb(id: string) {
-  stopPoll()
+function selectKb(id: string) {
   activeKbId.value = id
   const target = knowledgeBases.value.find((k) => k.id === id)
   if (target) {
-    const ing = target.ingestion_config || {}
-    const ret = target.retrieval_config || {}
-    uploadChunkConfig.embeddingModelId = target.embedding_model_id || ''
-    uploadChunkConfig.rerankModelId = target.rerank_model_id || ''
-    uploadChunkConfig.chunkStrategy = target.chunk_strategy || 'RECURSIVE'
-    uploadChunkConfig.chunkDelimiter = target.chunk_delimiter || ''
-    uploadChunkConfig.chunkSize = target.chunk_size || 800
-    uploadChunkConfig.chunkOverlap = target.chunk_overlap ?? 120
-    uploadChunkConfig.enableContextPrefix = ing.enableContextPrefix ?? true
-    uploadChunkConfig.preserveTableHeader = ing.preserveTableHeader ?? true
-    uploadChunkConfig.stripPdfHeaderFooter = ing.stripPdfHeaderFooter ?? true
-    uploadChunkConfig.vectorWeight = ret.vectorWeight ?? 0.65
-    uploadChunkConfig.minScoreThreshold = ret.minScoreThreshold ?? 0
-    uploadChunkConfig.adjacentWindow = ret.adjacentWindow ?? 0
-    uploadChunkConfig.defaultEnableRerank = ret.enableRerank ?? false
-  }
-  kbDocsLoading.value = true
-  try {
-    kbDocs.value = await kbApi.listKbDocs(id)
-    schedulePollIfParsing()
-  } finally {
-    kbDocsLoading.value = false
+    syncConfigFromKb(target)
   }
 }
 
 async function handleKbCreated(id: string) {
   await refreshKbs()
-  await selectKb(id)
+  selectKb(id)
+  activeTab.value = 'docs'
 }
 
 async function handleSaveKbChunkConfig() {
-  if (!activeKbId.value) return
+  if (!activeKbId.value || savingConfig.value) return
+  savingConfig.value = true
   try {
-    const vectorWeight = Number(uploadChunkConfig.vectorWeight.toFixed(2))
+    const vectorWeight = Number(chunkConfig.vectorWeight.toFixed(2))
     const keywordWeight = Number((1 - vectorWeight).toFixed(2))
     await kbApi.updateKbConfig(activeKbId.value, {
-      embeddingModelId: uploadChunkConfig.embeddingModelId || null,
-      rerankModelId: uploadChunkConfig.rerankModelId || null,
-      chunkStrategy: uploadChunkConfig.chunkStrategy,
-      chunkDelimiter: uploadChunkConfig.chunkDelimiter,
-      chunkSize: uploadChunkConfig.chunkSize,
-      chunkOverlap: uploadChunkConfig.chunkOverlap,
+      embeddingModelId: chunkConfig.embeddingModelId || null,
+      rerankModelId: chunkConfig.rerankModelId || null,
+      chunkStrategy: chunkConfig.chunkStrategy,
+      chunkDelimiter: chunkConfig.chunkDelimiter,
+      chunkSize: chunkConfig.chunkSize,
+      chunkOverlap: chunkConfig.chunkOverlap,
       ingestionConfig: {
         parseMode: 'STANDARD',
-        enableContextPrefix: uploadChunkConfig.enableContextPrefix,
-        preserveTableHeader: uploadChunkConfig.preserveTableHeader,
-        stripPdfHeaderFooter: uploadChunkConfig.stripPdfHeaderFooter
+        enableContextPrefix: chunkConfig.enableContextPrefix,
+        preserveTableHeader: chunkConfig.preserveTableHeader,
+        stripPdfHeaderFooter: chunkConfig.stripPdfHeaderFooter
       },
       retrievalConfig: {
         vectorWeight,
         keywordWeight,
-        minScoreThreshold: uploadChunkConfig.minScoreThreshold,
-        adjacentWindow: uploadChunkConfig.adjacentWindow,
-        enableRerank: uploadChunkConfig.defaultEnableRerank
+        minScoreThreshold: chunkConfig.minScoreThreshold,
+        adjacentWindow: chunkConfig.adjacentWindow,
+        enableRerank: chunkConfig.defaultEnableRerank
       }
     })
     await refreshKbs()
     ElMessage.success('知识库解析、切块与检索默认配置已保存')
   } catch (err: unknown) {
     showApiError(err, '保存配置失败')
+  } finally {
+    savingConfig.value = false
   }
 }
 
@@ -161,63 +150,39 @@ async function handleDeleteKb(id: string) {
   const target = knowledgeBases.value.find((k) => k.id === id)
   try {
     await ElMessageBox.confirm(`确认删除知识库「${target?.name || id}」及其全部文档和切片吗？`, '删除确认', {
-      type: 'warning'
+      type: 'warning',
+      confirmButtonText: '确定删除',
+      cancelButtonText: '取消'
     })
     await kbApi.deleteKb(id)
     if (activeKbId.value === id) {
-      stopPoll()
       activeKbId.value = null
-      kbDocs.value = []
     }
     await refreshKbs()
+    if (!activeKbId.value && knowledgeBases.value.length > 0) {
+      selectKb(knowledgeBases.value[0].id)
+    }
     ElMessage.success('知识库已删除')
   } catch (err: unknown) {
-    if (err !== 'cancel') showApiError(err, '删除知识库失败')
-  }
-}
-
-async function handleUploadDoc(file: File) {
-  if (!activeKbId.value) return
-  kbUploading.value = true
-  try {
-    const res = await kbApi.uploadDoc(file, activeKbId.value, null, {
-      chunkStrategy: uploadChunkConfig.chunkStrategy,
-      chunkSize: uploadChunkConfig.chunkSize,
-      chunkOverlap: uploadChunkConfig.chunkOverlap,
-      chunkDelimiter: uploadChunkConfig.chunkDelimiter
-    })
-    if (res.parseStatus === 'PENDING' || res.parseStatus === 'PARSING') {
-      ElMessage.success(`「${res.fileName}」已加入异步解析队列，系统正在后台结构化解析与建索`)
-    } else {
-      ElMessage.success(
-        `已索引「${res.fileName}」[${res.chunkStrategy || uploadChunkConfig.chunkStrategy}]：${res.chunkCount} 切片（${res.elapsedMs ?? 0}ms）`
-      )
+    if (err !== 'cancel' && err !== 'close') {
+      showApiError(err, '删除知识库失败')
     }
-    await Promise.all([refreshKbs(), selectKb(activeKbId.value)])
-  } catch (err: unknown) {
-    showApiError(err, '文档上传失败')
-  } finally {
-    kbUploading.value = false
   }
 }
 
-async function handleDeleteDoc(row: DocumentFile) {
+function handleViewChunks(doc: DocumentFile) {
+  chunkDrawerRef.value?.open(doc)
+}
+
+async function handleRefreshAll() {
   try {
-    await ElMessageBox.confirm(`确认删除文档「${row.file_name}」及其全部切片吗？`, '删除确认', { type: 'warning' })
-    await kbApi.deleteDoc(row.id)
-    if (activeKbId.value) {
-      await Promise.all([refreshKbs(), selectKb(activeKbId.value)])
+    await refreshKbs()
+    if (activeKbId.value && activeTab.value === 'docs') {
+      await docPanelRef.value?.reload(false)
     }
-    ElMessage.success('文档已删除')
   } catch (err: unknown) {
-    if (err !== 'cancel') showApiError(err, '删除文档失败')
+    showApiError(err, '刷新知识库失败')
   }
-}
-
-function parseStatusTagType(status?: string) {
-  if (status === 'READY') return 'success'
-  if (status === 'FAILED') return 'danger'
-  return 'warning'
 }
 
 onMounted(async () => {
@@ -228,91 +193,121 @@ onMounted(async () => {
     ])
     allModels.value = mList
     if (knowledgeBases.value.length > 0) {
-      await selectKb(knowledgeBases.value[0].id)
+      selectKb(knowledgeBases.value[0].id)
     }
   } catch (e: unknown) {
     showApiError(e, '加载知识库失败')
   }
 })
-
-onBeforeUnmount(stopPoll)
 </script>
 
 <template>
-  <CudxPage scrollable title="私有化知识库（结构化解析 · 多语言混合检索 · 动态精排）">
+  <CudxPage
+    title="知识库管理"
+    subtitle="私有化文档结构化解析建索、分层切块策略管理与多路混合检索调试"
+  >
     <template #actions>
+      <el-button :icon="Refresh" @click="handleRefreshAll">刷新</el-button>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
         <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">新建知识库</el-button>
       </AuthPermission>
     </template>
 
-    <div class="kb-grid">
+    <div class="kb-workspace">
       <KbSidebar
         :knowledge-bases="knowledgeBases"
+        :loading="kbsLoading"
         :active-kb-id="activeKbId"
+        :strategy-label-map="STRATEGY_SHORT_LABELS"
         @select="selectKb"
         @delete="handleDeleteKb"
       />
 
-      <div v-if="activeKbId" class="kb-content">
-        <KbChunkConfigBar
-          :config="uploadChunkConfig"
-          :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS"
-          :embedding-models="embeddingModels"
-          :rerank-models="rerankModels"
-          :uploading="kbUploading"
-          @save="handleSaveKbChunkConfig"
-          @refresh="activeKbId && selectKb(activeKbId)"
-          @upload-file="handleUploadDoc"
-        />
-
-        <div class="kb-docs-table">
-          <CudxTable
-            :data="kbDocs"
-            :loading="kbDocsLoading"
-            :pagination="false"
-            :show-search-actions="false"
-            height="auto"
-            row-key="id"
-          >
-            <el-table-column prop="file_name" label="文件名" min-width="200" show-overflow-tooltip />
-            <el-table-column prop="file_type" label="类型" width="80" />
-            <el-table-column label="状态" width="110">
-              <template #default="{ row }">
-                <el-tooltip :disabled="!row.error_message" :content="row.error_message" placement="top">
-                  <el-tag :type="parseStatusTagType(row.parse_status)" size="small">
-                    {{ row.parse_status }}
-                  </el-tag>
-                </el-tooltip>
-              </template>
-            </el-table-column>
-            <el-table-column prop="chunk_count" label="切片数" width="85" />
-            <el-table-column label="上传时间" width="165">
-              <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="185">
-              <template #default="{ row }">
-                <el-button size="small" type="primary" link :icon="View" @click="chunkDrawerRef?.open(row)">
-                  查看切片
-                </el-button>
-                <AuthPermission :perm="['kb:delete', 'kb:manage']">
-                  <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteDoc(row)">
-                    删除
-                  </el-button>
-                </AuthPermission>
-              </template>
-            </el-table-column>
-          </CudxTable>
+      <section v-if="activeKb" class="kb-main">
+        <div class="kb-summary-bar">
+          <div class="kb-summary-info">
+            <div class="kb-summary-title-row">
+              <h3 class="kb-summary-name">{{ activeKb.name }}</h3>
+              <el-tag size="small" effect="plain">
+                {{ STRATEGY_SHORT_LABELS[activeKb.chunk_strategy || 'RECURSIVE'] || activeKb.chunk_strategy }}
+              </el-tag>
+              <el-tag v-if="activeKb.embedding_dim" size="small" effect="plain" type="info">
+                {{ activeKb.embedding_dim }} 维向量
+              </el-tag>
+            </div>
+            <p v-if="activeKb.description" class="kb-summary-desc">{{ activeKb.description }}</p>
+          </div>
+          <div class="kb-summary-metrics">
+            <div class="kb-metric-pill">
+              <span class="kb-metric-label">文档总数</span>
+              <strong class="kb-metric-val">{{ activeKb.doc_count }}</strong>
+            </div>
+            <div class="kb-metric-pill">
+              <span class="kb-metric-label">切片总数</span>
+              <strong class="kb-metric-val">{{ activeKb.total_chunks }}</strong>
+            </div>
+            <div class="kb-metric-pill">
+              <span class="kb-metric-label">切块规格</span>
+              <strong class="kb-metric-val">{{ chunkConfig.chunkSize }} / {{ chunkConfig.chunkOverlap }}</strong>
+            </div>
+          </div>
         </div>
 
-        <KbRagDebugPanel
-          :active-kb-id="activeKbId"
-          :default-vector-weight="uploadChunkConfig.vectorWeight"
-          :default-min-score-threshold="uploadChunkConfig.minScoreThreshold"
-          :default-adjacent-window="uploadChunkConfig.adjacentWindow"
-          :default-enable-rerank="uploadChunkConfig.defaultEnableRerank"
-        />
-      </div>
+        <el-tabs v-model="activeTab" class="kb-tabs">
+          <el-tab-pane name="docs">
+            <template #label>
+              <span class="kb-tab-label">
+                <el-icon><Document /></el-icon>
+                <span>文档管理</span>
+              </span>
+            </template>
+            <KbDocumentPanel
+              ref="docPanelRef"
+              :kb-id="activeKb.id"
+              :chunk-config="chunkConfig"
+              @view-chunks="handleViewChunks"
+              @stats-changed="refreshKbs"
+            />
+          </el-tab-pane>
+
+          <el-tab-pane name="debug">
+            <template #label>
+              <span class="kb-tab-label">
+                <el-icon><Search /></el-icon>
+                <span>检索调试</span>
+              </span>
+            </template>
+            <KbRagDebugPanel
+              :active-kb-id="activeKb.id"
+              :default-vector-weight="chunkConfig.vectorWeight"
+              :default-min-score-threshold="chunkConfig.minScoreThreshold"
+              :default-adjacent-window="chunkConfig.adjacentWindow"
+              :default-enable-rerank="chunkConfig.defaultEnableRerank"
+            />
+          </el-tab-pane>
+
+          <el-tab-pane name="config">
+            <template #label>
+              <span class="kb-tab-label">
+                <el-icon><Setting /></el-icon>
+                <span>策略与模型配置</span>
+              </span>
+            </template>
+            <KbStrategyConfigPanel
+              :config="chunkConfig"
+              :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS"
+              :embedding-models="embeddingModels"
+              :rerank-models="rerankModels"
+              :saving="savingConfig"
+              @save="handleSaveKbChunkConfig"
+            />
+          </el-tab-pane>
+        </el-tabs>
+      </section>
+
+      <section v-else class="kb-main kb-main--empty">
+        <el-empty description="请从左侧选择一个知识库，或点击右上角「新建知识库」开始使用" :image-size="80" />
+      </section>
     </div>
 
     <ChunkDrawer ref="chunkDrawerRef" />
@@ -327,18 +322,131 @@ onBeforeUnmount(stopPoll)
 </template>
 
 <style scoped>
-.kb-grid {
+.kb-workspace {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 20px;
-  align-items: flex-start;
+  gap: 14px;
+  overflow: hidden;
 }
 
-.kb-content {
+.kb-main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 14px 16px;
+  overflow: hidden;
 }
 
-.kb-docs-table {
-  margin-bottom: 20px;
+.kb-main--empty {
+  align-items: center;
+  justify-content: center;
+}
+
+.kb-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f1f5f9;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.kb-summary-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.kb-summary-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-summary-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.kb-summary-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-summary-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.kb-metric-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  min-width: 78px;
+}
+
+.kb-metric-label {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.kb-metric-val {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  overflow: hidden;
+}
+
+.kb-tabs :deep(.el-tabs__header) {
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.kb-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kb-tabs :deep(.el-tab-pane) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kb-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 </style>

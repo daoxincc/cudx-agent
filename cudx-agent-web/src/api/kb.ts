@@ -1,4 +1,4 @@
-import { request, uploadFormData } from '@/utils/http'
+import { request, uploadFormData, type PageResult } from '@/utils/http'
 
 export interface KbIngestionConfig {
   parseMode?: string
@@ -120,6 +120,14 @@ export interface DocumentFile {
   created_at: string
 }
 
+export interface DocumentPageParams {
+  keyword?: string
+  parseStatus?: string
+  fileType?: string
+  pageNum?: number
+  pageSize?: number
+}
+
 export interface CitationItem {
   id: string
   sourceType: 'DOC' | 'WEB'
@@ -171,6 +179,16 @@ export const kbApi = {
   ) => request<void>(`/api/v1/kb/${id}/config`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteKb: (id: string) => request<void>(`/api/v1/kb/${id}`, { method: 'DELETE' }),
   listKbDocs: (kbId: string) => request<DocumentFile[]>(`/api/v1/kb/${kbId}/docs`),
+  pageKbDocs: (kbId: string, params: DocumentPageParams) => {
+    const qs = new URLSearchParams()
+    if (params.keyword?.trim()) qs.set('keyword', params.keyword.trim())
+    if (params.parseStatus) qs.set('parseStatus', params.parseStatus)
+    if (params.fileType) qs.set('fileType', params.fileType)
+    if (params.pageNum) qs.set('pageNum', String(params.pageNum))
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize))
+    const queryStr = qs.toString()
+    return request<PageResult<DocumentFile>>(`/api/v1/kb/${kbId}/docs/page${queryStr ? `?${queryStr}` : ''}`)
+  },
   listDocChunks: (docId: string) => request<DocumentChunkItem[]>(`/api/v1/docs/${docId}/chunks`),
   deleteDoc: (docId: string) => request<void>(`/api/v1/docs/${docId}`, { method: 'DELETE' }),
   uploadDoc: (

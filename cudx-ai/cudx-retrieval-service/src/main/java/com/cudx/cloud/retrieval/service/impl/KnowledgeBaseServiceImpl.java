@@ -3,11 +3,13 @@ package com.cudx.cloud.retrieval.service.impl;
 import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.file.client.FileBizRelationClient;
 import com.cudx.cloud.api.file.dto.FileBizBindRequest;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
+import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.enums.VisibilityScope;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -17,6 +19,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.dto.DocumentPageQuery;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
 import com.cudx.cloud.retrieval.entity.DocumentFileEntity;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
@@ -215,6 +218,69 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         UserContext ctx = requireUser();
         requireAccessibleKb(kbId, ctx);
         return docMapper.selectDocumentsByKbId(kbId);
+    }
+
+    @Override
+    public PageResult<Map<String, Object>> pageDocuments(UUID kbId, DocumentPageQuery query) {
+        UserContext ctx = requireUser();
+        requireAccessibleKb(kbId, ctx);
+        DocumentPageQuery safeQuery = query != null ? query : new DocumentPageQuery();
+        int pageNum = safeQuery.getPageNum() != null && safeQuery.getPageNum() > 0 ? safeQuery.getPageNum() : 1;
+        int pageSize = safeQuery.getPageSize() != null && safeQuery.getPageSize() > 0
+                ? Math.min(safeQuery.getPageSize(), 100)
+                : 10;
+
+        LambdaQueryWrapper<DocumentFileEntity> wrapper = new LambdaQueryWrapper<DocumentFileEntity>()
+                .select(
+                        DocumentFileEntity::getId,
+                        DocumentFileEntity::getKbId,
+                        DocumentFileEntity::getSessionId,
+                        DocumentFileEntity::getFileName,
+                        DocumentFileEntity::getFileType,
+                        DocumentFileEntity::getFileSize,
+                        DocumentFileEntity::getFileObjectId,
+                        DocumentFileEntity::getParseStatus,
+                        DocumentFileEntity::getChunkCount,
+                        DocumentFileEntity::getErrorMessage,
+                        DocumentFileEntity::getCreatedAt
+                )
+                .eq(DocumentFileEntity::getTenantId, ctx.tenantId())
+                .eq(DocumentFileEntity::getKbId, kbId)
+                .orderByDesc(DocumentFileEntity::getCreatedAt);
+
+        if (safeQuery.getKeyword() != null && !safeQuery.getKeyword().isBlank()) {
+            String pattern = "%" + safeQuery.getKeyword().trim() + "%";
+            wrapper.apply("file_name ILIKE {0}", pattern);
+        }
+        if (safeQuery.getParseStatus() != null && !safeQuery.getParseStatus().isBlank()) {
+            wrapper.eq(DocumentFileEntity::getParseStatus, safeQuery.getParseStatus().trim().toUpperCase(Locale.ROOT));
+        }
+        if (safeQuery.getFileType() != null && !safeQuery.getFileType().isBlank()) {
+            wrapper.eq(DocumentFileEntity::getFileType, safeQuery.getFileType().trim().toLowerCase(Locale.ROOT));
+        }
+
+        Page<DocumentFileEntity> page = docMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        List<Map<String, Object>> records = page.getRecords().stream()
+                .map(this::toDocumentRowMap)
+                .toList();
+        return PageResult.of(records, page.getTotal(), page.getCurrent(), page.getSize());
+    }
+
+    /** 将文档实体转换为与前端清单契约一致的字段映射。 */
+    private Map<String, Object> toDocumentRowMap(DocumentFileEntity doc) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", doc.getId());
+        row.put("kb_id", doc.getKbId());
+        row.put("session_id", doc.getSessionId());
+        row.put("file_name", doc.getFileName());
+        row.put("file_type", doc.getFileType());
+        row.put("file_size", doc.getFileSize());
+        row.put("file_object_id", doc.getFileObjectId());
+        row.put("parse_status", doc.getParseStatus());
+        row.put("chunk_count", doc.getChunkCount());
+        row.put("error_message", doc.getErrorMessage());
+        row.put("created_at", doc.getCreatedAt());
+        return row;
     }
 
     @Override

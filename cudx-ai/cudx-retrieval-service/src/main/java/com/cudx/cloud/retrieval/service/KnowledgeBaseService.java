@@ -1,6 +1,8 @@
 package com.cudx.cloud.retrieval.service;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.retrieval.dto.DocumentPageQuery;
 import com.cudx.cloud.retrieval.dto.UploadDocumentRequest;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
@@ -131,6 +133,15 @@ public interface KnowledgeBaseService {
      * @return 文档信息列表
      */
     List<Map<String, Object>> listDocuments(UUID kbId);
+
+    /**
+     * 分页查询指定知识库下的文档清单（支持文件名、解析状态与文件类型筛选）。
+     *
+     * @param kbId  知识库 ID
+     * @param query 分页与筛选查询参数
+     * @return 文档分页结果
+     */
+    PageResult<Map<String, Object>> pageDocuments(UUID kbId, DocumentPageQuery query);
 
     /**
      * 查询指定文档解析生成的全部切片列表。
