@@ -811,21 +811,21 @@ VALUES
 
     ('menu:ai',                 'AI 中心',          'DIR',    '',                     '/ai',                  'Layout',               'Opportunity',     TRUE, 'ACTIVE', 20),
 
-    ('menu:knowledge',          '知识库管理',       'MENU',   'menu:ai',              '/kb',                  'KbView',               'Collection',      TRUE, 'ACTIVE', 21),
+    ('menu:knowledge',          '知识库管理',       'MENU',   'menu:ai',              '/ai/kb',               'KbView',               'Collection',      TRUE, 'ACTIVE', 21),
     ('kb:create',               '新建知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 211),
     ('kb:manage',               '知识库文档维护',   'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 212),
     ('kb:delete',               '删除知识库',       'BUTTON', 'menu:knowledge',       '',                     '',                     '',                TRUE, 'ACTIVE', 213),
 
-    ('menu:skills',             '技能中心',         'MENU',   'menu:ai',              '/skills',              'SkillsView',           'MagicStick',      TRUE, 'ACTIVE', 22),
+    ('menu:skills',             '技能中心',         'MENU',   'menu:ai',              '/ai/skills',           'SkillsView',           'MagicStick',      TRUE, 'ACTIVE', 22),
     ('sys:skill:grant',         '角色技能赋权',     'BUTTON', 'menu:skills',          '',                     '',                     '',                TRUE, 'ACTIVE', 221),
 
-    ('menu:models',             '模型管理',         'MENU',   'menu:ai',              '/models',              'ModelsView',           'Cpu',             TRUE, 'ACTIVE', 23),
+    ('menu:models',             '模型管理',         'MENU',   'menu:ai',              '/ai/models',           'ModelsView',           'Cpu',             TRUE, 'ACTIVE', 23),
     ('model:manage',            '模型供应商配置',   'BUTTON', 'menu:models',          '',                     '',                     '',                TRUE, 'ACTIVE', 231),
 
-    ('menu:agents',             '应用管理',         'MENU',   'menu:ai',              '/agents',              'AgentAppsView',        'Grid',            TRUE, 'ACTIVE', 24),
+    ('menu:agents',             '应用管理',         'MENU',   'menu:ai',              '/ai/agents',           'AgentAppsView',        'Grid',            TRUE, 'ACTIVE', 24),
     ('agent:manage',            '应用配置与发布',   'BUTTON', 'menu:agents',          '',                     '',                     '',                TRUE, 'ACTIVE', 241),
 
-    ('menu:prompts',            'Prompt 工坊',      'MENU',   'menu:ai',              '/prompts',             'PromptsView',          'EditPen',         TRUE, 'ACTIVE', 25),
+    ('menu:prompts',            'Prompt 工坊',      'MENU',   'menu:ai',              '/ai/prompts',          'PromptsView',          'EditPen',         TRUE, 'ACTIVE', 25),
     ('prompt:manage',           'Prompt 模板维护',  'BUTTON', 'menu:prompts',         '',                     '',                     '',                TRUE, 'ACTIVE', 251),
 
     ('menu:system',             '系统管理',         'DIR',    '',                     '/system',              'Layout',               'Setting',         TRUE, 'ACTIVE', 50),
@@ -1897,7 +1897,7 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
 VALUES
-    ('menu:quotas',     'Token 配额管理', 'MENU',   'menu:ai',     '/quotas', 'TokenQuotasView', 'INTERNAL', '', 'Coin', TRUE, 'ACTIVE', 26),
+    ('menu:quotas',     'Token 配额管理', 'MENU',   'menu:ai',     '/ai/quotas', 'TokenQuotasView', 'INTERNAL', '', 'Coin', TRUE, 'ACTIVE', 26),
     ('ai:quota:read',   '查看配额与流水', 'BUTTON', 'menu:quotas', '',        '',                'INTERNAL', '', '',     TRUE, 'ACTIVE', 261),
     ('ai:quota:manage', '管理配额规则',   'BUTTON', 'menu:quotas', '',        '',                'INTERNAL', '', '',     TRUE, 'ACTIVE', 262)
 ON CONFLICT (perm_code) DO NOTHING;

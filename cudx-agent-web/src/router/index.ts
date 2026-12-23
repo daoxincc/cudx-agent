@@ -49,7 +49,7 @@ export function resetDynamicRoutes() {
 export function registerDynamicRoutes(menus: MenuTreeNode[]): string {
   resetDynamicRoutes()
 
-  let firstMenuPath = '/kb'
+  let firstMenuPath = '/ai/kb'
   let foundFirst = false
   const childRoutes: RouteRecordRaw[] = []
   const seenPaths = new Set<string>()
