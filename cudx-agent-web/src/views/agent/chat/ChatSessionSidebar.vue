@@ -1,0 +1,125 @@
+<script setup lang="ts">
+import type { ChatSession } from '../../../api/chat'
+
+defineProps<{
+  sessions: ChatSession[]
+  currentSessionId: string | null
+  embedded?: boolean
+}>()
+
+const emit = defineEmits<{
+  create: []
+  select: [sessionId: string]
+  action: [command: 'pin' | 'rename' | 'delete', session: ChatSession]
+}>()
+</script>
+
+<template>
+  <aside class="session-panel" :class="{ 'is-embedded': embedded }">
+    <el-button type="primary" class="new-session-btn" @click="emit('create')">+ 新建对话</el-button>
+    <div
+      v-for="s in sessions"
+      :key="s.id"
+      class="session-item"
+      :class="{ active: s.id === currentSessionId, pinned: s.is_pinned }"
+      @click="emit('select', s.id)"
+    >
+      <span class="session-title" :title="s.title">
+        <span v-if="s.is_pinned" class="pin-mark" title="已置顶">📌</span>
+        {{ s.title }}
+      </span>
+      <el-dropdown trigger="click" @command="(cmd: 'pin' | 'rename' | 'delete') => emit('action', cmd, s)">
+        <span class="session-more" @click.stop>⋯</span>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="pin">{{ s.is_pinned ? '取消置顶' : '置顶会话' }}</el-dropdown-item>
+            <el-dropdown-item command="rename">重命名</el-dropdown-item>
+            <el-dropdown-item command="delete" divided style="color: #ef4444">删除会话</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.session-panel {
+  width: 256px;
+  height: 100%;
+  max-height: 100%;
+  border-right: 1px solid #e5e7eb;
+  padding: 12px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.session-panel.is-embedded {
+  width: 224px;
+}
+
+.new-session-btn {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+
+.session-item:hover {
+  background: #f3f4f6;
+}
+
+.session-item.pinned {
+  background: #f8fafc;
+}
+
+.session-item.active {
+  background: #ecf5ff;
+  color: #409eff;
+  font-weight: 500;
+}
+
+.session-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pin-mark {
+  margin-right: 4px;
+  font-size: 12px;
+}
+
+.session-more {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  line-height: 20px;
+  text-align: center;
+  border-radius: 4px;
+  color: #6b7280;
+  opacity: 0.45;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.session-item:hover .session-more,
+.session-item.active .session-more {
+  opacity: 1;
+}
+
+.session-more:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: #111827;
+}
+</style>
