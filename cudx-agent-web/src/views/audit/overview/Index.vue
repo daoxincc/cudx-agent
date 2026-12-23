@@ -245,7 +245,7 @@ onMounted(loadAll)
             <el-table-column prop="recordCount" label="归档条数" width="100" />
             <el-table-column prop="archivePath" label="冷存储路径" min-width="240" show-overflow-tooltip />
             <el-table-column prop="fileSha256" label="文件 SHA-256 摘要" min-width="200" show-overflow-tooltip />
-            <el-table-column prop="triggeredBy" label="触发人" width="120" />
+            <el-table-column prop="triggeredBy" label="触发人" width="120" show-overflow-tooltip />
             <el-table-column prop="status" label="状态" width="100">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'SUCCESS' ? 'success' : row.status === 'FAILED' ? 'danger' : 'info'" size="small">

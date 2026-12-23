@@ -46,18 +46,20 @@ function handleMenuSelect(index: string) {
       <span class="sidebar-logo-badge">C</span>
       <span v-if="!collapsed" class="sidebar-logo-title">CUDX Agent</span>
     </div>
-    <el-menu
-      class="sidebar-menu"
-      :default-active="route.path"
-      :collapse="collapsed"
-      :collapse-transition="false"
-      background-color="#304156"
-      text-color="#bfcbd9"
-      active-text-color="#409EFF"
-      @select="handleMenuSelect"
-    >
-      <SidebarMenuItem v-for="menu in authStore.menus" :key="menu.id" :item="menu" />
-    </el-menu>
+    <el-scrollbar class="sidebar-scrollbar" wrap-class="sidebar-scrollbar-wrap">
+      <el-menu
+        class="sidebar-menu"
+        :default-active="route.path"
+        :collapse="collapsed"
+        :collapse-transition="false"
+        background-color="#304156"
+        text-color="#bfcbd9"
+        active-text-color="#409EFF"
+        @select="handleMenuSelect"
+      >
+        <SidebarMenuItem v-for="menu in authStore.menus" :key="menu.id" :item="menu" />
+      </el-menu>
+    </el-scrollbar>
   </aside>
 </template>
 
@@ -113,12 +115,37 @@ function handleMenuSelect(index: string) {
   white-space: nowrap;
 }
 
-.sidebar-menu {
+.sidebar-scrollbar {
   flex: 1;
   min-height: 0;
-  border-right: none !important;
-  overflow-y: auto;
+}
+
+.sidebar-scrollbar :deep(.sidebar-scrollbar-wrap) {
   overflow-x: hidden;
+}
+
+.sidebar-scrollbar :deep(.el-scrollbar__bar.is-horizontal) {
+  display: none;
+}
+
+.sidebar-scrollbar :deep(.el-scrollbar__bar.is-vertical) {
+  width: 5px;
+  right: 2px;
+}
+
+.sidebar-scrollbar :deep(.el-scrollbar__thumb) {
+  background-color: rgba(191, 203, 217, 0.28);
+  border-radius: 999px;
+  transition: background-color 0.2s ease;
+}
+
+.sidebar-scrollbar :deep(.el-scrollbar__thumb:hover) {
+  background-color: rgba(191, 203, 217, 0.55);
+}
+
+.sidebar-menu {
+  width: 100%;
+  border-right: none !important;
 }
 
 .sidebar-menu :deep(.el-sub-menu .el-menu-item) {

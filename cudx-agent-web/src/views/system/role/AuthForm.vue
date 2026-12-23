@@ -114,43 +114,47 @@ defineExpose({ open })
         </el-select>
       </el-form-item>
       <el-form-item v-if="form.dataScope === 'CUSTOM'" label="自定义可见组织">
-        <div class="perm-tree-box" style="max-height: 180px">
-          <el-tree
-            ref="orgTreeRef"
-            :data="orgTree"
-            node-key="id"
-            show-checkbox
-            check-strictly
-            default-expand-all
-            :props="{ label: 'orgName', children: 'children' }"
-          />
+        <div class="perm-tree-box">
+          <el-scrollbar max-height="180px">
+            <el-tree
+              ref="orgTreeRef"
+              :data="orgTree"
+              node-key="id"
+              show-checkbox
+              check-strictly
+              default-expand-all
+              :props="{ label: 'orgName', children: 'children' }"
+            />
+          </el-scrollbar>
         </div>
       </el-form-item>
       <el-form-item label="菜单与按钮权限">
         <div class="perm-tree-box">
-          <el-tree
-            ref="permTreeRef"
-            :data="menuTree"
-            node-key="permCode"
-            show-checkbox
-            check-strictly
-            default-expand-all
-            :props="{ label: 'permName', children: 'children' }"
-          >
-            <template #default="{ data }">
-              <span class="tree-node-row">
-                <span>{{ data.permName }}</span>
-                <el-tag
-                  size="small"
-                  :type="data.permType === 'DIR' ? 'warning' : data.permType === 'MENU' ? 'primary' : 'info'"
-                  style="margin-left: 6px"
-                >
-                  {{ data.permType === 'DIR' ? '目录' : data.permType === 'MENU' ? '菜单' : '按钮' }}
-                </el-tag>
-                <span class="tree-node-code">{{ data.permCode }}</span>
-              </span>
-            </template>
-          </el-tree>
+          <el-scrollbar max-height="280px">
+            <el-tree
+              ref="permTreeRef"
+              :data="menuTree"
+              node-key="permCode"
+              show-checkbox
+              check-strictly
+              default-expand-all
+              :props="{ label: 'permName', children: 'children' }"
+            >
+              <template #default="{ data }">
+                <span class="tree-node-row">
+                  <span>{{ data.permName }}</span>
+                  <el-tag
+                    size="small"
+                    :type="data.permType === 'DIR' ? 'warning' : data.permType === 'MENU' ? 'primary' : 'info'"
+                    style="margin-left: 6px"
+                  >
+                    {{ data.permType === 'DIR' ? '目录' : data.permType === 'MENU' ? '菜单' : '按钮' }}
+                  </el-tag>
+                  <span class="tree-node-code">{{ data.permCode }}</span>
+                </span>
+              </template>
+            </el-tree>
+          </el-scrollbar>
         </div>
       </el-form-item>
       <el-form-item label="Agent 技能白名单">
@@ -174,7 +178,12 @@ defineExpose({ open })
 </template>
 
 <style scoped>
-.perm-tree-box { width: 100%; max-height: 240px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; }
+.perm-tree-box {
+  width: 100%;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 6px 4px 6px 8px;
+}
 .tree-node-row { display: inline-flex; align-items: center; font-size: 13px; }
 .tree-node-code { margin-left: 8px; font-size: 11.5px; color: #94a3b8; }
 </style>

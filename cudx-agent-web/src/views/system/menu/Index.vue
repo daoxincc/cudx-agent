@@ -109,7 +109,7 @@ function typeLabel(row: MenuTreeNode) {
         </template>
       </el-table-column>
       <el-table-column prop="component" label="组件标识" min-width="150" />
-      <el-table-column prop="icon" label="图标" width="120" />
+      <el-table-column prop="icon" label="图标" width="150" />
       <el-table-column prop="sortOrder" label="排序" width="76" align="center" />
       <el-table-column label="状态" width="84" align="center">
         <template #default="{ row }">

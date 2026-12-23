@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Key } from '@element-plus/icons-vue'
 import { systemApi, type PermissionItem, type RoleItem } from '@/api/system'
@@ -10,6 +10,7 @@ import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
+import RolePermPopover from './RolePermPopover.vue'
 
 const DATA_SCOPE_LABEL: Record<string, { text: string; type: 'danger' | 'primary' | 'warning' | 'success' | 'info' }> = {
   ALL: { text: '全部数据', type: 'danger' },
@@ -26,13 +27,7 @@ const tableRef = ref<InstanceType<typeof CudxTable<RoleItem>> | null>(null)
 const roleFormRef = ref<InstanceType<typeof RoleForm> | null>(null)
 const authFormRef = ref<InstanceType<typeof RoleAuthForm> | null>(null)
 
-const permNameMap = computed(() => {
-  const m: Record<string, string> = {}
-  for (const p of permissions.value) {
-    m[p.permCode] = p.permName
-  }
-  return m
-})
+const PREVIEW_SKILL_LIMIT = 2
 
 async function syncCurrentUserSession() {
   try {
@@ -106,25 +101,53 @@ onMounted(loadPermissions)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="description" label="描述" min-width="160" />
-      <el-table-column label="菜单与按钮权限" min-width="240">
+      <el-table-column prop="description" label="描述" min-width="160" show-overflow-tooltip />
+      <el-table-column label="菜单与按钮权限" min-width="290">
         <template #default="{ row }">
-          <div class="tag-list">
-            <el-tag v-for="pc in row.permCodes" :key="pc" size="small" type="info" effect="plain">
-              {{ permNameMap[pc] || pc }}
-            </el-tag>
-            <span v-if="!row.permCodes || row.permCodes.length === 0" class="muted-text">未配置</span>
-          </div>
+          <RolePermPopover :perm-codes="row.permCodes" :permissions="permissions" />
         </template>
       </el-table-column>
-      <el-table-column label="Agent 技能白名单" min-width="200">
+      <el-table-column label="Agent 技能白名单" min-width="220">
         <template #default="{ row }">
-          <div class="tag-list">
-            <el-tag v-for="sk in row.skillNames" :key="sk" size="small" type="success" effect="plain">
-              {{ sk }}
-            </el-tag>
-            <span v-if="!row.skillNames || row.skillNames.length === 0" class="muted-text">无可用技能</span>
-          </div>
+          <template v-if="row.skillNames && row.skillNames.length > 0">
+            <div class="compact-tag-row">
+              <el-tag
+                v-for="sk in row.skillNames.slice(0, PREVIEW_SKILL_LIMIT)"
+                :key="sk"
+                size="small"
+                type="success"
+                effect="plain"
+                class="compact-tag"
+                :title="sk"
+              >
+                {{ sk }}
+              </el-tag>
+              <el-popover
+                v-if="row.skillNames.length > PREVIEW_SKILL_LIMIT"
+                placement="bottom-start"
+                :width="320"
+                trigger="hover"
+                :show-after="120"
+              >
+                <template #reference>
+                  <span class="overflow-badge is-skill">+{{ row.skillNames.length - PREVIEW_SKILL_LIMIT }}</span>
+                </template>
+                <div class="perm-popover">
+                  <div class="skill-popover-header">
+                    <span class="skill-popover-title">已授权技能（共 {{ row.skillNames.length }} 项）</span>
+                  </div>
+                  <el-scrollbar max-height="200px">
+                    <div class="tag-list" style="padding: 2px 6px 2px 0">
+                      <el-tag v-for="sk in row.skillNames" :key="sk" size="small" type="success" effect="plain">
+                        {{ sk }}
+                      </el-tag>
+                    </div>
+                  </el-scrollbar>
+                </div>
+              </el-popover>
+            </div>
+          </template>
+          <span v-else class="muted-text">无可用技能</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="185" fixed="right">
@@ -145,6 +168,81 @@ onMounted(loadPermissions)
 </template>
 
 <style scoped>
-.tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
-.muted-text { color: #94a3b8; font-size: 12px; }
+.compact-tag-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.compact-tag {
+  max-width: 108px;
+  overflow: hidden;
+  flex-shrink: 1;
+}
+
+.compact-tag :deep(.el-tag__content) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overflow-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #409eff;
+  background-color: #ecf5ff;
+  border: 1px solid #d9ecff;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.overflow-badge:hover {
+  background-color: #d9ecff;
+  border-color: #a0cfff;
+}
+
+.overflow-badge.is-skill {
+  color: #67c23a;
+  background-color: #f0f9eb;
+  border-color: #e1f3d8;
+}
+
+.overflow-badge.is-skill:hover {
+  background-color: #e1f3d8;
+  border-color: #b3e19d;
+}
+
+.skill-popover-header {
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.skill-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.muted-text {
+  color: #94a3b8;
+  font-size: 12px;
+}
 </style>

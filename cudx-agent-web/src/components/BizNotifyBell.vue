@@ -219,6 +219,7 @@ onBeforeUnmount(() => {
 .bell-trigger {
   width: 34px;
   height: 34px;
+  padding: 0;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -227,7 +228,15 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  line-height: 1;
   transition: background 0.2s, color 0.2s;
+}
+
+.bell-trigger :deep(.el-badge) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 .bell-trigger:hover {

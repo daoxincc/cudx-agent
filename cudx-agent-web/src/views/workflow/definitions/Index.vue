@@ -114,7 +114,7 @@ async function handleDelete(row: WorkflowDefinition) {
         </template>
       </el-table-column>
       <el-table-column prop="description" label="说明" min-width="200" show-overflow-tooltip />
-      <el-table-column label="操作" width="310" fixed="right">
+      <el-table-column label="操作" width="350" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="wf:def:edit">
             <el-button size="small" type="primary" link :icon="Connection" @click="designerRef?.open(row)">

@@ -3,7 +3,7 @@ import { formatDateTime } from '@/utils/date'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Download, Refresh, View } from '@element-plus/icons-vue'
+import { CopyDocument, Download, Refresh, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
@@ -37,9 +37,23 @@ async function loadDataChanges(params: Record<string, unknown>) {
   return fetchDataChangeAudits(params)
 }
 
+function isAgentTrace(row: DataChangeAuditItem): boolean {
+  return row.actorType === 'AGENT' && Boolean(row.traceId) && row.traceId !== 'N/A'
+}
+
 function jumpToAgentTrace(traceId?: string | null) {
   if (!traceId || traceId === 'N/A') return
   router.push({ path: '/audit/agent-traces', query: { traceId } })
+}
+
+async function copyTraceId(traceId?: string | null) {
+  if (!traceId || traceId === 'N/A') return
+  try {
+    await navigator.clipboard.writeText(traceId)
+    ElMessage.success('已复制 TraceId')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
 }
 
 async function onExport(format: 'csv' | 'json') {
@@ -141,15 +155,25 @@ async function onExport(format: 'csv' | 'json') {
           <span>{{ row.actorName }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="traceId" label="TraceId（点击联动）" width="190" show-overflow-tooltip>
+      <el-table-column prop="traceId" label="TraceId" width="195">
         <template #default="{ row }">
-          <el-link
-            v-if="row.traceId && row.traceId !== 'N/A'"
-            type="primary"
-            @click="jumpToAgentTrace(row.traceId)"
-          >
-            {{ row.traceId }}
-          </el-link>
+          <div v-if="row.traceId && row.traceId !== 'N/A'" class="trace-cell">
+            <el-tooltip v-if="isAgentTrace(row)" content="点击查看关联的 Agent 审计轨迹" placement="top">
+              <el-link type="primary" class="trace-link" @click="jumpToAgentTrace(row.traceId)">
+                {{ row.traceId }}
+              </el-link>
+            </el-tooltip>
+            <span v-else class="trace-text" :title="row.traceId">{{ row.traceId }}</span>
+            <el-tooltip content="复制 TraceId" placement="top">
+              <el-button
+                link
+                size="small"
+                :icon="CopyDocument"
+                class="trace-copy-btn"
+                @click="copyTraceId(row.traceId)"
+              />
+            </el-tooltip>
+          </div>
           <span v-else>-</span>
         </template>
       </el-table-column>
@@ -183,5 +207,41 @@ async function onExport(format: 'csv' | 'json') {
 <style scoped>
 .diff-count-tag {
   margin-left: 6px;
+}
+
+.trace-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.trace-link {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 145px;
+}
+
+.trace-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #475569;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 145px;
+}
+
+.trace-copy-btn {
+  color: #94a3b8;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.trace-copy-btn:hover {
+  color: #409eff;
 }
 </style>

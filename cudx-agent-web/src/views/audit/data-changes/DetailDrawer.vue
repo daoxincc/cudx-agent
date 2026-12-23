@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { CopyDocument } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import type { DataChangeAuditItem } from '@/api/audit'
 
@@ -31,6 +33,16 @@ function onClickTrace(traceId: string) {
   emit('jump-trace', traceId)
 }
 
+async function copyTraceId(traceId?: string | null) {
+  if (!traceId || traceId === 'N/A') return
+  try {
+    await navigator.clipboard.writeText(traceId)
+    ElMessage.success('已复制 TraceId')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+
 defineExpose({ open })
 </script>
 
@@ -44,13 +56,27 @@ defineExpose({ open })
         <el-descriptions-item label="操作主体">{{ currentRow.actorType }} / {{ currentRow.actorName }}</el-descriptions-item>
         <el-descriptions-item label="客户端 IP">{{ currentRow.clientIp || '-' }}</el-descriptions-item>
         <el-descriptions-item label="TraceId">
-          <el-link
-            v-if="currentRow.traceId && currentRow.traceId !== 'N/A'"
-            type="primary"
-            @click="onClickTrace(currentRow.traceId)"
-          >
-            {{ currentRow.traceId }}
-          </el-link>
+          <div v-if="currentRow.traceId && currentRow.traceId !== 'N/A'" class="trace-inline">
+            <el-tooltip
+              v-if="currentRow.actorType === 'AGENT'"
+              content="点击查看关联的 Agent 审计轨迹"
+              placement="top"
+            >
+              <el-link type="primary" class="mono" @click="onClickTrace(currentRow.traceId)">
+                {{ currentRow.traceId }}
+              </el-link>
+            </el-tooltip>
+            <code v-else class="trace-code">{{ currentRow.traceId }}</code>
+            <el-tooltip content="复制 TraceId" placement="top">
+              <el-button
+                link
+                size="small"
+                :icon="CopyDocument"
+                class="trace-copy-btn"
+                @click="copyTraceId(currentRow.traceId)"
+              />
+            </el-tooltip>
+          </div>
           <span v-else>-</span>
         </el-descriptions-item>
         <el-descriptions-item label="请求路径" :span="2">{{ currentRow.requestUri || '-' }}</el-descriptions-item>
@@ -137,6 +163,24 @@ defineExpose({ open })
   font-size: 11px;
   color: #4b5563;
   word-break: break-all;
+}
+.trace-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.trace-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #334155;
+  word-break: break-all;
+}
+.trace-copy-btn {
+  color: #94a3b8;
+  padding: 0 2px;
+}
+.trace-copy-btn:hover {
+  color: #409eff;
 }
 .diff-table-wrap {
   max-height: 220px;
