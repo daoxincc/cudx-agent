@@ -7,11 +7,17 @@ import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
 import com.cudx.cloud.api.runtime.dto.AiToolCallRecord;
 import com.cudx.cloud.api.runtime.enums.AiInvokeMode;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 基于 {@code cudx-agent-runtime-api} 的默认远程 AI 执行 SPI 适配器。
@@ -19,24 +25,36 @@ import java.util.Map;
  * 由 {@link WorkflowAiSpiConfiguration} 通过 {@code @ConditionalOnMissingBean} 条件装配，
  * 以便未来接入外部插件化 SPI 实现时无缝覆盖。
  */
+@Slf4j
 public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
 
     private static final String CALLER_WORKFLOW = "WORKFLOW";
 
     private final AiExecutionClient aiExecutionClient;
+    private final WfInstanceMapper instanceMapper;
+    private final WfDefinitionMapper definitionMapper;
 
     /**
      * 构造默认远程 AI 执行适配器。
      *
      * @param aiExecutionClient 智能体运行时统一内部执行客户端
+     * @param instanceMapper    流程实例 Mapper（用于解析发起人与发起组织）
+     * @param definitionMapper  流程定义 Mapper（用于解析配置的 AI 成本归属组织）
      */
-    public RemoteAgentRuntimeAiInvoker(AiExecutionClient aiExecutionClient) {
+    public RemoteAgentRuntimeAiInvoker(
+            AiExecutionClient aiExecutionClient,
+            WfInstanceMapper instanceMapper,
+            WfDefinitionMapper definitionMapper
+    ) {
         this.aiExecutionClient = aiExecutionClient;
+        this.instanceMapper = instanceMapper;
+        this.definitionMapper = definitionMapper;
     }
 
     /** 将工作流 SPI 命令转换为内部契约请求并委托远程 AI 执行引擎同步执行。 */
     @Override
     public WorkflowAiResult invoke(WorkflowAiCommand cmd) {
+        CostAttribution attribution = resolveCostAttribution(cmd.instanceId());
         AiInvokeRequest req = new AiInvokeRequest(
                 AiInvokeMode.parseOrDefault(cmd.mode()),
                 cmd.tenantId(),
@@ -54,7 +72,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                 cmd.kbIds(),
                 cmd.toolCodes(),
                 cmd.enableTools(),
-                cmd.outputJson()
+                cmd.outputJson(),
+                attribution.costOrgId(),
+                null,
+                attribution.bizName(),
+                attribution.starterId(),
+                attribution.starterName()
         );
         R<AiInvokeResponse> resp = aiExecutionClient.invoke(req);
         if (resp == null || resp.code() != 0 || resp.data() == null) {
@@ -113,5 +136,36 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
             list.add(m);
         }
         return list;
+    }
+
+    private record CostAttribution(UUID costOrgId, String bizName, String starterId, String starterName) {}
+
+    /**
+     * 解析工作流实例的 AI 成本归属：优先取流程定义配置的 {@code cost_org_id}，留空时回退实例发起组织。
+     */
+    private CostAttribution resolveCostAttribution(String instanceIdStr) {
+        if (instanceIdStr == null || instanceIdStr.isBlank() || instanceMapper == null) {
+            return new CostAttribution(null, "", null, null);
+        }
+        try {
+            UUID instanceId = UUID.fromString(instanceIdStr.trim());
+            WfInstanceEntity instance = instanceMapper.selectById(instanceId);
+            if (instance == null) {
+                return new CostAttribution(null, "", null, null);
+            }
+            UUID costOrgId = instance.getOrgId();
+            if (definitionMapper != null && instance.getDefinitionId() != null) {
+                WfDefinitionEntity def = definitionMapper.selectById(instance.getDefinitionId());
+                if (def != null && def.getCostOrgId() != null) {
+                    costOrgId = def.getCostOrgId();
+                }
+            }
+            String bizName = (instance.getFlowName() != null ? instance.getFlowName() : "")
+                    + (instance.getTitle() != null && !instance.getTitle().isBlank() ? " - " + instance.getTitle() : "");
+            return new CostAttribution(costOrgId, bizName.trim(), instance.getStarterId(), instance.getStarterName());
+        } catch (Exception ex) {
+            log.warn("Failed to resolve workflow AI cost attribution for instance {}: {}", instanceIdStr, ex.getMessage());
+            return new CostAttribution(null, "", null, null);
+        }
     }
 }

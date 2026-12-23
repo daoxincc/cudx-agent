@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { workflowApi, type WorkflowCategory, type WorkflowDefinition } from '../../../api/workflow'
+import { systemApi, type OrgTreeNode } from '../../../api/system'
 import { showApiError } from '../../../utils/http'
 import CudxDialog from '../../../components/CudxDialog.vue'
 import BizDictRadio from '../../../components/BizDictRadio.vue'
@@ -13,14 +14,24 @@ const emit = defineEmits<{
 const visible = ref(false)
 const mode = ref<'create' | 'edit'>('create')
 const submitting = ref(false)
+const orgTree = ref<OrgTreeNode[]>([])
 
 const form = reactive({
   id: '',
   flowCode: '',
   flowName: '',
   category: 'HYBRID' as WorkflowCategory,
+  costOrgId: '' as string,
   description: ''
 })
+
+async function loadOrgTree() {
+  try {
+    orgTree.value = (await systemApi.listOrgTree({ status: 'ACTIVE' })) || []
+  } catch {
+    orgTree.value = []
+  }
+}
 
 function openCreate() {
   mode.value = 'create'
@@ -28,8 +39,10 @@ function openCreate() {
   form.flowCode = ''
   form.flowName = ''
   form.category = 'HYBRID'
+  form.costOrgId = ''
   form.description = ''
   visible.value = true
+  void loadOrgTree()
 }
 
 function openEdit(row: WorkflowDefinition) {
@@ -38,8 +51,10 @@ function openEdit(row: WorkflowDefinition) {
   form.flowCode = row.flowCode
   form.flowName = row.flowName
   form.category = row.category || 'HYBRID'
+  form.costOrgId = row.costOrgId || ''
   form.description = row.description || ''
   visible.value = true
+  void loadOrgTree()
 }
 
 async function handleSubmit() {
@@ -51,19 +66,22 @@ async function handleSubmit() {
   }
   submitting.value = true
   try {
+    const costOrgId = form.costOrgId || null
     if (mode.value === 'create') {
       await workflowApi.createDefinition({
         flowCode: form.flowCode.trim(),
         flowName: form.flowName.trim(),
         category: form.category,
-        description: form.description.trim()
+        description: form.description.trim(),
+        costOrgId
       })
       ElMessage.success('流程创建成功，请点击「设计画布」配置节点')
     } else {
       await workflowApi.updateDefinition(form.id, {
         flowName: form.flowName.trim(),
         category: form.category,
-        description: form.description.trim()
+        description: form.description.trim(),
+        costOrgId
       })
       ElMessage.success('更新成功')
     }
@@ -90,6 +108,18 @@ defineExpose({ openCreate, openEdit })
       </el-form-item>
       <el-form-item label="流程分类" required>
         <BizDictRadio v-model="form.category" code="wf_category" />
+      </el-form-item>
+      <el-form-item label="AI 成本组织">
+        <el-tree-select
+          v-model="form.costOrgId"
+          :data="orgTree"
+          :props="{ label: 'orgName', value: 'id', children: 'children' }"
+          check-strictly
+          clearable
+          filterable
+          placeholder="选填，留空时默认归属流程发起人组织"
+          style="width: 100%"
+        />
       </el-form-item>
       <el-form-item label="流程描述">
         <el-input v-model="form.description" type="textarea" :rows="3" placeholder="说明该流程的业务场景与自动化规则" />

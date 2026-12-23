@@ -1,5 +1,7 @@
 package com.cudx.cloud.workflow.dto;
 
+import java.util.UUID;
+
 /**
  * 新建或更新流程定义基本信息请求。
  *
@@ -8,11 +10,13 @@ package com.cudx.cloud.workflow.dto;
  * @param category    流程分类（APPROVAL / AI_PIPELINE / HYBRID）
  * @param icon        图标名称
  * @param description 流程描述
+ * @param costOrgId   该流程产生的 AI 成本归属组织 ID（可选，留空时回退发起组织）
  */
 public record SaveDefinitionRequest(
         String flowCode,
         String flowName,
         String category,
         String icon,
-        String description
+        String description,
+        UUID costOrgId
 ) {}

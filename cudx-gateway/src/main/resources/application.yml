@@ -53,7 +53,7 @@ spring:
             - id: cudx-platform-admin
               uri: lb://cudx-platform-admin
               predicates:
-                - Path=/api/v1/models/**,/api/v1/skills/**,/api/v1/prompts/**,/api/v1/agents/**,/api/v1/grants/**
+                - Path=/api/v1/models/**,/api/v1/skills/**,/api/v1/prompts/**,/api/v1/agents/**,/api/v1/grants/**,/api/v1/quotas/**
             - id: cudx-auth-service
               uri: lb://cudx-auth-service
               predicates:
@@ -207,6 +207,7 @@ cudx:
       - /api/v1/models/runtime/**
       - /api/v1/agents/internal/**
       - /api/v1/prompts/internal/**
+      - /api/v1/quotas/internal/**
       - /api/v1/ai/internal/**
     # 免登录放行白名单路径（支持 Ant 通配符，可在 Nacos cudx-gateway.yaml 中覆盖维护）
     whitelist:

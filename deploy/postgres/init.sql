@@ -190,6 +190,88 @@ CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
 CREATE INDEX IF NOT EXISTS idx_role_asset_grant_lookup
     ON platform_admin.role_asset_grant(tenant_id, asset_type, asset_id);
 
+-- AI Token 配额规则表（支持租户默认 / 组织 / 角色 / 个人 / 工作流组织池多级配额）
+CREATE TABLE IF NOT EXISTS platform_admin.ai_token_quota_policy (
+    id                  UUID           PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id           VARCHAR(64)    NOT NULL DEFAULT 'default',
+    scope_type          VARCHAR(32)    NOT NULL,
+    target_id           VARCHAR(128)   NOT NULL,
+    target_name         VARCHAR(128)   NOT NULL DEFAULT '',
+    daily_token_limit   BIGINT         NOT NULL DEFAULT -1,
+    monthly_token_limit BIGINT         NOT NULL DEFAULT -1,
+    monthly_cost_limit  NUMERIC(12, 4) NOT NULL DEFAULT -1,
+    exceed_action       VARCHAR(16)    NOT NULL DEFAULT 'BLOCK',
+    warn_threshold_pct  INTEGER        NOT NULL DEFAULT 80,
+    status              VARCHAR(16)    NOT NULL DEFAULT 'ACTIVE',
+    remark              VARCHAR(256)   NOT NULL DEFAULT '',
+    created_by          VARCHAR(64)    NOT NULL DEFAULT 'system',
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, scope_type, target_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_quota_policy_lookup
+    ON platform_admin.ai_token_quota_policy(tenant_id, status, scope_type);
+
+-- AI Token 周期用量汇总账本（日/月原子累加，支撑看板排行与缓存冷启动恢复）
+CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_ledger (
+    id                UUID           PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)    NOT NULL DEFAULT 'default',
+    usage_scene       VARCHAR(16)    NOT NULL,
+    owner_type        VARCHAR(16)    NOT NULL,
+    owner_id          VARCHAR(128)   NOT NULL,
+    owner_name        VARCHAR(128)   NOT NULL DEFAULT '',
+    period_type       VARCHAR(16)    NOT NULL,
+    period_key        VARCHAR(16)    NOT NULL,
+    prompt_tokens     BIGINT         NOT NULL DEFAULT 0,
+    completion_tokens BIGINT         NOT NULL DEFAULT 0,
+    cached_tokens     BIGINT         NOT NULL DEFAULT 0,
+    total_tokens      BIGINT         NOT NULL DEFAULT 0,
+    estimated_cost    NUMERIC(12, 6) NOT NULL DEFAULT 0,
+    request_count     INTEGER        NOT NULL DEFAULT 0,
+    warned            BOOLEAN        NOT NULL DEFAULT FALSE,
+    updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, usage_scene, owner_type, owner_id, period_type, period_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_period
+    ON platform_admin.ai_token_usage_ledger(tenant_id, usage_scene, period_type, period_key);
+
+-- AI Token 逐笔消耗明细流水表（支撑按人、按成本组织、按流程、按模型多维统计）
+CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_log (
+    id                  UUID           PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id           VARCHAR(64)    NOT NULL DEFAULT 'default',
+    usage_scene         VARCHAR(16)    NOT NULL,
+    cost_org_id         UUID,
+    cost_org_name       VARCHAR(128)   NOT NULL DEFAULT '',
+    user_id             VARCHAR(128)   NOT NULL DEFAULT '',
+    username            VARCHAR(128)   NOT NULL DEFAULT '',
+    biz_type            VARCHAR(32)    NOT NULL DEFAULT '',
+    biz_id              VARCHAR(128)   NOT NULL DEFAULT '',
+    biz_name            VARCHAR(256)   NOT NULL DEFAULT '',
+    run_id              VARCHAR(64)    NOT NULL DEFAULT '',
+    trace_id            VARCHAR(128)   NOT NULL DEFAULT '',
+    model_definition_id UUID,
+    model_name          VARCHAR(128)   NOT NULL DEFAULT '',
+    provider_type       VARCHAR(32)    NOT NULL DEFAULT '',
+    prompt_tokens       BIGINT         NOT NULL DEFAULT 0,
+    completion_tokens   BIGINT         NOT NULL DEFAULT 0,
+    cached_tokens       BIGINT         NOT NULL DEFAULT 0,
+    total_tokens        BIGINT         NOT NULL DEFAULT 0,
+    estimated_cost      NUMERIC(12, 6) NOT NULL DEFAULT 0,
+    latency_ms          BIGINT         NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_log_time
+    ON platform_admin.ai_token_usage_log(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_log_org
+    ON platform_admin.ai_token_usage_log(tenant_id, cost_org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_log_user
+    ON platform_admin.ai_token_usage_log(tenant_id, user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_log_scene
+    ON platform_admin.ai_token_usage_log(tenant_id, usage_scene, created_at DESC);
+
 -- =====================================================================
 -- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
 -- =====================================================================
@@ -1422,6 +1504,7 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_definition (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
     org_id          UUID,
+    cost_org_id     UUID,
     flow_code       VARCHAR(100) NOT NULL,
     flow_name       VARCHAR(128) NOT NULL,
     category        VARCHAR(64)  NOT NULL DEFAULT 'APPROVAL', -- APPROVAL / AI_PIPELINE / HYBRID
@@ -1437,6 +1520,8 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_definition (
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     deleted         BOOLEAN      NOT NULL DEFAULT FALSE
 );
+
+ALTER TABLE workflow_center.wf_definition ADD COLUMN IF NOT EXISTS cost_org_id UUID;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_definition_code
     ON workflow_center.wf_definition (tenant_id, flow_code)
@@ -1781,6 +1866,46 @@ INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 SELECT 'default', 'ADMIN', perm_code
 FROM system_admin.sys_permission
 WHERE perm_code = 'menu:integration' OR perm_code LIKE 'menu:system:integration%' OR perm_code LIKE 'integration:%'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- Token 配额管理数据字典与菜单权限种子
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000036', 'default', 'ai_quota_scope_type',    'Token 配额维度', 'ACTIVE', TRUE, 'AI Token 配额规则生效维度', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000037', 'default', 'ai_quota_exceed_action', '配额超额策略',   'ACTIVE', TRUE, 'Token 达到上限后的处理动作', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000038', 'default', 'ai_usage_scene',         'Token 消费场景', 'ACTIVE', TRUE, 'AI Token 消耗归属业务场景',  'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000361', 'default', 'ai_quota_scope_type', '租户默认',     'TENANT_DEFAULT', 'info',    TRUE,  10, 'ACTIVE', '租户级兜底默认配额',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000362', 'default', 'ai_quota_scope_type', '组织默认',     'ORG',            'primary', FALSE, 20, 'ACTIVE', '按用户激活组织生效的配额', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000363', 'default', 'ai_quota_scope_type', '角色配额',     'ROLE',           'warning', FALSE, 30, 'ACTIVE', '按角色编码生效的配额',     'system', 'system'),
+    ('61000000-0000-0000-0000-000000000364', 'default', 'ai_quota_scope_type', '个人专属',     'USER',           'success', FALSE, 40, 'ACTIVE', '针对单个用户的最高优配额', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000365', 'default', 'ai_quota_scope_type', '工作流组织池', 'WORKFLOW_ORG',   'danger',  FALSE, 50, 'ACTIVE', '审批流 AI 节点组织业务池', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000371', 'default', 'ai_quota_exceed_action', '超额阻断',   'BLOCK', 'danger',  TRUE,  10, 'ACTIVE', '达到配额上限后拒绝请求', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000372', 'default', 'ai_quota_exceed_action', '仅告警放行', 'WARN',  'warning', FALSE, 20, 'ACTIVE', '达到配额上限仅记录告警', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000381', 'default', 'ai_usage_scene', '个人对话',   'CHAT',     'primary', TRUE,  10, 'ACTIVE', '用户 AI 对话流式消耗',     'system', 'system'),
+    ('61000000-0000-0000-0000-000000000382', 'default', 'ai_usage_scene', '审批工作流', 'WORKFLOW', 'warning', FALSE, 20, 'ACTIVE', '工作流 AI 节点消耗',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000383', 'default', 'ai_usage_scene', '后台任务',   'SYSTEM',   'info',    FALSE, 30, 'ACTIVE', '记忆提取或系统定时任务',   'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
+VALUES
+    ('menu:quotas',     'Token 配额管理', 'MENU',   'menu:ai',     '/quotas', 'TokenQuotasView', 'INTERNAL', '', 'Coin', TRUE, 'ACTIVE', 26),
+    ('ai:quota:read',   '查看配额与流水', 'BUTTON', 'menu:quotas', '',        '',                'INTERNAL', '', '',     TRUE, 'ACTIVE', 261),
+    ('ai:quota:manage', '管理配额规则',   'BUTTON', 'menu:quotas', '',        '',                'INTERNAL', '', '',     TRUE, 'ACTIVE', 262)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code IN ('menu:quotas', 'ai:quota:read', 'ai:quota:manage')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
 COMMIT;

@@ -26,6 +26,11 @@ import java.util.UUID;
  * @param toolCodes         附加允许调用的外部业务接口编码列表（可为空）
  * @param enableTools       是否允许大模型自动调用工具（默认 {@code true}）
  * @param outputJson        是否要求并自动提取结构化 JSON 结果写入 {@code structuredData}
+ * @param costOrgId         成本归属组织 ID（工作流场景由流程定义配置透传，可为空）
+ * @param costOrgName       成本归属组织名称（可为空）
+ * @param bizName           业务来源名称摘要（如流程名称与节点名，用于 Token 流水统计）
+ * @param actorUserId       业务触发人 ID（如流程发起人 ID，避免误记到审批人名下）
+ * @param actorUsername     业务触发人用户名（可为空）
  */
 public record AiInvokeRequest(
         AiInvokeMode mode,
@@ -44,5 +49,38 @@ public record AiInvokeRequest(
         List<UUID> kbIds,
         List<String> toolCodes,
         Boolean enableTools,
-        Boolean outputJson
-) {}
+        Boolean outputJson,
+        UUID costOrgId,
+        String costOrgName,
+        String bizName,
+        String actorUserId,
+        String actorUsername
+) {
+    /**
+     * 向后兼容 17 参构造器（未指定成本归属与业务摘要时置空）。
+     */
+    public AiInvokeRequest(
+            AiInvokeMode mode,
+            String tenantId,
+            String callerModule,
+            String callerRefId,
+            UUID agentAppId,
+            String agentAppCode,
+            String promptCode,
+            UUID promptVersionId,
+            String skillName,
+            String systemPrompt,
+            String userPrompt,
+            Map<String, Object> variables,
+            UUID modelDefinitionId,
+            List<UUID> kbIds,
+            List<String> toolCodes,
+            Boolean enableTools,
+            Boolean outputJson
+    ) {
+        this(mode, tenantId, callerModule, callerRefId, agentAppId, agentAppCode,
+                promptCode, promptVersionId, skillName, systemPrompt, userPrompt, variables,
+                modelDefinitionId, kbIds, toolCodes, enableTools, outputJson,
+                null, null, null, null, null);
+    }
+}

@@ -21,6 +21,7 @@ public class WfDefinitionEntity {
     private UUID id;
     private String tenantId;
     private UUID orgId;
+    private UUID costOrgId;
     private String flowCode;
     private String flowName;
     private String category;

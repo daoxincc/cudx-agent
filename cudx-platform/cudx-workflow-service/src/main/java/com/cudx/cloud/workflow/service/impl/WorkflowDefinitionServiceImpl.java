@@ -144,6 +144,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
         entity.setOrgId(user.activeOrgUuid());
+        entity.setCostOrgId(req.costOrgId());
         entity.setFlowCode(flowCode);
         entity.setFlowName(req.flowName().trim());
         entity.setCategory(normalizeCategory(req.category()));
@@ -176,6 +177,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             existing.setIcon(req.icon().trim());
         }
         existing.setDescription(req.description() != null ? req.description().trim() : "");
+        existing.setCostOrgId(req.costOrgId());
         existing.setUpdatedBy(user.username());
         existing.setUpdatedAt(OffsetDateTime.now());
         definitionMapper.updateById(existing);

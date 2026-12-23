@@ -67,6 +67,7 @@ export interface WorkflowGraphData {
 export interface WorkflowDefinition {
   id: string
   tenantId: string
+  costOrgId?: string | null
   flowCode: string
   flowName: string
   category: WorkflowCategory
@@ -187,6 +188,7 @@ export const workflowApi = {
     category: WorkflowCategory
     icon?: string
     description?: string
+    costOrgId?: string | null
   }) =>
     request<WorkflowDefinition>('/api/v1/workflow/definitions', {
       method: 'POST',
@@ -194,7 +196,13 @@ export const workflowApi = {
     }),
   updateDefinition: (
     id: string,
-    body: { flowName: string; category: WorkflowCategory; icon?: string; description?: string }
+    body: {
+      flowName: string
+      category: WorkflowCategory
+      icon?: string
+      description?: string
+      costOrgId?: string | null
+    }
   ) =>
     request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}`, {
       method: 'PUT',

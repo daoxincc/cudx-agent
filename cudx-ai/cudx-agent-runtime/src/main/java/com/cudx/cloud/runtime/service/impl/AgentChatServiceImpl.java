@@ -4,6 +4,8 @@ import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
 import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.PromptRenderResult;
+import com.cudx.cloud.api.admin.dto.TokenUsageRecordRequest;
+import com.cudx.cloud.api.admin.enums.AiUsageScene;
 import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
@@ -22,6 +24,7 @@ import com.cudx.cloud.runtime.model.LlmExecutionSupport;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.security.RoleSkillAuthClient;
+import com.cudx.cloud.runtime.security.TokenQuotaGuard;
 import com.cudx.cloud.runtime.service.AgentChatService;
 import com.cudx.cloud.runtime.service.MemoryService;
 import com.cudx.cloud.runtime.service.SessionService;
@@ -77,6 +80,7 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final AuditReporter auditReporter;
     private final ObjectMapper objectMapper;
     private final AgentChatContextBuilder contextBuilder;
+    private final TokenQuotaGuard tokenQuotaGuard;
 
     /** 运行中流式任务句柄与归属元信息，用于防止跨用户中止他人生成任务 */
     private record ActiveRun(String tenantId, String userId, Disposable disposable) {}
@@ -98,7 +102,8 @@ public class AgentChatServiceImpl implements AgentChatService {
             RoleSkillAuthClient roleSkillAuthClient,
             AuditReporter auditReporter,
             ObjectMapper objectMapper,
-            AgentChatContextBuilder contextBuilder
+            AgentChatContextBuilder contextBuilder,
+            TokenQuotaGuard tokenQuotaGuard
     ) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
@@ -111,6 +116,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.auditReporter = auditReporter;
         this.objectMapper = objectMapper;
         this.contextBuilder = contextBuilder;
+        this.tokenQuotaGuard = tokenQuotaGuard;
     }
 
     /**
@@ -150,6 +156,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         if (auditUser == null || !auditUser.isAuthenticated() || auditUser.tenantId() == null || auditUser.tenantId().isBlank()) {
             throw BusinessException.unauthorized("未登录或缺少租户上下文");
         }
+        tokenQuotaGuard.assertChatQuotaAvailable(auditUser);
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         String runId = UuidV7Util.nextIdString();
         Instant receivedAt = Instant.now();
@@ -480,6 +487,28 @@ public class AgentChatServiceImpl implements AgentChatService {
                             long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
                             BigDecimal estCost = LlmExecutionSupport.computeEstimatedCost(
                                     subCtx.cfg(), turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
+                            tokenQuotaGuard.recordUsageAsync(new TokenUsageRecordRequest(
+                                    ctx.tenantId(),
+                                    AiUsageScene.CHAT,
+                                    ctx.auditUser().activeOrgUuid(),
+                                    ctx.auditUser().activeOrgCode(),
+                                    ctx.actorId(),
+                                    ctx.actorName(),
+                                    "CHAT_SESSION",
+                                    ctx.sessionId().toString(),
+                                    contextBuilder.truncateTitle(ctx.req().message()),
+                                    ctx.runId(),
+                                    ctx.traceId(),
+                                    subCtx.cfg().modelDefinitionId(),
+                                    subCtx.cfg().modelName(),
+                                    String.valueOf(subCtx.cfg().providerType()),
+                                    turnPromptTokens[0],
+                                    turnCompletionTokens[0],
+                                    turnCachedTokens[0],
+                                    totalTk,
+                                    estCost,
+                                    durationMs
+                            ));
                             auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                                     ctx.tenantId(), ctx.sessionId().toString(), ctx.runId(), "llm-call",
                                     AgentAuditEventType.LLM_CALL.name(),

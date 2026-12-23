@@ -12,6 +12,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.security.RoleSkillAuthClient;
+import com.cudx.cloud.runtime.security.TokenQuotaGuard;
 import com.cudx.cloud.runtime.service.AgentChatService;
 import com.cudx.cloud.runtime.service.MemoryService;
 import com.cudx.cloud.runtime.service.SessionService;
@@ -85,6 +86,8 @@ class AgentChatServiceImplTest {
     private AuditReporter auditReporter;
     @Mock
     private AgentChatContextBuilder contextBuilder;
+    @Mock
+    private TokenQuotaGuard tokenQuotaGuard;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private AgentChatServiceImpl chatService;
@@ -94,7 +97,7 @@ class AgentChatServiceImplTest {
         chatService = new AgentChatServiceImpl(
                 modelFactory, sessionService, memoryService, agentAppInternalClient,
                 retrievalToolClient, businessIntegrationToolFactory, nacosAiRegistryClient,
-                roleSkillAuthClient, auditReporter, objectMapper, contextBuilder
+                roleSkillAuthClient, auditReporter, objectMapper, contextBuilder, tokenQuotaGuard
         );
     }
 

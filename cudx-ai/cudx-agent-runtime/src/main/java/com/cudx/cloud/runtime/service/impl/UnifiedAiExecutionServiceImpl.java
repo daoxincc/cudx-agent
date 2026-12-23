@@ -6,6 +6,8 @@ import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.PromptRenderRequest;
 import com.cudx.cloud.api.admin.dto.PromptRenderResult;
+import com.cudx.cloud.api.admin.dto.TokenUsageRecordRequest;
+import com.cudx.cloud.api.admin.enums.AiUsageScene;
 import com.cudx.cloud.api.audit.AuditReporter;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
@@ -28,6 +30,7 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.LlmExecutionSupport;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
+import com.cudx.cloud.runtime.security.TokenQuotaGuard;
 import com.cudx.cloud.runtime.service.UnifiedAiExecutionService;
 import com.cudx.cloud.runtime.tool.AgentRetrievalTools;
 import com.cudx.cloud.runtime.tool.BusinessIntegrationToolFactory;
@@ -66,6 +69,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
     private final BusinessIntegrationToolFactory businessToolFactory;
     private final AuditReporter auditReporter;
     private final ObjectMapper objectMapper;
+    private final TokenQuotaGuard tokenQuotaGuard;
 
     /**
      * 构造统一无状态 AI 能力执行服务实现。
@@ -77,7 +81,8 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                                          RetrievalToolClient retrievalToolClient,
                                          BusinessIntegrationToolFactory businessToolFactory,
                                          AuditReporter auditReporter,
-                                         ObjectMapper objectMapper) {
+                                         ObjectMapper objectMapper,
+                                         TokenQuotaGuard tokenQuotaGuard) {
         this.modelFactory = modelFactory;
         this.promptInternalClient = promptInternalClient;
         this.agentAppInternalClient = agentAppInternalClient;
@@ -86,6 +91,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         this.businessToolFactory = businessToolFactory;
         this.auditReporter = auditReporter;
         this.objectMapper = objectMapper;
+        this.tokenQuotaGuard = tokenQuotaGuard;
     }
 
     /** 内部解析后的执行计划快照。 */
@@ -113,12 +119,26 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                 ? req.callerModule().trim() : "INTERNAL";
         String refId = (req.callerRefId() != null && !req.callerRefId().isBlank())
                 ? req.callerRefId().trim() : UuidV7Util.nextIdString();
-        String actorId = (userCtx != null && userCtx.userId() != null && !userCtx.userId().isBlank())
-                ? userCtx.userId() : callerModule.toLowerCase();
-        String actorName = (userCtx != null && userCtx.username() != null && !userCtx.username().isBlank())
-                ? userCtx.username() : actorId;
+        String actorId = (req.actorUserId() != null && !req.actorUserId().isBlank())
+                ? req.actorUserId().trim()
+                : ((userCtx != null && userCtx.userId() != null && !userCtx.userId().isBlank())
+                        ? userCtx.userId() : callerModule.toLowerCase());
+        String actorName = (req.actorUsername() != null && !req.actorUsername().isBlank())
+                ? req.actorUsername().trim()
+                : ((userCtx != null && userCtx.username() != null && !userCtx.username().isBlank())
+                        ? userCtx.username() : actorId);
         String runId = UuidV7Util.nextIdString();
         String traceId = AuditReporter.resolveCurrentTraceId();
+
+        AiUsageScene usageScene = "WORKFLOW".equalsIgnoreCase(callerModule)
+                ? AiUsageScene.WORKFLOW
+                : AiUsageScene.SYSTEM;
+        UUID effectiveCostOrgId = req.costOrgId() != null
+                ? req.costOrgId()
+                : (userCtx != null ? userCtx.activeOrgUuid() : null);
+        if (usageScene == AiUsageScene.WORKFLOW) {
+            tokenQuotaGuard.assertWorkflowQuotaAvailable(tenantId, effectiveCostOrgId);
+        }
 
         ExecutionPlan plan = resolvePlan(req, tenantId, callerModule);
         AuditRiskAssessment promptRisk = AuditRiskAssessor.assessPrompt(plan.userPrompt());
@@ -191,6 +211,28 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                     tenantId, refId, runId, traceId, actorId, actorName, plan.agentCode(),
                     modelCfg, plan.promptVersion(), promptRisk, promptTokens, completionTokens,
                     totalTokens, estCost, durationMs, true, null, finalUserPrompt, content));
+            tokenQuotaGuard.recordUsageAsync(new TokenUsageRecordRequest(
+                    tenantId,
+                    usageScene,
+                    effectiveCostOrgId,
+                    req.costOrgName(),
+                    actorId,
+                    actorName,
+                    usageScene == AiUsageScene.WORKFLOW ? "WORKFLOW_INSTANCE" : callerModule,
+                    refId,
+                    req.bizName() != null && !req.bizName().isBlank() ? req.bizName() : plan.agentCode(),
+                    runId,
+                    traceId,
+                    modelCfg.modelDefinitionId(),
+                    modelCfg.modelName(),
+                    String.valueOf(modelCfg.providerType()),
+                    promptTokens,
+                    completionTokens,
+                    cachedTokens,
+                    totalTokens,
+                    estCost,
+                    durationMs
+            ));
 
             return new AiInvokeResponse(
                     runId,
