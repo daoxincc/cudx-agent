@@ -189,7 +189,7 @@ defineExpose({ openCreate, openEdit })
     :title="mode === 'create' ? '新增用户' : `编辑用户：${form.username}`"
     width="720px"
   >
-    <el-form :model="form" label-width="88px">
+    <el-form :model="form" label-width="100px">
       <el-form-item label="用户名" required>
         <el-input
           v-model="form.username"

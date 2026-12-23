@@ -65,7 +65,7 @@ defineExpose({ open })
 
 <template>
   <CudxDialog v-model="visible" title="发送站内信通知" width="520px">
-    <el-form :model="form" label-width="84px">
+    <el-form :model="form" label-width="100px">
       <el-form-item label="发送范围" required>
         <el-radio-group v-model="form.targetType">
           <el-radio value="USER">指定用户</el-radio>

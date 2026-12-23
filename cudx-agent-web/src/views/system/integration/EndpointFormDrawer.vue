@@ -145,9 +145,9 @@ defineExpose({ openCreate, openEdit })
   <CudxDrawer
     v-model="visible"
     :title="editingId ? '编辑外部接口定义' : '新建外部接口定义'"
-    size="720px"
+    size="820px"
   >
-    <el-form label-width="116px" size="small">
+    <el-form label-width="150px" size="small">
       <el-form-item label="所属外部系统" required>
         <el-select v-model="form.systemId" style="width: 100%" placeholder="请选择外部系统">
           <el-option

@@ -172,7 +172,7 @@ onMounted(loadApps)
     </CudxTable>
 
     <CudxDialog v-model="dialogVisible" :title="editingId ? '编辑 Agent 应用' : '新建 Agent 应用'" width="500px">
-      <el-form :model="form" label-width="96px">
+      <el-form :model="form" label-width="104px">
         <el-form-item label="应用编码" required>
           <el-input v-model="form.appCode" :disabled="Boolean(editingId)" placeholder="如 finance-assistant" />
         </el-form-item>

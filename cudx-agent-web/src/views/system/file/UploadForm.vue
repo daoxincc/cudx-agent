@@ -34,7 +34,7 @@ defineExpose({ open })
 
 <template>
   <CudxDialog v-model="visible" title="上传文件" width="540px">
-    <el-form label-width="88px" style="margin-bottom: 12px">
+    <el-form label-width="100px" style="margin-bottom: 12px">
       <el-form-item label="上传模式">
         <el-radio-group v-model="config.mode">
           <el-radio value="proxy">服务端中转</el-radio>

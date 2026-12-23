@@ -218,7 +218,7 @@ defineExpose({ openCreate, openEdit })
     :title="mode === 'create' ? '新增菜单 / 按钮权限' : `编辑：${form.permName}`"
     width="520px"
   >
-    <el-form :model="form" label-width="96px">
+    <el-form :model="form" label-width="110px">
       <el-form-item label="节点类型" required>
         <BizDictRadio v-model="form.permType" code="sys_perm_type" />
       </el-form-item>

@@ -67,6 +67,10 @@ const visible = computed({
 </template>
 
 <style>
+.cudx-drawer {
+  max-width: 96vw;
+}
+
 .cudx-drawer .el-drawer__header {
   margin-bottom: 0;
   padding: 16px 20px;
@@ -77,6 +81,17 @@ const visible = computed({
 
 .cudx-drawer .el-drawer__body {
   padding: 18px 20px;
+}
+
+.cudx-drawer .el-descriptions__label {
+  white-space: nowrap;
+  word-break: keep-all;
+  width: 1%;
+}
+
+.cudx-drawer .el-descriptions__content {
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .cudx-drawer .el-drawer__footer {

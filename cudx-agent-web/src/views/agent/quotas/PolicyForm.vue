@@ -153,7 +153,7 @@ defineExpose({ openCreate, openEdit })
 
 <template>
   <CudxDialog v-model="visible" :title="mode === 'create' ? '新增配额规则' : '编辑配额规则'" width="540px">
-    <el-form :model="form" label-width="115px">
+    <el-form :model="form" label-width="160px">
       <el-form-item label="生效维度" required>
         <BizDictSelect
           v-model="form.scopeType"

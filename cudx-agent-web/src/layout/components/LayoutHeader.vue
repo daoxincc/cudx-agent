@@ -198,7 +198,7 @@ async function handleLogout() {
     </div>
 
     <CudxDialog v-model="pwdDialogVisible" title="修改密码" width="420px">
-      <el-form :model="pwdForm" label-width="84px">
+      <el-form :model="pwdForm" label-width="100px">
         <el-form-item label="原密码">
           <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入原密码" />
         </el-form-item>

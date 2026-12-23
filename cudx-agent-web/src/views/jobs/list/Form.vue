@@ -179,9 +179,9 @@ defineExpose({ openCreate, openEdit })
   <CudxDrawer
     v-model="visible"
     :title="isEdit ? '编辑定时任务' : '新增定时任务'"
-    size="620px"
+    size="680px"
   >
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
+    <el-form ref="formRef" :model="form" :rules="rules" label-width="130px">
       <el-form-item label="任务编码" prop="jobCode">
         <el-input v-model="form.jobCode" :disabled="isEdit" placeholder="全局唯一标识，例如 audit_cold_hot_archive" />
       </el-form-item>

@@ -33,6 +33,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
   - 列表页必须复用 `CudxTable`，传入 `request` 与 `query`，分页/树表由组件自动托管；
   - **操作列按钮硬性要求**：统一使用 `<el-button link ...>`（禁止 `text` 或实心按钮），且**必须搭配语义化 `@element-plus/icons-vue` `:icon` 属性**（如 `Plus` / `Edit` / `Delete` / `View` / `Key` / `VideoPlay` / `VideoPause` / `Download` / `RefreshRight` 等），按按钮数量预留足够列宽避免换行。
 - **统一弹窗与抽屉**：新增/编辑弹窗统一复用 `CudxDialog`（默认禁用点击遮罩关闭）；侧滑详情/设计器统一复用 `CudxDrawer`；文件上传复用 `CudxUpload`。
+- **表单标签防换行**：水平布局的 `<el-form>` 必须按表单内最长标签（含必填 `*` 预留约 `12px` 与 `padding-right: 12px`）留足 `label-width`（4 字及以下至少 `100px`，5~6 字至少 `115px~130px`，含英文或长标签至少 `150px~160px`，或采用 `label-position="top"`），严禁出现表单标签折行。
 - **业务组件与工具复用**：
   - 选人/选参与者分别复用 `BizUserSelector` / `BizParticipantSelector`；
   - **数据字典强制复用**：业务状态、分类、类型、策略、等级等离散枚举的下拉/单选/多选/Tag 渲染，**严禁**在页面手写静态 `<el-option>`、`<el-radio>` 或本地 `*_LABEL` / `*TagType` 映射，必须统一复用 `BizDictSelect` / `BizDictTag` / `BizDictRadio` / `BizDictCheckBox` 或 `useDict(...codes)`；新增内置字典须同步 `deploy/postgres/init.sql`（`system_built_in = TRUE`、`item_value` 与后端枚举一致）；纯布尔/数值开关、流程/表单引擎内部 DSL 算子及动态业务实体列表不做过度字典化；

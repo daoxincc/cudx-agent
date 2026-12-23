@@ -134,7 +134,7 @@ defineExpose({ open })
     :title="mode === 'TRANSFER' ? '转办审批任务' : mode === 'ADD_SIGN' ? '任务加签' : '驳回至指定节点'"
     width="480px"
   >
-    <el-form label-width="96px">
+    <el-form label-width="104px">
       <el-form-item v-if="mode === 'ADD_SIGN'" label="加签方式">
         <el-radio-group v-model="form.addSignMode">
           <el-radio value="BEFORE">前加签（先由对方审，再回到我）</el-radio>

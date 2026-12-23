@@ -173,7 +173,7 @@ async function handleRetry(row: IntegrationInvokeLog) {
       </el-table-column>
     </CudxTable>
 
-    <CudxDrawer v-model="detailVisible" title="外部接口调用报文详情" size="760px">
+    <CudxDrawer v-model="detailVisible" title="外部接口调用报文详情" size="880px">
       <div v-if="activeLog" class="log-detail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="外部系统">{{ activeLog.systemCode }}</el-descriptions-item>

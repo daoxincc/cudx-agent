@@ -37,7 +37,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" :title="`会话全链路审计轨迹 (${sessionId})`" size="580px">
+  <CudxDrawer v-model="visible" :title="`会话全链路审计轨迹 (${sessionId})`" size="720px">
     <div v-loading="loading" class="timeline-wrap">
       <el-timeline v-if="items.length > 0">
         <el-timeline-item

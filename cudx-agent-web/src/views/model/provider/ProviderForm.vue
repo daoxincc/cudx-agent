@@ -99,7 +99,7 @@ defineExpose({ openCreate, openEdit })
 
 <template>
   <CudxDialog v-model="visible" :title="dialogTitle" width="520px">
-    <el-form :model="form" label-width="108px">
+    <el-form :model="form" label-width="120px">
       <el-form-item label="名称" required>
         <el-input v-model="form.name" placeholder="如 DeepSeek / 本地模型集群" />
       </el-form-item>

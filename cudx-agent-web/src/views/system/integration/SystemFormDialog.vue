@@ -164,7 +164,7 @@ defineExpose({ openCreate, openEdit })
     :title="editingId ? '编辑外部系统连接器' : '新建外部系统连接器'"
     width="600px"
   >
-    <el-form label-width="108px" size="small">
+    <el-form label-width="150px" size="small">
       <el-form-item label="系统编码" required>
         <el-input v-model="form.systemCode" placeholder="如 erp-sap、oa-weaver" />
       </el-form-item>

@@ -274,7 +274,7 @@ defineExpose({ open })
   <CudxDrawer
     v-model="visible"
     :title="detail?.instance?.title || '流程实例详情'"
-    size="820px"
+    size="920px"
   >
     <div v-loading="loading" class="detail-container">
       <template v-if="detail">

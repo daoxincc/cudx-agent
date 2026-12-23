@@ -35,12 +35,12 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" title="数据变更详情（敏感字段已脱敏）" size="820px">
+  <CudxDrawer v-model="visible" title="数据变更详情（敏感字段已脱敏）" size="1040px">
     <template v-if="currentRow">
-      <el-descriptions :column="3" border size="small" style="margin-bottom: 14px">
+      <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
         <el-descriptions-item label="业务表">{{ currentRow.bizModule }}.{{ currentRow.bizTable }}</el-descriptions-item>
-        <el-descriptions-item label="业务单据 ID">{{ currentRow.bizId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="动作">{{ currentRow.action }}</el-descriptions-item>
+        <el-descriptions-item label="业务单据 ID">{{ currentRow.bizId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="操作主体">{{ currentRow.actorType }} / {{ currentRow.actorName }}</el-descriptions-item>
         <el-descriptions-item label="客户端 IP">{{ currentRow.clientIp || '-' }}</el-descriptions-item>
         <el-descriptions-item label="TraceId">
@@ -54,8 +54,8 @@ defineExpose({ open })
           <span v-else>-</span>
         </el-descriptions-item>
         <el-descriptions-item label="请求路径" :span="2">{{ currentRow.requestUri || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="工单 / 原因">{{ currentRow.ticketNo || currentRow.reason || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="SHA-256 哈希" :span="3">
+        <el-descriptions-item label="工单 / 原因" :span="2">{{ currentRow.ticketNo || currentRow.reason || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="SHA-256 哈希" :span="2">
           <code class="hash-code">{{ currentRow.recordHash }}</code>
         </el-descriptions-item>
       </el-descriptions>

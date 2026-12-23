@@ -62,7 +62,7 @@ defineExpose({ open })
   <CudxDrawer
     v-model="visible"
     :title="previewFile ? `文件预览 - ${previewFile.originalName}` : '文件预览'"
-    size="620px"
+    size="720px"
   >
     <div v-loading="loading" class="preview-body">
       <div v-if="previewUrl && isImage(previewFile)" class="preview-image-wrap">

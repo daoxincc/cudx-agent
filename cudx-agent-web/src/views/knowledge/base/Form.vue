@@ -102,7 +102,7 @@ defineExpose({ openCreate })
 
 <template>
   <CudxDialog v-model="visible" title="新建知识库" width="580px">
-    <el-form :model="form" label-width="116px">
+    <el-form :model="form" label-width="130px">
       <el-form-item label="知识库名称" required>
         <el-input v-model="form.name" placeholder="如 产品文档 / 技术规范" />
       </el-form-item>

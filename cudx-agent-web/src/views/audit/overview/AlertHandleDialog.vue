@@ -46,7 +46,7 @@ defineExpose({ open })
 
 <template>
   <CudxDialog v-model="visible" title="处置审计告警" width="460px" destroy-on-close>
-    <el-form :model="form" label-width="88px">
+    <el-form :model="form" label-width="100px">
       <el-form-item label="处置状态">
         <BizDictSelect v-model="form.status" code="audit_alert_handle_status" :clearable="false" />
       </el-form-item>

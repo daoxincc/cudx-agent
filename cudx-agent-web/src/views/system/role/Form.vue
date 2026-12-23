@@ -50,7 +50,7 @@ defineExpose({ openCreate })
 
 <template>
   <CudxDialog v-model="visible" title="新增角色" width="460px">
-    <el-form :model="form" label-width="88px">
+    <el-form :model="form" label-width="100px">
       <el-form-item label="角色编码" required>
         <el-input v-model="form.roleCode" placeholder="如 ANALYST（大写字母/数字/下划线）" />
       </el-form-item>

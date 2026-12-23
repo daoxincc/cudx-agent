@@ -50,7 +50,7 @@ defineExpose({ open })
 
 <template>
   <CudxDialog v-model="visible" title="新建 Prompt 模板" width="480px">
-    <el-form :model="form" label-width="92px">
+    <el-form :model="form" label-width="104px">
       <el-form-item label="模板编码" required>
         <el-input v-model="form.code" placeholder="如 customer-support-v1" />
       </el-form-item>

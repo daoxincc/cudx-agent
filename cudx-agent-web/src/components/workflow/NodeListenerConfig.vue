@@ -285,7 +285,7 @@ onMounted(() => {
       :title="editingIndex >= 0 ? '编辑业务监听器' : '添加业务监听器'"
       width="560px"
     >
-      <el-form label-width="104px" size="small">
+      <el-form label-width="130px" size="small">
         <el-form-item label="监听名称">
           <el-input v-model="form.name" placeholder="选填，如 同步更新订单状态" />
         </el-form-item>

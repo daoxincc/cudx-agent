@@ -15,7 +15,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" title="Agent 审计步骤详情" size="720px">
+  <CudxDrawer v-model="visible" title="Agent 审计步骤详情" size="860px">
     <template v-if="currentRow">
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="Session ID">{{ currentRow.sessionId || '-' }}</el-descriptions-item>

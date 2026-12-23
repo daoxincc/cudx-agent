@@ -129,7 +129,7 @@ defineExpose({ open })
     </div>
 
     <CudxDialog v-model="editVisible" :title="editingId ? '编辑长期记忆' : '新增长期记忆'" width="460px">
-      <el-form :model="form" label-width="82px">
+      <el-form :model="form" label-width="100px">
         <el-form-item label="类别">
           <BizDictSelect v-model="form.category" code="ai_memory_type" :clearable="false" />
         </el-form-item>

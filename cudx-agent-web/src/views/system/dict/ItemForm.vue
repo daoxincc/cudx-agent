@@ -125,7 +125,7 @@ defineExpose({ openCreate, openEdit })
     :title="isEdit ? '编辑字典项' : '新增字典项'"
     width="520px"
   >
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="95px">
+    <el-form ref="formRef" :model="form" :rules="rules" label-width="115px">
       <el-form-item label="所属字典">
         <el-input
           :model-value="currentType ? `${currentType.dictName} (${currentType.dictCode})` : ''"

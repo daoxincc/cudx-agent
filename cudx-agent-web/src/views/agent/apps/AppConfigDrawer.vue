@@ -137,9 +137,9 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" :title="`配置 Agent：${detail?.name || ''}`" size="680px">
+  <CudxDrawer v-model="visible" :title="`配置 Agent：${detail?.name || ''}`" size="760px">
     <div v-loading="loading" class="drawer-body">
-      <el-form :model="draftForm" label-width="115px">
+      <el-form :model="draftForm" label-width="156px">
         <el-divider content-position="left">模型与提示词</el-divider>
         <el-form-item label="绑定对话模型">
           <el-select v-model="draftForm.modelDefinitionId" clearable placeholder="留空自动使用租户默认模型" style="width: 100%">

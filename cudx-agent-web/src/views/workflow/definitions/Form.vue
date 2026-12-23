@@ -99,7 +99,7 @@ defineExpose({ openCreate, openEdit })
 
 <template>
   <CudxDialog v-model="visible" :title="mode === 'create' ? '新建工作流' : `编辑：${form.flowName}`" width="500px">
-    <el-form :model="form" label-width="92px">
+    <el-form :model="form" label-width="115px">
       <el-form-item label="流程编码" required>
         <el-input v-model="form.flowCode" :disabled="mode === 'edit'" placeholder="如 leave_approval / ai_contract_review" />
       </el-form-item>

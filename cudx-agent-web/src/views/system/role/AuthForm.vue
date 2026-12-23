@@ -97,7 +97,7 @@ defineExpose({ open })
 
 <template>
   <CudxDialog v-model="visible" :title="`编辑角色授权：${form.roleName} (${form.roleCode})`" width="640px">
-    <el-form :model="form" label-width="112px">
+    <el-form :model="form" label-width="150px">
       <el-form-item label="数据权限范围">
         <el-select
           v-model="form.dataScope"

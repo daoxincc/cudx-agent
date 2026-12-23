@@ -73,7 +73,7 @@ defineExpose({ open })
   <CudxDrawer
     v-model="visible"
     :title="`在线调试：${endpoint?.endpointName || ''}`"
-    size="720px"
+    size="820px"
   >
     <div v-if="endpoint" class="debug-panel">
       <el-descriptions :column="2" border size="small">

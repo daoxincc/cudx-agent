@@ -102,7 +102,7 @@ defineExpose({ openCreate, openEdit })
 
 <template>
   <CudxDialog v-model="visible" :title="dialogTitle" width="600px">
-    <el-form :model="form" label-width="112px">
+    <el-form :model="form" label-width="120px">
       <el-row :gutter="12">
         <el-col :span="12">
           <el-form-item label="供应商" required>
