@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -170,19 +169,5 @@ public class SystemRoleController {
     public R<Void> deleteRole(@PathVariable String roleCode) {
         roleService.deleteRole(roleCode);
         return R.ok(null);
-    }
-
-    /**
-     * 供运行期引擎 {@code cudx-agent-runtime} 内部调用，解析指定角色集合允许使用的技能白名单。
-     *
-     * @param roles 角色编码列表
-     * @return 允许使用的技能白名单及管理员标识
-     */
-    @Operation(summary = "解析角色允许使用的技能白名单")
-    @GetMapping("/allowed-skills")
-    public R<SystemRoleService.AllowedSkillsResult> resolveAllowedSkills(
-            @RequestParam(name = "roles", required = false) List<String> roles
-    ) {
-        return R.ok(roleService.resolveAllowedSkills(roles));
     }
 }

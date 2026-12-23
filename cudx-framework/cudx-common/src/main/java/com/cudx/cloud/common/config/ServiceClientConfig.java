@@ -1,6 +1,9 @@
 package com.cudx.cloud.common.config;
 
+import com.cudx.cloud.common.audit.AuditRequestContext;
+import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import org.springframework.beans.factory.ObjectProvider;
@@ -26,19 +29,30 @@ import java.util.Set;
 public class ServiceClientConfig {
 
     /**
-     * 为内部微服务 HTTP Service 分组配置 LoadBalancer 拦截器与用户上下文透传拦截器。
+     * 为内部微服务 HTTP Service 分组配置 LoadBalancer 拦截器、用户与审计上下文透传以及 HMAC 内部签名拦截器。
      *
-     * @param lbProvider Spring Cloud LoadBalancer 拦截器提供者
+     * @param lbProvider     Spring Cloud LoadBalancer 拦截器提供者
+     * @param signerProvider 内部服务间 HMAC 签名器提供者
      * @return RestClient 分组配置器
      */
     @Bean
     public RestClientHttpServiceGroupConfigurer internalServiceConfigurer(
-            ObjectProvider<LoadBalancerInterceptor> lbProvider
+            ObjectProvider<LoadBalancerInterceptor> lbProvider,
+            ObjectProvider<InternalAuthSigner> signerProvider
     ) {
         ClientHttpRequestInterceptor userContextPropagator = (request, body, execution) -> {
+            HttpHeaders headers = request.getHeaders();
             UserContext ctx = UserContextHolder.get();
             if (ctx != null && ctx.isAuthenticated()) {
-                propagateUserHeaders(request.getHeaders(), ctx);
+                propagateUserHeaders(headers, ctx);
+            }
+            AuditRequestContext auditCtx = AuditRequestContextHolder.get();
+            if (auditCtx != null) {
+                propagateAuditHeaders(headers, auditCtx);
+            }
+            InternalAuthSigner signer = signerProvider.getIfAvailable();
+            if (signer != null && signer.isEnabled()) {
+                signer.signHeaders(headers);
             }
             return execution.execute(request, body);
         };
@@ -48,6 +62,18 @@ public class ServiceClientConfig {
                     builder.requestInterceptor(userContextPropagator);
                     lbProvider.ifAvailable(builder::requestInterceptor);
                 });
+    }
+
+    /**
+     * 透传分布式链路追踪 ID、会话 ID 与客户端真实 IP 到下游微服务请求头。
+     *
+     * @param headers  下游 HTTP 请求头
+     * @param auditCtx 当前审计请求上下文
+     */
+    private void propagateAuditHeaders(HttpHeaders headers, AuditRequestContext auditCtx) {
+        putIfAbsent(headers, AuthHeaderConstants.HEADER_TRACE_ID, auditCtx.traceId());
+        putIfAbsent(headers, AuthHeaderConstants.HEADER_SESSION_ID, auditCtx.sessionId());
+        putIfAbsent(headers, AuthHeaderConstants.HEADER_REAL_IP, auditCtx.clientIp());
     }
 
     /**

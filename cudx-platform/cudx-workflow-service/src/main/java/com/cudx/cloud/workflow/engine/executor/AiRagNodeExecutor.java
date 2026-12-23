@@ -1,9 +1,12 @@
 package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.audit.AuditRequestContext;
+import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -12,6 +15,7 @@ import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -37,15 +41,18 @@ public class AiRagNodeExecutor implements NodeExecutor {
     private final RestClient retrievalClient;
     private final TemplateExpressionResolver expressionResolver;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<InternalAuthSigner> internalAuthSignerProvider;
 
     public AiRagNodeExecutor(
             @LoadBalanced RestClient.Builder builder,
             TemplateExpressionResolver expressionResolver,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ObjectProvider<InternalAuthSigner> internalAuthSignerProvider
     ) {
         this.retrievalClient = builder.clone().baseUrl("http://cudx-retrieval-service").build();
         this.expressionResolver = expressionResolver;
         this.objectMapper = objectMapper;
+        this.internalAuthSignerProvider = internalAuthSignerProvider;
     }
 
     @Override
@@ -154,42 +161,60 @@ public class AiRagNodeExecutor implements NodeExecutor {
      * @param instance 当前流程实例
      */
     private void attachIdentityHeaders(RestClient.RequestBodySpec req, WfInstanceEntity instance) {
-        UserContext ctx = UserContextHolder.get();
-        if (ctx != null && ctx.isAuthenticated()) {
-            req.header(AuthHeaderConstants.HEADER_USER_ID, ctx.userId());
-            if (ctx.username() != null && !ctx.username().isBlank()) {
-                req.header(AuthHeaderConstants.HEADER_USER_NAME, ctx.username());
+        req.headers(headers -> {
+            UserContext ctx = UserContextHolder.get();
+            if (ctx != null && ctx.isAuthenticated()) {
+                headers.set(AuthHeaderConstants.HEADER_USER_ID, ctx.userId());
+                if (ctx.username() != null && !ctx.username().isBlank()) {
+                    headers.set(AuthHeaderConstants.HEADER_USER_NAME, ctx.username());
+                }
+                if (ctx.tenantId() != null && !ctx.tenantId().isBlank()) {
+                    headers.set(AuthHeaderConstants.HEADER_TENANT_ID, ctx.tenantId());
+                }
+                headers.set(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(ctx.admin()));
+                if (ctx.roles() != null && !ctx.roles().isEmpty()) {
+                    headers.set(AuthHeaderConstants.HEADER_USER_ROLES, String.join(",", ctx.roles()));
+                }
+                if (ctx.permissions() != null && !ctx.permissions().isEmpty()) {
+                    headers.set(AuthHeaderConstants.HEADER_USER_PERMISSIONS, String.join(",", ctx.permissions()));
+                }
+                if (ctx.activeOrgId() != null && !ctx.activeOrgId().isBlank()) {
+                    headers.set(AuthHeaderConstants.HEADER_ORG_ID, ctx.activeOrgId());
+                }
+                if (ctx.activeOrgCode() != null && !ctx.activeOrgCode().isBlank()) {
+                    headers.set(AuthHeaderConstants.HEADER_ORG_CODE, ctx.activeOrgCode());
+                }
+                if (ctx.dataScope() != null) {
+                    headers.set(AuthHeaderConstants.HEADER_DATA_SCOPE, ctx.dataScope().name());
+                }
+                if (ctx.allowedOrgIds() != null && !ctx.allowedOrgIds().isEmpty()) {
+                    headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, String.join(",", ctx.allowedOrgIds()));
+                }
+            } else {
+                // 后台工作流无用户上下文时严格遵循最小权限原则：仅以发起人 SELF 范围检索，禁止隐式提权为 ORG
+                String tenantId = (instance != null && instance.getTenantId() != null && !instance.getTenantId().isBlank())
+                        ? instance.getTenantId().trim()
+                        : TenantConstants.DEFAULT_TENANT;
+                String starterId = (instance != null && instance.getStarterId() != null && !instance.getStarterId().isBlank())
+                        ? instance.getStarterId()
+                        : "workflow-engine";
+                headers.set(AuthHeaderConstants.HEADER_USER_ID, starterId);
+                headers.set(AuthHeaderConstants.HEADER_TENANT_ID, tenantId);
+                if (instance != null && instance.getOrgId() != null) {
+                    headers.set(AuthHeaderConstants.HEADER_ORG_ID, instance.getOrgId().toString());
+                }
+                headers.set(AuthHeaderConstants.HEADER_DATA_SCOPE, DataScopeType.SELF.name());
             }
-            if (ctx.tenantId() != null && !ctx.tenantId().isBlank()) {
-                req.header(AuthHeaderConstants.HEADER_TENANT_ID, ctx.tenantId());
+            AuditRequestContext auditCtx = AuditRequestContextHolder.get();
+            if (auditCtx != null && auditCtx.traceId() != null && !auditCtx.traceId().isBlank()) {
+                headers.set(AuthHeaderConstants.HEADER_TRACE_ID, auditCtx.traceId());
             }
-            req.header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(ctx.admin()));
-            if (ctx.activeOrgId() != null && !ctx.activeOrgId().isBlank()) {
-                req.header(AuthHeaderConstants.HEADER_ORG_ID, ctx.activeOrgId());
+            InternalAuthSigner signer = internalAuthSignerProvider != null
+                    ? internalAuthSignerProvider.getIfAvailable()
+                    : null;
+            if (signer != null && signer.isEnabled()) {
+                signer.signHeaders(headers);
             }
-            if (ctx.dataScope() != null) {
-                req.header(AuthHeaderConstants.HEADER_DATA_SCOPE, ctx.dataScope().name());
-            }
-            if (ctx.allowedOrgIds() != null && !ctx.allowedOrgIds().isEmpty()) {
-                req.header(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, String.join(",", ctx.allowedOrgIds()));
-            }
-            return;
-        }
-        String tenantId = (instance != null && instance.getTenantId() != null && !instance.getTenantId().isBlank())
-                ? instance.getTenantId().trim()
-                : TenantConstants.DEFAULT_TENANT;
-        String starterId = (instance != null && instance.getStarterId() != null && !instance.getStarterId().isBlank())
-                ? instance.getStarterId()
-                : "workflow-engine";
-        req.header(AuthHeaderConstants.HEADER_USER_ID, starterId);
-        req.header(AuthHeaderConstants.HEADER_TENANT_ID, tenantId);
-        if (instance != null && instance.getOrgId() != null) {
-            String orgId = instance.getOrgId().toString();
-            req.header(AuthHeaderConstants.HEADER_ORG_ID, orgId);
-            req.header(AuthHeaderConstants.HEADER_DATA_SCOPE, DataScopeType.ORG.name());
-            req.header(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, orgId);
-        } else {
-            req.header(AuthHeaderConstants.HEADER_DATA_SCOPE, DataScopeType.SELF.name());
-        }
+        });
     }
 }

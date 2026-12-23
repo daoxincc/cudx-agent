@@ -6,6 +6,10 @@
 
 ```text
 deploy/
+├── quickstart/                    # 5 分钟零 JDK 快速体验全栈（一键拉起基础设施 + 12 个预构建多架构后端镜像）
+│   ├── docker-compose.yml
+│   ├── .env.example
+│   └── README.md
 ├── local/                         # 本地开发环境（开箱即用，标准端口，Derby Nacos，Redis 免密）
 │   ├── docker-compose.yml
 │   └── .env.example

@@ -14,6 +14,13 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=agent_runtime&options=-c%20TimeZone=Asia/Shanghai
     username: ${POSTGRES_USER:cudx}
     password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 5s
   ai:
     openai:
       api-key: ${OPENAI_API_KEY:placeholder-key}

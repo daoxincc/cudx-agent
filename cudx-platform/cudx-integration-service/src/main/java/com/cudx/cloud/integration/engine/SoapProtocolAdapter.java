@@ -1,15 +1,13 @@
 package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.SafeOutboundHttpClient;
+import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntEndpointEntity;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -24,14 +22,11 @@ import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathConstants;
 import javax.xml.xpath.XPathFactory;
 import java.io.StringReader;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * SOAP 1.1 / SOAP 1.2 WebService 协议适配器（免重型 Axis/CXF 客户端依赖，原生兼容 Axis1 / Axis2 / Apache CXF / .NET WCF）。
- * <p>
- * 内置防 XXE 安全 XML 解析、自动识别 {@code <Fault>} 异常节点、支持 XPath 提取与 XML 自动转结构化 Map。
+ * SOAP 1.1 / SOAP 1.2 WebService 协议适配器（支持安全出站防 SSRF、禁重定向、防 XXE、响应体上限与 XPath 提取）。
  */
 @Slf4j
 @Component
@@ -41,9 +36,19 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
     private static final String SOAP_1_2_CONTENT_TYPE = "application/soap+xml; charset=UTF-8";
 
     private final ObjectMapper objectMapper;
+    private final IntegrationSecurityProperties securityProperties;
+    private final SafeOutboundHttpClient httpClient;
 
-    public SoapProtocolAdapter(ObjectMapper objectMapper) {
+    /**
+     * 构造 SOAP 协议适配器。
+     *
+     * @param objectMapper       JSON 序列化器
+     * @param securityProperties 集成安全出站配置
+     */
+    public SoapProtocolAdapter(ObjectMapper objectMapper, IntegrationSecurityProperties securityProperties) {
         this.objectMapper = objectMapper;
+        this.securityProperties = securityProperties;
+        this.httpClient = new SafeOutboundHttpClient();
     }
 
     @Override
@@ -59,56 +64,64 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         IntegrationProtocol protocol = IntegrationProtocol.parseOrDefault(endpoint.getProtocol());
         Map<String, Object> params = ctx.params() != null ? ctx.params() : Map.of();
 
-        String requestUrl = buildSoapUrl(system.getBaseUrl(), endpoint.getPath(), params);
+        String requestUrl = buildSafeSoapUrl(system.getBaseUrl(), endpoint.getPath(), params);
         Map<String, String> headers = buildSoapHeaders(ctx, protocol, params);
         String renderedXml = TemplateRenderUtil.renderXml(endpoint.getBodyTemplate(), params);
 
-        int timeoutMs = (endpoint.getTimeoutMs() != null && endpoint.getTimeoutMs() > 0)
+        int rawTimeout = (endpoint.getTimeoutMs() != null && endpoint.getTimeoutMs() > 0)
                 ? endpoint.getTimeoutMs()
-                : (system.getTimeoutMs() != null && system.getTimeoutMs() > 0 ? system.getTimeoutMs() : 15000);
+                : (system.getTimeoutMs() != null && system.getTimeoutMs() > 0 ? system.getTimeoutMs() : 15_000);
+        int timeoutMs = Math.min(SafeOutboundHttpClient.clampTimeout(rawTimeout), securityProperties.getMaxTimeoutMs());
 
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofMillis(Math.min(timeoutMs, 10000)));
-        factory.setReadTimeout(Duration.ofMillis(timeoutMs));
-        RestClient client = RestClient.builder().requestFactory(factory).build();
+        SafeOutboundHttpClient.OutboundRequest outboundReq = new SafeOutboundHttpClient.OutboundRequest(
+                requestUrl,
+                "POST",
+                headers,
+                renderedXml,
+                timeoutMs,
+                securityProperties.isStrictExternalOnly(),
+                securityProperties.getMaxResponseBytes()
+        );
 
         try {
-            RestClient.RequestBodySpec spec = client.post().uri(requestUrl);
-            headers.forEach(spec::header);
-            String ct = headers.getOrDefault("Content-Type",
-                    protocol == IntegrationProtocol.SOAP_1_2 ? SOAP_1_2_CONTENT_TYPE : SOAP_1_1_CONTENT_TYPE);
-            spec.contentType(MediaType.parseMediaType(ct)).body(renderedXml);
-
-            ResponseEntity<String> response = spec.retrieve().toEntity(String.class);
-            int statusCode = response.getStatusCode().value();
-            String responseXml = response.getBody() != null ? response.getBody() : "";
+            SafeOutboundHttpClient.OutboundResponse response = httpClient.execute(outboundReq);
+            int statusCode = response.statusCode();
+            String responseXml = response.body() != null ? response.body() : "";
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+
+            if (statusCode >= 300 && statusCode < 400) {
+                return new ProtocolExecutionResult(
+                        false, statusCode, requestUrl, "POST", headers, renderedXml,
+                        responseXml, Map.of(), "外部接口返回重定向（HTTP " + statusCode + "），出于安全策略已禁止自动跳转", durationMs
+                );
+            }
 
             return parseSoapResponse(new SoapResponseContext(
                     statusCode, requestUrl, headers, renderedXml, responseXml, endpoint.getExtractRules(), durationMs));
-        } catch (RestClientResponseException ex) {
+        } catch (BusinessException ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
-            String faultMsg = extractFaultString(ex.getResponseBodyAsString());
-            String error = !faultMsg.isBlank()
-                    ? "SOAP Fault: " + faultMsg
-                    : "HTTP " + ex.getStatusCode().value() + ": " + ex.getStatusText();
             return new ProtocolExecutionResult(
-                    false, ex.getStatusCode().value(), requestUrl, "POST", headers, renderedXml,
-                    ex.getResponseBodyAsString(), Map.of(), error, durationMs
+                    false, 0, requestUrl, "POST", headers, renderedXml,
+                    "", Map.of(), ex.getMessage(), durationMs
+            );
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+            return new ProtocolExecutionResult(
+                    false, 0, requestUrl, "POST", headers, renderedXml,
+                    "", Map.of(), "外部 SOAP 接口调用已取消", durationMs
             );
         } catch (Exception ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
             log.warn("SOAP call failed for endpoint {}: {}", endpoint.getEndpointCode(), ex.getMessage());
             return new ProtocolExecutionResult(
                     false, 0, requestUrl, "POST", headers, renderedXml,
-                    "", Map.of(), ex.getMessage() != null ? ex.getMessage() : "外部 SOAP 接口调用异常", durationMs
+                    "", Map.of(), "外部 SOAP 接口调用超时或网络不可达", durationMs
             );
         }
     }
 
-    /**
-     * SOAP 响应解析上下文。
-     */
+    /** SOAP 响应解析上下文。 */
     private record SoapResponseContext(
             int statusCode,
             String requestUrl,
@@ -160,19 +173,21 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         }
     }
 
-    private String buildSoapUrl(String baseUrl, String pathTemplate, Map<String, Object> params) {
+    private String buildSafeSoapUrl(String baseUrl, String pathTemplate, Map<String, Object> params) {
         String cleanBase = baseUrl != null ? baseUrl.trim() : "";
         String renderedPath = TemplateRenderUtil.render(pathTemplate, params).trim();
-        if (renderedPath.startsWith("http://") || renderedPath.startsWith("https://")) {
-            return renderedPath;
-        }
+        RestProtocolAdapter.assertSafeRelativePath(renderedPath);
+
+        String fullUrl;
         if (cleanBase.endsWith("/") && renderedPath.startsWith("/")) {
-            return cleanBase.substring(0, cleanBase.length() - 1) + renderedPath;
+            fullUrl = cleanBase.substring(0, cleanBase.length() - 1) + renderedPath;
+        } else if (!cleanBase.endsWith("/") && !renderedPath.isEmpty() && !renderedPath.startsWith("/")) {
+            fullUrl = cleanBase + "/" + renderedPath;
+        } else {
+            fullUrl = cleanBase + renderedPath;
         }
-        if (!cleanBase.endsWith("/") && !renderedPath.isEmpty() && !renderedPath.startsWith("/")) {
-            return cleanBase + "/" + renderedPath;
-        }
-        return cleanBase + renderedPath;
+        RestProtocolAdapter.assertSameAuthority(cleanBase, fullUrl);
+        return fullUrl;
     }
 
     private Map<String, String> buildSoapHeaders(
@@ -201,13 +216,20 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         }
         Map<String, String> tplHeaders = parseStringMap(endpoint.getHeadersTemplate());
         for (Map.Entry<String, String> entry : tplHeaders.entrySet()) {
-            headers.put(entry.getKey(), TemplateRenderUtil.render(entry.getValue(), params));
-        }
-        if (authHeaders != null) {
-            headers.putAll(authHeaders);
+            if (!RestProtocolAdapter.isForbiddenOverrideHeader(entry.getKey())) {
+                headers.put(entry.getKey(), TemplateRenderUtil.render(entry.getValue(), params));
+            }
         }
         if (extraHeaders != null) {
-            headers.putAll(extraHeaders);
+            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                if (!RestProtocolAdapter.isForbiddenOverrideHeader(entry.getKey())) {
+                    headers.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        // 系统认证头最后写入，杜绝被覆盖
+        if (authHeaders != null) {
+            headers.putAll(authHeaders);
         }
         return headers;
     }

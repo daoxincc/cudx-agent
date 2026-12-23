@@ -19,6 +19,8 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.runtime.enums.AgentRunStatus;
+import com.cudx.cloud.runtime.execution.AgentRunCoordinator;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.LlmExecutionSupport;
 import com.cudx.cloud.runtime.model.ThinkingStreamParser;
@@ -39,6 +41,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
@@ -46,6 +49,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,7 +60,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -67,6 +72,7 @@ import java.util.function.Consumer;
 public class AgentChatServiceImpl implements AgentChatService {
 
     private static final long SSE_TIMEOUT_MS = 600_000L;
+    private static final Duration STREAM_CHUNK_IDLE_TIMEOUT = Duration.ofSeconds(120);
     private static final String DEFAULT_AGENT_CODE = "cudx-agent";
 
     private final DynamicChatModelFactory modelFactory;
@@ -81,15 +87,10 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final ObjectMapper objectMapper;
     private final AgentChatContextBuilder contextBuilder;
     private final TokenQuotaGuard tokenQuotaGuard;
-
-    /** 运行中流式任务句柄与归属元信息，用于防止跨用户中止他人生成任务 */
-    private record ActiveRun(String tenantId, String userId, Disposable disposable) {}
-
-    /** 记录运行中的流式订阅句柄，支持前端按 runId 主动停止生成 */
-    private final Map<String, ActiveRun> activeRuns = new ConcurrentHashMap<>();
+    private final AgentRunCoordinator runCoordinator;
 
     /**
-     * 构造方法，注入模型工厂、会话/记忆服务、工具工厂、审计组件及上下文构建器。
+     * 兼容构造方法（默认使用本地运行态协同器，便于单元测试直接实例化）。
      */
     public AgentChatServiceImpl(
             DynamicChatModelFactory modelFactory,
@@ -105,6 +106,33 @@ public class AgentChatServiceImpl implements AgentChatService {
             AgentChatContextBuilder contextBuilder,
             TokenQuotaGuard tokenQuotaGuard
     ) {
+        this(
+                modelFactory, sessionService, memoryService, agentAppInternalClient,
+                retrievalToolClient, businessIntegrationToolFactory, nacosAiRegistryClient,
+                roleSkillAuthClient, auditReporter, objectMapper, contextBuilder, tokenQuotaGuard,
+                AgentRunCoordinator.localOnly(objectMapper)
+        );
+    }
+
+    /**
+     * Spring 自动装配完整构造方法，注入分布式运行态协同器。
+     */
+    @Autowired
+    public AgentChatServiceImpl(
+            DynamicChatModelFactory modelFactory,
+            SessionService sessionService,
+            MemoryService memoryService,
+            AgentAppInternalClient agentAppInternalClient,
+            RetrievalToolClient retrievalToolClient,
+            BusinessIntegrationToolFactory businessIntegrationToolFactory,
+            NacosAiRegistryClient nacosAiRegistryClient,
+            RoleSkillAuthClient roleSkillAuthClient,
+            AuditReporter auditReporter,
+            ObjectMapper objectMapper,
+            AgentChatContextBuilder contextBuilder,
+            TokenQuotaGuard tokenQuotaGuard,
+            AgentRunCoordinator runCoordinator
+    ) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.memoryService = memoryService;
@@ -117,31 +145,29 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.objectMapper = objectMapper;
         this.contextBuilder = contextBuilder;
         this.tokenQuotaGuard = tokenQuotaGuard;
+        this.runCoordinator = runCoordinator != null ? runCoordinator : AgentRunCoordinator.localOnly(objectMapper);
     }
 
     /**
-     * 主动中止指定 runId 对应的流式生成任务（强校验任务归属，禁止跨用户中止）。
+     * 主动中止指定 runId 对应的流式生成任务（支持本机即时中止与多副本 Redis 跨节点广播，强校验归属权）。
      *
      * @param runId 流式运行 ID
      */
     @Override
     public void cancelRun(String runId) {
-        UserContext ctx = UserContextHolder.get();
-        if (ctx == null || !ctx.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话上下文缺失");
-        }
-        ActiveRun active = activeRuns.get(runId);
-        if (active != null) {
-            boolean sameOwner = Objects.equals(ctx.tenantId(), active.tenantId())
-                    && Objects.equals(ctx.userId(), active.userId());
-            if (!sameOwner && !ctx.admin()) {
-                throw BusinessException.forbidden("无权中止其他用户的对话生成任务");
-            }
-            ActiveRun removed = activeRuns.remove(runId);
-            if (removed != null && removed.disposable() != null && !removed.disposable().isDisposed()) {
-                removed.disposable().dispose();
-            }
-        }
+        runCoordinator.requestCancel(runId, UserContextHolder.get());
+    }
+
+    /**
+     * 断线重连续传 SSE 对话流（自动补发 {@code lastEventId} 之后遗漏的事件并续接实时流）。
+     *
+     * @param runId       流式运行 ID
+     * @param lastEventId 客户端已接收的最后事件序号
+     * @return 续传 SSE 发射器
+     */
+    @Override
+    public SseEmitter reconnectRun(String runId, long lastEventId) {
+        return runCoordinator.reconnectStream(runId, lastEventId, UserContextHolder.get());
     }
 
     /**
@@ -166,10 +192,21 @@ public class AgentChatServiceImpl implements AgentChatService {
         String auditTenantId = auditUser.tenantId().trim();
         String userRoles = auditUser.roles() != null ? String.join(",", auditUser.roles()) : "";
 
-        // 首次发送消息时自动创建会话；已有会话必须先校验归属防水平越权
+        // 首次发送消息时自动创建会话；已有会话必须先校验归属防水平越权，并获取会话互斥锁防并发串轮
         UUID sessionId = resolveOrCreateSession(req);
-        UUID userMsgId = sessionService.saveMessage(sessionId, "USER", req.message(), "DONE");
-        UUID assistantMsgId = sessionService.saveMessage(sessionId, "ASSISTANT", "", "STREAMING");
+        runCoordinator.acquireSessionLock(auditTenantId, sessionId, runId);
+
+        UUID userMsgId;
+        UUID assistantMsgId;
+        try {
+            userMsgId = sessionService.saveMessage(sessionId, "USER", req.message(), "DONE");
+            assistantMsgId = sessionService.saveMessage(sessionId, "ASSISTANT", "", "STREAMING");
+        } catch (RuntimeException ex) {
+            runCoordinator.releaseSessionLock(auditTenantId, sessionId, runId);
+            throw ex;
+        }
+        runCoordinator.startRun(new AgentRunCoordinator.StartRunCommand(
+                runId, auditTenantId, auditActorId, sessionId, userMsgId, assistantMsgId, emitter));
 
         // 评估本轮用户输入风险等级并上报 Agent 用户输入轨迹
         AuditRiskAssessment promptRisk = AuditRiskAssessor.assessPrompt(req.message());
@@ -191,13 +228,13 @@ public class AgentChatServiceImpl implements AgentChatService {
             if (step != null && step.get("stepId") != null) {
                 collectedThoughtSteps.put(String.valueOf(step.get("stepId")), step);
             }
-            sendEvent(emitter, "thought_step", step);
+            runCoordinator.publishEvent(runId, "thought_step", step);
         };
         Consumer<CitationItem> emitCitation = citation -> {
             if (citation != null) {
                 collectedCitations.add(citation);
             }
-            sendEvent(emitter, "citation", citation);
+            runCoordinator.publishEvent(runId, "citation", citation);
         };
 
         // 立即发送服务端签收回执（ack），在调用下游模型前即向前端证明消息已送达并开始处理
@@ -270,7 +307,31 @@ public class AgentChatServiceImpl implements AgentChatService {
     private void executeChatRun(ChatRunContext ctx) {
         StringBuilder fullText = new StringBuilder();
         StringBuilder fullThinking = new StringBuilder();
+        AtomicBoolean finalized = new AtomicBoolean(false);
+        Runnable earlyCancelHandler = () -> {
+            if (!finalized.compareAndSet(false, true)) {
+                return;
+            }
+            Thread.startVirtualThread(UserContextHolder.wrap(() -> {
+                sessionService.updateMessage(ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), "CANCELLED");
+                ctx.emitThoughtStep().accept(Map.of(
+                        "stepId", "llm-generate",
+                        "type", "LLM",
+                        "title", "已中止生成",
+                        "status", "CANCELLED"
+                ));
+                persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
+                runCoordinator.publishEvent(ctx.runId(), "cancelled", Map.of("reason", "user_cancelled"));
+                runCoordinator.completeRun(ctx.runId(), AgentRunStatus.CANCELLED, "用户主动中止");
+            }));
+        };
+        runCoordinator.bindWorkerThread(ctx.runId(), Thread.currentThread(), earlyCancelHandler);
+
         try {
+            if (runCoordinator.isCancelled(ctx.runId()) || Thread.currentThread().isInterrupted()) {
+                earlyCancelHandler.run();
+                return;
+            }
             // 1. 加载 Agent 应用配置与模型运行期配置
             AgentAppRuntimeConfig appConfig = loadAgentAppConfig(ctx);
             String effectiveAgentCode = appConfig != null ? appConfig.appCode() : DEFAULT_AGENT_CODE;
@@ -280,7 +341,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                     : (appConfig != null ? appConfig.modelDefinitionId() : null);
 
             ModelRuntimeConfig cfg = modelFactory.fetchRuntimeConfig(effectiveModelId, ctx.tenantId());
-            sendEvent(ctx.emitter(), "meta", Map.of(
+            runCoordinator.publishEvent(ctx.runId(), "meta", Map.of(
                     "runId", ctx.runId(),
                     "sessionId", ctx.sessionId().toString(),
                     "messageId", ctx.assistantMsgId().toString(),
@@ -315,6 +376,11 @@ public class AgentChatServiceImpl implements AgentChatService {
             // 4. 装配技能白名单、业务接口工具与检索工具
             PreparedToolBundle tools = prepareTools(new ToolPrepareContext(
                     ctx, appConfig, cfg, effectiveAgentCode, promptCfg.promptVersion()));
+
+            if (runCoordinator.isCancelled(ctx.runId()) || Thread.currentThread().isInterrupted()) {
+                earlyCancelHandler.run();
+                return;
+            }
 
             // 5. 构造系统/用户提示词与多轮历史消息，发起流式订阅
             ChatModel chatModel = modelFactory.createChatModel(cfg, promptCfg.modelParams());
@@ -351,20 +417,28 @@ public class AgentChatServiceImpl implements AgentChatService {
             }
 
             StreamSubscribeContext subCtx = new StreamSubscribeContext(
-                    ctx, cfg, effectiveAgentCode, memoryEnabled, promptCfg.promptVersion(), fullText, fullThinking
+                    ctx, cfg, effectiveAgentCode, memoryEnabled, promptCfg.promptVersion(),
+                    fullText, fullThinking, finalized
             );
             subscribeChatStream(promptSpec, subCtx);
         } catch (Exception ex) {
+            if (runCoordinator.isCancelled(ctx.runId()) || Thread.currentThread().isInterrupted()) {
+                earlyCancelHandler.run();
+                return;
+            }
+            if (!finalized.compareAndSet(false, true)) {
+                return;
+            }
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             sessionService.updateMessage(ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), "ERROR");
-            sendEvent(ctx.emitter(), "thought_step", Map.of(
+            runCoordinator.publishEvent(ctx.runId(), "thought_step", Map.of(
                     "stepId", "model-route",
                     "type", "MODEL",
                     "title", "处理失败: " + errMsg,
                     "status", "ERROR"
             ));
-            sendEvent(ctx.emitter(), "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
-            ctx.emitter().complete();
+            runCoordinator.publishEvent(ctx.runId(), "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
+            runCoordinator.completeRun(ctx.runId(), AgentRunStatus.ERROR, errMsg);
         }
     }
 
@@ -378,11 +452,12 @@ public class AgentChatServiceImpl implements AgentChatService {
             boolean memoryEnabled,
             String auditPromptVersion,
             StringBuilder fullText,
-            StringBuilder fullThinking
+            StringBuilder fullThinking,
+            AtomicBoolean finalized
     ) {}
 
     /**
-     * 订阅模型流式响应并注册 SSE 三重清理回调。
+     * 订阅模型流式响应，配置分片空闲超时，并将终态落库统一收敛至虚拟线程（绝不阻塞 Netty I/O 线程）。
      *
      * @param promptSpec Spring AI 请求规格
      * @param subCtx     流式订阅上下文
@@ -409,7 +484,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                         ));
                     }
                     subCtx.fullThinking().append(thinkingDelta);
-                    sendEvent(ctx.emitter(), "thinking", Map.of("delta", thinkingDelta));
+                    runCoordinator.publishEvent(ctx.runId(), "thinking", Map.of("delta", thinkingDelta));
                 },
                 answerDelta -> {
                     if (!firstAnswerTokenReceived[0]) {
@@ -422,148 +497,195 @@ public class AgentChatServiceImpl implements AgentChatService {
                         ));
                     }
                     subCtx.fullText().append(answerDelta);
-                    sendEvent(ctx.emitter(), "text_delta", Map.of("delta", answerDelta));
+                    runCoordinator.publishEvent(ctx.runId(), "text_delta", Map.of("delta", answerDelta));
                 }
         );
 
         StreamChunkAccumulator chunkAcc = new StreamChunkAccumulator(
                 parser, turnPromptTokens, turnCompletionTokens, turnCachedTokens, lastChunkUsageSig, thinkingStarted);
+
+        // 统一绑定流式阶段取消回调：确保 cancelRun 后刷出部分内容、落 CANCELLED 终态且不漏记已耗 Token
+        runCoordinator.bindWorkerThread(ctx.runId(), Thread.currentThread(), () ->
+                finalizeStreamRunAsync(subCtx, chunkAcc, AgentRunStatus.CANCELLED, "用户主动中止"));
+
         Disposable subscription = promptSpec
                 .stream()
                 .chatResponse()
+                .timeout(STREAM_CHUNK_IDLE_TIMEOUT)
                 .subscribe(
                         response -> handleStreamChunk(response, subCtx, chunkAcc),
                         err -> {
-                            parser.flush();
-                            activeRuns.remove(ctx.runId());
-                            String errMsg = err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName();
+                            String errMsg = err instanceof TimeoutException
+                                    ? "模型响应超时（超过 " + STREAM_CHUNK_IDLE_TIMEOUT.toSeconds() + " 秒无输出）"
+                                    : (err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
                             log.error("Chat stream failed: runId={}, sessionId={}, error={}",
                                     ctx.runId(), ctx.sessionId(), errMsg, err);
-                            long errDurationMs = Instant.now().toEpochMilli() - startMs;
-                            auditReporter.recordAgentEvent(new AgentAuditEventRequest(
-                                    ctx.tenantId(), ctx.sessionId().toString(), ctx.runId(), "llm-call",
-                                    AgentAuditEventType.LLM_CALL.name(),
-                                    ctx.traceId(), ctx.actorId(), ctx.actorName(), DEFAULT_AGENT_CODE,
-                                    null, null, null, null,
-                                    null, null, null, AuditRiskAssessor.max(ctx.promptRisk().level(), AuditRiskLevel.MEDIUM),
-                                    subCtx.cfg().displayName(), subCtx.auditPromptVersion(),
-                                    Map.of("providerType", String.valueOf(subCtx.cfg().providerType())),
-                                    (int) turnPromptTokens[0], (int) turnCompletionTokens[0],
-                                    (int) (turnPromptTokens[0] + turnCompletionTokens[0]),
-                                    BigDecimal.ZERO, errDurationMs, AuditStatus.FAILED, errMsg,
-                                    null, null, null, null,
-                                    ctx.promptRisk().guardrailType(), false, ctx.promptRisk().detail(),
-                                    ctx.req().message(), subCtx.fullText().toString()
-                            ));
-                            sessionService.updateMessage(
-                                    ctx.assistantMsgId(), subCtx.fullText().toString(), subCtx.fullThinking().toString(), "ERROR");
-                            ctx.emitThoughtStep().accept(Map.of(
-                                    "stepId", "llm-generate",
-                                    "type", "LLM",
-                                    "title", "回复生成异常: " + errMsg,
-                                    "status", "ERROR"
-                            ));
-                            persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
-                            sendEvent(ctx.emitter(), "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
-                            ctx.emitter().complete();
+                            finalizeStreamRunAsync(subCtx, chunkAcc, AgentRunStatus.ERROR, errMsg);
                         },
-                        () -> {
-                            parser.flush();
-                            activeRuns.remove(ctx.runId());
-                            long durationMs = Instant.now().toEpochMilli() - startMs;
-                            Map<String, Long> turnUsage = Map.of(
-                                    "promptTokens", turnPromptTokens[0],
-                                    "completionTokens", turnCompletionTokens[0],
-                                    "cachedTokens", turnCachedTokens[0]
-                            );
-                            sessionService.updateMessage(new SessionService.MessageUpdateCommand(
-                                    ctx.assistantMsgId(), subCtx.fullText().toString(),
-                                    subCtx.fullThinking().toString(), turnUsage, "DONE"
-                            ));
-                            Map<String, Long> sessionUsage = sessionService.getSessionTokenUsageInternal(ctx.sessionId());
-                            log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
-                                    ctx.runId(), ctx.sessionId(), durationMs,
-                                    turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
-                            long totalTk = turnPromptTokens[0] + turnCompletionTokens[0];
-                            BigDecimal estCost = LlmExecutionSupport.computeEstimatedCost(
-                                    subCtx.cfg(), turnPromptTokens[0], turnCompletionTokens[0], turnCachedTokens[0]);
-                            tokenQuotaGuard.recordUsageAsync(new TokenUsageRecordRequest(
-                                    ctx.tenantId(),
-                                    AiUsageScene.CHAT,
-                                    ctx.auditUser().activeOrgUuid(),
-                                    ctx.auditUser().activeOrgCode(),
-                                    ctx.actorId(),
-                                    ctx.actorName(),
-                                    "CHAT_SESSION",
-                                    ctx.sessionId().toString(),
-                                    contextBuilder.truncateTitle(ctx.req().message()),
-                                    ctx.runId(),
-                                    ctx.traceId(),
-                                    subCtx.cfg().modelDefinitionId(),
-                                    subCtx.cfg().modelName(),
-                                    String.valueOf(subCtx.cfg().providerType()),
-                                    turnPromptTokens[0],
-                                    turnCompletionTokens[0],
-                                    turnCachedTokens[0],
-                                    totalTk,
-                                    estCost,
-                                    durationMs
-                            ));
-                            auditReporter.recordAgentEvent(new AgentAuditEventRequest(
-                                    ctx.tenantId(), ctx.sessionId().toString(), ctx.runId(), "llm-call",
-                                    AgentAuditEventType.LLM_CALL.name(),
-                                    ctx.traceId(), ctx.actorId(), ctx.actorName(), subCtx.effectiveAgentCode(),
-                                    null, null, null, null,
-                                    null, null, null, ctx.promptRisk().level(),
-                                    subCtx.cfg().displayName(), subCtx.auditPromptVersion(),
-                                    Map.of("providerType", String.valueOf(subCtx.cfg().providerType())),
-                                    (int) turnPromptTokens[0], (int) turnCompletionTokens[0], (int) totalTk,
-                                    estCost, durationMs, AuditStatus.SUCCESS, null,
-                                    null, null, null, null,
-                                    ctx.promptRisk().guardrailType(), false, ctx.promptRisk().detail(),
-                                    ctx.req().message(), subCtx.fullText().toString()
-                            ));
-                            ctx.emitThoughtStep().accept(Map.of(
-                                    "stepId", "llm-generate",
-                                    "type", "LLM",
-                                    "title", String.format("回复生成完成（耗时 %.1fs）", durationMs / 1000.0),
-                                    "status", "SUCCESS"
-                            ));
-                            persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
-                            if (subCtx.memoryEnabled()) {
-                                memoryService.extractAndSaveMemoryAsync(
-                                        ctx.tenantId(), ctx.actorId(), subCtx.effectiveAgentCode(),
-                                        ctx.sessionId(), ctx.req().message()
-                                );
-                            }
-                            sendEvent(ctx.emitter(), "done", Map.of(
-                                    "finishReason", "stop",
-                                    "totalDurationMs", durationMs,
-                                    "promptTokens", turnPromptTokens[0],
-                                    "completionTokens", turnCompletionTokens[0],
-                                    "cachedTokens", turnCachedTokens[0],
-                                    "sessionPromptTokens", sessionUsage.getOrDefault("promptTokens", 0L),
-                                    "sessionCompletionTokens", sessionUsage.getOrDefault("completionTokens", 0L),
-                                    "sessionCachedTokens", sessionUsage.getOrDefault("cachedTokens", 0L)
-                            ));
-                            ctx.emitter().complete();
-                        }
+                        () -> finalizeStreamRunAsync(subCtx, chunkAcc, AgentRunStatus.DONE, null)
                 );
 
-        activeRuns.put(ctx.runId(), new ActiveRun(ctx.tenantId(), ctx.actorId(), subscription));
-        // 连接结束、超时或异常断开时释放订阅，防止底层模型继续空跑与资源泄漏
-        Runnable cleanupRun = () -> {
-            ActiveRun active = activeRuns.remove(ctx.runId());
-            if (active != null && active.disposable() != null && !active.disposable().isDisposed()) {
-                active.disposable().dispose();
+        runCoordinator.bindDisposable(ctx.runId(), subscription);
+    }
+
+    /**
+     * 在独立虚拟线程中幂等执行流式对话终态收敛（避免阻塞 Reactor Netty I/O 线程，且覆盖 DONE / CANCELLED / ERROR）。
+     */
+    private void finalizeStreamRunAsync(
+            StreamSubscribeContext subCtx,
+            StreamChunkAccumulator chunkAcc,
+            AgentRunStatus status,
+            String errorMessage
+    ) {
+        if (!subCtx.finalized().compareAndSet(false, true)) {
+            return;
+        }
+        ChatRunContext ctx = subCtx.runCtx();
+        Thread.startVirtualThread(UserContextHolder.wrap(() -> {
+            UserContextHolder.set(ctx.auditUser());
+            try {
+                executeFinalizeRun(subCtx, chunkAcc, status, errorMessage);
+            } finally {
+                UserContextHolder.clear();
             }
-        };
-        ctx.emitter().onCompletion(cleanupRun);
-        ctx.emitter().onTimeout(cleanupRun);
-        ctx.emitter().onError(ex -> {
-            log.debug("SSE chat stream error for runId={}: {}", ctx.runId(), ex != null ? ex.getMessage() : "unknown");
-            cleanupRun.run();
-        });
+        }));
+    }
+
+    private void executeFinalizeRun(
+            StreamSubscribeContext subCtx,
+            StreamChunkAccumulator chunkAcc,
+            AgentRunStatus status,
+            String errorMessage
+    ) {
+        ChatRunContext ctx = subCtx.runCtx();
+            chunkAcc.parser().flush();
+            long durationMs = Math.max(0L, Instant.now().toEpochMilli() - ctx.receivedAt().toEpochMilli());
+            long promptTk = chunkAcc.turnPromptTokens()[0];
+            long completionTk = chunkAcc.turnCompletionTokens()[0];
+            long cachedTk = chunkAcc.turnCachedTokens()[0];
+            long totalTk = promptTk + completionTk;
+            BigDecimal estCost = LlmExecutionSupport.computeEstimatedCost(subCtx.cfg(), promptTk, completionTk, cachedTk);
+            Map<String, Long> turnUsage = Map.of(
+                    "promptTokens", promptTk,
+                    "completionTokens", completionTk,
+                    "cachedTokens", cachedTk
+            );
+
+            // 1. 持久化助手消息终态（DONE / CANCELLED / ERROR）
+            if (status == AgentRunStatus.DONE) {
+                sessionService.updateMessage(new SessionService.MessageUpdateCommand(
+                        ctx.assistantMsgId(), subCtx.fullText().toString(),
+                        subCtx.fullThinking().toString(), turnUsage, AgentRunStatus.DONE.name()
+                ));
+            } else {
+                sessionService.updateMessage(
+                        ctx.assistantMsgId(), subCtx.fullText().toString(),
+                        subCtx.fullThinking().toString(), status.name());
+            }
+
+            // 2. 无论 DONE / CANCELLED / ERROR，只要消耗了 Token 一律记账扣配额，杜绝计费逃逸
+            if (totalTk > 0 || status == AgentRunStatus.DONE) {
+                tokenQuotaGuard.recordUsageAsync(new TokenUsageRecordRequest(
+                        ctx.tenantId(),
+                        AiUsageScene.CHAT,
+                        ctx.auditUser().activeOrgUuid(),
+                        ctx.auditUser().activeOrgCode(),
+                        ctx.actorId(),
+                        ctx.actorName(),
+                        "CHAT_SESSION",
+                        ctx.sessionId().toString(),
+                        contextBuilder.truncateTitle(ctx.req().message()),
+                        ctx.runId(),
+                        ctx.traceId(),
+                        subCtx.cfg().modelDefinitionId(),
+                        subCtx.cfg().modelName(),
+                        String.valueOf(subCtx.cfg().providerType()),
+                        promptTk,
+                        completionTk,
+                        cachedTk,
+                        totalTk,
+                        estCost,
+                        durationMs
+                ));
+            }
+
+            // 3. 统一上报 LLM_CALL 审计事件
+            AuditStatus auditStatus = status == AgentRunStatus.DONE ? AuditStatus.SUCCESS : AuditStatus.FAILED;
+            AuditRiskLevel riskLevel = status == AgentRunStatus.ERROR
+                    ? AuditRiskAssessor.max(ctx.promptRisk().level(), AuditRiskLevel.MEDIUM)
+                    : ctx.promptRisk().level();
+            auditReporter.recordAgentEvent(new AgentAuditEventRequest(
+                    ctx.tenantId(), ctx.sessionId().toString(), ctx.runId(), "llm-call",
+                    AgentAuditEventType.LLM_CALL.name(),
+                    ctx.traceId(), ctx.actorId(), ctx.actorName(), subCtx.effectiveAgentCode(),
+                    null, null, null, null,
+                    null, null, null, riskLevel,
+                    subCtx.cfg().displayName(), subCtx.auditPromptVersion(),
+                    Map.of("providerType", String.valueOf(subCtx.cfg().providerType()), "runStatus", status.name()),
+                    (int) promptTk, (int) completionTk, (int) totalTk,
+                    estCost, durationMs, auditStatus, errorMessage,
+                    null, null, null, null,
+                    ctx.promptRisk().guardrailType(), false, ctx.promptRisk().detail(),
+                    ctx.req().message(), subCtx.fullText().toString()
+            ));
+
+            // 4. 更新思考链终态、落库富元数据、推送 SSE 终态事件并释放运行锁
+            if (status == AgentRunStatus.DONE) {
+                Map<String, Long> sessionUsage = sessionService.getSessionTokenUsageInternal(ctx.sessionId());
+                log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
+                        ctx.runId(), ctx.sessionId(), durationMs, promptTk, completionTk, cachedTk);
+                ctx.emitThoughtStep().accept(Map.of(
+                        "stepId", "llm-generate",
+                        "type", "LLM",
+                        "title", String.format("回复生成完成（耗时 %.1fs）", durationMs / 1000.0),
+                        "status", "SUCCESS"
+                ));
+                persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
+                if (subCtx.memoryEnabled()) {
+                    memoryService.extractAndSaveMemoryAsync(
+                            ctx.tenantId(), ctx.actorId(), subCtx.effectiveAgentCode(),
+                            ctx.sessionId(), ctx.req().message()
+                    );
+                }
+                runCoordinator.publishEvent(ctx.runId(), "done", Map.of(
+                        "finishReason", "stop",
+                        "totalDurationMs", durationMs,
+                        "promptTokens", promptTk,
+                        "completionTokens", completionTk,
+                        "cachedTokens", cachedTk,
+                        "sessionPromptTokens", sessionUsage.getOrDefault("promptTokens", 0L),
+                        "sessionCompletionTokens", sessionUsage.getOrDefault("completionTokens", 0L),
+                        "sessionCachedTokens", sessionUsage.getOrDefault("cachedTokens", 0L)
+                ));
+            } else if (status == AgentRunStatus.CANCELLED) {
+                ctx.emitThoughtStep().accept(Map.of(
+                        "stepId", "llm-generate",
+                        "type", "LLM",
+                        "title", "已中止生成",
+                        "status", "CANCELLED"
+                ));
+                persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
+                runCoordinator.publishEvent(ctx.runId(), "cancelled", Map.of(
+                        "reason", "user_cancelled",
+                        "totalDurationMs", durationMs,
+                        "promptTokens", promptTk,
+                        "completionTokens", completionTk
+                ));
+            } else {
+                ctx.emitThoughtStep().accept(Map.of(
+                        "stepId", "llm-generate",
+                        "type", "LLM",
+                        "title", "回复生成异常: " + errorMessage,
+                        "status", "ERROR"
+                ));
+                persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
+                runCoordinator.publishEvent(ctx.runId(), "error", Map.of(
+                        "code", 500,
+                        "message", errorMessage != null ? errorMessage : "回复生成异常",
+                        "recoverable", true
+                ));
+            }
+            runCoordinator.completeRun(ctx.runId(), status, errorMessage);
     }
 
     private record StreamChunkAccumulator(
@@ -626,7 +748,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         if (nativeThinking != null && !nativeThinking.isEmpty()) {
             if (!acc.thinkingStarted()[0]) {
                 acc.thinkingStarted()[0] = true;
-                sendEvent(subCtx.runCtx().emitter(), "thought_step", Map.of(
+                subCtx.runCtx().emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
                         "type", "LLM",
                         "title", "模型正在深度思考...",
@@ -634,7 +756,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                 ));
             }
             subCtx.fullThinking().append(nativeThinking);
-            sendEvent(subCtx.runCtx().emitter(), "thinking", Map.of("delta", nativeThinking));
+            runCoordinator.publishEvent(subCtx.runCtx().runId(), "thinking", Map.of("delta", nativeThinking));
         }
         String textChunk = output.getText();
         if (textChunk != null && !textChunk.isEmpty()) {
@@ -664,7 +786,7 @@ public class AgentChatServiceImpl implements AgentChatService {
      * 发送初始签收回执与路由中思考节点事件。
      */
     private void sendInitialAckEvents(InitialAckSpec spec) {
-        sendEvent(spec.emitter(), "ack", Map.of(
+        runCoordinator.publishEvent(spec.runId(), "ack", Map.of(
                 "runId", spec.runId(),
                 "sessionId", spec.sessionId().toString(),
                 "userMessageId", spec.userMsgId().toString(),
@@ -922,17 +1044,6 @@ public class AgentChatServiceImpl implements AgentChatService {
                 activeTools, businessTools, authorizedSkills,
                 loadedSkillInstructions.toString(), preRetrievedContext.toString()
         );
-    }
-
-    /**
-     * 安全发送单条 SSE 事件，忽略客户端主动断开导致的 IOException。
-     */
-    private void sendEvent(SseEmitter emitter, String event, Object data) {
-        try {
-            emitter.send(SseEmitter.event().name(event).data(data));
-        } catch (IOException ex) {
-            log.debug("Failed to send SSE event '{}' (client may have disconnected): {}", event, ex.getMessage());
-        }
     }
 
     /**

@@ -2,6 +2,7 @@ package com.cudx.cloud.gateway.security;
 
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,6 +111,8 @@ class JwtAuthGlobalFilterTest {
         assertNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_TENANT_ID));
         assertNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_DATA_SCOPE));
         assertNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS));
+        assertNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_INTERNAL_TS));
+        assertNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_INTERNAL_SIG));
     }
 
     @Test
@@ -169,6 +172,9 @@ class JwtAuthGlobalFilterTest {
         assertEquals("ORG_AND_CHILD", downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_DATA_SCOPE));
         assertEquals("org-100,org-101",
                 downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS));
+        assertNotNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_INTERNAL_TS));
+        assertNotNull(downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_INTERNAL_SIG));
+        assertEquals(true, InternalAuthSigner.defaultEnabled().verify(downstream.getHeaders()::getFirst));
         assertEquals("alice", forwarded.get().getAttribute(AccessLogGlobalFilter.ATTR_AUTH_USER));
     }
 }

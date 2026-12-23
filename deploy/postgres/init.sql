@@ -271,6 +271,9 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_log_user
     ON platform_admin.ai_token_usage_log(tenant_id, user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_log_scene
     ON platform_admin.ai_token_usage_log(tenant_id, usage_scene, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_ai_token_usage_log_run_id
+    ON platform_admin.ai_token_usage_log(tenant_id, run_id)
+    WHERE run_id IS NOT NULL AND run_id <> '';
 
 -- =====================================================================
 -- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
@@ -446,6 +449,26 @@ CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
 CREATE INDEX IF NOT EXISTS idx_chat_message_session
     ON agent_runtime.chat_message(session_id, created_at ASC);
 
+CREATE TABLE IF NOT EXISTS agent_runtime.agent_run (
+    run_id           VARCHAR(64) PRIMARY KEY,
+    tenant_id        VARCHAR(64) NOT NULL DEFAULT 'default',
+    user_id          VARCHAR(64) NOT NULL,
+    session_id       UUID        NOT NULL,
+    user_msg_id      UUID,
+    assistant_msg_id UUID,
+    node_id          VARCHAR(64) NOT NULL DEFAULT '',
+    status           VARCHAR(32) NOT NULL DEFAULT 'RUNNING', -- RUNNING / WAITING_APPROVAL / DONE / CANCELLED / ERROR
+    error_message    TEXT,
+    heartbeat_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    started_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at      TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_run_session_status
+    ON agent_runtime.agent_run(session_id, status);
+CREATE INDEX IF NOT EXISTS idx_agent_run_status_hb
+    ON agent_runtime.agent_run(status, heartbeat_at);
+
 CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
     thread_id            VARCHAR(128) NOT NULL,
     checkpoint_id        VARCHAR(128) NOT NULL,
@@ -456,6 +479,32 @@ CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
     created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     PRIMARY KEY (thread_id, checkpoint_id)
 );
+
+CREATE TABLE IF NOT EXISTS agent_runtime.tool_execution_record (
+    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+    idempotency_key   VARCHAR(128) NOT NULL,
+    run_id            VARCHAR(64)  NOT NULL,
+    session_id        UUID,
+    user_id           VARCHAR(64)  NOT NULL,
+    endpoint_code     VARCHAR(100) NOT NULL,
+    http_method       VARCHAR(16)  NOT NULL DEFAULT 'POST',
+    params_json       JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    status            VARCHAR(32)  NOT NULL DEFAULT 'RUNNING', -- PENDING_APPROVAL / APPROVED / REJECTED / RUNNING / SUCCEEDED / FAILED
+    result_payload    TEXT,
+    approved_by       VARCHAR(64),
+    approved_at       TIMESTAMPTZ,
+    reject_reason     VARCHAR(512),
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_tool_exec_tenant_idem
+    ON agent_runtime.tool_execution_record(tenant_id, idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_tool_exec_run_status
+    ON agent_runtime.tool_execution_record(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_tool_exec_user_pending
+    ON agent_runtime.tool_execution_record(tenant_id, user_id, status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS agent_runtime.long_term_memory (
     id                UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -1764,6 +1813,7 @@ CREATE SCHEMA IF NOT EXISTS integration_center;
 CREATE TABLE IF NOT EXISTS integration_center.int_system (
     id UUID PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id UUID,
     system_code VARCHAR(64) NOT NULL,
     system_name VARCHAR(128) NOT NULL,
     base_url VARCHAR(512) NOT NULL,
@@ -1787,6 +1837,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_int_system_tenant_code
 CREATE TABLE IF NOT EXISTS integration_center.int_endpoint (
     id UUID PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id UUID,
     system_id UUID NOT NULL,
     endpoint_code VARCHAR(100) NOT NULL,
     endpoint_name VARCHAR(128) NOT NULL,
@@ -1821,6 +1872,7 @@ CREATE INDEX IF NOT EXISTS idx_int_endpoint_system
 CREATE TABLE IF NOT EXISTS integration_center.int_invoke_log (
     id UUID PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id UUID,
     system_id UUID,
     system_code VARCHAR(64) NOT NULL DEFAULT '',
     endpoint_id UUID,
@@ -1849,6 +1901,10 @@ CREATE INDEX IF NOT EXISTS idx_int_invoke_log_tenant_time
 
 CREATE INDEX IF NOT EXISTS idx_int_invoke_log_endpoint
     ON integration_center.int_invoke_log (tenant_id, endpoint_code, created_at DESC);
+
+ALTER TABLE integration_center.int_system ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS org_id UUID;
 
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)

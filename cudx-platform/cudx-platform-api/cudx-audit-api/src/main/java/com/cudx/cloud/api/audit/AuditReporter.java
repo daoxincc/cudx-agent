@@ -293,13 +293,13 @@ public class AuditReporter implements AutoCloseable {
      * @param action 上报执行动作
      */
     private void sendAsync(String kind, Runnable action) {
-        executor.submit(() -> {
+        executor.submit(UserContextHolder.wrap(() -> {
             try {
                 action.run();
             } catch (Exception ex) {
                 log.warn("Failed to report {} audit event to cudx-audit-service: {}", kind, ex.getMessage());
             }
-        });
+        }));
     }
 
     /**

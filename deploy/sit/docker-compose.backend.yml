@@ -17,6 +17,8 @@ x-common-env: &common-env
   NACOS_NAMESPACE: public
   # 定时任务执行器（cudx-job-api）校验令牌，需与 cudx-job-service 的 CUDX_JOB_ACCESS_TOKEN 保持一致
   CUDX_JOB_EXECUTOR_ACCESS_TOKEN: ${CUDX_JOB_ACCESS_TOKEN:?请在 .env 中设置 CUDX_JOB_ACCESS_TOKEN}
+  # 内部服务间零信任 HMAC 身份头签名共享密钥（全链路微服务与网关必须保持一致）
+  CUDX_INTERNAL_AUTH_SECRET: ${CUDX_INTERNAL_AUTH_SECRET:-cudx-internal-hmac-secret-2026-please-override-in-prod}
 
 services:
   cudx-auth-service:

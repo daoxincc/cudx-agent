@@ -17,6 +17,7 @@ import com.cudx.cloud.api.workflow.listener.WorkflowListenerResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -125,7 +126,8 @@ public class WorkflowListenerDispatcher {
         for (ListenerSpec spec : specs) {
             WorkflowListenerEvent event = buildEvent(ctx, spec, formData, varsSnapshot);
             if (spec.execMode() == WorkflowListenerExecMode.ASYNC) {
-                Thread.ofVirtual().name("wf-listener-async-").start(() -> invokeAndRecord(spec, event, false));
+                Thread.ofVirtual().name("wf-listener-async-")
+                        .start(UserContextHolder.wrap(() -> invokeAndRecord(spec, event, false)));
             } else {
                 WorkflowListenerResult result = invokeAndRecord(spec, event, true);
                 if (result.success() && result.variables() != null && !result.variables().isEmpty()) {

@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.system.entity.SysRoleEntity;
 import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
@@ -383,7 +385,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     }
 
     /**
-     * 解析指定角色集合是否包含管理员角色以及允许使用的去重技能白名单。
+     * 解析指定角色集合在当前租户下是否包含管理员角色以及允许使用的去重技能白名单。
      *
      * @param rawRoles 原始角色编码列表
      * @return 技能白名单解析结果
@@ -394,9 +396,10 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         if (roles.isEmpty()) {
             return new AllowedSkillsResult(List.of(), false, List.of());
         }
+        String tenantId = resolveCurrentTenantId();
         Long adminCount = roleMapper.selectCount(
                 new LambdaQueryWrapper<SysRoleEntity>()
-                        .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleEntity::getTenantId, tenantId)
                         .eq(SysRoleEntity::getAdmin, true)
                         .in(SysRoleEntity::getRoleCode, roles)
         );
@@ -404,7 +407,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
 
         List<String> allowedSkills = roleSkillGrantMapper.selectList(
                         new LambdaQueryWrapper<SysRoleSkillGrantEntity>()
-                                .eq(SysRoleSkillGrantEntity::getTenantId, DEFAULT_TENANT)
+                                .eq(SysRoleSkillGrantEntity::getTenantId, tenantId)
                                 .in(SysRoleSkillGrantEntity::getRoleCode, roles)
                                 .orderByAsc(SysRoleSkillGrantEntity::getSkillName)
                 ).stream()
@@ -415,7 +418,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     }
 
     /**
-     * 汇总指定角色集合拥有的全部去重权限编码。
+     * 汇总指定角色集合在当前租户下拥有的全部去重权限编码。
      *
      * @param rawRoles 原始角色编码列表
      * @return 去重后的权限编码列表
@@ -426,7 +429,20 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         if (roles.isEmpty()) {
             return List.of();
         }
-        return rolePermissionCacheService.getPermissionsForRoles(DEFAULT_TENANT, roles);
+        return rolePermissionCacheService.getPermissionsForRoles(resolveCurrentTenantId(), roles);
+    }
+
+    /**
+     * 解析当前请求上下文中的租户标识（未透传时回退默认租户以兼容登录前内部鉴权流程）。
+     *
+     * @return 生效的租户标识
+     */
+    private String resolveCurrentTenantId() {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx != null && ctx.tenantId() != null && !ctx.tenantId().isBlank()) {
+            return ctx.tenantId().trim();
+        }
+        return DEFAULT_TENANT;
     }
 
     /**

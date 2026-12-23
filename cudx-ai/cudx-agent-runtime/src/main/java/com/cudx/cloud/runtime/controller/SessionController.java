@@ -1,6 +1,7 @@
 package com.cudx.cloud.runtime.controller;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.runtime.service.SessionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -23,6 +24,7 @@ import java.util.UUID;
  * 负责会话的增删改查、模型绑定切换、历史消息查询以及累计 Token 用量统计。
  */
 @Tag(name = "智能体会话", description = "会话管理、历史消息读取与 Token 消耗统计")
+@RequirePermission("menu:chat")
 @RestController
 @RequestMapping("/sessions")
 public class SessionController {

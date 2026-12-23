@@ -8,11 +8,13 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -22,9 +24,28 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 统一身份上下文解析与 {@link RequirePermission} 接口权限强校验拦截器。
+ * 统一身份上下文解析、服务间内部签名校验与 {@link RequirePermission} 接口权限强校验拦截器。
  */
+@Slf4j
 public class SecurityPermissionInterceptor implements HandlerInterceptor {
+
+    private final InternalAuthSigner internalAuthSigner;
+
+    /**
+     * 无参构造方法（不启用内部签名校验，供轻量单元测试使用）。
+     */
+    public SecurityPermissionInterceptor() {
+        this(null);
+    }
+
+    /**
+     * 带内部签名校验器的构造方法（供生产与微服务自动装配使用）。
+     *
+     * @param internalAuthSigner 内部服务间 HMAC 签名校验器（可为 {@code null}）
+     */
+    public SecurityPermissionInterceptor(InternalAuthSigner internalAuthSigner) {
+        this.internalAuthSigner = internalAuthSigner;
+    }
 
     /**
      * 请求前置拦截：解析用户身份与审计上下文、注入 MDC TraceId，并执行 {@link RequirePermission} 权限校验。
@@ -117,16 +138,29 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 从网关透传的身份与权限请求头中解析构建当前用户上下文。
+     * 从网关或可信内部微服务透传的身份与权限请求头中解析构建当前用户上下文。
+     * <p>
+     * 当启用了 {@link InternalAuthSigner} 且请求携带身份头时，必须通过 HMAC-SHA256 签名与防重放时间窗校验，
+     * 否则拒绝信任全部伪造身份头并返回匿名未认证上下文。
      *
      * @param request HTTP 请求对象
      * @return 用户上下文对象
      */
     private UserContext parseUserContext(HttpServletRequest request) {
-        String userId = request.getHeader(AuthHeaderConstants.HEADER_USER_ID);
-        String username = request.getHeader(AuthHeaderConstants.HEADER_USER_NAME);
-        String tenantId = request.getHeader(AuthHeaderConstants.HEADER_TENANT_ID);
-        if (tenantId == null || tenantId.isBlank()) {
+        if (internalAuthSigner != null
+                && internalAuthSigner.isEnabled()
+                && internalAuthSigner.hasAnyIdentityHeader(request::getHeader)) {
+            if (!internalAuthSigner.verify(request::getHeader)) {
+                log.warn("Rejected forged or expired internal identity headers: method={}, uri={}, remoteAddr={}",
+                        request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
+                return new UserContext(null, null, null, Set.of(), Set.of(), false,
+                        null, null, DataScopeType.SELF, Set.of());
+            }
+        }
+        String userId = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_USER_ID));
+        String username = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_USER_NAME));
+        String tenantId = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_TENANT_ID));
+        if (tenantId == null && userId != null) {
             tenantId = TenantConstants.DEFAULT_TENANT;
         }
         Set<String> roles = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_USER_ROLES), true);

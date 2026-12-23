@@ -15,6 +15,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -152,7 +153,7 @@ public class SecretCryptoService {
     }
 
     /**
-     * 对出站请求头进行脱敏，防止日志落库泄露凭证。
+     * 对出站请求头进行脱敏，防止日志落库泄露凭证与会话凭据。
      *
      * @param headers 原始请求头
      * @return 脱敏后的请求头副本
@@ -164,15 +165,72 @@ public class SecretCryptoService {
         }
         for (Map.Entry<String, String> entry : headers.entrySet()) {
             String k = entry.getKey();
-            String lower = k != null ? k.toLowerCase() : "";
-            if (lower.contains("authorization") || lower.contains("token")
-                    || lower.contains("secret") || lower.contains("api-key") || lower.contains("apikey")) {
+            String lower = k != null ? k.toLowerCase(Locale.ROOT) : "";
+            if (isSensitiveName(lower)) {
                 masked.put(k, MASK_PLACEHOLDER);
             } else {
                 masked.put(k, entry.getValue());
             }
         }
         return masked;
+    }
+
+    /**
+     * 对出站 URL 中的敏感 Query 参数（如 Query 模式 API Key、Token、Secret）执行脱敏，避免落入调用日志。
+     *
+     * @param rawUrl             原始完整 URL
+     * @param extraSensitiveKeys 额外需要脱敏的参数名集合（可为 {@code null}）
+     * @return 敏感查询参数已替换为 {@code ******} 的安全 URL
+     */
+    public String maskUrlQueryParams(String rawUrl, Set<String> extraSensitiveKeys) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return "";
+        }
+        int qIdx = rawUrl.indexOf('?');
+        if (qIdx < 0 || qIdx == rawUrl.length() - 1) {
+            return rawUrl;
+        }
+        String prefix = rawUrl.substring(0, qIdx + 1);
+        String query = rawUrl.substring(qIdx + 1);
+        StringBuilder sb = new StringBuilder(prefix);
+        String[] pairs = query.split("&");
+        for (int i = 0; i < pairs.length; i++) {
+            if (i > 0) {
+                sb.append('&');
+            }
+            String pair = pairs[i];
+            int eqIdx = pair.indexOf('=');
+            if (eqIdx <= 0) {
+                sb.append(pair);
+                continue;
+            }
+            String key = pair.substring(0, eqIdx);
+            String lower = key.toLowerCase(Locale.ROOT);
+            boolean extraHit = extraSensitiveKeys != null
+                    && extraSensitiveKeys.stream().anyMatch(s -> s != null && s.equalsIgnoreCase(key));
+            if (extraHit || isSensitiveName(lower)) {
+                sb.append(key).append('=').append(MASK_PLACEHOLDER);
+            } else {
+                sb.append(pair);
+            }
+        }
+        return sb.toString();
+    }
+
+    private boolean isSensitiveName(String lowerName) {
+        return lowerName.contains("authorization")
+                || lowerName.contains("token")
+                || lowerName.contains("secret")
+                || lowerName.contains("api-key")
+                || lowerName.contains("api_key")
+                || lowerName.contains("apikey")
+                || lowerName.contains("cookie")
+                || lowerName.contains("password")
+                || lowerName.contains("passwd")
+                || lowerName.contains("credential")
+                || lowerName.contains("session")
+                || lowerName.contains("x-auth")
+                || lowerName.contains("x-internal-sig");
     }
 
     private SecretKeySpec deriveKey(String rawKey) {

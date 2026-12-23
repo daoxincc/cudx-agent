@@ -1,5 +1,8 @@
 package com.cudx.cloud.common.web;
 
+import com.cudx.cloud.common.security.InternalAuthSigner;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -25,14 +28,29 @@ public class CommonWebAutoConfiguration implements WebMvcConfigurer {
     private static final String EXPLICIT_API_ROOT = "/api/";
 
     private final CudxApiPrefixProperties apiPrefixProperties;
+    private final ObjectProvider<InternalAuthSigner> internalAuthSignerProvider;
 
     /**
-     * 构造共享 Web 自动装配。
+     * 构造共享 Web 自动装配（无内部签名器提供者，供单元测试使用）。
      *
      * @param apiPrefixProperties 统一 API 路径前缀配置属性
      */
     public CommonWebAutoConfiguration(CudxApiPrefixProperties apiPrefixProperties) {
+        this(apiPrefixProperties, null);
+    }
+
+    /**
+     * 构造共享 Web 自动装配。
+     *
+     * @param apiPrefixProperties        统一 API 路径前缀配置属性
+     * @param internalAuthSignerProvider 内部服务间签名校验器提供者
+     */
+    @Autowired
+    public CommonWebAutoConfiguration(
+            CudxApiPrefixProperties apiPrefixProperties,
+            ObjectProvider<InternalAuthSigner> internalAuthSignerProvider) {
         this.apiPrefixProperties = apiPrefixProperties;
+        this.internalAuthSignerProvider = internalAuthSignerProvider;
     }
 
     /**
@@ -43,7 +61,10 @@ public class CommonWebAutoConfiguration implements WebMvcConfigurer {
     @Bean
     @ConditionalOnMissingBean
     public SecurityPermissionInterceptor securityPermissionInterceptor() {
-        return new SecurityPermissionInterceptor();
+        InternalAuthSigner signer = internalAuthSignerProvider != null
+                ? internalAuthSignerProvider.getIfAvailable()
+                : null;
+        return new SecurityPermissionInterceptor(signer);
     }
 
     /**

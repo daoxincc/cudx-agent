@@ -2,10 +2,12 @@ package com.cudx.cloud.gateway.security;
 
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -46,17 +48,36 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
 
     private final OAuth2JwtVerifier jwtVerifier;
     private final GatewayAuthProperties authProperties;
+    private final InternalAuthSigner internalAuthSigner;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     /**
-     * 构造网关全局 JWT 鉴权过滤器。
+     * 构造网关全局 JWT 鉴权过滤器（使用默认内部签名器，便于单元测试）。
      *
      * @param jwtVerifier    OAuth2 RS256/JWKS + Redis 活跃会话校验器
      * @param authProperties 网关鉴权白名单与内部拦截路径配置
      */
     public JwtAuthGlobalFilter(OAuth2JwtVerifier jwtVerifier, GatewayAuthProperties authProperties) {
+        this(jwtVerifier, authProperties, InternalAuthSigner.defaultEnabled());
+    }
+
+    /**
+     * 构造网关全局 JWT 鉴权过滤器（Spring 自动装配入口）。
+     *
+     * @param jwtVerifier        OAuth2 RS256/JWKS + Redis 活跃会话校验器
+     * @param authProperties     网关鉴权白名单与内部拦截路径配置
+     * @param internalAuthSigner 内部服务间身份头 HMAC 签名器
+     */
+    @Autowired
+    public JwtAuthGlobalFilter(
+            OAuth2JwtVerifier jwtVerifier,
+            GatewayAuthProperties authProperties,
+            InternalAuthSigner internalAuthSigner) {
         this.jwtVerifier = jwtVerifier;
         this.authProperties = authProperties;
+        this.internalAuthSigner = internalAuthSigner != null
+                ? internalAuthSigner
+                : InternalAuthSigner.defaultEnabled();
     }
 
     /**
@@ -86,6 +107,8 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     headers.remove(AuthHeaderConstants.HEADER_ORG_CODE);
                     headers.remove(AuthHeaderConstants.HEADER_DATA_SCOPE);
                     headers.remove(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS);
+                    headers.remove(AuthHeaderConstants.HEADER_INTERNAL_TS);
+                    headers.remove(AuthHeaderConstants.HEADER_INTERNAL_SIG);
                 })
                 .build();
 
@@ -112,16 +135,23 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     var claims = claimsOpt.get();
                     exchange.getAttributes().put(AccessLogGlobalFilter.ATTR_AUTH_USER, claims.username());
                     ServerHttpRequest authedRequest = sanitizedRequest.mutate()
-                            .header(AuthHeaderConstants.HEADER_USER_ID, claims.userId())
-                            .header(AuthHeaderConstants.HEADER_USER_NAME, claims.username())
-                            .header(AuthHeaderConstants.HEADER_USER_ROLES, claims.rolesHeaderValue())
-                            .header(AuthHeaderConstants.HEADER_USER_PERMISSIONS, claims.permissionsHeaderValue())
-                            .header(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(claims.isAdmin()))
-                            .header(AuthHeaderConstants.HEADER_TENANT_ID, claims.tenantId())
-                            .header(AuthHeaderConstants.HEADER_ORG_ID, claims.activeOrgId() != null ? claims.activeOrgId() : "")
-                            .header(AuthHeaderConstants.HEADER_ORG_CODE, claims.activeOrgCode() != null ? claims.activeOrgCode() : "")
-                            .header(AuthHeaderConstants.HEADER_DATA_SCOPE, claims.dataScope() != null ? claims.dataScope() : "")
-                            .header(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, claims.allowedOrgIdsHeaderValue())
+                            .headers(headers -> {
+                                headers.set(AuthHeaderConstants.HEADER_USER_ID, claims.userId());
+                                headers.set(AuthHeaderConstants.HEADER_USER_NAME, claims.username());
+                                headers.set(AuthHeaderConstants.HEADER_USER_ROLES, claims.rolesHeaderValue());
+                                headers.set(AuthHeaderConstants.HEADER_USER_PERMISSIONS, claims.permissionsHeaderValue());
+                                headers.set(AuthHeaderConstants.HEADER_USER_ADMIN, String.valueOf(claims.isAdmin()));
+                                headers.set(AuthHeaderConstants.HEADER_TENANT_ID, claims.tenantId());
+                                headers.set(AuthHeaderConstants.HEADER_ORG_ID,
+                                        claims.activeOrgId() != null ? claims.activeOrgId() : "");
+                                headers.set(AuthHeaderConstants.HEADER_ORG_CODE,
+                                        claims.activeOrgCode() != null ? claims.activeOrgCode() : "");
+                                headers.set(AuthHeaderConstants.HEADER_DATA_SCOPE,
+                                        claims.dataScope() != null ? claims.dataScope() : "");
+                                headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS,
+                                        claims.allowedOrgIdsHeaderValue());
+                                internalAuthSigner.signHeaders(headers);
+                            })
                             .build();
                     return chain.filter(exchange.mutate().request(authedRequest).build());
                 });

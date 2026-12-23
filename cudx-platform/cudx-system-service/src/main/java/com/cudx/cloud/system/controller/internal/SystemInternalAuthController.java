@@ -2,6 +2,7 @@ package com.cudx.cloud.system.controller.internal;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.system.service.SystemAuthService;
+import com.cudx.cloud.system.service.SystemRoleService;
 import com.cudx.cloud.system.service.SystemUserService;
 import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,16 +24,22 @@ public class SystemInternalAuthController {
 
     private final SystemAuthService authService;
     private final SystemUserService userService;
+    private final SystemRoleService roleService;
 
     /**
-     * 构造方法，注入认证服务与用户管理服务。
+     * 构造方法，注入认证服务、用户管理服务与角色授权服务。
      *
      * @param authService 系统认证服务
      * @param userService 系统用户服务
+     * @param roleService 系统角色服务
      */
-    public SystemInternalAuthController(SystemAuthService authService, SystemUserService userService) {
+    public SystemInternalAuthController(
+            SystemAuthService authService,
+            SystemUserService userService,
+            SystemRoleService roleService) {
         this.authService = authService;
         this.userService = userService;
+        this.roleService = roleService;
     }
 
     /**
@@ -86,5 +93,17 @@ public class SystemInternalAuthController {
     public R<List<String>> listActiveUserIds(
             @RequestParam(value = "tenantId", required = false) String tenantId) {
         return R.ok(userService.listActiveUserIds(tenantId));
+    }
+
+    /**
+     * 供运行期引擎 {@code cudx-agent-runtime} 内部调用，按当前透传租户上下文解析指定角色集合允许使用的技能白名单。
+     *
+     * @param roles 角色编码列表
+     * @return 允许使用的技能白名单及管理员标识
+     */
+    @GetMapping("/roles/allowed-skills")
+    public R<SystemRoleService.AllowedSkillsResult> resolveAllowedSkills(
+            @RequestParam(name = "roles", required = false) List<String> roles) {
+        return R.ok(roleService.resolveAllowedSkills(roles));
     }
 }

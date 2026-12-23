@@ -58,6 +58,14 @@ public class IntegrationEndpointController {
 
     @Operation(summary = "查询启用中的外部接口摘要（供流程设计器等选择）")
     @GetMapping("/enabled")
+    @RequirePermission({
+            "menu:system:integration",
+            "menu:workflow:definitions",
+            "menu:ai:agents",
+            "wf:def:manage",
+            "agent:app:manage",
+            "integration:endpoint:manage"
+    })
     public R<List<IntegrationEndpointSummary>> listEnabled() {
         UserContext user = requireUser();
         return R.ok(integrationService.listEnabledEndpoints(user.tenantId()));

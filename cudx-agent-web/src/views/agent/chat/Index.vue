@@ -398,6 +398,31 @@ async function handleSend() {
             requestStatus.phase = 'streaming'
             requestStatus.label = '正在流式生成回复...'
           }
+        } else if (event === 'tool_approval_required') {
+          const approvalId = String(data?.approvalId || '')
+          const endpointName = String(data?.endpointName || data?.endpointCode || '外部业务操作')
+          const httpMethod = String(data?.httpMethod || 'POST')
+          const paramsPreview = JSON.stringify(data?.params || {}, null, 2)
+          requestStatus.label = `等待人工确认高危操作：${endpointName}`
+          if (approvalId) {
+            void ElMessageBox.confirm(
+              `智能体请求执行高危操作「${endpointName}」(${httpMethod})，参数：${paramsPreview}。是否允许继续执行？`,
+              '高危工具执行确认',
+              {
+                type: 'warning',
+                confirmButtonText: '允许执行',
+                cancelButtonText: '拒绝执行',
+                distinguishCancelAndClose: true
+              }
+            )
+              .then(() => chatApi.submitToolApprovalDecision(approvalId, true, '用户已确认执行'))
+              .catch(() => chatApi.submitToolApprovalDecision(approvalId, false, '用户拒绝执行'))
+          }
+        } else if (event === 'cancelled') {
+          assistantMsg.loading = false
+          assistantMsg.thinkingStatus = 'end'
+          requestStatus.phase = 'idle'
+          requestStatus.label = '已中止生成'
         } else if (event === 'done') {
           assistantMsg.loading = false
           assistantMsg.thinkingStatus = 'end'

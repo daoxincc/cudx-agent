@@ -4,12 +4,15 @@ import cn.hutool.core.bean.copier.CopyOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
+import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.file.client.FileBizRelationClient;
 import com.cudx.cloud.api.file.dto.FileBizBindRequest;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.enums.VisibilityScope;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -37,6 +40,7 @@ import com.cudx.cloud.retrieval.pipeline.RetrievalPipeline;
 import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -67,9 +71,10 @@ import java.util.concurrent.Executors;
 @Service
 public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
-    private final ExecutorService virtualExecutor = Executors.newThreadPerTaskExecutor(
+    private final ExecutorService rawVirtualExecutor = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("cudx-rag-worker-", 0).factory()
     );
+    private final ExecutorService virtualExecutor = UserContextHolder.wrapExecutor(rawVirtualExecutor);
 
     private final KnowledgeBaseMapper kbMapper;
     private final DocumentFileMapper docMapper;
@@ -77,6 +82,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final IngestionPipeline ingestionPipeline;
     private final RetrievalPipeline retrievalPipeline;
     private final FileBizRelationClient fileBizRelationClient;
+    private final ObjectProvider<AgentAppInternalClient> agentAppInternalClientProvider;
     private final ObjectMapper objectMapper;
 
     /**
@@ -88,6 +94,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                                     IngestionPipeline ingestionPipeline,
                                     RetrievalPipeline retrievalPipeline,
                                     FileBizRelationClient fileBizRelationClient,
+                                    ObjectProvider<AgentAppInternalClient> agentAppInternalClientProvider,
                                     ObjectMapper objectMapper) {
         this.kbMapper = kbMapper;
         this.docMapper = docMapper;
@@ -95,38 +102,31 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.ingestionPipeline = ingestionPipeline;
         this.retrievalPipeline = retrievalPipeline;
         this.fileBizRelationClient = fileBizRelationClient;
+        this.agentAppInternalClientProvider = agentAppInternalClientProvider;
         this.objectMapper = objectMapper;
     }
 
     /** 容器销毁时关闭异步摄取虚拟线程执行器。 */
     @PreDestroy
     public void shutdownExecutor() {
-        virtualExecutor.shutdown();
+        rawVirtualExecutor.shutdown();
     }
 
     @Override
     public List<Map<String, Object>> listKnowledgeBases() {
         UserContext ctx = requireUser();
         List<Map<String, Object>> all = kbMapper.selectKnowledgeBasesWithStats(ctx.tenantId());
-        List<Map<String, Object>> filtered;
-        if (ctx.canAccessAllOrgs()) {
-            filtered = all;
-        } else {
-            Set<UUID> allowedOrgs = ctx.allowedOrgUuids();
-            UUID activeOrg = ctx.activeOrgUuid();
-            DataScopeType scope = ctx.effectiveDataScope();
-            filtered = all.stream().filter(row -> {
-                Object rawOrg = row.get("org_id");
-                UUID rowOrg = rawOrg instanceof UUID u ? u : (rawOrg != null ? UUID.fromString(rawOrg.toString()) : null);
-                String rowUser = row.get("user_id") != null ? row.get("user_id").toString() : null;
-                if (scope == DataScopeType.SELF) {
-                    boolean sameUser = ctx.userId().equals(rowUser);
-                    boolean sameOrg = rowOrg == null || rowOrg.equals(activeOrg);
-                    return sameUser && sameOrg;
-                }
-                return rowOrg == null || allowedOrgs.contains(rowOrg);
-            }).toList();
-        }
+        Map<String, List<String>> kbGrantMap = fetchKbGrantMap(ctx.tenantId());
+        List<Map<String, Object>> filtered = all.stream().filter(row -> {
+            String kbIdStr = row.get("id") != null ? row.get("id").toString() : null;
+            Object rawOrg = row.get("org_id");
+            UUID rowOrg = rawOrg instanceof UUID u ? u : (rawOrg != null ? UUID.fromString(rawOrg.toString()) : null);
+            String rowUser = row.get("user_id") != null ? row.get("user_id").toString() : null;
+            String visibility = row.get("visibility_scope") != null
+                    ? row.get("visibility_scope").toString()
+                    : VisibilityScope.ORG.name();
+            return canAccessKb(ctx, new KbAccessTarget(kbIdStr, rowOrg, rowUser, visibility), kbGrantMap);
+        }).toList();
         return filtered.stream().map(this::enrichKbRowConfigs).toList();
     }
 
@@ -687,14 +687,83 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return ctx;
     }
 
-    /** 校验目标知识库存在、属于当前租户且满足当前用户的数据权限范围。 */
+    /** 校验目标知识库存在、属于当前租户且满足可见性、角色资产白名单与组织数据权限范围。 */
     private KnowledgeBaseEntity requireAccessibleKb(UUID kbId, UserContext ctx) {
         KnowledgeBaseEntity kb = kbMapper.selectById(kbId);
         if (kb == null || !Objects.equals(ctx.tenantId(), kb.getTenantId())) {
             throw BusinessException.notFound("知识库不存在或无权访问");
         }
-        DataScopeValidator.assertCanAccess(kb.getOrgId(), kb.getUserId());
+        Map<String, List<String>> kbGrantMap = fetchKbGrantMap(ctx.tenantId());
+        KbAccessTarget target = new KbAccessTarget(
+                kb.getId().toString(), kb.getOrgId(), kb.getUserId(), kb.getVisibilityScope());
+        if (!canAccessKb(ctx, target, kbGrantMap)) {
+            throw BusinessException.forbidden("无权访问该知识库");
+        }
         return kb;
+    }
+
+    /** 知识库访问权限校验目标快照。 */
+    private record KbAccessTarget(String kbId, UUID orgId, String creatorId, String visibilityScope) {}
+
+    /**
+     * 综合校验知识库可见性范围（PRIVATE / ORG / TENANT）、角色资产白名单（KB）与五级组织数据权限。
+     *
+     * @param ctx        当前用户上下文
+     * @param target     目标知识库属性快照
+     * @param kbGrantMap 租户下 KB 资产角色白名单映射（为 {@code null} 表示查询失败，按 Fail-Closed 处理）
+     * @return 有权访问返回 {@code true}
+     */
+    private boolean canAccessKb(UserContext ctx,
+                                KbAccessTarget target,
+                                Map<String, List<String>> kbGrantMap) {
+        if (ctx.admin() || Objects.equals(ctx.userId(), target.creatorId())) {
+            return true;
+        }
+        // 1. 角色资产白名单校验（若已为该知识库配置角色白名单则优先强制匹配；拉取失败时 Fail-Closed）
+        if (kbGrantMap == null) {
+            return false;
+        }
+        List<String> grantedRoles = target.kbId() != null ? kbGrantMap.get(target.kbId()) : null;
+        if (grantedRoles != null && !grantedRoles.isEmpty()) {
+            Set<String> userRoles = ctx.roles() != null ? ctx.roles() : Set.of();
+            if (grantedRoles.stream().noneMatch(userRoles::contains)) {
+                return false;
+            }
+        }
+        // 2. 可见性范围校验：PRIVATE 仅创建人/管理员可见；TENANT 同租户放行；ORG 走五级组织数据权限
+        if (VisibilityScope.PRIVATE.matches(target.visibilityScope())) {
+            return false;
+        }
+        if (VisibilityScope.TENANT.matches(target.visibilityScope())) {
+            return true;
+        }
+        if (ctx.canAccessAllOrgs()) {
+            return true;
+        }
+        if (ctx.effectiveDataScope() == DataScopeType.SELF) {
+            boolean sameUser = Objects.equals(ctx.userId(), target.creatorId());
+            boolean sameOrg = target.orgId() == null || Objects.equals(target.orgId(), ctx.activeOrgUuid());
+            return sameUser && sameOrg;
+        }
+        return target.orgId() == null || ctx.allowedOrgUuids().contains(target.orgId());
+    }
+
+    /** 拉取租户 KB 类型角色资产白名单（未配置客户端时返回空 Map；调用异常时返回 null 触发 Fail-Closed）。 */
+    private Map<String, List<String>> fetchKbGrantMap(String tenantId) {
+        AgentAppInternalClient client = agentAppInternalClientProvider != null
+                ? agentAppInternalClientProvider.getIfAvailable()
+                : null;
+        if (client == null) {
+            return Map.of();
+        }
+        try {
+            R<Map<String, List<String>>> resp = client.listAssetGrantMap(AssetType.KB.name(), tenantId);
+            return resp != null && resp.data() != null ? resp.data() : Map.of();
+        } catch (Exception ex) {
+            log.warn("查询知识库角色资产白名单失败，按 Fail-Closed 策略拒绝非管理员访问: tenantId={}, reason={}",
+                    tenantId, ex.getMessage());
+            return null;
+        }
     }
 
     /** 校验目标文档存在、属于当前租户且当前用户有权访问其所属知识库或临时会话。 */

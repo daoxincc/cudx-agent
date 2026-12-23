@@ -164,7 +164,7 @@ public class MemoryServiceImpl implements MemoryService {
         if (!matched) {
             return;
         }
-        Thread.startVirtualThread(() -> {
+        Thread.startVirtualThread(UserContextHolder.wrap(() -> {
             try {
                 String cleaned = userText.trim();
                 Long dup = memoryMapper.selectCount(new LambdaQueryWrapper<LongTermMemoryEntity>()
@@ -196,7 +196,7 @@ public class MemoryServiceImpl implements MemoryService {
             } catch (Exception ex) {
                 log.warn("异步提炼长期记忆失败: userId={}, reason={}", userId, ex.getMessage());
             }
-        });
+        }));
     }
 
     /** 计算单条记忆与当前问句的相关性综合得分（偏好类记忆具备基础保底分）。 */

@@ -55,4 +55,13 @@ public interface AgentChatService {
      * @return SSE 事件发射器
      */
     SseEmitter streamChat(ChatStreamRequest req);
+
+    /**
+     * 按 {@code runId} 与最后已接收的 {@code lastEventId} 断线重连续传 SSE 事件流。
+     *
+     * @param runId       流式运行 ID
+     * @param lastEventId 客户端最后接收的事件序号（0 表示从头补发）
+     * @return 续传 SSE 事件发射器
+     */
+    SseEmitter reconnectRun(String runId, long lastEventId);
 }

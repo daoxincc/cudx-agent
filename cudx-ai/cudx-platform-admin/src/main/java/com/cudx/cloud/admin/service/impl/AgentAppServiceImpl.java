@@ -358,13 +358,14 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
     }
 
-    /** 内部接口：按租户与应用 ID 解析运行期配置快照（支持草稿调试）。 */
+    /** 内部接口：按租户与应用 ID 解析运行期配置快照（支持草稿调试，并校验调用用户访问权限）。 */
     @Override
     public AgentAppRuntimeConfig resolveRuntimeConfig(UUID appId, String tenantId, boolean useDraft) {
         if (tenantId == null || tenantId.isBlank()) {
             throw BusinessException.badRequest("租户标识不能为空");
         }
         AgentAppEntity app = requireApp(appId, tenantId.trim());
+        assertCallerCanAccessApp(app, useDraft);
         AgentAppVersionEntity version = null;
         if (useDraft) {
             version = versionMapper.selectOne(new LambdaQueryWrapper<AgentAppVersionEntity>()
@@ -381,7 +382,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         return toRuntimeConfig(app, version);
     }
 
-    /** 内部接口：按租户与应用编码解析已发布版本的运行期配置快照。 */
+    /** 内部接口：按租户与应用编码解析已发布版本的运行期配置快照（存在用户上下文时校验访问权限）。 */
     @Override
     public AgentAppRuntimeConfig resolveRuntimeConfigByCode(String appCode, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
@@ -396,6 +397,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         if (app == null) {
             throw BusinessException.notFound("Agent 应用不存在：" + appCode);
         }
+        assertCallerCanAccessApp(app, false);
         if (app.getPublishedVersionId() == null) {
             throw BusinessException.notFound("该 Agent 应用尚未发布可用版本：" + appCode);
         }
@@ -404,6 +406,30 @@ public class AgentAppServiceImpl implements AgentAppService {
             throw BusinessException.notFound("Agent 应用已发布版本不存在：" + appCode);
         }
         return toRuntimeConfig(app, pub);
+    }
+
+    /**
+     * 若当前请求携带已认证的用户上下文，校验该用户是否有权访问目标 Agent 应用（防止跨角色/私有应用 IDOR 越权）。
+     *
+     * @param app      目标 Agent 应用实体
+     * @param useDraft 是否尝试调试草稿版本
+     */
+    private void assertCallerCanAccessApp(AgentAppEntity app, boolean useDraft) {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated()) {
+            return;
+        }
+        if (!Objects.equals(ctx.tenantId(), app.getTenantId())) {
+            throw BusinessException.forbidden("无权跨租户访问该 Agent 应用");
+        }
+        Set<String> userRoles = ctx.roles() != null ? ctx.roles() : Set.of();
+        if (!canAccessApp(ctx, userRoles, app)) {
+            throw BusinessException.forbidden("无权访问该 Agent 应用");
+        }
+        if (useDraft && !ctx.admin() && !Objects.equals(ctx.userId(), app.getCreatedBy())
+                && !ctx.hasAnyPermission("agent:app:manage", "agent:app:edit", "ai:app:manage")) {
+            throw BusinessException.forbidden("无权调试该 Agent 应用的草稿版本");
+        }
     }
 
     /** 内部接口：按租户查询全部已发布应用的运行期配置列表。 */

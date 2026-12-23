@@ -10,10 +10,17 @@ import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
 import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.DataScopeValidator;
+import com.cudx.cloud.common.security.SafeOutboundHttpClient;
+import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.dto.EndpointDebugRequest;
 import com.cudx.cloud.integration.dto.IntegrationEndpointQuery;
 import com.cudx.cloud.integration.dto.IntegrationEndpointSaveRequest;
@@ -21,6 +28,7 @@ import com.cudx.cloud.integration.dto.IntegrationLogQuery;
 import com.cudx.cloud.integration.dto.IntegrationSystemSaveRequest;
 import com.cudx.cloud.integration.dto.IntegrationSystemVO;
 import com.cudx.cloud.integration.engine.AuthResolver;
+import com.cudx.cloud.integration.engine.IntegrationGuardService;
 import com.cudx.cloud.integration.engine.ProtocolAdapter;
 import com.cudx.cloud.integration.engine.ProtocolExecutionContext;
 import com.cudx.cloud.integration.engine.ProtocolExecutionResult;
@@ -34,20 +42,19 @@ import com.cudx.cloud.integration.mapper.IntInvokeLogMapper;
 import com.cudx.cloud.integration.mapper.IntSystemMapper;
 import com.cudx.cloud.integration.service.IntegrationService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -65,6 +72,9 @@ public class IntegrationServiceImpl implements IntegrationService {
     private final SecretCryptoService cryptoService;
     private final AuthResolver authResolver;
     private final List<ProtocolAdapter> protocolAdapters;
+    private final IntegrationSecurityProperties securityProperties;
+    private final IntegrationGuardService guardService;
+    private final SafeOutboundHttpClient safeHttpClient;
     private final ObjectMapper objectMapper;
 
     public IntegrationServiceImpl(
@@ -74,6 +84,8 @@ public class IntegrationServiceImpl implements IntegrationService {
             SecretCryptoService cryptoService,
             AuthResolver authResolver,
             List<ProtocolAdapter> protocolAdapters,
+            IntegrationSecurityProperties securityProperties,
+            IntegrationGuardService guardService,
             ObjectMapper objectMapper
     ) {
         this.systemMapper = systemMapper;
@@ -82,6 +94,9 @@ public class IntegrationServiceImpl implements IntegrationService {
         this.cryptoService = cryptoService;
         this.authResolver = authResolver;
         this.protocolAdapters = protocolAdapters;
+        this.securityProperties = securityProperties;
+        this.guardService = guardService;
+        this.safeHttpClient = new SafeOutboundHttpClient();
         this.objectMapper = objectMapper;
     }
 
@@ -99,7 +114,9 @@ public class IntegrationServiceImpl implements IntegrationService {
                     .or()
                     .like(IntSystemEntity::getBaseUrl, kw));
         }
-        List<IntSystemEntity> systems = systemMapper.selectList(wrapper);
+        List<IntSystemEntity> systems = systemMapper.selectList(wrapper).stream()
+                .filter(sys -> isVisibleToUser(user, sys.getOrgId(), sys.getCreatedBy()))
+                .toList();
         List<IntEndpointEntity> endpoints = endpointMapper.selectList(
                 new LambdaQueryWrapper<IntEndpointEntity>().eq(IntEndpointEntity::getTenantId, tenantId)
         );
@@ -134,13 +151,14 @@ public class IntegrationServiceImpl implements IntegrationService {
         IntSystemEntity entity = new IntSystemEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setSystemCode(code);
         entity.setSystemName(req.systemName().trim());
         entity.setBaseUrl(req.baseUrl().trim());
         entity.setDefaultProtocol(IntegrationProtocol.parseOrDefault(req.defaultProtocol()).name());
         entity.setAuthType(IntegrationAuthType.parseOrDefault(req.authType()).name());
         entity.setAuthConfigEnc(cryptoService.encryptConfig(req.authConfig()));
-        entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? req.timeoutMs() : 15000);
+        entity.setTimeoutMs(clampTimeoutMs(req.timeoutMs(), 15_000));
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setStatus(normalizeStatus(req.status()));
         entity.setCreatedBy(operatorName(user));
@@ -159,6 +177,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         validateSystemRequest(req);
         String tenantId = normalizeTenant(user.tenantId());
         IntSystemEntity existing = requireSystem(tenantId, id);
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getCreatedBy());
 
         String code = req.systemCode().trim();
         Long dup = systemMapper.selectCount(
@@ -180,7 +199,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         existing.setDefaultProtocol(IntegrationProtocol.parseOrDefault(req.defaultProtocol()).name());
         existing.setAuthType(IntegrationAuthType.parseOrDefault(req.authType()).name());
         existing.setAuthConfigEnc(cryptoService.encryptConfig(mergedPlain));
-        existing.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? req.timeoutMs() : 15000);
+        existing.setTimeoutMs(clampTimeoutMs(req.timeoutMs(), 15_000));
         existing.setDescription(req.description() != null ? req.description().trim() : "");
         existing.setStatus(normalizeStatus(req.status()));
         existing.setUpdatedBy(operatorName(user));
@@ -201,7 +220,8 @@ public class IntegrationServiceImpl implements IntegrationService {
     @DataChangeAudit("删除外部系统连接器")
     public void deleteSystem(UserContext user, UUID id) {
         String tenantId = normalizeTenant(user.tenantId());
-        requireSystem(tenantId, id);
+        IntSystemEntity existing = requireSystem(tenantId, id);
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getCreatedBy());
         Long epCount = endpointMapper.selectCount(
                 new LambdaQueryWrapper<IntEndpointEntity>()
                         .eq(IntEndpointEntity::getTenantId, tenantId)
@@ -217,6 +237,7 @@ public class IntegrationServiceImpl implements IntegrationService {
     @Override
     public Map<String, Object> testSystemConnection(UserContext user, UUID id) {
         IntSystemEntity system = requireSystem(normalizeTenant(user.tenantId()), id);
+        DataScopeValidator.assertCanAccess(system.getOrgId(), system.getCreatedBy());
         authResolver.evictToken(id);
         long startMs = System.currentTimeMillis();
         Map<String, Object> result = new LinkedHashMap<>();
@@ -229,22 +250,37 @@ public class IntegrationServiceImpl implements IntegrationService {
                 result.put("durationMs", System.currentTimeMillis() - startMs);
                 return result;
             }
-            SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-            factory.setConnectTimeout(Duration.ofSeconds(5));
-            factory.setReadTimeout(Duration.ofSeconds(8));
-            RestClient client = RestClient.builder().requestFactory(factory).build();
-            RestClient.RequestHeadersSpec<?> spec = client.head().uri(system.getBaseUrl());
-            auth.headers().forEach(spec::header);
-            int status = spec.exchange((req, resp) -> resp.getStatusCode().value());
+            SafeOutboundHttpClient.OutboundRequest headReq = new SafeOutboundHttpClient.OutboundRequest(
+                    system.getBaseUrl(),
+                    "HEAD",
+                    auth.headers(),
+                    null,
+                    8_000,
+                    securityProperties.isStrictExternalOnly(),
+                    64 * 1024
+            );
+            SafeOutboundHttpClient.OutboundResponse resp = safeHttpClient.execute(headReq);
+            int status = resp.statusCode();
             result.put("success", true);
             result.put("statusCode", status);
             result.put("message", "目标地址连通正常（HTTP " + status + "）");
             result.put("durationMs", System.currentTimeMillis() - startMs);
             return result;
+        } catch (BusinessException ex) {
+            result.put("success", false);
+            result.put("message", "连接测试失败：" + ex.getMessage());
+            result.put("durationMs", System.currentTimeMillis() - startMs);
+            return result;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            result.put("success", false);
+            result.put("message", "连接测试已中止");
+            result.put("durationMs", System.currentTimeMillis() - startMs);
+            return result;
         } catch (Exception ex) {
             log.warn("Test system connection failed for {}: {}", system.getSystemCode(), ex.getMessage());
             result.put("success", false);
-            result.put("message", "连接测试失败：" + ex.getMessage());
+            result.put("message", "连接测试失败：目标地址不可达或响应超时");
             result.put("durationMs", System.currentTimeMillis() - startMs);
             return result;
         }
@@ -270,6 +306,7 @@ public class IntegrationServiceImpl implements IntegrationService {
                     .or()
                     .like(IntEndpointEntity::getPath, kw));
         }
+        applyEndpointDataScope(user, wrapper);
         Page<IntEndpointEntity> page = endpointMapper.selectPage(
                 new Page<>(query.safePageNum(), query.safePageSize()), wrapper);
         return PageResult.of(page.getRecords(), page.getTotal(), query.safePageNum(), query.safePageSize());
@@ -319,7 +356,8 @@ public class IntegrationServiceImpl implements IntegrationService {
     public IntEndpointEntity createEndpoint(UserContext user, IntegrationEndpointSaveRequest req) {
         validateEndpointRequest(req);
         String tenantId = normalizeTenant(user.tenantId());
-        requireSystem(tenantId, req.systemId());
+        IntSystemEntity system = requireSystem(tenantId, req.systemId());
+        DataScopeValidator.assertCanAccess(system.getOrgId(), system.getCreatedBy());
 
         String code = req.endpointCode().trim();
         Long exists = endpointMapper.selectCount(
@@ -335,6 +373,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         IntEndpointEntity entity = new IntEndpointEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
+        entity.setOrgId(system.getOrgId() != null ? system.getOrgId() : DataScopeValidator.resolveWritableOrgId(null));
         applyEndpointFields(entity, req);
         entity.setCreatedBy(operatorName(user));
         entity.setCreatedAt(now);
@@ -352,7 +391,9 @@ public class IntegrationServiceImpl implements IntegrationService {
         validateEndpointRequest(req);
         String tenantId = normalizeTenant(user.tenantId());
         IntEndpointEntity existing = requireEndpoint(tenantId, id);
-        requireSystem(tenantId, req.systemId());
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getCreatedBy());
+        IntSystemEntity targetSys = requireSystem(tenantId, req.systemId());
+        DataScopeValidator.assertCanAccess(targetSys.getOrgId(), targetSys.getCreatedBy());
 
         String code = req.endpointCode().trim();
         Long dup = endpointMapper.selectCount(
@@ -376,7 +417,8 @@ public class IntegrationServiceImpl implements IntegrationService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("删除外部接口定义")
     public void deleteEndpoint(UserContext user, UUID id) {
-        requireEndpoint(normalizeTenant(user.tenantId()), id);
+        IntEndpointEntity existing = requireEndpoint(normalizeTenant(user.tenantId()), id);
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getCreatedBy());
         endpointMapper.deleteById(id);
     }
 
@@ -384,7 +426,9 @@ public class IntegrationServiceImpl implements IntegrationService {
     public IntegrationInvokeResponse debugEndpoint(UserContext user, UUID endpointId, EndpointDebugRequest req) {
         String tenantId = normalizeTenant(user.tenantId());
         IntEndpointEntity endpoint = requireEndpoint(tenantId, endpointId);
+        DataScopeValidator.assertCanAccess(endpoint.getOrgId(), endpoint.getCreatedBy());
         IntSystemEntity system = requireSystem(tenantId, endpoint.getSystemId());
+        DataScopeValidator.assertCanAccess(system.getOrgId(), system.getCreatedBy());
         IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
                 tenantId,
                 endpoint.getEndpointCode(),
@@ -445,6 +489,7 @@ public class IntegrationServiceImpl implements IntegrationService {
                     .or()
                     .like(IntInvokeLogEntity::getRequestUrl, kw));
         }
+        applyLogDataScope(user, wrapper);
         Page<IntInvokeLogEntity> page = logMapper.selectPage(
                 new Page<>(query.safePageNum(), query.safePageSize()), wrapper);
         return PageResult.of(page.getRecords(), page.getTotal(), query.safePageNum(), query.safePageSize());
@@ -461,6 +506,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         if (oldLog == null) {
             throw new BusinessException(404, "调用日志不存在");
         }
+        DataScopeValidator.assertCanAccess(oldLog.getOrgId(), oldLog.getCreatedBy());
         Map<String, Object> params = readJsonMap(oldLog.getRequestParams());
         IntegrationInvokeRequest retryReq = new IntegrationInvokeRequest(
                 tenantId,
@@ -479,6 +525,8 @@ public class IntegrationServiceImpl implements IntegrationService {
             IntegrationInvokeRequest request,
             String operator
     ) {
+        guardService.checkAllowed(system.getTenantId(), system.getId(), system.getSystemName());
+
         IntegrationProtocol protocol = IntegrationProtocol.parseOrDefault(endpoint.getProtocol());
         ProtocolAdapter adapter = protocolAdapters.stream()
                 .filter(a -> a.supports(protocol))
@@ -486,27 +534,52 @@ public class IntegrationServiceImpl implements IntegrationService {
                 .orElseThrow(() -> new BusinessException(400, "暂不支持的协议类型：" + protocol));
 
         ProtocolExecutionResult execResult;
+        Set<String> authQueryKeys = Set.of();
         try {
             AuthResolver.ResolvedAuth auth = authResolver.resolve(system);
+            authQueryKeys = auth.queryParams() != null ? auth.queryParams().keySet() : Set.of();
             ProtocolExecutionContext ctx = new ProtocolExecutionContext(
                     system, endpoint, auth,
                     request.params() != null ? request.params() : Map.of(),
                     request.extraHeaders() != null ? request.extraHeaders() : Map.of()
             );
             execResult = adapter.execute(ctx);
+            boolean transportHealthy = execResult.statusCode() > 0 && execResult.statusCode() < 500;
+            guardService.recordOutcome(system.getTenantId(), system.getId(), transportHealthy);
+        } catch (BusinessException ex) {
+            execResult = new ProtocolExecutionResult(
+                    false, 0, system.getBaseUrl(), endpoint.getHttpMethod(),
+                    Map.of(), "", "", Map.of(),
+                    ex.getMessage(), 0L
+            );
         } catch (Exception ex) {
+            guardService.recordOutcome(system.getTenantId(), system.getId(), false);
             log.warn("Integration invoke failed before protocol call for {}: {}", endpoint.getEndpointCode(), ex.getMessage());
             execResult = new ProtocolExecutionResult(
                     false, 0, system.getBaseUrl(), endpoint.getHttpMethod(),
                     Map.of(), "", "", Map.of(),
-                    ex.getMessage() != null ? ex.getMessage() : "鉴权或调用准备失败", 0L
+                    "外部接口鉴权或调用准备失败", 0L
             );
         }
 
         UUID logId = UuidV7Util.nextId();
+        UserContext currentUser = UserContextHolder.get();
+        UUID logOrgId = endpoint.getOrgId() != null ? endpoint.getOrgId()
+                : (system.getOrgId() != null ? system.getOrgId()
+                : (currentUser != null ? currentUser.activeOrgUuid() : null));
+
+        String maskedUrl = cryptoService.maskUrlQueryParams(execResult.requestUrl(), authQueryKeys);
+        String sanitizedRequestBody = sanitizeJsonOrTruncate(execResult.requestBody(), 20000);
+        String sanitizedResponseBody = sanitizeJsonOrTruncate(execResult.responseBody(), 30000);
+        Map<String, Object> sanitizedParams = AuditSanitizer.sanitizeMap(
+                request.params() != null ? request.params() : Map.of());
+        Map<String, Object> sanitizedExtracted = AuditSanitizer.sanitizeMap(
+                execResult.extractedData() != null ? execResult.extractedData() : Map.of());
+
         IntInvokeLogEntity logEntity = new IntInvokeLogEntity();
         logEntity.setId(logId);
         logEntity.setTenantId(system.getTenantId());
+        logEntity.setOrgId(logOrgId);
         logEntity.setSystemId(system.getId());
         logEntity.setSystemCode(system.getSystemCode());
         logEntity.setEndpointId(endpoint.getId());
@@ -517,14 +590,14 @@ public class IntegrationServiceImpl implements IntegrationService {
                 ? request.callerModule().trim().toUpperCase(Locale.ROOT)
                 : IntegrationCallerModule.INTERNAL.name());
         logEntity.setCallerRefId(request.callerRefId() != null ? request.callerRefId() : "");
-        logEntity.setRequestUrl(truncate(execResult.requestUrl(), 1000));
+        logEntity.setRequestUrl(truncate(maskedUrl, 1000));
         logEntity.setHttpMethod(execResult.httpMethod() != null ? execResult.httpMethod() : "POST");
         logEntity.setRequestHeaders(writeJsonSafe(cryptoService.maskHeaders(execResult.requestHeaders())));
-        logEntity.setRequestBody(truncate(execResult.requestBody(), 20000));
-        logEntity.setRequestParams(writeJsonSafe(request.params() != null ? request.params() : Map.of()));
+        logEntity.setRequestBody(sanitizedRequestBody);
+        logEntity.setRequestParams(writeJsonSafe(sanitizedParams));
         logEntity.setStatusCode(execResult.statusCode());
-        logEntity.setResponseBody(truncate(execResult.responseBody(), 30000));
-        logEntity.setExtractedData(writeJsonSafe(execResult.extractedData() != null ? execResult.extractedData() : Map.of()));
+        logEntity.setResponseBody(sanitizedResponseBody);
+        logEntity.setExtractedData(writeJsonSafe(sanitizedExtracted));
         logEntity.setSuccess(execResult.success());
         logEntity.setErrorMessage(truncate(execResult.errorMessage(), 2000));
         logEntity.setDurationMs(execResult.durationMs());
@@ -532,13 +605,14 @@ public class IntegrationServiceImpl implements IntegrationService {
         logEntity.setCreatedAt(OffsetDateTime.now());
         logMapper.insert(logEntity);
 
+        String boundedReturnBody = truncate(execResult.responseBody(), securityProperties.getMaxReturnBodyChars());
         return new IntegrationInvokeResponse(
                 logId,
                 execResult.success(),
                 execResult.statusCode(),
                 protocol,
                 execResult.durationMs(),
-                execResult.responseBody(),
+                boundedReturnBody,
                 execResult.extractedData(),
                 execResult.errorMessage()
         );
@@ -561,7 +635,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         entity.setBodyTemplate(req.bodyTemplate() != null ? req.bodyTemplate() : "");
         entity.setSuccessRule(req.successRule() != null && !req.successRule().isBlank() ? req.successRule().trim() : "{}");
         entity.setExtractRules(req.extractRules() != null && !req.extractRules().isBlank() ? req.extractRules().trim() : "{}");
-        entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? req.timeoutMs() : 0);
+        entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? clampTimeoutMs(req.timeoutMs(), 0) : 0);
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setStatus(normalizeStatus(req.status()));
     }
@@ -573,9 +647,83 @@ public class IntegrationServiceImpl implements IntegrationService {
         if (req.systemName() == null || req.systemName().isBlank()) {
             throw new BusinessException(400, "外部系统名称不能为空");
         }
-        if (req.baseUrl() == null || req.baseUrl().isBlank()
-                || (!req.baseUrl().trim().startsWith("http://") && !req.baseUrl().trim().startsWith("https://"))) {
-            throw new BusinessException(400, "基础地址必须以 http:// 或 https:// 开头");
+        validateOutboundUrl(req.baseUrl());
+        if (req.authConfig() != null && req.authConfig().get("tokenUrl") != null) {
+            String tokenUrl = String.valueOf(req.authConfig().get("tokenUrl")).trim();
+            if (!tokenUrl.isBlank() && !SecretCryptoService.MASK_PLACEHOLDER.equals(tokenUrl)) {
+                validateOutboundUrl(tokenUrl);
+            }
+        }
+    }
+
+    private void validateOutboundUrl(String url) {
+        if (securityProperties.isStrictExternalOnly()) {
+            UrlSafetyValidator.validateExternalUrl(url);
+        } else {
+            UrlSafetyValidator.validateControlledEndpointUrl(url);
+        }
+    }
+
+    private int clampTimeoutMs(Integer rawTimeoutMs, int fallback) {
+        if (rawTimeoutMs == null || rawTimeoutMs <= 0) {
+            return fallback;
+        }
+        int clamped = SafeOutboundHttpClient.clampTimeout(rawTimeoutMs);
+        return Math.min(clamped, securityProperties.getMaxTimeoutMs());
+    }
+
+    private boolean isVisibleToUser(UserContext user, UUID recordOrgId, String recordCreator) {
+        if (user == null || user.canAccessAllOrgs()) {
+            return true;
+        }
+        if (user.effectiveDataScope() == DataScopeType.SELF) {
+            boolean sameUser = Objects.equals(recordCreator, operatorName(user))
+                    || Objects.equals(recordCreator, user.userId());
+            boolean sameOrg = recordOrgId == null || Objects.equals(recordOrgId, user.activeOrgUuid());
+            return sameUser && sameOrg;
+        }
+        return recordOrgId == null || user.allowedOrgUuids().contains(recordOrgId);
+    }
+
+    private void applyEndpointDataScope(UserContext user, LambdaQueryWrapper<IntEndpointEntity> wrapper) {
+        if (user == null || user.canAccessAllOrgs()) {
+            return;
+        }
+        if (user.effectiveDataScope() == DataScopeType.SELF) {
+            wrapper.and(w -> w.eq(IntEndpointEntity::getCreatedBy, operatorName(user))
+                    .or().eq(IntEndpointEntity::getCreatedBy, user.userId()));
+            UUID activeOrg = user.activeOrgUuid();
+            if (activeOrg != null) {
+                wrapper.and(w -> w.isNull(IntEndpointEntity::getOrgId).or().eq(IntEndpointEntity::getOrgId, activeOrg));
+            }
+            return;
+        }
+        Set<UUID> allowed = user.allowedOrgUuids();
+        if (allowed.isEmpty()) {
+            wrapper.isNull(IntEndpointEntity::getOrgId);
+        } else {
+            wrapper.and(w -> w.isNull(IntEndpointEntity::getOrgId).or().in(IntEndpointEntity::getOrgId, allowed));
+        }
+    }
+
+    private void applyLogDataScope(UserContext user, LambdaQueryWrapper<IntInvokeLogEntity> wrapper) {
+        if (user == null || user.canAccessAllOrgs()) {
+            return;
+        }
+        if (user.effectiveDataScope() == DataScopeType.SELF) {
+            wrapper.and(w -> w.eq(IntInvokeLogEntity::getCreatedBy, operatorName(user))
+                    .or().eq(IntInvokeLogEntity::getCreatedBy, user.userId()));
+            UUID activeOrg = user.activeOrgUuid();
+            if (activeOrg != null) {
+                wrapper.and(w -> w.isNull(IntInvokeLogEntity::getOrgId).or().eq(IntInvokeLogEntity::getOrgId, activeOrg));
+            }
+            return;
+        }
+        Set<UUID> allowed = user.allowedOrgUuids();
+        if (allowed.isEmpty()) {
+            wrapper.isNull(IntInvokeLogEntity::getOrgId);
+        } else {
+            wrapper.and(w -> w.isNull(IntInvokeLogEntity::getOrgId).or().in(IntInvokeLogEntity::getOrgId, allowed));
         }
     }
 
@@ -657,6 +805,23 @@ public class IntegrationServiceImpl implements IntegrationService {
             log.warn("Failed to serialize integration JSON: {}", ex.getMessage());
             return "{}";
         }
+    }
+
+    private String sanitizeJsonOrTruncate(String raw, int maxLen) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("{") && trimmed.length() <= maxLen * 2) {
+            try {
+                Map<String, Object> parsed = objectMapper.readValue(
+                        trimmed, new TypeReference<LinkedHashMap<String, Object>>() {});
+                return truncate(writeJsonSafe(AuditSanitizer.sanitizeMap(parsed)), maxLen);
+            } catch (Exception ex) {
+                log.debug("Payload is not a standard JSON object for sanitization: {}", ex.getMessage());
+            }
+        }
+        return truncate(raw, maxLen);
     }
 
     private String truncate(String s, int maxLen) {

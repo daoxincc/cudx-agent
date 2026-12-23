@@ -335,7 +335,11 @@
                         <!-- 匹配你项目的 JDK 21 -->
                         <image>eclipse-temurin:21-jre-alpine</image>
                         <platforms>
-                            <!-- 如果 Oracle 服务器是 ARM64 就留 arm64；如果是 x86 改成 amd64 -->
+                            <!-- 同时构建 amd64 与 arm64 多架构镜像清单，兼容 x86_64 开发机与 ARM64 云服务器 -->
+                            <platform>
+                                <architecture>amd64</architecture>
+                                <os>linux</os>
+                            </platform>
                             <platform>
                                 <architecture>arm64</architecture>
                                 <os>linux</os>

@@ -53,6 +53,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 统一无状态 AI 能力同步执行服务实现。
@@ -166,7 +172,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         BusinessIntegrationToolFactory.ToolBuildResult bizTools = BusinessIntegrationToolFactory.ToolBuildResult.EMPTY;
         if (enableTools && modelCfg.supportsToolCalling() && !plan.toolCodes().isEmpty()) {
             Set<String> userRoles = userCtx != null && userCtx.roles() != null ? userCtx.roles() : Set.of();
-            boolean isAdmin = userCtx == null || userCtx.admin();
+            boolean isAdmin = userCtx != null && userCtx.admin();
             bizTools = businessToolFactory.buildTools(new BusinessIntegrationToolFactory.ToolBuildContext(
                     tenantId, runId, refId, plan.agentCode(), actorId, actorName, traceId,
                     plan.toolCodes(), userRoles, isAdmin, null, toolCalls::add));
@@ -188,7 +194,8 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
             if (!bizTools.callbacks().isEmpty()) {
                 spec = spec.toolCallbacks(bizTools.callbacks());
             }
-            ChatResponse response = spec.call().chatResponse();
+            ChatClient.ChatClientRequestSpec finalSpec = spec;
+            ChatResponse response = executeWithTimeout(finalSpec, 120L);
             long durationMs = System.currentTimeMillis() - startMs;
 
             String content = extractContent(response);
@@ -259,6 +266,39 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                     modelCfg, plan.promptVersion(), promptRisk, 0L, 0L,
                     0L, BigDecimal.ZERO, durationMs, false, errMsg, finalUserPrompt, null));
             throw new BusinessException(500, "AI 能力执行失败：" + errMsg);
+        }
+    }
+
+    /**
+     * 在透传上下文的虚拟线程中执行同步模型调用并强制约束最大超时，防止模型挂起拖死上游工作流线程。
+     *
+     * @param spec           Spring AI 请求规格
+     * @param timeoutSeconds 最大允许等待秒数
+     * @return 模型响应
+     */
+    private ChatResponse executeWithTimeout(ChatClient.ChatClientRequestSpec spec, long timeoutSeconds) {
+        try (ExecutorService executor = Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("cudx-ai-sync-call-", 0).factory())) {
+            CompletableFuture<ChatResponse> future = CompletableFuture.supplyAsync(
+                    UserContextHolder.wrapSupplier(() -> spec.call().chatResponse()),
+                    executor
+            );
+            try {
+                return future.get(timeoutSeconds, TimeUnit.SECONDS);
+            } catch (TimeoutException ex) {
+                future.cancel(true);
+                throw new BusinessException(504, "AI 模型执行超时（超过 " + timeoutSeconds + " 秒）");
+            } catch (InterruptedException ex) {
+                future.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new BusinessException(499, "AI 模型执行已中断");
+            } catch (ExecutionException ex) {
+                Throwable cause = ex.getCause();
+                if (cause instanceof RuntimeException re) {
+                    throw re;
+                }
+                throw new BusinessException(500, cause != null ? cause.getMessage() : "AI 模型执行异常");
+            }
         }
     }
 

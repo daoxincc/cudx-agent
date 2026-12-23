@@ -7,9 +7,11 @@ import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 
 /**
- * 系统管理 RBAC 服务（{@code cudx-system-service}）声明式 HTTP 接口客户端。
+ * 系统管理 RBAC 服务（{@code cudx-system-service}）内部声明式 HTTP 接口客户端。
+ * <p>
+ * 路径归属于 {@code /api/v1/system/internal/**}，已在网关层禁止外部直接访问。
  */
-@HttpExchange("http://cudx-system-service/api/v1/roles")
+@HttpExchange("http://cudx-system-service/api/v1/system/internal/auth/roles")
 public interface SystemRbacClient {
 
     /**

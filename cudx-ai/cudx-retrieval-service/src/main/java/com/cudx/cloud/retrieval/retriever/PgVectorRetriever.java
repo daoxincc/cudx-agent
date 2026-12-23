@@ -38,9 +38,10 @@ public class PgVectorRetriever implements Retriever {
 
     private final EmbeddingClient embeddingClient;
     private final DocumentChunkMapper chunkMapper;
-    private final ExecutorService groupExecutor = Executors.newThreadPerTaskExecutor(
+    private final ExecutorService rawGroupExecutor = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("cudx-rag-vec-group-", 0).factory()
     );
+    private final ExecutorService groupExecutor = UserContextHolder.wrapExecutor(rawGroupExecutor);
 
     /**
      * 构造语义向量召回器。
@@ -56,7 +57,7 @@ public class PgVectorRetriever implements Retriever {
     /** 容器销毁时优雅关闭虚拟线程执行器。 */
     @PreDestroy
     public void shutdown() {
-        groupExecutor.shutdown();
+        rawGroupExecutor.shutdown();
     }
 
     @Override

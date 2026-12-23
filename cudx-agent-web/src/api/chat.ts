@@ -35,31 +35,24 @@ export const chatApi = {
     request<void>(`/api/v1/sessions/${sessionId}/model`, { method: 'PATCH', body: JSON.stringify({ modelId }) }),
   deleteSession: (id: string) => request<void>(`/api/v1/sessions/${id}`, { method: 'DELETE' }),
   listMessages: (sessionId: string) => request<any[]>(`/api/v1/sessions/${sessionId}/messages`),
-  cancelRun: (runId: string) => request<void>(`/api/v1/chat/${runId}/cancel`, { method: 'POST' })
+  cancelRun: (runId: string) => request<void>(`/api/v1/chat/${runId}/cancel`, { method: 'POST' }),
+  submitToolApprovalDecision: (approvalId: string, approved: boolean, reason?: string) =>
+    request<void>(`/api/v1/chat/tool-approvals/${encodeURIComponent(approvalId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ approved, reason })
+    })
 }
 
-export async function streamChat(
-  payload: ChatStreamPayload,
-  onEvent: (event: string, data: any) => void,
-  signal?: AbortSignal
+const MAX_SSE_RECONNECT_ATTEMPTS = 3
+
+/** 读取单个 SSE 响应流，持续追踪事件序号与 runId，返回是否已收到终态事件。 */
+async function consumeSseResponse(
+  res: Response,
+  state: { runId: string; lastEventId: number; reachedTerminal: boolean },
+  onEvent: (event: string, data: any) => void
 ) {
-  const url = '/api/v1/chat/stream'
-  const res = await executeFetch(url, {
-    method: 'POST',
-    timeoutMs: 0,
-    headers: buildAuthHeaders({
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream'
-    }),
-    body: JSON.stringify(payload),
-    signal,
-    errorMessage: '对话流连接失败，请稍后重试'
-  })
-  if (!res.ok) {
-    await throwHttpError(res, url, { errorMessage: '对话流请求失败，请稍后重试' })
-  }
   if (!res.body) {
-    throw handleApiError(new ApiError('响应流为空，请稍后重试', res.status, res.status, 'SERVER', undefined, url))
+    throw new ApiError('响应流为空，请稍后重试', res.status, res.status, 'SERVER')
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder('utf-8')
@@ -77,17 +70,102 @@ export async function streamChat(
       const line = rawLine.trimEnd()
       if (line === '') {
         currentEvent = 'message'
+      } else if (line.startsWith(':')) {
+        // 服务端心跳注释帧，忽略即可
+      } else if (line.startsWith('id:')) {
+        const parsedId = Number(line.slice(3).trim())
+        if (Number.isFinite(parsedId) && parsedId > state.lastEventId) {
+          state.lastEventId = parsedId
+        }
       } else if (line.startsWith('event:')) {
         currentEvent = line.slice(6).trim()
       } else if (line.startsWith('data:')) {
         const rawData = line.slice(5).trim()
         if (!rawData) continue
+        let parsed: any
         try {
-          onEvent(currentEvent, JSON.parse(rawData))
+          parsed = JSON.parse(rawData)
         } catch {
-          onEvent(currentEvent, { raw: rawData })
+          parsed = { raw: rawData }
         }
+        if (currentEvent === 'ack' && parsed?.runId) {
+          state.runId = String(parsed.runId)
+        }
+        if (currentEvent === 'done' || currentEvent === 'cancelled' || currentEvent === 'error') {
+          state.reachedTerminal = true
+        }
+        onEvent(currentEvent, parsed)
       }
     }
+  }
+}
+
+export async function streamChat(
+  payload: ChatStreamPayload,
+  onEvent: (event: string, data: any) => void,
+  signal?: AbortSignal
+) {
+  const url = '/api/v1/chat/stream'
+  const state = { runId: '', lastEventId: 0, reachedTerminal: false }
+
+  const res = await executeFetch(url, {
+    method: 'POST',
+    timeoutMs: 0,
+    headers: buildAuthHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream'
+    }),
+    body: JSON.stringify(payload),
+    signal,
+    errorMessage: '对话流连接失败，请稍后重试'
+  })
+  if (!res.ok) {
+    await throwHttpError(res, url, { errorMessage: '对话流请求失败，请稍后重试' })
+  }
+  if (!res.body) {
+    throw handleApiError(new ApiError('响应流为空，请稍后重试', res.status, res.status, 'SERVER', undefined, url))
+  }
+
+  try {
+    await consumeSseResponse(res, state, onEvent)
+  } catch (err) {
+    if (signal?.aborted || state.reachedTerminal || !state.runId) {
+      throw err
+    }
+    // 意外断网时按 runId + Last-Event-ID 指数退避续传（最多 3 次）
+    let lastError: unknown = err
+    for (let attempt = 1; attempt <= MAX_SSE_RECONNECT_ATTEMPTS; attempt++) {
+      if (signal?.aborted || state.reachedTerminal) {
+        return
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1000))
+      if (signal?.aborted) {
+        return
+      }
+      const reconnectUrl = `/api/v1/chat/${encodeURIComponent(state.runId)}/stream?lastEventId=${state.lastEventId}`
+      try {
+        const retryRes = await executeFetch(reconnectUrl, {
+          method: 'GET',
+          timeoutMs: 0,
+          headers: buildAuthHeaders({
+            Accept: 'text/event-stream',
+            'Last-Event-ID': String(state.lastEventId)
+          }),
+          signal,
+          silent: true
+        })
+        if (!retryRes.ok) {
+          lastError = new ApiError('重连对话流失败', retryRes.status, retryRes.status, 'SERVER', undefined, reconnectUrl)
+          continue
+        }
+        await consumeSseResponse(retryRes, state, onEvent)
+        if (state.reachedTerminal) {
+          return
+        }
+      } catch (retryErr) {
+        lastError = retryErr
+      }
+    }
+    throw lastError
   }
 }

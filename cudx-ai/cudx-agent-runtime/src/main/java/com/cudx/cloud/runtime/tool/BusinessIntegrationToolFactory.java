@@ -12,12 +12,15 @@ import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.runtime.dto.AiToolCallRecord;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.DefaultToolDefinition;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -51,23 +54,35 @@ public class BusinessIntegrationToolFactory {
     private final AgentAppInternalClient agentAppInternalClient;
     private final AuditReporter auditReporter;
     private final ObjectMapper objectMapper;
+    private final ToolExecutionGuard toolExecutionGuard;
 
     /**
-     * 构造业务接口动态工具工厂。
-     *
-     * @param integrationClient      集成中心声明式内部客户端
-     * @param agentAppInternalClient 控制面资产授权内部客户端
-     * @param auditReporter          审计事件上报器
-     * @param objectMapper           JSON 序列化工具
+     * 兼容构造方法（默认使用本地幂等与审批守护器，供单元测试直接实例化）。
      */
     public BusinessIntegrationToolFactory(IntegrationClient integrationClient,
                                           AgentAppInternalClient agentAppInternalClient,
                                           AuditReporter auditReporter,
                                           ObjectMapper objectMapper) {
+        this(integrationClient, agentAppInternalClient, auditReporter, objectMapper,
+                ToolExecutionGuard.localDefault(objectMapper));
+    }
+
+    /**
+     * Spring 自动装配构造方法，注入工具幂等与高危审批守护器。
+     */
+    @Autowired
+    public BusinessIntegrationToolFactory(IntegrationClient integrationClient,
+                                          AgentAppInternalClient agentAppInternalClient,
+                                          AuditReporter auditReporter,
+                                          ObjectMapper objectMapper,
+                                          ToolExecutionGuard toolExecutionGuard) {
         this.integrationClient = integrationClient;
         this.agentAppInternalClient = agentAppInternalClient;
         this.auditReporter = auditReporter;
         this.objectMapper = objectMapper;
+        this.toolExecutionGuard = toolExecutionGuard != null
+                ? toolExecutionGuard
+                : ToolExecutionGuard.localDefault(objectMapper);
     }
 
     /**
@@ -158,7 +173,7 @@ public class BusinessIntegrationToolFactory {
         return new ToolBuildResult(callbacks, authorized);
     }
 
-    /** 为单个外部业务接口构建 Spring AI ToolCallback。 */
+    /** 为单个外部业务接口构建 Spring AI ToolCallback（捕获并透传调用方用户上下文）。 */
     private ToolCallback createToolCallback(IntegrationEndpointSummary ep, ToolBuildContext ctx) {
         String toolName = toSafeToolName(ep.endpointCode());
         String description = buildToolDescription(ep);
@@ -168,6 +183,7 @@ public class BusinessIntegrationToolFactory {
                 .description(description)
                 .inputSchema(inputSchema)
                 .build();
+        UserContext callerContext = UserContextHolder.get();
 
         return new ToolCallback() {
             @Override
@@ -177,7 +193,11 @@ public class BusinessIntegrationToolFactory {
 
             @Override
             public String call(String toolInput) {
-                return executeEndpointTool(ep, toolName, toolInput, ctx);
+                if (callerContext == null) {
+                    return executeEndpointTool(ep, toolName, toolInput, ctx);
+                }
+                return UserContextHolder.runWith(callerContext,
+                        () -> executeEndpointTool(ep, toolName, toolInput, ctx));
             }
         };
     }
@@ -198,6 +218,31 @@ public class BusinessIntegrationToolFactory {
 
         Map<String, Object> params = parseToolInput(toolInput);
         AuditRiskLevel riskLevel = resolveToolRiskLevel(ep.httpMethod());
+
+        // 写工具幂等防重与高危操作 HITL 人工审批前置拦截
+        ToolExecutionGuard.GuardCheckResult guard = toolExecutionGuard.beforeExecute(
+                new ToolExecutionGuard.ToolGuardContext(
+                        ctx.tenantId(), ctx.runId(), ctx.sessionId(), ctx.actorId(),
+                        ep.endpointCode(), ep.endpointName(), ep.httpMethod(), params
+                ));
+        if (!guard.shouldExecute()) {
+            long durationMs = System.currentTimeMillis() - startMs;
+            String shortCircuit = guard.shortCircuitOutput();
+            emitStep(ctx.onThoughtStep(), Map.of(
+                    "stepId", stepId,
+                    "type", "TOOL",
+                    "title", "业务接口受控拦截/幂等复用: " + ep.endpointName(),
+                    "status", "SUCCESS"
+            ));
+            recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
+                    ep.endpointCode(), true, durationMs, truncate(shortCircuit, 300)));
+            reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, shortCircuit, true, durationMs, riskLevel, null));
+            return shortCircuit;
+        }
+
+        Map<String, String> extraHeaders = (guard.idempotencyKey() != null && !guard.idempotencyKey().isBlank())
+                ? Map.of("Idempotency-Key", guard.idempotencyKey())
+                : null;
         try {
             IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
                     ctx.tenantId(),
@@ -205,13 +250,14 @@ public class BusinessIntegrationToolFactory {
                     IntegrationCallerModule.AGENT.name(),
                     ctx.runId(),
                     params,
-                    null
+                    extraHeaders
             );
             R<IntegrationInvokeResponse> resp = integrationClient.invoke(invokeReq);
             long durationMs = System.currentTimeMillis() - startMs;
             IntegrationInvokeResponse data = resp != null ? resp.data() : null;
             boolean ok = data != null && data.success();
             String formattedOutput = formatInvokeResult(ep, data);
+            toolExecutionGuard.afterExecute(guard.recordId(), ok, formattedOutput);
 
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
@@ -229,6 +275,7 @@ public class BusinessIntegrationToolFactory {
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - startMs;
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            toolExecutionGuard.afterExecute(guard.recordId(), false, errMsg);
             log.warn("Business tool '{}' execution failed: {}", ep.endpointCode(), errMsg);
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
@@ -240,7 +287,7 @@ public class BusinessIntegrationToolFactory {
                     ep.endpointCode(), false, durationMs, truncate(errMsg, 300)));
             reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, null, false, durationMs,
                     AuditRiskLevel.HIGH, errMsg));
-            return "业务接口「" + ep.endpointName() + "」调用失败：" + errMsg;
+            return "业务接口「" + ep.endpointName() + "」调用失败，请稍后重试或联系管理员检查接口状态";
         }
     }
 
@@ -291,12 +338,22 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
-    /** 校验当前用户角色是否满足工具资产白名单限制。 */
-    private boolean isRoleAuthorized(IntegrationEndpointSummary ep,
-                                     Map<String, List<String>> grantMap,
-                                     Set<String> userRoles,
-                                     boolean isAdmin) {
-        if (isAdmin || grantMap == null || grantMap.isEmpty()) {
+    /**
+     * 校验当前用户角色是否满足工具资产白名单限制。
+     * <p>
+     * 采用 Fail-Closed 策略：当授权映射拉取失败（{@code grantMap == null}）时，非管理员一律拒绝挂载。
+     */
+    boolean isRoleAuthorized(IntegrationEndpointSummary ep,
+                             Map<String, List<String>> grantMap,
+                             Set<String> userRoles,
+                             boolean isAdmin) {
+        if (isAdmin) {
+            return true;
+        }
+        if (grantMap == null) {
+            return false;
+        }
+        if (grantMap.isEmpty()) {
             return true;
         }
         List<String> granted = grantMap.get(ep.endpointCode());
@@ -323,14 +380,18 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
-    /** 拉取租户 TOOL 类型角色授权映射（失败按空处理，不阻断正常已绑定接口）。 */
+    /** 拉取租户 TOOL 类型角色授权映射（查询失败返回 {@code null} 触发 Fail-Closed 拦截）。 */
     private Map<String, List<String>> fetchToolGrantMap(String tenantId) {
         try {
             R<Map<String, List<String>>> resp = agentAppInternalClient.listAssetGrantMap(AssetType.TOOL.name(), tenantId);
-            return resp != null && resp.data() != null ? resp.data() : Map.of();
+            if (resp == null || resp.data() == null) {
+                return Map.of();
+            }
+            return resp.data();
         } catch (Exception ex) {
-            log.warn("查询业务工具角色授权映射失败: tenantId={}, reason={}", tenantId, ex.getMessage());
-            return Map.of();
+            log.warn("查询业务工具角色授权映射失败，按 Fail-Closed 策略拒绝非管理员挂载: tenantId={}, reason={}",
+                    tenantId, ex.getMessage());
+            return null;
         }
     }
 

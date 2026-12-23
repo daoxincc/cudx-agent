@@ -20,6 +20,8 @@ public class IntInvokeLogEntity {
 
     private String tenantId;
 
+    private UUID orgId;
+
     private UUID systemId;
 
     private String systemCode;

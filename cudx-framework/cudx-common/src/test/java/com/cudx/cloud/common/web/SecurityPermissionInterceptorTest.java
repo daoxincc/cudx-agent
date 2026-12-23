@@ -6,6 +6,7 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -18,9 +19,13 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 
 import java.lang.reflect.Method;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -131,6 +136,37 @@ class SecurityPermissionInterceptorTest {
 
         MockHttpServletRequest allowedReq = authenticatedRequest("audit:log:read");
         assertTrue(interceptor.preHandle(allowedReq, new MockHttpServletResponse(), handler));
+    }
+
+    @Test
+    @DisplayName("启用内部签名校验后，拒绝无签名或伪造 X-User-Admin 的直连请求，放行合法签名请求")
+    void preHandle_enforcesInternalAuthSignature() throws Exception {
+        Clock clock = Clock.fixed(Instant.ofEpochSecond(1_760_000_000L), ZoneOffset.UTC);
+        InternalAuthSigner signer = new InternalAuthSigner(true, "secret-for-interceptor-test", 300L, clock);
+        SecurityPermissionInterceptor signedInterceptor = new SecurityPermissionInterceptor(signer);
+        HandlerMethod protectedHandler = handlerOf(DemoController.class, "requireAny");
+
+        // 1. 伪造管理员直连请求（无签名）应被降级为未认证并抛出 401
+        MockHttpServletRequest spoofedReq = new MockHttpServletRequest("POST", "/api/v1/demo/any");
+        spoofedReq.addHeader(AuthHeaderConstants.HEADER_USER_ID, "evil-admin");
+        spoofedReq.addHeader(AuthHeaderConstants.HEADER_USER_ADMIN, "true");
+        spoofedReq.addHeader(AuthHeaderConstants.HEADER_TENANT_ID, "default");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> signedInterceptor.preHandle(spoofedReq, new MockHttpServletResponse(), protectedHandler));
+        assertEquals(401, ex.getCode());
+        assertFalse(UserContextHolder.get().isAuthenticated());
+        assertNull(UserContextHolder.get().tenantId());
+
+        // 2. 附加合法内部签名后放行
+        MockHttpServletRequest validReq = authenticatedRequest("sys:user:read");
+        InternalAuthSigner.SignedToken token = signer.sign(validReq::getHeader);
+        validReq.addHeader(AuthHeaderConstants.HEADER_INTERNAL_TS, token.timestamp());
+        validReq.addHeader(AuthHeaderConstants.HEADER_INTERNAL_SIG, token.signature());
+
+        assertTrue(signedInterceptor.preHandle(validReq, new MockHttpServletResponse(), protectedHandler));
+        assertTrue(UserContextHolder.get().isAuthenticated());
+        assertEquals("u-1", UserContextHolder.get().userId());
     }
 
     private MockHttpServletRequest authenticatedRequest(String permissions) {

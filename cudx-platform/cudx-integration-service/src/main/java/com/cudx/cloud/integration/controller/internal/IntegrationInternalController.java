@@ -5,6 +5,9 @@ import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.integration.service.IntegrationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 外部接口集成中心内部微服务调用控制器（网关已屏蔽外部直连）。
@@ -34,7 +38,16 @@ public class IntegrationInternalController {
     @Operation(summary = "内部微服务代理调用外部接口")
     @PostMapping("/invoke")
     public R<IntegrationInvokeResponse> invoke(@RequestBody IntegrationInvokeRequest request) {
-        return R.ok(integrationService.invoke(request, "internal-service"));
+        UserContext ctx = UserContextHolder.get();
+        String operator = "internal-service";
+        if (ctx != null && ctx.isAuthenticated()) {
+            if (request != null && request.tenantId() != null && !request.tenantId().isBlank()
+                    && !Objects.equals(ctx.tenantId(), request.tenantId().trim())) {
+                throw BusinessException.forbidden("内部代理调用租户上下文不一致");
+            }
+            operator = (ctx.username() != null && !ctx.username().isBlank()) ? ctx.username() : ctx.userId();
+        }
+        return R.ok(integrationService.invoke(request, operator));
     }
 
     @Operation(summary = "查询指定租户启用中的外部接口摘要列表")

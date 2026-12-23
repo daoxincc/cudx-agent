@@ -21,6 +21,8 @@ public class IntSystemEntity {
 
     private String tenantId;
 
+    private UUID orgId;
+
     private String systemCode;
 
     private String systemName;

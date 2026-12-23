@@ -1,37 +1,45 @@
 package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.SafeOutboundHttpClient;
+import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntEndpointEntity;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Duration;
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * 标准 HTTP REST 协议适配器（支持 JSON/Form 模板插值、业务成功判定与字段路径提取）。
+ * 标准 HTTP REST 协议适配器（支持安全出站防 SSRF、禁重定向、JSON 防注入模板插值、响应体上限与字段路径提取）。
  */
 @Slf4j
 @Component
 public class RestProtocolAdapter implements ProtocolAdapter {
 
     private final ObjectMapper objectMapper;
+    private final IntegrationSecurityProperties securityProperties;
+    private final SafeOutboundHttpClient httpClient;
 
-    public RestProtocolAdapter(ObjectMapper objectMapper) {
+    /**
+     * 构造 REST 协议适配器。
+     *
+     * @param objectMapper       JSON 序列化器
+     * @param securityProperties 集成安全出站配置
+     */
+    public RestProtocolAdapter(ObjectMapper objectMapper, IntegrationSecurityProperties securityProperties) {
         this.objectMapper = objectMapper;
+        this.securityProperties = securityProperties;
+        this.httpClient = new SafeOutboundHttpClient();
     }
 
     @Override
@@ -49,89 +57,114 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         String methodStr = endpoint.getHttpMethod() != null && !endpoint.getHttpMethod().isBlank()
                 ? endpoint.getHttpMethod().trim().toUpperCase(Locale.ROOT)
                 : "POST";
-        HttpMethod method = HttpMethod.valueOf(methodStr);
 
-        String requestUrl = buildUrl(ctx, params);
-        Map<String, String> headers = buildHeaders(endpoint, ctx.auth().headers(), ctx.extraHeaders(), params);
-        String renderedBody = TemplateRenderUtil.render(endpoint.getBodyTemplate(), params);
+        String requestUrl = buildSafeUrl(ctx, params);
+        Map<String, String> headers = buildSafeHeaders(endpoint, ctx.auth().headers(), ctx.extraHeaders(), params);
+        String contentType = headers.getOrDefault("Content-Type", MediaType.APPLICATION_JSON_VALUE);
+        boolean isJsonBody = contentType.toLowerCase(Locale.ROOT).contains("json");
+        String renderedBody = isJsonBody
+                ? TemplateRenderUtil.renderJson(endpoint.getBodyTemplate(), params)
+                : TemplateRenderUtil.render(endpoint.getBodyTemplate(), params);
+
+        if (!renderedBody.isBlank() && ("POST".equals(methodStr) || "PUT".equals(methodStr) || "PATCH".equals(methodStr))) {
+            headers.putIfAbsent("Content-Type", contentType);
+        }
 
         int timeoutMs = resolveTimeoutMs(system, endpoint);
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofMillis(Math.min(timeoutMs, 10000)));
-        factory.setReadTimeout(Duration.ofMillis(timeoutMs));
-        RestClient client = RestClient.builder().requestFactory(factory).build();
+        SafeOutboundHttpClient.OutboundRequest outboundReq = new SafeOutboundHttpClient.OutboundRequest(
+                requestUrl,
+                methodStr,
+                headers,
+                renderedBody,
+                timeoutMs,
+                securityProperties.isStrictExternalOnly(),
+                securityProperties.getMaxResponseBytes()
+        );
 
         try {
-            RestClient.RequestBodySpec spec = client.method(method).uri(requestUrl);
-            headers.forEach(spec::header);
-            if (!renderedBody.isBlank() && (method == HttpMethod.POST || method == HttpMethod.PUT || method == HttpMethod.PATCH)) {
-                String contentType = headers.getOrDefault("Content-Type", MediaType.APPLICATION_JSON_VALUE);
-                spec.contentType(MediaType.parseMediaType(contentType)).body(renderedBody);
-            }
-
-            ResponseEntity<String> response = spec.retrieve().toEntity(String.class);
-            int statusCode = response.getStatusCode().value();
-            String responseBody = response.getBody() != null ? response.getBody() : "";
+            SafeOutboundHttpClient.OutboundResponse response = httpClient.execute(outboundReq);
+            int statusCode = response.statusCode();
+            String responseBody = response.body() != null ? response.body() : "";
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+
+            if (statusCode >= 300 && statusCode < 400) {
+                return new ProtocolExecutionResult(
+                        false, statusCode, requestUrl, methodStr, headers, renderedBody,
+                        responseBody, Map.of(), "外部接口返回重定向（HTTP " + statusCode + "），出于安全策略已禁止自动跳转", durationMs
+                );
+            }
 
             Map<String, Object> jsonRoot = tryParseJsonObject(responseBody);
             boolean bizOk = evaluateSuccessRule(statusCode, jsonRoot, endpoint.getSuccessRule());
             Map<String, Object> extracted = extractFields(jsonRoot, endpoint.getExtractRules());
-            String errorMsg = bizOk ? "" : "业务成功判定未通过（HTTP " + statusCode + "）";
+            String errorMsg = bizOk
+                    ? ""
+                    : (statusCode < 200 || statusCode >= 300
+                    ? "外部接口返回异常状态（HTTP " + statusCode + "）"
+                    : "业务成功判定未通过（HTTP " + statusCode + "）");
 
             return new ProtocolExecutionResult(
                     bizOk, statusCode, requestUrl, methodStr, headers, renderedBody,
                     responseBody, extracted, errorMsg, durationMs
             );
-        } catch (RestClientResponseException ex) {
+        } catch (BusinessException ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
             return new ProtocolExecutionResult(
-                    false, ex.getStatusCode().value(), requestUrl, methodStr, headers, renderedBody,
-                    ex.getResponseBodyAsString(), Map.of(),
-                    "HTTP " + ex.getStatusCode().value() + ": " + ex.getStatusText(), durationMs
+                    false, 0, requestUrl, methodStr, headers, renderedBody,
+                    "", Map.of(), ex.getMessage(), durationMs
+            );
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+            return new ProtocolExecutionResult(
+                    false, 0, requestUrl, methodStr, headers, renderedBody,
+                    "", Map.of(), "外部 REST 接口调用已取消", durationMs
             );
         } catch (Exception ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
             log.warn("REST call failed for endpoint {}: {}", endpoint.getEndpointCode(), ex.getMessage());
             return new ProtocolExecutionResult(
                     false, 0, requestUrl, methodStr, headers, renderedBody,
-                    "", Map.of(), ex.getMessage() != null ? ex.getMessage() : "外部 REST 接口调用异常", durationMs
+                    "", Map.of(), "外部 REST 接口调用超时或网络不可达", durationMs
             );
         }
     }
 
-    private String buildUrl(ProtocolExecutionContext ctx, Map<String, Object> params) {
-        String baseUrl = ctx.system().getBaseUrl();
-        String pathTemplate = ctx.endpoint().getPath();
-        String queryTemplateJson = ctx.endpoint().getQueryTemplate();
-        Map<String, String> authQuery = ctx.auth().queryParams();
-        String cleanBase = baseUrl != null ? baseUrl.trim() : "";
-        String renderedPath = TemplateRenderUtil.render(pathTemplate, params).trim();
+    /**
+     * 安全拼接目标 URL：严禁接口路径插值覆盖基础主机地址或发起路径穿越。
+     */
+    String buildSafeUrl(ProtocolExecutionContext ctx, Map<String, Object> params) {
+        String cleanBase = ctx.system().getBaseUrl() != null ? ctx.system().getBaseUrl().trim() : "";
+        String renderedPath = TemplateRenderUtil.render(ctx.endpoint().getPath(), params).trim();
+        assertSafeRelativePath(renderedPath);
+
         String fullUrl;
-        if (renderedPath.startsWith("http://") || renderedPath.startsWith("https://")) {
-            fullUrl = renderedPath;
+        if (cleanBase.endsWith("/") && renderedPath.startsWith("/")) {
+            fullUrl = cleanBase.substring(0, cleanBase.length() - 1) + renderedPath;
+        } else if (!cleanBase.endsWith("/") && !renderedPath.isEmpty() && !renderedPath.startsWith("/")) {
+            fullUrl = cleanBase + "/" + renderedPath;
         } else {
-            if (cleanBase.endsWith("/") && renderedPath.startsWith("/")) {
-                fullUrl = cleanBase.substring(0, cleanBase.length() - 1) + renderedPath;
-            } else if (!cleanBase.endsWith("/") && !renderedPath.isEmpty() && !renderedPath.startsWith("/")) {
-                fullUrl = cleanBase + "/" + renderedPath;
-            } else {
-                fullUrl = cleanBase + renderedPath;
-            }
+            fullUrl = cleanBase + renderedPath;
         }
 
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(fullUrl);
-        Map<String, String> queryMap = parseStringMap(queryTemplateJson);
+        Map<String, String> queryMap = parseStringMap(ctx.endpoint().getQueryTemplate());
         for (Map.Entry<String, String> entry : queryMap.entrySet()) {
             builder.queryParam(entry.getKey(), TemplateRenderUtil.render(entry.getValue(), params));
         }
+        Map<String, String> authQuery = ctx.auth().queryParams();
         if (authQuery != null) {
             authQuery.forEach(builder::queryParam);
         }
-        return builder.build(false).toUriString();
+        String finalUrl = builder.build(false).toUriString();
+        assertSameAuthority(cleanBase, finalUrl);
+        return finalUrl;
     }
 
-    private Map<String, String> buildHeaders(
+    /**
+     * 安全合并请求头：禁止外部额外请求头覆盖系统认证头或注入内部身份头。
+     */
+    Map<String, String> buildSafeHeaders(
             IntEndpointEntity endpoint,
             Map<String, String> authHeaders,
             Map<String, String> extraHeaders,
@@ -143,15 +176,57 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         }
         Map<String, String> tplHeaders = parseStringMap(endpoint.getHeadersTemplate());
         for (Map.Entry<String, String> entry : tplHeaders.entrySet()) {
-            headers.put(entry.getKey(), TemplateRenderUtil.render(entry.getValue(), params));
+            if (!isForbiddenOverrideHeader(entry.getKey())) {
+                headers.put(entry.getKey(), TemplateRenderUtil.render(entry.getValue(), params));
+            }
         }
+        if (extraHeaders != null) {
+            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                if (!isForbiddenOverrideHeader(entry.getKey())) {
+                    headers.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        // 系统认证头最后写入，保证绝不被模板或调试 extraHeaders 覆盖
         if (authHeaders != null) {
             headers.putAll(authHeaders);
         }
-        if (extraHeaders != null) {
-            headers.putAll(extraHeaders);
-        }
         return headers;
+    }
+
+    static void assertSafeRelativePath(String renderedPath) {
+        if (renderedPath == null || renderedPath.isEmpty()) {
+            return;
+        }
+        String lower = renderedPath.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")
+                || lower.startsWith("//") || lower.contains("://")
+                || renderedPath.contains("@") || renderedPath.contains("..")) {
+            throw BusinessException.badRequest("接口路径不允许覆盖目标主机地址或包含非法路径字符");
+        }
+    }
+
+    static void assertSameAuthority(String baseUrl, String finalUrl) {
+        URI baseUri = URI.create(baseUrl);
+        URI targetUri = URI.create(finalUrl);
+        if (!Objects.equals(baseUri.getScheme(), targetUri.getScheme())
+                || !Objects.equals(baseUri.getHost(), targetUri.getHost())
+                || baseUri.getPort() != targetUri.getPort()) {
+            throw BusinessException.badRequest("最终请求目标与外部系统基础地址不一致，已拒绝执行");
+        }
+    }
+
+    static boolean isForbiddenOverrideHeader(String headerName) {
+        if (headerName == null || headerName.isBlank()) {
+            return true;
+        }
+        String lower = headerName.trim().toLowerCase(Locale.ROOT);
+        return lower.startsWith("x-user-")
+                || lower.equals("x-tenant-id")
+                || lower.startsWith("x-org-")
+                || lower.equals("x-data-scope")
+                || lower.equals("x-allowed-org-ids")
+                || lower.startsWith("x-internal-");
     }
 
     private Map<String, Object> tryParseJsonObject(String raw) {
@@ -221,9 +296,9 @@ public class RestProtocolAdapter implements ProtocolAdapter {
     }
 
     private int resolveTimeoutMs(IntSystemEntity system, IntEndpointEntity endpoint) {
-        if (endpoint.getTimeoutMs() != null && endpoint.getTimeoutMs() > 0) {
-            return endpoint.getTimeoutMs();
-        }
-        return (system.getTimeoutMs() != null && system.getTimeoutMs() > 0) ? system.getTimeoutMs() : 15000;
+        int raw = (endpoint.getTimeoutMs() != null && endpoint.getTimeoutMs() > 0)
+                ? endpoint.getTimeoutMs()
+                : ((system.getTimeoutMs() != null && system.getTimeoutMs() > 0) ? system.getTimeoutMs() : 15_000);
+        return Math.min(SafeOutboundHttpClient.clampTimeout(raw), securityProperties.getMaxTimeoutMs());
     }
 }

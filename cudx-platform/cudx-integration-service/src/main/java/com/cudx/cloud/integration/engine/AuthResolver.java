@@ -2,19 +2,17 @@ package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.SafeOutboundHttpClient;
+import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
-import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -23,19 +21,36 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 外部系统鉴权解析器（支持 NONE / API_KEY / BEARER / BASIC / OAUTH2_CLIENT 及 OAuth2 Token 自动缓存刷新）。
+ * 外部系统鉴权解析器（支持 NONE / API_KEY / BEARER / BASIC / OAUTH2_CLIENT 及 OAuth2 Token 安全刷新与并发防击穿）。
  */
 @Slf4j
 @Component
 public class AuthResolver {
 
+    private static final int MAX_TOKEN_RESPONSE_BYTES = 256 * 1024;
+
     private final SecretCryptoService cryptoService;
     private final ObjectMapper objectMapper;
+    private final IntegrationSecurityProperties securityProperties;
+    private final SafeOutboundHttpClient httpClient;
     private final Map<UUID, CachedToken> tokenCache = new ConcurrentHashMap<>();
+    private final Map<UUID, Object> refreshLocks = new ConcurrentHashMap<>();
 
-    public AuthResolver(SecretCryptoService cryptoService, ObjectMapper objectMapper) {
+    /**
+     * 构造外部系统鉴权解析器。
+     *
+     * @param cryptoService      凭证加解密服务
+     * @param objectMapper       JSON 序列化器
+     * @param securityProperties 集成安全出站配置
+     */
+    public AuthResolver(
+            SecretCryptoService cryptoService,
+            ObjectMapper objectMapper,
+            IntegrationSecurityProperties securityProperties) {
         this.cryptoService = cryptoService;
         this.objectMapper = objectMapper;
+        this.securityProperties = securityProperties;
+        this.httpClient = new SafeOutboundHttpClient();
     }
 
     /**
@@ -123,7 +138,19 @@ public class AuthResolver {
             if (cached != null && cached.isValid()) {
                 return cached.accessToken();
             }
+            Object lock = refreshLocks.computeIfAbsent(systemId, k -> new Object());
+            synchronized (lock) {
+                CachedToken rechecked = tokenCache.get(systemId);
+                if (rechecked != null && rechecked.isValid()) {
+                    return rechecked.accessToken();
+                }
+                return fetchOAuth2TokenSafely(systemId, config);
+            }
         }
+        return fetchOAuth2TokenSafely(null, config);
+    }
+
+    private String fetchOAuth2TokenSafely(UUID systemId, Map<String, Object> config) {
         String tokenUrl = str(config.get("tokenUrl"), "");
         String clientId = str(config.get("clientId"), "");
         String clientSecret = str(config.get("clientSecret"), "");
@@ -133,28 +160,31 @@ public class AuthResolver {
         }
 
         try {
-            SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-            factory.setConnectTimeout(Duration.ofSeconds(10));
-            factory.setReadTimeout(Duration.ofSeconds(15));
-            RestClient client = RestClient.builder().requestFactory(factory).build();
-
-            MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-            form.add("grant_type", "client_credentials");
-            form.add("client_id", clientId);
-            form.add("client_secret", clientSecret);
+            StringBuilder formBody = new StringBuilder();
+            appendFormField(formBody, "grant_type", "client_credentials");
+            appendFormField(formBody, "client_id", clientId);
+            appendFormField(formBody, "client_secret", clientSecret);
             if (!scope.isBlank()) {
-                form.add("scope", scope);
+                appendFormField(formBody, "scope", scope);
             }
 
-            String responseBody = client.post()
-                    .uri(tokenUrl)
-                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                    .body(form)
-                    .retrieve()
-                    .body(String.class);
+            SafeOutboundHttpClient.OutboundRequest req = new SafeOutboundHttpClient.OutboundRequest(
+                    tokenUrl,
+                    "POST",
+                    Map.of("Content-Type", MediaType.APPLICATION_FORM_URLENCODED_VALUE),
+                    formBody.toString(),
+                    15_000,
+                    securityProperties.isStrictExternalOnly(),
+                    MAX_TOKEN_RESPONSE_BYTES
+            );
+            SafeOutboundHttpClient.OutboundResponse resp = httpClient.execute(req);
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                log.warn("OAuth2 token endpoint returned HTTP {}: systemId={}", resp.statusCode(), systemId);
+                throw new BusinessException(502, "获取外部系统访问令牌失败（HTTP " + resp.statusCode() + "）");
+            }
 
             Map<String, Object> respMap = objectMapper.readValue(
-                    responseBody != null ? responseBody : "{}",
+                    resp.body() != null && !resp.body().isBlank() ? resp.body() : "{}",
                     new TypeReference<LinkedHashMap<String, Object>>() {}
             );
             String accessToken = str(respMap.get("access_token"), "");
@@ -179,10 +209,22 @@ public class AuthResolver {
             return accessToken;
         } catch (BusinessException ex) {
             throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(499, "获取外部系统访问令牌已中止");
         } catch (Exception ex) {
-            log.warn("Failed to fetch OAuth2 token from {}: {}", tokenUrl, ex.getMessage());
-            throw new BusinessException(502, "获取 OAuth2 访问令牌失败：" + ex.getMessage());
+            log.warn("Failed to fetch OAuth2 token for systemId={}: {}", systemId, ex.getMessage());
+            throw new BusinessException(502, "获取外部系统访问令牌失败，请检查鉴权配置与网络连通性");
         }
+    }
+
+    private void appendFormField(StringBuilder sb, String key, String value) {
+        if (!sb.isEmpty()) {
+            sb.append('&');
+        }
+        sb.append(URLEncoder.encode(key, StandardCharsets.UTF_8))
+                .append('=')
+                .append(URLEncoder.encode(value, StandardCharsets.UTF_8));
     }
 
     private String str(Object val, String defaultVal) {

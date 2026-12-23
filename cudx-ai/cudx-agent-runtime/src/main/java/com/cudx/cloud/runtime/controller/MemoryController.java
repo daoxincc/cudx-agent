@@ -1,6 +1,7 @@
 package com.cudx.cloud.runtime.controller;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.runtime.entity.LongTermMemoryEntity;
 import com.cudx.cloud.runtime.service.MemoryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,6 +24,7 @@ import java.util.UUID;
  * 用户长期记忆管理 REST 控制器（我的记忆透明可控）。
  */
 @Tag(name = "长期记忆管理", description = "用户个人长期记忆的查询、新增、编辑与删除")
+@RequirePermission("menu:chat")
 @RestController
 @RequestMapping("/memories")
 public class MemoryController {

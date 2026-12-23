@@ -41,14 +41,25 @@ public final class TemplateRenderUtil {
     }
 
     /**
-     * 渲染模板字符串（不做 XML 转义，适用于 URL / Header / Query / JSON Body）。
+     * 渲染 JSON 模板字符串（自动对替换值执行 JSON 字符串安全转义，防止参数中的引号或控制字符破坏结构或注入额外字段）。
+     *
+     * @param template JSON 模板
+     * @param params   参数 Map
+     * @return 渲染后的安全 JSON 文本
+     */
+    public static String renderJson(String template, Map<String, Object> params) {
+        return renderWithMode(template, params, EscapeMode.JSON);
+    }
+
+    /**
+     * 渲染模板字符串（不做转义，适用于 URL Path / Query / Header 文本）。
      *
      * @param template 原始模板
      * @param params   参数 Map
      * @return 渲染结果
      */
     public static String render(String template, Map<String, Object> params) {
-        return render(template, params, false);
+        return renderWithMode(template, params, EscapeMode.NONE);
     }
 
     /**
@@ -59,10 +70,14 @@ public final class TemplateRenderUtil {
      * @return 渲染后的 XML
      */
     public static String renderXml(String template, Map<String, Object> params) {
-        return render(template, params, true);
+        return renderWithMode(template, params, EscapeMode.XML);
     }
 
-    private static String render(String template, Map<String, Object> params, boolean xmlEscape) {
+    private enum EscapeMode {
+        NONE, XML, JSON
+    }
+
+    private static String renderWithMode(String template, Map<String, Object> params, EscapeMode mode) {
         if (template == null || template.isEmpty() || params == null || params.isEmpty()) {
             return template == null ? "" : template;
         }
@@ -72,8 +87,10 @@ public final class TemplateRenderUtil {
             String path = matcher.group(1);
             Object resolved = resolvePath(params, path);
             String replacement = resolved == null ? "" : String.valueOf(resolved);
-            if (xmlEscape) {
+            if (mode == EscapeMode.XML) {
                 replacement = escapeXml(replacement);
+            } else if (mode == EscapeMode.JSON) {
+                replacement = escapeJson(replacement);
             }
             matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
         }
@@ -117,5 +134,29 @@ public final class TemplateRenderUtil {
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;")
                 .replace("'", "&apos;");
+    }
+
+    private static String escapeJson(String input) {
+        StringBuilder sb = new StringBuilder(input.length() + 8);
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 }

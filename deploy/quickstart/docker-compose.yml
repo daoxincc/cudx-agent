@@ -1,0 +1,320 @@
+name: cudx-quickstart
+
+x-service-env: &service-env
+  TZ: Asia/Shanghai
+  POSTGRES_HOST: cudx-postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-cudx_agent}
+  POSTGRES_USER: ${POSTGRES_USER:-cudx}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cudx123456}
+  REDIS_HOST: cudx-redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+  REDIS_DATABASE: "0"
+  NACOS_SERVER_ADDR: cudx-nacos:8848
+  NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
+  NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
+  NACOS_NAMESPACE: public
+  CUDX_INTERNAL_AUTH_SECRET: ${CUDX_INTERNAL_AUTH_SECRET:-cudx-quickstart-internal-hmac-secret-2026-change-in-prod}
+  CUDX_JOB_EXECUTOR_ACCESS_TOKEN: ${CUDX_JOB_ACCESS_TOKEN:-cudx-quickstart-job-token-2026-change-in-prod}
+  JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+
+services:
+  # ======================= 1. 核心基础设施 =======================
+  cudx-postgres:
+    image: pgvector/pgvector:pg18
+    container_name: cudx-qs-postgres
+    restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=300"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cudx_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-cudx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cudx123456}
+      TZ: Asia/Shanghai
+    ports:
+      - "5432:5432"
+    volumes:
+      - cudx_qs_pg_data:/var/lib/postgresql
+      - ../postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cudx} -d ${POSTGRES_DB:-cudx_agent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - cudx-qs-net
+
+  cudx-redis:
+    image: redis:7-alpine
+    container_name: cudx-qs-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - cudx_qs_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - cudx-qs-net
+
+  cudx-nacos:
+    image: nacos/nacos-server:v3.3.0
+    container_name: cudx-qs-nacos
+    restart: unless-stopped
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+      TZ: Asia/Shanghai
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+      - "8080:8080"
+    volumes:
+      - cudx_qs_nacos_data:/home/nacos/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8848/nacos/v1/console/health/readiness || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    networks:
+      - cudx-qs-net
+
+  cudx-minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: cudx-qs-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cudxadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-cudx123456}
+      TZ: Asia/Shanghai
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - cudx_qs_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - cudx-qs-net
+
+  # ======================= 2. 可选扩展组件 =======================
+  cudx-searxng:
+    image: searxng/searxng:latest
+    container_name: cudx-qs-searxng
+    profiles: ["search", "full"]
+    restart: unless-stopped
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8088/
+      TZ: Asia/Shanghai
+    ports:
+      - "8088:8080"
+    volumes:
+      - ../searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks:
+      - cudx-qs-net
+
+  cudx-rerank:
+    image: ${RERANK_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-latest}
+    container_name: cudx-qs-rerank
+    profiles: ["rerank", "full"]
+    restart: unless-stopped
+    command:
+      - "--model-id"
+      - "${RERANK_MODEL_ID:-BAAI/bge-reranker-v2-m3}"
+      - "--port"
+      - "80"
+      - "--max-batch-tokens"
+      - "2048"
+      - "--auto-truncate"
+    environment:
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      TZ: Asia/Shanghai
+    ports:
+      - "8082:80"
+    volumes:
+      - cudx_qs_rerank_data:/data
+    networks:
+      - cudx-qs-net
+
+  # ======================= 3. 核心后端微服务（预构建多架构镜像） =======================
+  cudx-system-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-system-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-system
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      CUDX_JWT_SECRET: ${CUDX_JWT_SECRET:-cudx-quickstart-jwt-secret-key-2026-change-in-prod}
+    networks:
+      - cudx-qs-net
+
+  cudx-auth-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-auth-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-auth
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      CUDX_OAUTH2_ISSUER: ${CUDX_OAUTH2_ISSUER:-http://localhost:8090}
+    networks:
+      - cudx-qs-net
+
+  cudx-platform-admin:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-platform-admin:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-admin
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+    networks:
+      - cudx-qs-net
+
+  cudx-agent-runtime:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-agent-runtime:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-runtime
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+    networks:
+      - cudx-qs-net
+
+  cudx-retrieval-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-retrieval-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-retrieval
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      SEARXNG_BASE_URL: http://cudx-searxng:8080
+    networks:
+      - cudx-qs-net
+
+  cudx-file-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-file-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-file
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-minio: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      MINIO_ENDPOINT: http://cudx-minio:9000
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-cudxadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-cudx123456}
+    networks:
+      - cudx-qs-net
+
+  cudx-audit-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-audit-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-audit
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+    networks:
+      - cudx-qs-net
+
+  cudx-notify-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-notify-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-notify
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+    networks:
+      - cudx-qs-net
+
+  cudx-job-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-job-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-job
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      CUDX_JOB_ACCESS_TOKEN: ${CUDX_JOB_ACCESS_TOKEN:-cudx-quickstart-job-token-2026-change-in-prod}
+    networks:
+      - cudx-qs-net
+
+  cudx-workflow-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-workflow-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-workflow
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+    networks:
+      - cudx-qs-net
+
+  cudx-integration-service:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-integration-service:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-integration
+    restart: unless-stopped
+    depends_on:
+      cudx-postgres: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      INTEGRATION_SECRET_KEY: ${INTEGRATION_SECRET_KEY:-cudx-quickstart-integration-aes-key-2026-change-in-prod}
+    networks:
+      - cudx-qs-net
+
+  cudx-gateway:
+    image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-gateway:${IMAGE_TAG:-latest}
+    container_name: cudx-qs-gateway
+    restart: unless-stopped
+    depends_on:
+      cudx-redis: { condition: service_healthy }
+      cudx-nacos: { condition: service_healthy }
+    ports:
+      - "${GATEWAY_PORT:-8090}:8090"
+    environment:
+      <<: *service-env
+      CUDX_JWT_SECRET: ${CUDX_JWT_SECRET:-cudx-quickstart-jwt-secret-key-2026-change-in-prod}
+    networks:
+      - cudx-qs-net
+
+volumes:
+  cudx_qs_pg_data:
+  cudx_qs_redis_data:
+  cudx_qs_nacos_data:
+  cudx_qs_minio_data:
+  cudx_qs_rerank_data:
+
+networks:
+  cudx-qs-net:
+    driver: bridge

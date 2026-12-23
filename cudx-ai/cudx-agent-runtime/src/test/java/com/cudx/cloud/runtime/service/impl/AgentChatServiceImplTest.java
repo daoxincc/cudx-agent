@@ -232,10 +232,12 @@ class AgentChatServiceImplTest {
         BusinessException forbidden = assertThrows(BusinessException.class, () -> chatService.cancelRun(runId));
         assertEquals(403, forbidden.getCode());
 
-        // 任务归属者本人中止 -> 成功释放订阅
+        // 任务归属者本人中止 -> 成功释放订阅并写入 CANCELLED 终态（避免残留 STREAMING 僵尸消息）
         UserContextHolder.set(owner);
         chatService.cancelRun(runId);
         assertTrue(cancelled.get(), "cancelRun 应触发底层 Reactor 流取消释放资源");
+        verify(sessionService, timeout(3000))
+                .updateMessage(eq(assistantMsgId), eq(""), eq(""), eq("CANCELLED"));
     }
 
     private ChatModel stubStreamingChatModel(java.util.function.Function<Prompt, Flux<ChatResponse>> streamFn) {

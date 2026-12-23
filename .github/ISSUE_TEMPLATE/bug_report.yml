@@ -1,0 +1,40 @@
+name: 缺陷反馈 (Bug Report)
+description: 反馈功能异常、报错或安全/一致性问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 清晰简洁地描述遇到的异常现象与预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 请给出最小可复现步骤（接口参数、操作路径或配置）。
+      placeholder: |
+        1. 启动 ...
+        2. 访问 ...
+        3. 执行 ...
+        4. 出现错误 ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: |
+        - 操作系统：Windows / macOS / Linux
+        - 部署方式：本地开发 / Docker Compose / SIT
+        - JDK / Node 版本：
+        - Commit SHA 或版本：
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图
+      description: 请先对密钥、Token、内网地址等敏感信息脱敏后再粘贴。

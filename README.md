@@ -12,7 +12,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5%20%2B%20Element%20Plus%20X-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[核心特性](#核心特性) · [RAG 基准评测](#rag-基准评测) · [系统架构](#系统架构) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md)
+[核心特性](#核心特性) · [RAG 基准评测](#rag-基准评测) · [系统架构](#系统架构) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
 
 </div>
 
@@ -182,6 +182,12 @@ flowchart LR
 ---
 
 ## 快速启动
+
+> ⚡ **5 分钟零本地 JDK 快速体验（推荐首次试用）**：如果不想在本机安装 JDK 21 / Maven 并逐个启动 12 个微服务，可直接使用一键 Quickstart 编排（内置预构建多架构镜像，无需手工初始化 Nacos）：
+> ```bash
+> cd deploy/quickstart && cp .env.example .env && docker compose up -d
+> ```
+> 详见 [deploy/quickstart/README.md](deploy/quickstart/README.md)。若需本地源码调试开发，请继续按以下步骤启动。
 
 ### 环境要求
 
@@ -361,7 +367,8 @@ cudx-agent/
   在 `deploy/local/` 目录执行 `docker compose down -v && docker compose up -d cudx-postgres`（注意该操作会清空本地持久化数据）。
 - **本地模型与精排容器接入**：
   - **Ollama 聊天/向量模型**：在「模型管理」中配置本地 Ollama 地址（如 `http://localhost:11434`）后点击「连通测试」或「同步模型」，即可自动拉取模型列表与能力标记；配置 `EMBEDDING` 模型并设为默认后，知识库建索与检索将自动使用该向量模型。
-  - **独立 Rerank 容器（`bge-reranker-v2-m3`）**：启动 `cudx-rerank` 容器后，在「模型管理」新增供应商（协议选 `OPENAI_COMPATIBLE`，Base URL 填 `http://127.0.0.1:8082/rerank` 或 SIT 内网 `http://cudx-rerank:80/rerank`，API Key 留空），并在其下手动新增用途为 `RERANK`、模型标识为 `BAAI/bge-reranker-v2-m3` 的模型即可生效。
+  - **独立 Rerank 容器（`bge-reranker-v2-m3`）**：启动 `cudx-rerank` 容器后（国内网络建议在 `.env` 配置 `HF_ENDPOINT=https://hf-mirror.com`），在「模型管理」新增供应商（协议选 `TEI`，Base URL 填 `http://127.0.0.1:8082/rerank` 或 SIT 内网 `http://cudx-rerank:80/rerank`，API Key 留空），并在其下新增用途为 `RERANK`、模型标识为 `BAAI/bge-reranker-v2-m3` 的模型即可生效。
+  - **本地 Nacos 3.3 首次鉴权初始化**：`deploy/local/docker-compose.yml` 默认开启 `NACOS_AUTH_ENABLE=true`，首次启动若尚未初始化管理员密码，可执行 `curl -X POST "http://127.0.0.1:8080/v3/auth/user/admin" -d "password=nacos"` 完成初始化。
 
 ---
 

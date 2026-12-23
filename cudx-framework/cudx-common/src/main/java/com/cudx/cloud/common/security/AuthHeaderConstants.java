@@ -29,5 +29,24 @@ public final class AuthHeaderConstants {
     /** 当前激活组织下允许访问的组织 UUID 列表（逗号分隔，供下游数据权限零网络延迟过滤）。 */
     public static final String HEADER_ALLOWED_ORG_IDS = "X-Allowed-Org-Ids";
 
+    /** 内部服务间可信身份签名时间戳（Unix Epoch 秒）。 */
+    public static final String HEADER_INTERNAL_TS = "X-Internal-Ts";
+
+    /** 内部服务间可信身份 HMAC-SHA256 签名（Base64URL）。 */
+    public static final String HEADER_INTERNAL_SIG = "X-Internal-Sig";
+
+    /** 分布式链路追踪 ID 请求头。 */
+    public static final String HEADER_TRACE_ID = "X-Trace-Id";
+
+    /** 业务会话 ID 请求头。 */
+    public static final String HEADER_SESSION_ID = "X-Session-Id";
+
+    /** 客户端真实 IP 请求头。 */
+    public static final String HEADER_REAL_IP = "X-Real-IP";
+
     public static final String DEFAULT_JWT_SECRET = "cudx-agent-platform-jwt-secret-key-2026-please-override-in-prod";
+
+    /** 内部服务间签名默认密钥（生产环境必须通过 CUDX_INTERNAL_AUTH_SECRET 环境变量覆盖）。 */
+    public static final String DEFAULT_INTERNAL_AUTH_SECRET =
+            "cudx-internal-hmac-secret-2026-please-override-in-prod";
 }
