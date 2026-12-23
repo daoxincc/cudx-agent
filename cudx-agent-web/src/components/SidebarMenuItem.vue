@@ -29,7 +29,7 @@ import {
   User
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
-import type { MenuTreeNode } from '../api/client'
+import type { MenuTreeNode } from '@/api/client'
 
 defineOptions({ name: 'SidebarMenuItem' })
 

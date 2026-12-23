@@ -12,8 +12,8 @@ import {
   type WorkflowListenerTargetType,
   type WorkflowNodeListenerConfig,
   type WorkflowNodeType
-} from '../../api/workflow'
-import CudxDialog from '../CudxDialog.vue'
+} from '@/api/workflow'
+import CudxDialog from '@/components/CudxDialog.vue'
 
 const props = defineProps<{
   modelValue?: WorkflowNodeListenerConfig[]

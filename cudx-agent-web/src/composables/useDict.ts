@@ -1,6 +1,6 @@
 import { onMounted, ref } from 'vue'
-import { useDictStore } from '../stores/dict'
-import type { DictOptionVO } from '../api/dict'
+import { useDictStore } from '@/stores/dict'
+import type { DictOptionVO } from '@/api/dict'
 
 /**
  * 业务页面数据字典快捷组合式函数。

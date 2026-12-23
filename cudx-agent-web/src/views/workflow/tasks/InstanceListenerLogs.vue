@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { RefreshRight } from '@element-plus/icons-vue'
-import type { WorkflowListenerLog } from '../../../api/workflow'
-import { formatDateTime } from '../../../utils/date'
+import type { WorkflowListenerLog } from '@/api/workflow'
+import { formatDateTime } from '@/utils/date'
 
 defineProps<{
   logs: WorkflowListenerLog[]

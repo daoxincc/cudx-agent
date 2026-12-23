@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { WorkflowNodeType } from '../../../api/workflow'
+import type { WorkflowNodeType } from '@/api/workflow'
 import BizParticipantSelector, {
   type FormUserFieldOption,
   type ParticipantType
-} from '../../../components/BizParticipantSelector.vue'
+} from '@/components/BizParticipantSelector.vue'
 
 export interface RejectCandidateNode {
   id: string

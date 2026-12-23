@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 import { ChatDotRound, Close, FullScreen, ScaleToOriginal } from '@element-plus/icons-vue'
-import { useAuthStore } from '../stores/auth'
-import { useChatDrawerStore } from '../stores/chatDrawer'
+import { useAuthStore } from '@/stores/auth'
+import { useChatDrawerStore } from '@/stores/chatDrawer'
 import CudxDrawer from './CudxDrawer.vue'
 
 defineOptions({ name: 'BizChatFloat' })
 
-const ChatWorkspace = defineAsyncComponent(() => import('../views/agent/chat/Index.vue'))
+const ChatWorkspace = defineAsyncComponent(() => import('@/views/agent/chat/Index.vue'))
 
 const FAB_POS_STORAGE_KEY = 'cudx_chat_fab_pos'
 const EDGE_MARGIN = 12

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { modelApi, type ModelProvider } from '../../../api/model'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
+import { modelApi, type ModelProvider } from '@/api/model'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void

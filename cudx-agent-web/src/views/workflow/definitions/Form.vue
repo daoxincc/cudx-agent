@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { workflowApi, type WorkflowCategory, type WorkflowDefinition } from '../../../api/workflow'
-import { systemApi, type OrgTreeNode } from '../../../api/system'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
+import { workflowApi, type WorkflowCategory, type WorkflowDefinition } from '@/api/workflow'
+import { systemApi, type OrgTreeNode } from '@/api/system'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void

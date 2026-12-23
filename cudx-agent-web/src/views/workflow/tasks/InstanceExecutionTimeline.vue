@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { WorkflowNodeExecution } from '../../../api/workflow'
-import { formatDateTime } from '../../../utils/date'
+import type { WorkflowNodeExecution } from '@/api/workflow'
+import { formatDateTime } from '@/utils/date'
 
 interface FormChangeItem {
   field: string

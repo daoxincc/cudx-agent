@@ -1,12 +1,12 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import type { MenuTreeNode } from '../api/auth'
-import { useAuthStore } from '../stores/auth'
+import type { MenuTreeNode } from '@/api/auth'
+import { useAuthStore } from '@/stores/auth'
 import { resolveViewComponent } from './viewComponentMap'
 
-const AdminLayout = () => import('../layout/AdminLayout.vue')
-const LoginPage = () => import('../views/auth/login/Index.vue')
-const OAuth2CallbackPage = () => import('../views/auth/callback/Index.vue')
-const NoOrgPage = () => import('../views/auth/no-org/Index.vue')
+const AdminLayout = () => import('@/layout/AdminLayout.vue')
+const LoginPage = () => import('@/views/auth/login/Index.vue')
+const OAuth2CallbackPage = () => import('@/views/auth/callback/Index.vue')
+const NoOrgPage = () => import('@/views/auth/no-org/Index.vue')
 
 const staticRoutes: RouteRecordRaw[] = [
   {

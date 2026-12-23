@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Delete } from '@element-plus/icons-vue'
-import type { KnowledgeBase } from '../../../api/kb'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import type { KnowledgeBase } from '@/api/kb'
+import AuthPermission from '@/components/AuthPermission.vue'
 
 defineProps<{
   knowledgeBases: KnowledgeBase[]

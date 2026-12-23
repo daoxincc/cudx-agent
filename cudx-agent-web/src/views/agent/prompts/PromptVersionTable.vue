@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { Check, View } from '@element-plus/icons-vue'
-import type { PromptVersionItem } from '../../../api/prompt'
-import { formatDateTime } from '../../../utils/date'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import type { PromptVersionItem } from '@/api/prompt'
+import { formatDateTime } from '@/utils/date'
+import AuthPermission from '@/components/AuthPermission.vue'
 
 defineProps<{
   versions: PromptVersionItem[]

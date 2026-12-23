@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, shallowRef } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
-import { systemApi, type OrgTreeNode } from '../../../api/system'
-import CudxPage from '../../../components/CudxPage.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import { systemApi, type OrgTreeNode } from '@/api/system'
+import CudxPage from '@/components/CudxPage.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
 import PolicyForm from './PolicyForm.vue'
 import QuotaPolicyTab from './QuotaPolicyTab.vue'
 import QuotaLedgerTab from './QuotaLedgerTab.vue'

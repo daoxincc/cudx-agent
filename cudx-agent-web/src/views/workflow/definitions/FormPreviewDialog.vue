@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { reactive, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
-import { buildInitialFormData, type FormSchemaV2 } from '../../../utils/workflowForm'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import WorkflowFormRenderer from '../../../components/workflow/WorkflowFormRenderer.vue'
+import { buildInitialFormData, type FormSchemaV2 } from '@/utils/workflowForm'
+import CudxDialog from '@/components/CudxDialog.vue'
+import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
 
 const props = defineProps<{
   schema: FormSchemaV2

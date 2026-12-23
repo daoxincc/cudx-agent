@@ -2,9 +2,9 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Promotion, Refresh } from '@element-plus/icons-vue'
-import { workflowApi, type WorkflowDefinition } from '../../../api/workflow'
-import { showApiError } from '../../../utils/http'
-import CudxPage from '../../../components/CudxPage.vue'
+import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
+import { showApiError } from '@/utils/http'
+import CudxPage from '@/components/CudxPage.vue'
 import StartDialog from './StartDialog.vue'
 
 const router = useRouter()

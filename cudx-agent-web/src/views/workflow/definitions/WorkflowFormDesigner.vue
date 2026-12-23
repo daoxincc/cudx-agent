@@ -7,7 +7,7 @@ import {
   type FormItem,
   type FormSchemaV2,
   type FormWidgetType
-} from '../../../utils/workflowForm'
+} from '@/utils/workflowForm'
 import FormDesignerCanvasNode from './FormDesignerCanvasNode.vue'
 import FormDesignerPalette from './FormDesignerPalette.vue'
 import FormDesignerInspector from './FormDesignerInspector.vue'

@@ -2,8 +2,8 @@
 import { ref } from 'vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
-import { fileApi, type FileAccessLevel, type FileObjectItem } from '../api/file'
-import { showApiError } from '../utils/http'
+import { fileApi, type FileAccessLevel, type FileObjectItem } from '@/api/file'
+import { showApiError } from '@/utils/http'
 
 defineOptions({
   name: 'CudxUpload'

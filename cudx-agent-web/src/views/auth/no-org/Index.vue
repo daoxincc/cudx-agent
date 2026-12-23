@@ -3,10 +3,10 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { OfficeBuilding, Refresh, SwitchButton } from '@element-plus/icons-vue'
-import { authApi } from '../../../api/auth'
-import { getRefreshToken, showApiError } from '../../../utils/http'
-import { useAuthStore } from '../../../stores/auth'
-import { registerDynamicRoutes, resetDynamicRoutes } from '../../../router'
+import { authApi } from '@/api/auth'
+import { getRefreshToken, showApiError } from '@/utils/http'
+import { useAuthStore } from '@/stores/auth'
+import { registerDynamicRoutes, resetDynamicRoutes } from '@/router'
 
 defineOptions({ name: 'NoOrgView' })
 

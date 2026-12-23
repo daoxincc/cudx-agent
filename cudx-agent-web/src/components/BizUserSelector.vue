@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { systemApi, type UserOptionItem } from '../api/system'
+import { systemApi, type UserOptionItem } from '@/api/system'
 
 defineOptions({
   name: 'BizUserSelector'

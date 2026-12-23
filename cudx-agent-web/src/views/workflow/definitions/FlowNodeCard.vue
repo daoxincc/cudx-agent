@@ -14,7 +14,7 @@ import {
   Stamp,
   VideoPlay
 } from '@element-plus/icons-vue'
-import type { WorkflowConditionBranch, WorkflowNodeType } from '../../../api/workflow'
+import type { WorkflowConditionBranch, WorkflowNodeType } from '@/api/workflow'
 
 defineOptions({
   name: 'FlowNodeCard',

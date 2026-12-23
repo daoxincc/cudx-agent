@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
 import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
-import { kbApi, type RagDebugHit, type RagDebugResponse } from '../../../api/kb'
-import { showApiError } from '../../../utils/http'
+import { kbApi, type RagDebugHit, type RagDebugResponse } from '@/api/kb'
+import { showApiError } from '@/utils/http'
 
 const props = defineProps<{
   activeKbId: string

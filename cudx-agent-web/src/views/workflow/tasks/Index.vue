@@ -7,11 +7,11 @@ import {
   type WorkflowCcRecord,
   type WorkflowInstance,
   type WorkflowTask
-} from '../../../api/workflow'
-import { showApiError } from '../../../utils/http'
-import { formatDateTime } from '../../../utils/date'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
+} from '@/api/workflow'
+import { showApiError } from '@/utils/http'
+import { formatDateTime } from '@/utils/date'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
 const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')

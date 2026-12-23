@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { Connection, Delete, Edit, Search } from '@element-plus/icons-vue'
-import type { IntegrationAuthType, IntegrationSystem } from '../../../api/integration'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import type { IntegrationAuthType, IntegrationSystem } from '@/api/integration'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const props = defineProps<{
   systems: IntegrationSystem[]

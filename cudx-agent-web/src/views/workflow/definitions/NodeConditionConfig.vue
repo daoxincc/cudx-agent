@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Delete, Plus } from '@element-plus/icons-vue'
-import type { WorkflowConditionBranch } from '../../../api/workflow'
+import type { WorkflowConditionBranch } from '@/api/workflow'
 
 defineProps<{
   branches: WorkflowConditionBranch[]

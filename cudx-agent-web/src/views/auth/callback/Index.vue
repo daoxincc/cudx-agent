@@ -2,10 +2,10 @@
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { authApi } from '../../../api/auth'
-import { setAccessToken, setRefreshToken } from '../../../utils/http'
-import { useAuthStore } from '../../../stores/auth'
-import { registerDynamicRoutes } from '../../../router'
+import { authApi } from '@/api/auth'
+import { setAccessToken, setRefreshToken } from '@/utils/http'
+import { useAuthStore } from '@/stores/auth'
+import { registerDynamicRoutes } from '@/router'
 
 const route = useRoute()
 const router = useRouter()

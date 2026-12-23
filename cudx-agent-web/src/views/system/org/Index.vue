@@ -2,12 +2,12 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
-import { systemApi, type OrgTreeNode } from '../../../api/system'
-import { showApiError } from '../../../utils/http'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import { systemApi, type OrgTreeNode } from '@/api/system'
+import { showApiError } from '@/utils/http'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import OrgForm from './Form.vue'
 
 const orgTree = ref<OrgTreeNode[]>([])

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import { handleAuditAlert, type AuditAlertItem } from '../../../api/audit'
-import { showApiError } from '../../../utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import { handleAuditAlert, type AuditAlertItem } from '@/api/audit'
+import { showApiError } from '@/utils/http'
 
 const emit = defineEmits<{
   (e: 'submitted'): void

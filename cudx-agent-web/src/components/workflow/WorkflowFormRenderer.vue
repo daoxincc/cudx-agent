@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { FormInstance } from 'element-plus'
-import type { FieldPermission } from '../../api/workflow'
+import type { FieldPermission } from '@/api/workflow'
 import {
   compileFormRules,
   flattenFormFields,
   type FormSchemaV2
-} from '../../utils/workflowForm'
+} from '@/utils/workflowForm'
 import WorkflowFormRenderNode from './WorkflowFormRenderNode.vue'
 
 defineOptions({

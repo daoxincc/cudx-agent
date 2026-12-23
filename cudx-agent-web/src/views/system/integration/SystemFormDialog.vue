@@ -6,10 +6,10 @@ import {
   type IntegrationAuthType,
   type IntegrationProtocol,
   type IntegrationSystem
-} from '../../../api/integration'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
+} from '@/api/integration'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 const emit = defineEmits<{
   saved: [createdSystemId?: string]

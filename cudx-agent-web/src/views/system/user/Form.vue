@@ -7,11 +7,11 @@ import {
   type RoleItem,
   type SystemUserItem,
   type UserAssignmentCommand
-} from '../../../api/system'
-import { useAuthStore } from '../../../stores/auth'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
+} from '@/api/system'
+import { useAuthStore } from '@/stores/auth'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 
 interface AssignmentDraft {
   orgId: string

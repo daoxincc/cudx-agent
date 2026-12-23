@@ -1,4 +1,4 @@
-export * from '../utils/http'
+export * from '@/utils/http'
 export * from './auth'
 export * from './chat'
 export * from './kb'

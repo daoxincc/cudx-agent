@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import { jobApi, type JobInfoItem } from '../../../api/job'
-import { showApiError } from '../../../utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import { jobApi, type JobInfoItem } from '@/api/job'
+import { showApiError } from '@/utils/http'
 
 const emit = defineEmits<{
   (e: 'triggered'): void

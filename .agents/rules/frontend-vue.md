@@ -19,6 +19,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 
 ## 2. 目录与命名强约束
 - **包管理器**：统一使用 `pnpm`，严禁使用 `npm` 或 `yarn`。
+- **路径别名（`@/`）**：跨目录模块导入统一使用 `@/` 别名（指向 `src/`，如 `@/api/*`、`@/components/*`、`@/utils/*`、`@/stores/*`、`@/composables/*`），禁止层层嵌套 `../../` 相对路径；同目录局部子组件或类型文件保留 `./` 相对路径（如 `./Form.vue`、`./types`）。
 - **页面目录**：严格按 `src/views/<模块>/<功能>/Index.vue`（及同目录局部 `Form.vue` / `*Drawer.vue` / `*Dialog.vue`）组织；**禁止**将仅单页使用的局部弹窗/抽屉塞入 `src/components/`。
 - **公共组件命名**：
   - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；

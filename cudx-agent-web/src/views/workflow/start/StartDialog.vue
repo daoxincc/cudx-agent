@@ -5,16 +5,16 @@ import {
   workflowApi,
   type FieldPermission,
   type WorkflowDefinition
-} from '../../../api/workflow'
-import { showApiError } from '../../../utils/http'
+} from '@/api/workflow'
+import { showApiError } from '@/utils/http'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
   parseFormSchema,
   type FormSchemaV2
-} from '../../../utils/workflowForm'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import WorkflowFormRenderer from '../../../components/workflow/WorkflowFormRenderer.vue'
+} from '@/utils/workflowForm'
+import CudxDialog from '@/components/CudxDialog.vue'
+import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
 
 const emit = defineEmits<{
   (e: 'started'): void

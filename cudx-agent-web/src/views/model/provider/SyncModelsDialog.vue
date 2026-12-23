@@ -7,10 +7,10 @@ import {
   type ImportModelItem,
   type ModelProvider,
   type RemoteModelItem
-} from '../../../api/model'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
+} from '@/api/model'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void

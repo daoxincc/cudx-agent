@@ -10,7 +10,7 @@ import {
   type FormItem,
   type FormSchemaV2,
   type FormSectionItem
-} from '../../../utils/workflowForm'
+} from '@/utils/workflowForm'
 
 const props = defineProps<{
   schema: FormSchemaV2

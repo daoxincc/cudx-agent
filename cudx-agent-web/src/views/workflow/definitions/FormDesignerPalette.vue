@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FormWidgetType } from '../../../utils/workflowForm'
+import type { FormWidgetType } from '@/utils/workflowForm'
 
 const emit = defineEmits<{
   'add-widget': [widget: FormWidgetType]

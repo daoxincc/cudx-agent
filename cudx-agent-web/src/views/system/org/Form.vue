@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { systemApi, type OrgTreeNode } from '../../../api/system'
-import { showApiError } from '../../../utils/http'
-import BizUserSelector from '../../../components/BizUserSelector.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
-import CudxDialog from '../../../components/CudxDialog.vue'
+import { systemApi, type OrgTreeNode } from '@/api/system'
+import { showApiError } from '@/utils/http'
+import BizUserSelector from '@/components/BizUserSelector.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
+import CudxDialog from '@/components/CudxDialog.vue'
 
 const props = defineProps<{
   orgTree: OrgTreeNode[]

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { useDictStore } from '../stores/dict'
-import type { DictOptionVO } from '../api/dict'
+import { useDictStore } from '@/stores/dict'
+import type { DictOptionVO } from '@/api/dict'
 
 defineOptions({
   name: 'BizDictCheckBox'

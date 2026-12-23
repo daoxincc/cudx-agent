@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
-import { workflowApi, type WorkflowTask } from '../../../api/workflow'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizUserSelector from '../../../components/BizUserSelector.vue'
+import { workflowApi, type WorkflowTask } from '@/api/workflow'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizUserSelector from '@/components/BizUserSelector.vue'
 
 export type RejectStrategy = 'START' | 'PREVIOUS' | 'SPECIFIC' | 'USER_SELECT'
 

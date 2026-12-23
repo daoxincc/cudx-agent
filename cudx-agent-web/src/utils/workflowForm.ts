@@ -1,5 +1,5 @@
 import type { FormItemRule, FormRules } from 'element-plus'
-import type { FieldPermission, WorkflowFormField } from '../api/workflow'
+import type { FieldPermission, WorkflowFormField } from '@/api/workflow'
 
 export type FormLayoutWidget = 'GRID' | 'SECTION' | 'DIVIDER'
 export type FormFieldWidget =

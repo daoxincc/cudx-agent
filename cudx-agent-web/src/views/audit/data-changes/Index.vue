@@ -1,21 +1,21 @@
 <script setup lang="ts">
-import { formatDateTime } from '../../../utils/date'
+import { formatDateTime } from '@/utils/date'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, View } from '@element-plus/icons-vue'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import {
   exportDataChangesFile,
   fetchDataChangeAudits,
   type DataChangeAuditItem
-} from '../../../api/audit'
-import { showApiError } from '../../../utils/http'
+} from '@/api/audit'
+import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditDataChangesView' })
 

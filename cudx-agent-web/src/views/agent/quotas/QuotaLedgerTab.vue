@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { quotaApi, type AiUsageScene } from '../../../api/quota'
-import { formatDateTime } from '../../../utils/date'
-import CudxTable from '../../../components/CudxTable.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import { quotaApi, type AiUsageScene } from '@/api/quota'
+import { formatDateTime } from '@/utils/date'
+import CudxTable from '@/components/CudxTable.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const tableRef = ref<InstanceType<typeof CudxTable> | null>(null)
 const query = reactive({

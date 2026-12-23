@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
-import { dictApi, type DictTypeItem } from '../../../api/dict'
-import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
+import { dictApi, type DictTypeItem } from '@/api/dict'
+import CudxTable from '@/components/CudxTable.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 defineProps<{
   selectedTypeId?: string

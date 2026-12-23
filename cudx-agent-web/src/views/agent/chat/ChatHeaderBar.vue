@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CollectionTag, Expand, Fold } from '@element-plus/icons-vue'
-import type { AgentAppItem } from '../../../api/agentApp'
-import type { ModelDefinition } from '../../../api/model'
+import type { AgentAppItem } from '@/api/agentApp'
+import type { ModelDefinition } from '@/api/model'
 
 defineProps<{
   embedded?: boolean

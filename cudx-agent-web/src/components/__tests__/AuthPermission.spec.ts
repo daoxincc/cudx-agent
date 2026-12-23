@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import AuthPermission from '../AuthPermission.vue'
-import { useAuthStore } from '../../stores/auth'
-import type { UserProfile } from '../../api/client'
+import AuthPermission from '@/components/AuthPermission.vue'
+import { useAuthStore } from '@/stores/auth'
+import type { UserProfile } from '@/api/client'
 
 function setPermissions(permissions: string[]) {
   const store = useAuthStore()

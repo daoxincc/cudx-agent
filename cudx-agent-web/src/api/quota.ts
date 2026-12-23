@@ -1,4 +1,4 @@
-import { request, type PageResult } from '../utils/http'
+import { request, type PageResult } from '@/utils/http'
 
 export type QuotaScopeType = 'TENANT_DEFAULT' | 'ORG' | 'ROLE' | 'USER' | 'WORKFLOW_ORG'
 export type QuotaExceedAction = 'BLOCK' | 'WARN'

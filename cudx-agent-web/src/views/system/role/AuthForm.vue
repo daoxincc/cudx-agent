@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { nextTick, reactive, ref } from 'vue'
 import { ElMessage, type ElTree } from 'element-plus'
-import type { MenuTreeNode } from '../../../api/auth'
-import { skillsApi, type SkillSummary } from '../../../api/skills'
-import { systemApi, type DataScopeType, type OrgTreeNode, type RoleItem } from '../../../api/system'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
+import type { MenuTreeNode } from '@/api/auth'
+import { skillsApi, type SkillSummary } from '@/api/skills'
+import { systemApi, type DataScopeType, type OrgTreeNode, type RoleItem } from '@/api/system'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void

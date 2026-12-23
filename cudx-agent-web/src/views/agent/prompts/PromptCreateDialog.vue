@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
-import { promptApi } from '../../../api/prompt'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
+import { promptApi } from '@/api/prompt'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 const emit = defineEmits<{
   created: [id: string]

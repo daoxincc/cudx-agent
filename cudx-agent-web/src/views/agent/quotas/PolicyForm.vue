@@ -6,12 +6,12 @@ import {
   type QuotaExceedAction,
   type QuotaScopeType,
   type TokenQuotaPolicy
-} from '../../../api/quota'
-import { systemApi, type OrgTreeNode, type RoleItem } from '../../../api/system'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizUserSelector from '../../../components/BizUserSelector.vue'
+} from '@/api/quota'
+import { systemApi, type OrgTreeNode, type RoleItem } from '@/api/system'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizUserSelector from '@/components/BizUserSelector.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void

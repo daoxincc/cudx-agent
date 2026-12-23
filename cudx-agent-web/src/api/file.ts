@@ -3,7 +3,7 @@ import {
   request,
   uploadFormData,
   type PageResult
-} from '../utils/http'
+} from '@/utils/http'
 
 export type FileAccessLevel = 'PRIVATE' | 'PUBLIC'
 export type FileUploadStatus = 'UPLOADING' | 'READY'

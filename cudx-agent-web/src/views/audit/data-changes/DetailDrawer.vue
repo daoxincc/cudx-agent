@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import type { DataChangeAuditItem } from '../../../api/audit'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import type { DataChangeAuditItem } from '@/api/audit'
 
 const emit = defineEmits<{
   (e: 'jump-trace', traceId: string): void

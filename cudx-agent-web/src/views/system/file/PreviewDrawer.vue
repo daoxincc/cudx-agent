@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fileApi, type FileObjectItem } from '../../../api/file'
-import { showApiError } from '../../../utils/http'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
+import { fileApi, type FileObjectItem } from '@/api/file'
+import { showApiError } from '@/utils/http'
+import CudxDrawer from '@/components/CudxDrawer.vue'
 
 const visible = ref(false)
 const loading = ref(false)

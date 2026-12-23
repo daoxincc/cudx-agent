@@ -2,8 +2,8 @@
 import { computed, markRaw } from 'vue'
 import { Background, VueFlow, type Edge, type Node } from '@xyflow/vue'
 import '@xyflow/vue/dist/style.css'
-import type { WorkflowGraphData, WorkflowNodeExecution } from '../../api/workflow'
-import FlowNodeCard from '../../views/workflow/definitions/FlowNodeCard.vue'
+import type { WorkflowGraphData, WorkflowNodeExecution } from '@/api/workflow'
+import FlowNodeCard from '@/views/workflow/definitions/FlowNodeCard.vue'
 
 defineOptions({
   name: 'WorkflowStatusGraph'

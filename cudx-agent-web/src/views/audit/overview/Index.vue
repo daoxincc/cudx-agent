@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { formatDateTime } from '../../../utils/date'
+import { formatDateTime } from '@/utils/date'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheck, Edit, FolderOpened, Refresh, Warning } from '@element-plus/icons-vue'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
 import AlertHandleDialog from './AlertHandleDialog.vue'
 import {
   fetchAuditAlerts,
@@ -18,8 +18,8 @@ import {
   type AuditArchiveLogItem,
   type AuditDashboardStats,
   type IntegrityVerifyResult
-} from '../../../api/audit'
-import { showApiError } from '../../../utils/http'
+} from '@/api/audit'
+import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditOverviewView' })
 

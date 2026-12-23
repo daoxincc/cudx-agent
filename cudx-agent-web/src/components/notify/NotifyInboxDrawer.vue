@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { Check, Delete, Promotion } from '@element-plus/icons-vue'
-import type { NoticeInboxItem } from '../../api/notify'
-import { formatDateTime } from '../../utils/date'
-import { useDict } from '../../composables/useDict'
-import CudxDrawer from '../CudxDrawer.vue'
+import type { NoticeInboxItem } from '@/api/notify'
+import { formatDateTime } from '@/utils/date'
+import { useDict } from '@/composables/useDict'
+import CudxDrawer from '@/components/CudxDrawer.vue'
 
 defineProps<{
   loading: boolean

@@ -1,4 +1,4 @@
-import { request, type PageResult } from '../utils/http'
+import { request, type PageResult } from '@/utils/http'
 
 export type IntegrationProtocol = 'REST' | 'SOAP_1_1' | 'SOAP_1_2'
 export type IntegrationAuthType = 'NONE' | 'API_KEY' | 'BEARER' | 'BASIC' | 'OAUTH2_CLIENT'

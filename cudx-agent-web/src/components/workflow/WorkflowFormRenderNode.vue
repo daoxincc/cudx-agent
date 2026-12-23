@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { FieldPermission } from '../../api/workflow'
+import type { FieldPermission } from '@/api/workflow'
 import {
   getEffectivePermission,
   type FormFieldItem,
   type FormItem
-} from '../../utils/workflowForm'
-import BizDictSelect from '../BizDictSelect.vue'
-import BizUserSelector from '../BizUserSelector.vue'
+} from '@/utils/workflowForm'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizUserSelector from '@/components/BizUserSelector.vue'
 
 defineOptions({
   name: 'WorkflowFormRenderNode'

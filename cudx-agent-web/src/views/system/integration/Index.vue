@@ -6,13 +6,13 @@ import {
   integrationApi,
   type IntegrationEndpoint,
   type IntegrationSystem
-} from '../../../api/integration'
-import { showApiError } from '../../../utils/http'
-import { formatDateTime } from '../../../utils/date'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+} from '@/api/integration'
+import { showApiError } from '@/utils/http'
+import { formatDateTime } from '@/utils/date'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import SystemSidebar from './SystemSidebar.vue'
 import SystemFormDialog from './SystemFormDialog.vue'
 import EndpointFormDrawer from './EndpointFormDrawer.vue'

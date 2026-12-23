@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { MenuLinkType, MenuTreeNode } from '../../../api/auth'
-import { systemApi } from '../../../api/system'
-import { showApiError } from '../../../utils/http'
-import { VIEW_COMPONENT_OPTIONS } from '../../../router/viewComponentMap'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
+import type { MenuLinkType, MenuTreeNode } from '@/api/auth'
+import { systemApi } from '@/api/system'
+import { showApiError } from '@/utils/http'
+import { VIEW_COMPONENT_OPTIONS } from '@/router/viewComponentMap'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 
 const props = defineProps<{
   menuTree: MenuTreeNode[]

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { UserProfile } from '../../api/client'
-import { setAccessToken } from '../../api/client'
-import { useAuthStore } from '../auth'
+import type { UserProfile } from '@/api/client'
+import { setAccessToken } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 
 function createMockUser(overrides: Partial<UserProfile> = {}): UserProfile {
   return {

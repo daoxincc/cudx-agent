@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { MentionSender } from 'vue-element-plus-x'
-import type { KnowledgeBase } from '../../../api/kb'
-import type { SkillSummary } from '../../../api/skills'
+import type { KnowledgeBase } from '@/api/kb'
+import type { SkillSummary } from '@/api/skills'
 import type { PendingAttachmentItem, RequestStatusState, SessionTokenStats } from './types'
 
 const props = defineProps<{

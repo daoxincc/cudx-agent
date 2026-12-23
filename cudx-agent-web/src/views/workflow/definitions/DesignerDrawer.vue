@@ -19,19 +19,19 @@ import {
   type WorkflowDefinition,
   type WorkflowGraphData,
   type WorkflowNodeType
-} from '../../../api/workflow'
-import { modelApi, type ModelDefinition } from '../../../api/model'
-import { promptApi, type PromptTemplateItem } from '../../../api/prompt'
-import { agentAppApi, type AgentAppItem } from '../../../api/agentApp'
-import { showApiError } from '../../../utils/http'
+} from '@/api/workflow'
+import { modelApi, type ModelDefinition } from '@/api/model'
+import { promptApi, type PromptTemplateItem } from '@/api/prompt'
+import { agentAppApi, type AgentAppItem } from '@/api/agentApp'
+import { showApiError } from '@/utils/http'
 import {
   createEmptyFormSchema,
   flattenFormFields,
   parseFormSchema,
   type FormSchemaV2
-} from '../../../utils/workflowForm'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import type { FormUserFieldOption, ParticipantItem } from '../../../components/BizParticipantSelector.vue'
+} from '@/utils/workflowForm'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import type { FormUserFieldOption, ParticipantItem } from '@/components/BizParticipantSelector.vue'
 import FlowNodeCard from './FlowNodeCard.vue'
 import WorkflowFormDesigner from './WorkflowFormDesigner.vue'
 import DesignerNodePalette from './DesignerNodePalette.vue'

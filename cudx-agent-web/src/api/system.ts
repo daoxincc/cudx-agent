@@ -1,4 +1,4 @@
-import { request, withEncryptFields, type PageResult } from '../utils/http'
+import { request, withEncryptFields, type PageResult } from '@/utils/http'
 import type { MenuLinkType, MenuTreeNode } from './auth'
 
 export type DataScopeType = 'ALL' | 'ORG_AND_CHILD' | 'CUSTOM' | 'ORG' | 'SELF'

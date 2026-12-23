@@ -2,15 +2,15 @@
 import { computed } from 'vue'
 import type { Node } from '@xyflow/vue'
 import { Delete } from '@element-plus/icons-vue'
-import type { ModelDefinition } from '../../../api/model'
-import type { PromptTemplateItem } from '../../../api/prompt'
-import type { AgentAppItem } from '../../../api/agentApp'
-import type { FormFieldItem } from '../../../utils/workflowForm'
-import NodeListenerConfig from '../../../components/workflow/NodeListenerConfig.vue'
+import type { ModelDefinition } from '@/api/model'
+import type { PromptTemplateItem } from '@/api/prompt'
+import type { AgentAppItem } from '@/api/agentApp'
+import type { FormFieldItem } from '@/utils/workflowForm'
+import NodeListenerConfig from '@/components/workflow/NodeListenerConfig.vue'
 import BizParticipantSelector, {
   type FormUserFieldOption,
   type ParticipantType
-} from '../../../components/BizParticipantSelector.vue'
+} from '@/components/BizParticipantSelector.vue'
 import NodeApprovalConfig, { type RejectCandidateNode } from './NodeApprovalConfig.vue'
 import NodeAiConfig from './NodeAiConfig.vue'
 import NodeConditionConfig from './NodeConditionConfig.vue'

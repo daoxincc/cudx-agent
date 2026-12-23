@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Node } from '@xyflow/vue'
-import type { FieldPermission } from '../../../api/workflow'
-import { FIELD_PERMISSION_OPTIONS, type FormFieldItem } from '../../../utils/workflowForm'
+import type { FieldPermission } from '@/api/workflow'
+import { FIELD_PERMISSION_OPTIONS, type FormFieldItem } from '@/utils/workflowForm'
 
 const props = defineProps<{
   selectedNode: Node | null

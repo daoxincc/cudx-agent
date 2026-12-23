@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { WorkflowNodeType } from '../../../api/workflow'
-import type { ModelDefinition } from '../../../api/model'
-import type { PromptTemplateItem } from '../../../api/prompt'
-import type { AgentAppItem } from '../../../api/agentApp'
+import type { WorkflowNodeType } from '@/api/workflow'
+import type { ModelDefinition } from '@/api/model'
+import type { PromptTemplateItem } from '@/api/prompt'
+import type { AgentAppItem } from '@/api/agentApp'
 
 const props = defineProps<{
   nodeType: WorkflowNodeType

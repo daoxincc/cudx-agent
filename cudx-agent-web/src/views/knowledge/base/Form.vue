@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { kbApi } from '../../../api/kb'
-import type { ModelDefinition } from '../../../api/model'
-import { showApiError } from '../../../utils/http'
-import CudxDialog from '../../../components/CudxDialog.vue'
+import { kbApi } from '@/api/kb'
+import type { ModelDefinition } from '@/api/model'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
 
 const props = defineProps<{
   chunkStrategyOptions: Array<{ label: string; value: string }>

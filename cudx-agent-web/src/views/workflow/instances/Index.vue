@@ -2,14 +2,14 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleClose, Refresh, RefreshRight, View } from '@element-plus/icons-vue'
-import { workflowApi, type WorkflowInstance } from '../../../api/workflow'
-import { showApiError } from '../../../utils/http'
-import { formatDateTime } from '../../../utils/date'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
-import InstanceDetailDrawer from '../tasks/InstanceDetailDrawer.vue'
+import { workflowApi, type WorkflowInstance } from '@/api/workflow'
+import { showApiError } from '@/utils/http'
+import { formatDateTime } from '@/utils/date'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
+import InstanceDetailDrawer from '@/views/workflow/tasks/InstanceDetailDrawer.vue'
 
 const tableRef = ref<InstanceType<typeof CudxTable<WorkflowInstance>> | null>(null)
 const detailRef = ref<InstanceType<typeof InstanceDetailDrawer> | null>(null)

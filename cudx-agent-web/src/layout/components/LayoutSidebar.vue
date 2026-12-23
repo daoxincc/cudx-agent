@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
-import type { MenuTreeNode } from '../../api/auth'
-import { useAuthStore } from '../../stores/auth'
-import SidebarMenuItem from '../../components/SidebarMenuItem.vue'
+import type { MenuTreeNode } from '@/api/auth'
+import { useAuthStore } from '@/stores/auth'
+import SidebarMenuItem from '@/components/SidebarMenuItem.vue'
 
 defineProps<{
   collapsed: boolean

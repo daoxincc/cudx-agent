@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDateTime } from '../../../utils/date'
+import { formatDateTime } from '@/utils/date'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -13,15 +13,15 @@ import {
   VideoPause,
   VideoPlay
 } from '@element-plus/icons-vue'
-import CudxPage from '../../../components/CudxPage.vue'
-import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import JobForm from './Form.vue'
 import TriggerDialog from './TriggerDialog.vue'
-import { jobApi, type ExecutorServiceItem, type JobInfoItem } from '../../../api/job'
-import { showApiError } from '../../../utils/http'
+import { jobApi, type ExecutorServiceItem, type JobInfoItem } from '@/api/job'
+import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'JobListView' })
 

@@ -8,19 +8,19 @@ import {
   type WorkflowInstanceDetail,
   type WorkflowListenerLog,
   type WorkflowTask
-} from '../../../api/workflow'
-import { showApiError } from '../../../utils/http'
-import { formatDateTime } from '../../../utils/date'
+} from '@/api/workflow'
+import { showApiError } from '@/utils/http'
+import { formatDateTime } from '@/utils/date'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
   flattenFormFields,
   parseFormSchema,
   type FormSchemaV2
-} from '../../../utils/workflowForm'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import WorkflowFormRenderer from '../../../components/workflow/WorkflowFormRenderer.vue'
-import WorkflowStatusGraph from '../../../components/workflow/WorkflowStatusGraph.vue'
+} from '@/utils/workflowForm'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
+import WorkflowStatusGraph from '@/components/workflow/WorkflowStatusGraph.vue'
 import InstanceExecutionTimeline from './InstanceExecutionTimeline.vue'
 import InstanceListenerLogs from './InstanceListenerLogs.vue'
 import TaskAdvancedActionDialog, {

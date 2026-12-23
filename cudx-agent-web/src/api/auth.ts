@@ -1,4 +1,4 @@
-import { request, withEncryptFields } from '../utils/http'
+import { request, withEncryptFields } from '@/utils/http'
 
 export type MenuLinkType = 'INTERNAL' | 'IFRAME' | 'EXTERNAL'
 

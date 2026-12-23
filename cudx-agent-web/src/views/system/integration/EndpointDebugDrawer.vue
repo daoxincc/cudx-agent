@@ -6,10 +6,10 @@ import {
   integrationApi,
   type IntegrationEndpoint,
   type IntegrationInvokeResponse
-} from '../../../api/integration'
-import { showApiError } from '../../../utils/http'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+} from '@/api/integration'
+import { showApiError } from '@/utils/http'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const visible = shallowRef(false)
 const running = shallowRef(false)

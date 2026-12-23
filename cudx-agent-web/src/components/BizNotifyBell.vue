@@ -8,8 +8,8 @@ import {
   subscribeNotifyStream,
   type NoticeInboxItem,
   type NoticePushEvent
-} from '../api/notify'
-import { showApiError } from '../utils/http'
+} from '@/api/notify'
+import { showApiError } from '@/utils/http'
 import NotifyInboxDrawer from './notify/NotifyInboxDrawer.vue'
 import NotifySendDialog from './notify/NotifySendDialog.vue'
 

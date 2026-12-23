@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useAuthStore } from '../stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import LayoutSidebar from './components/LayoutSidebar.vue'
 import LayoutHeader from './components/LayoutHeader.vue'
 import LayoutMain from './components/LayoutMain.vue'
-import BizChatFloat from '../components/BizChatFloat.vue'
+import BizChatFloat from '@/components/BizChatFloat.vue'
 
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.currentUser)

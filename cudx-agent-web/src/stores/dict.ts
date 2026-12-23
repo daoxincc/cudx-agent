@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive } from 'vue'
-import { dictApi, type DictOptionVO } from '../api/dict'
+import { dictApi, type DictOptionVO } from '@/api/dict'
 
 /**
  * 平台级数据字典 Pinia 缓存仓库。

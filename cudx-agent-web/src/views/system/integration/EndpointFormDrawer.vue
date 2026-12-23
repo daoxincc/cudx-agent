@@ -6,10 +6,10 @@ import {
   type IntegrationEndpoint,
   type IntegrationProtocol,
   type IntegrationSystem
-} from '../../../api/integration'
-import { showApiError } from '../../../utils/http'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
+} from '@/api/integration'
+import { showApiError } from '@/utils/http'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 defineProps<{
   systems: IntegrationSystem[]

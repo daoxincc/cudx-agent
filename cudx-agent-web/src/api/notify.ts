@@ -1,4 +1,4 @@
-import { buildAuthHeaders, executeFetch, request, type PageResult } from '../utils/http'
+import { buildAuthHeaders, executeFetch, request, type PageResult } from '@/utils/http'
 
 export interface NoticeInboxItem {
   recipientRecordId: string

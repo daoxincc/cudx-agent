@@ -12,7 +12,7 @@ import {
   Share,
   Stamp
 } from '@element-plus/icons-vue'
-import type { WorkflowNodeType } from '../../../api/workflow'
+import type { WorkflowNodeType } from '@/api/workflow'
 
 const emit = defineEmits<{
   'add-node': [type: WorkflowNodeType]

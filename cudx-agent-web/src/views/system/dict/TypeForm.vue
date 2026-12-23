@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
-import { dictApi, type DictTypeItem, type DictTypeSavePayload } from '../../../api/dict'
-import { useDictStore } from '../../../stores/dict'
-import { showApiError } from '../../../utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
+import { dictApi, type DictTypeItem, type DictTypeSavePayload } from '@/api/dict'
+import { useDictStore } from '@/stores/dict'
+import { showApiError } from '@/utils/http'
 
 const emit = defineEmits<{
   (e: 'submitted', dictCode: string): void

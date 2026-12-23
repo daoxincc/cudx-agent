@@ -1,4 +1,4 @@
-import { request, type PageResult } from '../utils/http'
+import { request, type PageResult } from '@/utils/http'
 
 export interface DictTypeItem {
   id: string

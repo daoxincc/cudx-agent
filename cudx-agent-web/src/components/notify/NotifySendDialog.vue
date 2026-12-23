@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
-import { notifyApi } from '../../api/notify'
-import { showApiError } from '../../utils/http'
-import CudxDialog from '../CudxDialog.vue'
-import BizUserSelector from '../BizUserSelector.vue'
-import BizDictSelect from '../BizDictSelect.vue'
-import BizDictRadio from '../BizDictRadio.vue'
+import { notifyApi } from '@/api/notify'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizUserSelector from '@/components/BizUserSelector.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 
 const visible = shallowRef(false)
 const sending = shallowRef(false)

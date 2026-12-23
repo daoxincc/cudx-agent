@@ -2,13 +2,13 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh } from '@element-plus/icons-vue'
-import { quotaApi, type QuotaScopeType, type TokenQuotaPolicy } from '../../../api/quota'
-import { formatDateTime } from '../../../utils/date'
-import { showApiError } from '../../../utils/http'
-import CudxTable from '../../../components/CudxTable.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import { quotaApi, type QuotaScopeType, type TokenQuotaPolicy } from '@/api/quota'
+import { formatDateTime } from '@/utils/date'
+import { showApiError } from '@/utils/http'
+import CudxTable from '@/components/CudxTable.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const emit = defineEmits<{
   edit: [row: TokenQuotaPolicy]

@@ -2,15 +2,15 @@
 import { ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import CudxPage from '../../../components/CudxPage.vue'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import CudxPage from '@/components/CudxPage.vue'
+import AuthPermission from '@/components/AuthPermission.vue'
 import TypeForm from './TypeForm.vue'
 import ItemForm from './ItemForm.vue'
 import DictTypePane from './DictTypePane.vue'
 import DictItemPane from './DictItemPane.vue'
-import { dictApi, type DictItemEntity, type DictTypeItem } from '../../../api/dict'
-import { useDictStore } from '../../../stores/dict'
-import { showApiError } from '../../../utils/http'
+import { dictApi, type DictItemEntity, type DictTypeItem } from '@/api/dict'
+import { useDictStore } from '@/stores/dict'
+import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'SystemDictsView' })
 

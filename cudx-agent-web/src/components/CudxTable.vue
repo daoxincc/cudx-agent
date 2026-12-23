@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="T extends Record<string, any> = Record<string, any>">
 import { computed, onMounted, ref, useSlots, watch } from 'vue'
 import { type TableInstance } from 'element-plus'
-import { showApiError, type PageResult } from '../utils/http'
+import { showApiError, type PageResult } from '@/utils/http'
 
 defineOptions({
   name: 'CudxTable',

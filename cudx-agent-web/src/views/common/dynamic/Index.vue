@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import CudxPage from '../../../components/CudxPage.vue'
+import CudxPage from '@/components/CudxPage.vue'
 
 const route = useRoute()
 const currentComponentKey = computed(() => String(route.meta?.componentKey || 'CustomDynamicView'))

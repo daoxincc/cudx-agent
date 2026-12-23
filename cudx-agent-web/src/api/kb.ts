@@ -1,4 +1,4 @@
-import { request, uploadFormData } from '../utils/http'
+import { request, uploadFormData } from '@/utils/http'
 
 export interface KbIngestionConfig {
   parseMode?: string

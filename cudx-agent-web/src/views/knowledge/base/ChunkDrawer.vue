@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import { kbApi, type DocumentChunkItem, type DocumentFile } from '../../../api/kb'
-import { showApiError } from '../../../utils/http'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import { kbApi, type DocumentChunkItem, type DocumentFile } from '@/api/kb'
+import { showApiError } from '@/utils/http'
 
 const visible = ref(false)
 const title = ref('')

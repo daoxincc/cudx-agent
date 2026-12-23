@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, CopyDocument, Delete } from '@element-plus/icons-vue'
-import { WIDGET_LABELS, type FormItem, type FormWidgetType } from '../../../utils/workflowForm'
+import { WIDGET_LABELS, type FormItem, type FormWidgetType } from '@/utils/workflowForm'
 
 defineOptions({
   name: 'FormDesignerCanvasNode'

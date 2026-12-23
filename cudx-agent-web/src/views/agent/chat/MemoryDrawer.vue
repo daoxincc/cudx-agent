@@ -2,13 +2,13 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
-import { memoryApi, type LongTermMemoryItem } from '../../../api/memory'
-import { showApiError } from '../../../utils/http'
-import { formatDateTime } from '../../../utils/date'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+import { memoryApi, type LongTermMemoryItem } from '@/api/memory'
+import { showApiError } from '@/utils/http'
+import { formatDateTime } from '@/utils/date'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const visible = ref(false)
 const loading = ref(false)

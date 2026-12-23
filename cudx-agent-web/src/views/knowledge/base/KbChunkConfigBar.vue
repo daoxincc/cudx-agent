@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
 import { Refresh, Setting, Upload } from '@element-plus/icons-vue'
-import type { ModelDefinition } from '../../../api/model'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import type { ModelDefinition } from '@/api/model'
+import AuthPermission from '@/components/AuthPermission.vue'
 
 export interface KbChunkConfigState {
   embeddingModelId: string

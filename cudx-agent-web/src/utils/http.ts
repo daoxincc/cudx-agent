@@ -20,7 +20,7 @@ import {
   isAbortError,
   resolveErrorKind,
   resolveHttpErrorMessage
-} from '../api/errorHandler'
+} from '@/api/errorHandler'
 
 export {
   ENCRYPT_FIELDS_HEADER,
@@ -36,7 +36,7 @@ export {
   notifyErrorMessage,
   showApiError,
   type ApiErrorKind
-} from '../api/errorHandler'
+} from '@/api/errorHandler'
 
 export interface ApiResponse<T> {
   code: number

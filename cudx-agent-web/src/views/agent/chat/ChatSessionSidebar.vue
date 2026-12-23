@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatSession } from '../../../api/chat'
+import type { ChatSession } from '@/api/chat'
 
 defineProps<{
   sessions: ChatSession[]

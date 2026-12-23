@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { FileAccessLevel, FileObjectItem } from '../../../api/file'
-import CudxDialog from '../../../components/CudxDialog.vue'
-import CudxUpload from '../../../components/CudxUpload.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
+import type { FileAccessLevel, FileObjectItem } from '@/api/file'
+import CudxDialog from '@/components/CudxDialog.vue'
+import CudxUpload from '@/components/CudxUpload.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 
 const emit = defineEmits<{
   (e: 'uploaded', file: FileObjectItem): void

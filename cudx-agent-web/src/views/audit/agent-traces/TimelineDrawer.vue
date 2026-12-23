@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { formatDateTime } from '../../../utils/date'
+import { formatDateTime } from '@/utils/date'
 import { ref } from 'vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import { fetchSessionAuditTimeline, type AgentTraceAuditItem } from '../../../api/audit'
-import { showApiError } from '../../../utils/http'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import { fetchSessionAuditTimeline, type AgentTraceAuditItem } from '@/api/audit'
+import { showApiError } from '@/utils/http'
 
 const visible = ref(false)
 const loading = ref(false)

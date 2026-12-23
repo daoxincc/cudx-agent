@@ -1,4 +1,4 @@
-import type { CitationItem } from '../../../api/kb'
+import type { CitationItem } from '@/api/kb'
 
 export type ThinkingUiStatus = 'start' | 'thinking' | 'end' | 'error' | 'cancel'
 

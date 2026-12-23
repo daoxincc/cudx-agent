@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { Delete } from '@element-plus/icons-vue'
-import type { PromptTemplateItem } from '../../../api/prompt'
-import { useDict } from '../../../composables/useDict'
-import AuthPermission from '../../../components/AuthPermission.vue'
+import type { PromptTemplateItem } from '@/api/prompt'
+import { useDict } from '@/composables/useDict'
+import AuthPermission from '@/components/AuthPermission.vue'
 
 defineProps<{
   templates: PromptTemplateItem[]

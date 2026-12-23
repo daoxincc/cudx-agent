@@ -4,12 +4,12 @@ import {
   quotaApi,
   type AiUsageScene,
   type UsageSummaryStats
-} from '../../../api/quota'
-import type { OrgTreeNode } from '../../../api/system'
-import { formatDateTime } from '../../../utils/date'
-import CudxTable from '../../../components/CudxTable.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictTag from '../../../components/BizDictTag.vue'
+} from '@/api/quota'
+import type { OrgTreeNode } from '@/api/system'
+import { formatDateTime } from '@/utils/date'
+import CudxTable from '@/components/CudxTable.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 defineProps<{
   orgTree: OrgTreeNode[]

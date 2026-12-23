@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import type { AgentTraceAuditItem } from '../../../api/audit'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import type { AgentTraceAuditItem } from '@/api/audit'
 
 const visible = ref(false)
 const currentRow = ref<AgentTraceAuditItem | null>(null)

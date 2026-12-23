@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { formatDateTime } from '../../../utils/date'
+import { formatDateTime } from '@/utils/date'
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
-import CudxDrawer from '../../../components/CudxDrawer.vue'
-import BizUserSelector from '../../../components/BizUserSelector.vue'
-import BizDictSelect from '../../../components/BizDictSelect.vue'
-import BizDictRadio from '../../../components/BizDictRadio.vue'
+import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizUserSelector from '@/components/BizUserSelector.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 import {
   jobApi,
   type ExecutorServiceItem,
   type JobInfoItem,
   type JobInfoSavePayload
-} from '../../../api/job'
-import { showApiError } from '../../../utils/http'
+} from '@/api/job'
+import { showApiError } from '@/utils/http'
 
 const props = defineProps<{
   executors: ExecutorServiceItem[]

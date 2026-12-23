@@ -7,9 +7,9 @@ import {
   type OrgTreeNode,
   type RoleItem,
   type UserOptionItem
-} from '../../api/system'
-import { showApiError } from '../../utils/http'
-import CudxDialog from '../CudxDialog.vue'
+} from '@/api/system'
+import { showApiError } from '@/utils/http'
+import CudxDialog from '@/components/CudxDialog.vue'
 import StarterRuleTab from './StarterRuleTab.vue'
 import SelectedSummaryPanel from './SelectedSummaryPanel.vue'
 import {
