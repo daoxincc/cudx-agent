@@ -29,3 +29,6 @@ playwright/.cache/
 /logs/
 *.log
 .env
+
+# Local tools
+.archify/
