@@ -38,7 +38,6 @@ public class AuditDataChangeEntity {
     private String requestUri;
     private String beforeData;
     private String afterData;
-    private String changedFields;
     private String executedSql;
     private Integer affectedRows;
     private String reason;

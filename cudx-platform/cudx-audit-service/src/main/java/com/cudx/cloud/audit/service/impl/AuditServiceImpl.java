@@ -58,12 +58,11 @@ public class AuditServiceImpl implements AuditService {
     private static final int MAX_EXPORT_ROWS = 5000;
     private static final CopyOptions DATA_CHANGE_COPY_OPTIONS = CopyOptions.create()
             .setIgnoreNullValue(true)
-            .setIgnoreProperties("action", "actorType", "beforeData", "afterData", "changedFields");
+            .setIgnoreProperties("action", "actorType", "beforeData", "afterData");
     private static final CopyOptions AGENT_TRACE_COPY_OPTIONS = CopyOptions.create()
             .setIgnoreNullValue(true)
             .setIgnoreProperties("riskLevel", "status", "toolArgs", "modelParams");
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
-    private static final TypeReference<List<AuditDiffUtil.FieldDiff>> DIFF_LIST_TYPE = new TypeReference<>() {};
 
     private final AuditDataChangeMapper dataChangeMapper;
     private final AuditAgentTraceMapper agentTraceMapper;
@@ -106,7 +105,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
-     * 追加写入数据变更审计记录，自动执行敏感字段脱敏、变更字段比对及哈希链计算。
+     * 追加写入数据变更审计记录，自动执行敏感字段脱敏及哈希链计算（字段级 Diff 在查询时按需实时计算）。
      *
      * @param request 数据变更审计上报请求
      * @return 新建审计记录 ID
@@ -120,13 +119,9 @@ public class AuditServiceImpl implements AuditService {
 
         Map<String, Object> beforeMap = AuditSanitizer.sanitizeMap(request.beforeData());
         Map<String, Object> afterMap = AuditSanitizer.sanitizeMap(request.afterData());
-        List<AuditDiffUtil.FieldDiff> diffs = (request.changedFields() != null && !request.changedFields().isEmpty())
-                ? request.changedFields()
-                : AuditDiffUtil.diff(beforeMap, afterMap);
 
         String beforeJson = toJson(beforeMap);
         String afterJson = toJson(afterMap);
-        String diffsJson = toJson(diffs);
 
         synchronized (dataChangeChainLock) {
             UUID id = UuidV7Util.nextId();
@@ -142,7 +137,6 @@ public class AuditServiceImpl implements AuditService {
             entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
             entity.setBeforeData(beforeJson);
             entity.setAfterData(afterJson);
-            entity.setChangedFields(diffsJson);
             entity.setExecutedSql(AuditSanitizer.truncate(request.executedSql(), 8000));
             entity.setAffectedRows(request.affectedRows());
             entity.setPrevHash(hashChainSupport.latestDataChangeHash());
@@ -447,14 +441,19 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
-     * 将数据变更审计实体转换为前端展示视图对象。
+     * 将数据变更审计实体转换为前端展示视图对象，并在存在变更前后快照时按需实时计算字段级 Diff。
      */
     private DataChangeView toDataChangeView(AuditDataChangeEntity e) {
+        Map<String, Object> beforeMap = fromJsonMap(e.getBeforeData());
+        Map<String, Object> afterMap = fromJsonMap(e.getAfterData());
+        List<AuditDiffUtil.FieldDiff> changedFields = (beforeMap != null || afterMap != null)
+                ? AuditDiffUtil.diff(beforeMap, afterMap)
+                : List.of();
         return new DataChangeView(
                 e.getId(), e.getSeqNo(), e.getTenantId(), e.getBizModule(), e.getBizTable(), e.getBizId(),
                 e.getAction(), e.getActorType(), e.getActorId(), e.getActorName(), e.getActorRole(),
                 e.getTraceId(), e.getSessionId(), e.getClientIp(), e.getRequestUri(),
-                fromJsonMap(e.getBeforeData()), fromJsonMap(e.getAfterData()), fromJsonDiffs(e.getChangedFields()),
+                beforeMap, afterMap, changedFields,
                 e.getExecutedSql(), e.getAffectedRows(),
                 e.getReason(), e.getTicketNo(), e.getPrevHash(), e.getRecordHash(), e.getArchived(), e.getCreatedAt()
         );
@@ -500,18 +499,6 @@ public class AuditServiceImpl implements AuditService {
         } catch (Exception ex) {
             log.warn("Failed to deserialize audit JSON to map: {}", ex.getMessage(), ex);
             return null;
-        }
-    }
-
-    private List<AuditDiffUtil.FieldDiff> fromJsonDiffs(String json) {
-        if (!hasText(json)) {
-            return List.of();
-        }
-        try {
-            return objectMapper.readValue(json, DIFF_LIST_TYPE);
-        } catch (Exception ex) {
-            log.warn("Failed to deserialize audit JSON diffs: {}", ex.getMessage(), ex);
-            return List.of();
         }
     }
 

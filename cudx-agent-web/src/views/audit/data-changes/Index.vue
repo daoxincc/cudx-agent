@@ -135,23 +135,6 @@ async function onExport(format: 'csv' | 'json') {
           <BizDictTag code="audit_change_action" :value="row.action" />
         </template>
       </el-table-column>
-      <el-table-column label="变更字段" min-width="180" show-overflow-tooltip>
-        <template #default="{ row }">
-          <el-tag
-            v-for="diff in (row.changedFields || []).slice(0, 3)"
-            :key="diff.field"
-            size="small"
-            class="field-chip"
-            :type="diff.changeType === 'ADDED' ? 'success' : diff.changeType === 'REMOVED' ? 'danger' : 'warning'"
-          >
-            {{ diff.field }}
-          </el-tag>
-          <span v-if="(row.changedFields || []).length > 3" class="more-count">
-            +{{ row.changedFields.length - 3 }}
-          </span>
-          <span v-if="!row.changedFields || row.changedFields.length === 0">-</span>
-        </template>
-      </el-table-column>
       <el-table-column label="操作主体" width="155">
         <template #default="{ row }">
           <BizDictTag code="audit_operator_type" :value="row.actorType" effect="plain" style="margin-right: 4px" />
@@ -170,7 +153,20 @@ async function onExport(format: 'csv' | 'json') {
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column prop="reason" label="变更原因" min-width="140" show-overflow-tooltip />
+      <el-table-column prop="reason" label="变更原因" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span>{{ row.reason || '-' }}</span>
+          <el-tag
+            v-if="row.changedFields && row.changedFields.length > 0"
+            size="small"
+            type="info"
+            effect="plain"
+            class="diff-count-tag"
+          >
+            {{ row.changedFields.length }} 项变更
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="详情" width="105" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link size="small" :icon="View" @click="detailDrawerRef?.open(row)">
@@ -185,11 +181,7 @@ async function onExport(format: 'csv' | 'json') {
 </template>
 
 <style scoped>
-.field-chip {
-  margin-right: 4px;
-}
-.more-count {
-  font-size: 12px;
-  color: #6b7280;
+.diff-count-tag {
+  margin-left: 6px;
 }
 </style>

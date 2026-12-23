@@ -6,7 +6,6 @@ import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
 import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
 import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditActorType;
-import com.cudx.cloud.common.audit.AuditDiffUtil;
 import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
@@ -20,14 +19,13 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.skywalking.apm.toolkit.trace.TraceContext;
 
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * 统一审计异步上报器：
- * 在调用线程同步捕获用户上下文、请求上下文、SkyWalking TraceId 并完成脱敏与 Diff 计算，
+ * 在调用线程同步捕获用户上下文、请求上下文、SkyWalking TraceId 并完成敏感字段脱敏，
  * 随后通过虚拟线程异步推送至 {@code cudx-audit-service}，绝不阻塞主业务流程。
  */
 @Slf4j
@@ -94,7 +92,7 @@ public class AuditReporter implements AutoCloseable {
     }
 
     /**
-     * 上报数据变更审计（自动采集当前用户、TraceId、IP、URI，自动脱敏并计算字段级 Diff）。
+     * 上报数据变更审计（自动采集当前用户、TraceId、IP、URI 并执行敏感字段脱敏）。
      *
      * @param cmd 数据变更审计命令
      */
@@ -122,7 +120,6 @@ public class AuditReporter implements AutoCloseable {
 
         Map<String, Object> sanitizedBefore = AuditSanitizer.sanitizeMap(cmd.beforeData());
         Map<String, Object> sanitizedAfter = AuditSanitizer.sanitizeMap(cmd.afterData());
-        List<AuditDiffUtil.FieldDiff> diffs = AuditDiffUtil.diff(sanitizedBefore, sanitizedAfter);
 
         DataChangeAuditRequest payload = new DataChangeAuditRequest(
                 tenantId,
@@ -140,7 +137,6 @@ public class AuditReporter implements AutoCloseable {
                 requestUri,
                 sanitizedBefore,
                 sanitizedAfter,
-                diffs,
                 AuditSanitizer.truncate(cmd.executedSql(), 8000),
                 cmd.affectedRows(),
                 cmd.reason(),

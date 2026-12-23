@@ -2,9 +2,7 @@ package com.cudx.cloud.api.audit.dto;
 
 import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditActorType;
-import com.cudx.cloud.common.audit.AuditDiffUtil;
 
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -25,7 +23,6 @@ import java.util.Map;
  * @param requestUri    请求 URI
  * @param beforeData    变更前数据快照
  * @param afterData     变更后数据快照
- * @param changedFields 字段级变更明细列表
  * @param executedSql   脱敏后的执行 SQL
  * @param affectedRows  影响行数
  * @param reason        变更原因
@@ -47,7 +44,6 @@ public record DataChangeAuditRequest(
         String requestUri,
         Map<String, Object> beforeData,
         Map<String, Object> afterData,
-        List<AuditDiffUtil.FieldDiff> changedFields,
         String executedSql,
         Integer affectedRows,
         String reason,

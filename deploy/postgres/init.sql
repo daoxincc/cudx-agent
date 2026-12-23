@@ -539,7 +539,6 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_data_change (
     request_uri    VARCHAR(512),
     before_data    TEXT,
     after_data     TEXT,
-    changed_fields TEXT,
     executed_sql   TEXT,
     affected_rows  INTEGER,
     reason         VARCHAR(512),
