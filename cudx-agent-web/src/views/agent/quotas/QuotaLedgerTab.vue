@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { Search } from '@element-plus/icons-vue'
 import { quotaApi, type AiUsageScene } from '../../../api/quota'
 import { formatDateTime } from '../../../utils/date'
 import CudxTable from '../../../components/CudxTable.vue'
@@ -37,17 +36,17 @@ defineExpose({ reload })
 
 <template>
   <div class="tab-body">
-    <CudxTable ref="tableRef" :request="fetchLedger" error-message="加载周期用量账本失败">
-      <template #toolbar>
+    <CudxTable ref="tableRef" :request="fetchLedger" :query="query" error-message="加载周期用量账本失败">
+      <template #search="{ search }">
         <BizDictSelect
           v-model="query.usageScene"
           code="ai_usage_scene"
           placeholder="全部场景"
           clearable
           style="width: 140px"
-          @change="tableRef?.reload(true)"
+          @change="search"
         />
-        <el-radio-group v-model="query.periodType" @change="tableRef?.reload(true)">
+        <el-radio-group v-model="query.periodType" @change="search">
           <el-radio-button value="DAILY">今日</el-radio-button>
           <el-radio-button value="MONTHLY">本月</el-radio-button>
         </el-radio-group>
@@ -56,10 +55,9 @@ defineExpose({ reload })
           placeholder="搜索用户/成本组织"
           clearable
           style="width: 210px"
-          @keyup.enter="tableRef?.reload(true)"
-          @clear="tableRef?.reload(true)"
+          @keyup.enter="search"
+          @clear="search"
         />
-        <el-button :icon="Search" @click="tableRef?.reload(true)">查询</el-button>
       </template>
 
       <el-table-column label="消费场景" width="115">

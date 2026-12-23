@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
+import { Delete, Edit, Refresh } from '@element-plus/icons-vue'
 import { quotaApi, type QuotaScopeType, type TokenQuotaPolicy } from '../../../api/quota'
 import { formatDateTime } from '../../../utils/date'
 import { showApiError } from '../../../utils/http'
@@ -70,15 +70,15 @@ defineExpose({ reload })
 
 <template>
   <div class="tab-body">
-    <CudxTable ref="tableRef" :request="fetchPolicies" error-message="加载配额规则失败">
-      <template #toolbar>
+    <CudxTable ref="tableRef" :request="fetchPolicies" :query="query" error-message="加载配额规则失败">
+      <template #search="{ search }">
         <BizDictSelect
           v-model="query.scopeType"
           code="ai_quota_scope_type"
           placeholder="全部维度"
           clearable
           style="width: 150px"
-          @change="tableRef?.reload(true)"
+          @change="search"
         />
         <BizDictSelect
           v-model="query.status"
@@ -86,17 +86,16 @@ defineExpose({ reload })
           placeholder="全部状态"
           clearable
           style="width: 120px"
-          @change="tableRef?.reload(true)"
+          @change="search"
         />
         <el-input
           v-model="query.keyword"
           placeholder="搜索目标名称/编码/备注"
           clearable
           style="width: 220px"
-          @keyup.enter="tableRef?.reload(true)"
-          @clear="tableRef?.reload(true)"
+          @keyup.enter="search"
+          @clear="search"
         />
-        <el-button :icon="Search" @click="tableRef?.reload(true)">查询</el-button>
       </template>
 
       <el-table-column label="生效维度" width="130">
@@ -127,7 +126,7 @@ defineExpose({ reload })
       </el-table-column>
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
-          <AuthPermission code="ai:quota:manage">
+          <AuthPermission perm="ai:quota:manage">
             <el-button type="primary" link :icon="Edit" @click="emit('edit', row)">编辑</el-button>
             <el-button type="warning" link :icon="Refresh" @click="handleToggleStatus(row)">
               {{ row.status === 'ACTIVE' ? '停用' : '启用' }}

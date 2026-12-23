@@ -39,7 +39,7 @@ onMounted(async () => {
     subtitle="按个人、角色、组织与工作流业务池分级限制日/月 Token 消耗，并提供逐笔消耗流水统计"
   >
     <template #actions>
-      <AuthPermission code="ai:quota:manage">
+      <AuthPermission perm="ai:quota:manage">
         <el-button type="primary" :icon="Plus" @click="policyFormRef?.openCreate()">新增配额规则</el-button>
       </AuthPermission>
     </template>
