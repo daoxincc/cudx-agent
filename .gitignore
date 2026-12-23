@@ -25,7 +25,7 @@ playwright/.cache/
 .DS_Store
 
 # Runtime data
-data/uploads/
-logs/
+/data/uploads/
+/logs/
 *.log
 .env
