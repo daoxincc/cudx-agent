@@ -35,6 +35,72 @@ jobs:
       - name: Run Maven compile and unit tests
         run: mvn -B test
 
+      - name: Publish JaCoCo coverage summary
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, os, xml.etree.ElementTree as ET
+
+          files = sorted(glob.glob("**/target/site/jacoco/jacoco.xml", recursive=True))
+          totals = {k: [0, 0] for k in ("LINE", "BRANCH", "INSTRUCTION", "METHOD", "CLASS")}
+          lines = [
+              "## JaCoCo 后端测试覆盖率汇总",
+              "",
+              "| 模块 | 行覆盖率 (Line) | 分支覆盖率 (Branch) | 指令覆盖率 (Instruction) | 方法覆盖率 (Method) |",
+              "| :--- | ---: | ---: | ---: | ---: |",
+          ]
+
+          def fmt(covered, missed):
+              total = covered + missed
+              pct = (covered * 100.0 / total) if total > 0 else 0.0
+              return f"{pct:.2f}% ({covered}/{total})"
+
+          for path in files:
+              root = ET.parse(path).getroot()
+              name = root.attrib.get("name", os.path.dirname(path))
+              counters = {}
+              for c in root.findall("counter"):
+                  t = c.attrib["type"]
+                  if t in totals:
+                      m, cov = int(c.attrib["missed"]), int(c.attrib["covered"])
+                      counters[t] = (cov, m)
+                      totals[t][0] += cov
+                      totals[t][1] += m
+              lines.append(
+                  f"| `{name}` | {fmt(*counters.get('LINE', (0, 0)))} "
+                  f"| {fmt(*counters.get('BRANCH', (0, 0)))} "
+                  f"| {fmt(*counters.get('INSTRUCTION', (0, 0)))} "
+                  f"| {fmt(*counters.get('METHOD', (0, 0)))} |"
+              )
+
+          if files:
+              lines.append(
+                  f"| **汇总（{len(files)} 个已测模块）** "
+                  f"| **{fmt(*totals['LINE'])}** "
+                  f"| **{fmt(*totals['BRANCH'])}** "
+                  f"| **{fmt(*totals['INSTRUCTION'])}** "
+                  f"| **{fmt(*totals['METHOD'])}** |"
+              )
+          else:
+              lines.append("| _未发现 JaCoCo 覆盖率报告_ | - | - | - | - |")
+
+          summary_md = "\n".join(lines) + "\n"
+          print(summary_md)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as fh:
+                  fh.write(summary_md)
+          EOF
+
+      - name: Upload JaCoCo coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-reports
+          path: '**/target/site/jacoco/'
+          if-no-files-found: ignore
+          retention-days: 14
+
   frontend:
     name: Frontend Lint, Unit Tests & Build
     runs-on: ubuntu-latest

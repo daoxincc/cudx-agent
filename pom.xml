@@ -53,6 +53,8 @@
         <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
         <jib-maven-plugin.version>3.4.4</jib-maven-plugin.version>
         <jib.skip>true</jib.skip>
+        <jacoco-maven-plugin.version>0.8.13</jacoco-maven-plugin.version>
+        <jacocoArgLine></jacocoArgLine>
         <docker.registry>registry-1.docker.io</docker.registry>
         <docker.namespace>daoxincc</docker.namespace>
     </properties>
@@ -320,14 +322,49 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- JDK 21+ 显式挂载 byte-buddy-agent 并关闭 CDS，消除 Mockito 动态自挂载与 Sharing 警告 -->
+            <!-- JDK 21+ 显式挂载 byte-buddy-agent、JaCoCo Agent 并关闭 CDS，消除 Mockito 动态自挂载与 Sharing 警告 -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
                 <configuration>
-                    <argLine>-javaagent:${net.bytebuddy:byte-buddy-agent:jar} -Xshare:off</argLine>
+                    <argLine>@{jacocoArgLine} -javaagent:${net.bytebuddy:byte-buddy-agent:jar} -Xshare:off</argLine>
                 </configuration>
+            </plugin>
+            <!-- JaCoCo 单元测试覆盖率采集与报告生成（可通过 -Djacoco.skip=true 临时跳过） -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco-maven-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                        <configuration>
+                            <propertyName>jacocoArgLine</propertyName>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/*Application.class</exclude>
+                                <exclude>**/entity/**</exclude>
+                                <exclude>**/dto/**</exclude>
+                                <exclude>**/vo/**</exclude>
+                                <exclude>**/enums/**</exclude>
+                                <exclude>**/constant/**</exclude>
+                                <exclude>**/config/*Properties.class</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <!-- CI-Friendly ${revision} 展平插件：install/deploy 时自动替换为真实版本号，保证下游 POM 正常解析 -->
             <plugin>
