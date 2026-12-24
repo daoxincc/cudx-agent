@@ -155,6 +155,7 @@ async function handleDelete(row: FileObjectItem) {
           <AuthPermission perm="sys:file:download">
             <el-button
               link
+              size="small"
               type="primary"
               :icon="View"
               :disabled="row.uploadStatus !== 'READY'"
@@ -164,6 +165,7 @@ async function handleDelete(row: FileObjectItem) {
             </el-button>
             <el-button
               link
+              size="small"
               type="primary"
               :icon="Download"
               :disabled="row.uploadStatus !== 'READY'"
@@ -173,7 +175,7 @@ async function handleDelete(row: FileObjectItem) {
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:file:delete">
-            <el-button link type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
+            <el-button link size="small" type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

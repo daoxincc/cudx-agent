@@ -34,7 +34,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-config-provider :locale="zhCn" :message="elMessageConfig" :button="elButtonConfig">
+  <el-config-provider :locale="zhCn" size="default" :message="elMessageConfig" :button="elButtonConfig">
     <div
       v-if="authStore.isRestoringSession && route.path !== '/login'"
       class="auth-restoring-mask"

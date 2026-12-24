@@ -147,7 +147,7 @@ defineExpose({ openCreate, openEdit })
     :title="editingId ? '编辑外部接口定义' : '新建外部接口定义'"
     size="820px"
   >
-    <el-form label-width="150px" size="small">
+    <el-form label-width="150px">
       <el-form-item label="所属外部系统" required>
         <el-select v-model="form.systemId" style="width: 100%" placeholder="请选择外部系统">
           <el-option
@@ -173,7 +173,6 @@ defineExpose({ openCreate, openEdit })
           v-model="form.httpMethod"
           code="integration_http_method"
           :clearable="false"
-          style="width: 160px"
         />
       </el-form-item>
 
@@ -206,7 +205,7 @@ defineExpose({ openCreate, openEdit })
       <el-form-item :label="isSoapProtocol ? 'SOAP XML 模板' : '请求体模板'">
         <div class="template-field">
           <div v-if="isSoapProtocol" class="template-field__toolbar">
-            <el-button size="small" plain @click="fillSoapTemplate">生成标准 SOAP 信封模板</el-button>
+            <el-button plain @click="fillSoapTemplate">生成标准 SOAP 信封模板</el-button>
           </div>
           <el-input
             v-model="form.bodyTemplate"
@@ -234,7 +233,7 @@ defineExpose({ openCreate, openEdit })
       </el-form-item>
 
       <el-form-item label="接口超时(ms)">
-        <el-input-number v-model="form.timeoutMs" :min="0" :max="120000" :step="1000" />
+        <el-input-number v-model="form.timeoutMs" :min="0" :max="120000" :step="1000" style="width: 200px" />
         <span class="field-hint">0 表示继承所属系统超时</span>
       </el-form-item>
 

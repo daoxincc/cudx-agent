@@ -48,8 +48,8 @@ function handleFrameLoad() {
         <span v-if="safeLinkUrl" class="iframe-toolbar__url" :title="safeLinkUrl">{{ safeLinkUrl }}</span>
       </div>
       <div class="iframe-toolbar__actions">
-        <el-button size="small" :icon="Refresh" :disabled="!safeLinkUrl" @click="handleReload">刷新</el-button>
-        <el-button size="small" type="primary" plain :icon="Link" :disabled="!safeLinkUrl" @click="handleOpenExternal">
+        <el-button :icon="Refresh" :disabled="!safeLinkUrl" @click="handleReload">刷新</el-button>
+        <el-button type="primary" plain :icon="Link" :disabled="!safeLinkUrl" @click="handleOpenExternal">
           新窗口打开
         </el-button>
       </div>

@@ -229,15 +229,15 @@ onMounted(() => {
             <div class="model-params-row">
               <div class="param-item">
                 <span class="param-label">Temperature</span>
-                <el-input-number v-model="editorForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" placeholder="默认" size="small" />
+                <el-input-number v-model="editorForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" placeholder="默认" />
               </div>
               <div class="param-item">
                 <span class="param-label">Top-P</span>
-                <el-input-number v-model="editorForm.topP" :min="0" :max="1" :step="0.05" :precision="2" placeholder="默认" size="small" />
+                <el-input-number v-model="editorForm.topP" :min="0" :max="1" :step="0.05" :precision="2" placeholder="默认" />
               </div>
               <div class="param-item">
                 <span class="param-label">Max Tokens</span>
-                <el-input-number v-model="editorForm.maxTokens" :min="64" :max="128000" :step="256" placeholder="默认" size="small" />
+                <el-input-number v-model="editorForm.maxTokens" :min="64" :max="128000" :step="256" placeholder="默认" />
               </div>
             </div>
           </el-form-item>

@@ -61,7 +61,7 @@ const emit = defineEmits<{
           :value="m.id"
         />
       </el-select>
-      <el-button size="small" :icon="CollectionTag" @click="emit('open-memory')">我的记忆</el-button>
+      <el-button :icon="CollectionTag" @click="emit('open-memory')">我的记忆</el-button>
     </div>
   </header>
 </template>

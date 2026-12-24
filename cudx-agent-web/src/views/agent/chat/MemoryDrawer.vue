@@ -102,15 +102,14 @@ defineExpose({ open })
       />
       <el-input
         v-model="keyword"
-        size="small"
         clearable
         placeholder="搜索记忆内容"
         style="flex: 1"
         @keyup.enter="loadMemories"
         @clear="loadMemories"
       />
-      <el-button size="small" :icon="Refresh" :loading="loading" @click="loadMemories" />
-      <el-button size="small" type="primary" :icon="Plus" @click="openCreate">新增记忆</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadMemories" />
+      <el-button type="primary" :icon="Plus" @click="openCreate">新增记忆</el-button>
     </div>
 
     <div v-loading="loading" class="memory-list">

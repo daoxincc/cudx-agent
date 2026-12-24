@@ -145,11 +145,11 @@ defineExpose({ openCreate, openEdit })
   <CudxDialog
     v-model="visible"
     :title="isEdit ? '编辑组织机构' : '新增组织机构'"
-    width="560px"
+    width="640px"
     destroy-on-close
   >
-    <el-form label-position="top">
-      <el-form-item label="上级机构（留空表示为一级顶级机构）">
+    <el-form :model="form" label-width="100px">
+      <el-form-item label="上级机构">
         <el-tree-select
           v-model="form.parentId"
           :data="parentTreeOptions"
@@ -157,7 +157,7 @@ defineExpose({ openCreate, openEdit })
           clearable
           filterable
           default-expand-all
-          placeholder="顶级机构（无上级）"
+          placeholder="留空表示为一级顶级机构"
           style="width: 100%"
         />
       </el-form-item>

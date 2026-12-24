@@ -72,7 +72,6 @@ defineExpose({ reload, loading })
       <AuthPermission perm="sys:dict:create">
         <el-button
           type="primary"
-          size="small"
           :icon="Plus"
           :disabled="!selectedType"
           @click="handleCreate"
@@ -161,10 +160,10 @@ defineExpose({ reload, loading })
       <el-table-column label="操作" width="145" fixed="right" align="center">
         <template #default="{ row }">
           <AuthPermission perm="sys:dict:edit">
-            <el-button link type="primary" :icon="Edit" @click="emit('edit', row)">编辑</el-button>
+            <el-button link size="small" type="primary" :icon="Edit" @click="emit('edit', row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:dict:delete">
-            <el-button link type="danger" :icon="Delete" @click="emit('delete', row)">删除</el-button>
+            <el-button link size="small" type="danger" :icon="Delete" @click="emit('delete', row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

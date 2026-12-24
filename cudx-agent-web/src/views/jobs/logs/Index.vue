@@ -156,11 +156,12 @@ onMounted(() => {
 
       <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" :icon="View" @click="detailDrawerRef?.open(row)">详情</el-button>
+          <el-button link size="small" type="primary" :icon="View" @click="detailDrawerRef?.open(row)">详情</el-button>
           <AuthPermission perm="job:log:kill">
             <el-button
               v-if="row.handleStatus === 'RUNNING' || row.handleStatus === 'WAITING'"
               link
+              size="small"
               type="danger"
               :icon="CircleClose"
               @click="onKill(row)"

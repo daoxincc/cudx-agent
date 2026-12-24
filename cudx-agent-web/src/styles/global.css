@@ -20,3 +20,30 @@ body,
   display: flex;
   flex-direction: column;
 }
+
+/* =========================================================================
+ * CUDX Agent 全站表单与控件视觉统一基线
+ * ========================================================================= */
+/* 常规非行内表单内，下拉/级联/日期选择器默认撑满所在列宽，与输入框保持整齐右对齐 */
+.el-form:not(.el-form--inline) .el-select,
+.el-form:not(.el-form--inline) .el-cascader,
+.el-form:not(.el-form--inline) .el-date-editor.el-input,
+.el-form:not(.el-form--inline) .el-date-editor.el-input__wrapper {
+  width: 100%;
+}
+
+/* 弹窗/抽屉底栏按钮区统一间距与右对齐 */
+.el-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.el-dialog__footer .el-button + .el-button {
+  margin-left: 0;
+}
+
+.cudx-drawer__footer .el-button + .el-button {
+  margin-left: 0;
+}

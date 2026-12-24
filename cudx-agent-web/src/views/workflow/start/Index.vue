@@ -56,7 +56,7 @@ onMounted(loadPublished)
         <div class="flow-card__desc">{{ def.description || '暂无流程描述' }}</div>
         <div class="flow-card__footer">
           <AuthPermission perm="wf:instance:start">
-            <el-button type="primary" size="small" :icon="Promotion" @click="startDialogRef?.open(def)">
+            <el-button type="primary" :icon="Promotion" @click="startDialogRef?.open(def)">
               立即发起
             </el-button>
           </AuthPermission>

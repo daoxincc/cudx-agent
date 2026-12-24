@@ -60,7 +60,7 @@ function setAllPermissions(perm: FieldPermission) {
   </div>
   <div v-else-if="allFormFields.length === 0" class="inspector-body">
     <el-empty description="尚未配置任何表单字段" :image-size="60">
-      <el-button type="primary" size="small" @click="emit('go-form-design')">前往表单设计</el-button>
+      <el-button type="primary" @click="emit('go-form-design')">前往表单设计</el-button>
     </el-empty>
   </div>
   <div v-else class="inspector-body">

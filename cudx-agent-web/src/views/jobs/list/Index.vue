@@ -210,11 +210,12 @@ onMounted(() => {
       <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="job:info:trigger">
-            <el-button link type="primary" :icon="CaretRight" @click="triggerDialogRef?.open(row)">执行</el-button>
+            <el-button link size="small" type="primary" :icon="CaretRight" @click="triggerDialogRef?.open(row)">执行</el-button>
           </AuthPermission>
           <AuthPermission perm="job:info:toggle">
             <el-button
               link
+              size="small"
               :type="row.status === 1 ? 'warning' : 'success'"
               :icon="row.status === 1 ? VideoPause : VideoPlay"
               @click="onToggleStatus(row)"
@@ -222,12 +223,12 @@ onMounted(() => {
               {{ row.status === 1 ? '暂停' : '启动' }}
             </el-button>
           </AuthPermission>
-          <el-button link type="info" :icon="Document" @click="jumpToLogs(row)">日志</el-button>
+          <el-button link size="small" type="info" :icon="Document" @click="jumpToLogs(row)">日志</el-button>
           <AuthPermission perm="job:info:update">
-            <el-button link type="primary" :icon="Edit" @click="formDrawerRef?.openEdit(row)">编辑</el-button>
+            <el-button link size="small" type="primary" :icon="Edit" @click="formDrawerRef?.openEdit(row)">编辑</el-button>
           </AuthPermission>
           <AuthPermission perm="job:info:delete">
-            <el-button link type="danger" :icon="Delete" @click="onDelete(row)">删除</el-button>
+            <el-button link size="small" type="danger" :icon="Delete" @click="onDelete(row)">删除</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

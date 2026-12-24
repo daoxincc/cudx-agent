@@ -26,7 +26,7 @@ const props = withDefaults(
     clearable: true,
     filterable: false,
     disabled: false,
-    size: 'default'
+    size: undefined
   }
 )
 

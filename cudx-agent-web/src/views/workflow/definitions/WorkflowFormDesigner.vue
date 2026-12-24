@@ -216,11 +216,11 @@ function clearCanvas() {
           当前投放目标：{{ activeContainerId === 'root' ? '表单根画布' : '已选容器内部' }}
         </span>
         <div class="wf-fd-canvas-toolbar__actions">
-          <el-button size="small" @click="addWidget('GRID', 'root')">+ 插入双栏</el-button>
-          <el-button size="small" :icon="View" @click="previewDialogRef?.open()">
+          <el-button @click="addWidget('GRID', 'root')">+ 插入双栏</el-button>
+          <el-button :icon="View" @click="previewDialogRef?.open()">
             实时预览与校验测试
           </el-button>
-          <el-button size="small" type="danger" plain :icon="Delete" @click="clearCanvas">清空</el-button>
+          <el-button type="danger" plain :icon="Delete" @click="clearCanvas">清空</el-button>
         </div>
       </div>
 

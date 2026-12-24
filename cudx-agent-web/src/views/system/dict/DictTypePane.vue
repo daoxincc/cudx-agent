@@ -39,7 +39,7 @@ defineExpose({ reload, removeAndReload, loading })
     <div class="pane-header">
       <span class="pane-title">字典类型</span>
       <AuthPermission perm="sys:dict:create">
-        <el-button type="primary" size="small" :icon="Plus" @click="emit('create')">
+        <el-button type="primary" :icon="Plus" @click="emit('create')">
           新增类型
         </el-button>
       </AuthPermission>
