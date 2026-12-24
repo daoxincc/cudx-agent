@@ -1,0 +1,260 @@
+package com.cudx.cloud.job.scheduler;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.api.job.config.CudxJobExecutorMetadataPostProcessor;
+import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
+import com.cudx.cloud.api.job.enums.JobTriggerType;
+import com.cudx.cloud.job.dto.ExecutorServiceVO;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.mapper.JobLogMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cloud.client.DefaultServiceInstance;
+import org.springframework.cloud.client.ServiceInstance;
+import org.springframework.cloud.client.discovery.DiscoveryClient;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link JobDispatcher} 执行器路由、远程派发、HTTP 调度与服务发现单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class JobDispatcherTest {
+
+    @Mock
+    private DiscoveryClient discoveryClient;
+
+    @Mock
+    private JobLogMapper jobLogMapper;
+
+    @Mock
+    private JobAlarmService alarmService;
+
+    private HttpServer mockServer;
+    private int serverPort;
+    private JobDispatcher dispatcher;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), JobLogEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() throws IOException {
+        mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        serverPort = mockServer.getAddress().getPort();
+        mockServer.start();
+
+        CudxJobExecutorProperties props = new CudxJobExecutorProperties();
+        props.setAccessToken("test-job-token");
+        dispatcher = new JobDispatcher(discoveryClient, jobLogMapper, props, alarmService);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (mockServer != null) {
+            mockServer.stop(0);
+        }
+    }
+
+    @Test
+    void dispatchBeanJob_recordsFailureAndAlarmsWhenNoHealthyInstance() {
+        JobInfoEntity job = beanJob("ROUND_ROBIN");
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of());
+
+        UUID logId = dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.CRON, null, null, 0));
+
+        assertNotNull(logId);
+        ArgumentCaptor<JobLogEntity> captor = ArgumentCaptor.forClass(JobLogEntity.class);
+        verify(jobLogMapper).insert(captor.capture());
+        assertEquals("FAILED", captor.getValue().getTriggerStatus());
+        verify(alarmService).sendFailureAlarm(eq(job), eq(captor.getValue()), contains("未发现服务"));
+    }
+
+    @Test
+    void dispatchBeanJob_supportsRoundRobinShardingAndFailover() {
+        AtomicInteger runCalls = new AtomicInteger();
+        mockServer.createContext("/api/v1/job-executor/run", exchange -> {
+            int n = runCalls.incrementAndGet();
+            byte[] body = "{\"code\":0,\"message\":\"ok\",\"data\":\"accepted\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+
+        ServiceInstance healthy = instance("i1", "127.0.0.1", serverPort, true);
+        ServiceInstance broken = instance("i2", "127.0.0.1", 1, true);
+
+        // ROUND_ROBIN + FIRST + RANDOM
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(healthy, healthy));
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("ROUND_ROBIN"), JobTriggerType.CRON, null, null, 0)));
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("FIRST"), JobTriggerType.CRON, null, null, 0)));
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("RANDOM"), JobTriggerType.CRON, null, null, 0)));
+        assertEquals(3, runCalls.get());
+
+        // SHARDING_BROADCAST：向 2 个实例分别下发
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("SHARDING_BROADCAST"), JobTriggerType.CRON, null, null, 0)));
+        assertEquals(5, runCalls.get());
+
+        // FAILOVER：首节点不可达自动切换至健康节点成功
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(broken, healthy));
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("FAILOVER"), JobTriggerType.CRON, null, null, 0)));
+        assertEquals(6, runCalls.get());
+
+        // FAILOVER 全节点失败触发告警
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(broken));
+        JobInfoEntity failJob = beanJob("FAILOVER");
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(failJob, JobTriggerType.CRON, null, null, 0)));
+        verify(alarmService).sendFailureAlarm(eq(failJob), any(JobLogEntity.class), contains("FAILOVER 遍历全部"));
+    }
+
+    @Test
+    void dispatchHttpJob_handlesSuccessTruncationAndFailure() {
+        String longResp = "A".repeat(4050);
+        mockServer.createContext("/hook/ok", exchange -> {
+            byte[] body = longResp.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        mockServer.createContext("/hook/err", exchange -> {
+            byte[] body = "server error".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(500, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+
+        JobInfoEntity okJob = httpJob("http://127.0.0.1:" + serverPort + "/hook/ok");
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(okJob, JobTriggerType.MANUAL, "{\"x\":1}", null, 0)));
+        ArgumentCaptor<JobLogEntity> okCaptor = ArgumentCaptor.forClass(JobLogEntity.class);
+        verify(jobLogMapper).updateById(okCaptor.capture());
+        assertEquals("SUCCESS", okCaptor.getValue().getHandleStatus());
+        assertTrue(okCaptor.getValue().getHandleMsg().endsWith("... [响应已截断]"));
+
+        JobInfoEntity errJob = httpJob("http://127.0.0.1:" + serverPort + "/hook/err");
+        assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(errJob, JobTriggerType.MANUAL, null, null, 0)));
+        verify(alarmService).sendFailureAlarm(eq(errJob), any(JobLogEntity.class), contains("HTTP 任务调用失败"));
+    }
+
+    @Test
+    void killRemote_handlesInvalidAddressAndRemoteResponse() {
+        assertFalse(dispatcher.killRemote(null));
+        JobLogEntity noAddr = new JobLogEntity();
+        noAddr.setExecutorAddress("ftp://invalid");
+        assertFalse(dispatcher.killRemote(noAddr));
+
+        mockServer.createContext("/api/v1/job-executor/kill", exchange -> {
+            byte[] body = "{\"code\":0,\"message\":\"ok\",\"data\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+
+        JobLogEntity valid = new JobLogEntity();
+        valid.setId(UUID.randomUUID());
+        valid.setJobId(UUID.randomUUID());
+        valid.setExecutorAddress("http://127.0.0.1:" + serverPort);
+        assertTrue(dispatcher.killRemote(valid));
+
+        JobLogEntity unreachable = new JobLogEntity();
+        unreachable.setId(UUID.randomUUID());
+        unreachable.setJobId(UUID.randomUUID());
+        unreachable.setExecutorAddress("http://127.0.0.1:1");
+        assertFalse(dispatcher.killRemote(unreachable));
+    }
+
+    @Test
+    void discoverExecutors_filtersGatewayAndNonExecutorsAndFetchesHandlers() {
+        mockServer.createContext("/api/v1/job-executor/handlers", exchange -> {
+            byte[] body = ("{\"code\":0,\"message\":\"ok\",\"data\":[{\"handlerName\":\"demoJob\","
+                    + "\"description\":\"演示任务\",\"beanClass\":\"DemoBean\",\"methodName\":\"run\"}]}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+
+        when(discoveryClient.getServices()).thenReturn(List.of("cudx-gateway", "cudx-plain", "cudx-worker"));
+        when(discoveryClient.getInstances("cudx-plain")).thenReturn(List.of(instance("p1", "127.0.0.1", serverPort, false)));
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(instance("w1", "127.0.0.1", serverPort, true)));
+
+        List<ExecutorServiceVO> executors = dispatcher.discoverExecutors();
+
+        assertEquals(1, executors.size());
+        assertEquals("cudx-worker", executors.get(0).serviceName());
+        assertEquals(1, executors.get(0).instanceCount());
+        assertEquals(1, executors.get(0).handlers().size());
+        assertEquals("demoJob", executors.get(0).handlers().get(0).handlerName());
+        verify(jobLogMapper, times(0)).update(any(LambdaUpdateWrapper.class));
+    }
+
+    private JobInfoEntity beanJob(String routeStrategy) {
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setTenantId("default");
+        job.setJobCode("worker-job");
+        job.setJobName("工作任务");
+        job.setExecutorType("BEAN");
+        job.setServiceName("cudx-worker");
+        job.setHandlerName("demoJob");
+        job.setRouteStrategy(routeStrategy);
+        job.setBlockStrategy("DISCARD_LATER");
+        job.setTimeoutSeconds(10);
+        return job;
+    }
+
+    private JobInfoEntity httpJob(String url) {
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setTenantId("default");
+        job.setJobCode("http-job");
+        job.setJobName("HTTP回调任务");
+        job.setExecutorType("HTTP");
+        job.setHandlerName(url);
+        return job;
+    }
+
+    private ServiceInstance instance(String id, String host, int port, boolean executor) {
+        Map<String, String> meta = executor
+                ? Map.of(CudxJobExecutorMetadataPostProcessor.EXECUTOR_METADATA_KEY, "true")
+                : Map.of();
+        return new DefaultServiceInstance(id, "cudx-worker", host, port, false, meta);
+    }
+}

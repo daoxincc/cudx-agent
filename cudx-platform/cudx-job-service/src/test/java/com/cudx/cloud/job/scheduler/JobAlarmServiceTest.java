@@ -1,0 +1,115 @@
+package com.cudx.cloud.job.scheduler;
+
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.notify.NoticeSender;
+import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link JobAlarmService} 定时任务失败与超时站内信告警单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class JobAlarmServiceTest {
+
+    @Mock
+    private ObjectProvider<NoticeSender> noticeSenderProvider;
+
+    @Mock
+    private NoticeSender noticeSender;
+
+    @Test
+    void sendFailureAlarm_skipsWhenMissingInputsOrSender() {
+        JobAlarmService service = new JobAlarmService(noticeSenderProvider);
+        JobInfoEntity job = new JobInfoEntity();
+        JobLogEntity logEntity = new JobLogEntity();
+
+        service.sendFailureAlarm(null, logEntity, "err");
+        service.sendFailureAlarm(job, null, "err");
+        service.sendFailureAlarm(job, logEntity, "err");
+
+        job.setAlarmUserIds("u1,u2");
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(null);
+        service.sendFailureAlarm(job, logEntity, "err");
+
+        job.setAlarmUserIds(" , , ");
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
+        service.sendFailureAlarm(job, logEntity, "err");
+
+        verify(noticeSender, never()).send(any());
+    }
+
+    @Test
+    void sendFailureAlarm_sendsDeduplicatedTimeoutNoticeAndTruncatesLongReason() {
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
+        JobAlarmService service = new JobAlarmService(noticeSenderProvider);
+
+        UUID jobId = UUID.randomUUID();
+        UUID logId = UUID.randomUUID();
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(jobId);
+        job.setJobCode("dailySync");
+        job.setJobName("每日数据同步");
+        job.setHandlerName("dailySyncHandler");
+        job.setAlarmUserIds(" user-1 , user-2, user-1 ");
+
+        JobLogEntity logEntity = new JobLogEntity();
+        logEntity.setId(logId);
+        logEntity.setHandleStatus(JobHandleStatus.TIMEOUT.name());
+        logEntity.setTraceId("trace-123");
+
+        String longReason = "X".repeat(350);
+        service.sendFailureAlarm(job, logEntity, longReason);
+
+        ArgumentCaptor<NoticeSendCommand> captor = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender).send(captor.capture());
+        NoticeSendCommand cmd = captor.getValue();
+        assertEquals(TenantConstants.DEFAULT_TENANT, cmd.tenantId());
+        assertEquals("job-alarm:" + logId, cmd.bizEventId());
+        assertEquals(List.of("user-1", "user-2"), cmd.recipientIds());
+        assertTrue(cmd.title().contains("执行超时"));
+        assertTrue(cmd.content().contains("HTTP / 处理器：dailySyncHandler"));
+        assertTrue(cmd.content().contains("..."));
+    }
+
+    @Test
+    void sendFailureAlarm_swallowsSenderExceptionGracefully() {
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
+        doThrow(new RuntimeException("notify down")).when(noticeSender).send(any());
+        JobAlarmService service = new JobAlarmService(noticeSenderProvider);
+
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setTenantId("tenant-a");
+        job.setJobCode("cleanJob");
+        job.setJobName("清理任务");
+        job.setServiceName("cudx-job-service");
+        job.setHandlerName("cleanHandler");
+        job.setAlarmUserIds("admin-1");
+
+        JobLogEntity logEntity = new JobLogEntity();
+        logEntity.setId(UUID.randomUUID());
+        logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
+
+        assertDoesNotThrow(() -> service.sendFailureAlarm(job, logEntity, null));
+    }
+}

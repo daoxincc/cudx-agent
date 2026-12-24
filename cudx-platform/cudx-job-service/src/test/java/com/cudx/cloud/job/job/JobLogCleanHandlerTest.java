@@ -1,0 +1,62 @@
+package com.cudx.cloud.job.job;
+
+import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.model.JobResult;
+import com.cudx.cloud.job.service.JobLogService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link JobLogCleanHandler} 内置日志清理处理器单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class JobLogCleanHandlerTest {
+
+    @Mock
+    private JobLogService jobLogService;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void cleanExpiredLogs_usesCustomRetentionDaysFromJsonParam() {
+        when(jobLogService.cleanBeforeDays(15)).thenReturn(42);
+        JobLogCleanHandler handler = new JobLogCleanHandler(jobLogService, objectMapper);
+        JobContext ctx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "jobLogCleanJob", "jobLogCleanJob",
+                "{\"retentionDays\": 15}", 0, 1, "trace-1");
+
+        JobResult result = handler.cleanExpiredLogs(ctx);
+
+        verify(jobLogService).cleanBeforeDays(15);
+        assertTrue(result.ok());
+        assertTrue(result.message().contains("42"));
+        assertTrue(result.message().contains("15"));
+    }
+
+    @Test
+    void cleanExpiredLogs_fallsBackTo30DaysWhenParamBlankOrInvalid() {
+        when(jobLogService.cleanBeforeDays(30)).thenReturn(7);
+        JobLogCleanHandler handler = new JobLogCleanHandler(jobLogService, objectMapper);
+
+        JobContext blankCtx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "jobLogCleanJob", "jobLogCleanJob", "  ", 0, 1, "trace-2");
+        assertTrue(handler.cleanExpiredLogs(blankCtx).ok());
+
+        JobContext invalidJsonCtx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "jobLogCleanJob", "jobLogCleanJob", "{not-json", 0, 1, "trace-3");
+        assertTrue(handler.cleanExpiredLogs(invalidJsonCtx).ok());
+
+        JobContext nonPositiveCtx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "jobLogCleanJob", "jobLogCleanJob", "{\"retentionDays\": -5}", 0, 1, "trace-4");
+        assertTrue(handler.cleanExpiredLogs(nonPositiveCtx).ok());
+    }
+}

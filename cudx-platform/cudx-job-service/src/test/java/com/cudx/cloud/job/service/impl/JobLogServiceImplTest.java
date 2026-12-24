@@ -1,0 +1,210 @@
+package com.cudx.cloud.job.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.job.dto.JobCallbackRequest;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.job.dto.JobLogQuery;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.mapper.JobInfoMapper;
+import com.cudx.cloud.job.mapper.JobLogMapper;
+import com.cudx.cloud.job.scheduler.JobAlarmService;
+import com.cudx.cloud.job.scheduler.JobDispatcher;
+import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link JobLogServiceImpl} 执行日志查询、异步回调与终止逻辑单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class JobLogServiceImplTest {
+
+    @Mock
+    private JobLogMapper jobLogMapper;
+
+    @Mock
+    private JobInfoMapper jobInfoMapper;
+
+    @Mock
+    private JobDispatcher dispatcher;
+
+    @Mock
+    private JobSchedulerEngine schedulerEngine;
+
+    @Mock
+    private JobAlarmService alarmService;
+
+    private JobLogServiceImpl service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), JobLogEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        service = new JobLogServiceImpl(jobLogMapper, jobInfoMapper, dispatcher, schedulerEngine, alarmService);
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
+    }
+
+    @Test
+    void page_clampsPaginationAndReturnsRecords() {
+        JobLogEntity record = new JobLogEntity();
+        record.setId(UUID.randomUUID());
+        Page<JobLogEntity> pageResult = new Page<>(1, 100);
+        pageResult.setRecords(List.of(record));
+        pageResult.setTotal(1L);
+        when(jobLogMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenReturn(pageResult);
+
+        JobLogQuery query = new JobLogQuery();
+        query.setPage(0);
+        query.setSize(500);
+        query.setJobId(UUID.randomUUID());
+        query.setJobCode(" sync ");
+        query.setTriggerType("CRON");
+        query.setHandleStatus("SUCCESS");
+
+        PageResult<JobLogEntity> res = service.page(query);
+        assertEquals(1L, res.total());
+        assertEquals(1L, res.pageNum());
+        assertEquals(100L, res.pageSize());
+        assertEquals(1, res.records().size());
+    }
+
+    @Test
+    void getById_throwsNotFoundWhenMissing() {
+        UUID id = UUID.randomUUID();
+        when(jobLogMapper.selectById(id)).thenReturn(null);
+        assertThrows(BusinessException.class, () -> service.getById(id));
+    }
+
+    @Test
+    void handleCallback_ignoresStaleRunningCallbackOnTerminalLog() {
+        UUID logId = UUID.randomUUID();
+        JobLogEntity terminalLog = new JobLogEntity();
+        terminalLog.setId(logId);
+        terminalLog.setHandleStatus(JobHandleStatus.SUCCESS.name());
+        when(jobLogMapper.selectById(logId)).thenReturn(terminalLog);
+
+        service.handleCallback(null);
+        service.handleCallback(new JobCallbackRequest(logId, JobHandleStatus.RUNNING, "late", null, null, null));
+
+        verify(jobLogMapper, never()).update(any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void handleCallback_schedulesRetryWhenFailedAndAttemptsRemain() {
+        UUID logId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+        JobLogEntity logEntity = new JobLogEntity();
+        logEntity.setId(logId);
+        logEntity.setJobId(jobId);
+        logEntity.setHandleStatus(JobHandleStatus.RUNNING.name());
+        logEntity.setRetryAttempt(1);
+        logEntity.setJobParam("{\"k\":\"v\"}");
+
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(jobId);
+        job.setRetryCount(3);
+
+        when(jobLogMapper.selectById(logId)).thenReturn(logEntity);
+        when(jobInfoMapper.selectById(jobId)).thenReturn(job);
+
+        OffsetDateTime now = OffsetDateTime.now();
+        service.handleCallback(new JobCallbackRequest(
+                logId, JobHandleStatus.FAILED, "boom", now.minusSeconds(2), now, 2000L));
+
+        verify(jobLogMapper).update(any(LambdaUpdateWrapper.class));
+        verify(schedulerEngine).scheduleRetry(job, 10L, 2, "{\"k\":\"v\"}");
+        verify(alarmService, never()).sendFailureAlarm(any(), any(), any());
+    }
+
+    @Test
+    void handleCallback_sendsAlarmWhenRetriesExhausted() {
+        UUID logId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+        JobLogEntity logEntity = new JobLogEntity();
+        logEntity.setId(logId);
+        logEntity.setJobId(jobId);
+        logEntity.setHandleStatus(JobHandleStatus.RUNNING.name());
+        logEntity.setRetryAttempt(2);
+
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(jobId);
+        job.setRetryCount(2);
+
+        when(jobLogMapper.selectById(logId)).thenReturn(logEntity);
+        when(jobInfoMapper.selectById(jobId)).thenReturn(job);
+
+        service.handleCallback(new JobCallbackRequest(
+                logId, JobHandleStatus.TIMEOUT, "timeout", null, OffsetDateTime.now(), 5000L));
+
+        verify(schedulerEngine, never()).scheduleRetry(any(), any(Long.class), any(Integer.class), any());
+        verify(alarmService).sendFailureAlarm(job, logEntity, "timeout");
+    }
+
+    @Test
+    void kill_returnsFalseForTerminalAndUpdatesRunningLog() {
+        UUID terminalId = UUID.randomUUID();
+        JobLogEntity done = new JobLogEntity();
+        done.setId(terminalId);
+        done.setHandleStatus(JobHandleStatus.SUCCESS.name());
+        when(jobLogMapper.selectById(terminalId)).thenReturn(done);
+        assertFalse(service.kill(terminalId));
+
+        UUID runningId = UUID.randomUUID();
+        JobLogEntity running = new JobLogEntity();
+        running.setId(runningId);
+        running.setHandleStatus(JobHandleStatus.RUNNING.name());
+        running.setTriggerTime(OffsetDateTime.now().minusSeconds(3));
+        when(jobLogMapper.selectById(runningId)).thenReturn(running);
+        when(dispatcher.killRemote(running)).thenReturn(true);
+
+        assertTrue(service.kill(runningId));
+        verify(jobLogMapper).update(any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void cleanBeforeDays_enforcesMinimumOneDayRetention() {
+        when(jobLogMapper.deleteBefore(any(OffsetDateTime.class))).thenReturn(12);
+
+        int deleted = service.cleanBeforeDays(0);
+
+        assertEquals(12, deleted);
+        ArgumentCaptor<OffsetDateTime> cutoffCaptor = ArgumentCaptor.forClass(OffsetDateTime.class);
+        verify(jobLogMapper).deleteBefore(cutoffCaptor.capture());
+        assertTrue(cutoffCaptor.getValue().isBefore(OffsetDateTime.now().minusHours(23)));
+    }
+}

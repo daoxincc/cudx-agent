@@ -1,0 +1,237 @@
+package com.cudx.cloud.job.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.job.enums.JobTriggerType;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.job.constant.JobStatusConstants;
+import com.cudx.cloud.job.dto.ExecutorServiceVO;
+import com.cudx.cloud.job.dto.JobInfoQuery;
+import com.cudx.cloud.job.dto.JobInfoSaveRequest;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.mapper.JobInfoMapper;
+import com.cudx.cloud.job.scheduler.JobDispatcher;
+import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
+import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link JobInfoServiceImpl} 定时任务 CRUD、启停与手动触发单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class JobInfoServiceImplTest {
+
+    @Mock
+    private JobInfoMapper jobInfoMapper;
+
+    @Mock
+    private JobDispatcher dispatcher;
+
+    @Mock
+    private JobSchedulerEngine schedulerEngine;
+
+    private final ScheduleTimeCalculator timeCalculator = new ScheduleTimeCalculator();
+
+    private JobInfoServiceImpl service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), JobInfoEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        service = new JobInfoServiceImpl(jobInfoMapper, timeCalculator, dispatcher, schedulerEngine);
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
+    }
+
+    @Test
+    void page_returnsPagedJobDefinitions() {
+        JobInfoEntity entity = new JobInfoEntity();
+        entity.setId(UUID.randomUUID());
+        Page<JobInfoEntity> page = new Page<>(1, 20);
+        page.setRecords(List.of(entity));
+        page.setTotal(1L);
+        when(jobInfoMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenReturn(page);
+
+        JobInfoQuery query = new JobInfoQuery();
+        query.setJobGroup("platform");
+        query.setServiceName("cudx-job-service");
+        query.setStatus(JobStatusConstants.STATUS_RUNNING);
+        query.setKeyword(" clean ");
+
+        PageResult<JobInfoEntity> res = service.page(query);
+        assertEquals(1L, res.total());
+        assertEquals(1, res.records().size());
+    }
+
+    @Test
+    void create_validatesRequestAndWakesSchedulerWhenRunning() {
+        UUID userId = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        UserContextHolder.set(new UserContext(
+                userId.toString(), "alice", "tenant-1",
+                Set.of("ADMIN"), Set.of("job:info:create"), true,
+                orgId.toString(), "ORG_ROOT", DataScopeType.ALL, Set.of(orgId.toString())
+        ));
+        when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+
+        JobInfoSaveRequest req = validBeanRequest("job-01", JobStatusConstants.STATUS_RUNNING);
+        JobInfoEntity created = service.create(req);
+
+        assertNotNull(created.getId());
+        assertEquals("tenant-1", created.getTenantId());
+        assertEquals("alice", created.getCreatedBy());
+        assertEquals(userId, created.getOwnerUserId());
+        assertEquals(orgId, created.getOrgId());
+        assertEquals(JobStatusConstants.STATUS_RUNNING, created.getStatus());
+        assertNotNull(created.getNextTriggerTime());
+        verify(jobInfoMapper).insert(created);
+        verify(schedulerEngine).wakeUp();
+    }
+
+    @Test
+    void create_rejectsDuplicateCodeAndInvalidExecutorModes() {
+        assertThrows(BusinessException.class, () -> service.create(null));
+
+        JobInfoSaveRequest missingService = validBeanRequest("job-02", JobStatusConstants.STATUS_STOPPED);
+        missingService.setServiceName(" ");
+        assertThrows(BusinessException.class, () -> service.create(missingService));
+
+        JobInfoSaveRequest badHttp = validBeanRequest("job-03", JobStatusConstants.STATUS_STOPPED);
+        badHttp.setExecutorType("HTTP");
+        badHttp.setHandlerName("ftp://invalid.local/hook");
+        assertThrows(BusinessException.class, () -> service.create(badHttp));
+
+        when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        assertThrows(BusinessException.class, () -> service.create(validBeanRequest("dup-code", 0)));
+    }
+
+    @Test
+    void update_checksCodeConflictAndClearsNextTriggerWhenStopped() {
+        UUID id = UUID.randomUUID();
+        JobInfoEntity existing = new JobInfoEntity();
+        existing.setId(id);
+        existing.setTenantId("default");
+        existing.setJobCode("old-code");
+        existing.setStatus(JobStatusConstants.STATUS_RUNNING);
+        when(jobInfoMapper.selectById(id)).thenReturn(existing);
+        when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+
+        JobInfoSaveRequest req = validBeanRequest("new-code", JobStatusConstants.STATUS_STOPPED);
+        JobInfoEntity updated = service.update(id, req);
+
+        assertEquals("new-code", updated.getJobCode());
+        assertEquals(JobStatusConstants.STATUS_STOPPED, updated.getStatus());
+        assertNull(updated.getNextTriggerTime());
+        verify(jobInfoMapper).updateById(updated);
+        verify(jobInfoMapper).update(any(LambdaUpdateWrapper.class));
+        verify(schedulerEngine, never()).wakeUp();
+    }
+
+    @Test
+    void update_rejectsOccupiedJobCode() {
+        UUID id = UUID.randomUUID();
+        JobInfoEntity existing = new JobInfoEntity();
+        existing.setId(id);
+        existing.setTenantId("default");
+        existing.setJobCode("old-code");
+        when(jobInfoMapper.selectById(id)).thenReturn(existing);
+        when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+
+        assertThrows(BusinessException.class, () -> service.update(id, validBeanRequest("taken-code", 1)));
+    }
+
+    @Test
+    void startStopDeleteAndUtilityMethodsWorkAsExpected() {
+        UUID id = UUID.randomUUID();
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(id);
+        job.setScheduleType("FIX_RATE");
+        job.setScheduleConf("30");
+        job.setStatus(JobStatusConstants.STATUS_STOPPED);
+        when(jobInfoMapper.selectById(id)).thenReturn(job);
+
+        JobInfoEntity started = service.start(id);
+        assertEquals(JobStatusConstants.STATUS_RUNNING, started.getStatus());
+        assertNotNull(started.getNextTriggerTime());
+        verify(schedulerEngine).wakeUp();
+
+        JobInfoEntity stopped = service.stop(id);
+        assertEquals(JobStatusConstants.STATUS_STOPPED, stopped.getStatus());
+        assertNull(stopped.getNextTriggerTime());
+
+        // 过期一次性任务无法启动
+        job.setScheduleType("ONCE");
+        job.setScheduleConf("2020-01-01 00:00:00");
+        assertThrows(BusinessException.class, () -> service.start(id));
+
+        // 手动触发
+        UUID logId = UUID.randomUUID();
+        when(dispatcher.dispatch(any(JobDispatcher.DispatchCommand.class))).thenReturn(logId);
+        assertEquals(logId, service.triggerOnce(id, "{\"force\":true}"));
+        ArgumentCaptor<JobDispatcher.DispatchCommand> captor = ArgumentCaptor.forClass(JobDispatcher.DispatchCommand.class);
+        verify(dispatcher).dispatch(captor.capture());
+        assertEquals(JobTriggerType.MANUAL, captor.getValue().triggerType());
+        assertEquals("{\"force\":true}", captor.getValue().overrideParam());
+
+        // 预览与执行器发现
+        List<OffsetDateTime> preview = service.previewNextTimes("FIX_RATE", "10", 3);
+        assertEquals(3, preview.size());
+        ExecutorServiceVO vo = new ExecutorServiceVO("cudx-job-service", 1, List.of("127.0.0.1:8085"), List.of());
+        when(dispatcher.discoverExecutors()).thenReturn(List.of(vo));
+        assertEquals(1, service.listExecutors().size());
+
+        // 删除
+        service.delete(id);
+        verify(jobInfoMapper).deleteById(id);
+    }
+
+    private JobInfoSaveRequest validBeanRequest(String code, int status) {
+        JobInfoSaveRequest req = new JobInfoSaveRequest();
+        req.setJobCode(code);
+        req.setJobName("测试任务-" + code);
+        req.setExecutorType("BEAN");
+        req.setServiceName("cudx-job-service");
+        req.setHandlerName("jobLogCleanJob");
+        req.setScheduleType("FIX_RATE");
+        req.setScheduleConf("60");
+        req.setStatus(status);
+        req.setTimeoutSeconds(30);
+        req.setRetryCount(2);
+        return req;
+    }
+}
