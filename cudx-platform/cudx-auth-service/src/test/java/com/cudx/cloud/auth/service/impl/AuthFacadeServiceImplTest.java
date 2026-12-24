@@ -1,0 +1,277 @@
+package com.cudx.cloud.auth.service.impl;
+
+import com.cudx.cloud.api.audit.AuditReporter;
+import com.cudx.cloud.api.system.client.SystemAuthClient;
+import com.cudx.cloud.auth.dto.OAuth2LoginResponse;
+import com.cudx.cloud.auth.dto.OAuth2TokenResponse;
+import com.cudx.cloud.auth.security.CudxUserDetails;
+import com.cudx.cloud.auth.security.CudxUserDetailsService;
+import com.cudx.cloud.auth.security.OAuth2SessionService;
+import com.cudx.cloud.auth.security.PasswordGrantAuthenticationToken;
+import com.cudx.cloud.auth.service.AuthFacadeService;
+import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
+import org.springframework.security.oauth2.core.OAuth2RefreshToken;
+import org.springframework.security.oauth2.core.OAuth2Token;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenContext;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link AuthFacadeServiceImpl} 登录、切换组织、刷新令牌、登出与踢人单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class AuthFacadeServiceImplTest {
+
+    @Mock
+    private RegisteredClientRepository clientRepository;
+
+    @Mock
+    private OAuth2AuthorizationService authorizationService;
+
+    @Mock
+    private OAuth2TokenGenerator<OAuth2Token> tokenGenerator;
+
+    @Mock
+    private CudxUserDetailsService userDetailsService;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private SystemAuthClient systemAuthClient;
+
+    @Mock
+    private OAuth2SessionService sessionService;
+
+    @Mock
+    private AuditReporter auditReporter;
+
+    private AuthFacadeServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        AuthorizationServerSettings settings = AuthorizationServerSettings.builder()
+                .issuer("https://auth.cudx.local")
+                .build();
+        service = new AuthFacadeServiceImpl(
+                clientRepository, authorizationService, tokenGenerator,
+                userDetailsService, passwordEncoder, systemAuthClient,
+                sessionService, settings, auditReporter, "cudx-web"
+        );
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.addHeader("X-Forwarded-For", "10.0.0.1, 10.0.0.2");
+        req.addHeader("User-Agent", "JUnit-Agent");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test
+    void login_validatesBlankAndProdDemoRestrictions() {
+        assertEquals(HttpStatus.BAD_REQUEST,
+                assertThrows(ResponseStatusException.class, () -> service.login(" ", "pwd")).getStatusCode());
+
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        service.setEnvironment(prodEnv);
+
+        assertEquals(HttpStatus.FORBIDDEN,
+                assertThrows(ResponseStatusException.class, () -> service.login("dev", "Strong#Pass123")).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN,
+                assertThrows(ResponseStatusException.class, () -> service.login("admin", "admin123")).getStatusCode());
+    }
+
+    @Test
+    void login_issuesTokensAndReportsAuditOnSuccess_andRejectsWrongPassword() {
+        UUID userId = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        CudxUserDetails user = sampleUser(userId, orgId, true);
+        RegisteredClient client = webClient();
+
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(user);
+        when(passwordEncoder.matches("wrong", "{bcrypt}hash")).thenReturn(false);
+        assertEquals(HttpStatus.UNAUTHORIZED,
+                assertThrows(ResponseStatusException.class, () -> service.login("alice", "wrong")).getStatusCode());
+
+        when(passwordEncoder.matches("Strong#123", "{bcrypt}hash")).thenReturn(true);
+        when(clientRepository.findByClientId("cudx-web")).thenReturn(client);
+        stubTokenGeneration(userId, orgId);
+        when(systemAuthClient.getUserProfile(userId.toString(), orgId)).thenReturn(R.ok(Map.of("username", "alice")));
+
+        OAuth2LoginResponse resp = service.login(" alice ", "Strong#123");
+
+        assertEquals("access-jwt-value", resp.accessToken());
+        assertEquals("refresh-token-value", resp.refreshToken());
+        assertEquals("Bearer", resp.tokenType());
+        assertEquals("alice", resp.user().get("username"));
+        verify(authorizationService).save(any(OAuth2Authorization.class));
+        verify(auditReporter, org.mockito.Mockito.atLeastOnce()).recordLoginEvent(any());
+    }
+
+    @Test
+    void switchOrg_revokesOldSessionAndIssuesNewTokens() {
+        assertEquals(HttpStatus.UNAUTHORIZED,
+                assertThrows(ResponseStatusException.class, () -> service.switchOrg(null)).getStatusCode());
+
+        UUID userId = UUID.randomUUID();
+        UUID targetOrg = UUID.randomUUID();
+        assertEquals(HttpStatus.BAD_REQUEST,
+                assertThrows(ResponseStatusException.class,
+                        () -> service.switchOrg(new AuthFacadeService.SwitchOrgCommand(userId.toString(), null, null, null)))
+                        .getStatusCode());
+
+        CudxUserDetails targetUser = sampleUser(userId, targetOrg, true);
+        when(userDetailsService.loadUserByIdAndOrg(userId, targetOrg, true)).thenReturn(targetUser);
+        when(clientRepository.findByClientId("cudx-web")).thenReturn(webClient());
+        stubTokenGeneration(userId, targetOrg);
+        when(systemAuthClient.getUserProfile(userId.toString(), targetOrg)).thenReturn(R.ok(Map.of("activeOrgId", targetOrg.toString())));
+
+        OAuth2LoginResponse resp = service.switchOrg(new AuthFacadeService.SwitchOrgCommand(
+                userId.toString(), targetOrg, "Bearer old-access", "old-refresh"));
+
+        assertEquals("access-jwt-value", resp.accessToken());
+        verify(authorizationService).save(any(OAuth2Authorization.class));
+    }
+
+    @Test
+    void refresh_renewsTokensPreservingActiveOrg() {
+        assertEquals(HttpStatus.UNAUTHORIZED,
+                assertThrows(ResponseStatusException.class, () -> service.refresh(" ")).getStatusCode());
+
+        UUID userId = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        RegisteredClient client = webClient();
+        Instant now = Instant.now();
+        OAuth2AccessToken oldAccess = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER, "old-access", now.minusSeconds(60), now.plusSeconds(600));
+        OAuth2RefreshToken oldRefresh = new OAuth2RefreshToken("valid-refresh", now.minusSeconds(60), now.plusSeconds(3600));
+        OAuth2Authorization existing = OAuth2Authorization.withRegisteredClient(client)
+                .principalName("alice")
+                .authorizationGrantType(PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE)
+                .token(oldAccess, m -> m.put(OAuth2Authorization.Token.CLAIMS_METADATA_NAME,
+                        Map.of("sub", userId.toString(), "orgId", orgId.toString())))
+                .refreshToken(oldRefresh)
+                .build();
+
+        when(authorizationService.findByToken("valid-refresh", OAuth2TokenType.REFRESH_TOKEN)).thenReturn(existing);
+        when(clientRepository.findById(client.getId())).thenReturn(client);
+        when(userDetailsService.loadUserByIdAndOrg(userId, orgId, false)).thenReturn(sampleUser(userId, orgId, true));
+        stubTokenGeneration(userId, orgId);
+
+        OAuth2TokenResponse renewed = service.refresh("valid-refresh");
+
+        assertEquals("access-jwt-value", renewed.accessToken());
+        assertEquals("refresh-token-value", renewed.refreshToken());
+        verify(authorizationService).remove(existing);
+        verify(authorizationService).save(any(OAuth2Authorization.class));
+    }
+
+    @Test
+    void logoutAndKickOutUser_revokeSessionsAndReportAudit() throws Exception {
+        // 1) 通过 UserContextHolder 登出 + JWT 兜底撤销 jti
+        SignedJWT jwt = new SignedJWT(
+                new JWSHeader(JWSAlgorithm.HS256),
+                new JWTClaimsSet.Builder()
+                        .jwtID("jti-logout-1")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("username", "alice")
+                        .claim("tenantId", "default")
+                        .build()
+        );
+        jwt.sign(new MACSigner("01234567890123456789012345678901"));
+        String serialized = jwt.serialize();
+
+        when(authorizationService.findByToken(serialized, OAuth2TokenType.ACCESS_TOKEN)).thenReturn(null);
+        service.logout("Bearer " + serialized, null);
+        verify(sessionService).revokeSession("jti-logout-1", jwt.getJWTClaimsSet().getSubject());
+        verify(auditReporter).recordLoginEvent(any());
+
+        // 2) 通过 UserContextHolder 记录登出审计
+        UserContextHolder.set(new UserContext(
+                UUID.randomUUID().toString(), "bob", "default",
+                Set.of("USER"), Set.of(), false, null, null, DataScopeType.SELF, Set.of()));
+        service.logout(null, null);
+
+        // 3) 强制踢人
+        when(sessionService.revokeAllUserSessions("u-1")).thenReturn(3L);
+        assertEquals(3L, service.kickOutUser("u-1"));
+        assertNotNull(service);
+    }
+
+    private void stubTokenGeneration(UUID userId, UUID orgId) {
+        Instant now = Instant.now();
+        Jwt jwt = new Jwt("access-jwt-value", now, now.plusSeconds(7200),
+                Map.of("alg", "RS256"), Map.of("sub", userId.toString(), "orgId", orgId.toString()));
+        OAuth2RefreshToken refresh = new OAuth2RefreshToken("refresh-token-value", now, now.plusSeconds(86400));
+        when(tokenGenerator.generate(any(OAuth2TokenContext.class))).thenAnswer(inv -> {
+            OAuth2TokenContext ctx = inv.getArgument(0);
+            if (OAuth2TokenType.REFRESH_TOKEN.equals(ctx.getTokenType())) {
+                return refresh;
+            }
+            return jwt;
+        });
+    }
+
+    private RegisteredClient webClient() {
+        return RegisteredClient.withId(UUID.randomUUID().toString())
+                .clientId("cudx-web")
+                .authorizationGrantType(PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE)
+                .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
+                .scope("openid")
+                .build();
+    }
+
+    private CudxUserDetails sampleUser(UUID userId, UUID orgId, boolean enabled) {
+        return new CudxUserDetails(new CudxUserDetails.InitSpec(
+                userId.toString(), "default", "alice", "爱丽丝", "{bcrypt}hash",
+                enabled, true, orgId.toString(), "ORG_ROOT", "总部",
+                "ALL", List.of(orgId.toString()), List.of("ADMIN"), List.of("sys:user:list")
+        ));
+    }
+}

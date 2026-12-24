@@ -1,0 +1,92 @@
+package com.cudx.cloud.auth.security;
+
+import com.cudx.cloud.common.security.OAuth2SessionConstants;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.SetOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link OAuth2SessionService} Redis 活跃会话登记与强制下线单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class OAuth2SessionServiceTest {
+
+    @Mock
+    private StringRedisTemplate redisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> valueOps;
+
+    @Mock
+    private SetOperations<String, String> setOps;
+
+    private OAuth2SessionService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new OAuth2SessionService(redisTemplate);
+    }
+
+    @Test
+    void registerSession_persistsSessionAndUserIndex() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+
+        service.registerSession(" ", "user-1", Instant.now().plusSeconds(300));
+        verify(valueOps, never()).set(any(), any(), any(Duration.class));
+
+        service.registerSession("jti-1", "user-1", Instant.now().plusSeconds(600));
+        verify(valueOps).set(eq(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-1"), eq("user-1"), any(Duration.class));
+        verify(setOps).add(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-1", "jti-1");
+        verify(redisTemplate).expire(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-1", Duration.ofDays(7));
+
+        service.registerSession("jti-2", null, null);
+        verify(valueOps).set(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-2", "anonymous", Duration.ofSeconds(7200));
+    }
+
+    @Test
+    void revokeSession_looksUpOwnerWhenMissingAndDeletesKeys() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+        when(valueOps.get(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-1")).thenReturn("user-9");
+
+        service.revokeSession("", "user-9");
+        verify(redisTemplate, never()).delete(any(String.class));
+
+        service.revokeSession("jti-1", null);
+        verify(redisTemplate).delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-1");
+        verify(setOps).remove(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-9", "jti-1");
+    }
+
+    @Test
+    void revokeAllUserSessions_deletesAllActiveSessionsAndReturnsCount() {
+        assertEquals(0L, service.revokeAllUserSessions(" "));
+
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+        String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-1";
+        when(setOps.members(userSetKey)).thenReturn(Set.of("jti-a", "jti-b"));
+        when(redisTemplate.delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-a")).thenReturn(true);
+        when(redisTemplate.delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-b")).thenReturn(false);
+
+        long count = service.revokeAllUserSessions(" user-1 ");
+
+        assertEquals(1L, count);
+        verify(redisTemplate).delete(userSetKey);
+    }
+}
