@@ -40,6 +40,15 @@ test.describe('认证与登录页 E2E', () => {
     const publicKeyBase64 = createTestRsaPublicKeyBase64()
     let capturedEncryptedPassword = ''
 
+    // 兜底拦截工作台布局可能发出的非核心后台请求（Playwright 按后注册优先匹配）
+    await page.route('**/api/v1/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 0, message: 'OK', data: [] })
+      })
+    })
+
     await page.route('**/api/v1/crypto/public-key', async (route) => {
       await route.fulfill({
         status: 200,

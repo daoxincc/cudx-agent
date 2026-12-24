@@ -485,7 +485,10 @@ test.describe('前端关键业务流程 E2E', () => {
 
     await expect(page.getByText('研发中心').first()).toBeVisible()
     await page.getByText('研发中心').first().click()
-    await page.getByRole('menuitem', { name: /财务中心/ }).click()
+    await Promise.all([
+      page.waitForResponse((res) => res.url().includes('/api/v1/auth/switch-org') && res.status() === 200),
+      page.getByRole('menuitem', { name: /财务中心/ }).click()
+    ])
 
     await expect(page.getByText('财务中心').first()).toBeVisible()
     expect(switchTargetOrgId).toBe('org-fin')
