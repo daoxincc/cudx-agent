@@ -16,10 +16,12 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -30,6 +32,11 @@ import java.util.UUID;
 @Slf4j
 @Component
 public class WorkflowDetailViewSupport {
+
+    private static final String STATUS_WAITING_JOIN = "WAITING_JOIN";
+    private static final String STATUS_COMPLETED = "COMPLETED";
+    private static final String PARALLEL_MODE_JOIN = "JOIN";
+    private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final WorkflowFormService workflowFormService;
     private final WorkflowParticipantResolver participantResolver;
@@ -170,6 +177,129 @@ public class WorkflowDetailViewSupport {
                 exec.setOutputData(writeJsonSafe(outputMap));
             }
         }
+    }
+
+    /**
+     * 对业务视图下的并行汇聚节点轨迹做同一轮次合并（兼容历史数据中同一轮次产生多条 WAITING_JOIN / COMPLETED 的情况）。
+     * <p>
+     * 同一轮次的汇聚节点首条到达时新建为“等待汇聚”，全部到达后更新为“已完成”并累计完整等待时长；
+     * 对于 JOIN(ANY) 场景下已完成后的迟到分支（ALREADY_JOINED）记录直接忽略。
+     *
+     * @param executions 原始节点执行轨迹列表（按开始时间升序）
+     * @param graph      流程定义图模型
+     * @return 合并整理后的业务视图执行轨迹列表
+     */
+    public List<WfNodeExecutionEntity> consolidateJoinExecutions(
+            List<WfNodeExecutionEntity> executions,
+            WorkflowGraph graph
+    ) {
+        if (executions == null || executions.isEmpty()) {
+            return List.of();
+        }
+        List<WfNodeExecutionEntity> result = new ArrayList<>(executions.size());
+        Map<String, WfNodeExecutionEntity> activeJoinByNodeId = new LinkedHashMap<>();
+        Set<String> completedJoinNodeIds = new LinkedHashSet<>();
+
+        for (WfNodeExecutionEntity exec : executions) {
+            if (!isJoinExecution(exec, graph)) {
+                result.add(exec);
+                continue;
+            }
+            String nodeId = exec.getNodeId();
+            String status = exec.getStatus();
+            Map<String, Object> outputMap = readJsonMap(exec.getOutputData());
+
+            if (STATUS_WAITING_JOIN.equalsIgnoreCase(status)
+                    && JOIN_STATUS_ALREADY_JOINED.equals(String.valueOf(outputMap.get("status")))
+                    && completedJoinNodeIds.contains(nodeId)) {
+                continue;
+            }
+
+            WfNodeExecutionEntity existing = activeJoinByNodeId.get(nodeId);
+            if (STATUS_WAITING_JOIN.equalsIgnoreCase(status)) {
+                if (existing == null) {
+                    WfNodeExecutionEntity copy = copyExecution(exec);
+                    copy.setFinishedAt(null);
+                    activeJoinByNodeId.put(nodeId, copy);
+                    result.add(copy);
+                } else {
+                    existing.setOutputData(exec.getOutputData());
+                    existing.setFinishedAt(null);
+                    existing.setDurationMs(computeDurationMs(existing.getStartedAt(), exec.getStartedAt(), existing.getDurationMs()));
+                }
+                continue;
+            }
+
+            if (STATUS_COMPLETED.equalsIgnoreCase(status)) {
+                completedJoinNodeIds.add(nodeId);
+                if (existing != null) {
+                    OffsetDateTime end = exec.getFinishedAt() != null ? exec.getFinishedAt() : exec.getStartedAt();
+                    existing.setStatus(STATUS_COMPLETED);
+                    existing.setOutputData(exec.getOutputData());
+                    existing.setTokenUsage(exec.getTokenUsage());
+                    existing.setErrorMessage(exec.getErrorMessage());
+                    existing.setFinishedAt(end);
+                    existing.setDurationMs(computeDurationMs(existing.getStartedAt(), end, exec.getDurationMs()));
+                    activeJoinByNodeId.remove(nodeId);
+                } else {
+                    result.add(exec);
+                }
+                continue;
+            }
+
+            activeJoinByNodeId.remove(nodeId);
+            result.add(exec);
+        }
+        return result;
+    }
+
+    private boolean isJoinExecution(WfNodeExecutionEntity exec, WorkflowGraph graph) {
+        if (exec == null) {
+            return false;
+        }
+        if (STATUS_WAITING_JOIN.equalsIgnoreCase(exec.getStatus())) {
+            return true;
+        }
+        if (!WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(exec.getNodeType())) {
+            return false;
+        }
+        if (graph != null && exec.getNodeId() != null) {
+            WorkflowGraph.WorkflowNode node = graph.findNode(exec.getNodeId());
+            if (node != null) {
+                Object mode = node.safeConfig().get("mode");
+                if (mode != null && PARALLEL_MODE_JOIN.equals(String.valueOf(mode).trim().toUpperCase(Locale.ROOT))) {
+                    return true;
+                }
+            }
+        }
+        Map<String, Object> output = readJsonMap(exec.getOutputData());
+        return PARALLEL_MODE_JOIN.equalsIgnoreCase(String.valueOf(output.getOrDefault("mode", "")));
+    }
+
+    private WfNodeExecutionEntity copyExecution(WfNodeExecutionEntity src) {
+        WfNodeExecutionEntity copy = new WfNodeExecutionEntity();
+        copy.setId(src.getId());
+        copy.setTenantId(src.getTenantId());
+        copy.setInstanceId(src.getInstanceId());
+        copy.setNodeId(src.getNodeId());
+        copy.setNodeName(src.getNodeName());
+        copy.setNodeType(src.getNodeType());
+        copy.setStatus(src.getStatus());
+        copy.setInputData(src.getInputData());
+        copy.setOutputData(src.getOutputData());
+        copy.setTokenUsage(src.getTokenUsage());
+        copy.setDurationMs(src.getDurationMs());
+        copy.setErrorMessage(src.getErrorMessage());
+        copy.setStartedAt(src.getStartedAt());
+        copy.setFinishedAt(src.getFinishedAt());
+        return copy;
+    }
+
+    private long computeDurationMs(OffsetDateTime start, OffsetDateTime end, Long fallback) {
+        if (start != null && end != null) {
+            return Math.max(0L, end.toInstant().toEpochMilli() - start.toInstant().toEpochMilli());
+        }
+        return fallback != null ? Math.max(0L, fallback) : 0L;
     }
 
     /**

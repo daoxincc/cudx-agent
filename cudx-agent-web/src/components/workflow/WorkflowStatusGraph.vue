@@ -67,8 +67,8 @@ const flowEdges = computed<Edge[]>(() =>
   <div class="wf-status-graph">
     <div class="wf-status-graph__legend">
       <span class="legend-item"><i class="dot dot--done" />已完成</span>
-      <span class="legend-item"><i class="dot dot--wait" />待审批</span>
-      <span class="legend-item"><i class="dot dot--run" />运行中</span>
+      <span class="legend-item"><i class="dot dot--wait" />等待审批 / 等待汇聚</span>
+      <span class="legend-item"><i class="dot dot--run" />执行中</span>
       <span class="legend-item"><i class="dot dot--fail" />失败 / 驳回</span>
       <span class="legend-item"><i class="dot dot--idle" />未执行</span>
     </div>

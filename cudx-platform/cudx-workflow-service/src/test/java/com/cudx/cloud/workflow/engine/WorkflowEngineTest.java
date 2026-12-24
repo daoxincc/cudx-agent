@@ -1,5 +1,8 @@
 package com.cudx.cloud.workflow.engine;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
@@ -7,6 +10,9 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,6 +48,14 @@ class WorkflowEngineTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private WorkflowEngine engine;
+
+    @BeforeAll
+    static void initMybatisMeta() {
+        MybatisConfiguration config = new MybatisConfiguration();
+        config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(config, "");
+        TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -189,7 +203,7 @@ class WorkflowEngineTest {
 
         assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
         assertTrue(instance.getErrorMessage().contains("规则表达式解析异常"));
-        verify(nodeExecutionMapper, atLeastOnce()).updateById(any(WfNodeExecutionEntity.class));
+        verify(nodeExecutionMapper, atLeastOnce()).update(any(LambdaUpdateWrapper.class));
     }
 
     @Test

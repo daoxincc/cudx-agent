@@ -46,6 +46,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -327,5 +328,68 @@ class WorkflowRuntimeAndDetailViewTest {
         verify(ccSupport).pageMyCc(eq(u), any());
         verify(ccSupport).markCcRead(u, id);
         verify(ccSupport).markAllCcRead(u);
+    }
+
+    @Test
+    void shouldConsolidateHistoricalJoinExecutionsAndAccumulateWaitDuration() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("fork-1", "PARALLEL", "并行分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("join-1", "PARALLEL", "并行汇聚", Map.of(), Map.of("mode", "JOIN"))
+                ),
+                List.of()
+        );
+        OffsetDateTime t0 = OffsetDateTime.parse("2026-12-24T16:06:00+08:00");
+        OffsetDateTime t1 = OffsetDateTime.parse("2026-12-24T16:06:22+08:00");
+        OffsetDateTime t2 = OffsetDateTime.parse("2026-12-24T16:08:00+08:00");
+
+        WfNodeExecutionEntity fork = new WfNodeExecutionEntity();
+        fork.setId(UUID.randomUUID());
+        fork.setNodeId("fork-1");
+        fork.setNodeType("PARALLEL");
+        fork.setStatus("COMPLETED");
+        fork.setOutputData("{\"mode\":\"FORK\",\"branchCount\":2}");
+        fork.setStartedAt(t0);
+        fork.setFinishedAt(t0);
+        fork.setDurationMs(4L);
+
+        WfNodeExecutionEntity joinWait = new WfNodeExecutionEntity();
+        joinWait.setId(UUID.randomUUID());
+        joinWait.setNodeId("join-1");
+        joinWait.setNodeType("PARALLEL");
+        joinWait.setStatus("WAITING_JOIN");
+        joinWait.setOutputData("{\"mode\":\"JOIN\",\"arrivedBranches\":1,\"requiredBranches\":2}");
+        joinWait.setStartedAt(t1);
+        joinWait.setFinishedAt(t1);
+        joinWait.setDurationMs(2L);
+
+        WfNodeExecutionEntity joinDone = new WfNodeExecutionEntity();
+        joinDone.setId(UUID.randomUUID());
+        joinDone.setNodeId("join-1");
+        joinDone.setNodeType("PARALLEL");
+        joinDone.setStatus("COMPLETED");
+        joinDone.setOutputData("{\"mode\":\"JOIN\",\"arrivedBranches\":2,\"requiredBranches\":2}");
+        joinDone.setStartedAt(t2);
+        joinDone.setFinishedAt(t2);
+        joinDone.setDurationMs(3L);
+
+        WfNodeExecutionEntity lateJoin = new WfNodeExecutionEntity();
+        lateJoin.setId(UUID.randomUUID());
+        lateJoin.setNodeId("join-1");
+        lateJoin.setNodeType("PARALLEL");
+        lateJoin.setStatus("WAITING_JOIN");
+        lateJoin.setOutputData("{\"mode\":\"JOIN\",\"status\":\"ALREADY_JOINED\"}");
+        lateJoin.setStartedAt(t2.plusSeconds(10));
+
+        List<WfNodeExecutionEntity> merged = detailViewSupport.consolidateJoinExecutions(
+                List.of(fork, joinWait, joinDone, lateJoin), graph);
+        assertEquals(2, merged.size());
+        assertEquals("fork-1", merged.get(0).getNodeId());
+        WfNodeExecutionEntity mergedJoin = merged.get(1);
+        assertEquals("join-1", mergedJoin.getNodeId());
+        assertEquals("COMPLETED", mergedJoin.getStatus());
+        assertEquals(t1, mergedJoin.getStartedAt());
+        assertEquals(t2, mergedJoin.getFinishedAt());
+        assertEquals(98_000L, mergedJoin.getDurationMs());
     }
 }

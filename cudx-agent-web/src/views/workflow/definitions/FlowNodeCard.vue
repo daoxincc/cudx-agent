@@ -15,6 +15,7 @@ import {
   VideoPlay
 } from '@element-plus/icons-vue'
 import type { WorkflowConditionBranch, WorkflowNodeType } from '@/api/workflow'
+import { getWorkflowStatusLabel } from '@/utils/workflowStatus'
 
 defineOptions({
   name: 'FlowNodeCard',
@@ -49,17 +50,8 @@ const META_MAP: Record<
   HTTP: { tag: 'HTTP 调用', color: '#ea580c', bg: '#fff7ed', border: '#fdba74', icon: Connection }
 }
 
-const EXEC_STATUS_LABEL: Record<string, string> = {
-  COMPLETED: '已完成',
-  WAITING: '待审批',
-  RUNNING: '运行中',
-  FAILED: '失败',
-  REJECTED: '已驳回',
-  RETURNED: '已退回',
-  WAITING_JOIN: '待汇聚'
-}
-
 const meta = computed(() => META_MAP[props.data.nodeType] || META_MAP.START)
+const execStatusLabel = computed(() => getWorkflowStatusLabel(props.data.execStatus, props.data.nodeType))
 
 const branches = computed<WorkflowConditionBranch[]>(() => {
   if (props.data.nodeType !== 'CONDITION') return []
@@ -163,7 +155,7 @@ const summaryText = computed(() => {
         <span>{{ meta.tag }}</span>
       </span>
       <span v-if="data.execStatus" class="wf-node-card__exec">
-        {{ EXEC_STATUS_LABEL[data.execStatus] || data.execStatus }}
+        {{ execStatusLabel }}
       </span>
       <span v-else class="wf-node-card__id">{{ id }}</span>
     </div>
@@ -217,7 +209,8 @@ const summaryText = computed(() => {
   background: #f0fdf4;
 }
 
-.wf-node-card.is-exec-waiting {
+.wf-node-card.is-exec-waiting,
+.wf-node-card.is-exec-waiting_join {
   border-color: #f59e0b;
   background: #fffbeb;
   box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
@@ -230,7 +223,8 @@ const summaryText = computed(() => {
 }
 
 .wf-node-card.is-exec-failed,
-.wf-node-card.is-exec-rejected {
+.wf-node-card.is-exec-rejected,
+.wf-node-card.is-exec-returned {
   border-color: #ef4444;
   background: #fef2f2;
 }

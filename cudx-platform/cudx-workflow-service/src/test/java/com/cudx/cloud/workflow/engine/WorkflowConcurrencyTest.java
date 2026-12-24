@@ -1,5 +1,9 @@
 package com.cudx.cloud.workflow.engine;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.workflow.engine.executor.ParallelNodeExecutor;
@@ -8,6 +12,9 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,6 +56,14 @@ class WorkflowConcurrencyTest {
     private WorkflowListenerDispatcher listenerDispatcher;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeAll
+    static void initMybatisMeta() {
+        MybatisConfiguration config = new MybatisConfiguration();
+        config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(config, "");
+        TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+    }
 
     @Test
     @DisplayName("多实例高并发隔离：20 个虚拟线程并发推进各自流程实例，状态与输出变量互不串扰")
@@ -119,17 +134,27 @@ class WorkflowConcurrencyTest {
         assertTrue(instance.getCurrentNodeIds().contains("approve-b"));
         assertEquals(0, endExecCount.get());
 
-        // 2. 分支 A 完成，到达 JOIN(ALL) 时分支 B 尚未完成 -> 保持 WAITING_HUMAN，不触发 END
+        // 2. 分支 A 完成，到达 JOIN(ALL) 时分支 B 尚未完成 -> 保持 WAITING_HUMAN，新建唯一一条 WAITING_JOIN 记录且无结束时间
         execStore.add(completedExec(instance.getId(), "approve-a"));
         engine.resumeAfterNode(instance, graph, "approve-a");
         assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
         assertEquals(0, endExecCount.get());
+        List<WfNodeExecutionEntity> joinExecsAfterFirst = execStore.stream()
+                .filter(e -> "join-1".equals(e.getNodeId())).toList();
+        assertEquals(1, joinExecsAfterFirst.size());
+        assertEquals("WAITING_JOIN", joinExecsAfterFirst.getFirst().getStatus());
+        assertEquals(null, joinExecsAfterFirst.getFirst().getFinishedAt());
 
-        // 3. 分支 B 完成，到达 JOIN(ALL) 时全部入边已完成 -> 放行并执行 END 一次
+        // 3. 分支 B 完成，到达 JOIN(ALL) 时复用并更新同一条汇聚记录为 COMPLETED -> 仅产生 1 条汇聚记录并执行 END 一次
         execStore.add(completedExec(instance.getId(), "approve-b"));
         engine.resumeAfterNode(instance, graph, "approve-b");
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
         assertEquals(1, endExecCount.get());
+        List<WfNodeExecutionEntity> joinExecsFinal = execStore.stream()
+                .filter(e -> "join-1".equals(e.getNodeId())).toList();
+        assertEquals(1, joinExecsFinal.size(), "同一轮次汇聚网关应合并为唯一一条记录");
+        assertEquals("COMPLETED", joinExecsFinal.getFirst().getStatus());
+        assertTrue(joinExecsFinal.getFirst().getFinishedAt() != null);
     }
 
     @Test
@@ -152,11 +177,13 @@ class WorkflowConcurrencyTest {
         assertEquals(1, endExecCount.get());
         assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
 
-        // 分支 B 随后到达 -> JOIN 检测到 alreadyCompleted > 0，静默 WAIT_JOIN，绝不重复触发 END
+        // 分支 B 随后到达 -> JOIN 检测到 alreadyCompleted > 0，静默忽略，绝不重复触发 END 且不额外插入 WAITING_JOIN 记录
         execStore.add(completedExec(instance.getId(), "approve-b"));
         engine.resumeAfterNode(instance, graph, "approve-b");
         assertEquals(1, endExecCount.get(), "JOIN(ANY) 不应因第二个分支迟到而重复触发 END");
         assertEquals("[]", instance.getCurrentNodeIds());
+        long joinRecordCount = execStore.stream().filter(e -> "join-1".equals(e.getNodeId())).count();
+        assertEquals(1L, joinRecordCount, "JOIN(ANY) 迟到分支不应额外插入一条 WAITING_JOIN 记录");
     }
 
     @Test
@@ -216,6 +243,15 @@ class WorkflowConcurrencyTest {
                         .filter(e -> joinNodeId.equals(e.getNodeId()) && "COMPLETED".equals(e.getStatus()))
                         .count()
         );
+        lenient().when(nodeExecutionMapper.selectPage(any(Page.class), any())).thenAnswer(inv -> {
+            Page<WfNodeExecutionEntity> page = new Page<>(1, 1, false);
+            List<WfNodeExecutionEntity> waitingJoins = execStore.stream()
+                    .filter(e -> joinNodeId.equals(e.getNodeId()) && "WAITING_JOIN".equals(e.getStatus()))
+                    .collect(Collectors.toList());
+            page.setRecords(waitingJoins.isEmpty() ? List.of() : List.of(waitingJoins.getLast()));
+            return page;
+        });
+        lenient().when(nodeExecutionMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
         lenient().when(nodeExecutionMapper.selectList(any())).thenAnswer(inv -> {
             Set<String> sources = Set.of("approve-a", "approve-b");
             return execStore.stream()

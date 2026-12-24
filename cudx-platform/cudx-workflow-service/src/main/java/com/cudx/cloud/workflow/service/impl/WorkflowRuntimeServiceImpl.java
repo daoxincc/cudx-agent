@@ -244,6 +244,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         Map<String, Object> maskedFormData = workflowFormService.maskHiddenFields(rawFormData, fieldPermissions);
         instance.setFormData(writeJsonSafe(maskedFormData));
         detailViewSupport.maskHiddenExecutionFormChanges(executions, fieldPermissions);
+        List<WfNodeExecutionEntity> mergedExecutions = detailViewSupport.consolidateJoinExecutions(executions, graph);
         detailViewSupport.enrichTaskAssigneeNames(instance.getTenantId(), tasks);
 
         return new WorkflowInstanceDetailVO(
@@ -251,7 +252,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 graphJson,
                 formSchema,
                 fieldPermissions,
-                executions,
+                mergedExecutions,
                 tasks
         );
     }

@@ -1,5 +1,8 @@
 package com.cudx.cloud.workflow.engine;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
@@ -22,8 +25,10 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * CUDX 统一 DAG 工作流核心推进引擎。
@@ -36,6 +41,13 @@ import java.util.Set;
 public class WorkflowEngine {
 
     private static final int MAX_EXECUTION_STEPS = 50;
+    private static final String STATUS_RUNNING = "RUNNING";
+    private static final String STATUS_WAITING = "WAITING";
+    private static final String STATUS_WAITING_JOIN = "WAITING_JOIN";
+    private static final String STATUS_COMPLETED = "COMPLETED";
+    private static final String STATUS_FAILED = "FAILED";
+    private static final String PARALLEL_MODE_JOIN = "JOIN";
+    private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final Map<WorkflowNodeType, NodeExecutor> executorMap = new EnumMap<>(WorkflowNodeType.class);
     private final WfInstanceMapper instanceMapper;
@@ -202,52 +214,80 @@ public class WorkflowEngine {
             }
 
             OffsetDateTime nodeStart = OffsetDateTime.now();
-            WfNodeExecutionEntity execution = new WfNodeExecutionEntity();
-            execution.setId(UuidV7Util.nextId());
-            execution.setTenantId(instance.getTenantId());
-            execution.setInstanceId(instance.getId());
-            execution.setNodeId(node.id());
-            execution.setNodeName(node.label() != null ? node.label() : node.id());
-            execution.setNodeType(nodeType.name());
-            execution.setStatus("RUNNING");
-            execution.setInputData(writeJsonSafe(variables));
-            execution.setOutputData("{}");
-            execution.setTokenUsage("{}");
-            execution.setDurationMs(0L);
-            execution.setStartedAt(nodeStart);
-            nodeExecutionMapper.insert(execution);
+            boolean isJoinNode = isParallelJoinNode(node, nodeType);
+            WfNodeExecutionEntity existingJoin = isJoinNode
+                    ? findActiveWaitingJoinExecution(instance.getId(), node.id())
+                    : null;
+            boolean reusedExecution = existingJoin != null;
+
+            WfNodeExecutionEntity execution;
+            if (reusedExecution) {
+                execution = existingJoin;
+            } else {
+                execution = new WfNodeExecutionEntity();
+                execution.setId(UuidV7Util.nextId());
+                execution.setTenantId(instance.getTenantId());
+                execution.setInstanceId(instance.getId());
+                execution.setNodeId(node.id());
+                execution.setNodeName(node.label() != null ? node.label() : node.id());
+                execution.setNodeType(nodeType.name());
+                execution.setStatus(STATUS_RUNNING);
+                execution.setInputData(writeJsonSafe(variables));
+                execution.setOutputData("{}");
+                execution.setTokenUsage("{}");
+                execution.setDurationMs(0L);
+                execution.setStartedAt(nodeStart);
+                if (!isJoinNode) {
+                    nodeExecutionMapper.insert(execution);
+                }
+            }
 
             try {
                 // 触发节点进入前业务监听（支持同步阻断与变量回写）
-                listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
-                        instance, node, WorkflowListenerEventType.NODE_ENTER, null,
-                        instance.getStarterId(), instance.getStarterName(), "", variables));
+                if (!reusedExecution) {
+                    listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                            instance, node, WorkflowListenerEventType.NODE_ENTER, null,
+                            instance.getStarterId(), instance.getStarterName(), "", variables));
+                }
 
                 NodeExecutionContext ctx = new NodeExecutionContext(instance, graph, node, execution, variables);
                 NodeExecutionResult result = executor.execute(ctx);
-                long durationMs = Math.max(0L, System.currentTimeMillis() - nodeStart.toInstant().toEpochMilli());
+                OffsetDateTime now = OffsetDateTime.now();
+                OffsetDateTime effectiveStart = execution.getStartedAt() != null ? execution.getStartedAt() : nodeStart;
+                long durationMs = Math.max(0L, now.toInstant().toEpochMilli() - effectiveStart.toInstant().toEpochMilli());
 
                 Map<String, Object> output = result.output() != null ? result.output() : Map.of();
                 if (!output.isEmpty() && nodeType != WorkflowNodeType.START) {
                     variables.put(node.id(), output);
                 }
 
+                // JOIN(ANY) 迟到分支静默忽略，不再产生多余的 WAITING_JOIN 轨迹记录
+                if (isJoinNode && !reusedExecution
+                        && result.action() == NodeExecutionResult.Action.WAIT_JOIN
+                        && JOIN_STATUS_ALREADY_JOINED.equals(String.valueOf(output.get("status")))) {
+                    continue;
+                }
+
                 execution.setOutputData(writeJsonSafe(output));
                 execution.setTokenUsage(writeJsonSafe(result.tokenUsage()));
-                execution.setDurationMs(durationMs);
 
                 if (result.action() == NodeExecutionResult.Action.WAIT_HUMAN) {
-                    execution.setStatus("WAITING");
-                    nodeExecutionMapper.updateById(execution);
+                    // 人工节点尚未完成，不写入引擎派单毫秒耗时，待审批完成时统一计算真实停留时长
+                    execution.setStatus(STATUS_WAITING);
+                    execution.setDurationMs(0L);
+                    execution.setFinishedAt(null);
+                    persistExecutionState(execution, false);
                     waitingNodes.add(node.id());
                 } else if (result.action() == NodeExecutionResult.Action.WAIT_JOIN) {
-                    execution.setStatus("WAITING_JOIN");
-                    execution.setFinishedAt(OffsetDateTime.now());
-                    nodeExecutionMapper.updateById(execution);
+                    execution.setStatus(STATUS_WAITING_JOIN);
+                    execution.setDurationMs(reusedExecution ? durationMs : 0L);
+                    execution.setFinishedAt(null);
+                    persistExecutionState(execution, isJoinNode && !reusedExecution);
                 } else if (result.action() == NodeExecutionResult.Action.COMPLETE_WORKFLOW) {
-                    execution.setStatus("COMPLETED");
-                    execution.setFinishedAt(OffsetDateTime.now());
-                    nodeExecutionMapper.updateById(execution);
+                    execution.setStatus(STATUS_COMPLETED);
+                    execution.setDurationMs(durationMs);
+                    execution.setFinishedAt(now);
+                    persistExecutionState(execution, isJoinNode && !reusedExecution);
                     listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
                             instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
                             instance.getStarterId(), instance.getStarterName(), "", variables));
@@ -256,9 +296,10 @@ public class WorkflowEngine {
                         return;
                     }
                 } else {
-                    execution.setStatus("COMPLETED");
-                    execution.setFinishedAt(OffsetDateTime.now());
-                    nodeExecutionMapper.updateById(execution);
+                    execution.setStatus(STATUS_COMPLETED);
+                    execution.setDurationMs(durationMs);
+                    execution.setFinishedAt(now);
+                    persistExecutionState(execution, isJoinNode && !reusedExecution);
                     listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
                             instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
                             instance.getStarterId(), instance.getStarterName(), "", variables));
@@ -277,12 +318,14 @@ public class WorkflowEngine {
             } catch (Exception ex) {
                 log.warn("Workflow node execution failed: instanceId={}, nodeId={}, error={}",
                         instance.getId(), node.id(), ex.getMessage(), ex);
-                long durationMs = Math.max(0L, System.currentTimeMillis() - nodeStart.toInstant().toEpochMilli());
-                execution.setStatus("FAILED");
+                OffsetDateTime now = OffsetDateTime.now();
+                OffsetDateTime effectiveStart = execution.getStartedAt() != null ? execution.getStartedAt() : nodeStart;
+                long durationMs = Math.max(0L, now.toInstant().toEpochMilli() - effectiveStart.toInstant().toEpochMilli());
+                execution.setStatus(STATUS_FAILED);
                 execution.setDurationMs(durationMs);
                 execution.setErrorMessage(ex.getMessage());
-                execution.setFinishedAt(OffsetDateTime.now());
-                nodeExecutionMapper.updateById(execution);
+                execution.setFinishedAt(now);
+                persistExecutionState(execution, isJoinNode && !reusedExecution);
                 failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + ex.getMessage());
                 return;
             }
@@ -293,6 +336,46 @@ public class WorkflowEngine {
         } else {
             completeInstance(instance, variables);
         }
+    }
+
+    private boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node, WorkflowNodeType nodeType) {
+        if (nodeType != WorkflowNodeType.PARALLEL || node == null) {
+            return false;
+        }
+        Object rawMode = node.safeConfig().get("mode");
+        return rawMode != null && PARALLEL_MODE_JOIN.equals(String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT));
+    }
+
+    private WfNodeExecutionEntity findActiveWaitingJoinExecution(UUID instanceId, String nodeId) {
+        Page<WfNodeExecutionEntity> page = nodeExecutionMapper.selectPage(
+                new Page<>(1, 1, false),
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .eq(WfNodeExecutionEntity::getNodeId, nodeId)
+                        .eq(WfNodeExecutionEntity::getStatus, STATUS_WAITING_JOIN)
+                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+        );
+        if (page == null || page.getRecords() == null || page.getRecords().isEmpty()) {
+            return null;
+        }
+        return page.getRecords().getFirst();
+    }
+
+    private void persistExecutionState(WfNodeExecutionEntity execution, boolean shouldInsert) {
+        if (shouldInsert) {
+            nodeExecutionMapper.insert(execution);
+            return;
+        }
+        nodeExecutionMapper.update(
+                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getId, execution.getId())
+                        .set(WfNodeExecutionEntity::getStatus, execution.getStatus())
+                        .set(WfNodeExecutionEntity::getOutputData, execution.getOutputData())
+                        .set(WfNodeExecutionEntity::getTokenUsage, execution.getTokenUsage())
+                        .set(WfNodeExecutionEntity::getDurationMs, execution.getDurationMs())
+                        .set(WfNodeExecutionEntity::getErrorMessage, execution.getErrorMessage())
+                        .set(WfNodeExecutionEntity::getFinishedAt, execution.getFinishedAt())
+        );
     }
 
     private void saveWaitingState(WfInstanceEntity instance, Set<String> waitingNodes, Map<String, Object> variables) {

@@ -11,6 +11,7 @@ import {
 } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
+import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
@@ -55,26 +56,6 @@ const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(nu
 const actionDialogRef = ref<InstanceType<typeof TaskAdvancedActionDialog> | null>(null)
 const listenerLogs = ref<WorkflowListenerLog[]>([])
 const retryingListenerId = shallowRef<string | null>(null)
-
-const STATUS_LABEL: Record<string, string> = {
-  RUNNING: '执行中',
-  WAITING_HUMAN: '待审批',
-  WAITING: '等待审批',
-  COMPLETED: '已完成',
-  REJECTED: '已驳回',
-  CANCELLED: '已终止',
-  FAILED: '执行失败',
-  PENDING: '待处理',
-  WAITING_TURN: '待轮到',
-  APPROVED: '已同意'
-}
-
-function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
-  if (status === 'COMPLETED' || status === 'APPROVED') return 'success'
-  if (status === 'WAITING_HUMAN' || status === 'WAITING' || status === 'PENDING') return 'warning'
-  if (status === 'REJECTED' || status === 'FAILED') return 'danger'
-  return 'info'
-}
 
 const parsedGraphNodes = computed<
   Array<{ id: string; type: string; label?: string; config?: Record<string, unknown> }>
@@ -283,8 +264,8 @@ defineExpose({ open })
             {{ detail.instance.flowName }} (v{{ detail.instance.version }})
           </el-descriptions-item>
           <el-descriptions-item label="当前状态">
-            <el-tag :type="statusTagType(detail.instance.status)" size="small">
-              {{ STATUS_LABEL[detail.instance.status] || detail.instance.status }}
+            <el-tag :type="getWorkflowStatusTagType(detail.instance.status)" size="small">
+              {{ getWorkflowStatusLabel(detail.instance.status) }}
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="发起人">{{ detail.instance.starterName }}</el-descriptions-item>
@@ -334,9 +315,10 @@ defineExpose({ open })
         </div>
         <InstanceExecutionTimeline
           :executions="detail.executions"
+          :tasks="detail.tasks"
+          :graph-json="detail.graphJson"
+          :starter-name="detail.instance.starterName"
           :show-execution-json="props.showExecutionJson"
-          :status-label="STATUS_LABEL"
-          :status-tag-type="statusTagType"
         />
 
         <template v-if="detail.tasks.length > 0">
@@ -345,9 +327,12 @@ defineExpose({ open })
             <div class="task-row__main">
               <strong>{{ task.nodeName }}</strong>
               <span>审批人：{{ task.assigneeName }}</span>
-              <el-tag :type="statusTagType(task.status)" size="small">
-                {{ STATUS_LABEL[task.status] || task.status }}
+              <el-tag :type="getWorkflowStatusTagType(task.status)" size="small">
+                {{ getWorkflowStatusLabel(task.status) }}
               </el-tag>
+              <span v-if="task.handledAt" class="task-row__time">
+                处理时间：{{ formatDateTime(task.handledAt) }}
+              </span>
             </div>
             <div v-if="task.comment" class="task-row__comment">意见：{{ task.comment }}</div>
           </div>
@@ -458,8 +443,15 @@ defineExpose({ open })
 .task-row__main {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   font-size: 13px;
+}
+
+.task-row__time {
+  margin-left: auto;
+  font-size: 12px;
+  color: #64748b;
 }
 
 .task-row__comment {
