@@ -1,0 +1,71 @@
+name: Full-Stack E2E Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: '目标联调环境地址（留空则读取仓库 Secret SIT_E2E_BASE_URL）'
+        required: false
+        type: string
+
+concurrency:
+  group: fullstack-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fullstack-e2e:
+    name: Full-Stack E2E Smoke (Playwright)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cudx-agent-web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: cudx-agent-web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Validate target URL
+        shell: bash
+        env:
+          INPUT_URL: ${{ inputs.base_url }}
+          SECRET_URL: ${{ secrets.SIT_E2E_BASE_URL }}
+        run: |
+          TARGET_URL="${INPUT_URL:-$SECRET_URL}"
+          if [ -z "$TARGET_URL" ]; then
+            echo "::error::请传入 base_url 或配置仓库 Secret SIT_E2E_BASE_URL"
+            exit 1
+          fi
+          echo "E2E_BASE_URL=$TARGET_URL" >> "$GITHUB_ENV"
+
+      - name: Run Full-Stack E2E smoke tests
+        env:
+          E2E_USERNAME: ${{ secrets.SIT_E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.SIT_E2E_PASSWORD }}
+        run: pnpm run test:e2e:fullstack
+
+      - name: Upload Full-Stack E2E report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-fullstack
+          path: |
+            cudx-agent-web/playwright-report-fullstack/
+            cudx-agent-web/test-results-fullstack/
+          retention-days: 7

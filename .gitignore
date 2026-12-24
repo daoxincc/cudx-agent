@@ -14,7 +14,9 @@ dist/
 *.local
 coverage/
 test-results/
+test-results-fullstack/
 playwright-report/
+playwright-report-fullstack/
 blob-report/
 playwright/.cache/
 
