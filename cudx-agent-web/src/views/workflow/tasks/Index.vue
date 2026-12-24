@@ -11,13 +11,13 @@ import {
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
 const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')
-const taskTableRef = ref<InstanceType<typeof CudxTable<WorkflowTask>> | null>(null)
-const startedTableRef = ref<InstanceType<typeof CudxTable<WorkflowInstance>> | null>(null)
-const ccTableRef = ref<InstanceType<typeof CudxTable<WorkflowCcRecord>> | null>(null)
+const taskTableRef = ref<CudxTableInstance<WorkflowTask> | null>(null)
+const startedTableRef = ref<CudxTableInstance<WorkflowInstance> | null>(null)
+const ccTableRef = ref<CudxTableInstance<WorkflowCcRecord> | null>(null)
 const detailRef = ref<InstanceType<typeof InstanceDetailDrawer> | null>(null)
 
 const query = reactive({

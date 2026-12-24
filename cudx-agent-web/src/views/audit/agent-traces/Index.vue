@@ -5,7 +5,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Connection, Download, Refresh, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -21,7 +21,7 @@ import { showApiError } from '@/utils/http'
 defineOptions({ name: 'AuditAgentTracesView' })
 
 const route = useRoute()
-const tableRef = ref<InstanceType<typeof CudxTable<AgentTraceAuditItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<AgentTraceAuditItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
 const timelineDrawerRef = ref<InstanceType<typeof TimelineDrawer> | null>(null)
 const exporting = ref(false)

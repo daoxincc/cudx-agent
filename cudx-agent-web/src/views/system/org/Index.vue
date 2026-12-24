@@ -5,14 +5,14 @@ import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import OrgForm from './Form.vue'
 
 const orgTree = ref<OrgTreeNode[]>([])
 const fullOrgTree = ref<OrgTreeNode[]>([])
-const tableRef = ref<InstanceType<typeof CudxTable<OrgTreeNode>> | null>(null)
+const tableRef = ref<CudxTableInstance<OrgTreeNode> | null>(null)
 const formRef = ref<InstanceType<typeof OrgForm> | null>(null)
 
 const query = reactive({

@@ -52,6 +52,8 @@ export interface PageResult<T> {
 }
 
 export interface RequestOptions extends RequestInit {
+  /** URL 查询参数（自动由 Axios 序列化拼接） */
+  params?: Record<string, unknown>
   /** 是否静默处理异常（不自动弹出全局错误提示，由调用方自行展示） */
   silent?: boolean
   /** 请求超时时间（毫秒），默认 30000；传 0 表示不限制 */
@@ -539,12 +541,13 @@ function unwrapApiResponse<T>(
  * 统一 JSON API 请求入口（基于全局 {@link httpClient} Axios 实例，自动支持加密拦截器与双 Token 无感续期）。
  */
 export async function request<T>(url: string, options?: RequestOptions): Promise<T> {
-  const { silent, timeoutMs = DEFAULT_TIMEOUT_MS, errorMessage, skipAuthRedirect, signal, method, body, headers } =
+  const { silent, timeoutMs = DEFAULT_TIMEOUT_MS, errorMessage, skipAuthRedirect, signal, method, body, headers, params } =
     options || {}
 
   const res = await httpClient.request<ApiResponse<T>>({
     url,
     method: (method || 'GET').toUpperCase(),
+    params,
     data: body,
     timeout: timeoutMs,
     signal: signal ?? undefined,

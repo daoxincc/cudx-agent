@@ -39,6 +39,18 @@ const selectedSection = computed<FormSectionItem | null>(() =>
   props.selectedItem && props.selectedItem.widget === 'SECTION' ? props.selectedItem : null
 )
 
+function updateFieldProp(key: string, value: unknown) {
+  if (!selectedField.value) return
+  const propsObj = (selectedField.value.props ||= {}) as Record<string, unknown>
+  propsObj[key] = value
+}
+
+function updateFieldRule(key: string, value: unknown) {
+  if (!selectedField.value) return
+  const rulesObj = (selectedField.value.rules ||= {}) as Record<string, unknown>
+  rulesObj[key] = value
+}
+
 function applyGridPreset(spans: number[]) {
   if (!selectedGrid.value) return
   const existingCols = selectedGrid.value.cols
@@ -206,7 +218,7 @@ function applyPatternPreset(presetKey: string) {
                 :min="0"
                 :max="6"
                 style="width: 100%"
-                @update:model-value="(v) => ((selectedField.props ||= {}).precision = v)"
+                @update:model-value="(v: number | undefined) => updateFieldProp('precision', v)"
               />
             </el-form-item>
           </template>
@@ -218,7 +230,7 @@ function applyPatternPreset(presetKey: string) {
                 :min="2"
                 :max="10"
                 style="width: 100%"
-                @update:model-value="(v) => ((selectedField.props ||= {}).rows = v)"
+                @update:model-value="(v: number | undefined) => updateFieldProp('rows', v)"
               />
             </el-form-item>
           </template>
@@ -228,7 +240,7 @@ function applyPatternPreset(presetKey: string) {
           <el-form-item label="默认必填">
             <el-switch
               :model-value="Boolean(selectedField.rules?.required)"
-              @update:model-value="(v) => ((selectedField.rules ||= {}).required = Boolean(v))"
+              @update:model-value="(v: string | number | boolean) => updateFieldRule('required', Boolean(v))"
             />
           </el-form-item>
           <el-form-item v-if="selectedField.rules?.required" label="必填提示语">
@@ -246,7 +258,7 @@ function applyPatternPreset(presetKey: string) {
                     :model-value="selectedField.rules?.minLength"
                     :min="0"
                     style="width: 100%"
-                    @update:model-value="(v) => ((selectedField.rules ||= {}).minLength = v ?? undefined)"
+                    @update:model-value="(v: number | undefined) => updateFieldRule('minLength', v ?? undefined)"
                   />
                 </el-form-item>
               </el-col>
@@ -256,7 +268,7 @@ function applyPatternPreset(presetKey: string) {
                     :model-value="selectedField.rules?.maxLength"
                     :min="1"
                     style="width: 100%"
-                    @update:model-value="(v) => ((selectedField.rules ||= {}).maxLength = v ?? undefined)"
+                    @update:model-value="(v: number | undefined) => updateFieldRule('maxLength', v ?? undefined)"
                   />
                 </el-form-item>
               </el-col>
@@ -274,7 +286,7 @@ function applyPatternPreset(presetKey: string) {
               <el-input
                 :model-value="selectedField.rules?.pattern || ''"
                 placeholder="可选，如 ^[A-Z0-9-]+$"
-                @update:model-value="(v) => ((selectedField.rules ||= {}).pattern = v)"
+                @update:model-value="(v: string) => updateFieldRule('pattern', v)"
               />
             </el-form-item>
             <el-form-item v-if="selectedField.rules?.pattern" label="格式错误提示">
@@ -292,7 +304,7 @@ function applyPatternPreset(presetKey: string) {
                   <el-input-number
                     :model-value="selectedField.rules?.min"
                     style="width: 100%"
-                    @update:model-value="(v) => ((selectedField.rules ||= {}).min = v ?? undefined)"
+                    @update:model-value="(v: number | undefined) => updateFieldRule('min', v ?? undefined)"
                   />
                 </el-form-item>
               </el-col>
@@ -301,7 +313,7 @@ function applyPatternPreset(presetKey: string) {
                   <el-input-number
                     :model-value="selectedField.rules?.max"
                     style="width: 100%"
-                    @update:model-value="(v) => ((selectedField.rules ||= {}).max = v ?? undefined)"
+                    @update:model-value="(v: number | undefined) => updateFieldRule('max', v ?? undefined)"
                   />
                 </el-form-item>
               </el-col>

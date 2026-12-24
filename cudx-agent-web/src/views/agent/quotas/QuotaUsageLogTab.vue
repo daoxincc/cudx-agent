@@ -7,7 +7,7 @@ import {
 } from '@/api/quota'
 import type { OrgTreeNode } from '@/api/system'
 import { formatDateTime } from '@/utils/date'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 
@@ -15,7 +15,7 @@ defineProps<{
   orgTree: OrgTreeNode[]
 }>()
 
-const tableRef = ref<InstanceType<typeof CudxTable> | null>(null)
+const tableRef = ref<CudxTableInstance | null>(null)
 const query = reactive({
   usageScene: '' as AiUsageScene | '',
   costOrgId: '',

@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictItemEntity, type DictTypeItem } from '@/api/dict'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -17,7 +17,7 @@ const emit = defineEmits<{
   delete: [row: DictItemEntity]
 }>()
 
-const tableRef = ref<InstanceType<typeof CudxTable<DictItemEntity>> | null>(null)
+const tableRef = ref<CudxTableInstance<DictItemEntity> | null>(null)
 const query = reactive({ keyword: '', status: '' })
 
 const loading = computed(() => Boolean(tableRef.value?.loading))

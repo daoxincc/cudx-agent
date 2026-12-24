@@ -5,13 +5,13 @@ import { Connection, Delete, Edit, Plus, Refresh, Upload, VideoPause, VideoPlay 
 import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import DefinitionForm from './Form.vue'
 import DesignerDrawer from './DesignerDrawer.vue'
 
-const tableRef = ref<InstanceType<typeof CudxTable<WorkflowDefinition>> | null>(null)
+const tableRef = ref<CudxTableInstance<WorkflowDefinition> | null>(null)
 const formRef = ref<InstanceType<typeof DefinitionForm> | null>(null)
 const designerRef = ref<InstanceType<typeof DesignerDrawer> | null>(null)
 

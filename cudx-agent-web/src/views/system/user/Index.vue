@@ -7,7 +7,7 @@ import { showApiError } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import UserForm from './Form.vue'
@@ -16,7 +16,7 @@ const authStore = useAuthStore()
 
 const roles = ref<RoleItem[]>([])
 const orgTree = ref<OrgTreeNode[]>([])
-const tableRef = ref<InstanceType<typeof CudxTable<SystemUserItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<SystemUserItem> | null>(null)
 const formRef = ref<InstanceType<typeof UserForm> | null>(null)
 
 const query = reactive({

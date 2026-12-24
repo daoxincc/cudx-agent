@@ -6,7 +6,7 @@ import { kbApi, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import type { KbChunkConfigState } from './KbStrategyConfigPanel.vue'
 
 const props = defineProps<{
@@ -40,7 +40,7 @@ const FILE_TYPE_OPTIONS = [
 
 const ACCEPT_FILE_TYPES = '.pdf,.docx,.xlsx,.pptx,.md,.txt,.html,.json,.csv,.yaml,.yml,.java,.py,.ts'
 
-const tableRef = ref<InstanceType<typeof CudxTable<DocumentFile>> | null>(null)
+const tableRef = ref<CudxTableInstance<DocumentFile> | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const uploading = shallowRef(false)
 const uploadProgressText = shallowRef('')

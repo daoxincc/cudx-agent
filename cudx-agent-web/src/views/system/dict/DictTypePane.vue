@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictTypeItem } from '@/api/dict'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 
@@ -18,7 +18,7 @@ const emit = defineEmits<{
   delete: [row: DictTypeItem]
 }>()
 
-const tableRef = ref<InstanceType<typeof CudxTable<DictTypeItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<DictTypeItem> | null>(null)
 const query = reactive({ keyword: '', status: '' })
 
 const loading = computed(() => Boolean(tableRef.value?.loading))
@@ -59,7 +59,7 @@ defineExpose({ reload, removeAndReload, loading })
       size="small"
       error-message="加载字典类型列表失败"
       @loaded="(rows) => emit('loaded', rows)"
-      @current-change="(row) => emit('select', row)"
+      @current-change="(row: DictTypeItem | null) => emit('select', row)"
     >
       <template #search="{ search }">
         <el-input

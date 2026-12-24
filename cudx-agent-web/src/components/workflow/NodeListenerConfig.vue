@@ -266,7 +266,7 @@ onMounted(() => {
           <el-switch
             :model-value="item.enabled !== false"
             size="small"
-            @update:model-value="(v) => toggleEnabled(idx, Boolean(v))"
+            @update:model-value="(v: string | number | boolean) => toggleEnabled(idx, Boolean(v))"
           />
         </div>
         <div class="listener-card__target">

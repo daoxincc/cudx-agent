@@ -5,7 +5,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleClose, Delete, Refresh, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -17,7 +17,7 @@ import { showApiError } from '@/utils/http'
 defineOptions({ name: 'JobLogsView' })
 
 const route = useRoute()
-const tableRef = ref<InstanceType<typeof CudxTable<JobLogItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<JobLogItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
 const cleanDialogRef = ref<InstanceType<typeof CleanDialog> | null>(null)
 

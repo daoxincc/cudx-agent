@@ -10,7 +10,7 @@ import {
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import SystemSidebar from './SystemSidebar.vue'
@@ -23,7 +23,7 @@ const systemsLoading = shallowRef(false)
 const selectedSystemId = shallowRef('')
 const testingSystemId = shallowRef<string | null>(null)
 
-const endpointTableRef = ref<InstanceType<typeof CudxTable<IntegrationEndpoint>> | null>(null)
+const endpointTableRef = ref<CudxTableInstance<IntegrationEndpoint> | null>(null)
 const systemFormRef = ref<InstanceType<typeof SystemFormDialog> | null>(null)
 const endpointFormRef = ref<InstanceType<typeof EndpointFormDrawer> | null>(null)
 const debugDrawerRef = ref<InstanceType<typeof EndpointDebugDrawer> | null>(null)

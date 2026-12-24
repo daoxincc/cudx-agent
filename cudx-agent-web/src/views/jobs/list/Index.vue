@@ -14,7 +14,7 @@ import {
   VideoPlay
 } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -26,7 +26,7 @@ import { showApiError } from '@/utils/http'
 defineOptions({ name: 'JobListView' })
 
 const router = useRouter()
-const tableRef = ref<InstanceType<typeof CudxTable<JobInfoItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<JobInfoItem> | null>(null)
 const formDrawerRef = ref<InstanceType<typeof JobForm> | null>(null)
 const triggerDialogRef = ref<InstanceType<typeof TriggerDialog> | null>(null)
 

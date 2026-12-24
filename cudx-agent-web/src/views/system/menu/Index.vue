@@ -8,13 +8,13 @@ import { showApiError } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import MenuForm from './Form.vue'
 
 const authStore = useAuthStore()
 
 const menuTree = ref<MenuTreeNode[]>([])
-const tableRef = ref<InstanceType<typeof CudxTable<MenuTreeNode>> | null>(null)
+const tableRef = ref<CudxTableInstance<MenuTreeNode> | null>(null)
 const formRef = ref<InstanceType<typeof MenuForm> | null>(null)
 
 async function syncCurrentUserMenus() {

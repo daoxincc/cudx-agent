@@ -109,7 +109,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
           :current-page="pageNum"
           :page-size="pageSize"
           :total="total"
-          @current-change="(p) => emit('page-change', p)"
+          @current-change="(p: number) => emit('page-change', p)"
         />
         <span v-else class="notify-total">共 {{ total }} 条</span>
         <el-button @click="visible = false">关闭</el-button>

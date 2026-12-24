@@ -9,9 +9,9 @@ import {
   VueFlow,
   setupVueFlow,
   type Connection as FlowConnection,
-  type Edge,
-  type Node
+  type Edge
 } from '@xyflow/vue'
+import type { WorkflowFlowNode } from './flowTypes'
 import '@xyflow/vue/dist/style.css'
 import {
   workflowApi,
@@ -51,7 +51,7 @@ const saving = shallowRef(false)
 const publishing = shallowRef(false)
 const activeDef = ref<WorkflowDefinition | null>(null)
 const designMode = shallowRef<'flow' | 'form'>('flow')
-const nodes = ref<Node[]>([])
+const nodes = ref<WorkflowFlowNode[]>([])
 const edges = ref<Edge[]>([])
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const selectedNodeId = shallowRef<string | null>(null)
@@ -66,7 +66,7 @@ const publishedAgentApps = ref<AgentAppItem[]>([])
  * 注意：@xyflow/vue 内部对 GraphNode 使用浅层管理，直接对 nodes 中节点做 v-model 修改
  * 不会触发属性面板重渲染；通过独立 ref 双向同步保证所有节点类型的响应式一致。
  */
-const selectedNode = ref<Node | null>(null)
+const selectedNode = ref<WorkflowFlowNode | null>(null)
 let syncingSelectedNode = false
 
 watch(
@@ -369,7 +369,7 @@ function handleCanvasKeyDown(event: KeyboardEvent) {
   if (selectedEdgeId.value) edgeIdsToDelete.add(selectedEdgeId.value)
 
   const selectedNodesList = nodes.value.filter(
-    (n) => (n as Node & { selected?: boolean }).selected || n.id === selectedNodeId.value
+    (n) => (n as WorkflowFlowNode & { selected?: boolean }).selected || n.id === selectedNodeId.value
   )
   const nodeIdsToDelete = new Set<string>()
   let triedDeleteStart = false

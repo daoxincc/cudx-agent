@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Node } from '@xyflow/vue'
 import { Delete } from '@element-plus/icons-vue'
+import type { WorkflowFlowNode } from './flowTypes'
 import type { ModelDefinition } from '@/api/model'
 import type { PromptTemplateItem } from '@/api/prompt'
 import type { AgentAppItem } from '@/api/agentApp'
@@ -17,7 +17,7 @@ import NodeConditionConfig from './NodeConditionConfig.vue'
 import NodeFieldPermTab from './NodeFieldPermTab.vue'
 
 const props = defineProps<{
-  selectedNode: Node | null
+  selectedNode: WorkflowFlowNode | null
   allFormFields: FormFieldItem[]
   formUserFields: FormUserFieldOption[]
   rejectCandidateNodes: RejectCandidateNode[]

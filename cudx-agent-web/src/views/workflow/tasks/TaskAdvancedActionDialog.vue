@@ -53,8 +53,12 @@ function formatReturnNodeLabel(item: ReturnableNodeItem) {
   return item.nodeName
 }
 
-function handleSelectUserChange(_val: unknown, selected?: { nickname?: string; username?: string }) {
-  form.userName = selected?.nickname || selected?.username || ''
+function handleSelectUserChange(
+  _val: unknown,
+  selected: { nickname?: string; username?: string } | Array<{ nickname?: string; username?: string }> | null
+) {
+  const item = Array.isArray(selected) ? selected[0] : selected
+  form.userName = item?.nickname || item?.username || ''
 }
 
 function open(actionMode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN', initialComment = '') {

@@ -6,13 +6,13 @@ import { integrationApi, type IntegrationInvokeLog } from '@/api/integration'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { useDict } from '@/composables/useDict'
 
-const tableRef = ref<InstanceType<typeof CudxTable<IntegrationInvokeLog>> | null>(null)
+const tableRef = ref<CudxTableInstance<IntegrationInvokeLog> | null>(null)
 const detailVisible = ref(false)
 const activeLog = ref<IntegrationInvokeLog | null>(null)
 const retryingId = ref<string | null>(null)

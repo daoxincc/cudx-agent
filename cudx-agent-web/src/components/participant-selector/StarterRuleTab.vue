@@ -65,7 +65,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
         <el-checkbox
           v-model="deptLeaderEscalate"
           size="small"
-          @change="(val) => emit('sync-dept-escalate', Boolean(val))"
+          @change="(val: string | number | boolean) => emit('sync-dept-escalate', Boolean(val))"
         >
           负责人为发起人本人时向上顺延
         </el-checkbox>
@@ -100,7 +100,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
         <el-checkbox
           v-model="upperLeaderEscalate"
           size="small"
-          @change="(val) => emit('sync-upper-escalate', Boolean(val))"
+          @change="(val: string | number | boolean) => emit('sync-upper-escalate', Boolean(val))"
         >
           负责人为发起人本人时向上顺延
         </el-checkbox>

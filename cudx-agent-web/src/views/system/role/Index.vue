@@ -7,7 +7,7 @@ import { showApiError } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
 import RolePermPopover from './RolePermPopover.vue'
@@ -23,7 +23,7 @@ const DATA_SCOPE_LABEL: Record<string, { text: string; type: 'danger' | 'primary
 const authStore = useAuthStore()
 
 const permissions = ref<PermissionItem[]>([])
-const tableRef = ref<InstanceType<typeof CudxTable<RoleItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<RoleItem> | null>(null)
 const roleFormRef = ref<InstanceType<typeof RoleForm> | null>(null)
 const authFormRef = ref<InstanceType<typeof RoleAuthForm> | null>(null)
 

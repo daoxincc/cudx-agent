@@ -3,7 +3,7 @@ import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, Search, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -18,7 +18,7 @@ import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditLoginLogsView' })
 
-const tableRef = ref<InstanceType<typeof CudxTable<LoginLogAuditItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<LoginLogAuditItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
 const exporting = ref(false)
 const timeRange = ref<[string, string] | null>(null)

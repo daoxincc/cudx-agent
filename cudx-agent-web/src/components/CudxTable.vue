@@ -1,12 +1,7 @@
-<script setup lang="ts" generic="T extends Record<string, any> = Record<string, any>">
-import { computed, onMounted, ref, useSlots, watch } from 'vue'
-import { type TableInstance } from 'element-plus'
-import { showApiError, type PageResult } from '@/utils/http'
-
-defineOptions({
-  name: 'CudxTable',
-  inheritAttrs: false
-})
+<script lang="ts">
+import type { ComputedRef, Ref } from 'vue'
+import type { TableInstance } from 'element-plus'
+import type { PageResult } from '@/utils/http'
 
 export interface CudxTableTreeProps {
   children?: string
@@ -15,6 +10,30 @@ export interface CudxTableTreeProps {
 }
 
 export type CudxTableRequest<R = any> = (params: any) => Promise<PageResult<R> | R[]>
+
+/**
+ * {@code CudxTable} 泛型组件暴露实例类型（替代 TypeScript 不支持的 {@code CudxTableInstance<T>}）。
+ */
+export interface CudxTableInstance<T extends Record<string, any> = Record<string, any>> {
+  tableRef: Ref<TableInstance | null>
+  loading: ComputedRef<boolean>
+  data: ComputedRef<T[]>
+  total: ComputedRef<number>
+  reload: (resetPage?: boolean) => Promise<void>
+  search: () => Promise<void>
+  reset: () => Promise<void>
+  removeAndReload: (deletedCount?: number) => Promise<void>
+}
+</script>
+
+<script setup lang="ts" generic="T extends Record<string, any> = Record<string, any>">
+import { computed, onMounted, ref, useSlots, watch } from 'vue'
+import { showApiError } from '@/utils/http'
+
+defineOptions({
+  name: 'CudxTable',
+  inheritAttrs: false
+})
 
 const props = withDefaults(
   defineProps<{

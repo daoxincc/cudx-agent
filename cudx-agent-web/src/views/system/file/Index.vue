@@ -7,7 +7,7 @@ import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import UploadForm from './UploadForm.vue'
@@ -15,7 +15,7 @@ import PreviewDrawer from './PreviewDrawer.vue'
 
 defineOptions({ name: 'SystemFilesView' })
 
-const tableRef = ref<InstanceType<typeof CudxTable<FileObjectItem>> | null>(null)
+const tableRef = ref<CudxTableInstance<FileObjectItem> | null>(null)
 const uploadFormRef = ref<InstanceType<typeof UploadForm> | null>(null)
 const previewDrawerRef = ref<InstanceType<typeof PreviewDrawer> | null>(null)
 

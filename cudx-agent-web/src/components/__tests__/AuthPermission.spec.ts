@@ -15,7 +15,7 @@ function setPermissions(permissions: string[]) {
     isAdmin: false,
     permissions,
     menus: []
-  } as UserProfile)
+  } as unknown as UserProfile)
 }
 
 describe('AuthPermission.vue', () => {

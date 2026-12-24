@@ -105,7 +105,7 @@ const grouped = computed(() => ({
               <el-checkbox
                 :model-value="Boolean(item.extra?.escalateIfStarter)"
                 size="small"
-                @change="(val) => emit('toggle-starter-escalate', item, Boolean(val))"
+                @change="(val: string | number | boolean) => emit('toggle-starter-escalate', item, Boolean(val))"
               >
                 本人负责时向上顺延
               </el-checkbox>
