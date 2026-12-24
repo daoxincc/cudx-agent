@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, type ElTree } from 'element-plus'
 import type { MenuTreeNode } from '@/api/auth'
 import { skillsApi, type SkillSummary } from '@/api/skills'
@@ -21,11 +21,16 @@ const DATA_SCOPE_OPTIONS: { value: DataScopeType; label: string; desc: string }[
 
 const visible = ref(false)
 const submitting = ref(false)
+const menuLoading = ref(false)
+const orgLoading = ref(false)
+const skillsLoading = ref(false)
+const treeDataLoading = computed(() => menuLoading.value || orgLoading.value)
 const menuTree = ref<MenuTreeNode[]>([])
 const orgTree = ref<OrgTreeNode[]>([])
 const allSkills = ref<SkillSummary[]>([])
 const permTreeRef = ref<InstanceType<typeof ElTree> | null>(null)
 const orgTreeRef = ref<InstanceType<typeof ElTree> | null>(null)
+let loadSeq = 0
 
 const form = reactive({
   roleCode: '',
@@ -38,6 +43,7 @@ const form = reactive({
 })
 
 async function open(role: RoleItem) {
+  const seq = ++loadSeq
   form.roleCode = role.roleCode
   form.roleName = role.roleName
   form.isAdmin = role.isAdmin
@@ -47,19 +53,62 @@ async function open(role: RoleItem) {
   form.skillNames = [...role.skillNames]
   visible.value = true
 
-  const [mTree, sList, oTree] = await Promise.all([
-    systemApi.listMenuTree().catch(() => []),
-    skillsApi.listAdminAllSkills().catch(() => []),
-    systemApi.listOrgTree().catch(() => [])
-  ])
-  menuTree.value = mTree
-  allSkills.value = sList
-  orgTree.value = oTree
+  menuLoading.value = true
+  orgLoading.value = true
+  skillsLoading.value = true
+
   await nextTick()
-  permTreeRef.value?.setCheckedKeys(form.permCodes, false)
-  if (form.dataScope === 'CUSTOM') {
-    orgTreeRef.value?.setCheckedKeys(form.customOrgIds, false)
-  }
+  permTreeRef.value?.setCheckedKeys([], false)
+  orgTreeRef.value?.setCheckedKeys([], false)
+
+  const loadMenuTree = systemApi
+    .listMenuTree()
+    .catch(() => [] as MenuTreeNode[])
+    .then(async (mTree) => {
+      if (seq !== loadSeq) return
+      menuTree.value = mTree
+      await nextTick()
+      if (seq !== loadSeq) return
+      permTreeRef.value?.setCheckedKeys(form.permCodes, false)
+    })
+    .finally(() => {
+      if (seq === loadSeq) {
+        menuLoading.value = false
+      }
+    })
+
+  const loadOrgTree = systemApi
+    .listOrgTree()
+    .catch(() => [] as OrgTreeNode[])
+    .then(async (oTree) => {
+      if (seq !== loadSeq) return
+      orgTree.value = oTree
+      await nextTick()
+      if (seq !== loadSeq) return
+      if (form.dataScope === 'CUSTOM') {
+        orgTreeRef.value?.setCheckedKeys(form.customOrgIds, false)
+      }
+    })
+    .finally(() => {
+      if (seq === loadSeq) {
+        orgLoading.value = false
+      }
+    })
+
+  const loadSkills = skillsApi
+    .listAdminAllSkills()
+    .catch(() => [] as SkillSummary[])
+    .then((sList) => {
+      if (seq !== loadSeq) return
+      allSkills.value = sList
+    })
+    .finally(() => {
+      if (seq === loadSeq) {
+        skillsLoading.value = false
+      }
+    })
+
+  await Promise.all([loadMenuTree, loadOrgTree, loadSkills])
 }
 
 async function handleScopeChange() {
@@ -114,7 +163,11 @@ defineExpose({ open })
         </el-select>
       </el-form-item>
       <el-form-item v-if="form.dataScope === 'CUSTOM'" label="自定义可见组织">
-        <div class="perm-tree-box">
+        <div
+          v-loading="orgLoading"
+          element-loading-text="加载组织架构..."
+          class="perm-tree-box perm-tree-box--org"
+        >
           <el-scrollbar max-height="180px">
             <el-tree
               ref="orgTreeRef"
@@ -123,13 +176,18 @@ defineExpose({ open })
               show-checkbox
               check-strictly
               default-expand-all
+              :empty-text="orgLoading ? '' : '暂无组织数据'"
               :props="{ label: 'orgName', children: 'children' }"
             />
           </el-scrollbar>
         </div>
       </el-form-item>
       <el-form-item label="菜单与按钮权限">
-        <div class="perm-tree-box">
+        <div
+          v-loading="menuLoading"
+          element-loading-text="加载菜单与按钮权限..."
+          class="perm-tree-box perm-tree-box--menu"
+        >
           <el-scrollbar max-height="280px">
             <el-tree
               ref="permTreeRef"
@@ -138,6 +196,7 @@ defineExpose({ open })
               show-checkbox
               check-strictly
               default-expand-all
+              :empty-text="menuLoading ? '' : '暂无权限数据'"
               :props="{ label: 'permName', children: 'children' }"
             >
               <template #default="{ data }">
@@ -163,6 +222,7 @@ defineExpose({ open })
           multiple
           filterable
           clearable
+          :loading="skillsLoading"
           style="width: 100%"
           placeholder="选择允许该角色在对话中使用的技能"
         >
@@ -172,7 +232,7 @@ defineExpose({ open })
     </el-form>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">保存授权</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="treeDataLoading" @click="handleSubmit">保存授权</el-button>
     </template>
   </CudxDialog>
 </template>
@@ -183,6 +243,12 @@ defineExpose({ open })
   border: 1px solid #e2e8f0;
   border-radius: 6px;
   padding: 6px 4px 6px 8px;
+}
+.perm-tree-box--menu {
+  min-height: 180px;
+}
+.perm-tree-box--org {
+  min-height: 120px;
 }
 .tree-node-row { display: inline-flex; align-items: center; font-size: 13px; }
 .tree-node-code { margin-left: 8px; font-size: 11.5px; color: #94a3b8; }
