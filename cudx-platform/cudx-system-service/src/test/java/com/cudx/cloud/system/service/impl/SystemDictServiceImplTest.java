@@ -1,0 +1,241 @@
+package com.cudx.cloud.system.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.system.dto.DictItemVO;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.system.dto.DictItemSaveRequest;
+import com.cudx.cloud.system.dto.DictTypeQuery;
+import com.cudx.cloud.system.dto.DictTypeSaveRequest;
+import com.cudx.cloud.system.dto.DictTypeVO;
+import com.cudx.cloud.system.entity.SysDictItemEntity;
+import com.cudx.cloud.system.entity.SysDictTypeEntity;
+import com.cudx.cloud.system.mapper.SysDictItemMapper;
+import com.cudx.cloud.system.mapper.SysDictTypeMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link SystemDictServiceImpl} 数据字典与 Redis 缓存管理单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class SystemDictServiceImplTest {
+
+    @Mock
+    private SysDictTypeMapper dictTypeMapper;
+    @Mock
+    private SysDictItemMapper dictItemMapper;
+    @Mock
+    private ObjectProvider<StringRedisTemplate> redisProvider;
+    @Mock
+    private StringRedisTemplate redisTemplate;
+    @Mock
+    private ValueOperations<String, String> valueOps;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private SystemDictServiceImpl service;
+
+    @BeforeAll
+    static void initMybatisLambdaCache() {
+        MybatisConfiguration config = new MybatisConfiguration();
+        config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), SysDictTypeEntity.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), SysDictItemEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        service = new SystemDictServiceImpl(dictTypeMapper, dictItemMapper, redisProvider, objectMapper);
+        UserContextHolder.set(new UserContext(
+                "u-1", "admin", "default", Set.of("ADMIN"), Set.of("*"),
+                true, UUID.randomUUID().toString(), "ORG1", DataScopeType.ALL, Set.of()));
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
+    }
+
+    @Test
+    @DisplayName("字典类型分页、新增、编辑（含编码级联改名与内置保护）及级联删除应正确执行")
+    void dictTypeCrudAndCascade() {
+        SysDictTypeEntity t1 = buildType(UUID.randomUUID(), "order_status", false);
+        SysDictItemEntity i1 = buildItem(UUID.randomUUID(), "order_status", "PAID");
+
+        Page<SysDictTypeEntity> mpPage = new Page<>(1, 20);
+        mpPage.setRecords(List.of(t1));
+        mpPage.setTotal(1L);
+        when(dictTypeMapper.selectPage(any(), any())).thenReturn(mpPage);
+        when(dictItemMapper.selectList(any())).thenReturn(List.of(i1));
+
+        DictTypeQuery query = new DictTypeQuery();
+        query.setKeyword("order");
+        query.setStatus("ACTIVE");
+        PageResult<DictTypeVO> pageRes = service.pageTypes(query);
+        assertEquals(1L, pageRes.total());
+        assertEquals(1L, pageRes.records().getFirst().itemCount());
+
+        // 新增与重复校验
+        DictTypeSaveRequest saveReq = new DictTypeSaveRequest();
+        saveReq.setDictCode("pay_channel");
+        saveReq.setDictName("支付渠道");
+        saveReq.setStatus("ACTIVE");
+        saveReq.setRemark("memo");
+
+        when(dictTypeMapper.selectCount(any())).thenReturn(0L, 1L);
+        DictTypeVO created = service.createType(saveReq);
+        assertEquals("pay_channel", created.dictCode());
+        verify(dictTypeMapper).insert(any(SysDictTypeEntity.class));
+        assertThrows(BusinessException.class, () -> service.createType(saveReq));
+
+        // 编辑改码级联更新子项；内置字典禁止改码与删除
+        when(dictTypeMapper.selectById(t1.getId())).thenReturn(t1);
+        when(dictTypeMapper.selectCount(any())).thenReturn(0L);
+        when(dictItemMapper.selectCount(any())).thenReturn(2L);
+        DictTypeSaveRequest renameReq = new DictTypeSaveRequest();
+        renameReq.setDictCode("order_status_v2");
+        renameReq.setDictName("订单状态 v2");
+        DictTypeVO renamed = service.updateType(t1.getId(), renameReq);
+        assertEquals("order_status_v2", renamed.dictCode());
+        verify(dictItemMapper).update(any());
+
+        SysDictTypeEntity builtIn = buildType(UUID.randomUUID(), "sys_gender", true);
+        when(dictTypeMapper.selectById(builtIn.getId())).thenReturn(builtIn);
+        assertThrows(BusinessException.class, () -> service.updateType(builtIn.getId(), renameReq));
+        assertThrows(BusinessException.class, () -> service.deleteTypeCascade(builtIn.getId()));
+
+        // 普通字典级联删除
+        long removedItems = service.deleteTypeCascade(t1.getId());
+        assertEquals(2L, removedItems);
+        verify(dictItemMapper).delete(any());
+        verify(dictTypeMapper).deleteById(t1.getId());
+    }
+
+    @Test
+    @DisplayName("字典项列表、新增、默认项互斥、编辑与删除应正常工作")
+    void dictItemCrud() {
+        assertTrue(service.listItems("", null, null).isEmpty());
+        SysDictTypeEntity type = buildType(UUID.randomUUID(), "priority", false);
+        SysDictItemEntity item = buildItem(UUID.randomUUID(), "priority", "HIGH");
+        when(dictItemMapper.selectList(any())).thenReturn(List.of(item));
+        assertEquals(1, service.listItems("priority", "HI", "ACTIVE").size());
+
+        DictItemSaveRequest req = new DictItemSaveRequest();
+        req.setItemLabel("高");
+        req.setItemValue("HIGH");
+        req.setTagType("danger");
+        req.setIsDefault(true);
+        req.setSortOrder(1);
+
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        when(dictItemMapper.selectCount(any())).thenReturn(0L);
+        SysDictItemEntity created = service.createItem("priority", req);
+        assertEquals("HIGH", created.getItemValue());
+        verify(dictItemMapper).update(any());
+        verify(dictItemMapper).insert(any(SysDictItemEntity.class));
+
+        when(dictItemMapper.selectById(item.getId())).thenReturn(item);
+        req.setItemValue("URGENT");
+        SysDictItemEntity updated = service.updateItem(item.getId(), req);
+        assertEquals("URGENT", updated.getItemValue());
+        verify(dictItemMapper).updateById(item);
+
+        service.deleteItem(item.getId());
+        verify(dictItemMapper).deleteById(item.getId());
+    }
+
+    @Test
+    @DisplayName("活跃字典项查询、批量查询与全量缓存刷新应支持 Redis 命中、回源写缓存及扫描清理")
+    @SuppressWarnings("unchecked")
+    void activeItemsCacheAndRefresh() {
+        assertTrue(service.listActiveItems("default", "").isEmpty());
+        assertTrue(service.batchListActiveItems("default", List.of()).isEmpty());
+
+        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+
+        // 缓存未命中 -> DB 加载 -> 回填缓存
+        SysDictTypeEntity type = buildType(UUID.randomUUID(), "status", false);
+        SysDictItemEntity item = buildItem(UUID.randomUUID(), "status", "ACTIVE");
+        when(valueOps.get("cudx:dict:default:status")).thenReturn(null);
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        when(dictItemMapper.selectList(any())).thenReturn(List.of(item));
+
+        Map<String, List<DictItemVO>> batch = service.batchListActiveItems("default", List.of("status", "status"));
+        assertEquals(1, batch.get("status").size());
+        verify(valueOps, org.mockito.Mockito.atLeastOnce()).set(anyString(), anyString(), any(java.time.Duration.class));
+
+        // 缓存命中直接返回
+        String cachedJson = "[{\"dictCode\":\"status\",\"label\":\"启用\",\"value\":\"ACTIVE\",\"tagType\":\"success\",\"cssClass\":\"\",\"isDefault\":true,\"sortOrder\":1}]";
+        when(valueOps.get("cudx:dict:default:status")).thenReturn(cachedJson);
+        List<DictItemVO> cachedItems = service.listActiveItems("default", "status");
+        assertEquals(1, cachedItems.size());
+
+        // 全量刷新缓存（SCAN 删除 + 重新预热）
+        Cursor<String> cursor = mock(Cursor.class);
+        when(cursor.hasNext()).thenReturn(true, false);
+        when(cursor.next()).thenReturn("cudx:dict:default:status");
+        when(redisTemplate.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(dictTypeMapper.selectList(any())).thenReturn(List.of(type));
+
+        int refreshed = service.refreshCache();
+        assertEquals(1, refreshed);
+        verify(redisTemplate).delete(List.of("cudx:dict:default:status"));
+    }
+
+    private SysDictTypeEntity buildType(UUID id, String code, boolean builtIn) {
+        SysDictTypeEntity e = new SysDictTypeEntity();
+        e.setId(id);
+        e.setTenantId("default");
+        e.setDictCode(code);
+        e.setDictName(code);
+        e.setStatus("ACTIVE");
+        e.setSystemBuiltIn(builtIn);
+        return e;
+    }
+
+    private SysDictItemEntity buildItem(UUID id, String code, String value) {
+        SysDictItemEntity e = new SysDictItemEntity();
+        e.setId(id);
+        e.setTenantId("default");
+        e.setDictCode(code);
+        e.setItemLabel(value);
+        e.setItemValue(value);
+        e.setStatus("ACTIVE");
+        e.setSortOrder(1);
+        return e;
+    }
+}
