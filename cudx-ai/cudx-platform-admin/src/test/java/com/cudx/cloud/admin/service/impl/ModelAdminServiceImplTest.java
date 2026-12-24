@@ -1,0 +1,281 @@
+package com.cudx.cloud.admin.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
+import com.cudx.cloud.admin.entity.ModelProviderEntity;
+import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
+import com.cudx.cloud.admin.mapper.ModelProviderMapper;
+import com.cudx.cloud.admin.service.ModelAdminService;
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelType;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.SecretCryptoUtil;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.sun.net.httpserver.HttpServer;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.io.OutputStream;
+import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link ModelAdminServiceImpl} 模型供应商、模型定义及远程模型发现单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class ModelAdminServiceImplTest {
+
+    private static final String MASTER_KEY = "unit-test-master-key-for-model-admin-2026";
+
+    @Mock
+    private ModelProviderMapper providerMapper;
+    @Mock
+    private ModelDefinitionMapper definitionMapper;
+
+    private ModelAdminServiceImpl service;
+    private HttpServer mockServer;
+    private String baseUrl;
+
+    @BeforeAll
+    static void initMybatisLambdaCache() {
+        MybatisConfiguration config = new MybatisConfiguration();
+        config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), ModelProviderEntity.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), ModelDefinitionEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        service = new ModelAdminServiceImpl(providerMapper, definitionMapper, MASTER_KEY);
+        UserContextHolder.set(new UserContext(
+                "u-1", "admin", "tenant-a", Set.of("ADMIN"), Set.of("*"),
+                true, UUID.randomUUID().toString(), "ORG1", DataScopeType.ALL, Set.of()));
+
+        mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mockServer.createContext("/v1/models", exchange -> {
+            String json = """
+                    {"data":[
+                      {"id":"deepseek-r1","owned_by":"deepseek"},
+                      {"id":"bge-m3-embed","owned_by":"baai"},
+                      {"id":"bge-reranker-v2","owned_by":"baai"}
+                    ]}
+                    """;
+            writeJson(exchange, 200, json);
+        });
+        mockServer.createContext("/api/tags", exchange -> {
+            String json = """
+                    {"models":[
+                      {"name":"qwen2.5:7b","capabilities":["completion","tools"]},
+                      {"name":"nomic-embed-text","capabilities":["embedding"]}
+                    ]}
+                    """;
+            writeJson(exchange, 200, json);
+        });
+        mockServer.createContext("/health", exchange -> writeJson(exchange, 200, "{\"ok\":true}"));
+        mockServer.createContext("/info", exchange -> writeJson(exchange, 200,
+                "{\"model_id\":\"BAAI/bge-reranker-large\",\"model_type\":{\"reranker\":{}}}"));
+        mockServer.start();
+        baseUrl = "http://127.0.0.1:" + mockServer.getAddress().getPort();
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
+        if (mockServer != null) {
+            mockServer.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("供应商 CRUD、自定义探活路径校验、启用切换与级联删除应正确执行")
+    void providerCrudAndHealthProbe() {
+        when(providerMapper.selectMaskedProviders("tenant-a")).thenReturn(List.of(Map.of("name", "OpenAI")));
+        assertEquals(1, service.listProviders().size());
+
+        // 非法探活路径与空名称拦截
+        assertThrows(BusinessException.class, () -> service.createProvider(
+                new ModelAdminService.SaveProviderCommand("", "OPENAI_COMPATIBLE", baseUrl, null, "sk-1", 30000, 2)));
+        assertThrows(BusinessException.class, () -> service.createProvider(
+                new ModelAdminService.SaveProviderCommand("p1", "OPENAI_COMPATIBLE", baseUrl, "http://evil.com/x", "sk-1", 30000, 2)));
+
+        UUID pid = service.createProvider(new ModelAdminService.SaveProviderCommand(
+                "OpenAI", "OPENAI_COMPATIBLE", baseUrl, "health", "sk-real-key", 15000, 1));
+        assertNotNull(pid);
+        verify(providerMapper).insert(any(ModelProviderEntity.class));
+
+        ModelProviderEntity provider = buildProvider(pid, "OPENAI_COMPATIBLE", baseUrl);
+        when(providerMapper.selectOne(any())).thenReturn(provider);
+
+        service.updateProvider(pid, new ModelAdminService.SaveProviderCommand(
+                "OpenAI v2", "OPENAI_COMPATIBLE", baseUrl, "/v1/models", "sk-new-key", 20000, 3));
+        verify(providerMapper).updateById(provider);
+
+        service.toggleProviderEnabled(pid, false);
+
+        // 连通性探活成功 + 失败场景
+        ModelAdminService.ProviderHealthResult upRes = service.testProviderConnection(pid);
+        assertTrue(upRes.reachable());
+        assertEquals("UP", upRes.healthStatus());
+
+        provider.setBaseUrl("http://127.0.0.1:1");
+        ModelAdminService.ProviderHealthResult downRes = service.testProviderConnection(pid);
+        assertFalse(downRes.reachable());
+        assertEquals("DOWN", downRes.healthStatus());
+
+        service.deleteProvider(pid);
+        verify(definitionMapper).delete(any());
+        verify(providerMapper).delete(any());
+    }
+
+    @Test
+    @DisplayName("模型定义 CRUD、默认模型切换与批量幂等导入应正常运行")
+    void modelCrudAndBatchImport() {
+        UUID pid = UUID.randomUUID();
+        UUID mid = UUID.randomUUID();
+        ModelProviderEntity provider = buildProvider(pid, "OPENAI_COMPATIBLE", baseUrl);
+        ModelDefinitionEntity model = new ModelDefinitionEntity();
+        model.setId(mid);
+        model.setTenantId("tenant-a");
+        model.setProviderId(pid);
+        model.setModelType("CHAT");
+
+        when(definitionMapper.selectModelsWithProvider("tenant-a")).thenReturn(List.of(Map.of("model_name", "gpt-4o")));
+        assertEquals(1, service.listModels().size());
+
+        when(providerMapper.selectOne(any())).thenReturn(provider);
+        ModelAdminService.SaveModelCommand saveCmd = new ModelAdminService.SaveModelCommand(
+                pid, "gpt-4o", "", "CHAT", true, false, 64000,
+                BigDecimal.valueOf(0.01), BigDecimal.valueOf(0.03), BigDecimal.ZERO, "USD", 60, 100000, true);
+        assertNotNull(service.createModel(saveCmd));
+        verify(definitionMapper).insert(any(ModelDefinitionEntity.class));
+
+        when(definitionMapper.selectOne(any())).thenReturn(model);
+        service.updateModel(mid, saveCmd);
+        verify(definitionMapper).updateById(model);
+
+        service.toggleModelEnabled(mid, false);
+        service.setDefaultModel(mid);
+
+        when(definitionMapper.delete(any())).thenReturn(1, 0);
+        service.deleteModel(mid);
+        assertThrows(BusinessException.class, () -> service.deleteModel(mid));
+
+        // 批量导入（跳过已存在模型）
+        ModelDefinitionEntity existed = new ModelDefinitionEntity();
+        existed.setModelName("gpt-4o");
+        when(definitionMapper.selectList(any())).thenReturn(List.of(existed));
+        List<String> imported = service.importModels(pid, List.of(
+                new ModelAdminService.ImportModelCommand("gpt-4o", null, "CHAT", true, false),
+                new ModelAdminService.ImportModelCommand("deepseek-r1", "DeepSeek R1", "CHAT", true, true)
+        ));
+        assertEquals(List.of("deepseek-r1"), imported);
+        assertThrows(BusinessException.class, () -> service.importModels(pid, List.of()));
+    }
+
+    @Test
+    @DisplayName("远程模型发现（OpenAI / Ollama / TEI）与 Ollama 同步、运行期配置解析应正常工作")
+    void remoteDiscoveryOllamaSyncAndRuntimeResolve() {
+        UUID openaiId = UUID.randomUUID();
+        ModelProviderEntity openaiProvider = buildProvider(openaiId, "OPENAI_COMPATIBLE", baseUrl);
+        when(providerMapper.selectOne(any())).thenReturn(openaiProvider);
+        when(definitionMapper.selectList(any())).thenReturn(List.of());
+
+        List<ModelAdminService.RemoteModelItem> openaiModels = service.fetchRemoteModels(openaiId);
+        assertEquals(3, openaiModels.size());
+        assertTrue(openaiModels.stream().anyMatch(m -> "deepseek-r1".equals(m.modelName()) && m.supportsThinking()));
+        assertTrue(openaiModels.stream().anyMatch(m -> "bge-m3-embed".equals(m.modelName()) && "EMBEDDING".equals(m.modelType())));
+        assertTrue(openaiModels.stream().anyMatch(m -> "bge-reranker-v2".equals(m.modelName()) && "RERANK".equals(m.modelType())));
+
+        UUID teiId = UUID.randomUUID();
+        ModelProviderEntity teiProvider = buildProvider(teiId, "TEI", baseUrl + "/v1/rerank");
+        when(providerMapper.selectOne(any())).thenReturn(teiProvider);
+        List<ModelAdminService.RemoteModelItem> teiModels = service.fetchRemoteModels(teiId);
+        assertEquals(1, teiModels.size());
+        assertEquals("RERANK", teiModels.getFirst().modelType());
+
+        UUID ollamaId = UUID.randomUUID();
+        ModelProviderEntity ollamaProvider = buildProvider(ollamaId, "OLLAMA", baseUrl);
+        when(providerMapper.selectOne(any())).thenReturn(ollamaProvider);
+        when(definitionMapper.selectCount(any())).thenReturn(0L, 1L);
+        List<String> synced = service.syncOllamaModels(ollamaId);
+        assertEquals(List.of("qwen2.5:7b", "nomic-embed-text"), synced);
+
+        // 运行期模型配置解析（含密钥解密）
+        UUID mid = UUID.randomUUID();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", mid);
+        row.put("provider_id", openaiId);
+        row.put("provider_type", "OPENAI_COMPATIBLE");
+        row.put("base_url", baseUrl);
+        row.put("api_key", SecretCryptoUtil.encrypt("sk-decrypted", MASTER_KEY));
+        row.put("model_name", "deepseek-r1");
+        row.put("display_name", "DeepSeek R1");
+        row.put("model_type", "CHAT");
+        row.put("supports_tool_calling", true);
+        row.put("supports_thinking", true);
+        row.put("context_window", 65536);
+        row.put("input_price_per_1k", BigDecimal.valueOf(0.002));
+        row.put("output_price_per_1k", BigDecimal.valueOf(0.008));
+        row.put("timeout_ms", 30000);
+
+        when(definitionMapper.selectRuntimeConfigById(eq("tenant-a"), eq(mid))).thenReturn(List.of(row));
+        ModelRuntimeConfig cfg = service.resolveRuntimeConfig(mid, "tenant-a");
+        assertEquals("sk-decrypted", cfg.apiKey());
+        assertEquals("deepseek-r1", cfg.modelName());
+
+        when(definitionMapper.selectDefaultRuntimeConfigByType("tenant-a", "EMBEDDING")).thenReturn(List.of(row));
+        assertNotNull(service.resolveDefaultRuntimeConfigByType(ModelType.EMBEDDING, "tenant-a"));
+
+        when(definitionMapper.selectDefaultRuntimeConfigByType("tenant-a", "RERANK")).thenReturn(List.of());
+        assertThrows(BusinessException.class, () -> service.resolveDefaultRuntimeConfigByType(ModelType.RERANK, "tenant-a"));
+        assertThrows(BusinessException.class, () -> service.resolveRuntimeConfig(mid, ""));
+    }
+
+    private ModelProviderEntity buildProvider(UUID id, String type, String url) {
+        ModelProviderEntity e = new ModelProviderEntity();
+        e.setId(id);
+        e.setTenantId("tenant-a");
+        e.setName(type);
+        e.setProviderType(type);
+        e.setBaseUrl(url);
+        e.setApiKey(SecretCryptoUtil.encrypt("sk-test", MASTER_KEY));
+        return e;
+    }
+
+    private void writeJson(com.sun.net.httpserver.HttpExchange exchange, int status, String body)
+            throws java.io.IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+}
