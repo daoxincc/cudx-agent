@@ -6,6 +6,7 @@ import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.JwtTokenUtil;
+import com.cudx.cloud.common.security.SecurityBaselineValidator;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
 import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
@@ -21,7 +22,9 @@ import com.cudx.cloud.system.service.SystemAuthService;
 import com.cudx.cloud.system.service.SystemMenuService;
 import com.cudx.cloud.system.service.SystemOrgService;
 import com.cudx.cloud.system.service.SystemRoleService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -56,6 +59,7 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     private final SystemOrgService orgService;
     private final String jwtSecret;
     private final long tokenTtlSeconds;
+    private Environment environment;
 
     /**
      * 构造方法，注入用户、组织、角色数据访问组件、关联领域服务与 JWT 配置。
@@ -96,6 +100,16 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     }
 
     /**
+     * 可选注入 Spring 运行环境，用于生产环境禁止演示账号与默认弱密码登录。
+     *
+     * @param environment Spring 运行环境
+     */
+    @Autowired(required = false)
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
+    }
+
+    /**
      * 校验用户名、账号状态与密码哈希，通过后签发 JWT 并返回用户画像。
      *
      * @param username 登录用户名
@@ -107,8 +121,10 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入用户名和密码");
         }
+        String trimmedUsername = username.trim();
+        rejectProdDemoUsername(trimmedUsername);
         SysUserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, username.trim())
+                new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, trimmedUsername)
         );
         if (user == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
@@ -116,6 +132,7 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         if (!EnableStatus.isActive(user.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
         }
+        rejectProdDefaultDemoPassword(user);
         if (!PasswordHashUtil.matches(password, user.getPasswordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
         }
@@ -146,13 +163,46 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         if (username == null || username.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "用户名不能为空");
         }
+        String trimmedUsername = username.trim();
+        rejectProdDemoUsername(trimmedUsername);
         SysUserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, username.trim())
+                new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, trimmedUsername)
         );
         if (user == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在");
         }
+        rejectProdDefaultDemoPassword(user);
         return toUserAuthDetails(user, buildUserProfile(user, null, false));
+    }
+
+    /**
+     * 生产环境禁止使用内置演示账号（{@code dev} / {@code guest}）认证。
+     *
+     * @param username 登录用户名
+     */
+    private void rejectProdDemoUsername(String username) {
+        if (!SecurityBaselineValidator.isProdEnvironment(environment)) {
+            return;
+        }
+        if (SecurityBaselineValidator.DEMO_USERNAMES.contains(username.toLowerCase(java.util.Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境已禁止使用内置演示账号登录，请使用正式分配账号");
+        }
+    }
+
+    /**
+     * 生产环境禁止仍处于默认演示初始密码（如 {@code admin123}）的账号直接登录。
+     *
+     * @param user 数据库用户实体
+     */
+    private void rejectProdDefaultDemoPassword(SysUserEntity user) {
+        if (!SecurityBaselineValidator.isProdEnvironment(environment) || user == null || user.getPasswordHash() == null) {
+            return;
+        }
+        for (String defaultPassword : SecurityBaselineValidator.DEMO_DEFAULT_PASSWORDS) {
+            if (PasswordHashUtil.matches(defaultPassword, user.getPasswordHash())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境禁止使用默认演示密码登录，请先重置为高强度密码");
+            }
+        }
     }
 
     /**

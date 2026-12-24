@@ -157,14 +157,14 @@ flowchart LR
 
 | 组件 | 镜像 | 默认端口 | 说明 |
 | :--- | :--- | :---: | :--- |
-| PostgreSQL 18 | `pgvector/pgvector:pg18` | `5432` | 默认库 `cudx_agent`，账号 `cudx / cudx123456` |
-| Redis 7 | `redis:7-alpine` | `6379` | AOF 持久化，用于缓存、令牌会话托管、RSA 密钥共享、站内信 Stream 与 Pub/Sub |
-| Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Registry |
-| MinIO | `cgr.dev/chainguard/minio:latest` | `9000` / `9001` | 对象存储服务（API `9000` / 控制台 `9001`，默认账号 `cudxadmin / cudx123456`） |
-| SearXNG | `searxng/searxng:latest` | `8088` | 自托管隐私聚合搜索引擎 |
-| TEI Reranker | `ghcr.io/huggingface/text-embeddings-inference:cpu-latest` | `8082` | 独立精排容器（默认 `BAAI/bge-reranker-v2-m3`，SIT 环境默认 `cpu-arm64-latest` / `28082`） |
-| Crawl4AI（可选） | `unclecode/crawl4ai:latest` | `11235` | `--profile crawl` 启用，重 JS 网页抓取 |
-| SkyWalking（可选） | `apache/skywalking-oap-server:10.1.0` | `11800` / `12800` / `18080` | `--profile skywalking` 启用，UI 默认 `http://localhost:18080` |
+| PostgreSQL 18 | `pgvector/pgvector:pg18` | `127.0.0.1:5432` | 默认库 `cudx_agent`，本地默认账号 `cudx / cudx123456` |
+| Redis 7 | `redis:7-alpine` | `127.0.0.1:6379` | AOF 持久化，默认启用 `--requirepass` 认证（本地默认 `cudx_redis_local_2026`） |
+| Nacos 3.3 | `nacos/nacos-server:v3.3.0` | `127.0.0.1:8848` / `9848` / `8080` | 服务注册发现、配置中心与 AI Registry |
+| MinIO | `cgr.dev/chainguard/minio:latest` | `127.0.0.1:9000` / `9001` | 对象存储服务（API `9000` / 控制台 `9001`，本地默认账号 `cudxadmin / cudx123456`） |
+| SearXNG | `searxng/searxng:latest` | `127.0.0.1:8088` | 自托管隐私聚合搜索引擎 |
+| TEI Reranker | `ghcr.io/huggingface/text-embeddings-inference:cpu-latest` | `127.0.0.1:8082` | 独立精排容器（默认 `BAAI/bge-reranker-v2-m3`，SIT 环境默认 `cpu-arm64-latest` / `28082`） |
+| Crawl4AI（可选） | `unclecode/crawl4ai:latest` | `127.0.0.1:11235` | `--profile crawl` 启用，重 JS 网页抓取 |
+| SkyWalking（可选） | `apache/skywalking-oap-server:10.1.0` | `127.0.0.1:11800` / `12800` / `18080` | `--profile skywalking` 启用，UI 默认 `http://127.0.0.1:18080` |
 
 ---
 
@@ -183,11 +183,11 @@ flowchart LR
 
 ## 快速启动
 
-> ⚡ **5 分钟零本地 JDK 快速体验（推荐首次试用）**：如果不想在本机安装 JDK 21 / Maven 并逐个启动 12 个微服务，可直接使用一键 Quickstart 编排（内置预构建多架构镜像，无需手工初始化 Nacos）：
+> ⚡ **5 分钟零本地 JDK 快速体验（仅限本地评估，不适合直接公网/生产部署）**：如果不想在本机安装 JDK 21 / Maven 并逐个启动 12 个微服务，可直接使用一键 Quickstart 编排（内置预构建多架构镜像，仅绑定 `127.0.0.1`）：
 > ```bash
 > cd deploy/quickstart && cp .env.example .env && docker compose up -d
 > ```
-> 详见 [deploy/quickstart/README.md](deploy/quickstart/README.md)。若需本地源码调试开发，请继续按以下步骤启动。
+> ⚠️ Quickstart 使用预置演示账号与默认开发密钥，**严禁直接暴露至公网或用于生产部署**；详见 [deploy/quickstart/README.md](deploy/quickstart/README.md)。若需本地源码调试开发，请继续按以下步骤启动。
 
 ### 环境要求
 
@@ -230,7 +230,7 @@ mvn -B clean install -DskipTests
 > - **聚合接口文档（Knife4j）**：`http://localhost:8090/doc.html`
 > - **OAuth2 / OIDC 端点**（经网关暴露）：`http://localhost:8090/.well-known/openid-configuration`、`http://localhost:8090/oauth2/jwks`、`http://localhost:8090/oauth2/authorize`、`http://localhost:8090/oauth2/token`
 > - **开发模式（默认）**：通过 P6Spy 在控制台自动打印带完整参数与耗时的可执行 SQL 日志（含 `[TID:...]`）。
-> - **生产模式**：启动时追加 `--spring.profiles.active=prod`，启用按天切分、留存 365 天的文件日志并自动关闭 P6Spy SQL 代理；**生产环境请务必通过环境变量覆盖** `CUDX_JWT_SECRET` 与 `CUDX_SECRET_MASTER_KEY`（`cudx.security.secret-master-key`）。
+> - **生产模式**：启动时追加 `--spring.profiles.active=prod`，启用按天切分、留存 365 天的文件日志并自动关闭 P6Spy SQL 代理；**SIT 与生产环境强制校验所有关键密钥（缺失或使用默认密钥将直接拒绝启动），且生产环境自动禁止演示账号（`dev`/`guest`）及默认弱口令（`admin123` 等）登录**。
 
 ### 3. 启动前端工作台
 

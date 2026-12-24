@@ -2,6 +2,7 @@ name: cudx-sit-backend
 
 x-common-env: &common-env
   TZ: Asia/Shanghai
+  SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sit}
   POSTGRES_HOST: cudx-postgres
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${POSTGRES_DB:-cudx_agent}
@@ -17,8 +18,8 @@ x-common-env: &common-env
   NACOS_NAMESPACE: public
   # 定时任务执行器（cudx-job-api）校验令牌，需与 cudx-job-service 的 CUDX_JOB_ACCESS_TOKEN 保持一致
   CUDX_JOB_EXECUTOR_ACCESS_TOKEN: ${CUDX_JOB_ACCESS_TOKEN:?请在 .env 中设置 CUDX_JOB_ACCESS_TOKEN}
-  # 内部服务间零信任 HMAC 身份头签名共享密钥（全链路微服务与网关必须保持一致）
-  CUDX_INTERNAL_AUTH_SECRET: ${CUDX_INTERNAL_AUTH_SECRET:-cudx-internal-hmac-secret-2026-please-override-in-prod}
+  # 内部服务间零信任 HMAC 身份头签名共享密钥（全链路微服务与网关必须保持一致，SIT/生产必填）
+  CUDX_INTERNAL_AUTH_SECRET: ${CUDX_INTERNAL_AUTH_SECRET:?请在 .env 中设置 CUDX_INTERNAL_AUTH_SECRET}
   # 分布式链路追踪采集地址（宿主机挂载 /opt/cudx-agent/skywalking-agent -> /skywalking/agent:ro）
   SW_AGENT_COLLECTOR_BACKEND_SERVICES: cudx-skywalking-oap:11800
   SW_LOGGING_LEVEL: WARN
@@ -138,6 +139,7 @@ services:
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-platform-admin"
+      CUDX_SECRET_MASTER_KEY: ${CUDX_SECRET_MASTER_KEY:?请在 .env 中设置 CUDX_SECRET_MASTER_KEY}
     volumes:
       - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:

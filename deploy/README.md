@@ -6,11 +6,11 @@
 
 ```text
 deploy/
-├── quickstart/                    # 5 分钟零 JDK 快速体验全栈（一键拉起基础设施 + 12 个预构建多架构后端镜像）
+├── quickstart/                    # 5 分钟零 JDK 本地快速体验全栈（仅限本地评估，不适合直接公网/生产部署）
 │   ├── docker-compose.yml
 │   ├── .env.example
 │   └── README.md
-├── local/                         # 本地开发环境（开箱即用，标准端口，Derby Nacos，Redis 免密）
+├── local/                         # 本地开发环境（开箱即用默认凭证，127.0.0.1 绑定，Redis 默认开启认证，Derby Nacos）
 │   ├── docker-compose.yml
 │   └── .env.example
 ├── sit/                           # SIT 环境（强制强密码，高位端口，127.0.0.1 绑定，外接 PG Nacos）
@@ -34,10 +34,10 @@ deploy/
 | 维度 | `local`（本地开发） | `sit`（SIT 测试环境） |
 | :--- | :--- | :--- |
 | Compose 项目名 | `cudx-local` | `cudx-sit` |
-| 监听绑定地址 | 默认全网卡（`0.0.0.0`） | 默认仅回环 `BIND_ADDR=127.0.0.1` |
-| 密码策略 | 均提供默认开发密码，无需 `.env` 即可启动 | 强制在 `.env` 配置 PostgreSQL / Redis / MinIO / Nacos 密钥 |
+| 监听绑定地址 | 默认仅回环 `BIND_ADDR=127.0.0.1` | 默认仅回环 `BIND_ADDR=127.0.0.1` |
+| 密码与启动策略 | 允许默认开发凭证，无需 `.env` 即可启动 | 强制在 `.env` 配置全部密钥；缺失或默认密钥时服务拒绝启动（`prod` 同时禁用演示账号） |
 | PostgreSQL 端口 | `5432` | `25432` |
-| Redis 端口 / 鉴权 | `6379`（免密） | `26379`（强制 `--requirepass`） |
+| Redis 端口 / 鉴权 | `6379`（默认启用 `--requirepass` 认证） | `26379`（强制 `--requirepass` 强密码） |
 | Nacos 端口（HTTP / gRPC / Console） | `8848` / `9848` / `8080` | `28848` / `29848` / `28080` |
 | Nacos 存储后端 | 内嵌 Derby | 外接 PostgreSQL（`./nacos/custom.properties`） |
 | MinIO 端口（API / Console） | `9000` / `9001` | `29000` / `29001` |

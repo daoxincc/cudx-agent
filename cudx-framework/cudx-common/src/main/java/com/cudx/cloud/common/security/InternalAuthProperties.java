@@ -19,6 +19,6 @@ public class InternalAuthProperties {
     /** 允许的最大时钟偏移与重放窗口（单位：秒，默认 300 秒）。 */
     private long maxClockSkewSeconds = 300L;
 
-    /** 生产环境检测到默认密钥时是否拒绝启动（默认 false 仅打印严重告警，开启后 fail-fast）。 */
-    private boolean failFastOnDefaultSecret = false;
+    /** SIT 或生产环境检测到默认密钥时是否拒绝启动（默认 true，fail-fast 阻断启动）。 */
+    private boolean failFastOnDefaultSecret = true;
 }

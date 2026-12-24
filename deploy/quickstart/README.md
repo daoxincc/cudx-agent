@@ -1,5 +1,15 @@
 # CUDX Agent 快速体验部署（Quickstart）
 
+> [!WARNING]
+> **仅限本地体验环境，严禁直接公网或生产部署！**
+>
+> `deploy/quickstart/` 面向首次接触 **CUDX Agent** 的开发者提供零门槛本机评估体验，具有以下简化设计：
+> - 使用公开默认的开发密钥、默认演示账号（`admin`/`dev`/`guest`）及本地默认密码；
+> - Nacos 默认关闭鉴权；
+> - 所有宿主机端口默认仅绑定 `127.0.0.1` 回环地址。
+>
+> **严禁将本编排直接暴露至公网或用于生产环境。** 测试与生产部署请使用 [`deploy/sit/`](../sit/) 编排，启用 `sit` / `prod` Profile 并配置全套高强度随机密钥（缺少密钥或仍使用默认密钥/演示账号时，后端服务将直接拒绝启动或禁止登录）。
+
 面向首次接触 **CUDX Agent** 的开发者：无需在本机安装 JDK 21 / Maven、无需手工逐个启动 12 个微服务，通过预构建多架构容器镜像（`linux/amd64` + `linux/arm64`）与一键 Compose 编排，在 **5–10 分钟内**启动完整可体验环境。
 
 ---
@@ -25,7 +35,8 @@ docker compose up -d
 
 > **提示**：
 > - `cudx-postgres` 首次启动会自动执行幂等初始化脚本 `deploy/postgres/init.sql`，一次性建好全部 Schema、表结构与演示账号。
-> - Quickstart 模式下 Nacos 默认关闭鉴权，开箱即用，无需手工初始化 Nacos 密码；**生产/测试部署请务必使用 `deploy/sit/` 并开启强密码**。
+> - `cudx-redis` 已默认启用密码认证（`--requirepass`，默认使用 `.env` 中的 `REDIS_PASSWORD`），所有基础设施及网关端口默认仅绑定 `127.0.0.1`。
+> - Quickstart 模式下 Nacos 默认关闭鉴权，开箱即用，无需手工初始化 Nacos 密码；**严禁公网部署，测试/生产环境请务必使用 `deploy/sit/` 并开启强密码与独立随机密钥**。
 > - 如需启用独立 `bge-reranker-v2-m3` 精排容器或 SearXNG 联网搜索，可按需追加 Profile：
 >   ```bash
 >   # 国内网络建议先在 .env 中设置 HF_ENDPOINT=https://hf-mirror.com

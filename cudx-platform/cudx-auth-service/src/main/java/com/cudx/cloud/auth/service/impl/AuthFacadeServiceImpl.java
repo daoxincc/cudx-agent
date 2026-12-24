@@ -15,12 +15,15 @@ import com.cudx.cloud.auth.service.AuthFacadeService;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.SecurityBaselineValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.nimbusds.jwt.SignedJWT;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -73,6 +76,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     private final AuthorizationServerSettings serverSettings;
     private final AuditReporter auditReporter;
     private final String defaultWebClientId;
+    private Environment environment;
 
     /**
      * 依赖聚合配置载体（遵循单方法参数不超过 4 个规范）。
@@ -130,6 +134,16 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     }
 
     /**
+     * 可选注入 Spring 运行环境，用于生产环境前置阻断演示账号与默认弱密码登录。
+     *
+     * @param environment Spring 运行环境
+     */
+    @Autowired(required = false)
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
+    }
+
+    /**
      * 校验用户名密码并签发标准 RS256 OAuth2 双令牌。
      *
      * @param username 登录用户名
@@ -142,6 +156,22 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入用户名和密码");
         }
         String trimmedUsername = username.trim();
+        if (SecurityBaselineValidator.isProdEnvironment(environment)) {
+            if (SecurityBaselineValidator.DEMO_USERNAMES.contains(trimmedUsername.toLowerCase(java.util.Locale.ROOT))) {
+                reportLoginEvent(new LoginAuditPayload(
+                        TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
+                        LoginAuditEventType.LOGIN, AuditStatus.FAILED, "生产环境已禁止演示账号登录"
+                ));
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境已禁止使用内置演示账号登录，请使用正式分配账号");
+            }
+            if (SecurityBaselineValidator.DEMO_DEFAULT_PASSWORDS.contains(password)) {
+                reportLoginEvent(new LoginAuditPayload(
+                        TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
+                        LoginAuditEventType.LOGIN, AuditStatus.FAILED, "生产环境禁止使用默认演示密码"
+                ));
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境禁止使用默认演示密码登录，请先重置为高强度密码");
+            }
+        }
         CudxUserDetails user;
         try {
             user = loadActiveUser(trimmedUsername);

@@ -29,6 +29,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -207,6 +208,41 @@ class SystemAuthServiceImplTest {
 
         authService.changePassword(user.getId().toString(), "OldPass@1", "NewPass@2");
         verify(userMapper).update(any());
+    }
+
+    @Test
+    @DisplayName("生产环境禁止内置演示账号（dev/guest）登录与认证加载")
+    void prodEnvironment_rejectsDemoAccounts() {
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        authService.setEnvironment(prodEnv);
+
+        ResponseStatusException devEx = assertThrows(ResponseStatusException.class,
+                () -> authService.login("dev", "dev123"));
+        assertEquals(HttpStatus.FORBIDDEN, devEx.getStatusCode());
+
+        ResponseStatusException guestEx = assertThrows(ResponseStatusException.class,
+                () -> authService.loadUserAuthByUsername("guest"));
+        assertEquals(HttpStatus.FORBIDDEN, guestEx.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("生产环境禁止仍使用默认演示密码 admin123 的管理员登录")
+    void prodEnvironment_rejectsDefaultDemoPasswordOnAdmin() {
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        authService.setEnvironment(prodEnv);
+
+        SysUserEntity weakAdmin = buildUser("admin", "admin123", EnableStatus.ACTIVE.name());
+        when(userMapper.selectOne(any())).thenReturn(weakAdmin);
+
+        ResponseStatusException loginEx = assertThrows(ResponseStatusException.class,
+                () -> authService.login("admin", "admin123"));
+        assertEquals(HttpStatus.FORBIDDEN, loginEx.getStatusCode());
+
+        ResponseStatusException loadEx = assertThrows(ResponseStatusException.class,
+                () -> authService.loadUserAuthByUsername("admin"));
+        assertEquals(HttpStatus.FORBIDDEN, loadEx.getStatusCode());
     }
 
     private SysUserEntity buildUser(String username, String rawPassword, String status) {

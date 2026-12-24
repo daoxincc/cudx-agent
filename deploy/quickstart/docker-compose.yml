@@ -1,3 +1,8 @@
+# =====================================================================
+# CUDX Agent Quickstart 一键体验编排（仅限本地体验环境，不适合直接公网或生产部署！）
+# 说明：使用预置演示账号、默认开发密钥与简化鉴权，所有端口默认仅绑定 127.0.0.1。
+# 生产或测试部署请使用 deploy/sit/ 并配置全部高强度随机密钥。
+# =====================================================================
 name: cudx-quickstart
 
 x-service-env: &service-env
@@ -9,7 +14,7 @@ x-service-env: &service-env
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cudx123456}
   REDIS_HOST: cudx-redis
   REDIS_PORT: "6379"
-  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-cudx_redis_quickstart_2026}
   REDIS_DATABASE: "0"
   NACOS_SERVER_ADDR: cudx-nacos:8848
   NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
@@ -32,7 +37,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cudx123456}
       TZ: Asia/Shanghai
     ports:
-      - "5432:5432"
+      - "${BIND_ADDR:-127.0.0.1}:5432:5432"
     volumes:
       - cudx_qs_pg_data:/var/lib/postgresql
       - ../postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -48,9 +53,12 @@ services:
     image: redis:7-alpine
     container_name: cudx-qs-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-cudx_redis_quickstart_2026}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-cudx_redis_quickstart_2026}
+      TZ: Asia/Shanghai
     ports:
-      - "6379:6379"
+      - "${BIND_ADDR:-127.0.0.1}:6379:6379"
     volumes:
       - cudx_qs_redis_data:/data
     healthcheck:
@@ -70,9 +78,9 @@ services:
       NACOS_AUTH_ENABLE: "false"
       TZ: Asia/Shanghai
     ports:
-      - "8848:8848"
-      - "9848:9848"
-      - "8080:8080"
+      - "${BIND_ADDR:-127.0.0.1}:8848:8848"
+      - "${BIND_ADDR:-127.0.0.1}:9848:9848"
+      - "${BIND_ADDR:-127.0.0.1}:8080:8080"
     volumes:
       - cudx_qs_nacos_data:/home/nacos/data
     healthcheck:
@@ -93,8 +101,8 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-cudx123456}
       TZ: Asia/Shanghai
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${BIND_ADDR:-127.0.0.1}:9000:9000"
+      - "${BIND_ADDR:-127.0.0.1}:9001:9001"
     volumes:
       - cudx_qs_minio_data:/data
     healthcheck:
@@ -115,7 +123,7 @@ services:
       SEARXNG_BASE_URL: http://localhost:8088/
       TZ: Asia/Shanghai
     ports:
-      - "8088:8080"
+      - "${BIND_ADDR:-127.0.0.1}:8088:8080"
     volumes:
       - ../searxng/settings.yml:/etc/searxng/settings.yml:ro
     networks:
@@ -138,7 +146,7 @@ services:
       HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
       TZ: Asia/Shanghai
     ports:
-      - "8082:80"
+      - "${BIND_ADDR:-127.0.0.1}:8082:80"
     volumes:
       - cudx_qs_rerank_data:/data
     networks:
@@ -301,7 +309,7 @@ services:
       cudx-redis: { condition: service_healthy }
       cudx-nacos: { condition: service_healthy }
     ports:
-      - "${GATEWAY_PORT:-8090}:8090"
+      - "${BIND_ADDR:-127.0.0.1}:${GATEWAY_PORT:-8090}:8090"
     environment:
       <<: *service-env
       CUDX_JWT_SECRET: ${CUDX_JWT_SECRET:-cudx-quickstart-jwt-secret-key-2026-change-in-prod}

@@ -1,3 +1,4 @@
+com.cudx.cloud.common.config.SecurityBaselineAutoConfiguration
 com.cudx.cloud.common.config.InternalAuthAutoConfiguration
 com.cudx.cloud.common.web.CommonWebAutoConfiguration
 com.cudx.cloud.common.web.LoadBalancerHttpServiceCompatAutoConfiguration
