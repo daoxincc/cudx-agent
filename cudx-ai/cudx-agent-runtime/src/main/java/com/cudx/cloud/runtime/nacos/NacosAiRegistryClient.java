@@ -1,13 +1,17 @@
 package com.cudx.cloud.runtime.nacos;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,31 +41,39 @@ public class NacosAiRegistryClient {
     /** Skill 完整包解析结果（包含 SKILL.md 正文与附带资源文件列表） */
     public record SkillDetail(String name, String skillMdContent, List<String> resourceFiles) {}
 
+    private static final long DEFAULT_TOKEN_TTL_SECONDS = 18000L;
+    private static final long TOKEN_REFRESH_LEAD_SECONDS = 60L;
+
     private final RestClient restClient;
     private final String nacosBaseUrl;
     private final String namespace;
+    private final String username;
+    private final String password;
     private final String identityKey;
     private final String identityValue;
 
+    private volatile String cachedAccessToken;
+    private volatile long tokenExpiresAtEpochSeconds;
+
     /**
      * 构造 Nacos 3.3 AI Registry 客户端。
+     * <p>
+     * 优先通过 {@code spring.cloud.nacos.username/password} 换取并缓存登录令牌（兼容默认的 {@code PRIVATE} 与 {@code PUBLIC} 作用域技能），
+     * 同时保留 {@code cudx.nacos.identity-key/value} 服务端身份头作为兼容兜底。
      *
-     * @param serverAddr    Nacos 服务地址
-     * @param namespace     Nacos 命名空间 ID
-     * @param identityKey   Nacos 服务端身份鉴权请求头名称
-     * @param identityValue Nacos 服务端身份鉴权请求头值
+     * @param env Spring 环境配置对象
      */
-    public NacosAiRegistryClient(
-            @Value("${spring.cloud.nacos.server-addr:127.0.0.1:8848}") String serverAddr,
-            @Value("${spring.cloud.nacos.discovery.namespace:public}") String namespace,
-            @Value("${cudx.nacos.identity-key:cudx_nacos_key}") String identityKey,
-            @Value("${cudx.nacos.identity-value:cudx_nacos_val}") String identityValue) {
+    public NacosAiRegistryClient(Environment env) {
+        String serverAddr = env.getProperty("spring.cloud.nacos.server-addr", "127.0.0.1:8848");
+        String ns = env.getProperty("spring.cloud.nacos.discovery.namespace", "public");
         this.restClient = RestClient.create();
         String addr = serverAddr.startsWith("http") ? serverAddr : "http://" + serverAddr;
         this.nacosBaseUrl = addr.endsWith("/") ? addr.substring(0, addr.length() - 1) : addr;
-        this.namespace = (namespace == null || namespace.isBlank()) ? "public" : namespace;
-        this.identityKey = identityKey;
-        this.identityValue = identityValue;
+        this.namespace = (ns == null || ns.isBlank()) ? "public" : ns;
+        this.username = env.getProperty("spring.cloud.nacos.username", "");
+        this.password = env.getProperty("spring.cloud.nacos.password", "");
+        this.identityKey = env.getProperty("cudx.nacos.identity-key", "cudx_nacos_key");
+        this.identityValue = env.getProperty("cudx.nacos.identity-value", "cudx_nacos_val");
     }
 
     /**
@@ -77,12 +89,12 @@ public class NacosAiRegistryClient {
             int maxPages = 20;
 
             while (pageNo <= maxPages) {
-                String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills/search")
+                UriComponentsBuilder builder = UriComponentsBuilder
+                        .fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills/search")
                         .queryParam("pageNo", pageNo)
                         .queryParam("pageSize", pageSize)
-                        .queryParam("namespaceId", namespace)
-                        .toUriString();
-                Map<String, Object> resp = withAuth(restClient.get().uri(url)).retrieve().body(Map.class);
+                        .queryParam("namespaceId", namespace);
+                Map<String, Object> resp = prepareGet(builder).retrieve().body(Map.class);
                 List<Map<String, Object>> pageItems = extractPageItems(resp);
                 for (Map<String, Object> item : pageItems) {
                     String name = str(item.get("name"));
@@ -188,12 +200,12 @@ public class NacosAiRegistryClient {
     @SuppressWarnings("unchecked")
     public List<Map<String, Object>> listPrompts() {
         try {
-            String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/admin/ai/prompt/list")
+            UriComponentsBuilder builder = UriComponentsBuilder
+                    .fromUriString(nacosBaseUrl + "/nacos/v3/admin/ai/prompt/list")
                     .queryParam("pageNo", 1)
                     .queryParam("pageSize", 100)
-                    .queryParam("namespaceId", namespace)
-                    .toUriString();
-            Map<String, Object> resp = withAuth(restClient.get().uri(url)).retrieve().body(Map.class);
+                    .queryParam("namespaceId", namespace);
+            Map<String, Object> resp = prepareGet(builder).retrieve().body(Map.class);
             return extractPageItems(resp);
         } catch (Exception ex) {
             log.warn("Failed to list Nacos 3.3 prompts: {}", ex.getMessage());
@@ -210,11 +222,11 @@ public class NacosAiRegistryClient {
             return null;
         }
         try {
-            String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/admin/ai/prompt")
+            UriComponentsBuilder builder = UriComponentsBuilder
+                    .fromUriString(nacosBaseUrl + "/nacos/v3/admin/ai/prompt")
                     .queryParam("namespaceId", namespace)
-                    .queryParam("promptKey", promptKey)
-                    .toUriString();
-            Map<String, Object> resp = withAuth(restClient.get().uri(url)).retrieve().body(Map.class);
+                    .queryParam("promptKey", promptKey);
+            Map<String, Object> resp = prepareGet(builder).retrieve().body(Map.class);
             if (resp != null && resp.get("data") instanceof Map<?, ?> data) {
                 for (String field : List.of("template", "content", "prompt")) {
                     Object v = data.get(field);
@@ -235,12 +247,12 @@ public class NacosAiRegistryClient {
     @SuppressWarnings("unchecked")
     public List<Map<String, Object>> listMcpServers() {
         try {
-            String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/admin/ai/mcp/list")
+            UriComponentsBuilder builder = UriComponentsBuilder
+                    .fromUriString(nacosBaseUrl + "/nacos/v3/admin/ai/mcp/list")
                     .queryParam("pageNo", 1)
                     .queryParam("pageSize", 100)
-                    .queryParam("namespaceId", namespace)
-                    .toUriString();
-            Map<String, Object> resp = withAuth(restClient.get().uri(url)).retrieve().body(Map.class);
+                    .queryParam("namespaceId", namespace);
+            Map<String, Object> resp = prepareGet(builder).retrieve().body(Map.class);
             return extractPageItems(resp);
         } catch (Exception ex) {
             log.warn("Failed to list Nacos 3.3 MCP servers: {}", ex.getMessage());
@@ -255,20 +267,83 @@ public class NacosAiRegistryClient {
      * @return ZIP 文件字节数组
      */
     private byte[] downloadSkillZip(String skillName) {
-        String url = UriComponentsBuilder.fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills")
+        UriComponentsBuilder builder = UriComponentsBuilder
+                .fromUriString(nacosBaseUrl + "/nacos/v3/client/ai/skills")
                 .queryParam("namespaceId", namespace)
-                .queryParam("name", skillName)
-                .toUriString();
-        return withAuth(restClient.get().uri(url)).retrieve().body(byte[].class);
+                .queryParam("name", skillName);
+        return prepareGet(builder).retrieve().body(byte[].class);
     }
 
     /**
-     * 为 Nacos HTTP 请求附加身份认证请求头。
+     * 构造带认证信息的 Nacos GET 请求。
+     * <p>
+     * 注意：Nacos 3.3 的 {@code AuthFilter} 若检测到 {@code identityKey} 服务端身份头会直接绕过
+     * {@code accessToken} 解析导致当前用户身份为空（从而过滤掉 {@code PRIVATE} 作用域技能），
+     * 因此优先仅携带 {@code accessToken}，仅在无法获取登录令牌时才降级使用 {@code identityKey} 请求头。
+     *
+     * @param builder URL 构建器
+     * @return 已配置认证信息的 GET 请求构建器
+     */
+    private RestClient.RequestHeadersSpec<?> prepareGet(UriComponentsBuilder builder) {
+        String token = resolveAccessToken();
+        if (token != null && !token.isBlank()) {
+            String url = builder.queryParam("accessToken", token).toUriString();
+            return restClient.get().uri(url);
+        }
+        return withIdentityHeader(restClient.get().uri(builder.toUriString()));
+    }
+
+    /**
+     * 获取并缓存 Nacos 3.3 登录访问令牌，临近过期时自动刷新。
+     *
+     * @return 有效访问令牌；未配置账号或登录失败时返回 {@code null}
+     */
+    @SuppressWarnings("unchecked")
+    private String resolveAccessToken() {
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            return null;
+        }
+        long now = Instant.now().getEpochSecond();
+        String current = cachedAccessToken;
+        if (current != null && now < tokenExpiresAtEpochSeconds) {
+            return current;
+        }
+        synchronized (this) {
+            now = Instant.now().getEpochSecond();
+            if (cachedAccessToken != null && now < tokenExpiresAtEpochSeconds) {
+                return cachedAccessToken;
+            }
+            try {
+                MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+                form.add("username", username);
+                form.add("password", password);
+                Map<String, Object> resp = restClient.post()
+                        .uri(nacosBaseUrl + "/nacos/v3/auth/user/login")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .body(form)
+                        .retrieve()
+                        .body(Map.class);
+                if (resp != null && resp.get("accessToken") instanceof String token && !token.isBlank()) {
+                    long ttl = resp.get("tokenTtl") instanceof Number n ? n.longValue() : DEFAULT_TOKEN_TTL_SECONDS;
+                    cachedAccessToken = token;
+                    tokenExpiresAtEpochSeconds = now + Math.max(60L, ttl - TOKEN_REFRESH_LEAD_SECONDS);
+                    return token;
+                }
+            } catch (Exception ex) {
+                log.warn("Failed to acquire Nacos accessToken via user login, falling back to identity header: {}",
+                        ex.getMessage());
+            }
+            return null;
+        }
+    }
+
+    /**
+     * 为 Nacos HTTP 请求附加服务端身份认证请求头（仅在未获取到登录令牌时兜底使用）。
      *
      * @param spec RestClient 请求头构建器
      * @return 附加鉴权头后的请求构建器
      */
-    private RestClient.RequestHeadersSpec<?> withAuth(RestClient.RequestHeadersSpec<?> spec) {
+    private RestClient.RequestHeadersSpec<?> withIdentityHeader(RestClient.RequestHeadersSpec<?> spec) {
         if (identityKey != null && !identityKey.isBlank() && identityValue != null && !identityValue.isBlank()) {
             return spec.header(identityKey, identityValue);
         }

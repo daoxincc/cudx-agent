@@ -485,6 +485,10 @@ async function handleStop() {
   isStreaming.value = false
 }
 
+async function refreshAuthorizedSkills() {
+  authorizedSkills.value = await skillsApi.listAuthorizedSkills().catch(() => [])
+}
+
 function applyPendingSkill(skillName?: string | null) {
   if (!skillName) return
   if (authorizedSkills.value.some((s) => s.name === skillName)) {
@@ -500,11 +504,25 @@ watch(isStreaming, (streaming) => {
 })
 
 watch(
-  () => chatDrawerStore.pendingSkill,
-  (skill) => {
-    if (props.embedded && workspaceReady.value && skill) {
-      applyPendingSkill(chatDrawerStore.consumePendingSkill())
+  () => chatDrawerStore.visible,
+  async (open) => {
+    if (!props.embedded || !open || !workspaceReady.value) return
+    await refreshAuthorizedSkills()
+    const pending = chatDrawerStore.consumePendingSkill()
+    if (pending) {
+      applyPendingSkill(pending)
     }
+  }
+)
+
+watch(
+  () => chatDrawerStore.pendingSkill,
+  async (skill) => {
+    if (!props.embedded || !workspaceReady.value || !skill) return
+    if (!authorizedSkills.value.some((s) => s.name === skill)) {
+      await refreshAuthorizedSkills()
+    }
+    applyPendingSkill(chatDrawerStore.consumePendingSkill())
   }
 )
 

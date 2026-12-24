@@ -43,9 +43,9 @@ public class NacosAiAssetController {
         this.roleSkillAuthClient = roleSkillAuthClient;
     }
 
-    /** 查询当前用户角色已获授权可用的技能列表 */
+    /** 查询当前用户角色已获授权可用的技能列表（技能中心与 AI 对话工作台共用） */
     @Operation(summary = "查询当前用户可用技能列表")
-    @RequirePermission("menu:skills")
+    @RequirePermission({"menu:skills", "menu:chat"})
     @GetMapping("/skills")
     public R<List<NacosAiRegistryClient.SkillSummary>> listSkills() {
         UserContext ctx = requireUser();
