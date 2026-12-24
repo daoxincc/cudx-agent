@@ -1,5 +1,9 @@
 package com.cudx.cloud.auth.service.impl;
 
+import com.cudx.cloud.api.audit.AuditReporter;
+import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
+import com.cudx.cloud.api.audit.enums.LoginAuditEventType;
+import com.cudx.cloud.api.audit.enums.LoginAuditMethod;
 import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.auth.dto.OAuth2LoginResponse;
 import com.cudx.cloud.auth.dto.OAuth2TokenResponse;
@@ -9,7 +13,12 @@ import com.cudx.cloud.auth.security.OAuth2SessionService;
 import com.cudx.cloud.auth.security.PasswordGrantAuthenticationToken;
 import com.cudx.cloud.auth.service.AuthFacadeService;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.nimbusds.jwt.SignedJWT;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -33,6 +42,8 @@ import org.springframework.security.oauth2.server.authorization.token.DefaultOAu
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenContext;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.security.Principal;
@@ -60,6 +71,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     private final SystemAuthClient systemAuthClient;
     private final OAuth2SessionService sessionService;
     private final AuthorizationServerSettings serverSettings;
+    private final AuditReporter auditReporter;
     private final String defaultWebClientId;
 
     /**
@@ -79,7 +91,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     }
 
     /**
-     * 构造方法，注入 OAuth2 令牌签发组件与用户服务。
+     * 构造方法，注入 OAuth2 令牌签发组件、用户服务与审计异步上报器。
      *
      * @param clientRepository     注册客户端仓库
      * @param authorizationService Redis OAuth2 授权存储服务
@@ -89,6 +101,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
      * @param systemAuthClient     系统内部认证客户端
      * @param sessionService       活跃会话管理服务
      * @param serverSettings       授权服务器配置
+     * @param auditReporter        审计异步上报器
      * @param defaultWebClientId   默认 Web 客户端 ID
      */
     @SuppressWarnings("java:S107")
@@ -101,6 +114,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             SystemAuthClient systemAuthClient,
             OAuth2SessionService sessionService,
             AuthorizationServerSettings serverSettings,
+            AuditReporter auditReporter,
             @Value("${cudx.oauth2.default-web-client-id:cudx-web}") String defaultWebClientId
     ) {
         this.clientRepository = clientRepository;
@@ -111,6 +125,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         this.systemAuthClient = systemAuthClient;
         this.sessionService = sessionService;
         this.serverSettings = serverSettings;
+        this.auditReporter = auditReporter;
         this.defaultWebClientId = defaultWebClientId;
     }
 
@@ -126,19 +141,38 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入用户名和密码");
         }
-        CudxUserDetails user = loadActiveUser(username.trim());
+        String trimmedUsername = username.trim();
+        CudxUserDetails user;
+        try {
+            user = loadActiveUser(trimmedUsername);
+        } catch (ResponseStatusException ex) {
+            reportLoginEvent(new LoginAuditPayload(
+                    TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
+                    LoginAuditEventType.LOGIN, AuditStatus.FAILED, ex.getReason()
+            ));
+            throw ex;
+        }
+        UUID activeOrgUuid = parseUuidOrNull(user.getActiveOrgId());
         if (!passwordEncoder.matches(password, user.getPassword())) {
+            reportLoginEvent(new LoginAuditPayload(
+                    user.getTenantId(), activeOrgUuid, user.getUserId(), user.getUsername(),
+                    LoginAuditEventType.LOGIN, AuditStatus.FAILED, "用户名或密码错误"
+            ));
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
         }
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, user, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         authorizationService.save(authorization);
 
+        reportLoginEvent(new LoginAuditPayload(
+                user.getTenantId(), activeOrgUuid, user.getUserId(), user.getUsername(),
+                LoginAuditEventType.LOGIN, AuditStatus.SUCCESS, null
+        ));
+
         OAuth2AccessToken accessToken = authorization.getAccessToken().getToken();
         String refreshValue = authorization.getRefreshToken() != null
                 ? authorization.getRefreshToken().getToken().getTokenValue() : null;
         long expiresIn = resolveExpiresIn(accessToken);
-        UUID activeOrgUuid = parseUuidOrNull(user.getActiveOrgId());
         R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(user.getUserId(), activeOrgUuid);
         Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
         return new OAuth2LoginResponse(accessToken.getTokenValue(), refreshValue, "Bearer", expiresIn, profile);
@@ -168,12 +202,17 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
         }
 
-        // 立即撤销旧会话与旧刷新令牌（确保同一会话同一时刻仅以一个激活组织身份操作）
-        logout(cmd.accessToken(), cmd.refreshToken());
+        // 立即撤销旧会话与旧刷新令牌（内部撤销不重复记 LOGOUT，由后续 SWITCH_ORG 统一记录）
+        revokeSessionTokens(cmd.accessToken(), cmd.refreshToken());
 
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, targetUser, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         authorizationService.save(authorization);
+
+        reportLoginEvent(new LoginAuditPayload(
+                targetUser.getTenantId(), cmd.targetOrgId(), targetUser.getUserId(), targetUser.getUsername(),
+                LoginAuditEventType.SWITCH_ORG, AuditStatus.SUCCESS, null
+        ));
 
         OAuth2AccessToken accessToken = authorization.getAccessToken().getToken();
         String refreshValue = authorization.getRefreshToken() != null
@@ -218,13 +257,24 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     }
 
     /**
-     * 注销当前登录会话并立即撤销 Redis 中的授权与活跃 {@code jti}。
+     * 注销当前登录会话并立即撤销 Redis 中的授权与活跃 {@code jti}，同时异步上报登出审计日志。
      *
      * @param accessToken  访问令牌（可选）
      * @param refreshToken 刷新令牌（可选）
      */
     @Override
     public void logout(String accessToken, String refreshToken) {
+        LoginAuditPayload logoutAudit = extractLogoutAuditPayload(accessToken);
+        revokeSessionTokens(accessToken, refreshToken);
+        if (logoutAudit != null) {
+            reportLoginEvent(logoutAudit);
+        }
+    }
+
+    /**
+     * 内部会话撤销逻辑（不触发 LOGOUT 审计上报，供登出与切换组织复用）。
+     */
+    private void revokeSessionTokens(String accessToken, String refreshToken) {
         if (accessToken != null && !accessToken.isBlank()) {
             String raw = stripBearer(accessToken);
             OAuth2Authorization byAccess = authorizationService.findByToken(raw, OAuth2TokenType.ACCESS_TOKEN);
@@ -240,6 +290,114 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
                 authorizationService.remove(byRefresh);
             }
         }
+    }
+
+    /**
+     * 登录审计事件内部封装载体（遵循单方法参数不超过 4 个规范）。
+     */
+    private record LoginAuditPayload(
+            String tenantId,
+            UUID orgId,
+            String userId,
+            String username,
+            LoginAuditEventType eventType,
+            AuditStatus status,
+            String failureReason
+    ) {
+    }
+
+    /**
+     * 从当前请求上下文或 Access Token 解析主动登出的操作人信息。
+     */
+    private LoginAuditPayload extractLogoutAuditPayload(String accessToken) {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx != null && ctx.isAuthenticated()) {
+            return new LoginAuditPayload(
+                    ctx.tenantId(),
+                    parseUuidOrNull(ctx.activeOrgId()),
+                    ctx.userId(),
+                    ctx.username(),
+                    LoginAuditEventType.LOGOUT,
+                    AuditStatus.SUCCESS,
+                    null
+            );
+        }
+        if (accessToken != null && !accessToken.isBlank()) {
+            try {
+                SignedJWT jwt = SignedJWT.parse(stripBearer(accessToken));
+                var claims = jwt.getJWTClaimsSet();
+                String sub = claims.getSubject();
+                String username = claims.getStringClaim("username");
+                String tenantId = claims.getStringClaim("tenantId");
+                UUID orgId = parseUuidOrNull(claims.getStringClaim("orgId"));
+                if (username != null && !username.isBlank()) {
+                    return new LoginAuditPayload(
+                            tenantId != null && !tenantId.isBlank() ? tenantId : TenantConstants.DEFAULT_TENANT,
+                            orgId,
+                            sub,
+                            username,
+                            LoginAuditEventType.LOGOUT,
+                            AuditStatus.SUCCESS,
+                            null
+                    );
+                }
+            } catch (Exception ex) {
+                log.debug("Unable to parse JWT claims during logout audit extraction: {}", ex.getMessage());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 异步上报登录/登出/切换组织审计日志，异常仅记录警告日志绝不阻断认证流程。
+     */
+    private void reportLoginEvent(LoginAuditPayload payload) {
+        if (auditReporter == null || payload == null) {
+            return;
+        }
+        try {
+            HttpServletRequest req = currentHttpRequest();
+            String clientIp = extractClientIp(req);
+            String userAgent = req != null ? req.getHeader("User-Agent") : null;
+            auditReporter.recordLoginEvent(new LoginAuditEventRequest(
+                    payload.tenantId(),
+                    payload.orgId(),
+                    payload.userId(),
+                    payload.username(),
+                    payload.eventType(),
+                    LoginAuditMethod.PASSWORD,
+                    defaultWebClientId,
+                    payload.status(),
+                    payload.failureReason(),
+                    clientIp,
+                    userAgent,
+                    null
+            ));
+        } catch (Exception ex) {
+            log.warn("Failed to enqueue login audit event for user={}: {}", payload.username(), ex.getMessage());
+        }
+    }
+
+    private HttpServletRequest currentHttpRequest() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            return attrs.getRequest();
+        }
+        return null;
+    }
+
+    private String extractClientIp(HttpServletRequest req) {
+        if (req == null) {
+            return null;
+        }
+        String realIp = req.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        String forwarded = req.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        return req.getRemoteAddr();
     }
 
     /**

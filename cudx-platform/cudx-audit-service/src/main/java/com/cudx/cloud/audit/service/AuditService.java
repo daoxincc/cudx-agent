@@ -1,13 +1,15 @@
 package com.cudx.cloud.audit.service;
 
+import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
+import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
 import com.cudx.cloud.audit.dto.AgentTraceQuery;
 import com.cudx.cloud.audit.dto.DataChangeQuery;
+import com.cudx.cloud.audit.dto.LoginLogQuery;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.common.api.PageResult;
-import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.common.audit.AuditDiffUtil;
-import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -98,6 +100,29 @@ public interface AuditService {
             String outputSummary,
             String prevHash,
             String recordHash,
+            Boolean archived,
+            OffsetDateTime createdAt
+    ) {}
+
+    /**
+     * 登录审计日志视图对象。
+     */
+    record LoginLogView(
+            UUID id,
+            String tenantId,
+            UUID orgId,
+            String userId,
+            String username,
+            String eventType,
+            String loginMethod,
+            String clientId,
+            String status,
+            String failureReason,
+            String clientIp,
+            String userAgent,
+            String browser,
+            String os,
+            String traceId,
             Boolean archived,
             OffsetDateTime createdAt
     ) {}
@@ -285,4 +310,29 @@ public interface AuditService {
      * @return 导出文件载荷
      */
     ExportPayload exportAgentTraces(AgentTraceQuery query, String exporter);
+
+    /**
+     * 追加写入用户登录/登出/切换组织审计日志，并在失败时触发防暴力破解实时告警评估。
+     *
+     * @param request 登录审计事件上报请求
+     * @return 新建登录审计记录 ID
+     */
+    UUID recordLoginEvent(LoginAuditEventRequest request);
+
+    /**
+     * 分页查询登录审计日志（强制按租户与数据权限隔离）。
+     *
+     * @param query 登录日志查询条件
+     * @return 登录日志分页结果
+     */
+    PageResult<LoginLogView> queryLoginLogs(LoginLogQuery query);
+
+    /**
+     * 带水印合规导出登录审计日志（支持 CSV / JSON）。
+     *
+     * @param query    查询与导出格式参数
+     * @param exporter 导出操作人
+     * @return 导出文件载荷
+     */
+    ExportPayload exportLoginLogs(LoginLogQuery query, String exporter);
 }

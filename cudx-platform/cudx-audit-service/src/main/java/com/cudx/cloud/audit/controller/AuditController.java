@@ -2,6 +2,7 @@ package com.cudx.cloud.audit.controller;
 
 import com.cudx.cloud.audit.dto.AgentTraceQuery;
 import com.cudx.cloud.audit.dto.DataChangeQuery;
+import com.cudx.cloud.audit.dto.LoginLogQuery;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.service.AuditService;
@@ -224,6 +225,35 @@ public class AuditController {
         UserContext user = UserContextHolder.get();
         String exporter = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
         AuditService.ExportPayload payload = auditService.exportAgentTraces(query, exporter);
+        return toFileResponse(payload);
+    }
+
+    /**
+     * 分页查询用户登录/登出/切换组织审计日志。
+     *
+     * @param query 登录日志查询条件
+     * @return 登录审计日志分页结果
+     */
+    @Operation(summary = "分页查询登录审计日志")
+    @RequirePermission("menu:audit:login-logs")
+    @GetMapping("/login-logs")
+    public R<PageResult<AuditService.LoginLogView>> listLoginLogs(@ModelAttribute LoginLogQuery query) {
+        return R.ok(auditService.queryLoginLogs(query));
+    }
+
+    /**
+     * 带水印合规导出登录审计日志（支持 CSV / JSON）。
+     *
+     * @param query 登录日志查询与导出参数
+     * @return 附件文件下载响应
+     */
+    @Operation(summary = "带水印合规导出登录审计日志（CSV/JSON）")
+    @RequirePermission("audit:login:export")
+    @GetMapping("/login-logs/export")
+    public ResponseEntity<byte[]> exportLoginLogs(@ModelAttribute LoginLogQuery query) {
+        UserContext user = UserContextHolder.get();
+        String exporter = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
+        AuditService.ExportPayload payload = auditService.exportLoginLogs(query, exporter);
         return toFileResponse(payload);
     }
 

@@ -1,9 +1,10 @@
 package com.cudx.cloud.audit.controller.internal;
 
-import com.cudx.cloud.audit.service.AuditService;
-import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
+import com.cudx.cloud.audit.service.AuditService;
+import com.cudx.cloud.common.api.R;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,5 +55,17 @@ public class AuditInternalController {
     @PostMapping("/agent-events")
     public R<UUID> recordAgentEvent(@RequestBody AgentAuditEventRequest request) {
         return R.ok(auditService.recordAgentEvent(request));
+    }
+
+    /**
+     * 追加写入用户登录/登出/切换组织审计日志。
+     *
+     * @param request 登录审计事件上报请求
+     * @return 新建登录审计记录 ID
+     */
+    @Operation(summary = "追加写入登录审计事件")
+    @PostMapping("/login-events")
+    public R<UUID> recordLoginEvent(@RequestBody LoginAuditEventRequest request) {
+        return R.ok(auditService.recordLoginEvent(request));
     }
 }

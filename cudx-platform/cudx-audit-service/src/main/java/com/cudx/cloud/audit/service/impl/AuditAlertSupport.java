@@ -5,9 +5,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
 import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
+import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditAlertStatus;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
+import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
@@ -36,6 +38,7 @@ public class AuditAlertSupport {
 
     private final AuditAgentTraceMapper agentTraceMapper;
     private final AuditAlertMapper alertMapper;
+    private final AuditLoginLogMapper loginLogMapper;
 
     @Value("${cudx.audit.alert.session-token-spike-threshold:50000}")
     private long sessionTokenSpikeThreshold;
@@ -52,18 +55,27 @@ public class AuditAlertSupport {
     @Value("${cudx.audit.alert.guardrail-threshold:3}")
     private long guardrailThreshold;
 
+    @Value("${cudx.audit.alert.login-failure-window-minutes:5}")
+    private int loginFailureWindowMinutes = 5;
+
+    @Value("${cudx.audit.alert.login-failure-threshold:5}")
+    private long loginFailureThreshold = 5;
+
     /**
-     * 构造方法，注入 Agent 轨迹 Mapper 与实时告警 Mapper。
+     * 构造方法，注入 Agent 轨迹 Mapper、实时告警 Mapper 与登录审计 Mapper。
      *
      * @param agentTraceMapper Agent 审计轨迹 Mapper
      * @param alertMapper      实时异常告警 Mapper
+     * @param loginLogMapper   登录审计日志 Mapper
      */
     public AuditAlertSupport(
             AuditAgentTraceMapper agentTraceMapper,
-            AuditAlertMapper alertMapper
+            AuditAlertMapper alertMapper,
+            AuditLoginLogMapper loginLogMapper
     ) {
         this.agentTraceMapper = agentTraceMapper;
         this.alertMapper = alertMapper;
+        this.loginLogMapper = loginLogMapper;
     }
 
     /**
@@ -212,6 +224,74 @@ public class AuditAlertSupport {
             }
         } catch (Exception ex) {
             log.warn("Realtime alert evaluation failed: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * 基于新写入的登录审计事件评估防暴力破解实时告警（同一账号或同一 IP 短时间连续失败达到阈值即告警）。
+     *
+     * @param event 新写入的登录审计日志实体
+     */
+    public void evaluateLoginAlerts(AuditLoginLogEntity event) {
+        if (event == null || !AuditStatus.FAILED.name().equalsIgnoreCase(event.getStatus())) {
+            return;
+        }
+        try {
+            int windowMin = loginFailureWindowMinutes > 0 ? loginFailureWindowMinutes : 5;
+            long threshold = loginFailureThreshold > 0 ? loginFailureThreshold : 5;
+            OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(windowMin);
+            String tenantId = defaultIfBlank(event.getTenantId(), TenantConstants.DEFAULT_TENANT);
+
+            if (hasText(event.getUsername())) {
+                long userFailCount = loginLogMapper.selectCount(
+                        new LambdaQueryWrapper<AuditLoginLogEntity>()
+                                .eq(AuditLoginLogEntity::getTenantId, tenantId)
+                                .eq(AuditLoginLogEntity::getUsername, event.getUsername())
+                                .eq(AuditLoginLogEntity::getStatus, AuditStatus.FAILED.name())
+                                .ge(AuditLoginLogEntity::getCreatedAt, windowStart)
+                );
+                if (userFailCount >= threshold) {
+                    createAlertIfAbsent(new AlertCommand(
+                            "LOGIN_BRUTE_FORCE",
+                            AuditRiskLevel.HIGH.name(),
+                            "账号连续登录失败告警",
+                            String.format("账号 %s 近 %d 分钟内连续登录失败 %d 次（来源 IP：%s，最新原因：%s）",
+                                    event.getUsername(), windowMin, userFailCount,
+                                    defaultIfBlank(event.getClientIp(), "未知"),
+                                    defaultIfBlank(event.getFailureReason(), "认证失败")),
+                            event.getTraceId(),
+                            "login-user:" + event.getUsername(),
+                            event.getUsername(),
+                            windowStart
+                    ));
+                }
+            }
+
+            if (hasText(event.getClientIp())) {
+                long ipFailCount = loginLogMapper.selectCount(
+                        new LambdaQueryWrapper<AuditLoginLogEntity>()
+                                .eq(AuditLoginLogEntity::getTenantId, tenantId)
+                                .eq(AuditLoginLogEntity::getClientIp, event.getClientIp())
+                                .eq(AuditLoginLogEntity::getStatus, AuditStatus.FAILED.name())
+                                .ge(AuditLoginLogEntity::getCreatedAt, windowStart)
+                );
+                if (ipFailCount >= threshold) {
+                    createAlertIfAbsent(new AlertCommand(
+                            "LOGIN_BRUTE_FORCE",
+                            AuditRiskLevel.HIGH.name(),
+                            "来源 IP 连续登录失败告警",
+                            String.format("客户端 IP %s 近 %d 分钟内累计登录失败 %d 次（最新尝试账号：%s）",
+                                    event.getClientIp(), windowMin, ipFailCount,
+                                    defaultIfBlank(event.getUsername(), "unknown")),
+                            event.getTraceId(),
+                            "login-ip:" + event.getClientIp(),
+                            event.getUsername(),
+                            windowStart
+                    ));
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Login brute-force alert evaluation failed: {}", ex.getMessage());
         }
     }
 

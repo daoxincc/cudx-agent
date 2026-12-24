@@ -81,6 +81,26 @@ export interface AgentTraceAuditItem {
   createdAt: string
 }
 
+export interface LoginLogAuditItem {
+  id: string
+  tenantId: string
+  orgId?: string | null
+  userId?: string | null
+  username: string
+  eventType: 'LOGIN' | 'LOGOUT' | 'SWITCH_ORG' | string
+  loginMethod: 'PASSWORD' | 'OAUTH2' | string
+  clientId?: string | null
+  status: 'SUCCESS' | 'FAILED' | string
+  failureReason?: string | null
+  clientIp?: string | null
+  userAgent?: string | null
+  browser?: string | null
+  os?: string | null
+  traceId?: string | null
+  archived: boolean
+  createdAt: string
+}
+
 export interface AuditAlertItem {
   id: string
   tenantId: string
@@ -218,5 +238,21 @@ export async function exportAgentTracesFile(
   await downloadFile(
     `/api/v1/audit/agent-traces/export${buildQuery({ ...params, format })}`,
     `agent-traces.${format}`
+  )
+}
+
+export async function fetchLoginLogAudits(
+  params: Record<string, unknown> = {}
+): Promise<PageResult<LoginLogAuditItem>> {
+  return request<PageResult<LoginLogAuditItem>>(`/api/v1/audit/login-logs${buildQuery(params)}`)
+}
+
+export async function exportLoginLogsFile(
+  format: 'csv' | 'json',
+  params: Record<string, unknown> = {}
+): Promise<void> {
+  await downloadFile(
+    `/api/v1/audit/login-logs/export${buildQuery({ ...params, format })}`,
+    `login-logs.${format}`
   )
 }

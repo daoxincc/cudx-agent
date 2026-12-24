@@ -7,17 +7,24 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
+import com.cudx.cloud.api.audit.enums.LoginAuditEventType;
+import com.cudx.cloud.api.audit.enums.LoginAuditMethod;
 import com.cudx.cloud.audit.dto.AgentTraceQuery;
 import com.cudx.cloud.audit.dto.DataChangeQuery;
+import com.cudx.cloud.audit.dto.LoginLogQuery;
 import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
+import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditAlertStatus;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditDataChangeMapper;
+import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.audit.service.AuditService;
+import com.cudx.cloud.audit.util.UserAgentParser;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditActorType;
 import com.cudx.cloud.common.audit.AuditDiffUtil;
@@ -26,6 +33,9 @@ import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -66,6 +77,7 @@ public class AuditServiceImpl implements AuditService {
 
     private final AuditDataChangeMapper dataChangeMapper;
     private final AuditAgentTraceMapper agentTraceMapper;
+    private final AuditLoginLogMapper loginLogMapper;
     private final AuditAlertMapper alertMapper;
     private final ObjectMapper objectMapper;
     private final AuditHashChainSupport hashChainSupport;
@@ -80,15 +92,18 @@ public class AuditServiceImpl implements AuditService {
      *
      * @param dataChangeMapper     数据变更审计 Mapper
      * @param agentTraceMapper     Agent 审计轨迹 Mapper
+     * @param loginLogMapper       登录审计日志 Mapper
      * @param alertMapper          实时异常告警 Mapper
      * @param objectMapper         JSON 序列化器
      * @param hashChainSupport     防篡改哈希链协作者
      * @param alertSupport         实时异常告警协作者
      * @param archiveExportSupport 冷热归档与水印导出协作者
      */
+    @SuppressWarnings("java:S107")
     public AuditServiceImpl(
             AuditDataChangeMapper dataChangeMapper,
             AuditAgentTraceMapper agentTraceMapper,
+            AuditLoginLogMapper loginLogMapper,
             AuditAlertMapper alertMapper,
             ObjectMapper objectMapper,
             AuditHashChainSupport hashChainSupport,
@@ -97,6 +112,7 @@ public class AuditServiceImpl implements AuditService {
     ) {
         this.dataChangeMapper = dataChangeMapper;
         this.agentTraceMapper = agentTraceMapper;
+        this.loginLogMapper = loginLogMapper;
         this.alertMapper = alertMapper;
         this.objectMapper = objectMapper;
         this.hashChainSupport = hashChainSupport;
@@ -384,7 +400,8 @@ public class AuditServiceImpl implements AuditService {
         Page<AuditDataChangeEntity> page = dataChangeMapper.selectPage(new Page<>(1, MAX_EXPORT_ROWS), wrapper);
         List<DataChangeView> rows = page.getRecords().stream().map(this::toDataChangeView).toList();
         return archiveExportSupport.buildWatermarkedExport(
-                new AuditArchiveExportSupport.ExportContext("data-changes", q.getFormat(), exporter, rows, true)
+                new AuditArchiveExportSupport.ExportContext(
+                        "data-changes", q.getFormat(), exporter, rows, AuditArchiveExportSupport.ExportCategory.DATA_CHANGE)
         );
     }
 
@@ -402,7 +419,81 @@ public class AuditServiceImpl implements AuditService {
         Page<AuditAgentTraceEntity> page = agentTraceMapper.selectPage(new Page<>(1, MAX_EXPORT_ROWS), wrapper);
         List<AgentTraceView> rows = page.getRecords().stream().map(this::toAgentTraceView).toList();
         return archiveExportSupport.buildWatermarkedExport(
-                new AuditArchiveExportSupport.ExportContext("agent-traces", q.getFormat(), exporter, rows, false)
+                new AuditArchiveExportSupport.ExportContext(
+                        "agent-traces", q.getFormat(), exporter, rows, AuditArchiveExportSupport.ExportCategory.AGENT_TRACE)
+        );
+    }
+
+    /**
+     * 追加写入登录审计日志，自动解析客户端浏览器与操作系统，并在认证失败时触发防暴力破解实时告警评估。
+     *
+     * @param request 登录审计事件上报请求
+     * @return 新建登录审计记录 ID
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UUID recordLoginEvent(LoginAuditEventRequest request) {
+        if (request == null) {
+            throw BusinessException.badRequest("登录审计事件请求不能为空");
+        }
+        UserAgentParser.ClientInfo clientInfo = UserAgentParser.parse(request.userAgent());
+        AuditLoginLogEntity entity = new AuditLoginLogEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
+        entity.setOrgId(request.orgId());
+        entity.setUserId(request.userId());
+        entity.setUsername(StrUtil.blankToDefault(request.username(), "unknown"));
+        entity.setEventType((request.eventType() != null ? request.eventType() : LoginAuditEventType.LOGIN).name());
+        entity.setLoginMethod((request.loginMethod() != null ? request.loginMethod() : LoginAuditMethod.PASSWORD).name());
+        entity.setClientId(AuditSanitizer.truncate(request.clientId(), 64));
+        entity.setStatus((request.status() != null ? request.status() : AuditStatus.SUCCESS).name());
+        entity.setFailureReason(AuditSanitizer.truncate(request.failureReason(), 512));
+        entity.setClientIp(AuditSanitizer.truncate(request.clientIp(), 64));
+        entity.setUserAgent(AuditSanitizer.truncate(request.userAgent(), 512));
+        entity.setBrowser(clientInfo.browser());
+        entity.setOs(clientInfo.os());
+        entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
+        entity.setArchived(false);
+        entity.setCreatedAt(OffsetDateTime.now());
+        loginLogMapper.insert(entity);
+
+        alertSupport.evaluateLoginAlerts(entity);
+        return entity.getId();
+    }
+
+    /**
+     * 分页查询登录审计日志（强制按当前用户租户与数据权限隔离）。
+     *
+     * @param query 登录日志查询条件
+     * @return 登录日志分页结果
+     */
+    @Override
+    public PageResult<LoginLogView> queryLoginLogs(LoginLogQuery query) {
+        LoginLogQuery q = query != null ? query : new LoginLogQuery();
+        int safePage = Math.max(q.getPageNum(), 1);
+        int safeSize = Math.min(Math.max(q.getPageSize(), 1), MAX_QUERY_PAGE_SIZE);
+        LambdaQueryWrapper<AuditLoginLogEntity> wrapper = buildLoginLogQuery(q);
+        Page<AuditLoginLogEntity> page = loginLogMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+        List<LoginLogView> records = page.getRecords().stream().map(this::toLoginLogView).toList();
+        return PageResult.of(records, page.getTotal(), safePage, safeSize);
+    }
+
+    /**
+     * 带水印合规导出登录审计日志（单次最多导出 5000 条）。
+     *
+     * @param query    查询与导出格式参数
+     * @param exporter 导出操作人
+     * @return 导出文件载荷
+     */
+    @Override
+    public ExportPayload exportLoginLogs(LoginLogQuery query, String exporter) {
+        LoginLogQuery q = query != null ? query : new LoginLogQuery();
+        LambdaQueryWrapper<AuditLoginLogEntity> wrapper = buildLoginLogQuery(q);
+        Page<AuditLoginLogEntity> page = loginLogMapper.selectPage(new Page<>(1, MAX_EXPORT_ROWS), wrapper);
+        List<LoginLogView> rows = page.getRecords().stream().map(this::toLoginLogView).toList();
+        return archiveExportSupport.buildWatermarkedExport(
+                new AuditArchiveExportSupport.ExportContext(
+                        "login-logs", q.getFormat(), exporter, rows, AuditArchiveExportSupport.ExportCategory.LOGIN_LOG)
         );
     }
 
@@ -438,6 +529,82 @@ public class AuditServiceImpl implements AuditService {
                 .ge(q.getStartTime() != null, AuditAgentTraceEntity::getCreatedAt, q.getStartTime())
                 .le(q.getEndTime() != null, AuditAgentTraceEntity::getCreatedAt, q.getEndTime())
                 .orderByDesc(AuditAgentTraceEntity::getSeqNo);
+    }
+
+    /**
+     * 构建登录审计日志查询条件包装器（强制落实租户隔离与数据权限过滤）。
+     */
+    private LambdaQueryWrapper<AuditLoginLogEntity> buildLoginLogQuery(LoginLogQuery q) {
+        UserContext user = UserContextHolder.get();
+        String tenantId = (user != null && hasText(user.tenantId()))
+                ? user.tenantId()
+                : TenantConstants.DEFAULT_TENANT;
+
+        LambdaQueryWrapper<AuditLoginLogEntity> wrapper = new LambdaQueryWrapper<AuditLoginLogEntity>()
+                .eq(AuditLoginLogEntity::getTenantId, tenantId)
+                .eq(hasText(q.getEventType()), AuditLoginLogEntity::getEventType, q.getEventType())
+                .eq(hasText(q.getLoginMethod()), AuditLoginLogEntity::getLoginMethod, q.getLoginMethod())
+                .eq(hasText(q.getStatus()), AuditLoginLogEntity::getStatus, q.getStatus())
+                .eq(hasText(q.getTraceId()), AuditLoginLogEntity::getTraceId, q.getTraceId())
+                .ge(q.getStartTime() != null, AuditLoginLogEntity::getCreatedAt, q.getStartTime())
+                .le(q.getEndTime() != null, AuditLoginLogEntity::getCreatedAt, q.getEndTime())
+                .orderByDesc(AuditLoginLogEntity::getCreatedAt);
+
+        if (hasText(q.getKeyword())) {
+            String kw = q.getKeyword().trim();
+            wrapper.and(w -> w.like(AuditLoginLogEntity::getUsername, kw)
+                    .or().like(AuditLoginLogEntity::getClientIp, kw));
+        }
+
+        applyLoginDataScope(wrapper, user);
+        return wrapper;
+    }
+
+    /**
+     * 按当前用户数据权限范围约束登录审计日志可见范围。
+     */
+    private void applyLoginDataScope(LambdaQueryWrapper<AuditLoginLogEntity> wrapper, UserContext user) {
+        if (user == null || user.admin() || user.dataScope() == DataScopeType.ALL) {
+            return;
+        }
+        if (user.dataScope() == DataScopeType.SELF) {
+            wrapper.and(w -> w.eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId())
+                    .or().eq(hasText(user.username()), AuditLoginLogEntity::getUsername, user.username()));
+            return;
+        }
+        List<UUID> orgIds = user.allowedOrgIds() != null
+                ? user.allowedOrgIds().stream().map(this::parseUuidOrNull).filter(Objects::nonNull).toList()
+                : List.of();
+        if (!orgIds.isEmpty()) {
+            wrapper.and(w -> w.in(AuditLoginLogEntity::getOrgId, orgIds)
+                    .or().eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId()));
+        } else {
+            wrapper.eq(AuditLoginLogEntity::getUserId, StrUtil.blankToDefault(user.userId(), ""));
+        }
+    }
+
+    /**
+     * 将登录审计日志实体转换为前端展示视图对象。
+     */
+    private LoginLogView toLoginLogView(AuditLoginLogEntity e) {
+        return new LoginLogView(
+                e.getId(), e.getTenantId(), e.getOrgId(), e.getUserId(), e.getUsername(),
+                e.getEventType(), e.getLoginMethod(), e.getClientId(), e.getStatus(), e.getFailureReason(),
+                e.getClientIp(), e.getUserAgent(), e.getBrowser(), e.getOs(),
+                e.getTraceId(), e.getArchived(), e.getCreatedAt()
+        );
+    }
+
+    private UUID parseUuidOrNull(String raw) {
+        if (!hasText(raw)) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException ex) {
+            log.debug("Ignore invalid UUID string in data scope: {}", raw);
+            return null;
+        }
     }
 
     /**

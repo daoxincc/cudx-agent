@@ -5,9 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
+import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
 import com.cudx.cloud.audit.mapper.AuditDataChangeMapper;
+import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
 import com.cudx.cloud.common.audit.AuditStatus;
@@ -41,6 +43,7 @@ public class AuditArchiveExportSupport {
 
     private final AuditDataChangeMapper dataChangeMapper;
     private final AuditAgentTraceMapper agentTraceMapper;
+    private final AuditLoginLogMapper loginLogMapper;
     private final AuditArchiveLogMapper archiveLogMapper;
     private final ObjectMapper objectMapper;
 
@@ -51,23 +54,38 @@ public class AuditArchiveExportSupport {
     private String archiveDir;
 
     /**
-     * 构造方法，注入数据变更、Agent 轨迹、归档日志 Mapper 与 JSON 序列化器。
+     * 构造方法，注入数据变更、Agent 轨迹、登录日志、归档日志 Mapper 与 JSON 序列化器。
      *
      * @param dataChangeMapper 数据变更审计 Mapper
      * @param agentTraceMapper Agent 审计轨迹 Mapper
+     * @param loginLogMapper   登录审计日志 Mapper
      * @param archiveLogMapper 归档日志 Mapper
      * @param objectMapper     JSON 序列化器
      */
     public AuditArchiveExportSupport(
             AuditDataChangeMapper dataChangeMapper,
             AuditAgentTraceMapper agentTraceMapper,
+            AuditLoginLogMapper loginLogMapper,
             AuditArchiveLogMapper archiveLogMapper,
             ObjectMapper objectMapper
     ) {
         this.dataChangeMapper = dataChangeMapper;
         this.agentTraceMapper = agentTraceMapper;
+        this.loginLogMapper = loginLogMapper;
         this.archiveLogMapper = archiveLogMapper;
         this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 合规导出审计分类枚举。
+     */
+    public enum ExportCategory {
+        /** 数据变更审计 */
+        DATA_CHANGE,
+        /** Agent 审计轨迹 */
+        AGENT_TRACE,
+        /** 登录审计日志 */
+        LOGIN_LOG
     }
 
     /**
@@ -84,18 +102,18 @@ public class AuditArchiveExportSupport {
     /**
      * 带水印合规导出上下文。
      *
-     * @param prefix       文件名前缀
-     * @param format       导出格式（json / csv）
-     * @param exporter     导出人
-     * @param rows         待导出记录列表
-     * @param isDataChange 是否为数据变更审计记录
+     * @param prefix   文件名前缀
+     * @param format   导出格式（json / csv）
+     * @param exporter 导出人
+     * @param rows     待导出记录列表
+     * @param category 审计导出分类
      */
     public record ExportContext(
             String prefix,
             String format,
             String exporter,
             List<?> rows,
-            boolean isDataChange
+            ExportCategory category
     ) {}
 
     /**
@@ -133,6 +151,7 @@ public class AuditArchiveExportSupport {
         List<AuditArchiveLogEntity> logs = new ArrayList<>();
         logs.add(archiveDataChangesBefore(cutoff, operator));
         logs.add(archiveAgentTracesBefore(cutoff, operator));
+        logs.add(archiveLoginLogsBefore(cutoff, operator));
         return logs;
     }
 
@@ -147,7 +166,7 @@ public class AuditArchiveExportSupport {
         String format = ctx.format();
         String exporter = ctx.exporter();
         List<?> rows = ctx.rows();
-        boolean isDataChange = ctx.isDataChange();
+        ExportCategory category = ctx.category();
         String safeExporter = (exporter != null && !exporter.isBlank()) ? exporter.trim() : "unknown";
         OffsetDateTime exportedAt = OffsetDateTime.now();
         String ts = FILE_TS.format(exportedAt);
@@ -177,7 +196,7 @@ public class AuditArchiveExportSupport {
                 .append(" | RECORDS=").append(rows.size())
                 .append(" | CONFIDENTIAL\r\n");
 
-        if (isDataChange) {
+        if (category == ExportCategory.DATA_CHANGE) {
             csv.append("SeqNo,CreatedAt,BizModule,BizTable,BizId,Action,ActorType,ActorName,TraceId,ClientIp,Reason,RecordHash\r\n");
             for (Object obj : rows) {
                 AuditService.DataChangeView r = (AuditService.DataChangeView) obj;
@@ -194,7 +213,7 @@ public class AuditArchiveExportSupport {
                         .append(csvCell(r.reason())).append(',')
                         .append(csvCell(r.recordHash())).append("\r\n");
             }
-        } else {
+        } else if (category == ExportCategory.AGENT_TRACE) {
             csv.append("SeqNo,CreatedAt,SessionId,TurnId,StepType,ActorName,ModelName,ToolName,RiskLevel,TotalTokens,EstimatedCost,LatencyMs,Status,Blocked,TraceId,RecordHash\r\n");
             for (Object obj : rows) {
                 AuditService.AgentTraceView r = (AuditService.AgentTraceView) obj;
@@ -214,6 +233,23 @@ public class AuditArchiveExportSupport {
                         .append(csvCell(r.blocked())).append(',')
                         .append(csvCell(r.traceId())).append(',')
                         .append(csvCell(r.recordHash())).append("\r\n");
+            }
+        } else {
+            csv.append("CreatedAt,Username,UserId,EventType,LoginMethod,Status,ClientIp,Os,Browser,ClientId,FailureReason,TraceId\r\n");
+            for (Object obj : rows) {
+                AuditService.LoginLogView r = (AuditService.LoginLogView) obj;
+                csv.append(csvCell(r.createdAt())).append(',')
+                        .append(csvCell(r.username())).append(',')
+                        .append(csvCell(r.userId())).append(',')
+                        .append(csvCell(r.eventType())).append(',')
+                        .append(csvCell(r.loginMethod())).append(',')
+                        .append(csvCell(r.status())).append(',')
+                        .append(csvCell(r.clientIp())).append(',')
+                        .append(csvCell(r.os())).append(',')
+                        .append(csvCell(r.browser())).append(',')
+                        .append(csvCell(r.clientId())).append(',')
+                        .append(csvCell(r.failureReason())).append(',')
+                        .append(csvCell(r.traceId())).append("\r\n");
             }
         }
         String digest = AuditHashUtil.sha256Hex(csv.toString());
@@ -261,6 +297,26 @@ public class AuditArchiveExportSupport {
                 agentTraceMapper.update(new LambdaUpdateWrapper<AuditAgentTraceEntity>()
                         .in(AuditAgentTraceEntity::getId, ids)
                         .set(AuditAgentTraceEntity::getArchived, true));
+            }
+        }));
+    }
+
+    /**
+     * 归档指定截止时间之前的未归档登录审计日志记录。
+     */
+    private AuditArchiveLogEntity archiveLoginLogsBefore(OffsetDateTime cutoff, String triggeredBy) {
+        List<AuditLoginLogEntity> candidates = loginLogMapper.selectList(
+                new LambdaQueryWrapper<AuditLoginLogEntity>()
+                        .eq(AuditLoginLogEntity::getArchived, false)
+                        .lt(AuditLoginLogEntity::getCreatedAt, cutoff)
+                        .orderByAsc(AuditLoginLogEntity::getCreatedAt)
+        );
+        return writeArchiveFile(new ArchiveJob("LOGIN_LOG", cutoff, candidates, triggeredBy, () -> {
+            if (!candidates.isEmpty()) {
+                List<UUID> ids = candidates.stream().map(AuditLoginLogEntity::getId).toList();
+                loginLogMapper.update(new LambdaUpdateWrapper<AuditLoginLogEntity>()
+                        .in(AuditLoginLogEntity::getId, ids)
+                        .set(AuditLoginLogEntity::getArchived, true));
             }
         }));
     }

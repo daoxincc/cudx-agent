@@ -3,7 +3,10 @@ package com.cudx.cloud.api.audit;
 import com.cudx.cloud.api.audit.client.AuditInternalClient;
 import com.cudx.cloud.api.audit.dto.AgentAuditEventRequest;
 import com.cudx.cloud.api.audit.dto.DataChangeAuditRequest;
+import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
 import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
+import com.cudx.cloud.api.audit.enums.LoginAuditEventType;
+import com.cudx.cloud.api.audit.enums.LoginAuditMethod;
 import com.cudx.cloud.common.audit.AuditActionType;
 import com.cudx.cloud.common.audit.AuditActorType;
 import com.cudx.cloud.common.audit.AuditRequestContext;
@@ -211,6 +214,46 @@ public class AuditReporter implements AutoCloseable {
                 AuditSanitizer.truncate(raw.outputSummary(), 4000)
         );
         sendAsync("agent-event", () -> auditClient.recordAgentEvent(sanitized));
+    }
+
+    /**
+     * 异步上报用户登录、登出或切换组织审计事件（自动补齐租户、客户端 IP 与 TraceId）。
+     *
+     * @param raw 原始登录审计事件请求
+     */
+    public void recordLoginEvent(LoginAuditEventRequest raw) {
+        if (!enabled || raw == null) {
+            return;
+        }
+        UserContext user = UserContextHolder.get();
+        AuditRequestContext reqCtx = AuditRequestContextHolder.get();
+
+        String tenantId = hasText(raw.tenantId())
+                ? raw.tenantId().trim()
+                : (user != null && hasText(user.tenantId()) ? user.tenantId() : TenantConstants.DEFAULT_TENANT);
+        String clientIp = hasText(raw.clientIp())
+                ? raw.clientIp().trim()
+                : (reqCtx != null ? reqCtx.clientIp() : null);
+        String traceId = hasText(raw.traceId()) ? raw.traceId().trim() : resolveTraceId(reqCtx);
+        String username = hasText(raw.username())
+                ? raw.username().trim()
+                : (user != null && hasText(user.username()) ? user.username() : "unknown");
+
+        LoginAuditEventRequest payload = new LoginAuditEventRequest(
+                tenantId,
+                raw.orgId(),
+                hasText(raw.userId()) ? raw.userId().trim() : (user != null ? user.userId() : null),
+                AuditSanitizer.truncate(username, 128),
+                raw.eventType() != null ? raw.eventType() : LoginAuditEventType.LOGIN,
+                raw.loginMethod() != null ? raw.loginMethod() : LoginAuditMethod.PASSWORD,
+                AuditSanitizer.truncate(raw.clientId(), 64),
+                raw.status() != null ? raw.status() : AuditStatus.SUCCESS,
+                AuditSanitizer.truncate(raw.failureReason(), 512),
+                AuditSanitizer.truncate(clientIp, 64),
+                AuditSanitizer.truncate(raw.userAgent(), 512),
+                AuditSanitizer.truncate(traceId, 128)
+        );
+        sendAsync("login-event", () -> auditClient.recordLoginEvent(payload));
     }
 
     /**

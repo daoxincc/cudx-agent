@@ -748,6 +748,35 @@ CREATE INDEX IF NOT EXISTS idx_audit_at_step_risk
 CREATE INDEX IF NOT EXISTS idx_audit_at_org
     ON audit_center.audit_agent_trace(tenant_id, org_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS audit_center.audit_login_log (
+    id             UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id         UUID,
+    user_id        VARCHAR(64),
+    username       VARCHAR(128) NOT NULL,
+    event_type     VARCHAR(32)  NOT NULL DEFAULT 'LOGIN',
+    login_method   VARCHAR(32)  NOT NULL DEFAULT 'PASSWORD',
+    client_id      VARCHAR(64),
+    status         VARCHAR(16)  NOT NULL DEFAULT 'SUCCESS',
+    failure_reason VARCHAR(512),
+    client_ip      VARCHAR(64),
+    user_agent     VARCHAR(512),
+    browser        VARCHAR(64),
+    os             VARCHAR(64),
+    trace_id       VARCHAR(128),
+    archived       BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_login_tenant_time
+    ON audit_center.audit_login_log(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_login_user_time
+    ON audit_center.audit_login_log(tenant_id, username, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_login_ip_status_time
+    ON audit_center.audit_login_log(tenant_id, client_ip, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_login_archived_time
+    ON audit_center.audit_login_log(archived, created_at ASC);
+
 CREATE TABLE IF NOT EXISTS audit_center.audit_alert (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1962,6 +1991,42 @@ INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 SELECT 'default', 'ADMIN', perm_code
 FROM system_admin.sys_permission
 WHERE perm_code IN ('menu:quotas', 'ai:quota:read', 'ai:quota:manage')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- 登录日志数据字典与菜单权限种子
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000039', 'default', 'audit_login_event_type', '登录事件类型', 'ACTIVE', TRUE, '审计中心登录日志事件分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000040', 'default', 'audit_login_status',     '登录结果状态', 'ACTIVE', TRUE, '审计中心登录结果状态',     'system', 'system'),
+    ('60000000-0000-0000-0000-000000000041', 'default', 'audit_login_method',     '登录认证方式', 'ACTIVE', TRUE, '审计中心登录认证方式',     'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000391', 'default', 'audit_login_event_type', '用户登录', 'LOGIN',      'primary', TRUE,  10, 'ACTIVE', '账号登录认证事件',     'system', 'system'),
+    ('61000000-0000-0000-0000-000000000392', 'default', 'audit_login_event_type', '主动登出', 'LOGOUT',     'info',    FALSE, 20, 'ACTIVE', '用户主动退出登录会话', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000393', 'default', 'audit_login_event_type', '切换组织', 'SWITCH_ORG', 'warning', FALSE, 30, 'ACTIVE', '切换当前激活组织身份', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000401', 'default', 'audit_login_status', '成功', 'SUCCESS', 'success', TRUE,  10, 'ACTIVE', '认证或会话操作成功', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000402', 'default', 'audit_login_status', '失败', 'FAILED',  'danger',  FALSE, 20, 'ACTIVE', '认证校验失败',       'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000411', 'default', 'audit_login_method', '账号密码',    'PASSWORD', 'primary', TRUE,  10, 'ACTIVE', '用户名密码登录认证', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000412', 'default', 'audit_login_method', 'OAuth2 授权', 'OAUTH2',   'success', FALSE, 20, 'ACTIVE', '标准 OAuth2 授权登录', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
+VALUES
+    ('menu:audit:login-logs', '登录日志',     'MENU',   'menu:audit',            '/audit/login-logs', 'AuditLoginLogsView', 'INTERNAL', '', 'Key', TRUE, 'ACTIVE', 64),
+    ('audit:login:export',    '导出登录日志', 'BUTTON', 'menu:audit:login-logs', '',                  '',                   'INTERNAL', '', '',    TRUE, 'ACTIVE', 641)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code IN ('menu:audit:login-logs', 'audit:login:export')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
 COMMIT;
