@@ -5,23 +5,15 @@ services:
     image: caddy:2-alpine
     container_name: cudx-caddy
     restart: unless-stopped
+    # 使用宿主机网络直接监听 80/443，避免 IPv6 -> IPv4 Docker userland-proxy 将真实客户端 IP SNAT 为 172.18.0.1
+    network_mode: host
     environment:
       CUDX_DOMAIN: ${CUDX_DOMAIN:?请在 .env 中设置站点域名 CUDX_DOMAIN}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${WEB_DIST_DIR:-/opt/cudx-agent/web/dist}:/srv/web:ro
       - cudx_caddy_data:/data
       - cudx_caddy_config:/config
-    networks:
-      - cudx-net
-
-networks:
-  cudx-net:
-    external: true
 
 volumes:
   cudx_caddy_data:
