@@ -1,0 +1,331 @@
+package com.cudx.cloud.workflow.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.workflow.enums.AddSignMode;
+import com.cudx.cloud.api.workflow.enums.FieldPermission;
+import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
+import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
+import com.cudx.cloud.workflow.dto.StartInstanceRequest;
+import com.cudx.cloud.workflow.dto.TransferTaskRequest;
+import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
+import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
+import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
+import com.cudx.cloud.workflow.engine.WorkflowEngine;
+import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
+import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.form.WorkflowFormService;
+import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
+import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link WorkflowRuntimeServiceImpl} 与 {@link WorkflowDetailViewSupport} 单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class WorkflowRuntimeAndDetailViewTest {
+
+    @Mock
+    private WfDefinitionMapper definitionMapper;
+    @Mock
+    private WfDefinitionVersionMapper versionMapper;
+    @Mock
+    private WfInstanceMapper instanceMapper;
+    @Mock
+    private WfNodeExecutionMapper nodeExecutionMapper;
+    @Mock
+    private WfTaskMapper taskMapper;
+    @Mock
+    private WorkflowEngine workflowEngine;
+    @Mock
+    private WorkflowFormService workflowFormService;
+    @Mock
+    private WorkflowParticipantResolver participantResolver;
+    @Mock
+    private WorkflowTaskActionSupport taskActionSupport;
+    @Mock
+    private WorkflowCcSupport ccSupport;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private WorkflowDetailViewSupport detailViewSupport;
+    private WorkflowRuntimeServiceImpl runtimeService;
+
+    @BeforeAll
+    static void initMybatisMeta() {
+        MybatisConfiguration config = new MybatisConfiguration();
+        config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(config, "");
+        TableInfoHelper.initTableInfo(assistant, WfDefinitionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfDefinitionVersionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfInstanceEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfTaskEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        detailViewSupport = new WorkflowDetailViewSupport(workflowFormService, participantResolver, objectMapper);
+        runtimeService = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, workflowFormService, objectMapper, detailViewSupport, taskActionSupport, ccSupport
+        );
+    }
+
+    private UserContext user(String id, boolean admin) {
+        return new UserContext(id, id, "t1",
+                admin ? Set.of("ADMIN") : Set.of("USER"), Set.of(), admin,
+                null, null, DataScopeType.ALL, Set.of());
+    }
+
+    @Test
+    void shouldGetStartMetaAndStartInstanceAndValidatePublishStatus() {
+        UUID defId = UUID.randomUUID();
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        assertThrows(BusinessException.class, () -> runtimeService.getStartMeta("t1", defId));
+        assertThrows(BusinessException.class, () -> runtimeService.startInstance(user("u1", false), null));
+
+        WfDefinitionEntity draft = new WfDefinitionEntity();
+        draft.setId(defId);
+        draft.setStatus("DRAFT");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(draft);
+        assertThrows(BusinessException.class, () -> runtimeService.getStartMeta("t1", defId));
+
+        WfDefinitionEntity published = new WfDefinitionEntity();
+        published.setId(defId);
+        published.setFlowCode("LEAVE");
+        published.setFlowName("请假");
+        published.setStatus("PUBLISHED");
+        published.setCurrentVersion(2);
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setDefinitionId(defId);
+        ver.setVersion(2);
+        ver.setGraphJson("{\"nodes\":[],\"edges\":[]}");
+        ver.setFormSchema("[]");
+
+        WorkflowGraph graph = new WorkflowGraph(List.of(), List.of());
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(published);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(workflowEngine.parseGraph(ver.getGraphJson())).thenReturn(graph);
+        when(workflowFormService.resolveStartPermissionNames("[]", graph)).thenReturn(Map.of("reason", "EDIT"));
+
+        WorkflowStartMetaVO meta = runtimeService.getStartMeta("t1", defId);
+        assertEquals("LEAVE", meta.flowCode());
+        assertEquals(2, meta.version());
+
+        when(workflowFormService.filterAndValidateForStart("[]", graph, Map.of("reason", "年假")))
+                .thenReturn(Map.of("reason", "年假"));
+        WfInstanceEntity saved = new WfInstanceEntity();
+        saved.setId(UUID.randomUUID());
+        when(instanceMapper.selectById(any(UUID.class))).thenReturn(saved);
+
+        WfInstanceEntity started = runtimeService.startInstance(
+                user("u1", false), new StartInstanceRequest(defId, "", "BIZ-1", Map.of("reason", "年假"))
+        );
+        assertNotNull(started);
+        verify(instanceMapper).insert(any(WfInstanceEntity.class));
+        verify(workflowEngine).start(any(WfInstanceEntity.class), eq(graph));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPageInstancesGetDetailWithMaskingTerminateAndRetry() {
+        UUID instId = UUID.randomUUID();
+        UUID defId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+
+        Page<WfInstanceEntity> mpPage = new Page<>(1, 10);
+        mpPage.setRecords(List.of(new WfInstanceEntity()));
+        mpPage.setTotal(1L);
+        when(instanceMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(mpPage);
+
+        PageResult<WfInstanceEntity> allPage = runtimeService.pageInstances("t1", new WorkflowPageQuery("请假", "RUNNING", 1, 10));
+        assertEquals(1L, allPage.total());
+        PageResult<WfInstanceEntity> myPage = runtimeService.pageMyStarted(user("u1", false), new WorkflowPageQuery(null, null, 1, 10));
+        assertEquals(1L, myPage.total());
+
+        // 实例详情：含 HIDDEN 字段脱敏、formChanges 过滤、审批人姓名补全
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setStarterId("u1");
+        inst.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        inst.setFormData("{\"reason\":\"病假\",\"salary\":50000}");
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{\"nodes\":[{\"id\":\"n1\",\"type\":\"APPROVAL\",\"label\":\"审批\"}],\"edges\":[]}");
+        ver.setFormSchema("[]");
+
+        WfNodeExecutionEntity exec = new WfNodeExecutionEntity();
+        exec.setNodeId("n1");
+        exec.setNodeType("APPROVAL");
+        exec.setStatus("COMPLETED");
+        exec.setOutputData("{\"formChanges\":[{\"operator\":\"u2\",\"changes\":[{\"field\":\"salary\",\"old\":1,\"new\":2},{\"field\":\"reason\",\"old\":\"a\",\"new\":\"b\"}]},{\"operator\":\"u3\",\"changes\":[{\"field\":\"salary\",\"old\":2,\"new\":3}]}]}");
+
+        WfTaskEntity task = new WfTaskEntity();
+        task.setId(taskId);
+        task.setInstanceId(instId);
+        task.setNodeId("n1");
+        task.setAssigneeId("u2");
+        task.setAssigneeName("u2");
+        task.setStatus(WorkflowTaskStatus.PENDING.name());
+
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(new WorkflowGraph.WorkflowNode("n1", "APPROVAL", "审批", Map.of(), Map.of())),
+                List.of()
+        );
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inst);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(nodeExecutionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(exec));
+        when(taskMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(task));
+        when(workflowEngine.parseGraph(ver.getGraphJson())).thenReturn(graph);
+        when(workflowFormService.resolvePermissionNames("[]", graph, "n1", FieldPermission.READONLY))
+                .thenReturn(Map.of("reason", "EDIT", "salary", "HIDDEN"));
+        when(workflowFormService.maskHiddenFields(any(), any())).thenReturn(Map.of("reason", "病假"));
+        when(participantResolver.resolveUserDisplayNames("t1", Set.of("u2"))).thenReturn(Map.of("u2", "李四"));
+
+        WorkflowInstanceDetailVO detail = runtimeService.getInstanceDetail(user("u2", false), instId, taskId);
+        assertEquals("EDIT", detail.fieldPermissions().get("reason"));
+        assertEquals("HIDDEN", detail.fieldPermissions().get("salary"));
+        assertEquals("李四", detail.tasks().getFirst().getAssigneeName());
+        assertFalse(detail.executions().getFirst().getOutputData().contains("salary"));
+        assertTrue(detail.executions().getFirst().getOutputData().contains("reason"));
+
+        // 终止权限校验：非发起人非管理员拒绝
+        assertThrows(BusinessException.class, () -> runtimeService.terminateInstance(user("other", false), instId, "stop"));
+
+        // 发起人终止成功
+        runtimeService.terminateInstance(user("u1", false), instId, "撤销申请");
+        assertEquals(WorkflowInstanceStatus.CANCELLED.name(), inst.getStatus());
+        verify(taskMapper).update(any(LambdaUpdateWrapper.class));
+        verify(instanceMapper).updateById(inst);
+
+        // 已结束实例再次终止报错
+        assertThrows(BusinessException.class, () -> runtimeService.terminateInstance(user("u1", false), instId, "again"));
+
+        // 仅 FAILED 状态支持重试
+        assertThrows(BusinessException.class, () -> runtimeService.retryFailedInstance(user("u1", true), instId));
+        inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+        WfNodeExecutionEntity failedExec = new WfNodeExecutionEntity();
+        failedExec.setNodeId("n1");
+        failedExec.setStatus("FAILED");
+        Page<WfNodeExecutionEntity> failedPage = new Page<>(1, 1);
+        failedPage.setRecords(List.of(failedExec));
+        when(nodeExecutionMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(failedPage);
+        when(instanceMapper.selectById(instId)).thenReturn(inst);
+
+        WfInstanceEntity retried = runtimeService.retryFailedInstance(user("u1", true), instId);
+        assertNotNull(retried);
+        verify(workflowEngine).jumpToNode(inst, graph, "n1");
+    }
+
+    @Test
+    void shouldResolveUnionPermissionsForCompletedNodesAndDelegateTaskAndCcActions() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("n1", "APPROVAL", "审批", Map.of(), Map.of())
+                ),
+                List.of()
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+
+        // 无已完成节点时回退 START 权限并降级非 HIDDEN 为 READONLY
+        when(workflowFormService.resolveStartPermissionNames("[]", graph))
+                .thenReturn(Map.of("a", "EDIT", "secret", "HIDDEN"));
+        Map<String, String> fallbackPerms = detailViewSupport.resolveDetailFieldPermissions(
+                user("u1", false), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext("[]", graph, List.of(), List.of())
+        );
+        assertEquals("READONLY", fallbackPerms.get("a"));
+        assertEquals("HIDDEN", fallbackPerms.get("secret"));
+
+        // 存在已完成节点时取并集
+        WfNodeExecutionEntity doneStart = new WfNodeExecutionEntity();
+        doneStart.setNodeId("start");
+        doneStart.setNodeType("START");
+        doneStart.setStatus("COMPLETED");
+        WfNodeExecutionEntity doneApproval = new WfNodeExecutionEntity();
+        doneApproval.setNodeId("n1");
+        doneApproval.setNodeType("APPROVAL");
+        doneApproval.setStatus("COMPLETED");
+
+        when(workflowFormService.resolvePermissionNames("[]", graph, "start", FieldPermission.EDIT))
+                .thenReturn(Map.of("a", "EDIT", "b", "HIDDEN"));
+        when(workflowFormService.resolvePermissionNames("[]", graph, "n1", FieldPermission.READONLY))
+                .thenReturn(Map.of("a", "HIDDEN", "b", "READONLY"));
+
+        Map<String, String> unionPerms = detailViewSupport.resolveDetailFieldPermissions(
+                user("u1", false), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext("[]", graph, List.of(doneStart, doneApproval), List.of())
+        );
+        assertEquals("READONLY", unionPerms.get("a"));
+        assertEquals("READONLY", unionPerms.get("b"));
+
+        // 任务与抄送委托覆盖
+        UserContext u = user("u1", false);
+        UUID id = UUID.randomUUID();
+        runtimeService.pageMyTasks(u, "TODO", new WorkflowPageQuery(null, null, 1, 10));
+        runtimeService.handleTask(u, id, new HandleTaskRequest(TaskHandleAction.APPROVE, "ok", Map.of()));
+        runtimeService.transferTask(u, id, new TransferTaskRequest("u2", "李四", "转办"));
+        runtimeService.addSignTask(u, id, new AddSignTaskRequest(AddSignMode.BEFORE, "u3", "王五", "加签"));
+        runtimeService.returnTask(u, id, new ReturnTaskRequest("start", "退回"));
+        runtimeService.pageMyCc(u, new WorkflowPageQuery(null, null, 1, 10));
+        runtimeService.markCcRead(u, id);
+        runtimeService.markAllCcRead(u);
+
+        verify(taskActionSupport).pageMyTasks(eq(u), eq("TODO"), any());
+        verify(taskActionSupport).handleTask(eq(u), eq(id), any());
+        verify(taskActionSupport).transferTask(eq(u), eq(id), any());
+        verify(taskActionSupport).addSignTask(eq(u), eq(id), any());
+        verify(taskActionSupport).returnTask(eq(u), eq(id), any());
+        verify(ccSupport).pageMyCc(eq(u), any());
+        verify(ccSupport).markCcRead(u, id);
+        verify(ccSupport).markAllCcRead(u);
+    }
+}
