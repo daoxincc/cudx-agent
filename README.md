@@ -12,7 +12,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5%20%2B%20Element%20Plus%20X-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[核心特性](#核心特性) · [RAG 基准评测](#rag-基准评测) · [系统架构](#系统架构) · [测试与质量门禁](#测试与质量门禁) · [安全基线](#安全基线与分环境治理) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
+[核心特性](#核心特性) · [RAG 基准评测](#rag-基准评测) · [系统架构](#系统架构) · [测试与质量门禁](#测试与质量门禁) · [安全基线](#安全基线与分环境治理) · [演进路线](docs/ENTERPRISE_ROADMAP.md) · [快速启动](#快速启动) · [Docker 部署](#docker-镜像构建与运行) · [研发规范](docs/DEVELOPMENT_STANDARDS.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
 
 </div>
 
@@ -370,6 +370,7 @@ cudx-agent/
 │   └── searxng/settings.yml           # SearXNG 引擎配置
 ├── docs/
 │   ├── DEVELOPMENT_STANDARDS.md       # 前后端研发规范与交付自检清单
+│   ├── ENTERPRISE_ROADMAP.md          # 现阶段差距分析与企业级演进功能计划表（Wave 1~4 TODO）
 │   ├── RAG_LEARNING_GUIDE.md          # RAG 架构、设计思想、技术选型与新手源码学习指南
 │   ├── RAG_EVALUATION_REPORT_V2.md    # RAG 三大权威基准复测报告与生产级专项压测（最新）
 │   └── RAG_EVALUATION_REPORT.md       # RAG 基线评测与 V1→V3 优化演进归档报告
@@ -381,12 +382,18 @@ cudx-agent/
 
 ## 演进路线图
 
-- [x] **Phase 0**：安全与越权底座加固（模型密钥静态加密与内网隔离、三重 SSRF 防护、RAG 检索期租户/组织强隔离、会话防 IDOR、分环境强密钥启动校验与生产弱口令拦截）
-- [x] **Phase 1**：企业级多 Agent 核心闭环（模型编辑/探活/单价治理、安全异步多格式 RAG 与动态向量模型、多 Agent 应用与不可变版本发布、Prompt 工坊、长期语义记忆与富结构落库）
-- [x] **Phase 1.5（工程质量与测试基建）**：全栈自动化测试矩阵与 CI 门禁（后端 15 模块 JaCoCo 覆盖率治理与 7 类高危专项测试、PostgreSQL 18 Testcontainers 全量持久层集成测试、前端 `vue-tsc` + Vitest + Playwright Mock/全栈双套 E2E）
-- [ ] **Phase 2（进行中）**：企业级工具与 MCP 生态 + HITL 人工审批闭环（`cudx-integration-service` 外部 API 一键转 Agent Tool、Prompt 工坊全链路与工作流 `AI_AGENT` 节点 SPI 已落地；下一阶段补齐标准外部 MCP 运行时与高风险工具挂起审批续跑）
-- [ ] **Phase 3**：可视化 Graph 编排与多 Agent 协作（Spring AI Alibaba `StateGraph` + Vue Flow AI 编排画布、Supervisor/Handoff 协作、联动 `cudx-job-service` 定时自主 Agent）
-- [ ] **Phase 4**：AI 治理完善、自动化评测（Eval）与对外开放发布（模型路由熔断、配额成本看板、评测中心、OpenAI 兼容 API 与嵌入式 Widget）
+> 📋 **完整差距分析与详细 TODO 清单**：请参阅 [《CUDX Agent 企业级演进功能计划表（TODO）》](docs/ENTERPRISE_ROADMAP.md)。
+
+### 已完成里程碑
+- [x] **Phase 0（安全与越权底座）**：模型密钥静态加密与内网隔离、三重 SSRF 防护、RAG 检索期租户/组织强隔离、会话防 IDOR、分环境强密钥启动校验与生产弱口令拦截
+- [x] **Phase 1（企业级多 Agent 核心闭环）**：模型编辑/探活/单价治理、安全异步多格式 RAG 与动态向量/精排模型、多 Agent 应用与不可变版本发布、Prompt 工坊、长期语义记忆与富结构落库
+- [x] **Phase 1.5（全栈自动化测试与质量门禁）**：后端 15 模块 JaCoCo 覆盖率治理与 7 类高危专项回归、PostgreSQL 18 Testcontainers 全量持久层集成测试、前端 `vue-tsc` + Vitest + Playwright Mock/全栈双套 E2E
+
+### 下一阶段企业级演进计划（Wave 1 ~ Wave 4）
+- [ ] **Wave 1（P0 · 观测与评测底座）**：**Agent Trace Explorer**（层级化 Span 树、TTFT/工具成功率/RAG 命中率/模型错误率大盘）→ **Agent Eval 评测中心**（9 维指标、数据集批量导入、LLM-as-a-Judge、人工评分、多模型对比与发布前回归门禁）
+- [ ] **Wave 2（P1 · 运行时硬实力）**：`cudx-agent-runtime` 内置 **独立可治理 MCP Client 运行时**（协议握手、`tools/list`、`tools/call`、Resources/Prompts、OAuth 凭据与权限审计）；**模型智能路由与统一 AI Gateway**（按任务/成本/延迟/能力路由、Fallback 切换、LLM 专属熔断恢复与分级重试）；**Agent 安全护栏与 Docker + gVisor 隔离沙箱**（Agent 独立身份、直接/RAG 间接 Prompt Injection 防护、PII 脱敏、受限容器执行）
+- [ ] **Wave 3（P2 · 规模化与多 Agent 协作）**：**FinOps 成本运营与预算治理**（8 维成本账单、日/月预算与单次成本上限、多级预警与超限自动降级）；**多 Agent 协作体系**（Supervisor 任务拆解调度、Handoff 移交、Agent Registry、Shared State、Agent Message、失败恢复与 `@xyflow/vue` 可视化协作图）
+- [ ] **Wave 4（P2 · 开放生态与发布晋级）**：**标准开放接口**（OpenAI 兼容 API、标准 Agent Invoke API、Webhook、嵌入式 Chat Widget、SDK、API Key 与 App 级限流）与 **`DEV → SIT → UAT → PROD` 发布晋级体系**（版本 Diff、审批流、灰度分流与一键回滚）
 
 ---
 
