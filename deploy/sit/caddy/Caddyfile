@@ -16,6 +16,14 @@
         }
     }
 
+    # 链路追踪监控台（SkyWalking UI 10.1.0 使用根路径 History 路由，/skywalking 自动重定向至 /marketplace）
+    @trace_entry path /skywalking /skywalking/
+    redir @trace_entry /marketplace 302
+    @trace_ui path /graphql /static/* /monacoeditorwork/* /marketplace /marketplace/* /general /general/* /General /General/* /dashboard /dashboard/* /alarm /alarm/* /settings /settings/* /service/* /topology /topology/* /trace /trace/* /log /log/* /database /database/* /mq /mq/* /mesh /mesh/* /browser /browser/* /k8s /k8s/* /virtual /virtual/* /selfObservability /selfObservability/*
+    handle @trace_ui {
+        reverse_proxy 127.0.0.1:38080
+    }
+
     # 前端 Vue SPA 静态托管
     handle {
         root * /srv/web

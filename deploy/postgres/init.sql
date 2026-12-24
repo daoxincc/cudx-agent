@@ -2029,4 +2029,17 @@ FROM system_admin.sys_permission
 WHERE perm_code IN ('menu:audit:login-logs', 'audit:login:export')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
+-- 链路追踪外链菜单（挂载在审计中心 menu:audit 下，默认外链跳转监控台）
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
+VALUES
+    ('menu:audit:trace-monitor', '链路追踪', 'MENU', 'menu:audit', '/audit/trace-monitor', '', 'EXTERNAL', 'https://cudx.daoxincc.cn/skywalking', 'Connection', TRUE, 'ACTIVE', 65)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code = 'menu:audit:trace-monitor'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
 COMMIT;

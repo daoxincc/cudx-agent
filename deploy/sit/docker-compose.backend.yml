@@ -19,6 +19,10 @@ x-common-env: &common-env
   CUDX_JOB_EXECUTOR_ACCESS_TOKEN: ${CUDX_JOB_ACCESS_TOKEN:?请在 .env 中设置 CUDX_JOB_ACCESS_TOKEN}
   # 内部服务间零信任 HMAC 身份头签名共享密钥（全链路微服务与网关必须保持一致）
   CUDX_INTERNAL_AUTH_SECRET: ${CUDX_INTERNAL_AUTH_SECRET:-cudx-internal-hmac-secret-2026-please-override-in-prod}
+  # 分布式链路追踪采集地址（宿主机挂载 /opt/cudx-agent/skywalking-agent -> /skywalking/agent:ro）
+  SW_AGENT_COLLECTOR_BACKEND_SERVICES: cudx-skywalking-oap:11800
+  SW_LOGGING_LEVEL: WARN
+  SW_LOGGING_OUTPUT: CONSOLE
 
 services:
   cudx-auth-service:
@@ -27,7 +31,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-auth-service"
       CUDX_OAUTH2_ISSUER: ${CUDX_OAUTH2_ISSUER:?请在 .env 中设置 CUDX_OAUTH2_ISSUER}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -37,7 +44,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-system-service"
       CUDX_JWT_SECRET: ${CUDX_JWT_SECRET:?请在 .env 中设置 CUDX_JWT_SECRET}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -47,10 +57,13 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-file-service"
       MINIO_ENDPOINT: http://cudx-minio:9000
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://cudx-minio:9000}
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-cudxadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?请在 .env 中设置 MINIO_ROOT_PASSWORD}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -60,9 +73,11 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-audit-service"
       AUDIT_ARCHIVE_DIR: /data/audit-archives
     volumes:
       - cudx_audit_archives:/data/audit-archives
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -72,6 +87,9 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-notify-service"
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -81,7 +99,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-job-service"
       CUDX_JOB_ACCESS_TOKEN: ${CUDX_JOB_ACCESS_TOKEN:?请在 .env 中设置 CUDX_JOB_ACCESS_TOKEN}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -91,6 +112,9 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-workflow-service"
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -100,7 +124,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-integration-service"
       INTEGRATION_SECRET_KEY: ${INTEGRATION_SECRET_KEY:?请在 .env 中设置 INTEGRATION_SECRET_KEY}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -110,6 +137,9 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-platform-admin"
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -119,8 +149,11 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-agent-runtime"
       NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:?请在 .env 中设置 NACOS_AUTH_IDENTITY_KEY}
       NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:?请在 .env 中设置 NACOS_AUTH_IDENTITY_VALUE}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -130,12 +163,14 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-retrieval-service"
       SEARXNG_BASE_URL: http://cudx-searxng:8080
       RERANK_BASE_URL: ${RERANK_BASE_URL:-http://cudx-rerank:80/rerank}
       RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
       RETRIEVAL_STORAGE_DIR: /data/uploads
     volumes:
       - cudx_retrieval_uploads:/data/uploads
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     networks:
       - cudx-net
 
@@ -145,7 +180,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+      JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-gateway"
       CUDX_JWT_SECRET: ${CUDX_JWT_SECRET:?请在 .env 中设置 CUDX_JWT_SECRET}
+    volumes:
+      - /opt/cudx-agent/skywalking-agent:/skywalking/agent:ro
     ports:
       # 默认收口至本机回环，由前端 Caddy 统一对外提供 HTTPS 入口
       - "${GATEWAY_BIND_ADDR:-127.0.0.1}:${GATEWAY_PORT:-8090}:8090"
