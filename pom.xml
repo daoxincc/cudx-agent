@@ -305,10 +305,29 @@
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
+            <!-- 将测试依赖 jar 路径暴露为 Maven 属性（如 ${net.bytebuddy:byte-buddy-agent:jar}），供 Surefire 显式挂载 Mockito Agent -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>resolve-mockito-agent</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- JDK 21+ 显式挂载 byte-buddy-agent 并关闭 CDS，消除 Mockito 动态自挂载与 Sharing 警告 -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
+                <configuration>
+                    <argLine>-javaagent:${net.bytebuddy:byte-buddy-agent:jar} -Xshare:off</argLine>
+                </configuration>
             </plugin>
             <!-- CI-Friendly ${revision} 展平插件：install/deploy 时自动替换为真实版本号，保证下游 POM 正常解析 -->
             <plugin>
