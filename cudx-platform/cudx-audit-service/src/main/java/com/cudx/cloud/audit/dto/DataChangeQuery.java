@@ -27,5 +27,5 @@ public class DataChangeQuery {
 
     private int pageNum = 1;
     private int pageSize = 20;
-    private String format = "csv";
+    private String format = "xlsx";
 }

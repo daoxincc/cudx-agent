@@ -13,6 +13,11 @@ import com.cudx.cloud.audit.service.impl.AuditArchiveExportSupport;
 import com.cudx.cloud.audit.util.UserAgentParser;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.export.config.CudxExportProperties;
+import com.cudx.cloud.export.constant.ExportConstants;
+import com.cudx.cloud.export.core.PoiExcelExporter;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -20,7 +25,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayInputStream;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -107,9 +112,10 @@ class LoginAuditServiceTest {
     }
 
     @Test
-    void exportLoginLogsShouldIncludeWatermarkAndSha256Checksum() {
+    void exportLoginLogsShouldGenerateWatermarkedXlsxWorkbook() throws Exception {
         AuditArchiveExportSupport support = new AuditArchiveExportSupport(
                 dataChangeMapper, agentTraceMapper, loginLogMapper, archiveLogMapper, new ObjectMapper());
+        support.setExcelExporter(new PoiExcelExporter(new CudxExportProperties()));
         AuditService.LoginLogView row = new AuditService.LoginLogView(
                 UuidV7Util.nextId(), "default", null, "10000000-0000-0000-0000-000000000001",
                 "admin", "LOGIN", "PASSWORD", "cudx-web", "SUCCESS", null,
@@ -118,17 +124,21 @@ class LoginAuditServiceTest {
 
         AuditService.ExportPayload payload = support.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext(
-                        "login-logs", "csv", "admin", List.of(row),
+                        "login-logs", "xlsx", "admin", List.of(row),
                         AuditArchiveExportSupport.ExportCategory.LOGIN_LOG
                 )
         );
 
-        String csv = new String(payload.content(), StandardCharsets.UTF_8);
         assertTrue(payload.filename().startsWith("login-logs-"));
-        assertTrue(payload.filename().endsWith(".csv"));
-        assertTrue(csv.contains("CUDX AUDIT COMPLIANCE EXPORT"));
-        assertTrue(csv.contains("CreatedAt,Username,UserId,EventType,LoginMethod,Status"));
-        assertTrue(csv.contains("admin"));
-        assertTrue(csv.contains("# SHA256_CHECKSUM="));
+        assertTrue(payload.filename().endsWith(ExportConstants.XLSX_EXTENSION));
+        assertEquals(ExportConstants.XLSX_CONTENT_TYPE, payload.contentType());
+
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(payload.content()))) {
+            Sheet sheet = wb.getSheet("登录审计日志");
+            assertTrue(sheet != null);
+            assertTrue(sheet.getRow(0).getCell(0).getStringCellValue().contains("CUDX 审计合规导出"));
+            assertEquals("用户名", sheet.getRow(1).getCell(1).getStringCellValue());
+            assertEquals("admin", sheet.getRow(2).getCell(1).getStringCellValue());
+        }
     }
 }

@@ -10,8 +10,8 @@
         <version>${revision}</version>
     </parent>
 
-    <artifactId>cudx-common-mybatis</artifactId>
-    <name>cudx-common-mybatis</name>
+    <artifactId>cudx-mybatis-spring-boot-starter</artifactId>
+    <name>cudx-mybatis-spring-boot-starter</name>
     <description>CUDX MyBatis-Plus &amp; PostgreSQL 公共数据持久层 Starter 模块</description>
 
     <dependencies>

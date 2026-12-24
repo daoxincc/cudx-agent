@@ -47,7 +47,7 @@ function handleReset() {
   timeRange.value = null
 }
 
-async function onExport(format: 'csv' | 'json') {
+async function onExport(format: 'xlsx' | 'json') {
   exporting.value = true
   try {
     await exportLoginLogsFile(format, buildParams())
@@ -67,7 +67,7 @@ async function onExport(format: 'csv' | 'json') {
   >
     <template #actions>
       <AuthPermission perm="audit:login:export">
-        <el-button :icon="Download" :loading="exporting" @click="onExport('csv')">导出 CSV</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">导出 Excel</el-button>
         <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON</el-button>
       </AuthPermission>
       <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>

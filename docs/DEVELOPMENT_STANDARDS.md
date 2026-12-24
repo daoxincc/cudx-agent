@@ -10,7 +10,7 @@
 | :--- | :--- | :--- |
 | 后端基础 | Java 21、Spring Boot 4.2.0、Spring Cloud 2025.1.0、Spring Cloud Alibaba 2025.1.0.0 | 开启虚拟线程（`spring.threads.virtual.enabled=true`）与 `-parameters` |
 | AI 框架 | Spring AI 2.1.0、Spring AI Alibaba 2.1.0.1 | 支持 OpenAI 兼容与本地 Ollama 动态路由 |
-| 持久层 | PostgreSQL（`pgvector` + `tsvector` + `pg_trgm`）、MyBatis-Plus 3.5.18.1、Redis | 统一引入 `cudx-common-mybatis` |
+| 持久层 | PostgreSQL（`pgvector` + `tsvector` + `pg_trgm`）、MyBatis-Plus 3.5.18.1、Redis | 统一引入 `cudx-mybatis-spring-boot-starter` |
 | 工具与文档 | Hutool Core 5.8.35、SpringDoc OpenAPI 3 + Knife4j 4.5.0、SkyWalking Toolkit 9.4.0 | 网关统一聚合 `/doc.html` |
 | 前端基础 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x`、Vue Flow | 包管理器统一使用 `pnpm` |
 
@@ -27,7 +27,7 @@
 
 后端采用**两级 Maven 聚合结构（根 POM → 分组聚合 POM → 具体模块）**，严禁将新增微服务直接平铺在根目录：
 
-- **`cudx-framework/`**（公共基础组件层，不独立运行）：`cudx-common`、`cudx-common-mybatis`；
+- **`cudx-framework/`**（公共基础组件层，不独立运行）：`cudx-common`、`cudx-mybatis-spring-boot-starter`；
 - **`cudx-gateway/`**（统一入口网关，位于顶层）；
 - **`cudx-platform/`**（平台基础服务层，跨业务通用底座）：
   - `cudx-platform-api/`（平台底座 API 聚合：`cudx-system-api`、`cudx-file-api`、`cudx-audit-api`、`cudx-job-api`、`cudx-notify-api`、`cudx-workflow-api`、`cudx-integration-api`）；
@@ -59,7 +59,7 @@ com.cudx.cloud.<module>
 
 公共模块职责边界：
 - **`cudx-common`**：统一响应（`R<T>`、`PageResult<T>`）、全局异常、JWT/权限拦截器、审计上报 SDK、风险双评估器、Logback `CudxTraceIdConverter`、Hutool Core。
-- **`cudx-common-mybatis`**：独立数据持久层 Starter，自动装配 PostgreSQL 分页拦截器、`PostgresUuidTypeHandler` 与默认 `Slf4jImpl`；**严禁在业务微服务中重复编写 `MybatisPlusConfig.java`**，且 `cudx-gateway`（WebFlux）不得引入该模块。
+- **`cudx-mybatis-spring-boot-starter`**：独立数据持久层 Starter，自动装配 PostgreSQL 分页拦截器、`PostgresUuidTypeHandler` 与默认 `Slf4jImpl`；**严禁在业务微服务中重复编写 `MybatisPlusConfig.java`**，且 `cudx-gateway`（WebFlux）不得引入该模块。
 
 ### 2.2 数据库与 MyBatis-Plus 规范
 
@@ -80,7 +80,7 @@ com.cudx.cloud.<module>
    - 必须统一采用 MyBatis-Plus 3.5+ 单参重载 `mapper.update(new LambdaUpdateWrapper<Entity>().eq(Entity::getId, id).set(...))`（**禁止冗余传 `null` 写成 `mapper.update(null, wrapper)`**）仅更新当前职责所属字段，严格做到“**谁负责哪些列，就只 `SET` 哪些列**”；涉及状态跃迁时应同时在 `WHERE` 中附加前置状态条件（如 `.eq(Entity::getStatus, expected)` 或 `.notIn(...)`）实现数据库层 CAS 保护；
    - `updateById(entity)` 仅允许用于无并发写源冲突的管理端表单全量编辑场景。
 6. **开发环境 SQL 日志（P6Spy）**：
-   - `cudx-common-mybatis` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；
+   - `cudx-mybatis-spring-boot-starter` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；
    - 开发环境可通过 `cudx.mybatis.p6spy.enabled=false` 按需关闭；`prod` 环境不装配 P6Spy 代理，零性能开销。
 
 ### 2.3 阿里巴巴 Java 开发手册（P3C）强制落地项
@@ -264,7 +264,7 @@ cudx-agent-web/src
 在提交任意新功能前，须逐项核对以下内容：
 
 - [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
-- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-common-mybatis`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
+- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-mybatis-spring-boot-starter`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
 - [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；优先复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余新依赖；业务枚举下拉/单选/Tag 均已接入平台数据字典（无硬编码 `<el-option>` / `<el-radio>` 及本地状态映射，且新增字典种子数据已同步 `deploy/postgres/init.sql`）；设计语言统一、无全局滚动条且支持响应式；完整覆盖加载/错误/空状态与交互反馈；表格 `link` 按钮均配语义化 `:icon`；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
 - [ ] **测试、可观测性与构建**：核心逻辑具备单元测试（`mvn test` 通过）；静态扫描零 Bugs / Vulnerabilities / Code Smells；`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由、内部路径拦截与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。

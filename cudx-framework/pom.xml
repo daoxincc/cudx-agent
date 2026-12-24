@@ -17,6 +17,7 @@
 
     <modules>
         <module>cudx-common</module>
-        <module>cudx-common-mybatis</module>
+        <module>cudx-mybatis-spring-boot-starter</module>
+        <module>cudx-export-spring-boot-starter</module>
     </modules>
 </project>

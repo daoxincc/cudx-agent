@@ -27,7 +27,7 @@ import java.util.UUID;
 /**
  * CUDX 统一 MyBatis-Plus 自动装配。
  * <p>
- * 引入 {@code cudx-common-mybatis} 的微服务自动获得：
+ * 引入 {@code cudx-mybatis-spring-boot-starter} 的微服务自动获得：
  * <ul>
  *   <li>PostgreSQL 分页插件（{@link PaginationInnerInterceptor}）</li>
  *   <li>PostgreSQL 原生 {@link UUID} 类型处理器（{@link PostgresUuidTypeHandler}）</li>

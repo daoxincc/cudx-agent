@@ -28,6 +28,7 @@ const emit = defineEmits<{
   'remove-skill': [skillName: string]
   'sync-skills': [skills: string[]]
   'remove-attachment': [attachmentId: string]
+  'refresh-skills': []
 }>()
 
 const chatFileInputRef = ref<HTMLInputElement | null>(null)
@@ -37,9 +38,24 @@ let suppressNextSubmit = false
 const skillMentionOptions = computed(() =>
   props.authorizedSkills.map((sk) => ({
     value: sk.name,
-    label: `/${sk.name}`
+    label: `/${sk.name}`,
+    description: sk.description || ''
   }))
 )
+
+function handleMentionSearch() {
+  if (props.authorizedSkills.length === 0) {
+    emit('refresh-skills')
+  }
+}
+
+function handleToggleSkillFromMenu(skillName: string) {
+  if (props.selectedSkills.includes(skillName)) {
+    handleRemoveSkill(skillName)
+  } else {
+    emit('add-skill', skillName)
+  }
+}
 
 function filterSkillOption(pattern: string, option: { value: string; label?: string }) {
   const kw = pattern.trim().toLowerCase()
@@ -166,6 +182,33 @@ function formatTokenCount(n: number): string {
         📎 {{ uploadingAttachment ? '解析中...' : '上传附件' }}
       </button>
 
+      <el-dropdown
+        v-if="authorizedSkills.length > 0"
+        trigger="click"
+        placement="top-start"
+        @command="handleToggleSkillFromMenu"
+      >
+        <button type="button" class="tool-pill" :class="{ active: selectedSkills.length > 0 }">
+          ⚡ 技能{{ selectedSkills.length > 0 ? ` (${selectedSkills.length})` : '' }}
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item
+              v-for="sk in authorizedSkills"
+              :key="sk.name"
+              :command="sk.name"
+            >
+              <div class="skill-dropdown-item">
+                <span class="skill-dropdown-name">
+                  {{ selectedSkills.includes(sk.name) ? '✓ ' : '' }}/{{ sk.name }}
+                </span>
+                <span v-if="sk.description" class="skill-dropdown-desc">{{ sk.description }}</span>
+              </div>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
       <span v-for="sk in selectedSkills" :key="sk" class="skill-chip">
         ⚡ /{{ sk }}
         <span class="chip-close" @click="handleRemoveSkill(sk)">×</span>
@@ -198,10 +241,18 @@ function formatTokenCount(n: number): string {
       trigger-popover-placement="top"
       whole
       placeholder="输入你的任务（输入 / 选择已授权技能），按 Enter 发送..."
+      @search="handleMentionSearch"
       @select="handleMentionSelect"
       @submit="handleSubmit"
       @cancel="emit('stop')"
-    />
+    >
+      <template #trigger-label="{ item }">
+        <div class="mention-skill-option">
+          <span class="mention-skill-name">/{{ item.value }}</span>
+          <span v-if="item.description" class="mention-skill-desc">{{ item.description }}</span>
+        </div>
+      </template>
+    </MentionSender>
   </footer>
 </template>
 
@@ -409,5 +460,55 @@ function formatTokenCount(n: number): string {
     opacity: 0.4;
     transform: scale(0.85);
   }
+}
+
+.skill-dropdown-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  line-height: 1.35;
+}
+
+.skill-dropdown-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.skill-dropdown-desc {
+  font-size: 11.5px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+</style>
+
+<style>
+/* 修复 vue-element-plus-x 内置独立 ElTooltip z-index 低于宿主 el-drawer 导致 / 技能面板被遮挡的问题 */
+.el-mention__popper.el-popper {
+  z-index: 9999 !important;
+}
+
+.mention-skill-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+}
+
+.mention-skill-name {
+  font-weight: 600;
+  color: #1e293b;
+  flex-shrink: 0;
+}
+
+.mention-skill-desc {
+  font-size: 12px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

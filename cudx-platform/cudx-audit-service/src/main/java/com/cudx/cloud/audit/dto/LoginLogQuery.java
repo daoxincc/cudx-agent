@@ -41,5 +41,5 @@ public class LoginLogQuery {
     private int pageSize = 20;
 
     /** 导出格式（csv / json，默认 csv） */
-    private String format = "csv";
+    private String format = "xlsx";
 }

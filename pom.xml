@@ -47,6 +47,7 @@
         <knife4j-ui.version>4.5.0</knife4j-ui.version>
         <skywalking-toolkit.version>9.4.0</skywalking-toolkit.version>
         <hutool.version>5.8.35</hutool.version>
+        <poi.version>5.4.1</poi.version>
         <minio.version>8.5.17</minio.version>
         <p6spy.version>3.9.1</p6spy.version>
         <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
@@ -112,7 +113,12 @@
             </dependency>
             <dependency>
                 <groupId>com.cudx.cloud</groupId>
-                <artifactId>cudx-common-mybatis</artifactId>
+                <artifactId>cudx-mybatis-spring-boot-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cudx.cloud</groupId>
+                <artifactId>cudx-export-spring-boot-starter</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -204,6 +210,11 @@
                 <groupId>cn.hutool</groupId>
                 <artifactId>hutool-core</artifactId>
                 <version>${hutool.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.poi</groupId>
+                <artifactId>poi-ooxml</artifactId>
+                <version>${poi.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.minio</groupId>

@@ -222,7 +222,7 @@ export async function runAuditArchive(retentionDays?: number): Promise<AuditArch
 }
 
 export async function exportDataChangesFile(
-  format: 'csv' | 'json',
+  format: 'xlsx' | 'json',
   params: Record<string, unknown> = {}
 ): Promise<void> {
   await downloadFile(
@@ -232,7 +232,7 @@ export async function exportDataChangesFile(
 }
 
 export async function exportAgentTracesFile(
-  format: 'csv' | 'json',
+  format: 'xlsx' | 'json',
   params: Record<string, unknown> = {}
 ): Promise<void> {
   await downloadFile(
@@ -248,7 +248,7 @@ export async function fetchLoginLogAudits(
 }
 
 export async function exportLoginLogsFile(
-  format: 'csv' | 'json',
+  format: 'xlsx' | 'json',
   params: Record<string, unknown> = {}
 ): Promise<void> {
   await downloadFile(

@@ -57,7 +57,7 @@
 
 ### 5. 生产级工程规范与可观测性
 - **两级 Maven 聚合与单向依赖**：全仓 **32 个 Maven 模块**，按 `cudx-framework` / `cudx-gateway` / `cudx-platform` / `cudx-ai` / `cudx-biz` 清晰分层，采用 CI-Friendly `${revision}` + `flatten-maven-plugin` 统一管理版本，配合强类型枚举/常量类与并发场景局部更新（`mapper.update(LambdaUpdateWrapper)`）约束。
-- **公共 Starter 与全栈东八区**：`cudx-common` 与 `cudx-common-mybatis` 统一封装 `R` / `PageResult`、全局异常处理、内部 `@HttpExchange` 上下文自动透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper` 与开发态 P6Spy SQL 日志。
+- **公共 Starter 与全栈东八区**：`cudx-common` 与 `cudx-mybatis-spring-boot-starter` 统一封装 `R` / `PageResult`、全局异常处理、内部 `@HttpExchange` 上下文自动透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper` 与开发态 P6Spy SQL 日志。
 - **现代 PostgreSQL 18 实践**：全库零物理外键，全量 **11 个 Schema / 47 张表**统一采用 PostgreSQL 18 原生 `uuidv7()` 与 `UuidV7Util` 主键，单文件幂等 [init.sql](deploy/postgres/init.sql) 一步完成初始化与增量同步。
 - **规范化前端工作台**：沉淀 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 与 `Biz*` 业务组件，全站零全局滚动条 Flex 架构，对终端用户严格屏蔽底层基础设施词汇。
 
@@ -150,7 +150,7 @@ flowchart LR
 | `cudx-agent-runtime` | `8092` | `agent_runtime` | AI 运行时引擎：多 Agent 配置加载、统一无状态 AI 执行接口、多轮上下文、SSE 流式输出与思考分离、长期语义记忆召回/提炼/管理、富结构落库、真实单价计费与动态外部工具调用 |
 | `cudx-retrieval-service` | `8093` | `retrieval` | 企业级安全 Hybrid RAG：租户与五级数据权限强隔离检索、PDF/Office(docx/xlsx/pptx)/MD/HTML 异步解析切块、多维 HNSW 索引、动态绑定 Embedding/Rerank 模型与受控联网搜索 |
 | `cudx-platform-api` / `cudx-ai-api` / `cudx-biz-api` | - | - | 三域对称的内部契约聚合层：含 `system` / `file` / `audit` / `notify` / `job` / `workflow` / `integration` / `platform-admin` / `retrieval` / `agent-runtime` 共 10 个 `*-api` 模块，统一托管 `@HttpExchange` 客户端、强类型枚举与跨服务 DTO |
-| `cudx-common` / `cudx-common-mybatis` | - | - | 公共基础库与持久层 Starter（`R` / `PageResult`、鉴权与内部头透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper`、P6Spy 日志） |
+| `cudx-common` / `cudx-mybatis-spring-boot-starter` | - | - | 公共基础库与持久层 Starter（`R` / `PageResult`、鉴权与内部头透传、`SecretCryptoUtil`、`UrlSafetyValidator`、`PostgresJsonbTypeHandler`、`AuditSqlCaptureInterceptor`、`DataScopeHelper`、P6Spy 日志） |
 | `cudx-agent-web` | `5173` | - | Vue 3 + TypeScript + Element Plus + `vue-element-plus-x` + Vue Flow 前端工作台 |
 
 ### 基础设施端口一览
@@ -310,7 +310,7 @@ docker run -d --name cudx-platform-admin -p 8091:8091 \
 cudx-agent/
 ├── cudx-framework/                    # 公共基础组件层（不独立启动）
 │   ├── cudx-common/                   # 统一响应、鉴权与内部头透传、AES-GCM 加密、SSRF 校验、审计脱敏、UuidV7Util
-│   └── cudx-common-mybatis/           # MyBatis-Plus Starter（PG 分页 / JSONB & UUID 处理器 / AuditSqlCaptureInterceptor / DataScopeHelper / P6Spy）
+│   └── cudx-mybatis-spring-boot-starter/           # MyBatis-Plus Starter（PG 分页 / JSONB & UUID 处理器 / AuditSqlCaptureInterceptor / DataScopeHelper / P6Spy）
 ├── cudx-gateway/                      # 统一网关（RS256 JWKS / RSA 字段解密 / 内网路径阻断 / TraceId / Knife4j 聚合）
 ├── cudx-platform/                     # 企业级平台底座服务层
 │   ├── cudx-platform-api/             # 底座内部 API 聚合（system / file / audit / notify / job / workflow / integration）

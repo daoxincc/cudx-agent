@@ -16,8 +16,8 @@
 | 前端 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x`、Vue Flow、**统一使用 `pnpm`** |
 
 **Maven 两级聚合结构**（严禁将新微服务平铺在根目录）：
-- `cudx-framework/`：`cudx-common`、`cudx-common-mybatis`
-- `cudx-gateway/`：统一入口网关（WebFlux，**严禁引入 `cudx-common-mybatis`**）
+- `cudx-framework/`：`cudx-common`、`cudx-mybatis-spring-boot-starter`、`cudx-export-spring-boot-starter`
+- `cudx-gateway/`：统一入口网关（WebFlux，**严禁引入 `cudx-mybatis-spring-boot-starter`**）
 - `cudx-platform/`：
   - `cudx-platform-api/`：`cudx-system-api`、`cudx-file-api`、`cudx-audit-api`、`cudx-job-api`、`cudx-notify-api`、`cudx-workflow-api`、`cudx-integration-api`
   - 服务：`cudx-auth-service`、`cudx-system-service`、`cudx-file-service`、`cudx-audit-service`、`cudx-job-service`、`cudx-notify-service`、`cudx-workflow-service`、`cudx-integration-service`

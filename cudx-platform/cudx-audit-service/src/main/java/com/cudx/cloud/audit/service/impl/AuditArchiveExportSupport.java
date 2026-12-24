@@ -14,7 +14,12 @@ import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.export.core.ExcelExporter;
+import com.cudx.cloud.export.model.ExportColumnDef;
+import com.cudx.cloud.export.model.ExportFile;
+import com.cudx.cloud.export.model.ExportSheetSpec;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +51,7 @@ public class AuditArchiveExportSupport {
     private final AuditLoginLogMapper loginLogMapper;
     private final AuditArchiveLogMapper archiveLogMapper;
     private final ObjectMapper objectMapper;
+    private ExcelExporter excelExporter;
 
     @Value("${cudx.audit.hot-retention-days:90}")
     private int hotRetentionDays;
@@ -74,6 +80,16 @@ public class AuditArchiveExportSupport {
         this.loginLogMapper = loginLogMapper;
         this.archiveLogMapper = archiveLogMapper;
         this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 注入流式 Excel 导出器（由 {@code cudx-export-spring-boot-starter} 自动装配）。
+     *
+     * @param excelExporter Excel 导出器
+     */
+    @Autowired
+    public void setExcelExporter(ExcelExporter excelExporter) {
+        this.excelExporter = excelExporter;
     }
 
     /**
@@ -156,7 +172,7 @@ public class AuditArchiveExportSupport {
     }
 
     /**
-     * 根据导出格式构造带合规水印与 SHA-256 校验和的导出文件（支持 JSON 与带 BOM 的 CSV）。
+     * 根据导出格式构造带合规水印的导出文件（支持 JSON 与 XLSX 电子表格）。
      *
      * @param ctx 导出上下文
      * @return 导出文件载荷
@@ -188,77 +204,73 @@ public class AuditArchiveExportSupport {
             return new AuditService.ExportPayload(prefix + "-" + ts + ".json", "application/json;charset=UTF-8", bytes);
         }
 
-        // CSV with UTF-8 BOM + 合规水印头
-        StringBuilder csv = new StringBuilder();
-        csv.append('\uFEFF');
-        csv.append("# CUDX AUDIT COMPLIANCE EXPORT | EXPORTED_BY=").append(safeExporter)
-                .append(" | EXPORTED_AT=").append(exportedAt)
-                .append(" | RECORDS=").append(rows.size())
-                .append(" | CONFIDENTIAL\r\n");
-
-        if (category == ExportCategory.DATA_CHANGE) {
-            csv.append("SeqNo,CreatedAt,BizModule,BizTable,BizId,Action,ActorType,ActorName,TraceId,ClientIp,Reason,RecordHash\r\n");
-            for (Object obj : rows) {
-                AuditService.DataChangeView r = (AuditService.DataChangeView) obj;
-                csv.append(csvCell(r.seqNo())).append(',')
-                        .append(csvCell(r.createdAt())).append(',')
-                        .append(csvCell(r.bizModule())).append(',')
-                        .append(csvCell(r.bizTable())).append(',')
-                        .append(csvCell(r.bizId())).append(',')
-                        .append(csvCell(r.action())).append(',')
-                        .append(csvCell(r.actorType())).append(',')
-                        .append(csvCell(r.actorName())).append(',')
-                        .append(csvCell(r.traceId())).append(',')
-                        .append(csvCell(r.clientIp())).append(',')
-                        .append(csvCell(r.reason())).append(',')
-                        .append(csvCell(r.recordHash())).append("\r\n");
-            }
-        } else if (category == ExportCategory.AGENT_TRACE) {
-            csv.append("SeqNo,CreatedAt,SessionId,TurnId,StepType,ActorName,ModelName,ToolName,RiskLevel,TotalTokens,EstimatedCost,LatencyMs,Status,Blocked,TraceId,RecordHash\r\n");
-            for (Object obj : rows) {
-                AuditService.AgentTraceView r = (AuditService.AgentTraceView) obj;
-                csv.append(csvCell(r.seqNo())).append(',')
-                        .append(csvCell(r.createdAt())).append(',')
-                        .append(csvCell(r.sessionId())).append(',')
-                        .append(csvCell(r.turnId())).append(',')
-                        .append(csvCell(r.stepType())).append(',')
-                        .append(csvCell(r.actorName())).append(',')
-                        .append(csvCell(r.modelName())).append(',')
-                        .append(csvCell(r.toolName())).append(',')
-                        .append(csvCell(r.riskLevel())).append(',')
-                        .append(csvCell(r.totalTokens())).append(',')
-                        .append(csvCell(r.estimatedCost())).append(',')
-                        .append(csvCell(r.latencyMs())).append(',')
-                        .append(csvCell(r.status())).append(',')
-                        .append(csvCell(r.blocked())).append(',')
-                        .append(csvCell(r.traceId())).append(',')
-                        .append(csvCell(r.recordHash())).append("\r\n");
-            }
-        } else {
-            csv.append("CreatedAt,Username,UserId,EventType,LoginMethod,Status,ClientIp,Os,Browser,ClientId,FailureReason,TraceId\r\n");
-            for (Object obj : rows) {
-                AuditService.LoginLogView r = (AuditService.LoginLogView) obj;
-                csv.append(csvCell(r.createdAt())).append(',')
-                        .append(csvCell(r.username())).append(',')
-                        .append(csvCell(r.userId())).append(',')
-                        .append(csvCell(r.eventType())).append(',')
-                        .append(csvCell(r.loginMethod())).append(',')
-                        .append(csvCell(r.status())).append(',')
-                        .append(csvCell(r.clientIp())).append(',')
-                        .append(csvCell(r.os())).append(',')
-                        .append(csvCell(r.browser())).append(',')
-                        .append(csvCell(r.clientId())).append(',')
-                        .append(csvCell(r.failureReason())).append(',')
-                        .append(csvCell(r.traceId())).append("\r\n");
-            }
+        if (excelExporter == null) {
+            throw new IllegalStateException("ExcelExporter Bean 未装配，请检查 cudx-export-spring-boot-starter 配置");
         }
-        String digest = AuditHashUtil.sha256Hex(csv.toString());
-        csv.append("# SHA256_CHECKSUM=").append(digest).append("\r\n");
-        return new AuditService.ExportPayload(
-                prefix + "-" + ts + ".csv",
-                "text/csv;charset=UTF-8",
-                csv.toString().getBytes(StandardCharsets.UTF_8)
-        );
+        String watermarkBanner = "CUDX 审计合规导出 | 导出人=" + safeExporter
+                + " | 导出时间=" + exportedAt
+                + " | 记录数=" + rows.size()
+                + " | 仅限内部合规审计使用";
+        ExportSheetSpec<?> sheetSpec = buildAuditSheetSpec(category, watermarkBanner, rows);
+        ExportFile exported = excelExporter.exportFile(prefix, sheetSpec);
+        return new AuditService.ExportPayload(exported.filename(), exported.contentType(), exported.content());
+    }
+
+    @SuppressWarnings("unchecked")
+    private ExportSheetSpec<?> buildAuditSheetSpec(ExportCategory category, String banner, List<?> rows) {
+        if (category == ExportCategory.DATA_CHANGE) {
+            List<AuditService.DataChangeView> typedRows = (List<AuditService.DataChangeView>) rows;
+            return ExportSheetSpec.withBanner("数据变更审计", banner, List.of(
+                    ExportColumnDef.of("序号", 12, AuditService.DataChangeView::seqNo),
+                    ExportColumnDef.of("时间", 22, AuditService.DataChangeView::createdAt),
+                    ExportColumnDef.of("业务模块", 18, AuditService.DataChangeView::bizModule),
+                    ExportColumnDef.of("业务表", 24, AuditService.DataChangeView::bizTable),
+                    ExportColumnDef.of("业务主键", 38, AuditService.DataChangeView::bizId),
+                    ExportColumnDef.of("操作类型", 12, AuditService.DataChangeView::action),
+                    ExportColumnDef.of("主体类型", 12, AuditService.DataChangeView::actorType),
+                    ExportColumnDef.of("操作人", 16, AuditService.DataChangeView::actorName),
+                    ExportColumnDef.of("TraceId", 34, AuditService.DataChangeView::traceId),
+                    ExportColumnDef.of("客户端 IP", 20, AuditService.DataChangeView::clientIp),
+                    ExportColumnDef.of("变更原因", 28, AuditService.DataChangeView::reason),
+                    ExportColumnDef.of("记录哈希", 36, AuditService.DataChangeView::recordHash)
+            ), typedRows);
+        }
+        if (category == ExportCategory.AGENT_TRACE) {
+            List<AuditService.AgentTraceView> typedRows = (List<AuditService.AgentTraceView>) rows;
+            return ExportSheetSpec.withBanner("Agent 审计轨迹", banner, List.of(
+                    ExportColumnDef.of("序号", 12, AuditService.AgentTraceView::seqNo),
+                    ExportColumnDef.of("时间", 22, AuditService.AgentTraceView::createdAt),
+                    ExportColumnDef.of("会话 ID", 36, AuditService.AgentTraceView::sessionId),
+                    ExportColumnDef.of("轮次 ID", 24, AuditService.AgentTraceView::turnId),
+                    ExportColumnDef.of("步骤类型", 16, AuditService.AgentTraceView::stepType),
+                    ExportColumnDef.of("操作人", 16, AuditService.AgentTraceView::actorName),
+                    ExportColumnDef.of("模型名称", 22, AuditService.AgentTraceView::modelName),
+                    ExportColumnDef.of("工具名称", 22, AuditService.AgentTraceView::toolName),
+                    ExportColumnDef.of("风险等级", 12, AuditService.AgentTraceView::riskLevel),
+                    ExportColumnDef.of("总 Token", 14, AuditService.AgentTraceView::totalTokens),
+                    ExportColumnDef.of("预估费用", 14, AuditService.AgentTraceView::estimatedCost),
+                    ExportColumnDef.of("耗时(ms)", 14, AuditService.AgentTraceView::latencyMs),
+                    ExportColumnDef.of("状态", 12, AuditService.AgentTraceView::status),
+                    ExportColumnDef.of("是否拦截", 12, AuditService.AgentTraceView::blocked),
+                    ExportColumnDef.of("TraceId", 34, AuditService.AgentTraceView::traceId),
+                    ExportColumnDef.of("记录哈希", 36, AuditService.AgentTraceView::recordHash)
+            ), typedRows);
+        }
+        List<AuditService.LoginLogView> typedRows = (List<AuditService.LoginLogView>) rows;
+        return ExportSheetSpec.withBanner("登录审计日志", banner, List.of(
+                ExportColumnDef.of("时间", 22, AuditService.LoginLogView::createdAt),
+                ExportColumnDef.of("用户名", 16, AuditService.LoginLogView::username),
+                ExportColumnDef.of("用户 ID", 38, AuditService.LoginLogView::userId),
+                ExportColumnDef.of("事件类型", 14, AuditService.LoginLogView::eventType),
+                ExportColumnDef.of("认证方式", 14, AuditService.LoginLogView::loginMethod),
+                ExportColumnDef.of("结果状态", 12, AuditService.LoginLogView::status),
+                ExportColumnDef.of("登录 IP", 24, AuditService.LoginLogView::clientIp),
+                ExportColumnDef.of("操作系统", 16, AuditService.LoginLogView::os),
+                ExportColumnDef.of("浏览器", 16, AuditService.LoginLogView::browser),
+                ExportColumnDef.of("客户端 ID", 18, AuditService.LoginLogView::clientId),
+                ExportColumnDef.of("失败原因", 28, AuditService.LoginLogView::failureReason),
+                ExportColumnDef.of("TraceId", 34, AuditService.LoginLogView::traceId)
+        ), typedRows);
     }
 
     /**
@@ -367,17 +379,6 @@ public class AuditArchiveExportSupport {
         }
         archiveLogMapper.insert(logEntity);
         return logEntity;
-    }
-
-    private String csvCell(Object val) {
-        if (val == null) {
-            return "";
-        }
-        String s = String.valueOf(val).replace("\"", "\"\"");
-        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
-            return "\"" + s + "\"";
-        }
-        return s;
     }
 
     private String toJson(Object value) {

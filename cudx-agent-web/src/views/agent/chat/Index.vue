@@ -618,6 +618,7 @@ onBeforeUnmount(() => {
         @remove-skill="handleRemoveSkill"
         @sync-skills="(list) => (selectedSkills = list)"
         @remove-attachment="handleRemoveAttachment"
+        @refresh-skills="refreshAuthorizedSkills"
       />
     </main>
 

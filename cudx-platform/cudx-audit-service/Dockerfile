@@ -12,7 +12,8 @@ WORKDIR /workspace
 COPY pom.xml ./
 COPY cudx-framework/pom.xml ./cudx-framework/
 COPY cudx-framework/cudx-common/pom.xml ./cudx-framework/cudx-common/
-COPY cudx-framework/cudx-common-mybatis/pom.xml ./cudx-framework/cudx-common-mybatis/
+COPY cudx-framework/cudx-mybatis-spring-boot-starter/pom.xml ./cudx-framework/cudx-mybatis-spring-boot-starter/
+COPY cudx-framework/cudx-export-spring-boot-starter/pom.xml ./cudx-framework/cudx-export-spring-boot-starter/
 COPY cudx-gateway/pom.xml ./cudx-gateway/
 COPY cudx-platform/pom.xml ./cudx-platform/
 COPY cudx-platform/cudx-auth-service/pom.xml ./cudx-platform/cudx-auth-service/
@@ -26,7 +27,8 @@ COPY cudx-ai/cudx-retrieval-service/pom.xml ./cudx-ai/cudx-retrieval-service/
 COPY cudx-biz/pom.xml ./cudx-biz/
 
 COPY cudx-framework/cudx-common/src ./cudx-framework/cudx-common/src
-COPY cudx-framework/cudx-common-mybatis/src ./cudx-framework/cudx-common-mybatis/src
+COPY cudx-framework/cudx-mybatis-spring-boot-starter/src ./cudx-framework/cudx-mybatis-spring-boot-starter/src
+COPY cudx-framework/cudx-export-spring-boot-starter/src ./cudx-framework/cudx-export-spring-boot-starter/src
 COPY cudx-platform/cudx-audit-service/src ./cudx-platform/cudx-audit-service/src
 
 RUN --mount=type=cache,target=/root/.m2 \

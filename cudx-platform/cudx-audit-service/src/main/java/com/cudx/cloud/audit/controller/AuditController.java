@@ -14,9 +14,8 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
+import com.cudx.cloud.export.model.ExportFile;
+import com.cudx.cloud.export.web.ExportResponseHelper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -27,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
@@ -197,12 +195,12 @@ public class AuditController {
     }
 
     /**
-     * 带水印合规导出数据变更审计日志（支持 CSV / JSON）。
+     * 带水印合规导出数据变更审计日志（支持 XLSX / JSON）。
      *
      * @param query 数据变更查询与导出参数
      * @return 附件文件下载响应
      */
-    @Operation(summary = "带水印合规导出数据变更日志（CSV/JSON）")
+    @Operation(summary = "带水印合规导出数据变更日志（XLSX/JSON）")
     @RequirePermission("audit:export")
     @GetMapping("/data-changes/export")
     public ResponseEntity<byte[]> exportDataChanges(@ModelAttribute DataChangeQuery query) {
@@ -213,12 +211,12 @@ public class AuditController {
     }
 
     /**
-     * 带水印合规导出 Agent 审计轨迹（支持 CSV / JSON）。
+     * 带水印合规导出 Agent 审计轨迹（支持 XLSX / JSON）。
      *
      * @param query Agent 审计轨迹查询与导出参数
      * @return 附件文件下载响应
      */
-    @Operation(summary = "带水印合规导出 Agent 审计轨迹（CSV/JSON）")
+    @Operation(summary = "带水印合规导出 Agent 审计轨迹（XLSX/JSON）")
     @RequirePermission("audit:export")
     @GetMapping("/agent-traces/export")
     public ResponseEntity<byte[]> exportAgentTraces(@ModelAttribute AgentTraceQuery query) {
@@ -242,12 +240,12 @@ public class AuditController {
     }
 
     /**
-     * 带水印合规导出登录审计日志（支持 CSV / JSON）。
+     * 带水印合规导出登录审计日志（支持 XLSX / JSON）。
      *
      * @param query 登录日志查询与导出参数
      * @return 附件文件下载响应
      */
-    @Operation(summary = "带水印合规导出登录审计日志（CSV/JSON）")
+    @Operation(summary = "带水印合规导出登录审计日志（XLSX/JSON）")
     @RequirePermission("audit:login:export")
     @GetMapping("/login-logs/export")
     public ResponseEntity<byte[]> exportLoginLogs(@ModelAttribute LoginLogQuery query) {
@@ -264,11 +262,8 @@ public class AuditController {
      * @return 文件下载响应实体
      */
     private ResponseEntity<byte[]> toFileResponse(AuditService.ExportPayload payload) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType(payload.contentType()));
-        headers.setContentDisposition(ContentDisposition.attachment()
-                .filename(payload.filename(), StandardCharsets.UTF_8)
-                .build());
-        return ResponseEntity.ok().headers(headers).body(payload.content());
+        return ExportResponseHelper.toResponseEntity(
+                new ExportFile(payload.filename(), payload.contentType(), payload.content())
+        );
     }
 }

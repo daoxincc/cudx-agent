@@ -50,7 +50,7 @@ async function loadAgentTraces(params: Record<string, unknown>) {
   return fetchAgentTraceAudits(params)
 }
 
-async function onExport(format: 'csv' | 'json') {
+async function onExport(format: 'xlsx' | 'json') {
   exporting.value = true
   try {
     await exportAgentTracesFile(format, { ...query })
@@ -68,7 +68,7 @@ async function onExport(format: 'csv' | 'json') {
   <CudxPage title="Agent 审计轨迹" subtitle="按会话、轮次与步骤追踪推理过程、工具/MCP 调用、Token 成本、风险分级与安全护栏拦截">
     <template #actions>
       <AuthPermission perm="audit:export">
-        <el-button :icon="Download" :loading="exporting" @click="onExport('csv')">导出 CSV</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">导出 Excel</el-button>
         <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON</el-button>
       </AuthPermission>
       <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
