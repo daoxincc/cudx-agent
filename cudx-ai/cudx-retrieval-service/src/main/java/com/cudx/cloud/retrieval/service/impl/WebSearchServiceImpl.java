@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.service.impl;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
+import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.retrieval.service.WebSearchService;
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +31,11 @@ import java.util.Map;
 @Service
 public class WebSearchServiceImpl implements WebSearchService {
 
+    private static final int FETCH_TIMEOUT_MS = 10_000;
+    private static final int FETCH_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
     private final RestClient restClient;
+    private final SafeOutboundHttpClient safeOutboundHttpClient;
     private final String searxngBaseUrl;
     private final String crawl4aiBaseUrl;
 
@@ -44,6 +49,7 @@ public class WebSearchServiceImpl implements WebSearchService {
             @Value("${cudx.retrieval.searxng-base-url:http://localhost:8088}") String searxngBaseUrl,
             @Value("${cudx.retrieval.crawl4ai-base-url:http://localhost:11235}") String crawl4aiBaseUrl) {
         this.restClient = RestClient.create();
+        this.safeOutboundHttpClient = new SafeOutboundHttpClient();
         this.searxngBaseUrl = trimSlash(searxngBaseUrl);
         this.crawl4aiBaseUrl = trimSlash(crawl4aiBaseUrl);
     }
@@ -132,13 +138,25 @@ public class WebSearchServiceImpl implements WebSearchService {
             log.debug("Headless crawler unavailable ({}), falling back to HTML parser for {}", ex.getMessage(), safeUrl);
         }
 
-        // 2. 纯 Java HTML 解析降级抓取（禁用自动重定向，防止 302 跳转内网绕过 SSRF 校验）
+        // 2. 纯 Java 安全出站抓取 + Jsoup 离线解析（单次 DNS 校验并绑定连接 IP，禁重定向防 302 穿透内网）
         try {
-            Document doc = Jsoup.connect(safeUrl)
-                    .userAgent("Mozilla/5.0 (compatible; cudx-agent/1.0)")
-                    .followRedirects(false)
-                    .timeout(10_000)
-                    .get();
+            SafeOutboundHttpClient.OutboundRequest outboundReq = new SafeOutboundHttpClient.OutboundRequest(
+                    safeUrl,
+                    "GET",
+                    Map.of("User-Agent", "Mozilla/5.0 (compatible; cudx-agent/1.0)"),
+                    null,
+                    FETCH_TIMEOUT_MS,
+                    true,
+                    FETCH_MAX_RESPONSE_BYTES
+            );
+            SafeOutboundHttpClient.OutboundResponse resp = safeOutboundHttpClient.execute(outboundReq);
+            if (resp.statusCode() >= 300 && resp.statusCode() < 400) {
+                throw new IllegalStateException("目标网页返回重定向（HTTP " + resp.statusCode() + "），已安全拒绝跟随");
+            }
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new IllegalStateException("目标网页返回异常状态码 HTTP " + resp.statusCode());
+            }
+            Document doc = Jsoup.parse(resp.body(), safeUrl);
             doc.select("script, style, nav, footer, header, aside, noscript").remove();
             String title = doc.title();
             String bodyText = doc.body() != null ? doc.body().text() : doc.text();
@@ -149,6 +167,9 @@ public class WebSearchServiceImpl implements WebSearchService {
                     "engine", "standard",
                     "content", trimmed
             );
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("网页抓取已中断", ex);
         } catch (Exception ex) {
             throw new IllegalStateException("网页抓取失败: " + ex.getMessage(), ex);
         }

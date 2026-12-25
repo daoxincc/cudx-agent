@@ -5,6 +5,7 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.SafeRestClientFactory;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import lombok.extern.slf4j.Slf4j;
@@ -58,7 +59,8 @@ public class RerankClient {
 
     private record CachedModelConfig(ModelRuntimeConfig config, long expiresAt) {}
 
-    private final RestClient restClient;
+    private final RestClient controlledRestClient;
+    private final RestClient strictExternalRestClient;
     private final PlatformAdminClient platformAdminClient;
     private final String defaultRerankUrl;
     private final String defaultRerankModel;
@@ -80,7 +82,8 @@ public class RerankClient {
             @Value("${cudx.retrieval.rerank-base-url:http://127.0.0.1:8082/rerank}") String defaultRerankUrl,
             @Value("${cudx.retrieval.rerank-model:BAAI/bge-reranker-v2-m3}") String defaultRerankModel,
             @Value("${cudx.retrieval.rerank-api-key:}") String defaultRerankApiKey) {
-        this.restClient = RestClient.create();
+        this.controlledRestClient = SafeRestClientFactory.create(false);
+        this.strictExternalRestClient = SafeRestClientFactory.create(true);
         this.platformAdminClient = platformAdminClient;
         this.defaultRerankUrl = defaultRerankUrl;
         this.defaultRerankModel = defaultRerankModel;
@@ -154,7 +157,8 @@ public class RerankClient {
                 ? Map.of("model", targetModel, "query", req.query(), "documents", req.documents())
                 : Map.of("query", req.query(), "texts", req.documents(), "truncate", true);
 
-        RestClient.RequestBodySpec httpReq = restClient.post()
+        RestClient activeClient = usingCustomOverride ? strictExternalRestClient : controlledRestClient;
+        RestClient.RequestBodySpec httpReq = activeClient.post()
                 .uri(targetUrl)
                 .contentType(MediaType.APPLICATION_JSON);
         if (targetApiKey != null && !targetApiKey.isBlank()) {

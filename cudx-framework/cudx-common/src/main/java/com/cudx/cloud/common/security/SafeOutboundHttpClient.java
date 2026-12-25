@@ -1,32 +1,47 @@
 package com.cudx.cloud.common.security;
 
 import com.cudx.cloud.common.exception.BusinessException;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.HttpEntity;
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
+import org.apache.hc.core5.util.TimeValue;
+import org.apache.hc.core5.util.Timeout;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.io.InterruptedIOException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 统一安全出站 HTTP 客户端（基于 JDK 21 {@link HttpClient}）。
+ * 统一安全出站 HTTP 客户端（基于 Apache HttpClient 5 + 自定义 {@link DnsResolver} 连接级 IP 绑定）。
  * <p>
  * 内置以下安全与稳定性防线：
  * <ul>
- *     <li>每次出站前强制执行 {@link UrlSafetyValidator} SSRF 校验（支持严格公网模式与受控内网端点模式）；</li>
- *     <li>强制关闭 HTTP 3xx 自动重定向（{@link HttpClient.Redirect#NEVER}），杜绝 302 跳转穿透内网；</li>
- *     <li>流式读取响应体并严格限制最大字节数，防止超大响应体触发 OOM；</li>
- *     <li>内置连接池复用与超时上下限夹紧，并原生响应线程中断（支持任务取消）。</li>
+ *     <li><b>DNS 校验与连接绑定（根除 DNS Rebinding / TOCTOU）</b>：每次出站前由 {@link UrlSafetyValidator}
+ *         一次性解析并校验目标主机的全部 IP，将校验通过的 {@link InetAddress} 绑定到当前请求的底层 TCP 连接建立过程，
+ *         同时完整保留 HTTP {@code Host} 请求头与 HTTPS TLS SNI / X.509 证书主机名校验；</li>
+ *     <li><b>双模式物理隔离连接池</b>：严格公网模式与受控内网端点模式使用各自独立的连接管理器与 {@link DnsResolver}，
+ *         绝不跨模式复用连接，且不走 JVM 默认代理以免绕过直连 IP 校验；</li>
+ *     <li><b>强制禁用 HTTP 3xx 自动重定向与自动重试</b>：杜绝 302 跳转穿透内网或元数据服务；</li>
+ *     <li><b>流式响应体字节上限截断</b>：超过上限立即截断并关闭底层流，防止超大响应体触发 OOM。</li>
  * </ul>
  */
-public class SafeOutboundHttpClient {
+public class SafeOutboundHttpClient implements AutoCloseable {
 
     /** 默认单次请求超时（15 秒）。 */
     public static final int DEFAULT_TIMEOUT_MS = 15_000;
@@ -44,29 +59,81 @@ public class SafeOutboundHttpClient {
     public static final int HARD_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
     private static final int READ_BUFFER_SIZE = 8192;
+    private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final TimeValue CONNECTION_TTL = TimeValue.ofSeconds(60);
     private static final Set<String> RESTRICTED_REQUEST_HEADERS = Set.of(
             "host", "content-length", "connection", "upgrade", "expect", "transfer-encoding"
     );
 
-    private final HttpClient httpClient;
+    /**
+     * 当前线程前置校验绑定的 DNS 解析结果（在 {@link #execute(OutboundRequest)} 的 {@code try/finally} 内严格清理）。
+     */
+    private static final ThreadLocal<PinnedResolution> PINNED_RESOLUTION = new ThreadLocal<>();
+
+    private final UrlSafetyValidator.HostResolver hostResolver;
+    private final CloseableHttpClient strictExternalClient;
+    private final CloseableHttpClient controlledEndpointClient;
+
+    private record PinnedResolution(String normalizedHost, InetAddress[] addresses) {}
 
     /**
-     * 使用默认共享配置构造安全出站 HTTP 客户端（禁用自动重定向，建连超时 10 秒）。
+     * 使用默认系统 DNS 解析器构造安全出站 HTTP 客户端。
      */
     public SafeOutboundHttpClient() {
-        this(HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(Duration.ofSeconds(10))
-                .build());
+        this(null);
     }
 
     /**
-     * 使用自定义 {@link HttpClient} 实例构造安全出站客户端（便于单元测试或自定义 TLS 配置）。
+     * 使用自定义 DNS 解析器构造安全出站 HTTP 客户端（便于单元测试模拟 DNS Rebinding 场景）。
      *
-     * @param httpClient JDK HttpClient 实例
+     * @param hostResolver 自定义 DNS 解析器（传 {@code null} 时使用系统默认解析器）
      */
-    public SafeOutboundHttpClient(HttpClient httpClient) {
-        this.httpClient = httpClient;
+    public SafeOutboundHttpClient(UrlSafetyValidator.HostResolver hostResolver) {
+        this.hostResolver = hostResolver;
+        this.strictExternalClient = createSafeHttpClient(true, DEFAULT_CONNECT_TIMEOUT, hostResolver);
+        this.controlledEndpointClient = createSafeHttpClient(false, DEFAULT_CONNECT_TIMEOUT, hostResolver);
+    }
+
+    /**
+     * 构建内置 SSRF DNS 校验与连接绑定的 Apache {@link CloseableHttpClient}（禁用重定向、禁用重试、禁用 Cookie）。
+     *
+     * @param strictExternal 是否启用严格公网模式（{@code true} 拦截私有/回环网段；{@code false} 仅拦截云元数据/非法段）
+     * @param connectTimeout 建连超时时间
+     * @return 安全配置后的 {@link CloseableHttpClient}
+     */
+    public static CloseableHttpClient createSafeHttpClient(boolean strictExternal, Duration connectTimeout) {
+        return createSafeHttpClient(strictExternal, connectTimeout, null);
+    }
+
+    /**
+     * 构建内置 SSRF DNS 校验与连接绑定的 Apache {@link CloseableHttpClient}（支持注入自定义 DNS 解析器）。
+     *
+     * @param strictExternal 是否启用严格公网模式
+     * @param connectTimeout 建连超时时间
+     * @param hostResolver   自定义 DNS 解析器（传 {@code null} 时使用系统默认解析器）
+     * @return 安全配置后的 {@link CloseableHttpClient}
+     */
+    public static CloseableHttpClient createSafeHttpClient(
+            boolean strictExternal, Duration connectTimeout, UrlSafetyValidator.HostResolver hostResolver) {
+        Duration effectiveConnect = connectTimeout != null && !connectTimeout.isNegative() && !connectTimeout.isZero()
+                ? connectTimeout
+                : DEFAULT_CONNECT_TIMEOUT;
+        ConnectionConfig connConfig = ConnectionConfig.custom()
+                .setConnectTimeout(Timeout.of(effectiveConnect))
+                .setTimeToLive(CONNECTION_TTL)
+                .build();
+        PoolingHttpClientConnectionManager connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+                .setDnsResolver(new SafePinnedDnsResolver(strictExternal, hostResolver))
+                .setDefaultConnectionConfig(connConfig)
+                .setMaxConnTotal(100)
+                .setMaxConnPerRoute(20)
+                .build();
+        return HttpClients.custom()
+                .setConnectionManager(connectionManager)
+                .disableRedirectHandling()
+                .disableCookieManagement()
+                .disableAutomaticRetries()
+                .build();
     }
 
     /**
@@ -108,7 +175,7 @@ public class SafeOutboundHttpClient {
     public record OutboundResponse(int statusCode, String body, boolean truncated) {}
 
     /**
-     * 校验目标 URL 安全性并执行受控出站 HTTP 请求。
+     * 校验目标 URL 安全性、绑定解析 IP 并执行受控出站 HTTP 请求。
      *
      * @param request 出站请求参数
      * @return 受字节上限保护的响应结果
@@ -119,9 +186,12 @@ public class SafeOutboundHttpClient {
         if (request == null) {
             throw BusinessException.badRequest("出站请求参数不能为空");
         }
-        URI safeUri = request.strictExternal()
-                ? UrlSafetyValidator.validateExternalUrl(request.url())
-                : UrlSafetyValidator.validateControlledEndpointUrl(request.url());
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("出站请求执行前线程已中断");
+        }
+        UrlSafetyValidator.ValidatedTarget target = request.strictExternal()
+                ? UrlSafetyValidator.resolveExternalUrl(request.url(), hostResolver)
+                : UrlSafetyValidator.resolveControlledEndpointUrl(request.url(), hostResolver);
 
         String normalizedMethod = (request.method() == null || request.method().isBlank())
                 ? "GET"
@@ -129,9 +199,12 @@ public class SafeOutboundHttpClient {
         int effectiveTimeoutMs = clampTimeout(request.timeoutMs());
         int effectiveMaxBytes = clampMaxBytes(request.maxResponseBytes());
 
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(safeUri)
-                .timeout(Duration.ofMillis(effectiveTimeoutMs));
+        HttpUriRequestBase httpReq = new HttpUriRequestBase(normalizedMethod, target.uri());
+        httpReq.setConfig(RequestConfig.custom()
+                .setConnectionRequestTimeout(Timeout.of(effectiveTimeoutMs, TimeUnit.MILLISECONDS))
+                .setResponseTimeout(Timeout.of(effectiveTimeoutMs, TimeUnit.MILLISECONDS))
+                .setRedirectsEnabled(false)
+                .build());
 
         if (request.headers() != null) {
             for (Map.Entry<String, String> entry : request.headers().entrySet()) {
@@ -143,19 +216,60 @@ public class SafeOutboundHttpClient {
                 if (RESTRICTED_REQUEST_HEADERS.contains(key.trim().toLowerCase(Locale.ROOT))) {
                     continue;
                 }
-                builder.setHeader(key.trim(), val);
+                httpReq.setHeader(key.trim(), val);
             }
         }
 
-        HttpRequest.BodyPublisher publisher = (request.body() != null && !request.body().isEmpty()
-                && !("GET".equals(normalizedMethod) || "HEAD".equals(normalizedMethod)))
-                ? HttpRequest.BodyPublishers.ofString(request.body(), StandardCharsets.UTF_8)
-                : HttpRequest.BodyPublishers.noBody();
-        builder.method(normalizedMethod, publisher);
+        if (request.body() != null && !request.body().isEmpty()
+                && !("GET".equals(normalizedMethod) || "HEAD".equals(normalizedMethod))) {
+            httpReq.setEntity(new ByteArrayEntity(request.body().getBytes(StandardCharsets.UTF_8), null));
+        }
 
-        HttpResponse<InputStream> response = httpClient.send(
-                builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-        return readBoundedBody(response.statusCode(), response.body(), effectiveMaxBytes);
+        CloseableHttpClient client = request.strictExternal() ? strictExternalClient : controlledEndpointClient;
+        PINNED_RESOLUTION.set(new PinnedResolution(target.host(), target.addresses().toArray(InetAddress[]::new)));
+        try {
+            return client.execute(httpReq, response -> {
+                HttpEntity entity = response.getEntity();
+                InputStream content = entity != null ? entity.getContent() : null;
+                return readBoundedBody(response.getCode(), content, effectiveMaxBytes);
+            });
+        } catch (InterruptedIOException ex) {
+            if (Thread.currentThread().isInterrupted()) {
+                InterruptedException interrupted = new InterruptedException(ex.getMessage());
+                interrupted.initCause(ex);
+                throw interrupted;
+            }
+            throw ex;
+        } finally {
+            PINNED_RESOLUTION.remove();
+        }
+    }
+
+    /**
+     * 关闭底层 HTTP 连接池资源。
+     *
+     * @throws IOException 关闭异常
+     */
+    @Override
+    public void close() throws IOException {
+        IOException firstError = null;
+        try {
+            strictExternalClient.close();
+        } catch (IOException ex) {
+            firstError = ex;
+        }
+        try {
+            controlledEndpointClient.close();
+        } catch (IOException ex) {
+            if (firstError != null) {
+                firstError.addSuppressed(ex);
+            } else {
+                firstError = ex;
+            }
+        }
+        if (firstError != null) {
+            throw firstError;
+        }
     }
 
     /**
@@ -217,5 +331,35 @@ public class SafeOutboundHttpClient {
             return DEFAULT_MAX_RESPONSE_BYTES;
         }
         return Math.max(1024, Math.min(maxBytes, HARD_MAX_RESPONSE_BYTES));
+    }
+
+    /**
+     * 建连期安全 DNS 解析器：优先返回前置校验已绑定的 IP 列表（消除二次解析 TOCTOU），
+     * 未命中绑定时在建连现场强制执行 {@link UrlSafetyValidator#resolveAndValidateHost} 校验。
+     */
+    private static final class SafePinnedDnsResolver implements DnsResolver {
+
+        private final boolean strictExternal;
+        private final UrlSafetyValidator.HostResolver hostResolver;
+
+        private SafePinnedDnsResolver(boolean strictExternal, UrlSafetyValidator.HostResolver hostResolver) {
+            this.strictExternal = strictExternal;
+            this.hostResolver = hostResolver;
+        }
+
+        @Override
+        public InetAddress[] resolve(String host) throws UnknownHostException {
+            String normalized = UrlSafetyValidator.normalizeHost(host);
+            PinnedResolution pinned = PINNED_RESOLUTION.get();
+            if (pinned != null && pinned.normalizedHost().equals(normalized)) {
+                return pinned.addresses().clone();
+            }
+            return UrlSafetyValidator.resolveAndValidateHost(host, strictExternal, hostResolver);
+        }
+
+        @Override
+        public String resolveCanonicalHostname(String host) throws UnknownHostException {
+            return host;
+        }
     }
 }

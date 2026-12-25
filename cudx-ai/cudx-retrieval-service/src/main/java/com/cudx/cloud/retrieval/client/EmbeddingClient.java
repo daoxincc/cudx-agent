@@ -5,6 +5,7 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.SafeRestClientFactory;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import lombok.extern.slf4j.Slf4j;
@@ -82,7 +83,7 @@ public class EmbeddingClient {
             PlatformAdminClient platformAdminClient,
             @Value("${cudx.retrieval.ollama-base-url:http://127.0.0.1:11434}") String fallbackOllamaBaseUrl,
             @Value("${cudx.retrieval.embedding-model:nomic-embed-text:latest}") String fallbackEmbeddingModel) {
-        this.restClient = RestClient.create();
+        this.restClient = SafeRestClientFactory.create(false);
         this.platformAdminClient = platformAdminClient;
         this.fallbackOllamaBaseUrl = fallbackOllamaBaseUrl.endsWith("/")
                 ? fallbackOllamaBaseUrl.substring(0, fallbackOllamaBaseUrl.length() - 1)

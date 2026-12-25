@@ -1,21 +1,20 @@
 package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Duration;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -23,7 +22,8 @@ import java.util.Map;
 /**
  * HTTP 外部/内部 Webhook 调用节点执行器。
  * <p>
- * 支持 GET / POST / PUT / DELETE、Header 与 Body 模板变量插值，响应为 JSON 时自动解析并写入上下文。
+ * 支持 GET / POST / PUT / DELETE、Header 与 Body 模板变量插值，响应为 JSON 时自动解析并写入上下文；
+ * 底层统一通过 {@link SafeOutboundHttpClient} 执行受控出站调用（内置 DNS 校验与 IP 连接绑定、禁 3xx 重定向与响应体上限截断）。
  */
 @Slf4j
 @Component
@@ -31,10 +31,18 @@ public class HttpNodeExecutor implements NodeExecutor {
 
     private final TemplateExpressionResolver expressionResolver;
     private final ObjectMapper objectMapper;
+    private final SafeOutboundHttpClient safeOutboundHttpClient;
 
+    /**
+     * 构造 HTTP 节点执行器。
+     *
+     * @param expressionResolver 模板表达式解析器
+     * @param objectMapper       JSON 序列化器
+     */
     public HttpNodeExecutor(TemplateExpressionResolver expressionResolver, ObjectMapper objectMapper) {
         this.expressionResolver = expressionResolver;
         this.objectMapper = objectMapper;
+        this.safeOutboundHttpClient = new SafeOutboundHttpClient();
     }
 
     @Override
@@ -54,24 +62,37 @@ public class HttpNodeExecutor implements NodeExecutor {
         String methodStr = asString(config.get("method"));
         HttpMethod method = HttpMethod.valueOf(methodStr.isBlank() ? "POST" : methodStr.trim().toUpperCase(Locale.ROOT));
         int timeoutSec = parseTimeout(config.get("timeoutSeconds"), 15);
+        int timeoutMs = SafeOutboundHttpClient.clampTimeout(timeoutSec * 1000);
 
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(Math.min(timeoutSec, 10)));
-        factory.setReadTimeout(Duration.ofSeconds(timeoutSec));
-        RestClient client = RestClient.builder().requestFactory(factory).build();
-
-        RestClient.RequestBodySpec spec = client.method(method).uri(resolvedUrl);
-        applyHeaders(spec, config.get("headers"), context.variables());
-
+        Map<String, String> headers = resolveHeaders(config.get("headers"), context.variables());
+        String renderedBody = null;
         String bodyTemplate = asString(config.get("bodyTemplate"));
         if (!bodyTemplate.isBlank() && (method == HttpMethod.POST || method == HttpMethod.PUT || method == HttpMethod.PATCH)) {
-            String renderedBody = expressionResolver.render(bodyTemplate, context.variables());
-            spec.contentType(MediaType.APPLICATION_JSON).body(renderedBody);
+            renderedBody = expressionResolver.render(bodyTemplate, context.variables());
+            headers.putIfAbsent(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
         }
 
-        ResponseEntity<String> response = spec.retrieve().toEntity(String.class);
-        int statusCode = response.getStatusCode().value();
-        String responseBody = response.getBody() != null ? response.getBody() : "";
+        SafeOutboundHttpClient.OutboundRequest outboundReq = new SafeOutboundHttpClient.OutboundRequest(
+                resolvedUrl,
+                method.name(),
+                headers,
+                renderedBody,
+                timeoutMs,
+                false,
+                SafeOutboundHttpClient.DEFAULT_MAX_RESPONSE_BYTES
+        );
+        SafeOutboundHttpClient.OutboundResponse response;
+        try {
+            response = safeOutboundHttpClient.execute(outboundReq);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("HTTP 节点调用被中断", ex);
+        } catch (IOException ex) {
+            throw new IllegalStateException("HTTP 节点调用失败: " + ex.getMessage(), ex);
+        }
+
+        int statusCode = response.statusCode();
+        String responseBody = response.body() != null ? response.body() : "";
 
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("statusCode", statusCode);
@@ -92,14 +113,22 @@ public class HttpNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output);
     }
 
-    private void applyHeaders(RestClient.RequestBodySpec spec, Object rawHeaders, Map<String, Object> vars) {
+    /**
+     * 解析并渲染 HTTP 请求头映射。
+     *
+     * @param rawHeaders 原始请求头配置（Map 或 JSON 字符串）
+     * @param vars       流程上下文变量
+     * @return 渲染后的请求头键值对
+     */
+    private Map<String, String> resolveHeaders(Object rawHeaders, Map<String, Object> vars) {
+        Map<String, String> result = new LinkedHashMap<>();
         if (rawHeaders instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 if (entry.getKey() != null && entry.getValue() != null) {
                     String key = String.valueOf(entry.getKey()).trim();
                     String val = expressionResolver.render(String.valueOf(entry.getValue()), vars);
                     if (!key.isBlank()) {
-                        spec.header(key, val);
+                        result.put(key, val);
                     }
                 }
             }
@@ -108,14 +137,15 @@ public class HttpNodeExecutor implements NodeExecutor {
                 Map<String, String> parsed = objectMapper.readValue(
                         json, new TypeReference<LinkedHashMap<String, String>>() {});
                 for (Map.Entry<String, String> entry : parsed.entrySet()) {
-                    if (entry.getKey() != null && !entry.getKey().isBlank()) {
-                        spec.header(entry.getKey().trim(), expressionResolver.render(entry.getValue(), vars));
+                    if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
+                        result.put(entry.getKey().trim(), expressionResolver.render(entry.getValue(), vars));
                     }
                 }
             } catch (Exception ex) {
                 log.warn("Failed to parse HTTP node headers JSON: {}", ex.getMessage());
             }
         }
+        return result;
     }
 
     private int parseTimeout(Object raw, int defaultVal) {

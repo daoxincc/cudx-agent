@@ -12,6 +12,7 @@ import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.SafeRestClientFactory;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.common.security.UserContext;
@@ -70,7 +71,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
             String secretMasterKey) {
         this.providerMapper = providerMapper;
         this.definitionMapper = definitionMapper;
-        this.restClient = RestClient.create();
+        this.restClient = SafeRestClientFactory.create(false);
         this.secretMasterKey = secretMasterKey;
     }
 

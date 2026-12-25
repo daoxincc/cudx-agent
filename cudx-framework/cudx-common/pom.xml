@@ -22,6 +22,11 @@
             <groupId>cn.hutool</groupId>
             <artifactId>hutool-core</artifactId>
         </dependency>
+        <!-- Apache HttpClient 5：用于安全出站 HTTP 客户端的自定义 DnsResolver 连接级 IP 绑定，根除 DNS Rebinding SSRF -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
         <!-- Spring Boot 4 / Reactor / 虚拟线程原生跨线程上下文传播（替代传统 TTL） -->
         <dependency>
             <groupId>io.micrometer</groupId>
