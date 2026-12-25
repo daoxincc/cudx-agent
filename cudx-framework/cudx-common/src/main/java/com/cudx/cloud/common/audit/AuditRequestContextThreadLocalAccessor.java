@@ -13,7 +13,7 @@ import org.slf4j.MDC;
 public class AuditRequestContextThreadLocalAccessor implements ThreadLocalAccessor<AuditRequestContext> {
 
     /** 传播键名。 */
-    public static final String KEY = "cudx.audit.request.context";
+    public static final String CONTEXT_KEY = "cudx.audit.request.context";
 
     /**
      * 返回该传播器在上下文快照中的唯一键名。
@@ -22,7 +22,7 @@ public class AuditRequestContextThreadLocalAccessor implements ThreadLocalAccess
      */
     @Override
     public Object key() {
-        return KEY;
+        return CONTEXT_KEY;
     }
 
     /**

@@ -53,6 +53,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -351,7 +352,51 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             int chunkSize,
             int chunkOverlap,
             KbIngestionConfig ingestionConfig
-    ) {}
+    ) {
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof ParseIndexContext other)) {
+                return false;
+            }
+            return chunkSize == other.chunkSize
+                    && chunkOverlap == other.chunkOverlap
+                    && Objects.equals(userContext, other.userContext)
+                    && Objects.equals(docId, other.docId)
+                    && Objects.equals(kbId, other.kbId)
+                    && Objects.equals(sessionId, other.sessionId)
+                    && Objects.equals(ownerOrgId, other.ownerOrgId)
+                    && Objects.equals(embeddingModelId, other.embeddingModelId)
+                    && Objects.equals(kbEmbeddingDim, other.kbEmbeddingDim)
+                    && Objects.equals(fileName, other.fileName)
+                    && Objects.equals(fileType, other.fileType)
+                    && Arrays.equals(bytes, other.bytes)
+                    && strategy == other.strategy
+                    && Objects.equals(delimiter, other.delimiter)
+                    && Objects.equals(ingestionConfig, other.ingestionConfig);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(userContext, docId, kbId, sessionId, ownerOrgId, embeddingModelId,
+                    kbEmbeddingDim, fileName, fileType, strategy, delimiter, chunkSize, chunkOverlap, ingestionConfig);
+            return 31 * result + Arrays.hashCode(bytes);
+        }
+
+        @Override
+        public String toString() {
+            return "ParseIndexContext[docId=" + docId
+                    + ", kbId=" + kbId
+                    + ", fileName=" + fileName
+                    + ", fileType=" + fileType
+                    + ", bytesLength=" + (bytes != null ? bytes.length : 0)
+                    + ", strategy=" + strategy
+                    + ", chunkSize=" + chunkSize
+                    + ", chunkOverlap=" + chunkOverlap + "]";
+        }
+    }
 
     @Override
     public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req) {

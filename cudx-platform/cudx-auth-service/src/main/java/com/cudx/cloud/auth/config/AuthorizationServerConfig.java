@@ -110,6 +110,7 @@ public class AuthorizationServerConfig {
      */
     @Bean
     @Order(2)
+    @SuppressWarnings("java:S4502") // /api/v1/auth/** 为无状态 JSON/Bearer 认证端点，有状态浏览器 /login 表单登录完整保留 CSRF 防护
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/auth/**"))
                 .authorizeHttpRequests(authorize -> authorize

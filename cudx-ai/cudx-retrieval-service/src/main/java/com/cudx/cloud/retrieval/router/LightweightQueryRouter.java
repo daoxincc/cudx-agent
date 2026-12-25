@@ -144,7 +144,7 @@ public class LightweightQueryRouter implements QueryRouter {
         String[] parts = SUB_CLAUSE_SPLIT_PATTERN.split(rawQuery);
         List<String> subClauses = new ArrayList<>();
         for (String part : parts) {
-            String cleaned = part.replaceAll("^[，,。；;\\s]+|[，,。；;\\s]+$", "").trim();
+            String cleaned = trimClausePunctuation(part);
             if (cleaned.length() >= 8 && !cleaned.equals(rawQuery)) {
                 subClauses.add(cleaned);
             }
@@ -159,6 +159,26 @@ public class LightweightQueryRouter implements QueryRouter {
             unique.add(clause);
         }
         return List.copyOf(unique);
+    }
+
+    /** 线性时间去除子句首尾常见中英文标点与空白，避免正则回溯与优先级歧义。 */
+    private String trimClausePunctuation(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        int start = 0;
+        int end = text.length();
+        while (start < end && isClauseTrimChar(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && isClauseTrimChar(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(start, end);
+    }
+
+    private boolean isClauseTrimChar(char ch) {
+        return Character.isWhitespace(ch) || ch == '，' || ch == ',' || ch == '。' || ch == '；' || ch == ';';
     }
 
     /** 统计有效字母/数字/汉字字符数量。 */

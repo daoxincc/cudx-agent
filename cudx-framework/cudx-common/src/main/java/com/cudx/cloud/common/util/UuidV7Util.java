@@ -2,9 +2,10 @@ package com.cudx.cloud.common.util;
 
 import java.security.SecureRandom;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * RFC 9562 标准时间有序 UUIDv7 生成工具（零第三方依赖，线程安全，同毫秒严格单调递增）。
+ * RFC 9562 标准时间有序 UUIDv7 生成工具（零第三方依赖，虚拟线程友好且同毫秒严格单调递增）。
  * <p>
  * 位布局（128 bit）：
  * <ul>
@@ -18,6 +19,7 @@ import java.util.UUID;
 public final class UuidV7Util {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final ReentrantLock LOCK = new ReentrantLock();
     private static final int MAX_SEQUENCE = 0x0FFF;
 
     private static long lastTimestampMs = -1L;
@@ -30,28 +32,37 @@ public final class UuidV7Util {
     }
 
     /**
-     * 生成一个时间有序的 RFC 9562 UUIDv7 实例。
+     * 生成一个时间有序的 RFC 9562 UUIDv7 实例（使用 {@link ReentrantLock} 避免 Java 21 虚拟线程 pinning）。
      *
      * @return 时间有序 UUIDv7
      */
-    public static synchronized UUID nextId() {
-        long nowMs = System.currentTimeMillis();
-        if (nowMs > lastTimestampMs) {
-            lastTimestampMs = nowMs;
-            // 新毫秒起始随机化低 10 位，既保留高熵又预留充足的同毫秒递增空间
-            sequence = RANDOM.nextInt(0x0400);
-        } else {
-            sequence++;
-            if (sequence > MAX_SEQUENCE) {
-                // 单毫秒超过 4096 次生成时向前推进 1 毫秒，确保严格单调递增
-                lastTimestampMs++;
-                sequence = 0;
+    public static UUID nextId() {
+        long timestamp;
+        int seq;
+        LOCK.lock();
+        try {
+            long nowMs = System.currentTimeMillis();
+            if (nowMs > lastTimestampMs) {
+                lastTimestampMs = nowMs;
+                // 新毫秒起始随机化低 10 位，既保留高熵又预留充足的同毫秒递增空间
+                sequence = RANDOM.nextInt(0x0400);
+            } else {
+                sequence++;
+                if (sequence > MAX_SEQUENCE) {
+                    // 单毫秒超过 4096 次生成时向前推进 1 毫秒，确保严格单调递增
+                    lastTimestampMs++;
+                    sequence = 0;
+                }
             }
+            timestamp = lastTimestampMs;
+            seq = sequence;
+        } finally {
+            LOCK.unlock();
         }
 
-        long msb = ((lastTimestampMs & 0xFFFFFFFFFFFFL) << 16)
+        long msb = ((timestamp & 0xFFFFFFFFFFFFL) << 16)
                 | 0x7000L
-                | (sequence & 0x0FFFL);
+                | (seq & 0x0FFFL);
         long lsb = (RANDOM.nextLong() & 0x3FFFFFFFFFFFFFFFL)
                 | 0x8000000000000000L;
         return new UUID(msb, lsb);

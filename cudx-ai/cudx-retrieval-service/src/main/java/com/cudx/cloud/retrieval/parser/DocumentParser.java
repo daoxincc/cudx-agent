@@ -6,6 +6,8 @@ import com.cudx.cloud.retrieval.model.ParsedDocument;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * 文档解析器 SPI 扩展接口。
@@ -29,7 +31,35 @@ public interface DocumentParser {
             String fileType,
             byte[] bytes,
             KbIngestionConfig ingestionConfig
-    ) {}
+    ) {
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof ParseInput other)) {
+                return false;
+            }
+            return Objects.equals(fileName, other.fileName)
+                    && Objects.equals(fileType, other.fileType)
+                    && Arrays.equals(bytes, other.bytes)
+                    && Objects.equals(ingestionConfig, other.ingestionConfig);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(fileName, fileType, ingestionConfig);
+            return 31 * result + Arrays.hashCode(bytes);
+        }
+
+        @Override
+        public String toString() {
+            return "ParseInput[fileName=" + fileName
+                    + ", fileType=" + fileType
+                    + ", bytesLength=" + (bytes != null ? bytes.length : 0)
+                    + ", ingestionConfig=" + ingestionConfig + "]";
+        }
+    }
 
     /**
      * 返回解析器唯一编码。

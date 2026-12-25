@@ -291,9 +291,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 在当前事务连接内按原 SQL 的 {@code WHERE} 条件查询变更前/后行快照（受 {@link #MAX_SNAPSHOT_ROWS} 上限保护）。
+     * 表名经严格标识符白名单校验，WHERE 条件源自 MyBatis 已解析的静态 MappedStatement SQL 且参数全部通过预编译占位符绑定。
      */
+    @SuppressWarnings("java:S2077")
     private Map<String, Object> querySnapshotSafe(Executor executor, ParsedSqlMeta meta, List<ParamEntry> params) {
-        if (meta.whereClause == null || meta.whereClause.isBlank() || meta.whereParamOffset < 0) {
+        if (meta.whereClause == null || meta.whereClause.isBlank() || meta.whereParamOffset < 0
+                || !isSafeTableIdentifier(meta.tableName)) {
             return null;
         }
         int wherePlaceholderCount = countPlaceholders(meta.whereClause);
@@ -326,6 +329,22 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
             log.debug("Optional snapshot query skipped for {}: {}", meta.tableName, ex.getMessage());
             return null;
         }
+    }
+
+    /**
+     * 校验表名（含可选 schema 前缀）仅由合法 SQL 标识符字符与点号组成，防止异常拼接注入。
+     */
+    private boolean isSafeTableIdentifier(String tableName) {
+        if (tableName == null || tableName.isBlank()) {
+            return false;
+        }
+        for (int i = 0; i < tableName.length(); i++) {
+            char c = tableName.charAt(i);
+            if (!isSqlIdentChar(c) && c != '.') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

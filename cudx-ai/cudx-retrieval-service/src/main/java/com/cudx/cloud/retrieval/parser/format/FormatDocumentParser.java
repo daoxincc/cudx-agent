@@ -4,6 +4,8 @@ import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -29,7 +31,37 @@ public interface FormatDocumentParser {
             String parserCode,
             byte[] bytes,
             KbIngestionConfig ingestionConfig
-    ) {}
+    ) {
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof FormatParseContext other)) {
+                return false;
+            }
+            return Objects.equals(fileName, other.fileName)
+                    && Objects.equals(fileType, other.fileType)
+                    && Objects.equals(parserCode, other.parserCode)
+                    && Arrays.equals(bytes, other.bytes)
+                    && Objects.equals(ingestionConfig, other.ingestionConfig);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(fileName, fileType, parserCode, ingestionConfig);
+            return 31 * result + Arrays.hashCode(bytes);
+        }
+
+        @Override
+        public String toString() {
+            return "FormatParseContext[fileName=" + fileName
+                    + ", fileType=" + fileType
+                    + ", parserCode=" + parserCode
+                    + ", bytesLength=" + (bytes != null ? bytes.length : 0)
+                    + ", ingestionConfig=" + ingestionConfig + "]";
+        }
+    }
 
     /**
      * 返回当前解析器支持的小写文件扩展名集合（如 {@code pdf}、{@code docx}）；

@@ -22,6 +22,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -74,7 +75,7 @@ public class SafeOutboundHttpClient implements AutoCloseable {
     private final CloseableHttpClient strictExternalClient;
     private final CloseableHttpClient controlledEndpointClient;
 
-    private record PinnedResolution(String normalizedHost, InetAddress[] addresses) {}
+    private record PinnedResolution(String normalizedHost, List<InetAddress> addresses) {}
 
     /**
      * 使用默认系统 DNS 解析器构造安全出站 HTTP 客户端。
@@ -226,7 +227,7 @@ public class SafeOutboundHttpClient implements AutoCloseable {
         }
 
         CloseableHttpClient client = request.strictExternal() ? strictExternalClient : controlledEndpointClient;
-        PINNED_RESOLUTION.set(new PinnedResolution(target.host(), target.addresses().toArray(InetAddress[]::new)));
+        PINNED_RESOLUTION.set(new PinnedResolution(target.host(), target.addresses()));
         try {
             return client.execute(httpReq, response -> {
                 HttpEntity entity = response.getEntity();
@@ -352,7 +353,7 @@ public class SafeOutboundHttpClient implements AutoCloseable {
             String normalized = UrlSafetyValidator.normalizeHost(host);
             PinnedResolution pinned = PINNED_RESOLUTION.get();
             if (pinned != null && pinned.normalizedHost().equals(normalized)) {
-                return pinned.addresses().clone();
+                return pinned.addresses().toArray(InetAddress[]::new);
             }
             return UrlSafetyValidator.resolveAndValidateHost(host, strictExternal, hostResolver);
         }

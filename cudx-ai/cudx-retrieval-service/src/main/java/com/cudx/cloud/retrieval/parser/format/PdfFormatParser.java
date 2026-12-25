@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 public class PdfFormatParser implements FormatDocumentParser {
 
     private static final Pattern PAGE_NO_NOISE_PATTERN = Pattern.compile(
-            "^(?:[-—–\\s]*\\d{1,4}[-—–\\s]*|第\\s*\\d{1,4}\\s*页(?:\\s*/\\s*共?\\s*\\d{1,4}\\s*页)?|page\\s*\\d{1,4}(?:\\s*(?:/|of)\\s*\\d{1,4})?|\\d{1,4}\\s*/\\s*\\d{1,4})$",
+            "^(?:[-—–\\s]{0,4}\\d{1,4}[-—–\\s]{0,4}|第\\s{0,2}\\d{1,4}\\s{0,2}页(?:\\s{0,2}/\\s{0,2}共?\\s{0,2}\\d{1,4}\\s{0,2}页)?|page\\s{0,2}\\d{1,4}(?:\\s{0,2}(?:/|of)\\s{0,2}\\d{1,4})?|\\d{1,4}\\s{0,2}/\\s{0,2}\\d{1,4})$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     /** 用于归一化页眉/页脚中动态变化数字（如递增页码）的正则 */
     private static final Pattern DIGIT_RUN_PATTERN = Pattern.compile("\\d+");

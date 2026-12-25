@@ -688,14 +688,53 @@ public class AgentChatServiceImpl implements AgentChatService {
             runCoordinator.completeRun(ctx.runId(), status, errorMessage);
     }
 
-    private record StreamChunkAccumulator(
-            ThinkingStreamParser parser,
-            long[] turnPromptTokens,
-            long[] turnCompletionTokens,
-            long[] turnCachedTokens,
-            long[] lastChunkUsageSig,
-            boolean[] thinkingStarted
-    ) {}
+    private static final class StreamChunkAccumulator {
+        private final ThinkingStreamParser parser;
+        private final long[] turnPromptTokens;
+        private final long[] turnCompletionTokens;
+        private final long[] turnCachedTokens;
+        private final long[] lastChunkUsageSig;
+        private final boolean[] thinkingStarted;
+
+        private StreamChunkAccumulator(
+                ThinkingStreamParser parser,
+                long[] turnPromptTokens,
+                long[] turnCompletionTokens,
+                long[] turnCachedTokens,
+                long[] lastChunkUsageSig,
+                boolean[] thinkingStarted) {
+            this.parser = parser;
+            this.turnPromptTokens = turnPromptTokens;
+            this.turnCompletionTokens = turnCompletionTokens;
+            this.turnCachedTokens = turnCachedTokens;
+            this.lastChunkUsageSig = lastChunkUsageSig;
+            this.thinkingStarted = thinkingStarted;
+        }
+
+        private ThinkingStreamParser parser() {
+            return parser;
+        }
+
+        private long[] turnPromptTokens() {
+            return turnPromptTokens;
+        }
+
+        private long[] turnCompletionTokens() {
+            return turnCompletionTokens;
+        }
+
+        private long[] turnCachedTokens() {
+            return turnCachedTokens;
+        }
+
+        private long[] lastChunkUsageSig() {
+            return lastChunkUsageSig;
+        }
+
+        private boolean[] thinkingStarted() {
+            return thinkingStarted;
+        }
+    }
 
     private record InitialAckSpec(
             SseEmitter emitter,

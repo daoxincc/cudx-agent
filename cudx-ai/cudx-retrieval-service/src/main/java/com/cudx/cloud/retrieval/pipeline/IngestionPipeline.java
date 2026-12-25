@@ -19,10 +19,12 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -69,7 +71,51 @@ public class IngestionPipeline {
             int chunkSize,
             int chunkOverlap,
             KbIngestionConfig ingestionConfig
-    ) {}
+    ) {
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof IngestCommand other)) {
+                return false;
+            }
+            return chunkSize == other.chunkSize
+                    && chunkOverlap == other.chunkOverlap
+                    && Objects.equals(tenantId, other.tenantId)
+                    && Objects.equals(ownerOrgId, other.ownerOrgId)
+                    && Objects.equals(kbId, other.kbId)
+                    && Objects.equals(docId, other.docId)
+                    && Objects.equals(sessionId, other.sessionId)
+                    && Objects.equals(embeddingModelId, other.embeddingModelId)
+                    && Objects.equals(fileName, other.fileName)
+                    && Objects.equals(fileType, other.fileType)
+                    && Arrays.equals(bytes, other.bytes)
+                    && chunkStrategy == other.chunkStrategy
+                    && Objects.equals(chunkDelimiter, other.chunkDelimiter)
+                    && Objects.equals(ingestionConfig, other.ingestionConfig);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(tenantId, ownerOrgId, kbId, docId, sessionId, embeddingModelId,
+                    fileName, fileType, chunkStrategy, chunkDelimiter, chunkSize, chunkOverlap, ingestionConfig);
+            return 31 * result + Arrays.hashCode(bytes);
+        }
+
+        @Override
+        public String toString() {
+            return "IngestCommand[tenantId=" + tenantId
+                    + ", kbId=" + kbId
+                    + ", docId=" + docId
+                    + ", fileName=" + fileName
+                    + ", fileType=" + fileType
+                    + ", bytesLength=" + (bytes != null ? bytes.length : 0)
+                    + ", chunkStrategy=" + chunkStrategy
+                    + ", chunkSize=" + chunkSize
+                    + ", chunkOverlap=" + chunkOverlap + "]";
+        }
+    }
 
     /**
      * 离线文档摄取执行结果摘要。

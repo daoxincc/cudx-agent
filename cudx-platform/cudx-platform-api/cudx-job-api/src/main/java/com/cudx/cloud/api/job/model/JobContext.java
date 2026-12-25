@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 定时任务执行上下文。
@@ -25,6 +26,7 @@ public class JobContext {
     private final int shardTotal;
     private final String traceId;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final ReentrantLock logLock = new ReentrantLock();
     private final StringBuilder logBuffer = new StringBuilder();
 
     /**
@@ -100,24 +102,29 @@ public class JobContext {
     }
 
     /**
-     * 追加一条带时间戳的执行日志（支持 SLF4J 风格的 {@code {}} 占位符）。
+     * 追加一条带时间戳的执行日志（支持 SLF4J 风格的 {@code {}} 占位符，使用 {@link ReentrantLock} 避免虚拟线程 pinning）。
      *
      * @param pattern 日志模板
      * @param args    模板参数
      */
-    public synchronized void log(String pattern, Object... args) {
-        if (logBuffer.length() >= MAX_LOG_CHARS) {
-            return;
-        }
-        String formatted = formatMessage(pattern, args);
-        logBuffer.append('[')
-                .append(OffsetDateTime.now().format(LOG_TIME_FMT))
-                .append("] ")
-                .append(formatted)
-                .append('\n');
-        if (logBuffer.length() > MAX_LOG_CHARS) {
-            logBuffer.setLength(MAX_LOG_CHARS);
-            logBuffer.append("\n... [日志已截断]");
+    public void log(String pattern, Object... args) {
+        logLock.lock();
+        try {
+            if (logBuffer.length() >= MAX_LOG_CHARS) {
+                return;
+            }
+            String formatted = formatMessage(pattern, args);
+            logBuffer.append('[')
+                    .append(OffsetDateTime.now().format(LOG_TIME_FMT))
+                    .append("] ")
+                    .append(formatted)
+                    .append('\n');
+            if (logBuffer.length() > MAX_LOG_CHARS) {
+                logBuffer.setLength(MAX_LOG_CHARS);
+                logBuffer.append("\n... [日志已截断]");
+            }
+        } finally {
+            logLock.unlock();
         }
     }
 
@@ -126,8 +133,13 @@ public class JobContext {
      *
      * @return 日志内容
      */
-    public synchronized String getLogContent() {
-        return logBuffer.toString();
+    public String getLogContent() {
+        logLock.lock();
+        try {
+            return logBuffer.toString();
+        } finally {
+            logLock.unlock();
+        }
     }
 
     private String formatMessage(String pattern, Object... args) {
