@@ -178,6 +178,8 @@ export interface StartEvalRunPayload {
   keywordWeight?: number
   minScoreThreshold?: number
   adjacentWindow?: number
+  rerankTopN?: number
+  maxChunksPerDoc?: number
 }
 
 export interface ReviewEvalResultPayload {

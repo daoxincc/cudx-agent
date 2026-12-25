@@ -39,7 +39,9 @@ const form = reactive({
   vectorWeight: 0.7,
   keywordWeight: 0.3,
   minScoreThreshold: 0.25,
-  adjacentWindow: 0
+  adjacentWindow: 0,
+  rerankTopN: 20,
+  maxChunksPerDoc: 1
 })
 
 const rules: FormRules = {
@@ -67,6 +69,8 @@ function syncKbDefaults(kbId: string) {
   form.keywordWeight = cfg?.keywordWeight ?? 0.3
   form.minScoreThreshold = cfg?.minScoreThreshold ?? 0.25
   form.adjacentWindow = cfg?.adjacentWindow ?? 0
+  form.rerankTopN = cfg?.rerankTopN ?? 20
+  form.maxChunksPerDoc = cfg?.maxChunksPerDoc ?? 1
 }
 
 async function handleConfirm() {
@@ -87,7 +91,9 @@ async function handleConfirm() {
             vectorWeight: form.vectorWeight,
             keywordWeight: form.keywordWeight,
             minScoreThreshold: form.minScoreThreshold,
-            adjacentWindow: form.adjacentWindow
+            adjacentWindow: form.adjacentWindow,
+            rerankTopN: form.rerankTopN,
+            maxChunksPerDoc: form.maxChunksPerDoc
           }
         : {})
     })
@@ -145,6 +151,12 @@ async function handleConfirm() {
         </el-form-item>
         <el-form-item label="邻接扩展窗口">
           <el-input-number v-model="form.adjacentWindow" :min="0" :max="2" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="精排候选池 Top-N">
+          <el-input-number v-model="form.rerankTopN" :min="0" :max="50" :step="5" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="单文档主切片配额">
+          <el-input-number v-model="form.maxChunksPerDoc" :min="0" :max="10" :step="1" style="width: 100%" />
         </el-form-item>
       </template>
     </el-form>

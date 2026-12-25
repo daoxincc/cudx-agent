@@ -309,14 +309,17 @@ public class RagEvalServiceImpl implements RagEvalService {
         }
 
         KbRetrievalConfig baseCfg = parseRetrievalConfig(kb.getRetrievalConfig());
+        int topK = req.topK() != null && req.topK() > 0 ? Math.min(req.topK(), 50) : RagEvalConstants.DEFAULT_EVAL_TOP_K;
         KbRetrievalConfig effectiveCfg = new KbRetrievalConfig(
                 req.vectorWeight() != null ? req.vectorWeight() : baseCfg.resolvedVectorWeight(),
                 req.keywordWeight() != null ? req.keywordWeight() : baseCfg.resolvedKeywordWeight(),
                 req.minScoreThreshold() != null ? req.minScoreThreshold() : baseCfg.resolvedMinScoreThreshold(),
                 req.adjacentWindow() != null ? req.adjacentWindow() : baseCfg.resolvedAdjacentWindow(),
-                req.enableRerank() != null ? req.enableRerank() : baseCfg.rerankEnabled()
+                req.enableRerank() != null ? req.enableRerank() : baseCfg.rerankEnabled(),
+                topK,
+                req.rerankTopN() != null ? req.rerankTopN() : baseCfg.rerankTopN(),
+                req.maxChunksPerDoc() != null ? req.maxChunksPerDoc() : baseCfg.maxChunksPerDoc()
         );
-        int topK = req.topK() != null && req.topK() > 0 ? Math.min(req.topK(), 50) : RagEvalConstants.DEFAULT_EVAL_TOP_K;
         int traceTopN = req.traceTopN() != null && req.traceTopN() > 0
                 ? Math.max(RagEvalConstants.MIN_TRACE_TOP_N, Math.min(req.traceTopN(), RagEvalConstants.MAX_TRACE_TOP_N))
                 : RagEvalConstants.DEFAULT_TRACE_TOP_N;
@@ -331,6 +334,8 @@ public class RagEvalServiceImpl implements RagEvalService {
         configSnapshot.put("chunkOverlap", kb.getChunkOverlap());
         configSnapshot.put("topK", topK);
         configSnapshot.put("traceTopN", traceTopN);
+        configSnapshot.put("rerankTopN", effectiveCfg.resolvedRerankTopN(topK));
+        configSnapshot.put("maxChunksPerDoc", effectiveCfg.resolvedMaxChunksPerDoc());
         configSnapshot.put("enableRerank", effectiveCfg.rerankEnabled());
         configSnapshot.put("vectorWeight", effectiveCfg.resolvedVectorWeight());
         configSnapshot.put("keywordWeight", effectiveCfg.resolvedKeywordWeight());
@@ -602,7 +607,9 @@ public class RagEvalServiceImpl implements RagEvalService {
         Semaphore semaphore = new Semaphore(RagEvalConstants.EVAL_CONCURRENCY);
         AtomicInteger completed = new AtomicInteger(0);
         Map<UUID, KnowledgeBaseEntity> kbMap = Collections.singletonMap(ctx.kb().getId(), ctx.kb());
-        int candidateLimit = Math.max(RagEvalConstants.MIN_EVAL_CANDIDATE_LIMIT, Math.max(ctx.topK() * 3, ctx.traceTopN() * 2));
+        int rerankPool = ctx.retrievalConfig().resolvedRerankTopN(ctx.topK());
+        int candidateLimit = Math.max(RagEvalConstants.MIN_EVAL_CANDIDATE_LIMIT,
+                Math.max(rerankPool, Math.max(ctx.topK() * 3, ctx.traceTopN() * 2)));
 
         try {
             List<CompletableFuture<Void>> futures = new ArrayList<>(ctx.queries().size());

@@ -64,6 +64,24 @@ class DocumentDiversityPostProcessorTest {
         assertEquals(List.of("c1", "c2", "c3"), output.stream().map(ScoredChunk::getChunkId).toList());
     }
 
+    @Test
+    void shouldRespectConfiguredMaxChunksPerDocAndUnlimitedZero() {
+        List<ScoredChunk> input = List.of(
+                chunk("c1", "doc-A", 0.99, "片段1"),
+                chunk("c2", "doc-A", 0.98, "片段2"),
+                chunk("c3", "doc-A", 0.97, "片段3"),
+                chunk("c4", "doc-B", 0.95, "片段4")
+        );
+
+        KbRetrievalConfig capTwo = new KbRetrievalConfig(0.75, 0.25, 0.0, 0, true, 5, 20, 2);
+        List<ScoredChunk> outCapTwo = processor.process(input, dummyContext(3, capTwo));
+        assertEquals(List.of("c1", "c2", "c4", "c3"), outCapTwo.stream().map(ScoredChunk::getChunkId).toList());
+
+        KbRetrievalConfig unlimited = new KbRetrievalConfig(0.75, 0.25, 0.0, 0, true, 5, 20, 0);
+        List<ScoredChunk> outUnlimited = processor.process(input, dummyContext(3, unlimited));
+        assertEquals(List.of("c1", "c2", "c3", "c4"), outUnlimited.stream().map(ScoredChunk::getChunkId).toList());
+    }
+
     private ScoredChunk chunk(String chunkId, String docId, double score, String content) {
         ScoredChunk c = new ScoredChunk();
         c.setChunkId(chunkId);
@@ -76,10 +94,14 @@ class DocumentDiversityPostProcessorTest {
     }
 
     private RetrievalContext dummyContext(int topK) {
+        return dummyContext(topK, KbRetrievalConfig.defaults());
+    }
+
+    private RetrievalContext dummyContext(int topK, KbRetrievalConfig cfg) {
         UserContext user = new UserContext("default", "u1", "tester", Set.of("ADMIN"), Set.of(), true);
         return new RetrievalContext(
                 user, "测试查询", List.of(), List.of(), null, Map.of(),
-                KbRetrievalConfig.defaults(), topK, topK * 3, true, null, null
+                cfg, topK, topK * 3, true, null, null
         );
     }
 }

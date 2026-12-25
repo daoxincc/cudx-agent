@@ -86,6 +86,10 @@ public final class RagConstants {
     public static final int DEFAULT_TOP_K = 5;
     /** 允许的最大 TopK 上限 */
     public static final int MAX_TOP_K = 20;
+    /** 默认精排候选池大小（Rerank TopN） */
+    public static final int DEFAULT_RERANK_TOP_N = 20;
+    /** 允许的最大精排候选池上限（Rerank TopN） */
+    public static final int MAX_RERANK_TOP_N = 50;
     /** 召回候选池最小条数 */
     public static final int MIN_CANDIDATE_LIMIT = 12;
     /** 召回候选池倍率 */
@@ -127,6 +131,8 @@ public final class RagConstants {
     public static final String POST_PROCESSOR_DOC_DIVERSITY = "DOC_DIVERSITY";
     /** 多样性重排第一轮单文档主切片默认配额 */
     public static final int DIVERSITY_PRIMARY_PER_DOC = 1;
+    /** 单文档主切片配额允许的最大配置上限（0 表示不限制） */
+    public static final int MAX_CHUNKS_PER_DOC_CAP = 10;
     /** 触发多样性重排处理的最小候选池大小 */
     public static final int DIVERSITY_MIN_CANDIDATES = 2;
 }

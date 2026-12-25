@@ -62,13 +62,15 @@ public final class RagEvalRequests {
      * @param datasetId         评测集 ID
      * @param kbId              目标知识库 ID（可选，默认取评测集绑定知识库）
      * @param runName           实验名称（可选，默认自动生成）
-     * @param topK              最终评估截断 Top-K（默认 10）
+     * @param topK              最终评估截断 Top-K（默认取知识库配置或 10）
      * @param traceTopN         采样保存的候选条数（默认 20，最大 50）
      * @param enableRerank      是否启用精排（可覆写）
      * @param vectorWeight      向量路融合权重（可覆写）
      * @param keywordWeight     词法路融合权重（可覆写）
      * @param minScoreThreshold 相关性过滤阈值（可覆写）
      * @param adjacentWindow    邻接上下文扩展窗口（可覆写）
+     * @param rerankTopN        精排候选池大小 Top-N（可覆写，0 表示自动）
+     * @param maxChunksPerDoc   单文档主切片配额（可覆写，0 表示不限）
      */
     public record StartEvalRunRequest(
             UUID datasetId,
@@ -80,7 +82,9 @@ public final class RagEvalRequests {
             Double vectorWeight,
             Double keywordWeight,
             Double minScoreThreshold,
-            Integer adjacentWindow
+            Integer adjacentWindow,
+            Integer rerankTopN,
+            Integer maxChunksPerDoc
     ) {}
 
     /**

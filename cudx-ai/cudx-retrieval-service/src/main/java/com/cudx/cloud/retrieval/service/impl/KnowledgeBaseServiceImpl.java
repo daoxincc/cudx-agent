@@ -607,9 +607,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             return Map.of("items", List.of(), "metrics", Map.of("totalMs", 0L));
         }
 
-        int limit = Math.max(1, Math.min(req.topK(), RagConstants.MAX_TOP_K));
-        int candidateLimit = Math.max(limit * RagConstants.CANDIDATE_POOL_MULTIPLIER, RagConstants.MIN_CANDIDATE_LIMIT);
-
         // 加载已授权知识库实体以支持异构向量分组、动态精排模型路由及默认检索参数读取
         Map<UUID, KnowledgeBaseEntity> authorizedKbMap = loadAuthorizedKbMap(scope.kbIds(), ctx.tenantId());
         KnowledgeBaseEntity primaryKb = scope.kbIds().size() == 1 ? authorizedKbMap.get(scope.kbIds().getFirst()) : null;
@@ -617,13 +614,22 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 ? parseRetrievalConfig(primaryKb.getRetrievalConfig())
                 : KbRetrievalConfig.defaults();
 
+        int rawTopK = req.topK() > 0 ? req.topK() : baseCfg.resolvedDefaultTopK();
+        int limit = Math.max(1, Math.min(rawTopK, RagConstants.MAX_TOP_K));
         boolean enableRerank = req.enableRerank() != null ? req.enableRerank() : baseCfg.rerankEnabled();
         KbRetrievalConfig effectiveCfg = new KbRetrievalConfig(
                 req.vectorWeight() != null ? req.vectorWeight() : baseCfg.resolvedVectorWeight(),
                 req.keywordWeight() != null ? req.keywordWeight() : baseCfg.resolvedKeywordWeight(),
                 req.minScoreThreshold() != null ? req.minScoreThreshold() : baseCfg.resolvedMinScoreThreshold(),
                 req.adjacentWindow() != null ? req.adjacentWindow() : baseCfg.resolvedAdjacentWindow(),
-                enableRerank
+                enableRerank,
+                limit,
+                baseCfg.rerankTopN(),
+                baseCfg.maxChunksPerDoc()
+        );
+        int candidateLimit = Math.max(
+                effectiveCfg.resolvedRerankTopN(limit),
+                Math.max(limit * RagConstants.CANDIDATE_POOL_MULTIPLIER, RagConstants.MIN_CANDIDATE_LIMIT)
         );
         UUID rerankModelId = resolveRerankModelId(scope.kbIds(), authorizedKbMap);
 

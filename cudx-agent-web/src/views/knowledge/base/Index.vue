@@ -47,7 +47,10 @@ const chunkConfig = reactive<KbChunkConfigState>({
   vectorWeight: 0.65,
   minScoreThreshold: 0,
   adjacentWindow: 0,
-  defaultEnableRerank: false
+  defaultEnableRerank: false,
+  defaultTopK: 5,
+  rerankTopN: 20,
+  maxChunksPerDoc: 1
 })
 
 function syncConfigFromKb(target: KnowledgeBase) {
@@ -66,6 +69,9 @@ function syncConfigFromKb(target: KnowledgeBase) {
   chunkConfig.minScoreThreshold = ret.minScoreThreshold ?? 0
   chunkConfig.adjacentWindow = ret.adjacentWindow ?? 0
   chunkConfig.defaultEnableRerank = ret.enableRerank ?? false
+  chunkConfig.defaultTopK = ret.defaultTopK ?? 5
+  chunkConfig.rerankTopN = ret.rerankTopN ?? 20
+  chunkConfig.maxChunksPerDoc = ret.maxChunksPerDoc ?? 1
 }
 
 async function refreshKbs() {
@@ -121,7 +127,10 @@ async function handleSaveKbChunkConfig() {
         keywordWeight,
         minScoreThreshold: chunkConfig.minScoreThreshold,
         adjacentWindow: chunkConfig.adjacentWindow,
-        enableRerank: chunkConfig.defaultEnableRerank
+        enableRerank: chunkConfig.defaultEnableRerank,
+        defaultTopK: chunkConfig.defaultTopK,
+        rerankTopN: chunkConfig.rerankTopN,
+        maxChunksPerDoc: chunkConfig.maxChunksPerDoc
       }
     })
     await refreshKbs()

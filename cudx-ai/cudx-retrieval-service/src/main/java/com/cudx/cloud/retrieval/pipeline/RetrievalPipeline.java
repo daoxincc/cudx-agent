@@ -155,7 +155,10 @@ public class RetrievalPipeline {
                 routePlan.effectiveKeywordWeight(),
                 rawCfg.minScoreThreshold(),
                 rawCfg.adjacentWindow(),
-                rawCfg.enableRerank()
+                rawCfg.enableRerank(),
+                rawCfg.defaultTopK(),
+                rawCfg.rerankTopN(),
+                rawCfg.maxChunksPerDoc()
         );
         boolean effectiveEnableRerank = context.enableRerank() && !routePlan.skipRerank();
         List<String> recallQueries = (routePlan.subQueries() != null && !routePlan.subQueries().isEmpty())
@@ -222,10 +225,14 @@ public class RetrievalPipeline {
         // 4. 可选动态模型精排（优先使用知识库 rerank_model_id 或租户默认 RERANK 模型）
         long rerankMs = 0L;
         boolean rerankApplied = false;
+        int rerankPoolSize = 0;
         String rerankMessage = routePlan.skipRerank() && context.enableRerank() ? routePlan.routeReason() : "";
         if (effectiveEnableRerank && !candidates.isEmpty()) {
             long t0 = System.currentTimeMillis();
-            int poolSize = Math.min(candidates.size(), Math.max(context.candidateLimit(), traceTopN));
+            int configuredPool = effectiveCfg.resolvedRerankTopN(context.topK());
+            int targetPool = collectTrace ? Math.max(configuredPool, traceTopN) : configuredPool;
+            int poolSize = Math.min(candidates.size(), targetPool);
+            rerankPoolSize = poolSize;
             List<ScoredChunk> rerankPool = new ArrayList<>(candidates.subList(0, poolSize));
             try {
                 List<String> docs = rerankPool.stream().map(ScoredChunk::effectiveContent).toList();
@@ -276,6 +283,8 @@ public class RetrievalPipeline {
         metrics.put("keywordMs", keywordMs);
         metrics.put("rerankMs", rerankMs);
         metrics.put("rerankApplied", rerankApplied);
+        metrics.put("rerankPoolSize", rerankPoolSize);
+        metrics.put("maxChunksPerDoc", effectiveCfg.resolvedMaxChunksPerDoc());
         metrics.put("rerankMessage", rerankMessage);
         metrics.put("vectorHits", vectorHits);
         metrics.put("keywordHits", keywordHits);

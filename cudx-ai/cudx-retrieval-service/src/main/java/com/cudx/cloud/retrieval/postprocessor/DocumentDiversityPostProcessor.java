@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.postprocessor;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
 import com.cudx.cloud.retrieval.model.ScoredChunk;
@@ -39,6 +40,13 @@ public class DocumentDiversityPostProcessor implements RetrievalPostProcessor {
         if (candidates == null || candidates.size() <= RagConstants.DIVERSITY_MIN_CANDIDATES) {
             return candidates == null ? List.of() : candidates;
         }
+        KbRetrievalConfig cfg = context != null && context.retrievalConfig() != null
+                ? context.retrievalConfig()
+                : KbRetrievalConfig.defaults();
+        int maxPerDoc = cfg.resolvedMaxChunksPerDoc();
+        if (maxPerDoc <= 0) {
+            return candidates;
+        }
 
         List<ScoredChunk> primary = new ArrayList<>(candidates.size());
         List<ScoredChunk> overflow = new ArrayList<>();
@@ -47,7 +55,7 @@ public class DocumentDiversityPostProcessor implements RetrievalPostProcessor {
         for (ScoredChunk chunk : candidates) {
             String docKey = resolveDocKey(chunk);
             int existingCount = docCounts.getOrDefault(docKey, 0);
-            if (existingCount < RagConstants.DIVERSITY_PRIMARY_PER_DOC) {
+            if (existingCount < maxPerDoc) {
                 primary.add(chunk);
                 docCounts.put(docKey, existingCount + 1);
             } else {

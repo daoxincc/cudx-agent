@@ -18,6 +18,9 @@ export interface KbChunkConfigState {
   minScoreThreshold: number
   adjacentWindow: number
   defaultEnableRerank: boolean
+  defaultTopK: number
+  rerankTopN: number
+  maxChunksPerDoc: number
 }
 
 defineProps<{
@@ -151,6 +154,45 @@ const emit = defineEmits<{
             <el-switch v-model="config.defaultEnableRerank" active-text="开启" inactive-text="关闭" />
           </div>
         </div>
+
+        <div class="strategy-grid strategy-grid--3">
+          <div class="strategy-field">
+            <label class="strategy-label">默认返回条数（Top-K）</label>
+            <el-input-number
+              v-model="config.defaultTopK"
+              :min="1"
+              :max="20"
+              :step="1"
+              controls-position="right"
+              style="width: 100%"
+            />
+            <span class="strategy-field__tip">未显式传参时生效（1~20）</span>
+          </div>
+          <div class="strategy-field">
+            <label class="strategy-label">精排候选池（Top-N）</label>
+            <el-input-number
+              v-model="config.rerankTopN"
+              :min="0"
+              :max="50"
+              :step="5"
+              controls-position="right"
+              style="width: 100%"
+            />
+            <span class="strategy-field__tip">0 表示按 Top-K 自动计算，最大 50</span>
+          </div>
+          <div class="strategy-field">
+            <label class="strategy-label">单文档主切片配额</label>
+            <el-input-number
+              v-model="config.maxChunksPerDoc"
+              :min="0"
+              :max="10"
+              :step="1"
+              controls-position="right"
+              style="width: 100%"
+            />
+            <span class="strategy-field__tip">0 表示不限；多文档库建议设 1 提升多样性</span>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -240,6 +282,12 @@ const emit = defineEmits<{
   font-size: 12.5px;
   font-weight: 500;
   color: #334155;
+}
+
+.strategy-field__tip {
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.4;
 }
 
 .strategy-switches {

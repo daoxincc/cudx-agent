@@ -13,6 +13,9 @@ export interface KbRetrievalConfig {
   minScoreThreshold?: number
   adjacentWindow?: number
   enableRerank?: boolean
+  defaultTopK?: number
+  rerankTopN?: number
+  maxChunksPerDoc?: number
 }
 
 export interface RagCapabilityDescriptor {
