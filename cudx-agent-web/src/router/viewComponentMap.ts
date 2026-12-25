@@ -12,6 +12,7 @@ export interface ViewComponentOption {
 export const VIEW_COMPONENT_MAP: Record<string, () => Promise<RouteComponent>> = {
   ChatView: () => import('@/views/agent/chat/Index.vue'),
   KbView: () => import('@/views/knowledge/base/Index.vue'),
+  KbEvalView: () => import('@/views/knowledge/eval/Index.vue'),
   SkillsView: () => import('@/views/agent/skills/Index.vue'),
   ModelsView: () => import('@/views/model/provider/Index.vue'),
   AgentAppsView: () => import('@/views/agent/apps/Index.vue'),
@@ -46,6 +47,7 @@ export const VIEW_COMPONENT_OPTIONS: ViewComponentOption[] = [
   { label: 'Layout（目录容器）', value: 'Layout' },
   { label: 'ChatView（对话工作台）', value: 'ChatView' },
   { label: 'KbView（知识库管理）', value: 'KbView' },
+  { label: 'KbEvalView（检索评测与归因）', value: 'KbEvalView' },
   { label: 'SkillsView（技能中心）', value: 'SkillsView' },
   { label: 'ModelsView（模型管理）', value: 'ModelsView' },
   { label: 'AgentAppsView（Agent 应用管理）', value: 'AgentAppsView' },

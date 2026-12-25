@@ -648,6 +648,101 @@ UPDATE retrieval.document_chunk
 SET embedding_dim = vector_dims(embedding)
 WHERE embedding IS NOT NULL AND embedding_dim IS NULL;
 
+-- 4.1 RAG 检索评测集、Query 标注、实验运行批次与 Top-20 候选归因明细（无物理外键）
+CREATE TABLE IF NOT EXISTS retrieval.rag_eval_dataset (
+    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id          UUID,
+    user_id         VARCHAR(64)  NOT NULL DEFAULT 'system',
+    kb_id           UUID         NOT NULL,
+    name            VARCHAR(128) NOT NULL,
+    description     TEXT         NOT NULL DEFAULT '',
+    query_count     INT          NOT NULL DEFAULT 0,
+    ood_count       INT          NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_eval_dataset_tenant_kb
+    ON retrieval.rag_eval_dataset (tenant_id, kb_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS retrieval.rag_eval_query (
+    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+    dataset_id      UUID         NOT NULL,
+    query_text      TEXT         NOT NULL,
+    is_ood          BOOLEAN      NOT NULL DEFAULT FALSE,
+    gold_doc_ids    JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    gold_doc_names  JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    gold_chunk_ids  JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    tags            JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    remark          TEXT         NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_eval_query_dataset
+    ON retrieval.rag_eval_query (tenant_id, dataset_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS retrieval.rag_eval_run (
+    id               UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id        VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id           UUID,
+    user_id          VARCHAR(64)  NOT NULL DEFAULT 'system',
+    dataset_id       UUID         NOT NULL,
+    kb_id            UUID         NOT NULL,
+    run_name         VARCHAR(128) NOT NULL,
+    status           VARCHAR(32)  NOT NULL DEFAULT 'PENDING', -- PENDING / RUNNING / COMPLETED / CANCELLED / FAILED
+    total_count      INT          NOT NULL DEFAULT 0,
+    completed_count  INT          NOT NULL DEFAULT 0,
+    trace_top_n      INT          NOT NULL DEFAULT 20,
+    config_snapshot  JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    summary_metrics  JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    error_message    TEXT         NOT NULL DEFAULT '',
+    started_at       TIMESTAMPTZ,
+    finished_at      TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_eval_run_tenant_dataset
+    ON retrieval.rag_eval_run (tenant_id, dataset_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rag_eval_run_tenant_kb
+    ON retrieval.rag_eval_run (tenant_id, kb_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS retrieval.rag_eval_result (
+    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+    run_id            UUID         NOT NULL,
+    dataset_id        UUID         NOT NULL,
+    query_id          UUID         NOT NULL,
+    query_text        TEXT         NOT NULL,
+    is_ood            BOOLEAN      NOT NULL DEFAULT FALSE,
+    gold_doc_ids      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    gold_doc_names    JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    hit_at_1          DOUBLE PRECISION NOT NULL DEFAULT 0,
+    hit_at_5          DOUBLE PRECISION NOT NULL DEFAULT 0,
+    recall_at_10      DOUBLE PRECISION NOT NULL DEFAULT 0,
+    mrr_at_10         DOUBLE PRECISION NOT NULL DEFAULT 0,
+    ndcg_at_10        DOUBLE PRECISION NOT NULL DEFAULT 0,
+    ood_rejected      BOOLEAN,
+    latency_ms        BIGINT       NOT NULL DEFAULT 0,
+    auto_error_type   VARCHAR(32)  NOT NULL DEFAULT 'PASS',
+    human_error_type  VARCHAR(32),
+    human_note        TEXT         NOT NULL DEFAULT '',
+    reviewed          BOOLEAN      NOT NULL DEFAULT FALSE,
+    route_metrics     JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    gold_trace        JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    top_candidates    JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_eval_result_run_error
+    ON retrieval.rag_eval_result (tenant_id, run_id, auto_error_type, reviewed);
+CREATE INDEX IF NOT EXISTS idx_rag_eval_result_run_query
+    ON retrieval.rag_eval_result (tenant_id, run_id, query_id);
+
 -- =====================================================================
 -- 5. audit_center（数据变更审计、Agent 全链路轨迹、实时告警、冷热归档）
 -- =====================================================================
@@ -2142,6 +2237,48 @@ INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 SELECT 'default', 'ADMIN', perm_code
 FROM system_admin.sys_permission
 WHERE perm_code = 'menu:audit:trace-monitor'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- RAG 检索评测与归因数据字典及菜单权限种子
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000058', 'default', 'rag_eval_run_status', '评测实验状态', 'ACTIVE', TRUE, 'RAG 检索评测实验异步运行状态', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000059', 'default', 'rag_eval_error_type', '检索归因类型', 'ACTIVE', TRUE, 'RAG 单条 Query 检索错误分析归因分类', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000581', 'default', 'rag_eval_run_status', '排队中', 'PENDING',   'info',    FALSE, 10, 'ACTIVE', '等待评测执行器调度', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000582', 'default', 'rag_eval_run_status', '评测中', 'RUNNING',   'primary', FALSE, 20, 'ACTIVE', '正在批量执行检索采样与指标计算', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000583', 'default', 'rag_eval_run_status', '已完成', 'COMPLETED', 'success', FALSE, 30, 'ACTIVE', '全部 Query 评测完成', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000584', 'default', 'rag_eval_run_status', '已取消', 'CANCELLED', 'warning', FALSE, 40, 'ACTIVE', '人工主动中止评测任务', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000585', 'default', 'rag_eval_run_status', '失败',   'FAILED',    'danger',  FALSE, 50, 'ACTIVE', '评测运行过程中发生异常', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000591', 'default', 'rag_eval_error_type', '命中达标',     'PASS',                  'success', FALSE, 10, 'ACTIVE', '常规题命中 Top-K 或域外题正确拒答', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000592', 'default', 'rag_eval_error_type', '召回错误',     'RECALL_MISS',           'danger',  FALSE, 20, 'ACTIVE', '向量路与全文路均未召回正例', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000593', 'default', 'rag_eval_error_type', '融合截断',     'FUSION_DROP',           'warning', FALSE, 30, 'ACTIVE', '单路命中但在融合截断至 Top-20 时被挤掉', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000594', 'default', 'rag_eval_error_type', '排序错误',     'RANKING_ERROR',         'danger',  FALSE, 40, 'ACTIVE', '正例进入 Top-20 但重排后跌出 Top-K 或未进 Top-1', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000595', 'default', 'rag_eval_error_type', '阈值误杀',     'THRESHOLD_ERROR',       'warning', FALSE, 50, 'ACTIVE', '正例排在前列但低于相关性阈值被过滤', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000596', 'default', 'rag_eval_error_type', '域外误召回',   'OOD_FALSE_POSITIVE',    'danger',  FALSE, 60, 'ACTIVE', '域外拒答题高于阈值错误返回候选', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000597', 'default', 'rag_eval_error_type', '疑似标注问题', 'SUSPECTED_LABEL_NOISE', 'primary', FALSE, 70, 'ACTIVE', 'Top-3 出现高精排分负例，疑似漏标或重复文档', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000598', 'default', 'rag_eval_error_type', '确认标注问题', 'LABEL_ISSUE',           'info',    FALSE, 80, 'ACTIVE', '人工复核确认为标注错误或遗漏', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+VALUES
+    ('menu:knowledge:eval', '检索评测与归因', 'MENU',   'menu:ai',             '/knowledge/eval', 'KbEvalView', 'DataAnalysis', TRUE, 'ACTIVE', 21),
+    ('kb:eval:view',        '查看检索评测',   'BUTTON', 'menu:knowledge:eval', '',                '',           '',             TRUE, 'ACTIVE', 214),
+    ('kb:eval:manage',      '维护评测与标注', 'BUTTON', 'menu:knowledge:eval', '',                '',           '',             TRUE, 'ACTIVE', 215),
+    ('kb:eval:run',         '执行评测实验',   'BUTTON', 'menu:knowledge:eval', '',                '',           '',             TRUE, 'ACTIVE', 216)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code IN ('menu:knowledge:eval', 'kb:eval:view', 'kb:eval:manage', 'kb:eval:run')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
 COMMIT;

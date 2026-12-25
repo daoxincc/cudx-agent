@@ -4,7 +4,10 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.retrieval.client.RerankClient;
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.constant.RagEvalConstants;
 import com.cudx.cloud.retrieval.fusion.ScoreFusionStrategy;
+import com.cudx.cloud.retrieval.model.CandidateTrace;
+import com.cudx.cloud.retrieval.model.ChannelRankEntry;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
 import com.cudx.cloud.retrieval.model.ScoredChunk;
@@ -19,9 +22,12 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +51,25 @@ public class RetrievalPipeline {
     public record RetrievalResult(
             List<ScoredChunk> hits,
             Map<String, Object> metrics
+    ) {}
+
+    /**
+     * 含全链路采样追踪的检索执行结果（供评测与错误分析使用）。
+     *
+     * @param hits           最终命中的候选切片列表（已按阈值与 topK 截断）
+     * @param metrics        分阶段耗时与路由诊断指标
+     * @param topCandidates  精排后（阈值过滤前）采样保存的 Top-N 候选明细
+     * @param vectorChannel  向量单路召回排名索引
+     * @param lexicalChannel 词法单路召回排名索引
+     * @param fusedChannel   多路融合阶段排名索引
+     */
+    public record TraceRetrievalResult(
+            List<ScoredChunk> hits,
+            Map<String, Object> metrics,
+            List<CandidateTrace> topCandidates,
+            List<ChannelRankEntry> vectorChannel,
+            List<ChannelRankEntry> lexicalChannel,
+            List<ChannelRankEntry> fusedChannel
     ) {}
 
     private final List<Retriever> retrievers;
@@ -100,6 +125,25 @@ public class RetrievalPipeline {
      * @return 命中候选与诊断指标
      */
     public RetrievalResult execute(RetrievalContext context) {
+        TraceRetrievalResult traced = executeInternal(context, false, 0);
+        return new RetrievalResult(traced.hits(), traced.metrics());
+    }
+
+    /**
+     * 执行完整检索并采集 Top-N 候选全链路打分与各单路排名索引（用于 RAG 评测与错误分析）。
+     *
+     * @param context   在线检索上下文
+     * @param traceTopN 采样保存的候选条数上限（默认 20）
+     * @return 包含全链路采样快照与各单路排名索引的检索结果
+     */
+    public TraceRetrievalResult executeWithTrace(RetrievalContext context, int traceTopN) {
+        int safeTopN = Math.max(RagEvalConstants.MIN_TRACE_TOP_N,
+                Math.min(traceTopN > 0 ? traceTopN : RagEvalConstants.DEFAULT_TRACE_TOP_N, RagEvalConstants.MAX_TRACE_TOP_N));
+        return executeInternal(context, true, safeTopN);
+    }
+
+    /** 统一内部执行引擎：通过 collectTrace 控制是否采集全链路候选与通道快照。 */
+    private TraceRetrievalResult executeInternal(RetrievalContext context, boolean collectTrace, int traceTopN) {
         long totalStart = System.currentTimeMillis();
         UserContext user = context.userContext();
         KbRetrievalConfig rawCfg = context.retrievalConfig() != null ? context.retrievalConfig() : KbRetrievalConfig.defaults();
@@ -160,11 +204,14 @@ public class RetrievalPipeline {
             ).reversed());
             channelResults.put(entry.getKey(), sortedChannel);
         }
-        int vectorHits = channelResults.getOrDefault(RagConstants.CHANNEL_VECTOR, List.of()).size();
-        int keywordHits = channelResults.getOrDefault(RagConstants.CHANNEL_LEXICAL, List.of()).size();
+        List<ScoredChunk> vectorList = channelResults.getOrDefault(RagConstants.CHANNEL_VECTOR, List.of());
+        List<ScoredChunk> lexicalList = channelResults.getOrDefault(RagConstants.CHANNEL_LEXICAL, List.of());
+        int vectorHits = vectorList.size();
+        int keywordHits = lexicalList.size();
 
         // 2. 置信度加权 RRF 融合
-        List<ScoredChunk> candidates = fusionStrategy.fuse(channelResults, effectiveCfg);
+        List<ScoredChunk> fusedList = fusionStrategy.fuse(channelResults, effectiveCfg);
+        List<ScoredChunk> candidates = fusedList;
 
         // 3. 精排前后处理器（父块去重等）
         RetrievalContext effectiveCtx = withSubQuery(context, context.query(), effectiveCfg);
@@ -178,7 +225,8 @@ public class RetrievalPipeline {
         String rerankMessage = routePlan.skipRerank() && context.enableRerank() ? routePlan.routeReason() : "";
         if (effectiveEnableRerank && !candidates.isEmpty()) {
             long t0 = System.currentTimeMillis();
-            List<ScoredChunk> rerankPool = new ArrayList<>(candidates.subList(0, Math.min(candidates.size(), context.candidateLimit())));
+            int poolSize = Math.min(candidates.size(), Math.max(context.candidateLimit(), traceTopN));
+            List<ScoredChunk> rerankPool = new ArrayList<>(candidates.subList(0, poolSize));
             try {
                 List<String> docs = rerankPool.stream().map(ScoredChunk::effectiveContent).toList();
                 RerankClient.RerankResult rerankResult = rerankClient.rerankDynamic(new RerankClient.RerankRequest(
@@ -211,6 +259,7 @@ public class RetrievalPipeline {
         }
 
         // 5. 精排后处理器（相关性阈值截断、邻接窗口上下文扩展等）
+        List<ScoredChunk> beforePostCandidates = collectTrace ? new ArrayList<>(candidates) : List.of();
         int beforePostCount = candidates.size();
         for (RetrievalPostProcessor processor : postRerankProcessors) {
             candidates = processor.process(candidates, effectiveCtx);
@@ -241,7 +290,109 @@ public class RetrievalPipeline {
         metrics.put("rerankSkippedByRouter", routePlan.skipRerank() && context.enableRerank());
         metrics.put("routeReason", routePlan.routeReason());
 
-        return new RetrievalResult(finalHits, metrics);
+        if (!collectTrace) {
+            return new TraceRetrievalResult(finalHits, metrics, List.of(), List.of(), List.of(), List.of());
+        }
+
+        List<ChannelRankEntry> vectorEntries = toChannelEntries(vectorList, true);
+        List<ChannelRankEntry> lexicalEntries = toChannelEntries(lexicalList, false);
+        List<ChannelRankEntry> fusedEntries = toFusedEntries(fusedList);
+        List<CandidateTrace> topTraces = buildCandidateTraces(
+                beforePostCandidates, candidates, finalHits,
+                new ChannelTraceIndex(vectorEntries, lexicalEntries, fusedEntries, traceTopN)
+        );
+        return new TraceRetrievalResult(finalHits, metrics, topTraces, vectorEntries, lexicalEntries, fusedEntries);
+    }
+
+    /** 通道排名索引聚合记录（避免辅助方法参数超限）。 */
+    private record ChannelTraceIndex(
+            List<ChannelRankEntry> vectorEntries,
+            List<ChannelRankEntry> lexicalEntries,
+            List<ChannelRankEntry> fusedEntries,
+            int traceTopN
+    ) {}
+
+    /** 构建单路召回通道的排名索引列表。 */
+    private List<ChannelRankEntry> toChannelEntries(List<ScoredChunk> list, boolean isVector) {
+        List<ChannelRankEntry> result = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            ScoredChunk c = list.get(i);
+            double score = isVector ? c.getVectorScore() : c.getKeywordScore();
+            result.add(new ChannelRankEntry(c.getDocId(), c.getFileName(), c.getChunkId(), i + 1, score));
+        }
+        return result;
+    }
+
+    /** 构建融合阶段的排名索引列表。 */
+    private List<ChannelRankEntry> toFusedEntries(List<ScoredChunk> fusedList) {
+        List<ChannelRankEntry> result = new ArrayList<>(fusedList.size());
+        for (int i = 0; i < fusedList.size(); i++) {
+            ScoredChunk c = fusedList.get(i);
+            result.add(new ChannelRankEntry(c.getDocId(), c.getFileName(), c.getChunkId(), i + 1, c.getNormalizedRrf()));
+        }
+        return result;
+    }
+
+    /** 组装 Top-N 候选全链路采样打分快照列表。 */
+    private List<CandidateTrace> buildCandidateTraces(List<ScoredChunk> beforePost,
+                                                      List<ScoredChunk> afterPost,
+                                                      List<ScoredChunk> finalHits,
+                                                      ChannelTraceIndex index) {
+        Map<String, ChannelRankEntry> vecMap = new HashMap<>(index.vectorEntries().size() * 2);
+        for (ChannelRankEntry e : index.vectorEntries()) {
+            vecMap.putIfAbsent(e.chunkId(), e);
+        }
+        Map<String, ChannelRankEntry> lexMap = new HashMap<>(index.lexicalEntries().size() * 2);
+        for (ChannelRankEntry e : index.lexicalEntries()) {
+            lexMap.putIfAbsent(e.chunkId(), e);
+        }
+        Map<String, ChannelRankEntry> fusedMap = new HashMap<>(index.fusedEntries().size() * 2);
+        for (ChannelRankEntry e : index.fusedEntries()) {
+            fusedMap.putIfAbsent(e.chunkId(), e);
+        }
+        Set<String> passedSet = new HashSet<>(afterPost.size() * 2);
+        for (ScoredChunk c : afterPost) {
+            passedSet.add(c.getChunkId());
+        }
+        Set<String> finalTopKSet = new HashSet<>(finalHits.size() * 2);
+        for (ScoredChunk c : finalHits) {
+            finalTopKSet.add(c.getChunkId());
+        }
+
+        int limit = Math.min(beforePost.size(), index.traceTopN());
+        List<CandidateTrace> traces = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            ScoredChunk c = beforePost.get(i);
+            ChannelRankEntry v = vecMap.get(c.getChunkId());
+            ChannelRankEntry l = lexMap.get(c.getChunkId());
+            ChannelRankEntry f = fusedMap.get(c.getChunkId());
+            String rawText = c.effectiveContent();
+            String snippet = rawText.length() > RagEvalConstants.CANDIDATE_SNIPPET_MAX_CHARS
+                    ? rawText.substring(0, RagEvalConstants.CANDIDATE_SNIPPET_MAX_CHARS) + "..."
+                    : rawText;
+            traces.add(new CandidateTrace(
+                    c.getChunkId(),
+                    c.getDocId(),
+                    c.getFileName(),
+                    c.getChunkIndex(),
+                    c.getHeadingPath(),
+                    snippet,
+                    v != null ? v.score() : null,
+                    v != null ? v.rank() : null,
+                    l != null ? l.score() : null,
+                    l != null ? l.rank() : null,
+                    f != null ? f.score() : c.getNormalizedRrf(),
+                    f != null ? f.rank() : null,
+                    c.getRerankScore(),
+                    c.getFinalScore(),
+                    i + 1,
+                    passedSet.contains(c.getChunkId()),
+                    finalTopKSet.contains(c.getChunkId()),
+                    RagEvalConstants.RELEVANCE_IRRELEVANT,
+                    null
+            ));
+        }
+        return traces;
     }
 
     /** 派生携带指定子查询与路由后检索配置的上下文副本。 */
