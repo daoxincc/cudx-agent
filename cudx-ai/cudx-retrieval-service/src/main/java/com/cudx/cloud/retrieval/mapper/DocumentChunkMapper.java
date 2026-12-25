@@ -255,64 +255,103 @@ public interface DocumentChunkMapper {
     List<Map<String, Object>> searchByVector(VectorSearchParam param);
 
     /**
-     * 执行多语言分词全文召回（结合 ICU 容错 {@code to_tsquery} 与三元组相似度评分，强制租户与权限隔离）。
+     * 执行多语言分词全文召回（两阶段粗精排：先走 GIN 倒排索引与轻量 {@code ts_rank} 粗筛 Top 候选，
+     * 再仅对粗筛结果执行 {@code ts_rank_cd} 与三元组 {@code word_similarity} 精排，强制租户与权限隔离）。
      *
      * @param param 关键词检索参数
      * @return 候选切片列表
      */
     @Select("""
             <script>
-            SELECT c.id::text AS chunk_id, d.id::text AS doc_id, d.file_name, c.chunk_index, c.content,
-                   COALESCE(c.chunk_type, 'STANDARD') AS chunk_type,
-                   COALESCE(c.metadata->>'chunkMode', 'STANDARD') AS chunk_mode,
-                   c.metadata->>'headingPath' AS heading_path,
-                   (c.metadata->>'pageNo')::int AS page_no,
-                   c.parent_chunk_id::text AS parent_chunk_id,
-                   (c.metadata->>'parentIndex')::int AS parent_index,
-                   COALESCE(p.content, c.metadata->>'parentContent') AS parent_content,
-                   (
-                     <choose>
-                         <when test="tsQueryExpr != null and tsQueryExpr != ''">
+            <choose>
+                <when test="tsQueryExpr != null and tsQueryExpr != ''">
+                    WITH rough AS MATERIALIZED (
+                        SELECT c.id, c.doc_id, d.file_name, c.chunk_index, c.content, c.index_content,
+                               c.chunk_type, c.metadata, c.parent_chunk_id, c.content_tsv,
+                               ts_rank(c.content_tsv, to_tsquery('simple', #{tsQueryExpr}), 32) AS rough_rank
+                        FROM retrieval.document_chunk c
+                        JOIN retrieval.document_file d ON c.doc_id = d.id
+                        WHERE c.tenant_id = #{tenantId}
+                          AND d.tenant_id = #{tenantId}
+                          AND COALESCE(c.chunk_type, 'STANDARD') &lt;&gt; 'PARENT'
+                          AND (
+                            <trim prefixOverrides="OR ">
+                                <if test="kbIds != null and kbIds.size() > 0">
+                                    OR c.kb_id IN
+                                    <foreach collection="kbIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                                </if>
+                                <if test="docIds != null and docIds.size() > 0">
+                                    OR c.doc_id IN
+                                    <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                                </if>
+                                <if test="sessionId != null">
+                                    OR (c.session_id = #{sessionId} AND d.user_id = #{userId})
+                                </if>
+                                <if test="(kbIds == null or kbIds.size() == 0) and (docIds == null or docIds.size() == 0) and sessionId == null">
+                                    1 = 0
+                                </if>
+                            </trim>
+                          )
+                          AND c.content_tsv @@ to_tsquery('simple', #{tsQueryExpr})
+                        ORDER BY rough_rank DESC
+                        LIMIT GREATEST(#{candidateLimit} * 3, 120)
+                    )
+                    SELECT c.id::text AS chunk_id, c.doc_id::text AS doc_id, c.file_name, c.chunk_index, c.content,
+                           COALESCE(c.chunk_type, 'STANDARD') AS chunk_type,
+                           COALESCE(c.metadata->>'chunkMode', 'STANDARD') AS chunk_mode,
+                           c.metadata->>'headingPath' AS heading_path,
+                           (c.metadata->>'pageNo')::int AS page_no,
+                           c.parent_chunk_id::text AS parent_chunk_id,
+                           (c.metadata->>'parentIndex')::int AS parent_index,
+                           COALESCE(p.content, c.metadata->>'parentContent') AS parent_content,
+                           (
                              ts_rank_cd(c.content_tsv, to_tsquery('simple', #{tsQueryExpr}), 32)
-                         </when>
-                         <otherwise>
-                             0.0
-                         </otherwise>
-                     </choose>
-                     + word_similarity(#{rawQuery}, COALESCE(c.index_content, c.content))
-                   ) AS kw_score
-            FROM retrieval.document_chunk c
-            JOIN retrieval.document_file d ON c.doc_id = d.id
-            LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
-            WHERE c.tenant_id = #{tenantId}
-              AND d.tenant_id = #{tenantId}
-              AND COALESCE(c.chunk_type, 'STANDARD') &lt;&gt; 'PARENT'
-              AND (
-                <trim prefixOverrides="OR ">
-                    <if test="kbIds != null and kbIds.size() > 0">
-                        OR c.kb_id IN
-                        <foreach collection="kbIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-                    </if>
-                    <if test="docIds != null and docIds.size() > 0">
-                        OR c.doc_id IN
-                        <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-                    </if>
-                    <if test="sessionId != null">
-                        OR (c.session_id = #{sessionId} AND d.user_id = #{userId})
-                    </if>
-                    <if test="(kbIds == null or kbIds.size() == 0) and (docIds == null or docIds.size() == 0) and sessionId == null">
-                        1 = 0
-                    </if>
-                </trim>
-              )
-              AND (
-                <if test="tsQueryExpr != null and tsQueryExpr != ''">
-                    c.content_tsv @@ to_tsquery('simple', #{tsQueryExpr}) OR
-                </if>
-                c.content ILIKE #{likePattern}
-              )
-            ORDER BY kw_score DESC
-            LIMIT #{candidateLimit}
+                             + word_similarity(#{rawQuery}, COALESCE(c.index_content, c.content))
+                           ) AS kw_score
+                    FROM rough c
+                    LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
+                    ORDER BY kw_score DESC
+                    LIMIT #{candidateLimit}
+                </when>
+                <otherwise>
+                    SELECT c.id::text AS chunk_id, d.id::text AS doc_id, d.file_name, c.chunk_index, c.content,
+                           COALESCE(c.chunk_type, 'STANDARD') AS chunk_type,
+                           COALESCE(c.metadata->>'chunkMode', 'STANDARD') AS chunk_mode,
+                           c.metadata->>'headingPath' AS heading_path,
+                           (c.metadata->>'pageNo')::int AS page_no,
+                           c.parent_chunk_id::text AS parent_chunk_id,
+                           (c.metadata->>'parentIndex')::int AS parent_index,
+                           COALESCE(p.content, c.metadata->>'parentContent') AS parent_content,
+                           word_similarity(#{rawQuery}, COALESCE(c.index_content, c.content)) AS kw_score
+                    FROM retrieval.document_chunk c
+                    JOIN retrieval.document_file d ON c.doc_id = d.id
+                    LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
+                    WHERE c.tenant_id = #{tenantId}
+                      AND d.tenant_id = #{tenantId}
+                      AND COALESCE(c.chunk_type, 'STANDARD') &lt;&gt; 'PARENT'
+                      AND (
+                        <trim prefixOverrides="OR ">
+                            <if test="kbIds != null and kbIds.size() > 0">
+                                OR c.kb_id IN
+                                <foreach collection="kbIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                            </if>
+                            <if test="docIds != null and docIds.size() > 0">
+                                OR c.doc_id IN
+                                <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                            </if>
+                            <if test="sessionId != null">
+                                OR (c.session_id = #{sessionId} AND d.user_id = #{userId})
+                            </if>
+                            <if test="(kbIds == null or kbIds.size() == 0) and (docIds == null or docIds.size() == 0) and sessionId == null">
+                                1 = 0
+                            </if>
+                        </trim>
+                      )
+                      AND c.content ILIKE #{likePattern}
+                    ORDER BY kw_score DESC
+                    LIMIT #{candidateLimit}
+                </otherwise>
+            </choose>
             </script>
             """)
     List<Map<String, Object>> searchByKeyword(KeywordSearchParam param);
