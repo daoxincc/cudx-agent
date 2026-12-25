@@ -1,0 +1,216 @@
+package com.cudx.cloud.audit.service.impl;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
+import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
+import com.cudx.cloud.audit.entity.AuditAlertEntity;
+import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
+import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
+import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
+import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
+import com.cudx.cloud.audit.mapper.AuditAlertMapper;
+import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
+import com.cudx.cloud.audit.mapper.AuditDataChangeMapper;
+import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
+import com.cudx.cloud.audit.service.AuditService;
+import com.cudx.cloud.common.audit.AuditRiskLevel;
+import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.export.core.ExcelExporter;
+import com.cudx.cloud.export.model.ExportFile;
+import com.cudx.cloud.export.model.ExportSheetSpec;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.ObjectMapper;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link AuditArchiveExportSupport} 与 {@link AuditAlertSupport} 冷热归档、水印导出与实时告警单元测试。
+ */
+@ExtendWith(MockitoExtension.class)
+class AuditArchiveAndAlertSupportTest {
+
+    @Mock
+    private AuditDataChangeMapper dataChangeMapper;
+    @Mock
+    private AuditAgentTraceMapper agentTraceMapper;
+    @Mock
+    private AuditLoginLogMapper loginLogMapper;
+    @Mock
+    private AuditArchiveLogMapper archiveLogMapper;
+    @Mock
+    private AuditAlertMapper alertMapper;
+    @Mock
+    private ExcelExporter excelExporter;
+
+    private AuditArchiveExportSupport archiveSupport;
+    private AuditAlertSupport alertSupport;
+
+    @BeforeAll
+    static void initMybatisLambdaCache() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, AuditDataChangeEntity.class);
+        TableInfoHelper.initTableInfo(assistant, AuditAgentTraceEntity.class);
+        TableInfoHelper.initTableInfo(assistant, AuditLoginLogEntity.class);
+        TableInfoHelper.initTableInfo(assistant, AuditArchiveLogEntity.class);
+        TableInfoHelper.initTableInfo(assistant, AuditAlertEntity.class);
+    }
+
+    @BeforeEach
+    void setUp(@TempDir Path tempDir) {
+        archiveSupport = new AuditArchiveExportSupport(
+                dataChangeMapper, agentTraceMapper, loginLogMapper, archiveLogMapper, new ObjectMapper());
+        ReflectionTestUtils.setField(archiveSupport, "hotRetentionDays", 90);
+        ReflectionTestUtils.setField(archiveSupport, "archiveDir", tempDir.toString());
+
+        alertSupport = new AuditAlertSupport(agentTraceMapper, alertMapper, loginLogMapper);
+        ReflectionTestUtils.setField(alertSupport, "sessionTokenSpikeThreshold", 5000L);
+        ReflectionTestUtils.setField(alertSupport, "toolFailureWindowMinutes", 10);
+        ReflectionTestUtils.setField(alertSupport, "toolFailureThreshold", 2L);
+        ReflectionTestUtils.setField(alertSupport, "guardrailWindowMinutes", 10);
+        ReflectionTestUtils.setField(alertSupport, "guardrailThreshold", 2L);
+        ReflectionTestUtils.setField(alertSupport, "loginFailureWindowMinutes", 5);
+        ReflectionTestUtils.setField(alertSupport, "loginFailureThreshold", 3L);
+    }
+
+    @Test
+    @DisplayName("冷热归档支持数据变更、Agent 轨迹与登录日志三表归档及空数据跳过")
+    void runArchive_archivesAllThreeCategories() {
+        assertEquals(90, archiveSupport.getHotRetentionDays());
+
+        AuditDataChangeEntity dc = new AuditDataChangeEntity();
+        dc.setId(UUID.randomUUID());
+        dc.setSeqNo(1L);
+        AuditAgentTraceEntity trace = new AuditAgentTraceEntity();
+        trace.setId(UUID.randomUUID());
+        trace.setSeqNo(2L);
+        AuditLoginLogEntity login = new AuditLoginLogEntity();
+        login.setId(UUID.randomUUID());
+
+        when(dataChangeMapper.selectList(any())).thenReturn(List.of(dc));
+        when(agentTraceMapper.selectList(any())).thenReturn(List.of(trace));
+        when(loginLogMapper.selectList(any())).thenReturn(List.of(login));
+
+        List<AuditArchiveLogEntity> logs = archiveSupport.runArchive(30, "admin");
+        assertEquals(3, logs.size());
+        assertTrue(logs.stream().allMatch(l -> AuditStatus.SUCCESS.name().equals(l.getStatus())));
+
+        // 空记录归档跳过
+        when(dataChangeMapper.selectList(any())).thenReturn(List.of());
+        when(agentTraceMapper.selectList(any())).thenReturn(List.of());
+        when(loginLogMapper.selectList(any())).thenReturn(List.of());
+        List<AuditArchiveLogEntity> skipped = archiveSupport.runArchive(null, "");
+        assertTrue(skipped.stream().allMatch(l -> "SKIPPED".equals(l.getStatus())));
+
+        when(archiveLogMapper.selectList(any())).thenReturn(logs);
+        assertEquals(3, archiveSupport.listArchiveLogs().size());
+    }
+
+    @Test
+    @DisplayName("合规水印导出支持 JSON 与三种分类 XLSX 电子表格，未装配 ExcelExporter 时抛异常")
+    void buildWatermarkedExport_supportsJsonAndAllExcelCategories() {
+        // JSON 导出
+        AuditService.ExportPayload jsonPayload = archiveSupport.buildWatermarkedExport(
+                new AuditArchiveExportSupport.ExportContext("audit", "json", "auditor",
+                        List.of(Map.of("seqNo", 1, "action", "UPDATE")),
+                        AuditArchiveExportSupport.ExportCategory.DATA_CHANGE));
+        assertTrue(jsonPayload.filename().endsWith(".json"));
+        assertTrue(jsonPayload.content().length > 0);
+
+        // 未注入 ExcelExporter 报 IllegalStateException
+        assertThrows(IllegalStateException.class, () -> archiveSupport.buildWatermarkedExport(
+                new AuditArchiveExportSupport.ExportContext("audit", "xlsx", "auditor", List.of(),
+                        AuditArchiveExportSupport.ExportCategory.DATA_CHANGE)));
+
+        // 注入 ExcelExporter 后三类表格均正常导出
+        archiveSupport.setExcelExporter(excelExporter);
+        when(excelExporter.exportFile(any(), any(ExportSheetSpec.class)))
+                .thenReturn(new ExportFile("audit.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", new byte[]{1, 2}));
+
+        assertNotNull(archiveSupport.buildWatermarkedExport(new AuditArchiveExportSupport.ExportContext(
+                "dc", "xlsx", "auditor", List.of(), AuditArchiveExportSupport.ExportCategory.DATA_CHANGE)));
+        assertNotNull(archiveSupport.buildWatermarkedExport(new AuditArchiveExportSupport.ExportContext(
+                "trace", "xlsx", "auditor", List.of(), AuditArchiveExportSupport.ExportCategory.AGENT_TRACE)));
+        assertNotNull(archiveSupport.buildWatermarkedExport(new AuditArchiveExportSupport.ExportContext(
+                "login", "xlsx", "auditor", List.of(), AuditArchiveExportSupport.ExportCategory.LOGIN_LOG)));
+    }
+
+    @Test
+    @DisplayName("实时告警覆盖分页、处置校验、Agent 四类安全规则与登录防暴力破解规则")
+    void alertSupport_evaluatesAllRulesAndHandlesAlerts() {
+        // 分页与处置
+        AuditAlertEntity alert = new AuditAlertEntity();
+        alert.setId(UUID.randomUUID());
+        Page<AuditAlertEntity> p = new Page<>(1, 10);
+        p.setRecords(List.of(alert));
+        p.setTotal(1);
+        when(alertMapper.selectPage(any(), any())).thenReturn(p);
+        assertEquals(1, alertSupport.queryAlerts("OPEN", "TOKEN_SPIKE", 1, 10).total());
+
+        when(alertMapper.selectById(alert.getId())).thenReturn(null);
+        assertThrows(BusinessException.class, () -> alertSupport.handleAlert(alert.getId(), "RESOLVED", "ok", "admin"));
+
+        when(alertMapper.selectById(alert.getId())).thenReturn(alert);
+        assertThrows(BusinessException.class, () -> alertSupport.handleAlert(alert.getId(), "INVALID_ST", "ok", "admin"));
+        AuditAlertEntity handled = alertSupport.handleAlert(alert.getId(), "RESOLVED", "已核查", "sec-ops");
+        assertEquals("RESOLVED", handled.getStatus());
+
+        // Agent 4 类实时告警同时命中（TOOL_CALL + FAILED + 高 Token + blocked + CRITICAL）
+        AuditAgentTraceEntity event = new AuditAgentTraceEntity();
+        event.setStepType(AgentAuditEventType.TOOL_CALL.name());
+        event.setStatus(AuditStatus.FAILED.name());
+        event.setToolName("delete_db");
+        event.setErrorMessage("denied");
+        event.setSessionId("sess-1");
+        event.setTotalTokens(1000);
+        event.setBlocked(true);
+        event.setRiskLevel(AuditRiskLevel.CRITICAL.name());
+        event.setActorName("alice");
+        event.setTraceId("tr-1");
+
+        when(agentTraceMapper.selectCount(any())).thenReturn(5L);
+        when(agentTraceMapper.sumSessionTokens("sess-1")).thenReturn(9000L);
+        when(alertMapper.selectCount(any())).thenReturn(0L);
+        alertSupport.evaluateRealtimeAlerts(event);
+        verify(alertMapper, atLeast(4)).insert(any(AuditAlertEntity.class));
+
+        // 登录防暴力破解告警（同账号 + 同 IP）
+        AuditLoginLogEntity loginFail = new AuditLoginLogEntity();
+        loginFail.setTenantId("default");
+        loginFail.setUsername("bob");
+        loginFail.setClientIp("10.0.0.9");
+        loginFail.setStatus(AuditStatus.FAILED.name());
+        loginFail.setFailureReason("bad password");
+        when(loginLogMapper.selectCount(any())).thenReturn(5L);
+        alertSupport.evaluateLoginAlerts(loginFail);
+        verify(alertMapper, atLeast(6)).insert(any(AuditAlertEntity.class));
+
+        // 成功登录不触发
+        AuditLoginLogEntity loginOk = new AuditLoginLogEntity();
+        loginOk.setStatus(AuditStatus.SUCCESS.name());
+        alertSupport.evaluateLoginAlerts(loginOk);
+    }
+}
