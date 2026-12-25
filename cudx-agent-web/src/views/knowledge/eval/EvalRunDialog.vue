@@ -107,9 +107,6 @@ async function handleConfirm() {
     v-model="visible"
     title="发起检索评测实验"
     width="580px"
-    confirm-text="开始评测"
-    :confirm-loading="submitting"
-    @confirm="handleConfirm"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="130px" label-position="right">
       <el-form-item label="当前评测集">
@@ -151,5 +148,9 @@ async function handleConfirm() {
         </el-form-item>
       </template>
     </el-form>
+    <template #footer>
+      <el-button @click="visible = false">取消</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleConfirm">开始评测</el-button>
+    </template>
   </CudxDialog>
 </template>

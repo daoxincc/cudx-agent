@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class RagEvalServiceImpl implements RagEvalService {
 
     private static final DateTimeFormatter RUN_TIME_FMT = DateTimeFormatter.ofPattern("MMdd-HHmm");
+    private static final String JSONB_MAPPING = "typeHandler=com.cudx.cloud.common.mybatis.handler.PostgresJsonbTypeHandler";
 
     private final ExecutorService evalExecutor = UserContextHolder.wrapExecutor(
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("cudx-rag-eval-", 0).factory())
@@ -484,6 +485,10 @@ public class RagEvalServiceImpl implements RagEvalService {
         List<CandidateTrace> updatedCandidates = new ArrayList<>(candidates.size());
         Set<String> syncedDocIds = new LinkedHashSet<>(goldDocIds);
         Set<String> syncedDocNames = new LinkedHashSet<>(goldDocNames);
+        RagEvalQueryEntity existingQuery = queryMapper.selectById(result.getQueryId());
+        Set<String> syncedChunkIds = new LinkedHashSet<>(
+                existingQuery != null ? parseStringList(existingQuery.getGoldChunkIds()) : List.of()
+        );
         boolean syncDataset = Boolean.TRUE.equals(req.syncToDataset()) && !Boolean.TRUE.equals(result.getOod());
 
         for (CandidateTrace c : candidates) {
@@ -492,7 +497,7 @@ public class RagEvalServiceImpl implements RagEvalService {
                 Integer newLabel = updateMap.get(c.chunkId());
                 next = c.withHumanRelevanceLabel(newLabel);
                 if (syncDataset) {
-                    applySyncDelta(syncedDocIds, syncedDocNames, next);
+                    applySyncDelta(syncedDocIds, syncedDocNames, syncedChunkIds, next);
                 }
             }
             updatedCandidates.add(next);
@@ -502,8 +507,9 @@ public class RagEvalServiceImpl implements RagEvalService {
             queryMapper.update(new LambdaUpdateWrapper<RagEvalQueryEntity>()
                     .eq(RagEvalQueryEntity::getId, result.getQueryId())
                     .eq(RagEvalQueryEntity::getTenantId, user.tenantId())
-                    .set(RagEvalQueryEntity::getGoldDocIds, toJson(new ArrayList<>(syncedDocIds)))
-                    .set(RagEvalQueryEntity::getGoldDocNames, toJson(new ArrayList<>(syncedDocNames)))
+                    .set(RagEvalQueryEntity::getGoldDocIds, toJson(new ArrayList<>(syncedDocIds)), JSONB_MAPPING)
+                    .set(RagEvalQueryEntity::getGoldDocNames, toJson(new ArrayList<>(syncedDocNames)), JSONB_MAPPING)
+                    .set(RagEvalQueryEntity::getGoldChunkIds, toJson(new ArrayList<>(syncedChunkIds)), JSONB_MAPPING)
                     .set(RagEvalQueryEntity::getUpdatedAt, OffsetDateTime.now()));
         }
 
@@ -530,7 +536,7 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .set(RagEvalResultEntity::getHumanErrorType, humanErrorType)
                 .set(RagEvalResultEntity::getHumanNote, humanNote)
                 .set(RagEvalResultEntity::getReviewed, reviewed)
-                .set(RagEvalResultEntity::getTopCandidates, toJson(updatedCandidates))
+                .set(RagEvalResultEntity::getTopCandidates, toJson(updatedCandidates), JSONB_MAPPING)
                 .set(RagEvalResultEntity::getUpdatedAt, now));
 
         // 实时重算整轮汇总指标
@@ -641,7 +647,7 @@ public class RagEvalServiceImpl implements RagEvalService {
                     .eq(RagEvalRunEntity::getTenantId, tenantId)
                     .set(RagEvalRunEntity::getStatus, finalStatus)
                     .set(RagEvalRunEntity::getCompletedCount, completed.get())
-                    .set(RagEvalRunEntity::getSummaryMetrics, toJson(summary))
+                    .set(RagEvalRunEntity::getSummaryMetrics, toJson(summary), JSONB_MAPPING)
                     .set(RagEvalRunEntity::getFinishedAt, OffsetDateTime.now())
                     .set(RagEvalRunEntity::getUpdatedAt, OffsetDateTime.now()));
         } catch (Exception ex) {
@@ -726,7 +732,7 @@ public class RagEvalServiceImpl implements RagEvalService {
         runMapper.update(new LambdaUpdateWrapper<RagEvalRunEntity>()
                 .eq(RagEvalRunEntity::getId, runId)
                 .eq(RagEvalRunEntity::getTenantId, tenantId)
-                .set(RagEvalRunEntity::getSummaryMetrics, toJson(summary))
+                .set(RagEvalRunEntity::getSummaryMetrics, toJson(summary), JSONB_MAPPING)
                 .set(RagEvalRunEntity::getUpdatedAt, OffsetDateTime.now()));
         return summary;
     }
@@ -754,8 +760,8 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalResultEntity::getRunId, runId));
     }
 
-    /** 将人工改标结果同步至评测集正例文档 ID/名称集合。 */
-    private void applySyncDelta(Set<String> docIds, Set<String> docNames, CandidateTrace c) {
+    /** 将人工改标结果同步至评测集正例文档 ID、名称与切片 ID 集合。 */
+    private void applySyncDelta(Set<String> docIds, Set<String> docNames, Set<String> chunkIds, CandidateTrace c) {
         if (c.effectiveRelevance() == RagEvalConstants.RELEVANCE_RELEVANT) {
             if (hasText(c.docId())) {
                 docIds.add(c.docId());
@@ -763,12 +769,18 @@ public class RagEvalServiceImpl implements RagEvalService {
             if (hasText(c.docName())) {
                 docNames.add(c.docName());
             }
+            if (hasText(c.chunkId())) {
+                chunkIds.add(c.chunkId());
+            }
         } else if (c.relevanceLabel() == RagEvalConstants.RELEVANCE_RELEVANT) {
             if (hasText(c.docId())) {
                 docIds.remove(c.docId());
             }
             if (hasText(c.docName())) {
                 docNames.remove(c.docName());
+            }
+            if (hasText(c.chunkId())) {
+                chunkIds.remove(c.chunkId());
             }
         }
     }

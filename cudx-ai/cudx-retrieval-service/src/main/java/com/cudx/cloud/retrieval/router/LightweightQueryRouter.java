@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * <ul>
  *     <li>严格尊重显式单路消融模式（如纯向量 {@code 1.0/0.0} 或纯词法 {@code 0.0/1.0}），不篡改单路配置；</li>
  *     <li>识别极短词/编码/代码标识符查询，自动适度上调关键词权重（{@code 0.55/0.45}）；</li>
- *     <li>识别非问答长文本（续写/摘要/查重），智能跳过精排以防非 QA 形态退化并降低延迟；</li>
+ *     <li>识别非问答长文本（续写/摘要/查重），保留原长文本不拆子句并尊重显式精排开关；</li>
  *     <li>识别复合多跳并列问句，拆解为 2~3 个原子子查询并发召回，强化跨文档全证据覆盖。</li>
  * </ul>
  */
@@ -69,15 +69,15 @@ public class LightweightQueryRouter implements QueryRouter {
             );
         }
 
-        // 2. 非问答长文本（续写导语/长摘要/文档查重）
+        // 2. 非问答长文本（续写导语/长摘要/文档查重）：不拆子句，同时尊重调用方与知识库的精排开关
         if (rawQuery.length() >= RagConstants.NON_QA_LONG_PASSAGE_MIN_CHARS && !isQuestionLike(rawQuery)) {
             return new QueryRoutePlan(
                     QueryIntent.NON_QA_LONG_PASSAGE,
                     List.of(rawQuery),
                     vecW,
                     kwW,
-                    true,
-                    "非问答长段落检索：已跳过精排以兼顾排序稳健性与低延迟"
+                    false,
+                    "非问答长段落检索：保持完整上下文并遵循显式精排策略"
             );
         }
 

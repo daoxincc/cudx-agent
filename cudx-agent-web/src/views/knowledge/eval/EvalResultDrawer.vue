@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, RefreshLeft } from '@element-plus/icons-vue'
+import { Check, Document, RefreshLeft } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
+import ChunkDrawer from '@/views/knowledge/base/ChunkDrawer.vue'
 import { ragEvalApi, type CandidateTrace, type RagEvalResultDetail } from '@/api/ragEval'
 import { formatDuration } from '@/utils/date'
 import { showApiError } from '@/utils/http'
@@ -32,7 +33,16 @@ const visible = computed({
 const loading = ref(false)
 const saving = ref(false)
 const detail = ref<RagEvalResultDetail | null>(null)
+const chunkDrawerRef = ref<InstanceType<typeof ChunkDrawer> | null>(null)
 const pendingLabels = reactive<Record<string, number | null>>({})
+
+function openDocChunks(docId?: string | null, docName?: string | null, chunkId?: string | null) {
+  if (!docId) {
+    ElMessage.warning('该记录未关联文档 ID，无法加载切片')
+    return
+  }
+  chunkDrawerRef.value?.openByDocId(docId, docName || '文档', chunkId)
+}
 
 const reviewForm = reactive({
   humanErrorType: '' as string,
@@ -190,6 +200,16 @@ async function handleSaveReview() {
               <el-tag size="small" :type="g.inFinalTopK ? 'success' : g.passedThreshold ? 'warning' : 'danger'">
                 {{ g.inFinalTopK ? '进入 Top-K' : g.passedThreshold ? '未进 Top-K' : g.finalRank ? '阈值过滤' : '未进候选池' }}
               </el-tag>
+              <el-button
+                v-if="g.docId"
+                link
+                size="small"
+                type="primary"
+                :icon="Document"
+                @click="openDocChunks(g.docId, g.docName || g.goldKey)"
+              >
+                查看切片
+              </el-button>
             </div>
           </div>
         </div>
@@ -215,10 +235,23 @@ async function handleSaveReview() {
                   <strong>#{{ row.finalRank }}</strong>
                 </template>
               </el-table-column>
-              <el-table-column label="文档与切片摘要" min-width="240">
+              <el-table-column label="文档与切片摘要" min-width="260">
                 <template #default="{ row }">
                   <div class="doc-cell">
-                    <div class="doc-name" :title="row.docName || ''">{{ row.docName || '-' }}</div>
+                    <div class="doc-head-row">
+                      <div class="doc-name" :title="row.docName || ''">{{ row.docName || '-' }}</div>
+                      <el-button
+                        v-if="row.docId"
+                        class="doc-chunk-btn"
+                        link
+                        size="small"
+                        type="primary"
+                        :icon="Document"
+                        @click="openDocChunks(row.docId, row.docName, row.chunkId)"
+                      >
+                        查看切片
+                      </el-button>
+                    </div>
                     <div class="doc-snippet">{{ row.snippet }}</div>
                   </div>
                 </template>
@@ -321,6 +354,7 @@ async function handleSaveReview() {
         </AuthPermission>
       </template>
     </div>
+    <ChunkDrawer ref="chunkDrawerRef" />
   </CudxDrawer>
 </template>
 
@@ -449,12 +483,25 @@ async function handleSaveReview() {
   gap: 2px;
 }
 
+.doc-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .doc-name {
+  min-width: 0;
   font-weight: 500;
   color: var(--el-text-color-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.doc-chunk-btn {
+  flex-shrink: 0;
 }
 
 .doc-snippet {

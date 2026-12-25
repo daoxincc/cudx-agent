@@ -36,13 +36,13 @@ class LightweightQueryRouterTest {
     }
 
     @Test
-    void shouldSkipRerankForNonQaLongPassageContinuation() {
+    void shouldKeepRerankEnabledForNonQaLongPassageContinuation() {
         String longNewsLead = "2023年7月20日，应急管理部、财政部联合下发关于印发《因灾倒塌、损坏住房恢复重建救助工作规范》的通知，"
                 + "进一步规范因灾倒塌、损坏住房恢复重建救助相关工作。规范明确了倒损住房恢复重建救助工作的责任主体和资金管理方式，"
                 + "要求各地建立健全灾情台账与分户核查制度，加强信息公开与社会监督，确保受灾群众基本住房安全得到切实保障。";
         QueryRouter.QueryRoutePlan plan = router.route(buildContext(longNewsLead, KbRetrievalConfig.defaults()));
         assertThat(plan.intent()).isEqualTo(QueryIntent.NON_QA_LONG_PASSAGE);
-        assertThat(plan.skipRerank()).isTrue();
+        assertThat(plan.skipRerank()).isFalse();
         assertThat(plan.subQueries()).hasSize(1);
     }
 

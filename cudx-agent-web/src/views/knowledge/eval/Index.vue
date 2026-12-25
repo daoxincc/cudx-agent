@@ -5,6 +5,7 @@ import {
   DataAnalysis,
   Delete,
   Download,
+  List,
   Plus,
   Refresh,
   Switch,
@@ -29,6 +30,7 @@ import { useDictStore } from '@/stores/dict'
 import { formatDateTime, formatDuration } from '@/utils/date'
 import { showApiError } from '@/utils/http'
 import EvalDatasetDialog from './EvalDatasetDialog.vue'
+import EvalDatasetDrawer from './EvalDatasetDrawer.vue'
 import EvalRunDialog from './EvalRunDialog.vue'
 import EvalResultDrawer from './EvalResultDrawer.vue'
 import EvalDiffDrawer from './EvalDiffDrawer.vue'
@@ -62,6 +64,8 @@ const resultQuery = reactive<{
 // 弹窗与抽屉状态
 const datasetDialogVisible = ref(false)
 const datasetDialogMode = ref<'create' | 'import'>('create')
+const datasetDrawerVisible = ref(false)
+const datasetDrawerRef = ref<InstanceType<typeof EvalDatasetDrawer> | null>(null)
 const runDialogVisible = ref(false)
 const diffDrawerVisible = ref(false)
 const resultDrawerVisible = ref(false)
@@ -336,6 +340,9 @@ onBeforeUnmount(() => {
             :value="ds.id"
           />
         </el-select>
+        <el-button v-if="activeDataset" :icon="List" @click="datasetDrawerVisible = true">
+          管理条目
+        </el-button>
         <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
           <el-button v-if="activeDataset" link type="danger" :icon="Delete" @click="handleDeleteDataset">
             删除
@@ -510,7 +517,14 @@ onBeforeUnmount(() => {
       :mode="datasetDialogMode"
       :kbs="kbs"
       :dataset="activeDataset"
-      @saved="(id) => loadKbsAndDatasets(id)"
+      @saved="(id) => { loadKbsAndDatasets(id); datasetDrawerRef?.reload() }"
+    />
+    <EvalDatasetDrawer
+      ref="datasetDrawerRef"
+      v-model="datasetDrawerVisible"
+      :dataset="activeDataset"
+      @open-import="openImportQueries"
+      @changed="loadKbsAndDatasets(activeDatasetId)"
     />
     <EvalRunDialog
       v-model="runDialogVisible"

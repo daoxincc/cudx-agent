@@ -211,8 +211,6 @@ async function handleConfirm() {
     v-model="visible"
     :title="title"
     :width="mode === 'create' ? '520px' : '720px'"
-    :confirm-loading="submitting"
-    @confirm="handleConfirm"
   >
     <el-form
       v-if="mode === 'create'"
@@ -269,6 +267,12 @@ async function handleConfirm() {
 
       <el-alert v-if="parseError" type="error" :closable="false" :title="parseError" />
     </div>
+    <template #footer>
+      <el-button @click="visible = false">取消</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleConfirm">
+        {{ mode === 'create' ? '创建' : '确认导入' }}
+      </el-button>
+    </template>
   </CudxDialog>
 </template>
 

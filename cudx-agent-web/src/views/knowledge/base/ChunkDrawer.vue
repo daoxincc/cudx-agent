@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import { kbApi, type DocumentChunkItem, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
@@ -8,14 +8,28 @@ const visible = ref(false)
 const title = ref('')
 const loading = ref(false)
 const chunks = ref<DocumentChunkItem[]>([])
+const highlightChunkId = ref<string | null>(null)
 
-async function open(doc: DocumentFile) {
-  title.value = `${doc.file_name}（共 ${doc.chunk_count} 个切片）`
+async function openByDocId(docId: string, docName: string, targetChunkId?: string | null, chunkCount?: number) {
+  title.value =
+    chunkCount !== undefined ? `${docName}（共 ${chunkCount} 个切片）` : `${docName} - 切片详情`
+  highlightChunkId.value = targetChunkId || null
   visible.value = true
   loading.value = true
   chunks.value = []
   try {
-    chunks.value = await kbApi.listDocChunks(doc.id)
+    const list = await kbApi.listDocChunks(docId)
+    chunks.value = list
+    if (chunkCount === undefined) {
+      title.value = `${docName}（共 ${list.length} 个切片）`
+    }
+    if (highlightChunkId.value) {
+      await nextTick()
+      const el = document.querySelector(`[data-chunk-id="${highlightChunkId.value}"]`)
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }
   } catch (err: any) {
     showApiError(err, '加载切片失败')
   } finally {
@@ -23,7 +37,11 @@ async function open(doc: DocumentFile) {
   }
 }
 
-defineExpose({ open })
+async function open(doc: DocumentFile) {
+  await openByDocId(doc.id, doc.file_name, null, doc.chunk_count)
+}
+
+defineExpose({ open, openByDocId })
 </script>
 
 <template>
@@ -31,10 +49,19 @@ defineExpose({ open })
     <div v-if="loading" style="color: #64748b">正在加载切片详情...</div>
     <div v-else-if="chunks.length === 0" style="color: #94a3b8">该文档暂无切片</div>
     <div v-else class="chunk-drawer-list">
-      <div v-for="c in chunks" :key="c.id" class="chunk-card">
+      <div
+        v-for="c in chunks"
+        :key="c.id"
+        :data-chunk-id="c.id"
+        class="chunk-card"
+        :class="{ 'is-highlighted': highlightChunkId && c.id === highlightChunkId }"
+      >
         <div class="chunk-card-head">
           <div class="chunk-title-row">
             <strong>切片 #{{ c.chunk_index + 1 }}</strong>
+            <el-tag v-if="highlightChunkId && c.id === highlightChunkId" size="small" type="primary" effect="dark">
+              当前命中切片
+            </el-tag>
             <span v-if="c.page_no" class="score-pill page-tag">P{{ c.page_no }}</span>
             <span
               v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_index !== null && c.parent_index !== undefined"
@@ -81,6 +108,12 @@ defineExpose({ open })
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
+}
+
+.chunk-card.is-highlighted {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.16);
 }
 
 .chunk-card-head {

@@ -40,14 +40,19 @@ public class RagEvalResultEntity {
     @TableField(typeHandler = PostgresJsonbTypeHandler.class)
     private String goldDocNames;
     /** Hit@1 得分 */
+    @TableField("hit_at_1")
     private Double hitAt1;
     /** Hit@5 得分 */
+    @TableField("hit_at_5")
     private Double hitAt5;
     /** Recall@10 得分 */
+    @TableField("recall_at_10")
     private Double recallAt10;
     /** MRR@10 得分 */
+    @TableField("mrr_at_10")
     private Double mrrAt10;
     /** NDCG@10 得分 */
+    @TableField("ndcg_at_10")
     private Double ndcgAt10;
     /** 域外题是否成功拒答（常规题为 null） */
     private Boolean oodRejected;
