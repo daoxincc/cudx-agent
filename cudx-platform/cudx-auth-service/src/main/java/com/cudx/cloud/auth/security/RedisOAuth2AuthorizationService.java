@@ -24,12 +24,14 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 基于 Redis 的标准 {@link OAuth2AuthorizationService} 实现。
+ * 基于 Redis 的标准 {@link OAuth2AuthorizationService} 实现（内置有界本地内存降级兜底）。
  * <p>
  * 将授权码、Access Token、Refresh Token 与 OIDC ID Token 统一持久化至 Redis（自动 TTL 过期），
- * 并在保存/移除/撤销时实时同步 {@link OAuth2SessionService} 的 {@code jti} 活跃会话状态，供网关毫秒级校验。
+ * 并在保存/移除/撤销时实时同步 {@link OAuth2SessionService} 的 {@code jti} 活跃会话状态，供网关毫秒级校验；
+ * 当 Redis 发生短暂故障或断连时，自动平滑降级至有界本地内存缓存，保障单实例/短时故障期间登录、刷新与撤销链路不中断。
  */
 @Slf4j
 @Service
@@ -41,10 +43,20 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     private static final String KEY_ACCESS_PREFIX = "cudx:oauth2:access:";
     private static final String KEY_REFRESH_PREFIX = "cudx:oauth2:refresh:";
     private static final String KEY_ID_TOKEN_PREFIX = "cudx:oauth2:id_token:";
+    private static final int MAX_LOCAL_ENTRIES = 10_000;
 
     private final StringRedisTemplate redisTemplate;
     private final OAuth2SessionService sessionService;
     private final long defaultTtlSeconds;
+
+    /** Redis 不可用时的有界本地降级存储（authId -> 带过期时间的授权对象）。 */
+    private final Map<String, LocalAuthEntry> localAuthById = new ConcurrentHashMap<>();
+    /** Redis 不可用时的令牌索引降级存储（tokenIndexKey -> authId）。 */
+    private final Map<String, LocalIndexEntry> localTokenIndex = new ConcurrentHashMap<>();
+
+    private record LocalAuthEntry(OAuth2Authorization authorization, Instant expiresAt) {}
+
+    private record LocalIndexEntry(String authId, Instant expiresAt) {}
 
     /**
      * 构造方法，注入 Redis 模板、会话管理服务与默认过期时长。
@@ -64,7 +76,8 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     }
 
     /**
-     * 持久化 OAuth2 授权对象至 Redis 并建立各令牌索引，同时同步 {@code jti} 活跃会话状态。
+     * 持久化 OAuth2 授权对象至 Redis 并建立各令牌索引，同时同步 {@code jti} 活跃会话状态；
+     * Redis 异常时自动降级写入有界本地内存存储。
      *
      * @param authorization OAuth2 授权对象
      */
@@ -75,40 +88,53 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         }
         Duration ttl = resolveAuthorizationTtl(authorization);
         String authId = authorization.getId();
-        redisTemplate.opsForValue().set(KEY_AUTH_PREFIX + authId, serialize(authorization), ttl);
+        boolean redisFailed = false;
+        try {
+            redisTemplate.opsForValue().set(KEY_AUTH_PREFIX + authId, serialize(authorization), ttl);
 
-        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
-        if (state != null && !state.isBlank()) {
-            redisTemplate.opsForValue().set(KEY_STATE_PREFIX + sha256(state), authId, Duration.ofMinutes(10));
+            String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+            if (state != null && !state.isBlank()) {
+                redisTemplate.opsForValue().set(KEY_STATE_PREFIX + sha256(state), authId, Duration.ofMinutes(10));
+            }
+
+            OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
+            if (code != null) {
+                redisTemplate.opsForValue().set(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()), authId, Duration.ofMinutes(10));
+            }
+
+            OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
+            if (accessToken != null) {
+                Duration accessTtl = resolveTokenTtl(accessToken.getToken().getExpiresAt(), ttl);
+                redisTemplate.opsForValue().set(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()), authId, accessTtl);
+            }
+
+            OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
+            if (refreshToken != null) {
+                Duration refreshTtl = resolveTokenTtl(refreshToken.getToken().getExpiresAt(), ttl);
+                redisTemplate.opsForValue().set(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()), authId, refreshTtl);
+            }
+
+            OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
+            if (idToken != null) {
+                Duration idTtl = resolveTokenTtl(idToken.getToken().getExpiresAt(), ttl);
+                redisTemplate.opsForValue().set(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()), authId, idTtl);
+            }
+        } catch (Exception ex) {
+            redisFailed = true;
+            log.warn("Redis save OAuth2Authorization failed for id={} (fallback to local store): {}", authId, ex.getMessage());
         }
 
-        OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
-        if (code != null) {
-            redisTemplate.opsForValue().set(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()), authId, Duration.ofMinutes(10));
+        if (redisFailed) {
+            saveToLocalFallback(authorization, ttl);
         }
-
         OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
         if (accessToken != null) {
-            Duration accessTtl = resolveTokenTtl(accessToken.getToken().getExpiresAt(), ttl);
-            redisTemplate.opsForValue().set(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()), authId, accessTtl);
             syncAccessTokenSession(accessToken, authorization.getPrincipalName());
-        }
-
-        OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
-        if (refreshToken != null) {
-            Duration refreshTtl = resolveTokenTtl(refreshToken.getToken().getExpiresAt(), ttl);
-            redisTemplate.opsForValue().set(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()), authId, refreshTtl);
-        }
-
-        OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
-        if (idToken != null) {
-            Duration idTtl = resolveTokenTtl(idToken.getToken().getExpiresAt(), ttl);
-            redisTemplate.opsForValue().set(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()), authId, idTtl);
         }
     }
 
     /**
-     * 从 Redis 移除指定 OAuth2 授权记录与全部索引，并立即撤销关联的 {@code jti} 活跃会话。
+     * 从 Redis 与本地降级存储移除指定 OAuth2 授权记录与全部索引，并立即撤销关联的 {@code jti} 活跃会话。
      *
      * @param authorization OAuth2 授权对象
      */
@@ -117,32 +143,41 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (authorization == null) {
             return;
         }
-        redisTemplate.delete(KEY_AUTH_PREFIX + authorization.getId());
-        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
-        if (state != null && !state.isBlank()) {
-            redisTemplate.delete(KEY_STATE_PREFIX + sha256(state));
-        }
-        OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
-        if (code != null) {
-            redisTemplate.delete(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()));
+        removeFromLocalFallback(authorization);
+        try {
+            redisTemplate.delete(KEY_AUTH_PREFIX + authorization.getId());
+            String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+            if (state != null && !state.isBlank()) {
+                redisTemplate.delete(KEY_STATE_PREFIX + sha256(state));
+            }
+            OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
+            if (code != null) {
+                redisTemplate.delete(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()));
+            }
+            OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
+            if (accessToken != null) {
+                redisTemplate.delete(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()));
+            }
+            OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
+            if (refreshToken != null) {
+                redisTemplate.delete(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()));
+            }
+            OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
+            if (idToken != null) {
+                redisTemplate.delete(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()));
+            }
+        } catch (Exception ex) {
+            log.warn("Redis remove OAuth2Authorization failed for id={} (local fallback cleared): {}",
+                    authorization.getId(), ex.getMessage());
         }
         OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
         if (accessToken != null) {
-            redisTemplate.delete(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()));
             revokeAccessTokenSession(accessToken);
-        }
-        OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
-        if (refreshToken != null) {
-            redisTemplate.delete(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()));
-        }
-        OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
-        if (idToken != null) {
-            redisTemplate.delete(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()));
         }
     }
 
     /**
-     * 按授权 ID 从 Redis 查询授权对象。
+     * 按授权 ID 从 Redis 查询授权对象；Redis 异常或未命中时回查本地降级存储。
      *
      * @param id 授权 ID
      * @return OAuth2 授权对象或 {@code null}
@@ -152,12 +187,19 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (id == null || id.isBlank()) {
             return null;
         }
-        String payload = redisTemplate.opsForValue().get(KEY_AUTH_PREFIX + id);
-        return payload != null ? deserialize(payload) : null;
+        try {
+            String payload = redisTemplate.opsForValue().get(KEY_AUTH_PREFIX + id);
+            if (payload != null) {
+                return deserialize(payload);
+            }
+        } catch (Exception ex) {
+            log.warn("Redis findById failed for id={} (fallback to local store): {}", id, ex.getMessage());
+        }
+        return findLocalById(id);
     }
 
     /**
-     * 按令牌值与类型从 Redis 索引反查授权对象。
+     * 按令牌值与类型从 Redis 索引反查授权对象；Redis 异常或未命中时回查本地降级索引。
      *
      * @param token     令牌原文
      * @param tokenType 令牌类型（可为空，为空时依次检索所有索引）
@@ -169,31 +211,175 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
             return null;
         }
         String hash = sha256(token);
-        String authId;
+        String authId = null;
+        try {
+            authId = lookupRedisTokenIndex(hash, tokenType);
+        } catch (Exception ex) {
+            log.warn("Redis findByToken failed (fallback to local store): {}", ex.getMessage());
+        }
+        if (authId == null) {
+            authId = lookupLocalTokenIndex(hash, tokenType);
+        }
+        return authId != null ? findById(authId) : null;
+    }
+
+    /**
+     * 按令牌类型查询 Redis 索引键。
+     */
+    private String lookupRedisTokenIndex(String hash, OAuth2TokenType tokenType) {
         if (tokenType == null) {
-            authId = firstNonNull(
+            return firstNonNull(
                     redisTemplate.opsForValue().get(KEY_ACCESS_PREFIX + hash),
                     redisTemplate.opsForValue().get(KEY_REFRESH_PREFIX + hash),
                     redisTemplate.opsForValue().get(KEY_CODE_PREFIX + hash),
                     redisTemplate.opsForValue().get(KEY_STATE_PREFIX + hash),
                     redisTemplate.opsForValue().get(KEY_ID_TOKEN_PREFIX + hash)
             );
-        } else if (OAuth2ParameterNames.STATE.equals(tokenType.getValue())) {
-            authId = redisTemplate.opsForValue().get(KEY_STATE_PREFIX + hash);
-        } else if (OAuth2ParameterNames.CODE.equals(tokenType.getValue())) {
-            authId = redisTemplate.opsForValue().get(KEY_CODE_PREFIX + hash);
-        } else if (OAuth2TokenType.ACCESS_TOKEN.equals(tokenType)) {
-            authId = redisTemplate.opsForValue().get(KEY_ACCESS_PREFIX + hash);
-        } else if (OAuth2TokenType.REFRESH_TOKEN.equals(tokenType)) {
-            authId = redisTemplate.opsForValue().get(KEY_REFRESH_PREFIX + hash);
-        } else {
-            authId = redisTemplate.opsForValue().get(KEY_ID_TOKEN_PREFIX + hash);
         }
-        return authId != null ? findById(authId) : null;
+        return redisTemplate.opsForValue().get(resolveIndexPrefix(tokenType) + hash);
     }
 
     /**
-     * 将访问令牌对应的 {@code jti} 同步至 Redis 活跃会话（被撤销时立即删除）。
+     * 按令牌类型查询本地降级索引表。
+     */
+    private String lookupLocalTokenIndex(String hash, OAuth2TokenType tokenType) {
+        if (tokenType == null) {
+            return firstNonNull(
+                    getValidLocalIndex(KEY_ACCESS_PREFIX + hash),
+                    getValidLocalIndex(KEY_REFRESH_PREFIX + hash),
+                    getValidLocalIndex(KEY_CODE_PREFIX + hash),
+                    getValidLocalIndex(KEY_STATE_PREFIX + hash),
+                    getValidLocalIndex(KEY_ID_TOKEN_PREFIX + hash)
+            );
+        }
+        return getValidLocalIndex(resolveIndexPrefix(tokenType) + hash);
+    }
+
+    /**
+     * 根据令牌类型解析对应的索引前缀。
+     */
+    private String resolveIndexPrefix(OAuth2TokenType tokenType) {
+        if (OAuth2ParameterNames.STATE.equals(tokenType.getValue())) {
+            return KEY_STATE_PREFIX;
+        }
+        if (OAuth2ParameterNames.CODE.equals(tokenType.getValue())) {
+            return KEY_CODE_PREFIX;
+        }
+        if (OAuth2TokenType.ACCESS_TOKEN.equals(tokenType)) {
+            return KEY_ACCESS_PREFIX;
+        }
+        if (OAuth2TokenType.REFRESH_TOKEN.equals(tokenType)) {
+            return KEY_REFRESH_PREFIX;
+        }
+        return KEY_ID_TOKEN_PREFIX;
+    }
+
+    /**
+     * 将授权记录及其令牌索引写入有界本地降级存储。
+     */
+    private void saveToLocalFallback(OAuth2Authorization authorization, Duration ttl) {
+        Instant now = Instant.now();
+        evictExpiredLocalIfNeeded(now);
+        String authId = authorization.getId();
+        localAuthById.put(authId, new LocalAuthEntry(authorization, now.plus(ttl)));
+
+        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+        if (state != null && !state.isBlank()) {
+            localTokenIndex.put(KEY_STATE_PREFIX + sha256(state), new LocalIndexEntry(authId, now.plus(Duration.ofMinutes(10))));
+        }
+        OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
+        if (code != null) {
+            localTokenIndex.put(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()),
+                    new LocalIndexEntry(authId, now.plus(Duration.ofMinutes(10))));
+        }
+        OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
+        if (accessToken != null) {
+            Duration accessTtl = resolveTokenTtl(accessToken.getToken().getExpiresAt(), ttl);
+            localTokenIndex.put(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()),
+                    new LocalIndexEntry(authId, now.plus(accessTtl)));
+        }
+        OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
+        if (refreshToken != null) {
+            Duration refreshTtl = resolveTokenTtl(refreshToken.getToken().getExpiresAt(), ttl);
+            localTokenIndex.put(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()),
+                    new LocalIndexEntry(authId, now.plus(refreshTtl)));
+        }
+        OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
+        if (idToken != null) {
+            Duration idTtl = resolveTokenTtl(idToken.getToken().getExpiresAt(), ttl);
+            localTokenIndex.put(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()),
+                    new LocalIndexEntry(authId, now.plus(idTtl)));
+        }
+    }
+
+    /**
+     * 从本地降级存储移除指定授权记录及其索引。
+     */
+    private void removeFromLocalFallback(OAuth2Authorization authorization) {
+        localAuthById.remove(authorization.getId());
+        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+        if (state != null && !state.isBlank()) {
+            localTokenIndex.remove(KEY_STATE_PREFIX + sha256(state));
+        }
+        OAuth2Authorization.Token<OAuth2AuthorizationCode> code = authorization.getToken(OAuth2AuthorizationCode.class);
+        if (code != null) {
+            localTokenIndex.remove(KEY_CODE_PREFIX + sha256(code.getToken().getTokenValue()));
+        }
+        OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
+        if (accessToken != null) {
+            localTokenIndex.remove(KEY_ACCESS_PREFIX + sha256(accessToken.getToken().getTokenValue()));
+        }
+        OAuth2Authorization.Token<OAuth2RefreshToken> refreshToken = authorization.getRefreshToken();
+        if (refreshToken != null) {
+            localTokenIndex.remove(KEY_REFRESH_PREFIX + sha256(refreshToken.getToken().getTokenValue()));
+        }
+        OAuth2Authorization.Token<OidcIdToken> idToken = authorization.getToken(OidcIdToken.class);
+        if (idToken != null) {
+            localTokenIndex.remove(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()));
+        }
+    }
+
+    private OAuth2Authorization findLocalById(String id) {
+        LocalAuthEntry entry = localAuthById.get(id);
+        if (entry == null) {
+            return null;
+        }
+        if (entry.expiresAt().isBefore(Instant.now())) {
+            localAuthById.remove(id, entry);
+            return null;
+        }
+        return entry.authorization();
+    }
+
+    private String getValidLocalIndex(String key) {
+        LocalIndexEntry entry = localTokenIndex.get(key);
+        if (entry == null) {
+            return null;
+        }
+        if (entry.expiresAt().isBefore(Instant.now())) {
+            localTokenIndex.remove(key, entry);
+            return null;
+        }
+        return entry.authId();
+    }
+
+    private void evictExpiredLocalIfNeeded(Instant now) {
+        if (localAuthById.size() >= MAX_LOCAL_ENTRIES) {
+            localAuthById.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
+            if (localAuthById.size() >= MAX_LOCAL_ENTRIES) {
+                localAuthById.clear();
+            }
+        }
+        if (localTokenIndex.size() >= MAX_LOCAL_ENTRIES * 4) {
+            localTokenIndex.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
+            if (localTokenIndex.size() >= MAX_LOCAL_ENTRIES * 4) {
+                localTokenIndex.clear();
+            }
+        }
+    }
+
+    /**
+     * 将访问令牌对应的 {@code jti} 同步至活跃会话（被撤销时立即删除）。
      *
      * @param accessToken   访问令牌包装对象
      * @param principalName 默认主体标识

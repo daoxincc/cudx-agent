@@ -7,19 +7,29 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 基于 Redis 的 OAuth2 活跃会话管理服务。
+ * 基于 Redis 的 OAuth2 活跃会话管理服务（内置 Redis 异常有界本地降级兜底）。
  * <p>
  * 负责在令牌签发时登记 {@code jti} 活跃会话，在用户登出、刷新轮换或管理员强制踢人时立即删除会话键，
- * 配合 {@code cudx-gateway} 的实时校验实现“登出即失效 / 踢人即下线”。
+ * 配合 {@code cudx-gateway} 的实时校验实现“登出即失效 / 踢人即下线”；
+ * 当 Redis 发生短暂故障或网络抖动时，记录告警日志并降级写入有界本地会话表，不阻断登录、登出或踢人主流程。
  */
 @Slf4j
 @Service
 public class OAuth2SessionService {
 
+    private static final int MAX_LOCAL_SESSIONS = 10_000;
+
     private final StringRedisTemplate redisTemplate;
+
+    /** Redis 异常时的有界本地兜底会话表（jti -> 本地会话条目）。 */
+    private final Map<String, LocalSession> localSessions = new ConcurrentHashMap<>();
+
+    private record LocalSession(String owner, Instant expiresAt) {}
 
     /**
      * 构造方法，注入字符串 Redis 模板。
@@ -46,10 +56,16 @@ public class OAuth2SessionService {
                 : 7200L;
         String sessionKey = OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti;
         String owner = userId != null && !userId.isBlank() ? userId : "anonymous";
-        redisTemplate.opsForValue().set(sessionKey, owner, Duration.ofSeconds(ttlSeconds));
-        String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner;
-        redisTemplate.opsForSet().add(userSetKey, jti);
-        redisTemplate.expire(userSetKey, Duration.ofDays(7));
+        try {
+            redisTemplate.opsForValue().set(sessionKey, owner, Duration.ofSeconds(ttlSeconds));
+            String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner;
+            redisTemplate.opsForSet().add(userSetKey, jti);
+            redisTemplate.expire(userSetKey, Duration.ofDays(7));
+        } catch (Exception ex) {
+            log.warn("Redis registerSession failed for jti={}, owner={} (fallback to local session store): {}",
+                    jti, owner, ex.getMessage());
+            putLocalSession(jti, owner, Instant.now().plusSeconds(ttlSeconds));
+        }
     }
 
     /**
@@ -62,14 +78,19 @@ public class OAuth2SessionService {
         if (jti == null || jti.isBlank()) {
             return;
         }
+        localSessions.remove(jti);
         String sessionKey = OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti;
-        String owner = userId;
-        if (owner == null || owner.isBlank()) {
-            owner = redisTemplate.opsForValue().get(sessionKey);
-        }
-        redisTemplate.delete(sessionKey);
-        if (owner != null && !owner.isBlank()) {
-            redisTemplate.opsForSet().remove(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner, jti);
+        try {
+            String owner = userId;
+            if (owner == null || owner.isBlank()) {
+                owner = redisTemplate.opsForValue().get(sessionKey);
+            }
+            redisTemplate.delete(sessionKey);
+            if (owner != null && !owner.isBlank()) {
+                redisTemplate.opsForSet().remove(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner, jti);
+            }
+        } catch (Exception ex) {
+            log.warn("Redis revokeSession failed for jti={} (local fallback cleared): {}", jti, ex.getMessage());
         }
     }
 
@@ -83,18 +104,51 @@ public class OAuth2SessionService {
         if (userId == null || userId.isBlank()) {
             return 0L;
         }
-        String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + userId.trim();
-        Set<String> jtis = redisTemplate.opsForSet().members(userSetKey);
-        long count = 0L;
-        if (jtis != null && !jtis.isEmpty()) {
-            for (String jti : jtis) {
-                if (Boolean.TRUE.equals(redisTemplate.delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti))) {
-                    count++;
+        String normalizedUserId = userId.trim();
+        long count = removeLocalUserSessions(normalizedUserId);
+        String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + normalizedUserId;
+        try {
+            Set<String> jtis = redisTemplate.opsForSet().members(userSetKey);
+            if (jtis != null && !jtis.isEmpty()) {
+                for (String jti : jtis) {
+                    if (Boolean.TRUE.equals(redisTemplate.delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti))) {
+                        count++;
+                    }
                 }
             }
+            redisTemplate.delete(userSetKey);
+        } catch (Exception ex) {
+            log.warn("Redis revokeAllUserSessions failed for userId={} (local fallback cleared={}): {}",
+                    normalizedUserId, count, ex.getMessage());
         }
-        redisTemplate.delete(userSetKey);
-        log.info("Revoked {} active OAuth2 sessions for userId={}", count, userId);
+        log.info("Revoked {} active OAuth2 sessions for userId={}", count, normalizedUserId);
         return count;
+    }
+
+    /**
+     * 写入有界本地兜底会话表，超出上限时优先淘汰已过期条目。
+     */
+    private void putLocalSession(String jti, String owner, Instant expiresAt) {
+        if (localSessions.size() >= MAX_LOCAL_SESSIONS) {
+            Instant now = Instant.now();
+            localSessions.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
+            if (localSessions.size() >= MAX_LOCAL_SESSIONS) {
+                localSessions.clear();
+            }
+        }
+        localSessions.put(jti, new LocalSession(owner, expiresAt));
+    }
+
+    /**
+     * 清理本地兜底会话表中属于指定用户的全部会话。
+     */
+    private long removeLocalUserSessions(String owner) {
+        long removed = 0L;
+        for (Map.Entry<String, LocalSession> entry : localSessions.entrySet()) {
+            if (owner.equals(entry.getValue().owner()) && localSessions.remove(entry.getKey(), entry.getValue())) {
+                removed++;
+            }
+        }
+        return removed;
     }
 }

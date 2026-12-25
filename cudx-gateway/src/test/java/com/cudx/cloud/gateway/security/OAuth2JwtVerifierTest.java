@@ -138,11 +138,47 @@ class OAuth2JwtVerifierTest {
         assertNotNull(legacyClaims);
         assertEquals("legacyUser", legacyClaims.username());
 
-        // Redis 异常时降级放行已通过 RS256 验签的令牌
+        // Redis 异常时默认 Fail-Open 降级放行已通过 RS256 验签的令牌
         String fallbackToken = signRs256("jti-redis-err", Instant.now().plusSeconds(600));
         when(redisTemplate.hasKey(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-redis-err"))
                 .thenReturn(Mono.error(new RuntimeException("redis timeout")));
         assertNotNull(verifier.verify(fallbackToken).block());
+    }
+
+    @Test
+    void verify_enforcesRedisTimeoutAndConfigurableFailClosedPolicy() throws Exception {
+        ReactorLoadBalancerExchangeFilterFunction passthroughLb =
+                new ReactorLoadBalancerExchangeFilterFunction(null, List.of()) {
+                    @Override
+                    public Mono<ClientResponse> filter(ClientRequest request, ExchangeFunction next) {
+                        return next.exchange(request);
+                    }
+                };
+        String jwksUri = "http://127.0.0.1:" + jwksServer.getAddress().getPort() + "/oauth2/jwks";
+
+        // 1. Fail-Closed 策略：Redis 异常或挂起超时时必须拒绝令牌
+        OAuth2JwtProperties failClosedProps = new OAuth2JwtProperties();
+        failClosedProps.setJwksUri(jwksUri);
+        failClosedProps.setSessionRedisTimeoutMs(150L);
+        failClosedProps.setSessionRedisFailOpen(false);
+        OAuth2JwtVerifier failClosedVerifier = new OAuth2JwtVerifier(passthroughLb, redisTemplate, failClosedProps, LEGACY_SECRET);
+
+        String timeoutToken = signRs256("jti-timeout-closed", Instant.now().plusSeconds(600));
+        when(redisTemplate.hasKey(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-timeout-closed"))
+                .thenReturn(Mono.never());
+        assertNull(failClosedVerifier.verify(timeoutToken).block());
+
+        // 2. Fail-Open 策略：Redis 挂起时快速超时（150ms）并放行已验签令牌，不拖垮网关
+        OAuth2JwtProperties failOpenProps = new OAuth2JwtProperties();
+        failOpenProps.setJwksUri(jwksUri);
+        failOpenProps.setSessionRedisTimeoutMs(150L);
+        failOpenProps.setSessionRedisFailOpen(true);
+        OAuth2JwtVerifier failOpenVerifier = new OAuth2JwtVerifier(passthroughLb, redisTemplate, failOpenProps, LEGACY_SECRET);
+
+        String openTimeoutToken = signRs256("jti-timeout-open", Instant.now().plusSeconds(600));
+        when(redisTemplate.hasKey(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-timeout-open"))
+                .thenReturn(Mono.never());
+        assertNotNull(failOpenVerifier.verify(openTimeoutToken).block());
     }
 
     private String signRs256(String jti, Instant exp) throws Exception {

@@ -5,6 +5,7 @@ import com.cudx.cloud.api.notify.client.NotifyInternalClient;
 import com.cudx.cloud.api.notify.transport.HttpNoticeSender;
 import com.cudx.cloud.api.notify.transport.RedisStreamNoticeSender;
 import com.cudx.cloud.common.config.ServiceClientConfig;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -42,9 +43,12 @@ public class NotifyClientAutoConfiguration {
     public NoticeSender redisStreamNoticeSender(
             StringRedisTemplate redisTemplate,
             ObjectMapper objectMapper,
-            NotifyTransportProperties properties
+            NotifyTransportProperties properties,
+            ObjectProvider<NotifyInternalClient> notifyInternalClientProvider
     ) {
-        return new RedisStreamNoticeSender(redisTemplate, objectMapper, properties);
+        NotifyInternalClient internalClient = notifyInternalClientProvider.getIfAvailable();
+        NoticeSender fallback = internalClient != null ? new HttpNoticeSender(internalClient) : null;
+        return new RedisStreamNoticeSender(redisTemplate, objectMapper, properties, fallback);
     }
 
     /**

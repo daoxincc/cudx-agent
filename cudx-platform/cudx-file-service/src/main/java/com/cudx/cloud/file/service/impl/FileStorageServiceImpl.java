@@ -385,7 +385,12 @@ public class FileStorageServiceImpl implements FileStorageService {
         SECURE_RANDOM.nextBytes(randomBytes);
         String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
         String payload = entity.getTenantId() + ":" + entity.getId();
-        redis.opsForValue().set(SHARE_REDIS_KEY_PREFIX + ticket, payload, Duration.ofSeconds(ttlSeconds));
+        try {
+            redis.opsForValue().set(SHARE_REDIS_KEY_PREFIX + ticket, payload, Duration.ofSeconds(ttlSeconds));
+        } catch (Exception ex) {
+            log.warn("Failed to persist temporary share ticket for fileId={}: {}", fileId, ex.getMessage());
+            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+        }
         OffsetDateTime expiresAt = OffsetDateTime.now().plusSeconds(ttlSeconds);
         return new FileShareLinkResponse(
                 entity.getId(),
@@ -408,7 +413,13 @@ public class FileStorageServiceImpl implements FileStorageService {
         if (redis == null) {
             throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
         }
-        String payload = redis.opsForValue().get(SHARE_REDIS_KEY_PREFIX + ticket.trim());
+        String payload;
+        try {
+            payload = redis.opsForValue().get(SHARE_REDIS_KEY_PREFIX + ticket.trim());
+        } catch (Exception ex) {
+            log.warn("Failed to lookup temporary share ticket: {}", ex.getMessage());
+            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+        }
         if (StrUtil.isBlank(payload)) {
             throw BusinessException.notFound("分享链接不存在或已过期");
         }

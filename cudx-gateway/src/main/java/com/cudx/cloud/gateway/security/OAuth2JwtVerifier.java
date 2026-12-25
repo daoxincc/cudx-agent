@@ -13,6 +13,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -21,6 +22,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
 import java.security.interfaces.RSAPublicKey;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
@@ -44,18 +46,48 @@ import java.util.concurrent.atomic.AtomicReference;
 public class OAuth2JwtVerifier {
 
     private static final long JWKS_REFRESH_COOLDOWN_MS = 5_000L;
+    private static final long MIN_REDIS_TIMEOUT_MS = 100L;
+    private static final long MAX_REDIS_TIMEOUT_MS = 10_000L;
 
     private final WebClient webClient;
     private final ReactiveStringRedisTemplate redisTemplate;
     private final String jwksUri;
     private final String legacyJwtSecret;
+    private final Duration sessionRedisTimeout;
+    private final boolean sessionRedisFailOpen;
 
     private final Map<String, RSAPublicKey> publicKeyCache = new ConcurrentHashMap<>();
     private final AtomicLong lastJwksRefreshMs = new AtomicLong(0L);
     private final AtomicReference<Mono<Void>> inFlightRefresh = new AtomicReference<>();
 
     /**
-     * 构造方法，注入负载均衡过滤器、响应式 Redis 模板与 JWKS 端点配置。
+     * Spring 自动装配构造方法，注入负载均衡过滤器、响应式 Redis 模板与 OAuth2 降级策略配置。
+     *
+     * @param lbFunction      Spring Cloud 响应式负载均衡过滤器
+     * @param redisTemplate   响应式 Redis 字符串模板
+     * @param properties      OAuth2 JWT 与会话降级配置属性
+     * @param legacyJwtSecret 兼容旧版 HS256 密钥
+     */
+    @Autowired
+    public OAuth2JwtVerifier(
+            ReactorLoadBalancerExchangeFilterFunction lbFunction,
+            ReactiveStringRedisTemplate redisTemplate,
+            OAuth2JwtProperties properties,
+            @Value("${cudx.auth.jwt-secret:" + AuthHeaderConstants.DEFAULT_JWT_SECRET + "}") String legacyJwtSecret
+    ) {
+        OAuth2JwtProperties effective = properties != null ? properties : new OAuth2JwtProperties();
+        this.webClient = WebClient.builder().filter(lbFunction).build();
+        this.redisTemplate = redisTemplate;
+        this.jwksUri = effective.getJwksUri();
+        this.legacyJwtSecret = legacyJwtSecret;
+        long clampedTimeout = Math.max(MIN_REDIS_TIMEOUT_MS,
+                Math.min(effective.getSessionRedisTimeoutMs(), MAX_REDIS_TIMEOUT_MS));
+        this.sessionRedisTimeout = Duration.ofMillis(clampedTimeout);
+        this.sessionRedisFailOpen = effective.isSessionRedisFailOpen();
+    }
+
+    /**
+     * 兼容构造方法（默认 Fail-Open 且 Redis 超时 1500ms，便于现有单元测试调用）。
      *
      * @param lbFunction      Spring Cloud 响应式负载均衡过滤器
      * @param redisTemplate   响应式 Redis 字符串模板
@@ -65,13 +97,18 @@ public class OAuth2JwtVerifier {
     public OAuth2JwtVerifier(
             ReactorLoadBalancerExchangeFilterFunction lbFunction,
             ReactiveStringRedisTemplate redisTemplate,
-            @Value("${cudx.oauth2.jwks-uri:http://cudx-auth-service/oauth2/jwks}") String jwksUri,
-            @Value("${cudx.auth.jwt-secret:" + AuthHeaderConstants.DEFAULT_JWT_SECRET + "}") String legacyJwtSecret
+            String jwksUri,
+            String legacyJwtSecret
     ) {
-        this.webClient = WebClient.builder().filter(lbFunction).build();
-        this.redisTemplate = redisTemplate;
-        this.jwksUri = jwksUri;
-        this.legacyJwtSecret = legacyJwtSecret;
+        this(lbFunction, redisTemplate, buildDefaultProperties(jwksUri), legacyJwtSecret);
+    }
+
+    private static OAuth2JwtProperties buildDefaultProperties(String jwksUri) {
+        OAuth2JwtProperties props = new OAuth2JwtProperties();
+        if (jwksUri != null && !jwksUri.isBlank()) {
+            props.setJwksUri(jwksUri);
+        }
+        return props;
     }
 
     /**
@@ -130,10 +167,16 @@ public class OAuth2JwtVerifier {
             }
             String sessionKey = OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti;
             return redisTemplate.hasKey(sessionKey)
+                    .timeout(sessionRedisTimeout)
                     .onErrorResume(ex -> {
-                        log.warn("Redis session check failed for jti={} (fallback allow verified RS256): {}",
+                        if (sessionRedisFailOpen) {
+                            log.warn("Redis session check failed/timed out for jti={} (fail-open, allow verified RS256): {}",
+                                    jti, ex.getMessage());
+                            return Mono.just(true);
+                        }
+                        log.warn("Redis session check failed/timed out for jti={} (fail-closed, reject token): {}",
                                 jti, ex.getMessage());
-                        return Mono.just(true);
+                        return Mono.just(false);
                     })
                     .flatMap(active -> Boolean.TRUE.equals(active) ? Mono.just(mapped) : Mono.empty());
         } catch (Exception ex) {

@@ -36,6 +36,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @ConditionalOnProperty(prefix = "cudx.notify", name = "consumer-enabled", havingValue = "true", matchIfMissing = true)
 public class NotifyStreamConsumer {
 
+    private static final long INITIAL_BACKOFF_MS = 3_000L;
+    private static final long MAX_BACKOFF_MS = 30_000L;
+
     private final StringRedisTemplate redisTemplate;
     private final NotifyService notifyService;
     private final ObjectMapper objectMapper;
@@ -96,6 +99,7 @@ public class NotifyStreamConsumer {
                 .count(20)
                 .block(Duration.ofSeconds(2));
 
+        long backoffMs = INITIAL_BACKOFF_MS;
         while (running.get() && !Thread.currentThread().isInterrupted()) {
             try {
                 List<MapRecord<String, Object, Object>> records = redisTemplate.opsForStream().read(
@@ -103,6 +107,7 @@ public class NotifyStreamConsumer {
                         readOptions,
                         StreamOffset.create(streamKey, ReadOffset.lastConsumed())
                 );
+                backoffMs = INITIAL_BACKOFF_MS;
                 if (records == null || records.isEmpty()) {
                     continue;
                 }
@@ -117,8 +122,9 @@ public class NotifyStreamConsumer {
                 if (msg.contains("NOGROUP")) {
                     ensureGroupExists(streamKey, group);
                 } else {
-                    log.warn("Redis Stream notice consumer error (will retry): {}", msg);
-                    sleepQuietly(3000L);
+                    log.warn("Redis Stream notice consumer error (retry in {}ms): {}", backoffMs, msg);
+                    sleepQuietly(backoffMs);
+                    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
                 }
             }
         }
