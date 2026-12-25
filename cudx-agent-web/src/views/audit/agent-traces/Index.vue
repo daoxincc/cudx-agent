@@ -156,9 +156,7 @@ async function onExport(format: 'xlsx' | 'json') {
       </el-table-column>
       <el-table-column prop="status" label="状态" width="95">
         <template #default="{ row }">
-          <el-tag :type="row.blocked || row.status === 'FAILED' ? 'danger' : 'success'" size="small">
-            {{ row.blocked ? 'BLOCKED' : row.status }}
-          </el-tag>
+          <BizDictTag code="audit_trace_status" :value="row.blocked ? 'BLOCKED' : row.status" />
         </template>
       </el-table-column>
       <el-table-column prop="traceId" label="TraceId" width="165" show-overflow-tooltip />

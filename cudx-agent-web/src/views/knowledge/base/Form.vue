@@ -5,9 +5,9 @@ import { kbApi } from '@/api/kb'
 import type { ModelDefinition } from '@/api/model'
 import { showApiError } from '@/utils/http'
 import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 const props = defineProps<{
-  chunkStrategyOptions: Array<{ label: string; value: string }>
   embeddingModels: ModelDefinition[]
   rerankModels: ModelDefinition[]
 }>()
@@ -120,9 +120,7 @@ defineExpose({ openCreate })
         </el-select>
       </el-form-item>
       <el-form-item label="切块方案">
-        <el-select v-model="form.chunkStrategy" style="width: 100%">
-          <el-option v-for="opt in props.chunkStrategyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-        </el-select>
+        <BizDictSelect v-model="form.chunkStrategy" code="kb_chunk_strategy" :clearable="false" />
       </el-form-item>
       <el-form-item label="块大小 / 重叠">
         <div style="display: flex; gap: 10px; align-items: center">

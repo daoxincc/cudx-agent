@@ -9,6 +9,7 @@ import {
 } from '@/api/integration'
 import { showApiError } from '@/utils/http'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 
 defineProps<{
@@ -238,10 +239,7 @@ defineExpose({ openCreate, openEdit })
       </el-form-item>
 
       <el-form-item label="状态">
-        <el-radio-group v-model="form.status">
-          <el-radio value="ENABLED">启用</el-radio>
-          <el-radio value="DISABLED">停用</el-radio>
-        </el-radio-group>
+        <BizDictRadio v-model="form.status" code="integration_status" />
       </el-form-item>
       <el-form-item label="说明描述">
         <el-input v-model="form.description" type="textarea" :rows="2" />

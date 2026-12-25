@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import type { DataChangeAuditItem } from '@/api/audit'
 
 const emit = defineEmits<{
@@ -50,10 +51,22 @@ defineExpose({ open })
   <CudxDrawer v-model="visible" title="数据变更详情（敏感字段已脱敏）" size="1040px">
     <template v-if="currentRow">
       <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
-        <el-descriptions-item label="业务表">{{ currentRow.bizModule }}.{{ currentRow.bizTable }}</el-descriptions-item>
-        <el-descriptions-item label="动作">{{ currentRow.action }}</el-descriptions-item>
+        <el-descriptions-item label="业务表">
+          <span class="inline-meta">
+            <BizDictTag code="audit_biz_module" :value="currentRow.bizModule" effect="plain" />
+            <span class="mono">{{ currentRow.bizTable }}</span>
+          </span>
+        </el-descriptions-item>
+        <el-descriptions-item label="动作">
+          <BizDictTag code="audit_change_action" :value="currentRow.action" />
+        </el-descriptions-item>
         <el-descriptions-item label="业务单据 ID">{{ currentRow.bizId || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="操作主体">{{ currentRow.actorType }} / {{ currentRow.actorName }}</el-descriptions-item>
+        <el-descriptions-item label="操作主体">
+          <span class="inline-meta">
+            <BizDictTag code="audit_operator_type" :value="currentRow.actorType" effect="plain" />
+            <span>{{ currentRow.actorName || '-' }}</span>
+          </span>
+        </el-descriptions-item>
         <el-descriptions-item label="客户端 IP">{{ currentRow.clientIp || '-' }}</el-descriptions-item>
         <el-descriptions-item label="TraceId">
           <div v-if="currentRow.traceId && currentRow.traceId !== 'N/A'" class="trace-inline">
@@ -153,6 +166,11 @@ defineExpose({ open })
 </template>
 
 <style scoped>
+.inline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .section-title {
   font-size: 13px;
   font-weight: 600;

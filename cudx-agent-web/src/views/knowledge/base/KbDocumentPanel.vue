@@ -6,6 +6,8 @@ import { kbApi, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import type { KbChunkConfigState } from './KbStrategyConfigPanel.vue'
 
@@ -18,25 +20,6 @@ const emit = defineEmits<{
   'view-chunks': [doc: DocumentFile]
   'stats-changed': []
 }>()
-
-const PARSE_STATUS_OPTIONS = [
-  { label: '待解析', value: 'PENDING' },
-  { label: '解析中', value: 'PARSING' },
-  { label: '已就绪', value: 'READY' },
-  { label: '解析失败', value: 'FAILED' }
-] as const
-
-const FILE_TYPE_OPTIONS = [
-  { label: 'PDF', value: 'pdf' },
-  { label: 'Word (docx)', value: 'docx' },
-  { label: 'Excel (xlsx)', value: 'xlsx' },
-  { label: 'PPT (pptx)', value: 'pptx' },
-  { label: 'Markdown', value: 'md' },
-  { label: '纯文本 (txt)', value: 'txt' },
-  { label: 'CSV', value: 'csv' },
-  { label: 'JSON', value: 'json' },
-  { label: 'HTML', value: 'html' }
-] as const
 
 const ACCEPT_FILE_TYPES = '.pdf,.docx,.xlsx,.pptx,.md,.txt,.html,.json,.csv,.yaml,.yml,.java,.py,.ts'
 
@@ -186,21 +169,6 @@ function formatFileSize(bytes?: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function getStatusMeta(status?: string): { label: string; type: 'success' | 'danger' | 'warning' | 'info' } {
-  switch (status) {
-    case 'READY':
-      return { label: '已就绪', type: 'success' }
-    case 'FAILED':
-      return { label: '解析失败', type: 'danger' }
-    case 'PARSING':
-      return { label: '解析中', type: 'warning' }
-    case 'PENDING':
-      return { label: '待解析', type: 'info' }
-    default:
-      return { label: status || '未知', type: 'info' }
-  }
-}
-
 function getFileExtClass(ext?: string): string {
   const normalized = (ext || '').toLowerCase()
   if (normalized === 'pdf') return 'ext-pdf'
@@ -252,34 +220,20 @@ defineExpose({
           style="width: 240px"
           @keyup.enter="search"
         />
-        <el-select
+        <BizDictSelect
           v-model="query.parseStatus"
+          code="kb_doc_parse_status"
           placeholder="全部解析状态"
-          clearable
           style="width: 150px"
           @change="search"
-        >
-          <el-option
-            v-for="opt in PARSE_STATUS_OPTIONS"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
-        <el-select
+        />
+        <BizDictSelect
           v-model="query.fileType"
+          code="kb_doc_file_type"
           placeholder="全部文件类型"
-          clearable
           style="width: 150px"
           @change="search"
-        >
-          <el-option
-            v-for="opt in FILE_TYPE_OPTIONS"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
+        />
       </template>
 
       <template #toolbar="{ reload: reloadTable }">
@@ -316,9 +270,7 @@ defineExpose({
       <el-table-column label="解析状态" width="116" align="center">
         <template #default="{ row }">
           <el-tooltip :disabled="!row.error_message" :content="row.error_message" placement="top">
-            <el-tag :type="getStatusMeta(row.parse_status).type" size="small" effect="light">
-              {{ getStatusMeta(row.parse_status).label }}
-            </el-tag>
+            <BizDictTag code="kb_doc_parse_status" :value="row.parse_status" effect="light" />
           </el-tooltip>
         </template>
       </el-table-column>

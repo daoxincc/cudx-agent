@@ -49,13 +49,6 @@ async function onKill(row: JobLogItem) {
   }
 }
 
-function triggerStatusType(status: string) {
-  if (status === 'SUCCESS') return 'success'
-  if (status === 'FAILED') return 'danger'
-  return 'warning'
-}
-
-
 onMounted(() => {
   if (typeof route.query.jobId === 'string') {
     query.jobId = route.query.jobId
@@ -130,9 +123,7 @@ onMounted(() => {
 
       <el-table-column prop="triggerStatus" label="调度结果" width="100" align="center">
         <template #default="{ row }">
-          <el-tag :type="triggerStatusType(row.triggerStatus)" size="small" effect="light">
-            {{ row.triggerStatus }}
-          </el-tag>
+          <BizDictTag code="job_trigger_status" :value="row.triggerStatus" effect="light" />
         </template>
       </el-table-column>
 

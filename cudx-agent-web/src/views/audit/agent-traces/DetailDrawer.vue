@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import type { AgentTraceAuditItem } from '@/api/audit'
 
 const visible = ref(false)
@@ -20,8 +21,15 @@ defineExpose({ open })
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="Session ID">{{ currentRow.sessionId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="Turn / Step">{{ currentRow.turnId || '-' }} / {{ currentRow.stepId || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="步骤类型">{{ currentRow.stepType }}</el-descriptions-item>
-        <el-descriptions-item label="风险 / 状态">{{ currentRow.riskLevel }} / {{ currentRow.blocked ? 'BLOCKED' : currentRow.status }}</el-descriptions-item>
+        <el-descriptions-item label="步骤类型">
+          <BizDictTag code="audit_agent_event_type" :value="currentRow.stepType" />
+        </el-descriptions-item>
+        <el-descriptions-item label="风险 / 状态">
+          <span class="inline-tags">
+            <BizDictTag code="audit_risk_level" :value="currentRow.riskLevel" />
+            <BizDictTag code="audit_trace_status" :value="currentRow.blocked ? 'BLOCKED' : currentRow.status" />
+          </span>
+        </el-descriptions-item>
         <el-descriptions-item label="模型 / Prompt">{{ currentRow.modelName || '-' }} ({{ currentRow.promptVersion || 'default' }})</el-descriptions-item>
         <el-descriptions-item label="Token (入/出/总)">{{ currentRow.inputTokens }} / {{ currentRow.outputTokens }} / {{ currentRow.totalTokens }}</el-descriptions-item>
         <el-descriptions-item label="工具名称">{{ currentRow.toolName || '-' }}</el-descriptions-item>
@@ -55,6 +63,11 @@ defineExpose({ open })
 </template>
 
 <style scoped>
+.inline-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .json-box {
   margin: 0;
   padding: 8px;

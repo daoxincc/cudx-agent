@@ -2029,6 +2029,108 @@ FROM system_admin.sys_permission
 WHERE perm_code IN ('menu:audit:login-logs', 'audit:login:export')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
+-- 高优先级业务状态 / 类型 / 策略统一数据字典种子（数据权限、知识库、模型健康、集成状态、定时任务、审计状态、工作流策略与监听）
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000042', 'default', 'sys_data_scope',              '数据权限范围',       'ACTIVE', TRUE, '角色五级组织数据权限可见范围',       'system', 'system'),
+    ('60000000-0000-0000-0000-000000000043', 'default', 'kb_chunk_strategy',           '知识库切块策略',     'ACTIVE', TRUE, '知识库文档结构化解析切块方案',       'system', 'system'),
+    ('60000000-0000-0000-0000-000000000044', 'default', 'kb_doc_parse_status',         '文档解析状态',       'ACTIVE', TRUE, '知识库文档异步解析与向量建索状态',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000045', 'default', 'kb_doc_file_type',            '知识库文档类型',     'ACTIVE', TRUE, '知识库支持的文档文件格式筛选分类',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000046', 'default', 'ai_provider_health_status',   '模型供应商健康状态', 'ACTIVE', TRUE, '大模型供应商连通性探活结果状态',     'system', 'system'),
+    ('60000000-0000-0000-0000-000000000047', 'default', 'integration_status',          '外部集成启停状态',   'ACTIVE', TRUE, '外部系统与外部接口定义启停状态',     'system', 'system'),
+    ('60000000-0000-0000-0000-000000000048', 'default', 'job_status',                  '定时任务运行状态',   'ACTIVE', TRUE, '分布式定时任务启停调度状态',         'system', 'system'),
+    ('60000000-0000-0000-0000-000000000049', 'default', 'job_trigger_status',          '任务调度结果状态',   'ACTIVE', TRUE, '定时任务单次触发调度派发结果',       'system', 'system'),
+    ('60000000-0000-0000-0000-000000000050', 'default', 'audit_alert_status',          '安全告警状态',       'ACTIVE', TRUE, '审计中心实时异常告警全生命周期状态', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000051', 'default', 'audit_trace_status',          'Agent 轨迹状态',     'ACTIVE', TRUE, 'Agent 审计步骤执行结果与拦截状态',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000052', 'default', 'audit_archive_status',        '审计归档状态',       'ACTIVE', TRUE, '审计日志冷热分离归档执行状态',       'system', 'system'),
+    ('60000000-0000-0000-0000-000000000053', 'default', 'wf_approval_mode',            '工作流审批方式',     'ACTIVE', TRUE, '人工审批节点多人会签/或签/依次审批', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000054', 'default', 'wf_reject_strategy',          '工作流驳回策略',     'ACTIVE', TRUE, '人工审批节点驳回退回目标路由策略',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000055', 'default', 'wf_listener_event',           '工作流监听事件',     'ACTIVE', TRUE, '流程节点业务监听器触发时机类型',     'system', 'system'),
+    ('60000000-0000-0000-0000-000000000056', 'default', 'wf_listener_exec_mode',       '监听器执行方式',     'ACTIVE', TRUE, '流程业务监听器同步或异步调用模式',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000057', 'default', 'wf_listener_failure_policy',  '监听器失败策略',     'ACTIVE', TRUE, '流程业务监听器调用异常时的容错策略', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000421', 'default', 'sys_data_scope', '全部数据',     'ALL',           'danger',  FALSE, 10, 'ACTIVE', '可查看和操作本租户全部组织数据',               'system', 'system'),
+    ('61000000-0000-0000-0000-000000000422', 'default', 'sys_data_scope', '本组织及下级', 'ORG_AND_CHILD', 'primary', TRUE,  20, 'ACTIVE', '可查看当前激活组织及其全部子孙组织数据',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000423', 'default', 'sys_data_scope', '自定义组织',   'CUSTOM',        'warning', FALSE, 30, 'ACTIVE', '仅可查看勾选的指定组织数据',                   'system', 'system'),
+    ('61000000-0000-0000-0000-000000000424', 'default', 'sys_data_scope', '仅本组织',     'ORG',           'success', FALSE, 40, 'ACTIVE', '仅可查看当前激活组织自身的数据',               'system', 'system'),
+    ('61000000-0000-0000-0000-000000000425', 'default', 'sys_data_scope', '仅本人',       'SELF',          'info',    FALSE, 50, 'ACTIVE', '仅可查看在当前激活组织下由本人创建的数据',     'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000431', 'default', 'kb_chunk_strategy', '语义分块（推荐）',     'RECURSIVE',    'primary', TRUE,  10, 'ACTIVE', '结构感知语义分块（推荐）',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000432', 'default', 'kb_chunk_strategy', '父子分块',             'PARENT_CHILD', 'success', FALSE, 20, 'ACTIVE', '小块精准检索、大块上下文召回',   'system', 'system'),
+    ('61000000-0000-0000-0000-000000000433', 'default', 'kb_chunk_strategy', 'Markdown 标题分块',    'MARKDOWN',     'info',    FALSE, 30, 'ACTIVE', '按 Markdown 标题层级切分',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000434', 'default', 'kb_chunk_strategy', '段落 / 自定义分隔符',  'PARAGRAPH',    'warning', FALSE, 40, 'ACTIVE', '按空行或自定义分隔符切块',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000435', 'default', 'kb_chunk_strategy', '固定字符滑窗',         'FIXED',        'info',    FALSE, 50, 'ACTIVE', '固定长度滑动窗口切块',           'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000441', 'default', 'kb_doc_parse_status', '待解析',   'PENDING', 'info',    FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000442', 'default', 'kb_doc_parse_status', '解析中',   'PARSING', 'warning', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000443', 'default', 'kb_doc_parse_status', '已就绪',   'READY',   'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000444', 'default', 'kb_doc_parse_status', '解析失败', 'FAILED',  'danger',  FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000451', 'default', 'kb_doc_file_type', 'PDF',           'pdf',  'danger',  FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000452', 'default', 'kb_doc_file_type', 'Word (docx)',   'docx', 'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000453', 'default', 'kb_doc_file_type', 'Excel (xlsx)',  'xlsx', 'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000454', 'default', 'kb_doc_file_type', 'PPT (pptx)',    'pptx', 'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000455', 'default', 'kb_doc_file_type', 'Markdown',      'md',   'primary', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000456', 'default', 'kb_doc_file_type', '纯文本 (txt)',  'txt',  'info',    FALSE, 60, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000457', 'default', 'kb_doc_file_type', 'CSV',           'csv',  'success', FALSE, 70, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000458', 'default', 'kb_doc_file_type', 'JSON',          'json', 'warning', FALSE, 80, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000459', 'default', 'kb_doc_file_type', 'HTML',          'html', 'info',    FALSE, 90, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000461', 'default', 'ai_provider_health_status', '正常',   'UP',      'success', FALSE, 10, 'ACTIVE', '最近探活连通正常', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000462', 'default', 'ai_provider_health_status', '异常',   'DOWN',    'danger',  FALSE, 20, 'ACTIVE', '最近探活不可达',   'system', 'system'),
+    ('61000000-0000-0000-0000-000000000463', 'default', 'ai_provider_health_status', '未检测', 'UNKNOWN', 'info',    TRUE,  30, 'ACTIVE', '尚未执行连通探活', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000471', 'default', 'integration_status', '启用', 'ENABLED',  'success', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000472', 'default', 'integration_status', '停用', 'DISABLED', 'info',    FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000481', 'default', 'job_status', '运行中', '1', 'success', FALSE, 10, 'ACTIVE', '处于正常调度周期内', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000482', 'default', 'job_status', '已暂停', '0', 'info',    TRUE,  20, 'ACTIVE', '已暂停触发调度',     'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000491', 'default', 'job_trigger_status', '待调度', 'PENDING', 'warning', FALSE, 10, 'ACTIVE', '调度派发初始化中', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000492', 'default', 'job_trigger_status', '成功',   'SUCCESS', 'success', FALSE, 20, 'ACTIVE', '',                 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000493', 'default', 'job_trigger_status', '失败',   'FAILED',  'danger',  FALSE, 30, 'ACTIVE', '',                 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000501', 'default', 'audit_alert_status', '待处置', 'OPEN',         'danger',  FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000502', 'default', 'audit_alert_status', '已确认', 'ACKNOWLEDGED', 'warning', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000503', 'default', 'audit_alert_status', '已解决', 'RESOLVED',     'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000504', 'default', 'audit_alert_status', '已忽略', 'IGNORED',      'info',    FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000511', 'default', 'audit_trace_status', '正常',   'SUCCESS', 'success', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000512', 'default', 'audit_trace_status', '失败',   'FAILED',  'danger',  FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000513', 'default', 'audit_trace_status', '已拦截', 'BLOCKED', 'danger',  FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000521', 'default', 'audit_archive_status', '成功',   'SUCCESS', 'success', FALSE, 10, 'ACTIVE', '',                     'system', 'system'),
+    ('61000000-0000-0000-0000-000000000522', 'default', 'audit_archive_status', '失败',   'FAILED',  'danger',  FALSE, 20, 'ACTIVE', '',                     'system', 'system'),
+    ('61000000-0000-0000-0000-000000000523', 'default', 'audit_archive_status', '已跳过', 'SKIPPED', 'info',    FALSE, 30, 'ACTIVE', '无超过保留期的待归档数据', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000531', 'default', 'wf_approval_mode', '或签 / 单签', 'ANY',        'primary', TRUE,  10, 'ACTIVE', '任一审批人通过即可流转',     'system', 'system'),
+    ('61000000-0000-0000-0000-000000000532', 'default', 'wf_approval_mode', '会签（全票）','ALL',        'warning', FALSE, 20, 'ACTIVE', '按比例或全员审批通过后流转', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000533', 'default', 'wf_approval_mode', '依次审批',    'SEQUENTIAL', 'success', FALSE, 30, 'ACTIVE', '按顺序逐级串行审批',         'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000541', 'default', 'wf_reject_strategy', '驳回上一级',     'PREVIOUS',    'warning', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000542', 'default', 'wf_reject_strategy', '驳回到起始节点', 'START',       'primary', FALSE, 20, 'ACTIVE', '退回给发起人修改后重提', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000543', 'default', 'wf_reject_strategy', '驳回到指定节点', 'SPECIFIC',    'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000544', 'default', 'wf_reject_strategy', '用户自选',       'USER_SELECT', 'success', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000551', 'default', 'wf_listener_event', '节点进入前', 'NODE_ENTER',    'info',    FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000552', 'default', 'wf_listener_event', '节点完成后', 'NODE_COMPLETE', 'success', TRUE,  20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000553', 'default', 'wf_listener_event', '待办生成时', 'TASK_CREATED',  'primary', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000554', 'default', 'wf_listener_event', '审批同意时', 'TASK_APPROVED', 'success', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000555', 'default', 'wf_listener_event', '审批驳回时', 'TASK_REJECTED', 'danger',  FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000561', 'default', 'wf_listener_exec_mode', '同步执行', 'SYNC',  'warning', TRUE,  10, 'ACTIVE', '支持业务阻断与变量回写', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000562', 'default', 'wf_listener_exec_mode', '异步执行', 'ASYNC', 'info',    FALSE, 20, 'ACTIVE', '不阻塞审批响应',         'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000571', 'default', 'wf_listener_failure_policy', '阻断回滚',   'BLOCK',  'danger',  FALSE, 10, 'ACTIVE', '仅同步执行支持', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000572', 'default', 'wf_listener_failure_policy', '记录并继续', 'IGNORE', 'info',    TRUE,  20, 'ACTIVE', '',               'system', 'system'),
+    ('61000000-0000-0000-0000-000000000573', 'default', 'wf_listener_failure_policy', '失败可重试', 'RETRY',  'warning', FALSE, 30, 'ACTIVE', '',               'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
 -- 链路追踪外链菜单（挂载在审计中心 menu:audit 下，默认外链跳转监控台）
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)

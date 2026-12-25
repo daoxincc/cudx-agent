@@ -15,6 +15,7 @@ import {
   VideoPlay
 } from '@element-plus/icons-vue'
 import type { WorkflowConditionBranch, WorkflowNodeType } from '@/api/workflow'
+import { useDict } from '@/composables/useDict'
 import { getWorkflowStatusLabel } from '@/utils/workflowStatus'
 
 defineOptions({
@@ -52,6 +53,7 @@ const META_MAP: Record<
 
 const meta = computed(() => META_MAP[props.data.nodeType] || META_MAP.START)
 const execStatusLabel = computed(() => getWorkflowStatusLabel(props.data.execStatus, props.data.nodeType))
+const { getLabel: getDictLabel } = useDict('wf_approval_mode')
 
 const branches = computed<WorkflowConditionBranch[]>(() => {
   if (props.data.nodeType !== 'CONDITION') return []
@@ -81,12 +83,12 @@ function formatParticipantsSummary(targets: any[]): string {
 const summaryText = computed(() => {
   const cfg = props.data.config || {}
   if (props.data.nodeType === 'APPROVAL') {
-    const modeMap: Record<string, string> = { ANY: '或签', ALL: '会签', SEQUENTIAL: '依次审批' }
+    const modeLabel = getDictLabel('wf_approval_mode', cfg.approvalMode || 'ANY', '或签')
     if (Array.isArray(cfg.assignees) && cfg.assignees.length > 0) {
-      return `${modeMap[cfg.approvalMode] || '或签'} · ${formatParticipantsSummary(cfg.assignees)}`
+      return `${modeLabel} · ${formatParticipantsSummary(cfg.assignees)}`
     }
     const names = Array.isArray(cfg.assigneeNames) ? cfg.assigneeNames.join('、') : ''
-    return `${modeMap[cfg.approvalMode] || '或签'}${names ? ` · ${names}` : ' · 未选审批对象'}`
+    return `${modeLabel}${names ? ` · ${names}` : ' · 未选审批对象'}`
   }
   if (props.data.nodeType === 'AI_LLM') {
     if (cfg.promptSource === 'TEMPLATE' && cfg.promptCode) {

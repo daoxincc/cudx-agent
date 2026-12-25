@@ -7,6 +7,7 @@ import type { PromptTemplateItem } from '@/api/prompt'
 import type { AgentAppItem } from '@/api/agentApp'
 import type { FormFieldItem } from '@/utils/workflowForm'
 import NodeListenerConfig from '@/components/workflow/NodeListenerConfig.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizParticipantSelector, {
   type FormUserFieldOption,
   type ParticipantType
@@ -103,12 +104,11 @@ const isAiNode = computed(() => {
 
             <template v-else-if="selectedNode.data.nodeType === 'HTTP'">
               <el-form-item label="请求方法">
-                <el-select v-model="selectedNode.data.config.method" style="width: 100%">
-                  <el-option label="POST" value="POST" />
-                  <el-option label="GET" value="GET" />
-                  <el-option label="PUT" value="PUT" />
-                  <el-option label="DELETE" value="DELETE" />
-                </el-select>
+                <BizDictSelect
+                  v-model="selectedNode.data.config.method"
+                  code="integration_http_method"
+                  :clearable="false"
+                />
               </el-form-item>
               <el-form-item label="请求 URL（支持变量模板）">
                 <el-input v-model="selectedNode.data.config.url" placeholder="https://example.com/webhook" />

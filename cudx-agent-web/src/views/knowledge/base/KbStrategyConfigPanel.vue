@@ -2,6 +2,7 @@
 import { Check } from '@element-plus/icons-vue'
 import type { ModelDefinition } from '@/api/model'
 import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 
 export interface KbChunkConfigState {
   embeddingModelId: string
@@ -21,7 +22,6 @@ export interface KbChunkConfigState {
 
 defineProps<{
   config: KbChunkConfigState
-  chunkStrategyOptions: Array<{ label: string; value: string }>
   embeddingModels: ModelDefinition[]
   rerankModels: ModelDefinition[]
   saving?: boolean
@@ -68,14 +68,7 @@ const emit = defineEmits<{
         <div class="strategy-grid strategy-grid--3">
           <div class="strategy-field">
             <label class="strategy-label">切块方案</label>
-            <el-select v-model="config.chunkStrategy">
-              <el-option
-                v-for="opt in chunkStrategyOptions"
-                :key="opt.value"
-                :label="opt.label"
-                :value="opt.value"
-              />
-            </el-select>
+            <BizDictSelect v-model="config.chunkStrategy" code="kb_chunk_strategy" :clearable="false" />
           </div>
           <div class="strategy-field">
             <label class="strategy-label">目标切块长度（字符）</label>

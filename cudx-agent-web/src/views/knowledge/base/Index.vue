@@ -6,6 +6,7 @@ import { kbApi, type DocumentFile, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
 import { showApiError } from '@/utils/http'
 import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import KbForm from './Form.vue'
 import ChunkDrawer from './ChunkDrawer.vue'
@@ -15,22 +16,6 @@ import KbStrategyConfigPanel, { type KbChunkConfigState } from './KbStrategyConf
 import KbRagDebugPanel from './KbRagDebugPanel.vue'
 
 defineOptions({ name: 'KnowledgeBaseView' })
-
-const CHUNK_STRATEGY_OPTIONS = [
-  { label: '结构感知语义分块（推荐）', value: 'RECURSIVE' },
-  { label: '父子分块（小块检索·大块召回）', value: 'PARENT_CHILD' },
-  { label: 'Markdown 标题结构分块', value: 'MARKDOWN' },
-  { label: '段落 / 自定义分隔符', value: 'PARAGRAPH' },
-  { label: '固定字符滑窗', value: 'FIXED' }
-]
-
-const STRATEGY_SHORT_LABELS: Record<string, string> = {
-  RECURSIVE: '语义分块',
-  PARENT_CHILD: '父子分块',
-  MARKDOWN: 'Markdown 分块',
-  PARAGRAPH: '段落分块',
-  FIXED: '固定滑窗'
-}
 
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const kbsLoading = shallowRef(false)
@@ -218,7 +203,6 @@ onMounted(async () => {
         :knowledge-bases="knowledgeBases"
         :loading="kbsLoading"
         :active-kb-id="activeKbId"
-        :strategy-label-map="STRATEGY_SHORT_LABELS"
         @select="selectKb"
         @delete="handleDeleteKb"
       />
@@ -228,9 +212,11 @@ onMounted(async () => {
           <div class="kb-summary-info">
             <div class="kb-summary-title-row">
               <h3 class="kb-summary-name">{{ activeKb.name }}</h3>
-              <el-tag size="small" effect="plain">
-                {{ STRATEGY_SHORT_LABELS[activeKb.chunk_strategy || 'RECURSIVE'] || activeKb.chunk_strategy }}
-              </el-tag>
+              <BizDictTag
+                code="kb_chunk_strategy"
+                :value="activeKb.chunk_strategy || 'RECURSIVE'"
+                effect="plain"
+              />
               <el-tag v-if="activeKb.embedding_dim" size="small" effect="plain" type="info">
                 {{ activeKb.embedding_dim }} 维向量
               </el-tag>
@@ -295,7 +281,6 @@ onMounted(async () => {
             </template>
             <KbStrategyConfigPanel
               :config="chunkConfig"
-              :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS"
               :embedding-models="embeddingModels"
               :rerank-models="rerankModels"
               :saving="savingConfig"
@@ -313,7 +298,6 @@ onMounted(async () => {
     <ChunkDrawer ref="chunkDrawerRef" />
     <KbForm
       ref="kbFormRef"
-      :chunk-strategy-options="CHUNK_STRATEGY_OPTIONS"
       :embedding-models="embeddingModels"
       :rerank-models="rerankModels"
       @created="handleKbCreated"

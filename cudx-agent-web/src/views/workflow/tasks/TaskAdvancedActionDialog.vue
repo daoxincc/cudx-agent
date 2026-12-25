@@ -3,6 +3,7 @@ import { computed, reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { workflowApi, type WorkflowTask } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizUserSelector from '@/components/BizUserSelector.vue'
 
@@ -25,12 +26,7 @@ const emit = defineEmits<{
   submitted: []
 }>()
 
-const REJECT_STRATEGY_LABEL: Record<RejectStrategy, string> = {
-  PREVIOUS: '驳回上一级',
-  START: '驳回到起始节点',
-  SPECIFIC: '驳回到指定节点',
-  USER_SELECT: '用户自选'
-}
+const { getLabel: getDictLabel } = useDict('wf_reject_strategy')
 
 const visible = shallowRef(false)
 const mode = shallowRef<'TRANSFER' | 'ADD_SIGN' | 'RETURN'>('TRANSFER')
@@ -159,7 +155,7 @@ defineExpose({ open })
               {{ returnableNodes[0] ? formatReturnNodeLabel(returnableNodes[0]) : '未配置目标节点' }}
             </el-tag>
             <span class="fixed-reject-hint">
-              策略：{{ REJECT_STRATEGY_LABEL[rejectStrategy] }}
+              策略：{{ getDictLabel('wf_reject_strategy', rejectStrategy) }}
             </span>
           </div>
         </template>

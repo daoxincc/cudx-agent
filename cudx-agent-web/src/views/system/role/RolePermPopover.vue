@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { PermissionItem } from '@/api/system'
+import { useDict } from '@/composables/useDict'
 import PermTreeBranch, { type RolePermTreeNode } from './PermTreeBranch.vue'
 
 const props = defineProps<{
   permCodes?: string[]
   permissions: PermissionItem[]
 }>()
+
+const { getTagType: getDictTagType } = useDict('sys_perm_type')
 
 const PREVIEW_LIMIT = 3
 
@@ -123,10 +126,8 @@ const summary = computed(() => {
   }
 })
 
-function getTagType(type: RolePermTreeNode['type']): 'warning' | 'primary' | 'info' {
-  if (type === 'DIR') return 'warning'
-  if (type === 'MENU') return 'primary'
-  return 'info'
+function getTagType(type: RolePermTreeNode['type']) {
+  return getDictTagType('sys_perm_type', type) || 'info'
 }
 </script>
 

@@ -2,14 +2,16 @@
 import { computed, shallowRef } from 'vue'
 import { Delete, Document, Search } from '@element-plus/icons-vue'
 import type { KnowledgeBase } from '@/api/kb'
+import { useDict } from '@/composables/useDict'
 import AuthPermission from '@/components/AuthPermission.vue'
 
 const props = defineProps<{
   knowledgeBases: KnowledgeBase[]
   loading?: boolean
   activeKbId: string | null
-  strategyLabelMap: Record<string, string>
 }>()
+
+const { getLabel } = useDict('kb_chunk_strategy')
 
 const emit = defineEmits<{
   select: [id: string]
@@ -70,7 +72,7 @@ const filteredKbs = computed(() => {
             {{ kb.total_chunks }} 切片
           </span>
           <span class="kb-card__dot">·</span>
-          <span>{{ strategyLabelMap[kb.chunk_strategy || 'RECURSIVE'] || kb.chunk_strategy || '语义分块' }}</span>
+          <span>{{ getLabel('kb_chunk_strategy', kb.chunk_strategy || 'RECURSIVE', '语义分块') }}</span>
           <template v-if="kb.embedding_dim">
             <span class="kb-card__dot">·</span>
             <span>{{ kb.embedding_dim }}d</span>

@@ -5,18 +5,13 @@ import { Promotion, Refresh } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
 import CudxPage from '@/components/CudxPage.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import StartDialog from './StartDialog.vue'
 
 const router = useRouter()
 const loading = ref(false)
 const definitions = ref<WorkflowDefinition[]>([])
 const startDialogRef = ref<InstanceType<typeof StartDialog> | null>(null)
-
-const CATEGORY_LABEL: Record<string, string> = {
-  APPROVAL: '业务审批',
-  AI_PIPELINE: 'AI 编排',
-  HYBRID: '智能混合流'
-}
 
 async function loadPublished() {
   loading.value = true
@@ -50,7 +45,7 @@ onMounted(loadPublished)
       <el-card v-for="def in definitions" :key="def.id" shadow="hover" class="flow-card">
         <div class="flow-card__header">
           <div class="flow-card__title">{{ def.flowName }}</div>
-          <el-tag size="small" effect="plain">{{ CATEGORY_LABEL[def.category] || def.category }}</el-tag>
+          <BizDictTag code="wf_category" :value="def.category" effect="plain" />
         </div>
         <div class="flow-card__code">{{ def.flowCode }} · v{{ def.currentVersion }}</div>
         <div class="flow-card__desc">{{ def.description || '暂无流程描述' }}</div>

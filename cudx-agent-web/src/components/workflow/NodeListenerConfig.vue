@@ -13,7 +13,10 @@ import {
   type WorkflowNodeListenerConfig,
   type WorkflowNodeType
 } from '@/api/workflow'
+import { useDict } from '@/composables/useDict'
 import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictRadio from '@/components/BizDictRadio.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const props = defineProps<{
   modelValue?: WorkflowNodeListenerConfig[]
@@ -23,6 +26,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: WorkflowNodeListenerConfig[]): void
 }>()
+
+const { items: dictItems } = useDict('wf_listener_event')
 
 const services = ref<string[]>([])
 const integrationEndpoints = ref<WorkflowIntegrationEndpointOption[]>([])
@@ -50,46 +55,16 @@ const listeners = computed<WorkflowNodeListenerConfig[]>(() =>
 )
 
 const availableEvents = computed<Array<{ value: WorkflowListenerEventType; label: string }>>(() => {
-  if (props.nodeType === 'START') {
-    return [
-      { value: 'NODE_ENTER', label: '发起节点进入前' },
-      { value: 'NODE_COMPLETE', label: '流程发起完成后' }
-    ]
-  }
-  if (props.nodeType === 'END') {
-    return [
-      { value: 'NODE_ENTER', label: '归档节点进入前' },
-      { value: 'NODE_COMPLETE', label: '流程审批归档后' }
-    ]
-  }
-  if (props.nodeType === 'APPROVAL') {
-    return [
-      { value: 'NODE_ENTER', label: '进入审批节点前' },
-      { value: 'TASK_CREATED', label: '审批待办生成时' },
-      { value: 'TASK_APPROVED', label: '单次审批同意时' },
-      { value: 'TASK_REJECTED', label: '审批驳回退回时' },
-      { value: 'NODE_COMPLETE', label: '整个审批节点通过后' }
-    ]
-  }
-  return [
-    { value: 'NODE_ENTER', label: '节点进入前' },
-    { value: 'NODE_COMPLETE', label: '节点完成后' }
-  ]
+  const allowed: WorkflowListenerEventType[] =
+    props.nodeType === 'APPROVAL'
+      ? ['NODE_ENTER', 'TASK_CREATED', 'TASK_APPROVED', 'TASK_REJECTED', 'NODE_COMPLETE']
+      : ['NODE_ENTER', 'NODE_COMPLETE']
+  const opts = dictItems('wf_listener_event')
+  return allowed.map((code) => ({
+    value: code,
+    label: opts.find((o) => o.value === code)?.label || code
+  }))
 })
-
-const EVENT_LABEL: Record<WorkflowListenerEventType, string> = {
-  NODE_ENTER: '节点进入前',
-  NODE_COMPLETE: '节点完成后',
-  TASK_CREATED: '待办生成时',
-  TASK_APPROVED: '审批同意时',
-  TASK_REJECTED: '审批驳回时'
-}
-
-const FAILURE_LABEL: Record<WorkflowListenerFailurePolicy, string> = {
-  BLOCK: '阻断回滚',
-  IGNORE: '记录继续',
-  RETRY: '失败重试'
-}
 
 async function loadMetadata() {
   try {
@@ -253,15 +228,9 @@ onMounted(() => {
       <div v-for="(item, idx) in listeners" :key="item.id || idx" class="listener-card">
         <div class="listener-card__top">
           <div class="listener-card__tags">
-            <el-tag size="small" type="primary" effect="light">
-              {{ EVENT_LABEL[item.eventType] || item.eventType }}
-            </el-tag>
-            <el-tag size="small" :type="item.execMode === 'SYNC' ? 'warning' : 'info'" effect="plain">
-              {{ item.execMode === 'SYNC' ? '同步' : '异步' }}
-            </el-tag>
-            <el-tag size="small" effect="plain" type="info">
-              {{ FAILURE_LABEL[item.failurePolicy] || item.failurePolicy }}
-            </el-tag>
+            <BizDictTag code="wf_listener_event" :value="item.eventType" effect="light" />
+            <BizDictTag code="wf_listener_exec_mode" :value="item.execMode" effect="plain" />
+            <BizDictTag code="wf_listener_failure_policy" :value="item.failurePolicy" effect="plain" />
           </div>
           <el-switch
             :model-value="item.enabled !== false"
@@ -359,18 +328,15 @@ onMounted(() => {
         </template>
 
         <el-form-item label="执行方式">
-          <el-radio-group v-model="form.execMode">
-            <el-radio value="SYNC">同步执行（支持业务阻断与变量回写）</el-radio>
-            <el-radio value="ASYNC">异步执行（不阻塞审批响应）</el-radio>
-          </el-radio-group>
+          <BizDictRadio v-model="form.execMode" code="wf_listener_exec_mode" />
         </el-form-item>
 
         <el-form-item label="失败策略">
-          <el-radio-group v-model="form.failurePolicy">
-            <el-radio value="BLOCK" :disabled="form.execMode === 'ASYNC'">阻断回滚（仅同步）</el-radio>
-            <el-radio value="IGNORE">记录并继续</el-radio>
-            <el-radio value="RETRY">失败可重试</el-radio>
-          </el-radio-group>
+          <BizDictRadio
+            v-model="form.failurePolicy"
+            code="wf_listener_failure_policy"
+            :disabled-values="form.execMode === 'ASYNC' ? ['BLOCK'] : []"
+          />
         </el-form-item>
 
         <el-form-item label="扩展参数 JSON">

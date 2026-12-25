@@ -2,6 +2,7 @@
 import { formatDateTime } from '@/utils/date'
 import { ref } from 'vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import { fetchSessionAuditTimeline, type AgentTraceAuditItem } from '@/api/audit'
 import { showApiError } from '@/utils/http'
 
@@ -24,15 +25,6 @@ async function open(targetSessionId?: string | null) {
   }
 }
 
-function stepTagType(stepType: string) {
-  if (stepType === 'GUARDRAIL') return 'danger'
-  if (stepType === 'HITL_APPROVAL') return 'warning'
-  if (stepType === 'TOOL_CALL' || stepType === 'MCP_CALL') return 'success'
-  if (stepType === 'LLM_CALL') return 'primary'
-  return 'info'
-}
-
-
 defineExpose({ open })
 </script>
 
@@ -49,7 +41,7 @@ defineExpose({ open })
         >
           <el-card shadow="never" class="timeline-card">
             <div class="tl-head">
-              <el-tag :type="stepTagType(item.stepType)" size="small">{{ item.stepType }}</el-tag>
+              <BizDictTag code="audit_agent_event_type" :value="item.stepType" />
               <span class="tl-meta">{{ item.toolName || item.modelName || item.agentName }}</span>
               <span v-if="item.latencyMs" class="tl-meta">{{ item.latencyMs }}ms</span>
             </div>

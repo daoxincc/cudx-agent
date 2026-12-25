@@ -18,6 +18,10 @@ const props = withDefaults(
     /** 是否带边框（仅 optionType='default' 生效） */
     border?: boolean
     disabled?: boolean
+    /** 需单独禁用的选项值列表 */
+    disabledValues?: string[]
+    /** 需隐藏排除的选项值列表 */
+    excludeValues?: string[]
     size?: 'large' | 'default' | 'small'
     min?: number
     max?: number
@@ -26,7 +30,9 @@ const props = withDefaults(
     optionType: 'default',
     border: false,
     disabled: false,
-    size: 'default',
+    disabledValues: () => [],
+    excludeValues: () => [],
+    size: undefined,
     min: undefined,
     max: undefined
   }
@@ -49,7 +55,12 @@ watch(
   { immediate: true }
 )
 
-const options = computed(() => dictStore.getItems(props.code))
+const options = computed(() => {
+  const list = dictStore.getItems(props.code)
+  if (!props.excludeValues.length) return list
+  const excluded = new Set(props.excludeValues)
+  return list.filter((item) => !excluded.has(item.value))
+})
 
 const innerValue = computed<string[]>({
   get() {
@@ -81,6 +92,7 @@ const innerValue = computed<string[]>({
         v-for="item in options"
         :key="item.value"
         :value="item.value"
+        :disabled="disabledValues.includes(item.value)"
       >
         {{ item.label }}
       </el-checkbox-button>
@@ -91,6 +103,7 @@ const innerValue = computed<string[]>({
         :key="item.value"
         :value="item.value"
         :border="border"
+        :disabled="disabledValues.includes(item.value)"
       >
         {{ item.label }}
       </el-checkbox>

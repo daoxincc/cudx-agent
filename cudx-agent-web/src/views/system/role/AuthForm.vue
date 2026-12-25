@@ -6,18 +6,12 @@ import { skillsApi, type SkillSummary } from '@/api/skills'
 import { systemApi, type DataScopeType, type OrgTreeNode, type RoleItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import CudxDialog from '@/components/CudxDialog.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
-
-const DATA_SCOPE_OPTIONS: { value: DataScopeType; label: string; desc: string }[] = [
-  { value: 'ALL', label: '全部数据', desc: '可查看和操作本租户全部组织数据' },
-  { value: 'ORG_AND_CHILD', label: '本组织及下级组织', desc: '可查看当前激活组织及其全部子孙组织数据' },
-  { value: 'CUSTOM', label: '自定义组织', desc: '仅可查看下方勾选的指定组织数据' },
-  { value: 'ORG', label: '仅本组织', desc: '仅可查看当前激活组织自身的数据' },
-  { value: 'SELF', label: '仅本人数据', desc: '仅可查看在当前激活组织下由本人创建的数据' }
-]
 
 const visible = ref(false)
 const submitting = ref(false)
@@ -148,19 +142,13 @@ defineExpose({ open })
   <CudxDialog v-model="visible" :title="`编辑角色授权：${form.roleName} (${form.roleCode})`" width="640px">
     <el-form :model="form" label-width="150px">
       <el-form-item label="数据权限范围">
-        <el-select
+        <BizDictSelect
           v-model="form.dataScope"
+          code="sys_data_scope"
+          :clearable="false"
           :disabled="form.isAdmin"
-          style="width: 100%"
           @change="handleScopeChange"
-        >
-          <el-option
-            v-for="opt in DATA_SCOPE_OPTIONS"
-            :key="opt.value"
-            :label="`${opt.label} — ${opt.desc}`"
-            :value="opt.value"
-          />
-        </el-select>
+        />
       </el-form-item>
       <el-form-item v-if="form.dataScope === 'CUSTOM'" label="自定义可见组织">
         <div
@@ -202,13 +190,11 @@ defineExpose({ open })
               <template #default="{ data }">
                 <span class="tree-node-row">
                   <span>{{ data.permName }}</span>
-                  <el-tag
-                    size="small"
-                    :type="data.permType === 'DIR' ? 'warning' : data.permType === 'MENU' ? 'primary' : 'info'"
+                  <BizDictTag
+                    code="sys_perm_type"
+                    :value="data.permType"
                     style="margin-left: 6px"
-                  >
-                    {{ data.permType === 'DIR' ? '目录' : data.permType === 'MENU' ? '菜单' : '按钮' }}
-                  </el-tag>
+                  />
                   <span class="tree-node-code">{{ data.permCode }}</span>
                 </span>
               </template>

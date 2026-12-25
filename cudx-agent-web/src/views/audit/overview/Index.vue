@@ -7,6 +7,7 @@ import { CircleCheck, Edit, FolderOpened, Refresh, Warning } from '@element-plus
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import AlertHandleDialog from './AlertHandleDialog.vue'
 import {
   fetchAuditAlerts,
@@ -85,20 +86,6 @@ function jumpToTrace(traceId?: string | null) {
   if (!traceId || traceId === 'N/A') return
   router.push({ path: '/audit/agent-traces', query: { traceId } })
 }
-
-function severityTagType(severity: string) {
-  if (severity === 'CRITICAL') return 'danger'
-  if (severity === 'HIGH') return 'warning'
-  return 'info'
-}
-
-function statusTagType(status: string) {
-  if (status === 'OPEN') return 'danger'
-  if (status === 'ACKNOWLEDGED') return 'warning'
-  if (status === 'RESOLVED') return 'success'
-  return 'info'
-}
-
 
 onMounted(loadAll)
 </script>
@@ -183,7 +170,7 @@ onMounted(loadAll)
             </el-table-column>
             <el-table-column prop="severity" label="级别" width="95">
               <template #default="{ row }">
-                <el-tag :type="severityTagType(row.severity)" size="small">{{ row.severity }}</el-tag>
+                <BizDictTag code="audit_risk_level" :value="row.severity" />
               </template>
             </el-table-column>
             <el-table-column prop="alertType" label="告警类型" width="180" />
@@ -203,7 +190,7 @@ onMounted(loadAll)
             </el-table-column>
             <el-table-column prop="status" label="状态" width="110">
               <template #default="{ row }">
-                <el-tag :type="statusTagType(row.status)" size="small">{{ row.status }}</el-tag>
+                <BizDictTag code="audit_alert_status" :value="row.status" />
               </template>
             </el-table-column>
             <el-table-column label="操作" width="120" fixed="right">
@@ -248,9 +235,7 @@ onMounted(loadAll)
             <el-table-column prop="triggeredBy" label="触发人" width="120" show-overflow-tooltip />
             <el-table-column prop="status" label="状态" width="100">
               <template #default="{ row }">
-                <el-tag :type="row.status === 'SUCCESS' ? 'success' : row.status === 'FAILED' ? 'danger' : 'info'" size="small">
-                  {{ row.status }}
-                </el-tag>
+                <BizDictTag code="audit_archive_status" :value="row.status" />
               </template>
             </el-table-column>
           </CudxTable>

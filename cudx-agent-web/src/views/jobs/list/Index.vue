@@ -37,7 +37,7 @@ const query = reactive({
   keyword: '',
   jobGroup: '',
   serviceName: '',
-  status: '' as number | ''
+  status: ''
 })
 
 async function loadJobs(params: Record<string, unknown>) {
@@ -148,10 +148,13 @@ onMounted(() => {
             :value="svc.serviceName"
           />
         </el-select>
-        <el-select v-model="query.status" placeholder="运行状态" clearable style="width: 120px" @change="search">
-          <el-option label="运行中" :value="1" />
-          <el-option label="已暂停" :value="0" />
-        </el-select>
+        <BizDictSelect
+          v-model="query.status"
+          code="job_status"
+          placeholder="运行状态"
+          style="width: 120px"
+          @change="search"
+        />
       </template>
 
       <el-table-column prop="jobName" label="任务名称" min-width="180" show-overflow-tooltip>
@@ -189,9 +192,7 @@ onMounted(() => {
 
       <el-table-column prop="status" label="状态" width="90" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
-            {{ row.status === 1 ? '运行中' : '已暂停' }}
-          </el-tag>
+          <BizDictTag code="job_status" :value="row.status" />
         </template>
       </el-table-column>
 

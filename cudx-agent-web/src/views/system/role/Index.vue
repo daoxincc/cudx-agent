@@ -8,17 +8,10 @@ import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
 import RolePermPopover from './RolePermPopover.vue'
-
-const DATA_SCOPE_LABEL: Record<string, { text: string; type: 'danger' | 'primary' | 'warning' | 'success' | 'info' }> = {
-  ALL: { text: '全部数据', type: 'danger' },
-  ORG_AND_CHILD: { text: '本组织及下级', type: 'primary' },
-  CUSTOM: { text: '自定义组织', type: 'warning' },
-  ORG: { text: '仅本组织', type: 'success' },
-  SELF: { text: '仅本人', type: 'info' }
-}
 
 const authStore = useAuthStore()
 
@@ -92,13 +85,7 @@ onMounted(loadPermissions)
       <el-table-column prop="roleName" label="角色名称" width="120" />
       <el-table-column label="数据权限" width="130" align="center">
         <template #default="{ row }">
-          <el-tag
-            size="small"
-            :type="(DATA_SCOPE_LABEL[row.dataScope] || DATA_SCOPE_LABEL.SELF).type"
-            effect="plain"
-          >
-            {{ (DATA_SCOPE_LABEL[row.dataScope] || DATA_SCOPE_LABEL.SELF).text }}
-          </el-tag>
+          <BizDictTag code="sys_data_scope" :value="row.dataScope || 'SELF'" effect="plain" />
         </template>
       </el-table-column>
       <el-table-column prop="description" label="描述" min-width="160" show-overflow-tooltip />

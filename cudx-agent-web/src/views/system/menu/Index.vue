@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import MenuForm from './Form.vue'
 
 const authStore = useAuthStore()
@@ -53,26 +54,6 @@ async function handleDelete(row: MenuTreeNode) {
     }
   }
 }
-
-function typeTagColor(row: MenuTreeNode) {
-  if (row.permType === 'DIR') return 'warning'
-  if (row.permType === 'MENU') {
-    if (row.linkType === 'IFRAME') return 'success'
-    if (row.linkType === 'EXTERNAL') return 'info'
-    return 'primary'
-  }
-  return 'info'
-}
-
-function typeLabel(row: MenuTreeNode) {
-  if (row.permType === 'DIR') return '目录'
-  if (row.permType === 'MENU') {
-    if (row.linkType === 'IFRAME') return '内嵌外链'
-    if (row.linkType === 'EXTERNAL') return '外链跳转'
-    return '菜单'
-  }
-  return '按钮'
-}
 </script>
 
 <template>
@@ -96,9 +77,14 @@ function typeLabel(row: MenuTreeNode) {
       @loaded="(rows) => (menuTree = rows)"
     >
       <el-table-column prop="permName" label="菜单 / 按钮名称" min-width="200" />
-      <el-table-column label="类型" width="96" align="center">
+      <el-table-column label="类型" width="120" align="center">
         <template #default="{ row }">
-          <el-tag :type="typeTagColor(row)" size="small">{{ typeLabel(row) }}</el-tag>
+          <BizDictTag
+            v-if="row.permType === 'MENU' && row.linkType && row.linkType !== 'INTERNAL'"
+            code="sys_menu_link_type"
+            :value="row.linkType"
+          />
+          <BizDictTag v-else code="sys_perm_type" :value="row.permType" />
         </template>
       </el-table-column>
       <el-table-column prop="permCode" label="权限标识" min-width="180" />
@@ -113,9 +99,7 @@ function typeLabel(row: MenuTreeNode) {
       <el-table-column prop="sortOrder" label="排序" width="76" align="center" />
       <el-table-column label="状态" width="84" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'danger'" size="small">
-            {{ row.status === 'ACTIVE' ? '启用' : '停用' }}
-          </el-tag>
+          <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
       <el-table-column label="操作" width="250" fixed="right">

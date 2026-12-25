@@ -7,6 +7,7 @@ import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import { useAuthStore } from '@/stores/auth'
 import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
 import ProviderForm from './ProviderForm.vue'
@@ -118,18 +119,6 @@ async function handleDeleteModel(row: ModelDefinition) {
   }
 }
 
-function healthTagType(status?: string) {
-  if (status === 'UP') return 'success'
-  if (status === 'DOWN') return 'danger'
-  return 'info'
-}
-
-function providerTypeLabel(type?: string) {
-  if (type === 'OLLAMA') return 'Ollama 协议'
-  if (type === 'TEI') return 'TEI 协议'
-  return 'OpenAI 兼容'
-}
-
 function formatPrice(row: ModelDefinition) {
   const inP = Number(row.input_price_per_1k || 0)
   const outP = Number(row.output_price_per_1k || 0)
@@ -162,17 +151,22 @@ onMounted(loadData)
         row-key="id"
       >
         <el-table-column prop="name" label="名称" min-width="150" />
-        <el-table-column prop="provider_type" label="协议类型" width="150">
+        <el-table-column prop="provider_type" label="协议类型" width="160">
           <template #default="{ row }">
-            <el-tag size="small" effect="plain">{{ providerTypeLabel(row.provider_type) }}</el-tag>
+            <BizDictTag
+              code="ai_provider_type"
+              :value="row.provider_type || 'OPENAI_COMPATIBLE'"
+              effect="plain"
+            />
           </template>
         </el-table-column>
         <el-table-column prop="base_url" label="服务地址" min-width="220" show-overflow-tooltip />
         <el-table-column label="健康状态" width="110">
           <template #default="{ row }">
-            <el-tag :type="healthTagType(row.health_status)" size="small">
-              {{ row.health_status || 'UNKNOWN' }}
-            </el-tag>
+            <BizDictTag
+              code="ai_provider_health_status"
+              :value="row.health_status || 'UNKNOWN'"
+            />
           </template>
         </el-table-column>
         <el-table-column label="最近探活" width="165">
@@ -241,9 +235,7 @@ onMounted(loadData)
         <el-table-column prop="model_name" label="Model ID" min-width="150" show-overflow-tooltip />
         <el-table-column prop="model_type" label="用途" width="110">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.model_type === 'CHAT' ? 'primary' : 'warning'">
-              {{ row.model_type }}
-            </el-tag>
+            <BizDictTag code="ai_model_type" :value="row.model_type" />
           </template>
         </el-table-column>
         <el-table-column prop="provider_name" label="供应商" min-width="130" />

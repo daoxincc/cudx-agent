@@ -223,17 +223,18 @@ onMounted(() => {
           </el-table-column>
           <el-table-column label="方法 / 路径" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
-              <el-tag size="small" effect="plain" type="info" style="margin-right: 6px">
-                {{ row.httpMethod }}
-              </el-tag>
+              <BizDictTag
+                code="integration_http_method"
+                :value="row.httpMethod"
+                effect="plain"
+                style="margin-right: 6px"
+              />
               <span class="ep-code">{{ row.path || '/' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="84" align="center">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'ENABLED' ? 'success' : 'info'">
-                {{ row.status === 'ENABLED' ? '启用' : '停用' }}
-              </el-tag>
+              <BizDictTag code="integration_status" :value="row.status" />
             </template>
           </el-table-column>
           <el-table-column label="更新时间" width="170">

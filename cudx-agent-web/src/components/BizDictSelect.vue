@@ -18,6 +18,10 @@ const props = withDefaults(
     clearable?: boolean
     filterable?: boolean
     disabled?: boolean
+    /** 需单独禁用的选项值列表 */
+    disabledValues?: string[]
+    /** 需隐藏排除的选项值列表 */
+    excludeValues?: string[]
     size?: 'large' | 'default' | 'small'
   }>(),
   {
@@ -26,12 +30,14 @@ const props = withDefaults(
     clearable: true,
     filterable: false,
     disabled: false,
+    disabledValues: () => [],
+    excludeValues: () => [],
     size: undefined
   }
 )
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: any): void
+  (e: 'update:modelValue', value: string | string[]): void
   (e: 'change', value: string | string[], selected: DictOptionVO | DictOptionVO[] | null): void
 }>()
 
@@ -47,7 +53,12 @@ watch(
   { immediate: true }
 )
 
-const options = computed(() => dictStore.getItems(props.code))
+const options = computed(() => {
+  const list = dictStore.getItems(props.code)
+  if (!props.excludeValues.length) return list
+  const excluded = new Set(props.excludeValues)
+  return list.filter((item) => !excluded.has(item.value))
+})
 
 const innerValue = computed<string | string[]>({
   get() {
@@ -90,6 +101,7 @@ const innerValue = computed<string | string[]>({
       :key="item.value"
       :label="item.label"
       :value="item.value"
+      :disabled="disabledValues.includes(item.value)"
     />
   </el-select>
 </template>

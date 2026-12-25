@@ -2,6 +2,7 @@
 import { formatDateTime } from '@/utils/date'
 import { ref } from 'vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import type { JobLogItem } from '@/api/job'
 
 const visible = ref(false)
@@ -12,20 +13,6 @@ function open(row: JobLogItem) {
   visible.value = true
 }
 
-function handleStatusType(status: string) {
-  if (status === 'SUCCESS') return 'success'
-  if (status === 'FAILED' || status === 'TIMEOUT') return 'danger'
-  if (status === 'RUNNING') return 'warning'
-  return 'info'
-}
-
-function triggerStatusType(status: string) {
-  if (status === 'SUCCESS') return 'success'
-  if (status === 'FAILED') return 'danger'
-  return 'warning'
-}
-
-
 defineExpose({ open })
 </script>
 
@@ -35,19 +22,17 @@ defineExpose({ open })
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="任务名称">{{ currentLog.jobName }}</el-descriptions-item>
         <el-descriptions-item label="任务编码">{{ currentLog.jobCode }}</el-descriptions-item>
-        <el-descriptions-item label="触发方式">{{ currentLog.triggerType }}</el-descriptions-item>
+        <el-descriptions-item label="触发方式">
+          <BizDictTag code="job_trigger_type" :value="currentLog.triggerType" effect="plain" />
+        </el-descriptions-item>
         <el-descriptions-item label="分片 / 重试">
           {{ currentLog.shardIndex + 1 }}/{{ currentLog.shardTotal }}（重试第 {{ currentLog.retryAttempt }} 次）
         </el-descriptions-item>
         <el-descriptions-item label="调度状态">
-          <el-tag :type="triggerStatusType(currentLog.triggerStatus)" size="small">
-            {{ currentLog.triggerStatus }}
-          </el-tag>
+          <BizDictTag code="job_trigger_status" :value="currentLog.triggerStatus" />
         </el-descriptions-item>
         <el-descriptions-item label="执行状态">
-          <el-tag :type="handleStatusType(currentLog.handleStatus)" size="small">
-            {{ currentLog.handleStatus }}
-          </el-tag>
+          <BizDictTag code="job_exec_status" :value="currentLog.handleStatus" />
         </el-descriptions-item>
         <el-descriptions-item label="执行节点" :span="2">
           <code>{{ currentLog.executorAddress || '-' }}</code>

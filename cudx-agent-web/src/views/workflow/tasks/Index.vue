@@ -10,8 +10,10 @@ import {
 } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
+import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
 const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')
@@ -23,24 +25,6 @@ const detailRef = ref<InstanceType<typeof InstanceDetailDrawer> | null>(null)
 const query = reactive({
   keyword: ''
 })
-
-const STATUS_LABEL: Record<string, string> = {
-  RUNNING: '执行中',
-  WAITING_HUMAN: '待审批',
-  COMPLETED: '已完成',
-  REJECTED: '已驳回',
-  CANCELLED: '已终止',
-  FAILED: '执行失败',
-  PENDING: '待处理',
-  APPROVED: '已同意'
-}
-
-function statusTagType(status: string) {
-  if (status === 'COMPLETED' || status === 'APPROVED') return 'success'
-  if (status === 'WAITING_HUMAN' || status === 'PENDING') return 'warning'
-  if (status === 'REJECTED' || status === 'FAILED') return 'danger'
-  return 'info'
-}
 
 async function fetchTasks(params: { pageNum: number; pageSize: number }) {
   return workflowApi.pageMyTasks({
@@ -155,7 +139,9 @@ async function handleWithdraw(row: WorkflowInstance) {
         <el-table-column prop="starterName" label="发起人" width="110" />
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
-            <el-tag :type="statusTagType(row.status)" size="small">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
+            <el-tag :type="getWorkflowStatusTagType(row.status)" size="small">
+              {{ getWorkflowStatusLabel(row.status) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="到达时间" width="180">
@@ -191,7 +177,7 @@ async function handleWithdraw(row: WorkflowInstance) {
         <el-table-column prop="flowName" label="所属流程" min-width="140" />
         <el-table-column label="状态" width="96" align="center">
           <template #default="{ row }">
-            <el-tag :type="statusTagType(row.status)" size="small">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
+            <BizDictTag code="wf_instance_status" :value="row.status" />
           </template>
         </el-table-column>
         <el-table-column label="发起时间" width="180">

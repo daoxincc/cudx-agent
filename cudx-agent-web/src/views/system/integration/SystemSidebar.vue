@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { Connection, Delete, Edit, Search } from '@element-plus/icons-vue'
-import type { IntegrationAuthType, IntegrationSystem } from '@/api/integration'
+import type { IntegrationSystem } from '@/api/integration'
+import { useDict } from '@/composables/useDict'
 import BizDictTag from '@/components/BizDictTag.vue'
 
 const props = defineProps<{
@@ -18,15 +19,8 @@ const emit = defineEmits<{
   delete: [system: IntegrationSystem]
 }>()
 
+const { getTagType } = useDict('integration_status')
 const systemKeyword = shallowRef('')
-
-const AUTH_LABEL: Record<IntegrationAuthType, string> = {
-  NONE: '无鉴权',
-  API_KEY: 'API Key',
-  BEARER: 'Bearer',
-  BASIC: 'Basic',
-  OAUTH2_CLIENT: 'OAuth2'
-}
 
 const filteredSystems = computed(() => {
   const kw = systemKeyword.value.trim().toLowerCase()
@@ -76,7 +70,7 @@ const filteredSystems = computed(() => {
           <strong class="system-item__name">{{ sys.systemName }}</strong>
           <el-tag
             size="small"
-            :type="sys.status === 'ENABLED' ? 'success' : 'info'"
+            :type="getTagType('integration_status', sys.status) || 'info'"
             effect="plain"
           >
             {{ sys.endpointCount }} 接口
@@ -84,7 +78,7 @@ const filteredSystems = computed(() => {
         </div>
         <div class="system-item__code">{{ sys.systemCode }}</div>
         <div class="system-item__tags">
-          <el-tag size="small" effect="plain">{{ AUTH_LABEL[sys.authType] || sys.authType }}</el-tag>
+          <BizDictTag code="integration_auth_type" :value="sys.authType" effect="plain" />
           <BizDictTag code="integration_protocol" :value="sys.defaultProtocol" effect="plain" />
         </div>
         <div class="system-item__actions" @click.stop>

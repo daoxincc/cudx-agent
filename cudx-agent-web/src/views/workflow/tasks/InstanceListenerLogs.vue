@@ -2,6 +2,8 @@
 import { RefreshRight } from '@element-plus/icons-vue'
 import type { WorkflowListenerLog } from '@/api/workflow'
 import { formatDateTime } from '@/utils/date'
+import { useDict } from '@/composables/useDict'
+import BizDictTag from '@/components/BizDictTag.vue'
 
 defineProps<{
   logs: WorkflowListenerLog[]
@@ -12,13 +14,7 @@ const emit = defineEmits<{
   retry: [logItem: WorkflowListenerLog]
 }>()
 
-const LISTENER_EVENT_LABEL: Record<string, string> = {
-  NODE_ENTER: '节点进入前',
-  NODE_COMPLETE: '节点完成后',
-  TASK_CREATED: '待办生成时',
-  TASK_APPROVED: '审批同意时',
-  TASK_REJECTED: '审批驳回时'
-}
+const { getLabel: getDictLabel } = useDict('wf_listener_exec_mode')
 </script>
 
 <template>
@@ -27,14 +23,12 @@ const LISTENER_EVENT_LABEL: Record<string, string> = {
       <div class="listener-log-card__top">
         <div class="listener-log-card__meta">
           <strong>{{ item.nodeName || item.nodeId }}</strong>
-          <el-tag size="small" type="primary" effect="plain">
-            {{ LISTENER_EVENT_LABEL[item.eventType] || item.eventType }}
-          </el-tag>
+          <BizDictTag code="wf_listener_event" :value="item.eventType" effect="plain" />
           <el-tag size="small" :type="item.status === 'SUCCESS' ? 'success' : 'danger'">
             {{ item.status === 'SUCCESS' ? '成功' : '失败' }}
           </el-tag>
           <el-tag size="small" type="info" effect="plain">
-            {{ item.execMode === 'SYNC' ? '同步' : '异步' }} · {{ item.durationMs }}ms
+            {{ getDictLabel('wf_listener_exec_mode', item.execMode) }} · {{ item.durationMs }}ms
           </el-tag>
           <span v-if="item.retryCount > 0" class="listener-retry-badge">
             已重试 {{ item.retryCount }} 次

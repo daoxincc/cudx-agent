@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { WorkflowNodeType } from '@/api/workflow'
+import BizDictRadio from '@/components/BizDictRadio.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizParticipantSelector, {
   type FormUserFieldOption,
   type ParticipantType
@@ -21,11 +23,7 @@ defineProps<{
 
 <template>
   <el-form-item label="审批方式">
-    <el-radio-group v-model="config.approvalMode">
-      <el-radio value="ANY">或签 / 单签</el-radio>
-      <el-radio value="ALL">会签（全票）</el-radio>
-      <el-radio value="SEQUENTIAL">依次审批</el-radio>
-    </el-radio-group>
+    <BizDictRadio v-model="config.approvalMode" code="wf_approval_mode" />
   </el-form-item>
   <el-form-item v-if="config.approvalMode === 'ALL'" label="会签通过比例（%，默认 100 全票通过）">
     <el-input-number v-model="config.passRatio" :min="1" :max="100" />
@@ -40,12 +38,11 @@ defineProps<{
     />
   </el-form-item>
   <el-form-item label="驳回策略">
-    <el-select v-model="config.rejectStrategy" style="width: 100%">
-      <el-option label="驳回上一级" value="PREVIOUS" />
-      <el-option label="驳回到起始节点（发起人修改重提）" value="START" />
-      <el-option label="驳回到指定节点" value="SPECIFIC" />
-      <el-option label="用户自选" value="USER_SELECT" />
-    </el-select>
+    <BizDictSelect
+      v-model="config.rejectStrategy"
+      code="wf_reject_strategy"
+      :clearable="false"
+    />
   </el-form-item>
   <el-form-item
     v-if="config.rejectStrategy === 'SPECIFIC'"
