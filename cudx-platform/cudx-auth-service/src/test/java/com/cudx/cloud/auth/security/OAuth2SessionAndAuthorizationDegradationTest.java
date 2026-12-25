@@ -6,11 +6,16 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
+import org.springframework.security.oauth2.core.OAuth2RefreshToken;
+import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationCode;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -99,5 +104,56 @@ class OAuth2SessionAndAuthorizationDegradationTest {
         assertDoesNotThrow(() -> authService.remove(auth));
         assertNull(authService.findById("auth-fallback-1"));
         assertNull(authService.findByToken("access-token-fallback-1", OAuth2TokenType.ACCESS_TOKEN));
+    }
+
+    @Test
+    @DisplayName("Redis 正常路径下完整覆盖 state、code、access、refresh、id_token 的保存、反查与移除")
+    @SuppressWarnings("unchecked")
+    void authorizationService_coversNormalRedisSaveFindAndRemove() {
+        Map<String, String> store = new HashMap<>();
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        org.mockito.Mockito.doAnswer(inv -> {
+            store.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(valueOps).set(anyString(), anyString(), any(Duration.class));
+        when(valueOps.get(anyString())).thenAnswer(inv -> store.get(inv.getArgument(0)));
+        when(redisTemplate.delete(anyString())).thenAnswer(inv -> store.remove(inv.getArgument(0)) != null);
+
+        OAuth2SessionService sessionService = mock(OAuth2SessionService.class);
+        RedisOAuth2AuthorizationService authService = new RedisOAuth2AuthorizationService(redisTemplate, sessionService, 3600L);
+
+        Instant now = Instant.now();
+        OAuth2Authorization auth = OAuth2Authorization.withRegisteredClient(
+                        org.springframework.security.oauth2.server.authorization.client.RegisteredClient.withId("rc-2")
+                                .clientId("cudx-web")
+                                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                                .redirectUri("http://localhost:5173/callback")
+                                .scope("openid")
+                                .build())
+                .id("auth-normal-1")
+                .principalName("bob")
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .attribute(OAuth2ParameterNames.STATE, "state-val-1")
+                .token(new OAuth2AuthorizationCode("code-val-1", now, now.plusSeconds(300)))
+                .token(new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "access-val-1", now, now.plusSeconds(600), Set.of("openid")),
+                        meta -> meta.put(OAuth2Authorization.Token.CLAIMS_METADATA_NAME, Map.of("jti", "jti-n1", "sub", "u-2")))
+                .token(new OAuth2RefreshToken("refresh-val-1", now, now.plusSeconds(86400)))
+                .token(new OidcIdToken("id-token-val-1", now, now.plusSeconds(600), Map.of("sub", "u-2")))
+                .build();
+
+        authService.save(auth);
+        assertNotNull(authService.findById("auth-normal-1"));
+        assertNotNull(authService.findByToken("state-val-1", new OAuth2TokenType(OAuth2ParameterNames.STATE)));
+        assertNotNull(authService.findByToken("code-val-1", new OAuth2TokenType(OAuth2ParameterNames.CODE)));
+        assertNotNull(authService.findByToken("access-val-1", OAuth2TokenType.ACCESS_TOKEN));
+        assertNotNull(authService.findByToken("refresh-val-1", OAuth2TokenType.REFRESH_TOKEN));
+        assertNotNull(authService.findByToken("id-token-val-1", new OAuth2TokenType("id_token")));
+        assertNotNull(authService.findByToken("refresh-val-1", null));
+
+        authService.remove(auth);
+        assertNull(authService.findById("auth-normal-1"));
+        assertNull(authService.findByToken("access-val-1", OAuth2TokenType.ACCESS_TOKEN));
     }
 }
