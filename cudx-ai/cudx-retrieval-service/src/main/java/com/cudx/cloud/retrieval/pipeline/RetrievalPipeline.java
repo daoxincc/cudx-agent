@@ -359,10 +359,24 @@ public class RetrievalPipeline {
             finalTopKSet.add(c.getChunkId());
         }
 
-        int limit = Math.min(beforePost.size(), index.traceTopN());
+        // 优先遵循精排后处理（含多样性重排）的最终顺序，再按精排原序补齐被阈值过滤掉的候选，保证 finalRank 与 inFinalTopK 严格对齐
+        List<ScoredChunk> orderedForTrace = new ArrayList<>(beforePost.size());
+        Set<String> addedTraceIds = new HashSet<>(beforePost.size() * 2);
+        for (ScoredChunk c : afterPost) {
+            if (addedTraceIds.add(c.getChunkId())) {
+                orderedForTrace.add(c);
+            }
+        }
+        for (ScoredChunk c : beforePost) {
+            if (addedTraceIds.add(c.getChunkId())) {
+                orderedForTrace.add(c);
+            }
+        }
+
+        int limit = Math.min(orderedForTrace.size(), index.traceTopN());
         List<CandidateTrace> traces = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {
-            ScoredChunk c = beforePost.get(i);
+            ScoredChunk c = orderedForTrace.get(i);
             ChannelRankEntry v = vecMap.get(c.getChunkId());
             ChannelRankEntry l = lexMap.get(c.getChunkId());
             ChannelRankEntry f = fusedMap.get(c.getChunkId());

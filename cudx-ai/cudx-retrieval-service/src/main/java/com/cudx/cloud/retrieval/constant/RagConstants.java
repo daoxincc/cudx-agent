@@ -123,4 +123,10 @@ public final class RagConstants {
     public static final String FUSION_WEIGHTED_RRF = "WEIGHTED_RRF";
     /** 默认精排扩展编码：动态模型精排 */
     public static final String RERANK_DYNAMIC = "DYNAMIC_MODEL_RERANK";
+    /** 文档级多样性重排后处理器编码 */
+    public static final String POST_PROCESSOR_DOC_DIVERSITY = "DOC_DIVERSITY";
+    /** 多样性重排第一轮单文档主切片默认配额 */
+    public static final int DIVERSITY_PRIMARY_PER_DOC = 1;
+    /** 触发多样性重排处理的最小候选池大小 */
+    public static final int DIVERSITY_MIN_CANDIDATES = 2;
 }
