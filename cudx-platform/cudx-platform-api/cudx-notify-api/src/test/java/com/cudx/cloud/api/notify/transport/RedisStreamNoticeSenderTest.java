@@ -1,6 +1,8 @@
 package com.cudx.cloud.api.notify.transport;
 
 import com.cudx.cloud.api.notify.NoticeSender;
+import com.cudx.cloud.api.notify.client.NotifyInternalClient;
+import com.cudx.cloud.api.notify.config.NotifyClientAutoConfiguration;
 import com.cudx.cloud.api.notify.config.NotifyTransportProperties;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
@@ -8,6 +10,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -16,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -60,5 +64,20 @@ class RedisStreamNoticeSenderTest {
         // 备用发送器也异常时仅记录日志，不阻断主业务
         doThrow(new RuntimeException("http unreachable")).when(fallback).send(cmd);
         assertDoesNotThrow(() -> sender.send(cmd));
+
+        // HttpNoticeSender 与 NotifyClientAutoConfiguration 自动装配覆盖
+        NotifyInternalClient internalClient = mock(NotifyInternalClient.class);
+        HttpNoticeSender httpSender = new HttpNoticeSender(internalClient);
+        httpSender.send(null);
+        httpSender.send(cmd);
+        verify(internalClient).sendSync(cmd);
+
+        NotifyClientAutoConfiguration autoConfig = new NotifyClientAutoConfiguration();
+        @SuppressWarnings("unchecked")
+        ObjectProvider<NotifyInternalClient> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(internalClient);
+        assertInstanceOf(RedisStreamNoticeSender.class,
+                autoConfig.redisStreamNoticeSender(redisTemplate, new ObjectMapper(), props, provider));
+        assertInstanceOf(HttpNoticeSender.class, autoConfig.httpNoticeSender(internalClient));
     }
 }
