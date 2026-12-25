@@ -7,8 +7,10 @@ import com.cudx.cloud.api.file.dto.FileBizUnbindRequest;
 import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.file.controller.internal.FileInternalController;
+import com.cudx.cloud.file.controller.internal.FileObjectInternalController;
 import com.cudx.cloud.file.dto.FileDownloadStream;
 import com.cudx.cloud.file.dto.FileQuery;
+import com.cudx.cloud.file.dto.FileShareLinkResponse;
 import com.cudx.cloud.file.dto.FileUploadCommand;
 import com.cudx.cloud.file.dto.PresignDownloadResponse;
 import com.cudx.cloud.file.dto.PresignUploadRequest;
@@ -79,10 +81,37 @@ class FileControllerTest {
         assertEquals(MediaType.APPLICATION_OCTET_STREAM, dlResp.getHeaders().getContentType());
         assertEquals(5L, dlResp.getHeaders().getContentLength());
 
+        when(fileStorageService.downloadStream(id)).thenReturn(
+                new FileDownloadStream(new ByteArrayInputStream("%PDF-1.4".getBytes(StandardCharsets.UTF_8)), "report.pdf", "application/octet-stream", 8L));
+        ResponseEntity<InputStreamResource> previewResp = controller.preview(id);
+        assertEquals(MediaType.APPLICATION_PDF, previewResp.getHeaders().getContentType());
+        assertEquals("nosniff", previewResp.getHeaders().getFirst("X-Content-Type-Options"));
+        assertNotNull(previewResp.getHeaders().getContentDisposition());
+        assertEquals("inline", previewResp.getHeaders().getContentDisposition().getType());
+
+        when(fileStorageService.downloadStream(id)).thenReturn(
+                new FileDownloadStream(new ByteArrayInputStream("<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8)), "xss.html", "text/html", 25L));
+        ResponseEntity<InputStreamResource> htmlPreviewResp = controller.preview(id);
+        assertEquals(MediaType.TEXT_PLAIN.getType(), htmlPreviewResp.getHeaders().getContentType().getType());
+        assertEquals(MediaType.TEXT_PLAIN.getSubtype(), htmlPreviewResp.getHeaders().getContentType().getSubtype());
+
         when(fileStorageService.downloadPublicStream(id)).thenReturn(
                 new FileDownloadStream(new ByteArrayInputStream("img".getBytes(StandardCharsets.UTF_8)), "a.png", "image/png", -1L));
         ResponseEntity<InputStreamResource> pubResp = controller.publicPreview(id);
         assertEquals(MediaType.IMAGE_PNG, pubResp.getHeaders().getContentType());
+        assertEquals("nosniff", pubResp.getHeaders().getFirst("X-Content-Type-Options"));
+
+        when(fileStorageService.createShareLink(id, 600)).thenReturn(
+                new FileShareLinkResponse(id, "中文.txt", "/api/v1/files/share/abc12345678901234567890", 600, java.time.OffsetDateTime.now().plusSeconds(600)));
+        assertEquals("/api/v1/files/share/abc12345678901234567890",
+                controller.createShareLink(id, 600).data().shareUrl());
+
+        when(fileStorageService.downloadSharedStream("abc12345678901234567890")).thenReturn(
+                new FileDownloadStream(new ByteArrayInputStream("%PDF-1.4".getBytes(StandardCharsets.UTF_8)), "share.pdf", "application/octet-stream", 8L));
+        ResponseEntity<InputStreamResource> shareResp = controller.sharedPreview("abc12345678901234567890");
+        assertEquals(MediaType.APPLICATION_PDF, shareResp.getHeaders().getContentType());
+        assertEquals("nosniff", shareResp.getHeaders().getFirst("X-Content-Type-Options"));
+        assertEquals("no-store", shareResp.getHeaders().getCacheControl());
 
         when(fileStorageService.pageFiles(any())).thenReturn(PageResult.of(List.of(vo), 1L, 1, 20));
         assertEquals(1L, controller.list(new FileQuery()).data().total());
@@ -115,5 +144,24 @@ class FileControllerTest {
         FileBizBatchQueryRequest batchReq = new FileBizBatchQueryRequest("default", "ORDER", List.of("1"), "ATTACH");
         when(relationService.batchListByBizIds(batchReq)).thenReturn(Map.of("1", List.<FileBizRelationVO>of()));
         assertEquals(1, controller.batchListByBizIds(batchReq).data().size());
+    }
+
+    @Test
+    @DisplayName("FileObjectInternalController 应正确返回同租户文件元数据与原始字节流")
+    void fileObjectInternalController_endpoints() {
+        FileObjectInternalController controller = new FileObjectInternalController(fileStorageService);
+        UUID id = UUID.randomUUID();
+        FileObjectVO vo = new FileObjectVO(
+                id, "default", "b", "k", "doc.pdf", "pdf", "application/pdf", 7L,
+                "sha", "KB_DOC", "PRIVATE", "READY", "u1", "alice", null, null, null, null);
+        when(fileStorageService.getFile(id)).thenReturn(vo);
+        assertEquals("doc.pdf", controller.getFile(id).data().originalName());
+
+        byte[] expected = "%PDF-1.".getBytes(StandardCharsets.UTF_8);
+        when(fileStorageService.downloadStream(id)).thenReturn(
+                new FileDownloadStream(new ByteArrayInputStream(expected), "doc.pdf", "application/pdf", expected.length));
+        ResponseEntity<byte[]> resp = controller.downloadBytes(id);
+        assertEquals(MediaType.APPLICATION_OCTET_STREAM, resp.getHeaders().getContentType());
+        assertEquals(expected.length, resp.getBody().length);
     }
 }

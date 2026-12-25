@@ -18,6 +18,7 @@ import com.cudx.cloud.file.config.MinioProperties;
 import com.cudx.cloud.file.dto.FileDownloadStream;
 import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.file.dto.FileQuery;
+import com.cudx.cloud.file.dto.FileShareLinkResponse;
 import com.cudx.cloud.file.dto.FileUploadCommand;
 import com.cudx.cloud.file.dto.PresignDownloadResponse;
 import com.cudx.cloud.file.dto.PresignUploadRequest;
@@ -40,7 +41,10 @@ import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
 import io.minio.http.Method;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -48,9 +52,12 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.InputStream;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +66,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * 基于 MinIO 与 PostgreSQL 元数据表的统一文件存储服务实现。
@@ -75,6 +83,11 @@ public class FileStorageServiceImpl implements FileStorageService {
     private static final String STATUS_READY = FileUploadStatus.READY.name();
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
     private static final String PUBLIC_URL_PREFIX = "/api/v1/files/public/";
+    private static final String SHARE_URL_PREFIX = "/api/v1/files/share/";
+    private static final String SHARE_REDIS_KEY_PREFIX = "cudx:file:share:";
+    private static final int SHARE_TICKET_BYTES = 32;
+    private static final Pattern SAFE_TICKET_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{20,128}$");
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final int MIN_PRESIGN_SECONDS = 60;
     private static final int MAX_PRESIGN_SECONDS = 86400;
     private static final DateTimeFormatter DATE_PATH_FORMATTER = DateTimeFormatter.ofPattern("yyyy/MM/dd");
@@ -84,29 +97,47 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final MinioProperties minioProperties;
     private final FileObjectMapper fileObjectMapper;
     private final FileBizRelationMapper fileBizRelationMapper;
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final Set<String> ensuredBuckets = ConcurrentHashMap.newKeySet();
 
     /**
-     * 构造文件存储服务实现类。
+     * 构造文件存储服务实现类（含 Redis 临时分享票据能力）。
      *
      * @param minioClient           服务端内部直连 MinIO 客户端
      * @param minioPresignClient    面向浏览器签发预签名 URL 的 MinIO 客户端
      * @param minioProperties       MinIO 配置属性
      * @param fileObjectMapper      文件元数据 Mapper
      * @param fileBizRelationMapper 文件与业务关联 Mapper
+     * @param redisTemplateProvider Redis 字符串模板提供者
      */
+    @Autowired
     public FileStorageServiceImpl(
             @Qualifier("minioClient") MinioClient minioClient,
             @Qualifier("minioPresignClient") MinioClient minioPresignClient,
             MinioProperties minioProperties,
             FileObjectMapper fileObjectMapper,
-            FileBizRelationMapper fileBizRelationMapper
+            FileBizRelationMapper fileBizRelationMapper,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider
     ) {
         this.minioClient = minioClient;
         this.minioPresignClient = minioPresignClient;
         this.minioProperties = minioProperties;
         this.fileObjectMapper = fileObjectMapper;
         this.fileBizRelationMapper = fileBizRelationMapper;
+        this.redisTemplateProvider = redisTemplateProvider;
+    }
+
+    /**
+     * 兼容构造器（供不涉及 Redis 临时分享的单元测试使用）。
+     */
+    public FileStorageServiceImpl(
+            MinioClient minioClient,
+            MinioClient minioPresignClient,
+            MinioProperties minioProperties,
+            FileObjectMapper fileObjectMapper,
+            FileBizRelationMapper fileBizRelationMapper
+    ) {
+        this(minioClient, minioPresignClient, minioProperties, fileObjectMapper, fileBizRelationMapper, null);
     }
 
     /**
@@ -336,6 +367,73 @@ public class FileStorageServiceImpl implements FileStorageService {
             log.error("MinIO presign GET failed: fileId={}, objectKey={}", fileId, entity.getObjectKey(), ex);
             throw new BusinessException(500, 500, "生成预签名下载链接失败: " + ex.getMessage());
         }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public FileShareLinkResponse createShareLink(UUID fileId, Integer expirySeconds) {
+        FileObjectEntity entity = requireTenantFile(fileId);
+        ensureReady(entity);
+        StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
+        if (redis == null) {
+            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+        }
+        int ttlSeconds = normalizeExpiry(expirySeconds);
+        byte[] randomBytes = new byte[SHARE_TICKET_BYTES];
+        SECURE_RANDOM.nextBytes(randomBytes);
+        String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+        String payload = entity.getTenantId() + ":" + entity.getId();
+        redis.opsForValue().set(SHARE_REDIS_KEY_PREFIX + ticket, payload, Duration.ofSeconds(ttlSeconds));
+        OffsetDateTime expiresAt = OffsetDateTime.now().plusSeconds(ttlSeconds);
+        return new FileShareLinkResponse(
+                entity.getId(),
+                entity.getOriginalName(),
+                SHARE_URL_PREFIX + ticket,
+                ttlSeconds,
+                expiresAt
+        );
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public FileDownloadStream downloadSharedStream(String ticket) {
+        if (StrUtil.isBlank(ticket) || !SAFE_TICKET_PATTERN.matcher(ticket.trim()).matches()) {
+            throw BusinessException.notFound("分享链接无效或已过期");
+        }
+        StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
+        if (redis == null) {
+            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+        }
+        String payload = redis.opsForValue().get(SHARE_REDIS_KEY_PREFIX + ticket.trim());
+        if (StrUtil.isBlank(payload)) {
+            throw BusinessException.notFound("分享链接不存在或已过期");
+        }
+        int sep = payload.lastIndexOf(':');
+        if (sep <= 0 || sep >= payload.length() - 1) {
+            throw BusinessException.notFound("分享链接无效或已过期");
+        }
+        String tenantId = payload.substring(0, sep);
+        UUID fileId;
+        try {
+            fileId = UUID.fromString(payload.substring(sep + 1));
+        } catch (IllegalArgumentException ex) {
+            throw BusinessException.notFound("分享链接无效或已过期");
+        }
+        FileObjectEntity entity = fileObjectMapper.selectOne(
+                new LambdaQueryWrapper<FileObjectEntity>()
+                        .eq(FileObjectEntity::getId, fileId)
+                        .eq(FileObjectEntity::getTenantId, tenantId)
+                        .eq(FileObjectEntity::getUploadStatus, STATUS_READY)
+                        .eq(FileObjectEntity::getDeleted, false)
+        );
+        if (entity == null) {
+            throw BusinessException.notFound("文件不存在或已被删除");
+        }
+        return openMinioStream(entity);
     }
 
     /**

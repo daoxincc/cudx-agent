@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Loading, Refresh, Upload, View } from '@element-plus/icons-vue'
+import { Delete, Document, Loading, Refresh, Upload, View } from '@element-plus/icons-vue'
+import { fileApi } from '@/api/file'
 import { kbApi, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
@@ -18,6 +19,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'view-chunks': [doc: DocumentFile]
+  'preview-doc': [doc: DocumentFile]
   'stats-changed': []
 }>()
 
@@ -111,7 +113,13 @@ async function handleFileChange(e: Event) {
       const file = files[i]
       uploadProgressText.value = files.length > 1 ? `上传中 (${i + 1}/${files.length})` : '上传中...'
       try {
-        await kbApi.uploadDoc(file, props.kbId, null, {
+        const uploaded = await fileApi.uploadFile(file, {
+          bizType: 'KB_DOC',
+          accessLevel: 'PRIVATE'
+        })
+        await kbApi.ingestFromFileObject({
+          fileObjectId: uploaded.id,
+          kbId: props.kbId,
           chunkStrategy: props.chunkConfig.chunkStrategy,
           chunkSize: props.chunkConfig.chunkSize,
           chunkOverlap: props.chunkConfig.chunkOverlap,
@@ -287,8 +295,20 @@ defineExpose({
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
 
-      <el-table-column label="操作" width="176" fixed="right">
+      <el-table-column label="操作" width="248" fixed="right">
         <template #default="{ row }">
+          <AuthPermission perm="sys:file:download">
+            <el-button
+              size="small"
+              type="primary"
+              link
+              :icon="Document"
+              :disabled="!row.file_object_id"
+              @click="emit('preview-doc', row)"
+            >
+              预览原件
+            </el-button>
+          </AuthPermission>
           <el-button
             size="small"
             type="primary"

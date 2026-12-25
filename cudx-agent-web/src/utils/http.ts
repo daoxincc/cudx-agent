@@ -618,3 +618,42 @@ export async function downloadFile(
   link.remove()
   URL.revokeObjectURL(blobUrl)
 }
+
+export interface FileBlobResult {
+  blob: Blob
+  contentType: string
+  filename?: string
+}
+
+/**
+ * 通过全局鉴权 Axios 实例拉取二进制文件流（用于在线预览，支持 AbortSignal 取消与双 Token 无感续期）。
+ */
+export async function fetchFileBlob(
+  url: string,
+  options?: RequestOptions
+): Promise<FileBlobResult> {
+  const { silent, timeoutMs = 60_000, errorMessage = '加载文件内容失败，请稍后重试', skipAuthRedirect, signal, headers } =
+    options || {}
+
+  const res = await httpClient.request<Blob>({
+    url,
+    method: 'GET',
+    responseType: 'blob',
+    timeout: timeoutMs,
+    signal: signal ?? undefined,
+    headers: normalizeHeaders(headers),
+    silent,
+    errorMessage,
+    skipAuthRedirect
+  } as CudxAxiosRequestConfig)
+
+  const contentType = getHeaderString(res.headers, 'Content-Type') || res.data.type || 'application/octet-stream'
+  const disposition = getHeaderString(res.headers, 'Content-Disposition') || ''
+  const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
+  const filename = match ? decodeURIComponent(match[1]) : undefined
+  return {
+    blob: res.data,
+    contentType,
+    filename
+  }
+}

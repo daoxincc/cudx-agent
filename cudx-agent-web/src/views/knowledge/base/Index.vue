@@ -7,6 +7,7 @@ import { modelApi, type ModelDefinition } from '@/api/model'
 import { showApiError } from '@/utils/http'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import CudxFilePreview from '@/components/CudxFilePreview.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import KbForm from './Form.vue'
 import ChunkDrawer from './ChunkDrawer.vue'
@@ -30,6 +31,7 @@ const activeKb = computed(() => knowledgeBases.value.find((k) => k.id === active
 
 const kbFormRef = ref<InstanceType<typeof KbForm> | null>(null)
 const chunkDrawerRef = ref<InstanceType<typeof ChunkDrawer> | null>(null)
+const filePreviewRef = ref<InstanceType<typeof CudxFilePreview> | null>(null)
 const docPanelRef = ref<InstanceType<typeof KbDocumentPanel> | null>(null)
 
 const chunkConfig = reactive<KbChunkConfigState>({
@@ -159,6 +161,19 @@ function handleViewChunks(doc: DocumentFile) {
   chunkDrawerRef.value?.open(doc)
 }
 
+function handlePreviewDoc(doc: DocumentFile) {
+  if (!doc.file_object_id) {
+    ElMessage.info('该文档为早期导入记录，暂未关联原文件')
+    return
+  }
+  filePreviewRef.value?.open({
+    fileId: doc.file_object_id,
+    fileName: doc.file_name,
+    extension: doc.file_type,
+    sizeBytes: doc.file_size
+  })
+}
+
 async function handleRefreshAll() {
   try {
     await refreshKbs()
@@ -252,6 +267,7 @@ onMounted(async () => {
               :kb-id="activeKb.id"
               :chunk-config="chunkConfig"
               @view-chunks="handleViewChunks"
+              @preview-doc="handlePreviewDoc"
               @stats-changed="refreshKbs"
             />
           </el-tab-pane>
@@ -296,6 +312,7 @@ onMounted(async () => {
     </div>
 
     <ChunkDrawer ref="chunkDrawerRef" />
+    <CudxFilePreview ref="filePreviewRef" />
     <KbForm
       ref="kbFormRef"
       :embedding-models="embeddingModels"

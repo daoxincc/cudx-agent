@@ -8,7 +8,10 @@ import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
 import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.file.client.FileBizRelationClient;
+import com.cudx.cloud.api.file.client.FileObjectInternalClient;
 import com.cudx.cloud.api.file.dto.FileBizBindRequest;
+import com.cudx.cloud.api.file.dto.FileBizUnbindRequest;
+import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
 import com.cudx.cloud.common.api.PageResult;
@@ -41,6 +44,7 @@ import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -82,11 +86,36 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final IngestionPipeline ingestionPipeline;
     private final RetrievalPipeline retrievalPipeline;
     private final FileBizRelationClient fileBizRelationClient;
+    private final ObjectProvider<FileObjectInternalClient> fileObjectInternalClientProvider;
     private final ObjectProvider<AgentAppInternalClient> agentAppInternalClientProvider;
     private final ObjectMapper objectMapper;
 
     /**
-     * 构造知识库管理与混合检索应用服务。
+     * 构造知识库管理与混合检索应用服务（含统一文件对象内部读取客户端）。
+     */
+    @Autowired
+    public KnowledgeBaseServiceImpl(KnowledgeBaseMapper kbMapper,
+                                    DocumentFileMapper docMapper,
+                                    DocumentChunkMapper chunkMapper,
+                                    IngestionPipeline ingestionPipeline,
+                                    RetrievalPipeline retrievalPipeline,
+                                    FileBizRelationClient fileBizRelationClient,
+                                    ObjectProvider<FileObjectInternalClient> fileObjectInternalClientProvider,
+                                    ObjectProvider<AgentAppInternalClient> agentAppInternalClientProvider,
+                                    ObjectMapper objectMapper) {
+        this.kbMapper = kbMapper;
+        this.docMapper = docMapper;
+        this.chunkMapper = chunkMapper;
+        this.ingestionPipeline = ingestionPipeline;
+        this.retrievalPipeline = retrievalPipeline;
+        this.fileBizRelationClient = fileBizRelationClient;
+        this.fileObjectInternalClientProvider = fileObjectInternalClientProvider;
+        this.agentAppInternalClientProvider = agentAppInternalClientProvider;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 兼容构造器（供不涉及内部文件拉取的单元测试使用）。
      */
     public KnowledgeBaseServiceImpl(KnowledgeBaseMapper kbMapper,
                                     DocumentFileMapper docMapper,
@@ -96,14 +125,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                                     FileBizRelationClient fileBizRelationClient,
                                     ObjectProvider<AgentAppInternalClient> agentAppInternalClientProvider,
                                     ObjectMapper objectMapper) {
-        this.kbMapper = kbMapper;
-        this.docMapper = docMapper;
-        this.chunkMapper = chunkMapper;
-        this.ingestionPipeline = ingestionPipeline;
-        this.retrievalPipeline = retrievalPipeline;
-        this.fileBizRelationClient = fileBizRelationClient;
-        this.agentAppInternalClientProvider = agentAppInternalClientProvider;
-        this.objectMapper = objectMapper;
+        this(kbMapper, docMapper, chunkMapper, ingestionPipeline, retrievalPipeline,
+                fileBizRelationClient, null, agentAppInternalClientProvider, objectMapper);
     }
 
     /** 容器销毁时关闭异步摄取虚拟线程执行器。 */
@@ -295,11 +318,20 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @DataChangeAudit(value = "删除知识库文档", snapshot = true)
     public void deleteDocument(UUID docId) {
         UserContext ctx = requireUser();
-        requireAccessibleDoc(docId, ctx);
+        DocumentFileEntity existing = requireAccessibleDoc(docId, ctx);
         chunkMapper.deleteByDocId(docId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, docId)
                 .eq(DocumentFileEntity::getTenantId, ctx.tenantId()));
+        if (existing.getFileObjectId() != null) {
+            try {
+                fileBizRelationClient.unbindFiles(new FileBizUnbindRequest(
+                        ctx.tenantId(), "KB_DOCUMENT", docId.toString(), "SOURCE_FILE", null));
+            } catch (Exception ex) {
+                log.warn("解绑知识库文档文件对象关联失败（不影响文档删除）: docId={}, fileObjectId={}, reason={}",
+                        docId, existing.getFileObjectId(), ex.getMessage());
+            }
+        }
     }
 
     /** 异步/同步摄取任务上下文封装对象。 */
@@ -323,11 +355,59 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Override
     public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req) {
+        if (file == null || file.isEmpty()) {
+            throw BusinessException.badRequest("上传文件不能为空");
+        }
+        String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "untitled.txt";
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception ex) {
+            throw BusinessException.badRequest("读取上传文件失败: " + ex.getMessage());
+        }
+        return persistAndIndexBytes(fileName, bytes, req);
+    }
+
+    @Override
+    public Map<String, Object> ingestFromFileObject(UploadDocumentRequest req) {
+        if (req == null || req.getFileObjectId() == null) {
+            throw BusinessException.badRequest("fileObjectId 不能为空");
+        }
+        FileObjectInternalClient client = fileObjectInternalClientProvider != null
+                ? fileObjectInternalClientProvider.getIfAvailable()
+                : null;
+        if (client == null) {
+            throw new BusinessException(503, 503, "文件读取服务暂不可用，请稍后重试");
+        }
+        UUID fileObjectId = req.getFileObjectId();
+        R<FileObjectVO> metaResp = client.getFile(fileObjectId);
+        FileObjectVO meta = metaResp != null ? metaResp.data() : null;
+        if (meta == null) {
+            throw BusinessException.notFound("关联的原文件不存在或无访问权限");
+        }
+        byte[] bytes = client.downloadBytes(fileObjectId);
+        if (bytes == null || bytes.length == 0) {
+            throw BusinessException.badRequest("关联的原文件内容为空，无法解析");
+        }
+        String fileName = meta.originalName() != null && !meta.originalName().isBlank()
+                ? meta.originalName()
+                : "untitled.txt";
+        return persistAndIndexBytes(fileName, bytes, req);
+    }
+
+    /**
+     * 落库文档记录、绑定文件对象关联并执行异步或同步解析建索。
+     *
+     * @param fileName 原始文件名
+     * @param bytes    文件原始字节数组
+     * @param req      知识库归属、fileObjectId 与切块参数
+     * @return 入库结果摘要
+     */
+    private Map<String, Object> persistAndIndexBytes(String fileName, byte[] bytes, UploadDocumentRequest req) {
         UserContext ctx = requireUser();
         UploadDocumentRequest opt = req != null ? req : new UploadDocumentRequest();
         UUID kbId = opt.getKbId();
         UUID sessionId = opt.getSessionId();
-        String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "untitled.txt";
         String fileType = extractExtension(fileName);
         UUID docId = UuidV7Util.nextId();
 
@@ -377,13 +457,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             chunkOverlap = opt.getChunkOverlap();
         }
 
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (Exception ex) {
-            throw BusinessException.badRequest("读取上传文件失败: " + ex.getMessage());
-        }
-
         boolean runAsync = Boolean.TRUE.equals(opt.getAsyncParse()) || (opt.getAsyncParse() == null && kbId != null);
         OffsetDateTime now = OffsetDateTime.now();
         DocumentFileEntity docEntity = new DocumentFileEntity();
@@ -395,7 +468,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docEntity.setSessionId(sessionId);
         docEntity.setFileName(fileName);
         docEntity.setFileType(fileType);
-        docEntity.setFileSize(file.getSize());
+        docEntity.setFileSize((long) bytes.length);
         docEntity.setFileObjectId(opt.getFileObjectId());
         docEntity.setStoragePath(opt.getFileObjectId() != null ? "file-object:" + opt.getFileObjectId() : "");
         docEntity.setContentHash(sha256Hex(bytes));

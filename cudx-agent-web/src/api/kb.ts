@@ -195,7 +195,13 @@ export const kbApi = {
     file: File,
     kbId?: string | null,
     sessionId?: string | null,
-    options?: { chunkStrategy?: string; chunkSize?: number; chunkOverlap?: number; chunkDelimiter?: string }
+    options?: {
+      chunkStrategy?: string
+      chunkSize?: number
+      chunkOverlap?: number
+      chunkDelimiter?: string
+      fileObjectId?: string
+    }
   ) => {
     const form = new FormData()
     form.append('file', file)
@@ -206,9 +212,26 @@ export const kbApi = {
     if (options?.chunkSize) params.set('chunkSize', String(options.chunkSize))
     if (options?.chunkOverlap !== undefined) params.set('chunkOverlap', String(options.chunkOverlap))
     if (options?.chunkDelimiter) params.set('chunkDelimiter', options.chunkDelimiter)
+    if (options?.fileObjectId) params.set('fileObjectId', options.fileObjectId)
     const qs = params.toString() ? `?${params.toString()}` : ''
     return uploadFormData<UploadDocResult>(`/api/v1/docs/upload${qs}`, form)
   },
+  /** 基于统一文件服务已上传的 fileObjectId 触发文档解析建索（前端单次上传闭环） */
+  ingestFromFileObject: (body: {
+    fileObjectId: string
+    kbId?: string | null
+    sessionId?: string | null
+    chunkStrategy?: string
+    chunkSize?: number
+    chunkOverlap?: number
+    chunkDelimiter?: string
+    asyncParse?: boolean
+  }) =>
+    request<UploadDocResult>('/api/v1/docs/ingest', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      timeoutMs: 0
+    }),
   searchDocs: (query: string, kbIds?: string[]) =>
     request<CitationItem[]>('/api/v1/search/docs', { method: 'POST', body: JSON.stringify({ query, kbIds, topK: 5 }) }),
   debugSearchDocs: (body: {

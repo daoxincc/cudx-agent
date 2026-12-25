@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatApi, streamChat, type ChatSession } from '@/api/chat'
+import { fileApi } from '@/api/file'
 import { isAbortError, showApiError } from '@/utils/http'
 import { kbApi, type CitationItem, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
@@ -266,7 +267,15 @@ async function handleSessionAction(command: 'pin' | 'rename' | 'delete', session
 async function handleUploadAttachment(file: File) {
   uploadingAttachment.value = true
   try {
-    const res = await kbApi.uploadDoc(file, null, currentSessionId.value)
+    const uploaded = await fileApi.uploadFile(file, {
+      bizType: 'CHAT_ATTACHMENT',
+      accessLevel: 'PRIVATE'
+    })
+    const res = await kbApi.ingestFromFileObject({
+      fileObjectId: uploaded.id,
+      sessionId: currentSessionId.value,
+      asyncParse: false
+    })
     pendingAttachments.value.push({ id: res.id, fileName: res.fileName, chunkCount: res.chunkCount })
     ElMessage.success(`附件「${res.fileName}」已解析就绪（${res.chunkCount} 切片）`)
   } catch (err: unknown) {

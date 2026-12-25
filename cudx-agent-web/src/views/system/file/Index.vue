@@ -10,14 +10,14 @@ import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import CudxFilePreview from '@/components/CudxFilePreview.vue'
 import UploadForm from './UploadForm.vue'
-import PreviewDrawer from './PreviewDrawer.vue'
 
 defineOptions({ name: 'SystemFilesView' })
 
 const tableRef = ref<CudxTableInstance<FileObjectItem> | null>(null)
 const uploadFormRef = ref<InstanceType<typeof UploadForm> | null>(null)
-const previewDrawerRef = ref<InstanceType<typeof PreviewDrawer> | null>(null)
+const filePreviewRef = ref<InstanceType<typeof CudxFilePreview> | null>(null)
 
 const query = reactive({
   keyword: '',
@@ -159,9 +159,9 @@ async function handleDelete(row: FileObjectItem) {
               type="primary"
               :icon="View"
               :disabled="row.uploadStatus !== 'READY'"
-              @click="previewDrawerRef?.open(row)"
+              @click="filePreviewRef?.open(row)"
             >
-              预览/链接
+              预览
             </el-button>
             <el-button
               link
@@ -182,7 +182,7 @@ async function handleDelete(row: FileObjectItem) {
     </CudxTable>
 
     <UploadForm ref="uploadFormRef" @uploaded="handleUploaded" />
-    <PreviewDrawer ref="previewDrawerRef" />
+    <CudxFilePreview ref="filePreviewRef" />
   </CudxPage>
 </template>
 

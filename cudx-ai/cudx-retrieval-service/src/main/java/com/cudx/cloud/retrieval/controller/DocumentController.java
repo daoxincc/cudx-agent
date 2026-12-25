@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
@@ -47,6 +48,13 @@ public class DocumentController {
             @RequestPart("file") MultipartFile file,
             @ModelAttribute UploadDocumentRequest req) {
         return R.ok(kbService.uploadAndIndexDocument(file, req));
+    }
+
+    /** 基于统一文件服务已留存的 fileObjectId 触发文档解析建索（避免前端重复上传） */
+    @Operation(summary = "基于已上传文件对象触发解析建索")
+    @PostMapping("/ingest")
+    public R<Map<String, Object>> ingestFromFileObject(@RequestBody UploadDocumentRequest req) {
+        return R.ok(kbService.ingestFromFileObject(req));
     }
 
     /** 查看指定文档的完整切片列表 */

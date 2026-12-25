@@ -168,6 +168,14 @@ public interface KnowledgeBaseService {
     Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req);
 
     /**
+     * 基于统一文件服务已上传的 {@code fileObjectId} 拉取原文件并触发解析建索（前端单次上传闭环）。
+     *
+     * @param req 包含 {@code fileObjectId} 与知识库/切块覆盖参数
+     * @return 入库结果摘要（含文档 ID、切片数量、耗时等）
+     */
+    Map<String, Object> ingestFromFileObject(UploadDocumentRequest req);
+
+    /**
      * 执行本地文档 Hybrid RAG 混合检索（返回标准引用条目列表）。
      *
      * @param query 混合检索查询参数

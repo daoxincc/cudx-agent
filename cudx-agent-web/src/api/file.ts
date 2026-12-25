@@ -1,7 +1,9 @@
 import {
   downloadFile as httpDownloadFile,
+  fetchFileBlob,
   request,
   uploadFormData,
+  type FileBlobResult,
   type PageResult
 } from '@/utils/http'
 
@@ -68,6 +70,14 @@ export interface PresignDownloadResult {
   originalName: string
   downloadUrl: string
   expirySeconds: number
+}
+
+export interface FileShareLinkResult {
+  fileId: string
+  originalName: string
+  shareUrl: string
+  expirySeconds: number
+  expiresAt: string
 }
 
 /**
@@ -163,10 +173,32 @@ export const fileApi = {
     return this.confirmPresignedUpload(presign.fileId)
   },
 
+  /** 查询单个文件元数据详情 */
+  getFileDetail(id: string) {
+    return request<FileObjectItem>(`/api/v1/files/${id}`)
+  },
+
   /** 获取临时 GET 预签名下载/预览链接 */
   getPresignedDownloadUrl(id: string, expirySeconds?: number) {
     const qs = expirySeconds ? `?expirySeconds=${expirySeconds}` : ''
     return request<PresignDownloadResult>(`/api/v1/files/${id}/presign-download${qs}`)
+  },
+
+  /** 生成同源临时分享链接（默认 15 分钟有效，公网直接可用且不暴露底层存储地址） */
+  createShareLink(id: string, expirySeconds?: number) {
+    const qs = expirySeconds ? `?expirySeconds=${expirySeconds}` : ''
+    return request<FileShareLinkResult>(`/api/v1/files/${id}/share-link${qs}`, {
+      method: 'POST'
+    })
+  },
+
+  /** 通过同源鉴权流式接口拉取文件预览二进制流 */
+  fetchPreviewBlob(id: string, signal?: AbortSignal): Promise<FileBlobResult> {
+    return fetchFileBlob(`/api/v1/files/${id}/preview`, {
+      signal,
+      silent: true,
+      errorMessage: '获取文件预览内容失败'
+    })
   },
 
   /** 通过网关流式下载文件 */

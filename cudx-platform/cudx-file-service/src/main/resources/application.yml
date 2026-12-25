@@ -18,6 +18,13 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:cudx_agent}?currentSchema=file_storage&options=-c%20TimeZone=Asia/Shanghai
     username: ${POSTGRES_USER:cudx}
     password: ${POSTGRES_PASSWORD:cudx123456}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:cudx_redis_local_2026}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3s
   cloud:
     compatibility-verifier:
       enabled: false

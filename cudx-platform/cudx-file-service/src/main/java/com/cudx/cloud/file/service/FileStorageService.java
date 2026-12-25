@@ -4,6 +4,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.file.dto.FileDownloadStream;
 import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.file.dto.FileQuery;
+import com.cudx.cloud.file.dto.FileShareLinkResponse;
 import com.cudx.cloud.file.dto.FileUploadCommand;
 import com.cudx.cloud.file.dto.PresignDownloadResponse;
 import com.cudx.cloud.file.dto.PresignUploadRequest;
@@ -50,6 +51,23 @@ public interface FileStorageService {
      * @return 预签名下载链接响应
      */
     PresignDownloadResponse getPresignedDownloadUrl(UUID fileId, Integer expirySeconds);
+
+    /**
+     * 生成指定文件的同源临时分享链接（基于 Redis 短期高熵票据，不暴露底层对象存储地址）。
+     *
+     * @param fileId        文件主键 ID
+     * @param expirySeconds 自定义过期时长（秒，可选，默认 900 秒）
+     * @return 同源临时分享链接响应
+     */
+    FileShareLinkResponse createShareLink(UUID fileId, Integer expirySeconds);
+
+    /**
+     * 通过短期分享票据免登录流式读取文件对象。
+     *
+     * @param ticket 短期分享票据
+     * @return 文件下载流封装对象
+     */
+    FileDownloadStream downloadSharedStream(String ticket);
 
     /**
      * 通过服务端流式读取文件对象（需登录并校验租户归属）。

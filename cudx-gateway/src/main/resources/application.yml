@@ -219,6 +219,7 @@ cudx:
       - /oauth2/**
       - /.well-known/**
       - /api/v1/files/public/**
+      - /api/v1/files/share/**
       - /actuator/**
       - /doc.html
       - /swagger-ui.html

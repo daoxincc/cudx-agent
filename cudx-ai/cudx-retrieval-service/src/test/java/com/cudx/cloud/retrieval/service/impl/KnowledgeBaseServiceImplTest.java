@@ -8,6 +8,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
 import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.file.client.FileBizRelationClient;
+import com.cudx.cloud.api.file.client.FileObjectInternalClient;
+import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
@@ -38,6 +40,7 @@ import org.apache.ibatis.type.ObjectTypeHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -530,6 +533,49 @@ class KnowledgeBaseServiceImplTest {
                 new KnowledgeBaseService.HybridSearchQuery("架构", List.of(UUID.randomUUID()), null, null, 5, false, null, null, null, null, null));
         assertTrue(((List<?>) unauthorizedRes.get("items")).isEmpty());
         verify(retrievalPipeline, atLeastOnce()).execute(any());
+    }
+
+    @Test
+    @DisplayName("基于 fileObjectId 触发文档解析建索应拉取原文件并支持删除时解绑关联")
+    @SuppressWarnings("unchecked")
+    void ingestFromFileObject_andDeleteUnbindsFile() throws Exception {
+        UserContextHolder.set(adminCtx());
+        FileObjectInternalClient fileObjClient = org.mockito.Mockito.mock(FileObjectInternalClient.class);
+        ObjectProvider<FileObjectInternalClient> fileObjProvider = org.mockito.Mockito.mock(ObjectProvider.class);
+        when(fileObjProvider.getIfAvailable()).thenReturn(fileObjClient);
+
+        KnowledgeBaseServiceImpl svc = new KnowledgeBaseServiceImpl(
+                kbMapper, docMapper, chunkMapper, ingestionPipeline, retrievalPipeline,
+                fileBizRelationClient, fileObjProvider, agentAppInternalClientProvider, objectMapper);
+
+        UUID fileObjId = UUID.randomUUID();
+        FileObjectVO meta = new FileObjectVO(
+                fileObjId, TENANT, "cudx-files", "k", "guide.md", "md", "text/markdown", 12L,
+                "sha", "KB_DOC", "PRIVATE", "READY", "admin-1", "admin", null, null, null, null);
+        when(fileObjClient.getFile(fileObjId)).thenReturn(R.ok(meta));
+        when(fileObjClient.downloadBytes(fileObjId)).thenReturn("# Hello RAG".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(ingestionPipeline.execute(any())).thenReturn(new IngestionPipeline.IngestResult(
+                "LOCAL_STRUCTURED", 1, 1, 0, 1024, 5L));
+
+        UploadDocumentRequest req = new UploadDocumentRequest();
+        req.setFileObjectId(fileObjId);
+        req.setAsyncParse(false);
+
+        Map<String, Object> result = svc.ingestFromFileObject(req);
+        assertEquals("guide.md", result.get("fileName"));
+        verify(fileBizRelationClient).bindFiles(any());
+
+        UUID docId = UUID.randomUUID();
+        DocumentFileEntity storedDoc = new DocumentFileEntity();
+        storedDoc.setId(docId);
+        storedDoc.setTenantId(TENANT);
+        storedDoc.setOrgId(ORG_A);
+        storedDoc.setUserId("admin-1");
+        storedDoc.setFileObjectId(fileObjId);
+        when(docMapper.selectById(docId)).thenReturn(storedDoc);
+
+        svc.deleteDocument(docId);
+        verify(fileBizRelationClient).unbindFiles(any());
     }
 
     private Map<String, Object> kbRow(UUID id, UUID orgId, String userId, String visibility, String configJson) {
