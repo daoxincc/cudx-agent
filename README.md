@@ -69,6 +69,7 @@ flowchart LR
 | **[BCEmbedding](https://github.com/netease-youdao/BCEmbedding)**（多语学术 PDF） | **97.85 / S+** | `Hit@5=100%`、`NDCG@5=98.97%`、跨语言 `zh↔en` 双 `100% Hit@1` |
 | **[FlagEmbedding C-MTEB](https://github.com/FlagOpen/FlagEmbedding/tree/master/C_MTEB)**（中文 8 大垂类） | **95.78 / S+** | `NDCG@10=92.66%`、`Hit@5=97.50%`、OOD 100% 拒识 |
 | **[IAAR-Shanghai CRUD-RAG](https://github.com/IAAR-Shanghai/CRUD_RAG)**（新闻多跳 + CRUD） | **99.12 / S+** | `NDCG@10=99.40%`、`Hit@1=99.17%`、多跳 `Full-Recall@10=100%` |
+| **CRUD-RAG 5K 强干扰扩容实测**（5,000 篇 / 8,690 切片） | **切片级归因复测** | `Hit@1=100%`、`MRR@10=1.0000`、`Recall@10=98.00%`、`NDCG@10=97.25%`、`P50=901ms`（两阶段词法检索提速 7.5×） |
 
 > 完整消融实验、5 万切片 HNSW 扩容与 GPU 精排并发压测数据见 [RAG 综合评测报告（V2）](docs/RAG_EVALUATION_REPORT_V2.md)。
 
