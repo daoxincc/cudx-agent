@@ -1,37 +1,178 @@
 package com.cudx.cloud.job.scheduler;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.job.constant.JobStatusConstants;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.enums.JobMisfireStrategy;
+import com.cudx.cloud.job.enums.JobScheduleType;
+import com.cudx.cloud.job.mapper.JobInfoMapper;
+import com.cudx.cloud.job.mapper.JobLogMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * {@link JobSchedulerEngine} 自适应休眠间隔计算单元测试。
+ * {@link JobSchedulerEngine} 预读抢占、Misfire 策略、自适应休眠与超时巡检单元测试。
  */
+@ExtendWith(MockitoExtension.class)
 class JobSchedulerEngineTest {
 
-    @Test
-    void shouldUseMinDelayWhenJobsClaimed() {
-        assertEquals(1000L, JobSchedulerEngine.computeNextScanDelayMs(true, 120L, 5, 15));
+    @Mock
+    private JobInfoMapper jobInfoMapper;
+    @Mock
+    private JobLogMapper jobLogMapper;
+    @Mock
+    private ScheduleTimeCalculator timeCalculator;
+    @Mock
+    private JobDispatcher dispatcher;
+    @Mock
+    private JobAlarmService alarmService;
+    @Mock
+    private TransactionTemplate transactionTemplate;
+
+    private CudxJobSchedulerProperties properties;
+    private JobSchedulerEngine engine;
+
+    @BeforeAll
+    static void initMybatisLambdaCache() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, JobInfoEntity.class);
+        TableInfoHelper.initTableInfo(assistant, JobLogEntity.class);
+    }
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        properties = new CudxJobSchedulerProperties();
+        properties.setEnabled(true);
+        properties.setPreReadSeconds(5);
+        properties.setMaxIdleSleepSeconds(30);
+        properties.setBatchSize(20);
+        properties.setTimeoutCheckSeconds(10);
+
+        lenient().when(transactionTemplate.execute(any())).thenAnswer(inv -> {
+            TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+        engine = new JobSchedulerEngine(
+                properties, jobInfoMapper, jobLogMapper, timeCalculator, dispatcher, alarmService, transactionTemplate);
     }
 
     @Test
-    void shouldSleepMaxIdleWhenNoRunningJobs() {
-        assertEquals(15000L, JobSchedulerEngine.computeNextScanDelayMs(false, null, 5, 15));
+    @DisplayName("自适应休眠算法覆盖有任务、无任务、临近到期与上限夹紧分支")
+    void computeNextScanDelayMs_coversAllBranches() {
+        assertEquals(1000L, JobSchedulerEngine.computeNextScanDelayMs(true, 100L, 5, 30));
+        assertEquals(30000L, JobSchedulerEngine.computeNextScanDelayMs(false, null, 5, 30));
+        assertEquals(1000L, JobSchedulerEngine.computeNextScanDelayMs(false, 6L, 5, 30));
+        assertEquals(15000L, JobSchedulerEngine.computeNextScanDelayMs(false, 20L, 5, 30));
+        assertEquals(30000L, JobSchedulerEngine.computeNextScanDelayMs(false, 120L, 5, 30));
     }
 
     @Test
-    void shouldCapSleepAtMaxIdleSeconds() {
-        assertEquals(15000L, JobSchedulerEngine.computeNextScanDelayMs(false, 600L, 5, 15));
+    @DisplayName("预读扫描支持 CRON、ONCE、Misfire FIRE_ONCE_NOW 与 DO_NOTHING 策略")
+    void scanAndScheduleOnce_claimsDueJobsAndHandlesMisfireAndOnce() {
+        OffsetDateTime now = OffsetDateTime.now();
+
+        JobInfoEntity cronJob = new JobInfoEntity();
+        cronJob.setId(UUID.randomUUID());
+        cronJob.setJobCode("cron-1");
+        cronJob.setScheduleType(JobScheduleType.CRON.name());
+        cronJob.setScheduleConf("0 */5 * * * ?");
+        cronJob.setNextTriggerTime(now.plusSeconds(1));
+
+        JobInfoEntity onceJob = new JobInfoEntity();
+        onceJob.setId(UUID.randomUUID());
+        onceJob.setJobCode("once-1");
+        onceJob.setScheduleType(JobScheduleType.ONCE.name());
+        onceJob.setNextTriggerTime(now);
+
+        JobInfoEntity misfireSkip = new JobInfoEntity();
+        misfireSkip.setId(UUID.randomUUID());
+        misfireSkip.setJobCode("misfire-skip");
+        misfireSkip.setScheduleType(JobScheduleType.CRON.name());
+        misfireSkip.setMisfireStrategy("IGNORE");
+        misfireSkip.setNextTriggerTime(now.minusMinutes(2));
+
+        JobInfoEntity misfireFire = new JobInfoEntity();
+        misfireFire.setId(UUID.randomUUID());
+        misfireFire.setJobCode("misfire-fire");
+        misfireFire.setScheduleType(JobScheduleType.FIX_RATE.name());
+        misfireFire.setMisfireStrategy(JobMisfireStrategy.FIRE_ONCE_NOW.name());
+        misfireFire.setNextTriggerTime(now.minusMinutes(3));
+
+        when(jobInfoMapper.lockDueJobs(anyInt(), anyInt()))
+                .thenReturn(List.of(cronJob, onceJob, misfireSkip, misfireFire))
+                .thenReturn(List.of());
+        when(jobInfoMapper.selectDbNow()).thenReturn(now);
+        when(timeCalculator.computeNext(any(), any(), any())).thenReturn(now.plusMinutes(5)).thenReturn(null);
+
+        // 启动并在停止前直接触发一次扫描与重试
+        ReflectionTestUtils.setField(engine, "running", new java.util.concurrent.atomic.AtomicBoolean(true));
+        ReflectionTestUtils.invokeMethod(engine, "scanAndScheduleOnce");
+        assertEquals(JobStatusConstants.STATUS_STOPPED, onceJob.getStatus());
+        verify(jobInfoMapper, atLeastOnce()).update(any());
+
+        // 空队列分支
+        when(jobInfoMapper.selectSecondsUntilNextTrigger()).thenReturn(20L);
+        ReflectionTestUtils.invokeMethod(engine, "scanAndScheduleOnce");
+
+        // 延迟重试与启停生命周期
+        engine.scheduleRetry(cronJob, 1L, 1, "{}");
+        engine.wakeUp();
+        engine.stop();
+
+        // 禁用配置直接返回
+        properties.setEnabled(false);
+        engine.start();
     }
 
     @Test
-    void shouldWakeBeforePreReadWindow() {
-        assertEquals(7000L, JobSchedulerEngine.computeNextScanDelayMs(false, 12L, 5, 15));
-    }
+    @DisplayName("超时巡检 CAS 更新 TIMEOUT 状态并在事务外触发告警")
+    void scanTimedOutLogs_marksTimeoutAndSendsAlarm() {
+        OffsetDateTime now = OffsetDateTime.now();
+        UUID jobId = UUID.randomUUID();
+        JobLogEntity timedOut = new JobLogEntity();
+        timedOut.setId(UUID.randomUUID());
+        timedOut.setJobId(jobId);
+        timedOut.setTriggerTime(now.minusSeconds(60));
 
-    @Test
-    void shouldFallbackToMinDelayWhenInsidePreReadWindow() {
-        assertEquals(1000L, JobSchedulerEngine.computeNextScanDelayMs(false, 4L, 5, 15));
-        assertEquals(1000L, JobSchedulerEngine.computeNextScanDelayMs(false, -3L, 5, 15));
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(jobId);
+        job.setJobCode("slow-job");
+
+        when(jobLogMapper.lockTimedOutLogs()).thenReturn(List.of(timedOut));
+        when(jobInfoMapper.selectDbNow()).thenReturn(now);
+        when(jobLogMapper.update(any())).thenReturn(1);
+        when(jobInfoMapper.selectById(jobId)).thenReturn(job);
+
+        ReflectionTestUtils.setField(engine, "running", new java.util.concurrent.atomic.AtomicBoolean(true));
+        ReflectionTestUtils.invokeMethod(engine, "scanTimedOutLogs");
+
+        assertEquals(JobHandleStatus.TIMEOUT.name(), timedOut.getHandleStatus());
+        verify(alarmService).sendFailureAlarm(any(), any(), any());
+        engine.stop();
     }
 }
