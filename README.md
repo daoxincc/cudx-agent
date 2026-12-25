@@ -87,7 +87,7 @@ cd deploy/quickstart && cp .env.example .env && docker compose up -d
 
 ### 方式 B：本地源码开发启动
 
-**环境要求**：JDK 21 · Maven 3.9+ · Node.js 20+ & `pnpm` · Docker Compose
+**环境要求**：JDK 21 · Maven 3.9+ · Node.js 22+ · pnpm 12+ · Docker Compose
 
 ```bash
 # 1. 启动基础设施（首次启动自动幂等执行 deploy/postgres/init.sql）

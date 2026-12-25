@@ -8,7 +8,7 @@
 
 - **JDK 21**（推荐 Eclipse Temurin 21）
 - **Maven 3.9+**
-- **Node.js 22+** 与 **pnpm 10+**（前端统一使用 `pnpm`，禁止使用 `npm`/`yarn`）
+- **Node.js 22+** 与 **pnpm 12+**（前端统一使用 `pnpm`，禁止使用 `npm`/`yarn`）
 - **Docker & Docker Compose**（仅在需要本地联调完整服务时需要；跑单元测试不依赖外部数据库或 Redis）
 
 ---
