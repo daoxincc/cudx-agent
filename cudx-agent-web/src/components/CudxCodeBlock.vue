@@ -121,19 +121,19 @@ async function handleCopy() {
 .cudx-code-block__title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--el-text-color-primary, #1e293b);
+  color: var(--el-text-color-primary, var(--cudx-text-heading));
 }
 
 .cudx-code-block__pre {
   margin: 0;
   padding: 10px 12px;
   border-radius: 6px;
-  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
-  background: var(--el-fill-color-light, #f8fafc);
+  border: 1px solid var(--el-border-color-lighter, var(--cudx-border-color));
+  background: var(--el-fill-color-light, var(--cudx-bg-subtle));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--el-text-color-regular, #334155);
+  color: var(--el-text-color-regular, var(--cudx-text-regular));
   overflow: auto;
   white-space: pre;
 }
@@ -144,6 +144,6 @@ async function handleCopy() {
 }
 
 .cudx-code-block__pre.is-empty {
-  color: var(--el-text-color-secondary, #94a3b8);
+  color: var(--el-text-color-secondary, var(--cudx-text-placeholder));
 }
 </style>

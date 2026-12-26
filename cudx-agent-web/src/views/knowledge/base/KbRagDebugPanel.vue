@@ -208,8 +208,8 @@ function formatPercent(v?: number | null): string {
 .rag-test-top {
   padding: 12px 14px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -225,7 +225,7 @@ function formatPercent(v?: number | null): string {
 
 .chunk-config-unit {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .rag-search-row {
@@ -239,10 +239,10 @@ function formatPercent(v?: number | null): string {
   gap: 12px;
   padding: 8px 12px;
   border-radius: 6px;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   border: 1px solid #dbeafe;
   font-size: 12px;
-  color: #334155;
+  color: var(--cudx-text-regular);
   flex-shrink: 0;
 }
 
@@ -266,8 +266,8 @@ function formatPercent(v?: number | null): string {
 .rag-hit {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--cudx-bg-surface);
+  border: 1px solid var(--cudx-border-light);
   margin-bottom: 8px;
 }
 
@@ -278,7 +278,7 @@ function formatPercent(v?: number | null): string {
   flex-wrap: wrap;
   gap: 8px;
   font-size: 12.5px;
-  color: #334155;
+  color: var(--cudx-text-regular);
   margin-bottom: 6px;
 }
 
@@ -291,7 +291,7 @@ function formatPercent(v?: number | null): string {
 
 .rag-char-count {
   font-weight: 400;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-size: 12px;
 }
 
@@ -306,8 +306,8 @@ function formatPercent(v?: number | null): string {
   padding: 2px 7px;
   border-radius: 999px;
   font-size: 11.5px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--cudx-bg-muted);
+  color: var(--cudx-text-secondary);
 }
 
 .score-pill.primary {
@@ -347,7 +347,7 @@ function formatPercent(v?: number | null): string {
   margin-bottom: 8px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: #fffbeb;
+  background: var(--cudx-warning-bg);
   border-left: 3px solid #f59e0b;
   font-size: 12px;
   color: #78350f;
@@ -356,7 +356,7 @@ function formatPercent(v?: number | null): string {
 
 .rag-hit-body {
   font-size: 13px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;

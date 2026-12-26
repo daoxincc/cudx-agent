@@ -143,22 +143,22 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
 }
 
 .starter-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 10px 12px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .starter-card:hover {
-  border-color: #93c5fd;
-  background: #f8fafc;
+  border-color: var(--cudx-accent-border);
+  background: var(--cudx-bg-subtle);
 }
 
 .starter-card.is-checked {
   border-color: #3b82f6;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
 }
 
 .starter-card__top {
@@ -170,20 +170,20 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
 .starter-card__title {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .starter-card__desc {
   margin-top: 4px;
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   line-height: 1.45;
 }
 
 .starter-card__opts {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -192,7 +192,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
 
 .starter-opt-label {
   font-size: 12px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .pick-icon--starter {

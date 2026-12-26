@@ -26,5 +26,9 @@ export default {
   passwordChangeFailed: 'Failed to update password',
   logout: 'Sign Out',
   loggedOut: 'Signed out',
-  language: 'Language'
+  language: 'Language',
+  theme: 'Appearance',
+  themeLight: 'Light',
+  themeDark: 'Dark',
+  themeAuto: 'System'
 } as const

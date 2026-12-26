@@ -372,8 +372,8 @@ defineExpose({
   gap: 6px;
   padding: 4px 10px;
   border-radius: 6px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--cudx-warning-bg);
+  border: 1px solid var(--cudx-warning-border);
   color: #b45309;
   font-size: 12.5px;
 }
@@ -425,8 +425,8 @@ defineExpose({
 }
 
 .ext-default {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--cudx-bg-muted);
+  color: var(--cudx-text-secondary);
 }
 
 .doc-name-meta {
@@ -439,7 +439,7 @@ defineExpose({
 .doc-file-name {
   font-size: 13.5px;
   font-weight: 500;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -447,12 +447,12 @@ defineExpose({
 
 .doc-file-size {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
 }
 
 .doc-chunk-count {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
-  color: #334155;
+  color: var(--cudx-text-regular);
 }
 </style>

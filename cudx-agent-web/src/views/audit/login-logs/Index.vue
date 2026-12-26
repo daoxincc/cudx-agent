@@ -199,6 +199,6 @@ const { t } = useI18n()
 }
 
 .muted {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
 }
 </style>

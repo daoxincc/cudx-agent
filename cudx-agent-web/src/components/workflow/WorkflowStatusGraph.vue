@@ -93,10 +93,10 @@ const flowEdges = computed<Edge[]>(() =>
 
 <style scoped>
 .wf-status-graph {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   overflow: hidden;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .wf-status-graph__legend {
@@ -104,10 +104,10 @@ const flowEdges = computed<Edge[]>(() =>
   align-items: center;
   gap: 14px;
   padding: 6px 12px;
-  background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--cudx-bg-surface);
+  border-bottom: 1px solid var(--cudx-border-color);
   font-size: 11.5px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .legend-item {

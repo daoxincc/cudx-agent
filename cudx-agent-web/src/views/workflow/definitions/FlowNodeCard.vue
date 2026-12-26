@@ -193,7 +193,7 @@ const summaryText = computed(() => {
 <style scoped>
 .wf-node-card {
   width: 210px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   border: 1.5px solid var(--node-border);
   border-radius: 10px;
   padding: 10px 12px;
@@ -208,19 +208,19 @@ const summaryText = computed(() => {
 
 .wf-node-card.is-exec-completed {
   border-color: #10b981;
-  background: #f0fdf4;
+  background: var(--cudx-success-bg);
 }
 
 .wf-node-card.is-exec-waiting,
 .wf-node-card.is-exec-waiting_join {
   border-color: #f59e0b;
-  background: #fffbeb;
+  background: var(--cudx-warning-bg);
   box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
 }
 
 .wf-node-card.is-exec-running {
   border-color: #3b82f6;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
 }
 
@@ -228,13 +228,13 @@ const summaryText = computed(() => {
 .wf-node-card.is-exec-rejected,
 .wf-node-card.is-exec-returned {
   border-color: #ef4444;
-  background: #fef2f2;
+  background: var(--cudx-danger-bg);
 }
 
 .wf-node-card__exec {
   font-size: 11px;
   font-weight: 600;
-  color: #334155;
+  color: var(--cudx-text-regular);
 }
 
 .wf-node-card__header {
@@ -259,14 +259,14 @@ const summaryText = computed(() => {
 
 .wf-node-card__id {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 
 .wf-node-card__title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -275,7 +275,7 @@ const summaryText = computed(() => {
 .wf-node-card__summary {
   margin-top: 4px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -284,7 +284,7 @@ const summaryText = computed(() => {
 .wf-node-card__branches {
   margin-top: 8px;
   padding-top: 6px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -297,7 +297,7 @@ const summaryText = computed(() => {
   justify-content: flex-end;
   padding-right: 4px;
   font-size: 11.5px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   min-height: 20px;
 }
 

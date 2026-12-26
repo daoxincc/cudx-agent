@@ -425,7 +425,7 @@ defineExpose({ open })
 .section-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   margin-top: 6px;
 }
 
@@ -434,17 +434,17 @@ defineExpose({ open })
 }
 
 .form-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 16px 16px 2px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .task-row {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 10px 12px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .task-row__main {
@@ -458,13 +458,13 @@ defineExpose({ open })
 .task-row__time {
   margin-left: auto;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .task-row__comment {
   margin-top: 6px;
   font-size: 12.5px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .drawer-footer-bar {

@@ -194,7 +194,7 @@ const { t } = useI18n()
 
 .file-name {
   font-weight: 500;
-  color: #111827;
+  color: var(--cudx-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -202,6 +202,6 @@ const { t } = useI18n()
 
 .file-mime {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--cudx-text-placeholder);
 }
 </style>

@@ -281,8 +281,8 @@ function clearCanvas() {
 .wf-fd-canvas-wrap {
   display: flex;
   flex-direction: column;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 10px;
   overflow: hidden;
   min-height: 0;
@@ -293,14 +293,14 @@ function clearCanvas() {
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--cudx-bg-surface);
+  border-bottom: 1px solid var(--cudx-border-color);
   flex-shrink: 0;
 }
 
 .wf-fd-canvas-toolbar__hint {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .wf-fd-canvas-toolbar__actions {

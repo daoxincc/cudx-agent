@@ -299,6 +299,6 @@ defineExpose({ openCreate, openEdit })
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
-  color: #6b7280;
+  color: var(--cudx-text-muted);
 }
 </style>

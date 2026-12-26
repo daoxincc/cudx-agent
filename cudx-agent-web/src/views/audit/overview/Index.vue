@@ -257,28 +257,28 @@ onMounted(loadAll)
   flex-shrink: 0;
 }
 .stat-card {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
   padding: 14px 16px;
 }
 .danger-card {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--cudx-danger-border);
+  background: var(--cudx-danger-bg);
 }
 .stat-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 .stat-value {
   font-size: 24px;
   font-weight: 700;
-  color: #111827;
+  color: var(--cudx-text-primary);
   margin: 4px 0;
 }
 .stat-sub {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 .integrity-banner {
   flex-shrink: 0;
@@ -313,7 +313,7 @@ onMounted(loadAll)
   gap: 4px;
 }
 .muted-text {
-  color: #9ca3af;
+  color: var(--cudx-text-placeholder);
   font-size: 12px;
 }
 </style>

@@ -117,8 +117,8 @@ defineExpose({ open, openByDocId })
 .chunk-card {
   padding: 12px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
 }
 
 .chunk-card.is-highlighted {
@@ -135,7 +135,7 @@ defineExpose({ open, openByDocId })
   gap: 8px;
   margin-bottom: 8px;
   font-size: 13px;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .chunk-title-row,
@@ -148,7 +148,7 @@ defineExpose({ open, openByDocId })
 
 .chunk-card-body {
   font-size: 13px;
-  color: #334155;
+  color: var(--cudx-text-regular);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.65;
@@ -158,8 +158,8 @@ defineExpose({ open, openByDocId })
   padding: 2px 7px;
   border-radius: 999px;
   font-size: 11.5px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--cudx-bg-muted);
+  color: var(--cudx-text-secondary);
 }
 
 .score-pill.primary {
@@ -192,7 +192,7 @@ defineExpose({ open, openByDocId })
 .parent-preview {
   margin-top: 8px;
   font-size: 12px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .parent-preview summary {
@@ -206,8 +206,8 @@ defineExpose({ open, openByDocId })
   margin-top: 6px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-surface);
+  border: 1px solid var(--cudx-border-color);
   white-space: pre-wrap;
   line-height: 1.6;
 }

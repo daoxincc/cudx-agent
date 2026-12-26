@@ -417,16 +417,16 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 
 <style scoped>
 .exec-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 10px 12px;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .exec-card--branch {
   margin-left: 16px;
   border-left-width: 3px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .exec-card--branch-1 {
@@ -453,7 +453,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 }
 
 .exec-card__title {
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   font-size: 13.5px;
 }
 
@@ -470,7 +470,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
   flex-wrap: wrap;
   gap: 6px 14px;
   font-size: 12.5px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .meta-item {
@@ -478,16 +478,16 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 }
 
 .meta-item--hint {
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .exec-card__comments {
   margin-top: 6px;
   padding: 6px 8px;
   border-radius: 6px;
-  background: #f1f5f9;
+  background: var(--cudx-bg-muted);
   font-size: 12px;
-  color: #334155;
+  color: var(--cudx-text-regular);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -495,15 +495,15 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 
 .comment-actor {
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .change-audit-box {
   margin-top: 8px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--cudx-warning-bg);
+  border: 1px solid var(--cudx-warning-border);
 }
 
 .change-audit-box__title {
@@ -516,7 +516,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 .change-audit-row {
   font-size: 12px;
   line-height: 1.6;
-  color: #334155;
+  color: var(--cudx-text-regular);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -528,12 +528,12 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 }
 
 .change-old {
-  color: #64748b;
+  color: var(--cudx-text-muted);
   text-decoration: line-through;
 }
 
 .change-arrow {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
 }
 
 .change-new {

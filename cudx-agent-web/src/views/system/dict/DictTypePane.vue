@@ -37,9 +37,9 @@ defineExpose({ reload, removeAndReload, loading })
 </script>
 
 <template>
-  <section class="dict-left-pane">
-    <div class="pane-header">
-      <span class="pane-title">{{ t('system.dict.typeListTitle') }}</span>
+  <section class="dict-left-pane cudx-pane-card">
+    <div class="cudx-pane-header">
+      <span class="cudx-pane-title">{{ t('system.dict.typeListTitle') }}</span>
       <AuthPermission perm="sys:dict:create">
         <el-button type="primary" :icon="Plus" @click="emit('create')">
           {{ t('system.dict.createType') }}
@@ -134,29 +134,6 @@ defineExpose({ reload, removeAndReload, loading })
   width: 400px;
   min-width: 340px;
   flex-shrink: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  padding: 12px;
-  overflow: hidden;
-}
-
-.pane-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-  flex-shrink: 0;
-}
-
-.pane-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 
 .dict-type-cell {

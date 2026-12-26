@@ -62,19 +62,19 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  background: var(--cudx-bg-muted);
 }
 .callback-card {
   width: 420px;
   padding: 28px;
   border-radius: 12px;
-  background: #fff;
+  background: var(--cudx-bg-surface);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
   text-align: center;
 }
 .callback-hint {
   margin-top: 16px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-size: 13px;
 }
 </style>

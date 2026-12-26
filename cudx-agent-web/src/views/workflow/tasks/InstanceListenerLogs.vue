@@ -67,10 +67,10 @@ const { getLabel: getDictLabel } = useDict('wf_listener_exec_mode')
 }
 
 .listener-log-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 10px 12px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .listener-log-card__top {
@@ -90,7 +90,7 @@ const { getLabel: getDictLabel } = useDict('wf_listener_exec_mode')
 .listener-log-card__target {
   margin-top: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .listener-retry-badge {

@@ -54,7 +54,7 @@ const emit = defineEmits<{
   width: 256px;
   height: 100%;
   max-height: 100%;
-  border-right: 1px solid #e5e7eb;
+  border-right: 1px solid var(--cudx-border-light);
   padding: 12px;
   overflow-y: auto;
   flex-shrink: 0;
@@ -82,15 +82,15 @@ const emit = defineEmits<{
 }
 
 .session-item:hover {
-  background: #f3f4f6;
+  background: var(--cudx-bg-muted);
 }
 
 .session-item.pinned {
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .session-item.active {
-  background: #ecf5ff;
+  background: var(--cudx-accent-bg-hover);
   color: #409eff;
   font-weight: 500;
 }
@@ -115,7 +115,7 @@ const emit = defineEmits<{
   line-height: 20px;
   text-align: center;
   border-radius: 4px;
-  color: #6b7280;
+  color: var(--cudx-text-muted);
   opacity: 0.45;
   transition: opacity 0.15s, background 0.15s;
 }
@@ -127,6 +127,6 @@ const emit = defineEmits<{
 
 .session-more:hover {
   background: rgba(0, 0, 0, 0.08);
-  color: #111827;
+  color: var(--cudx-text-primary);
 }
 </style>

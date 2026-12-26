@@ -687,7 +687,7 @@ defineExpose({ open })
   height: 100%;
   display: flex;
   overflow: hidden;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .designer-canvas {
@@ -712,7 +712,7 @@ defineExpose({ open })
   min-height: 0;
   height: 100%;
   padding: 12px;
-  background: #f1f5f9;
+  background: var(--cudx-bg-muted);
   box-sizing: border-box;
 }
 </style>

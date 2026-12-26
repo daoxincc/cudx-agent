@@ -26,5 +26,9 @@ export default {
   passwordChangeFailed: '修改密码失败',
   logout: '退出登录',
   loggedOut: '已退出登录',
-  language: '语言'
+  language: '语言',
+  theme: '外观主题',
+  themeLight: '浅色模式',
+  themeDark: '暗色模式',
+  themeAuto: '跟随系统'
 } as const

@@ -159,15 +159,15 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
 
 .notify-card {
   padding: 12px 14px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   transition: border-color 0.2s, background 0.2s;
 }
 
 .notify-card.is-unread {
-  background: #f8fbff;
-  border-color: #bfdbfe;
+  background: var(--cudx-accent-bg);
+  border-color: var(--cudx-accent-border);
 }
 
 .notify-card.is-clickable {
@@ -204,7 +204,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
 .notify-card-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #111827;
+  color: var(--cudx-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -214,7 +214,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
   margin-top: 6px;
   font-size: 12.5px;
   line-height: 1.55;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -225,7 +225,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
   align-items: center;
   justify-content: space-between;
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
 }
 
 .notify-footer {
@@ -237,6 +237,6 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
 
 .notify-total {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

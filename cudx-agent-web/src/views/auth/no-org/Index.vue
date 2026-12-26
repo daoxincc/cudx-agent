@@ -92,9 +92,9 @@ async function handleLogout() {
 .no-org-card {
   width: 100%;
   max-width: 480px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   border-radius: 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
   padding: 40px 32px;
   text-align: center;
@@ -115,14 +115,14 @@ async function handleLogout() {
   margin: 0 0 12px;
   font-size: 19px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .no-org-desc {
   margin: 0 0 28px;
   font-size: 14px;
   line-height: 1.65;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .no-org-actions {

@@ -83,17 +83,17 @@ function handleFrameLoad() {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   border-radius: 6px;
   overflow: hidden;
-  border: 1px solid #ebeef5;
+  border: 1px solid var(--cudx-border-lighter);
 }
 
 .iframe-toolbar {
   height: 44px;
   padding: 0 14px;
-  border-bottom: 1px solid #ebeef5;
-  background: #fafafa;
+  border-bottom: 1px solid var(--cudx-border-lighter);
+  background: var(--cudx-bg-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -117,7 +117,7 @@ function handleFrameLoad() {
 
 .iframe-toolbar__url {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--cudx-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

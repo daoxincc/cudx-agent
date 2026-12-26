@@ -71,7 +71,7 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <div class="tab-body">
+  <div class="cudx-flex-fill">
     <CudxTable ref="tableRef" :request="fetchPolicies" :query="query" :error-message="t('agent.quotas.loadPoliciesFailed')">
       <template #search="{ search }">
         <BizDictSelect
@@ -140,12 +140,3 @@ defineExpose({ reload })
     </CudxTable>
   </div>
 </template>
-
-<style scoped>
-.tab-body {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-</style>

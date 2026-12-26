@@ -165,7 +165,7 @@ defineExpose({ open })
 .section-title {
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: var(--cudx-text-regular);
   margin: 12px 0 6px;
 }
 .sql-block-wrap {
@@ -174,7 +174,7 @@ defineExpose({ open })
 .diff-table-wrap {
   max-height: 220px;
   overflow: auto;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--cudx-border-light);
   border-radius: 6px;
 }
 .diff-table {
@@ -185,22 +185,22 @@ defineExpose({ open })
 .diff-table th,
 .diff-table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--cudx-border-light);
   text-align: left;
   vertical-align: top;
 }
 .diff-table th {
-  background: #f9fafb;
+  background: var(--cudx-bg-subtle);
   font-weight: 600;
 }
 .diff-added {
-  background: #ecfdf5;
+  background: var(--cudx-success-bg);
 }
 .diff-modified {
-  background: #fffbeb;
+  background: var(--cudx-warning-bg);
 }
 .diff-removed {
-  background: #fef2f2;
+  background: var(--cudx-danger-bg);
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -217,10 +217,10 @@ defineExpose({ open })
 .sql-only-hint {
   margin-top: 12px;
   padding: 10px 12px;
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
+  background: var(--cudx-bg-subtle);
+  border: 1px dashed var(--cudx-border-strong);
   border-radius: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

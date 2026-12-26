@@ -228,7 +228,7 @@ defineExpose({ open })
 <style scoped>
 .perm-tree-box {
   width: 100%;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
   padding: 6px 4px 6px 8px;
 }

@@ -59,10 +59,12 @@ const slots = useSlots()
   flex-direction: column;
   gap: 14px;
   overflow: hidden;
-  background: #ffffff;
-  border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.06);
+  background: var(--cudx-bg-surface);
+  border-radius: 6px;
+  box-shadow: var(--cudx-shadow-sm);
+  border: 1px solid var(--cudx-border-lighter);
   box-sizing: border-box;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .cudx-page.is-plain {
@@ -70,6 +72,7 @@ const slots = useSlots()
   height: 100%;
   max-height: 100%;
   background: transparent;
+  border: none;
   border-radius: 0;
   box-shadow: none;
 }
@@ -96,14 +99,14 @@ const slots = useSlots()
   font-size: 20px;
   font-weight: 600;
   line-height: 1.35;
-  color: #111827;
+  color: var(--cudx-text-primary);
 }
 
 .cudx-page__subtitle {
   margin-top: 4px;
   font-size: 13px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .cudx-page__actions {

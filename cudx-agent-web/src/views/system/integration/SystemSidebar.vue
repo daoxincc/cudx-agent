@@ -116,9 +116,9 @@ const filteredSystems = computed(() => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   overflow: hidden;
 }
 
@@ -138,21 +138,21 @@ const filteredSystems = computed(() => {
 
 .system-item {
   padding: 10px 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   cursor: pointer;
   transition: all 0.15s ease;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .system-item:hover {
-  border-color: #93c5fd;
-  background: #f8fafc;
+  border-color: var(--cudx-accent-border);
+  background: var(--cudx-bg-subtle);
 }
 
 .system-item.is-active {
   border-color: #2563eb;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
 }
 
 .system-item__top {
@@ -164,7 +164,7 @@ const filteredSystems = computed(() => {
 
 .system-item__name {
   font-size: 13.5px;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -172,14 +172,14 @@ const filteredSystems = computed(() => {
 
 .system-item__code {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   margin-top: 2px;
 }
 
 .system-item__meta {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   margin-top: 4px;
 }
 
@@ -195,6 +195,6 @@ const filteredSystems = computed(() => {
   gap: 8px;
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
 }
 </style>

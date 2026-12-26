@@ -172,8 +172,8 @@ const isAiNode = computed(() => {
 .designer-inspector {
   width: 340px;
   flex-shrink: 0;
-  border-left: 1px solid #e2e8f0;
-  background: #ffffff;
+  border-left: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-surface);
   display: flex;
   flex-direction: column;
   overflow: hidden;

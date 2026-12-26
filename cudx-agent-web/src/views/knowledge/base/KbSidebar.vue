@@ -113,9 +113,9 @@ const filteredKbs = computed(() => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   overflow: hidden;
   min-height: 0;
 }
@@ -138,7 +138,7 @@ const filteredKbs = computed(() => {
 .kb-sidebar__title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .kb-sidebar__list {
@@ -153,21 +153,21 @@ const filteredKbs = computed(() => {
 
 .kb-card {
   padding: 10px 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   cursor: pointer;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .kb-card:hover {
-  border-color: #93c5fd;
-  background: #f8fafc;
+  border-color: var(--cudx-accent-border);
+  background: var(--cudx-bg-subtle);
 }
 
 .kb-card.is-active {
   border-color: #2563eb;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   box-shadow: 0 1px 4px rgba(37, 99, 235, 0.08);
 }
 
@@ -181,7 +181,7 @@ const filteredKbs = computed(() => {
 .kb-card__name {
   font-size: 13.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -190,7 +190,7 @@ const filteredKbs = computed(() => {
 .kb-card__desc {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   line-height: 1.45;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -204,7 +204,7 @@ const filteredKbs = computed(() => {
   gap: 4px;
   margin-top: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .kb-card__stat {
@@ -222,6 +222,6 @@ const filteredKbs = computed(() => {
   justify-content: flex-end;
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
 }
 </style>

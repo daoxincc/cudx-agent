@@ -60,10 +60,10 @@ defineExpose({ reload, loading })
 </script>
 
 <template>
-  <section class="dict-right-pane">
-    <div class="pane-header">
-      <div class="right-title-group">
-        <span class="pane-title">
+  <section class="dict-right-pane cudx-pane-card">
+    <div class="cudx-pane-header">
+      <div class="right-title-group cudx-row">
+        <span class="cudx-pane-title">
           {{
             selectedType
               ? t('system.dict.itemListTitleWithDict', { name: selectedType.dictName })
@@ -187,35 +187,9 @@ defineExpose({ reload, loading })
 .dict-right-pane {
   flex: 1;
   min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  padding: 12px;
-  overflow: hidden;
-}
-
-.pane-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-  flex-shrink: 0;
 }
 
 .right-title-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
-}
-
-.pane-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 </style>

@@ -140,18 +140,18 @@ defineExpose({ open })
 .debug-title {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .code-box {
   margin: 0;
   padding: 10px 12px;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
   font-size: 12px;
   line-height: 1.5;
-  color: #334155;
+  color: var(--cudx-text-regular);
   white-space: pre-wrap;
   word-break: break-all;
   max-height: 240px;

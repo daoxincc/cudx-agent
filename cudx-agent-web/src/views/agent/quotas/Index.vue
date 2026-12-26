@@ -43,8 +43,8 @@ const { t } = useI18n()
       </AuthPermission>
     </template>
 
-    <div class="quota-shell">
-      <el-tabs v-model="activeTab" class="quota-tabs" @tab-change="handleTabChange">
+    <div class="cudx-flex-fill">
+      <el-tabs v-model="activeTab" class="cudx-tabs-fill" @tab-change="handleTabChange">
         <el-tab-pane :label="t('agent.quotas.tabPolicies')" name="policies">
           <QuotaPolicyTab ref="policyTabRef" @edit="(row) => policyFormRef?.openEdit(row)" />
         </el-tab-pane>
@@ -62,28 +62,3 @@ const { t } = useI18n()
     <PolicyForm ref="policyFormRef" @submitted="policyTabRef?.reload(true)" />
   </CudxPage>
 </template>
-
-<style scoped>
-.quota-shell {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.quota-tabs {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.quota-tabs :deep(.el-tabs__content) {
-  flex: 1;
-  min-height: 0;
-}
-
-.quota-tabs :deep(.el-tab-pane) {
-  height: 100%;
-}
-</style>

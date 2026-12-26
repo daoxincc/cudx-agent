@@ -230,9 +230,9 @@ function hasVisibleChildren(list: FormItem[]): boolean {
 }
 
 .wf-form-section {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
   margin-bottom: 16px;
   overflow: hidden;
 }
@@ -242,24 +242,24 @@ function hasVisibleChildren(list: FormItem[]): boolean {
   align-items: baseline;
   gap: 8px;
   padding: 10px 14px;
-  background: #f1f5f9;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--cudx-bg-muted);
+  border-bottom: 1px solid var(--cudx-border-color);
 }
 
 .wf-form-section__title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .wf-form-section__desc {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .wf-form-section__body {
   padding: 14px 14px 2px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .wf-form-grid {

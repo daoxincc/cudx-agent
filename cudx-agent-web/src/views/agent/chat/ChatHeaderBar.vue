@@ -73,13 +73,13 @@ const emit = defineEmits<{
 .chat-header {
   height: 52px;
   flex-shrink: 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--cudx-border-light);
   padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .chat-header.is-embedded {

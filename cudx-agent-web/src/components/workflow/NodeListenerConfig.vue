@@ -373,7 +373,7 @@ onMounted(() => {
 .listener-section {
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--cudx-border-color);
 }
 
 .listener-section__header {
@@ -386,14 +386,14 @@ onMounted(() => {
 .listener-section__title {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .listener-empty {
   font-size: 12px;
-  color: #64748b;
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
+  color: var(--cudx-text-muted);
+  background: var(--cudx-bg-subtle);
+  border: 1px dashed var(--cudx-border-strong);
   border-radius: 6px;
   padding: 10px;
   line-height: 1.5;
@@ -406,10 +406,10 @@ onMounted(() => {
 }
 
 .listener-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 8px 10px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .listener-card__top {
@@ -428,13 +428,13 @@ onMounted(() => {
 .listener-card__target {
   margin-top: 6px;
   font-size: 12px;
-  color: #334155;
+  color: var(--cudx-text-regular);
   word-break: break-all;
 }
 
 .listener-card__name {
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .listener-card__actions {

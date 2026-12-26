@@ -109,9 +109,9 @@ function setAllPermissions(perm: FieldPermission) {
 
 .perm-tip {
   font-size: 12px;
-  color: #475569;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  color: var(--cudx-text-secondary);
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
   padding: 8px 10px;
   margin-bottom: 10px;
@@ -123,7 +123,7 @@ function setAllPermissions(perm: FieldPermission) {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   margin-bottom: 10px;
 }
 
@@ -133,9 +133,9 @@ function setAllPermissions(perm: FieldPermission) {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
   margin-bottom: 8px;
 }
 
@@ -148,7 +148,7 @@ function setAllPermissions(perm: FieldPermission) {
 .perm-row__label {
   font-size: 12.5px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -156,7 +156,7 @@ function setAllPermissions(perm: FieldPermission) {
 
 .perm-row__code {
   font-size: 11px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 </style>

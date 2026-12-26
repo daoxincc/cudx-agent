@@ -245,7 +245,7 @@ const { t } = useI18n()
 
 .ep-code {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 

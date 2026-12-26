@@ -260,8 +260,8 @@ function formatSkillTime(ts?: number | null): string {
   gap: 10px;
   margin-bottom: 14px;
   padding: 12px 14px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
   flex-shrink: 0;
 }
@@ -281,7 +281,7 @@ function formatSkillTime(ts?: number | null): string {
 
 .skill-count-hint {
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .view-toggle-item {
@@ -308,13 +308,13 @@ function formatSkillTime(ts?: number | null): string {
   flex-direction: column;
   padding: 16px;
   border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-surface);
   transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .skill-card:hover {
-  border-color: #93c5fd;
+  border-color: var(--cudx-accent-border);
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
   transform: translateY(-1px);
 }
@@ -329,7 +329,7 @@ function formatSkillTime(ts?: number | null): string {
   width: 36px;
   height: 36px;
   border-radius: 8px;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   color: #2563eb;
   display: inline-flex;
   align-items: center;
@@ -347,7 +347,7 @@ function formatSkillTime(ts?: number | null): string {
   margin: 0;
   font-size: 14.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -359,7 +359,7 @@ function formatSkillTime(ts?: number | null): string {
   align-items: center;
   gap: 4px;
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
 }
 
 .skill-card__desc {
@@ -367,7 +367,7 @@ function formatSkillTime(ts?: number | null): string {
   flex: 1;
   font-size: 13px;
   line-height: 1.55;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -408,7 +408,7 @@ function formatSkillTime(ts?: number | null): string {
 
 .skill-name-mono {
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 </style>

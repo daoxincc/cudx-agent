@@ -44,7 +44,8 @@ const sidebarCollapsed = ref(false)
   max-height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: #f0f2f5;
+  background-color: var(--cudx-bg-canvas);
   overflow: hidden;
+  transition: background-color 0.2s ease;
 }
 </style>

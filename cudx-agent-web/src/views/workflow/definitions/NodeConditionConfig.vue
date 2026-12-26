@@ -63,15 +63,15 @@ const { t } = useI18n()
   justify-content: space-between;
   font-size: 12.5px;
   font-weight: 600;
-  color: #334155;
+  color: var(--cudx-text-regular);
   margin-bottom: 10px;
 }
 
 .branch-card {
   padding: 10px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -87,6 +87,6 @@ const { t } = useI18n()
 
 .branch-default-tip {
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

@@ -173,8 +173,8 @@ defineExpose({ load })
 }
 
 .stat-chip {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   padding: 8px 14px;
   display: flex;
@@ -184,13 +184,13 @@ defineExpose({ load })
 
 .stat-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .stat-val {
   font-size: 16px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .stat-val.primary {

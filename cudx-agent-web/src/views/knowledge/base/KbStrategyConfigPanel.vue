@@ -251,8 +251,8 @@ const { t } = useI18n()
 .strategy-section {
   padding: 16px 18px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -268,12 +268,12 @@ const { t } = useI18n()
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .strategy-section__hint {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .strategy-grid {
@@ -303,12 +303,12 @@ const { t } = useI18n()
 .strategy-label {
   font-size: 12.5px;
   font-weight: 500;
-  color: #334155;
+  color: var(--cudx-text-regular);
 }
 
 .strategy-field__tip {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   line-height: 1.4;
 }
 

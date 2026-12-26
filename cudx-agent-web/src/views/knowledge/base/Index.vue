@@ -364,13 +364,13 @@ onMounted(async () => {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .kb-summary-desc {
   margin: 4px 0 0;
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -389,20 +389,20 @@ onMounted(async () => {
   align-items: flex-end;
   padding: 5px 12px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   min-width: 78px;
 }
 
 .kb-metric-label {
   font-size: 11px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .kb-metric-val {
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
   font-variant-numeric: tabular-nums;
 }
 

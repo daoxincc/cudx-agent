@@ -435,8 +435,8 @@ defineExpose({
   gap: 10px;
   margin-bottom: 14px;
   padding: 12px 14px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
   flex-shrink: 0;
 }

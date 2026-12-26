@@ -98,7 +98,7 @@ const { t } = useI18n()
   margin-top: 6px;
   margin-left: 6px;
   padding-left: 12px;
-  border-left: 1px dashed #cbd5e1;
+  border-left: 1px dashed var(--cudx-border-strong);
   gap: 6px;
 }
 
@@ -129,18 +129,18 @@ const { t } = useI18n()
 .dir-name {
   font-size: 12.5px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .dir-name.is-implicit {
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-weight: 500;
 }
 
 .implicit-hint {
   font-size: 11px;
-  color: #94a3b8;
-  background-color: #f1f5f9;
+  color: var(--cudx-text-placeholder);
+  background-color: var(--cudx-bg-muted);
   padding: 0 5px;
   border-radius: 3px;
 }
@@ -151,7 +151,7 @@ const { t } = useI18n()
   gap: 8px;
   padding: 4px 6px;
   border-radius: 6px;
-  background-color: #f8fafc;
+  background-color: var(--cudx-bg-subtle);
 }
 
 .menu-tag {
@@ -161,7 +161,7 @@ const { t } = useI18n()
 
 .menu-tag.is-implicit {
   border-style: dashed;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .btn-row {
@@ -185,7 +185,7 @@ const { t } = useI18n()
 
 .no-btn-hint {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   line-height: 24px;
 }
 </style>

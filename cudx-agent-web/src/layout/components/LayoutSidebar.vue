@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { MenuTreeNode } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
+import { useThemeStore } from '@/stores/theme'
 import SidebarMenuItem from '@/components/SidebarMenuItem.vue'
 
 defineProps<{
@@ -11,6 +13,11 @@ defineProps<{
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const themeStore = useThemeStore()
+
+const menuBgColor = computed(() => (themeStore.isDark ? '#0f172a' : '#304156'))
+const menuTextColor = computed(() => (themeStore.isDark ? '#cbd5e1' : '#bfcbd9'))
+const menuActiveTextColor = computed(() => (themeStore.isDark ? '#60a5fa' : '#409EFF'))
 
 function findMenuByPermCode(nodes: MenuTreeNode[], permCode: string): MenuTreeNode | null {
   for (const node of nodes) {
@@ -52,9 +59,9 @@ function handleMenuSelect(index: string) {
         :default-active="route.path"
         :collapse="collapsed"
         :collapse-transition="false"
-        background-color="#304156"
-        text-color="#bfcbd9"
-        active-text-color="#409EFF"
+        :background-color="menuBgColor"
+        :text-color="menuTextColor"
+        :active-text-color="menuActiveTextColor"
         @select="handleMenuSelect"
       >
         <SidebarMenuItem v-for="menu in authStore.menus" :key="menu.id" :item="menu" />
@@ -69,10 +76,11 @@ function handleMenuSelect(index: string) {
   height: 100%;
   max-height: 100%;
   flex-shrink: 0;
-  background-color: #304156;
+  background-color: var(--cudx-sidebar-bg);
+  border-right: 1px solid var(--cudx-sidebar-border);
   display: flex;
   flex-direction: column;
-  transition: width 0.28s ease;
+  transition: width 0.28s ease, background-color 0.2s ease, border-color 0.2s ease;
   overflow: hidden;
   user-select: none;
 }
@@ -83,7 +91,7 @@ function handleMenuSelect(index: string) {
 
 .sidebar-logo-container {
   height: 50px;
-  background: #2b2f3a;
+  background: var(--cudx-sidebar-header-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -91,6 +99,7 @@ function handleMenuSelect(index: string) {
   padding: 0 12px;
   flex-shrink: 0;
   overflow: hidden;
+  transition: background-color 0.2s ease;
 }
 
 .sidebar-logo-badge {
@@ -149,11 +158,11 @@ function handleMenuSelect(index: string) {
 }
 
 .sidebar-menu :deep(.el-sub-menu .el-menu-item) {
-  background-color: #1f2d3d !important;
+  background-color: var(--cudx-sidebar-sub-bg) !important;
   min-width: 0;
 }
 
 .sidebar-menu :deep(.el-sub-menu .el-menu-item:hover) {
-  background-color: #001528 !important;
+  background-color: var(--cudx-sidebar-sub-hover) !important;
 }
 </style>

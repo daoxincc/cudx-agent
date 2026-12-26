@@ -171,7 +171,7 @@ function handleClick() {
 .cudx-copy-text__value.is-badge {
   padding: 2px 8px;
   border-radius: 4px;
-  background: var(--el-color-primary-light-9, #eff6ff);
+  background: var(--el-color-primary-light-9, var(--cudx-accent-bg));
   color: var(--el-color-primary, #1d4ed8);
 }
 

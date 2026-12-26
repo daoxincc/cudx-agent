@@ -1,0 +1,152 @@
+/* =========================================================================
+ * CUDX Agent 前端共用 CSS 工具类与布局原子（纯标准 CSS + 主题变量，零 SCSS 依赖）
+ * - 统一收口全站高频重复的零滚动条弹性容器、Tabs 撑满、卡片面板、文字层级与等宽字体
+ * - 新增页面优先复用 .cudx-* 公共类，减少 <style scoped> 样板代码
+ * ========================================================================= */
+
+/* ---- 1. 零全局滚动条弹性布局 ---- */
+.cudx-flex-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cudx-flex-fill {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cudx-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cudx-stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cudx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cudx-row-sm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cudx-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cudx-row-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cudx-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* ---- 2. Element Plus Tabs 内部自适应撑满剩余高度 ---- */
+.cudx-tabs-fill {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cudx-tabs-fill > .el-tabs__header {
+  flex-shrink: 0;
+}
+
+.cudx-tabs-fill > .el-tabs__content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cudx-tabs-fill > .el-tabs__content > .el-tab-pane {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---- 3. 通用分栏面板与区块标题 ---- */
+.cudx-pane-card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cudx-bg-surface);
+  border: 1px solid var(--cudx-border-lighter);
+  border-radius: 8px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.cudx-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.cudx-pane-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cudx-text-primary);
+}
+
+.cudx-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cudx-text-heading);
+}
+
+/* ---- 4. 文本层级、表单提示与等宽代码字体 ---- */
+.cudx-text-muted {
+  font-size: 12px;
+  color: var(--cudx-text-muted);
+}
+
+.cudx-text-placeholder {
+  font-size: 12px;
+  color: var(--cudx-text-placeholder);
+}
+
+.cudx-field-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cudx-text-muted);
+}
+
+.cudx-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+}

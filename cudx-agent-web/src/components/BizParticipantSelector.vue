@@ -143,7 +143,7 @@ function handleConfirm(next: ParticipantItem[]) {
 .selector-box {
   border: 1px solid #dcdfe6;
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   padding: 8px 10px;
   cursor: pointer;
   transition: border-color 0.15s ease;
@@ -154,7 +154,7 @@ function handleConfirm(next: ParticipantItem[]) {
 }
 
 .biz-participant-selector.is-disabled .selector-box {
-  background: #f5f7fa;
+  background: var(--cudx-bg-muted);
   cursor: not-allowed;
 }
 
@@ -173,7 +173,7 @@ function handleConfirm(next: ParticipantItem[]) {
 
 .selector-placeholder {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   padding: 2px 0 6px;
 }
 
@@ -181,12 +181,12 @@ function handleConfirm(next: ParticipantItem[]) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
   padding-top: 6px;
 }
 
 .selector-count {
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

@@ -8,6 +8,7 @@ import { setAccessToken, setRefreshToken } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import BizLocaleSwitcher from '@/components/BizLocaleSwitcher.vue'
+import BizThemeSwitcher from '@/components/BizThemeSwitcher.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -54,6 +55,7 @@ function fillDemo(username: string, password: string) {
   <div class="login-page">
     <div class="login-card">
       <div class="login-lang-bar">
+        <BizThemeSwitcher :compact="true" />
         <BizLocaleSwitcher :compact="false" />
       </div>
       <div class="login-header">
@@ -111,7 +113,9 @@ function fillDemo(username: string, password: string) {
 <style scoped>
 .login-lang-bar {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 4px;
   margin-bottom: 4px;
 }
 
@@ -124,18 +128,20 @@ function fillDemo(username: string, password: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at top right, #e0f2fe 0%, #f8fafc 45%, #eef2ff 100%);
+  background: var(--cudx-login-bg);
   padding: 24px;
+  transition: background 0.25s ease;
 }
 
 .login-card {
   width: 100%;
   max-width: 420px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   border-radius: 16px;
   padding: 36px 32px 28px;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
-  border: 1px solid #e2e8f0;
+  box-shadow: var(--cudx-shadow-card);
+  border: 1px solid var(--cudx-border-color);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .login-header {
@@ -162,25 +168,25 @@ function fillDemo(username: string, password: string) {
   margin: 0;
   font-size: 22px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .login-subtitle {
   margin: 8px 0 0;
   font-size: 13px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   line-height: 1.5;
 }
 
 .demo-box {
   margin-top: 22px;
   padding-top: 16px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
 }
 
 .demo-title {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   margin-bottom: 8px;
 }
 
@@ -194,17 +200,17 @@ function fillDemo(username: string, password: string) {
   text-align: left;
   padding: 7px 10px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #334155;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
+  color: var(--cudx-text-regular);
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .demo-pill:hover {
-  border-color: #93c5fd;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: var(--cudx-accent-border);
+  background: var(--cudx-accent-bg);
+  color: var(--cudx-accent-text);
 }
 </style>

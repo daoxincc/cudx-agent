@@ -79,8 +79,8 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
 
 <style scoped>
 .wf-fd-palette {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-surface);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 10px;
   padding: 12px;
   overflow-y: auto;
@@ -93,7 +93,7 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
 .wf-fd-group__title {
   font-size: 12.5px;
   font-weight: 600;
-  color: #334155;
+  color: var(--cudx-text-regular);
   margin-bottom: 8px;
 }
 
@@ -104,12 +104,12 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
 }
 
 .wf-fd-chip {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
   padding: 7px 8px;
   font-size: 12px;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   cursor: grab;
   text-align: center;
   transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -117,15 +117,15 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
 
 .wf-fd-chip:hover {
   border-color: #3b82f6;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   color: #1d4ed8;
 }
 
 .wf-fd-tip {
   font-size: 11.5px;
   line-height: 1.5;
-  color: #64748b;
-  background: #f8fafc;
+  color: var(--cudx-text-muted);
+  background: var(--cudx-bg-subtle);
   border-radius: 6px;
   padding: 8px;
   margin-top: 8px;

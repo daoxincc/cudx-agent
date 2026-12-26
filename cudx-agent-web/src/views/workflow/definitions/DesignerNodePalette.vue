@@ -100,8 +100,8 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
 .designer-palette {
   width: 244px;
   flex-shrink: 0;
-  border-right: 1px solid #e2e8f0;
-  background: #ffffff;
+  border-right: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-surface);
   padding: 14px 12px;
   display: flex;
   flex-direction: column;
@@ -112,7 +112,7 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
 .palette-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .palette-group {
@@ -127,7 +127,7 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
   justify-content: space-between;
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   padding: 2px 2px 0;
 }
 
@@ -143,8 +143,8 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
   cursor: grab;
   transition: all 0.15s ease;
 }
@@ -155,7 +155,7 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
 
 .palette-item:hover {
   border-color: #3b82f6;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   transform: translateY(-1px);
 }
 
@@ -177,13 +177,13 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
 .palette-item__name {
   font-size: 12.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .palette-item__desc {
   margin-top: 2px;
   font-size: 11px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -193,9 +193,9 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
   margin-top: auto;
   padding: 10px;
   border-radius: 8px;
-  background: #f1f5f9;
+  background: var(--cudx-bg-muted);
   font-size: 11.5px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

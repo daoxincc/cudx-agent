@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   max-height: 100%;
   display: flex;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   overflow: hidden;
 }
 

@@ -116,6 +116,6 @@ defineExpose({ open })
 <style scoped>
 .send-scope-hint {
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

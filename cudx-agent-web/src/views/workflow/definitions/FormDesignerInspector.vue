@@ -391,15 +391,15 @@ function applyPatternPreset(presetKey: string) {
 
 <style scoped>
 .wf-fd-inspector {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-surface);
+  border: 1px solid var(--cudx-border-color);
   border-radius: 10px;
   padding: 12px;
   overflow-y: auto;
 }
 
 .wf-fd-empty-tip {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-size: 12.5px;
   padding: 20px 8px;
   text-align: center;

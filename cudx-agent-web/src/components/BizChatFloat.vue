@@ -336,7 +336,7 @@ const { t } = useI18n()
   gap: 10px;
   font-size: 15px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .biz-chat-drawer__badge {
@@ -357,8 +357,8 @@ const { t } = useI18n()
   gap: 6px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: var(--cudx-accent-bg);
+  border: 1px solid var(--cudx-accent-border);
   color: #1d4ed8;
   font-size: 12px;
   font-weight: 500;

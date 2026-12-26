@@ -212,7 +212,7 @@ const { t } = useI18n()
 .trace-text {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -220,7 +220,7 @@ const { t } = useI18n()
 }
 
 .trace-copy-btn {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   padding: 0 2px;
   flex-shrink: 0;
 }

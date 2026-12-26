@@ -222,6 +222,6 @@ defineExpose({ open })
 
 .fixed-reject-hint {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

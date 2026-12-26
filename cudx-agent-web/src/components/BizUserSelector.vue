@@ -206,12 +206,12 @@ onBeforeUnmount(() => {
 }
 
 .user-option-name {
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   font-weight: 500;
 }
 
 .user-option-account {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-size: 12px;
 }
 </style>

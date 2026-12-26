@@ -132,18 +132,18 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
   gap: 7px;
   padding: 5px 11px;
   border-radius: 999px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #475569;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
+  color: var(--cudx-text-secondary);
   font-size: 12.5px;
   cursor: pointer;
   transition: all 0.15s;
 }
 
 .thinking-trigger:hover {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-  color: #1e293b;
+  background: var(--cudx-bg-muted);
+  border-color: var(--cudx-border-strong);
+  color: var(--cudx-text-heading);
 }
 
 .thinking-trigger.is-thinking .thinking-dot,
@@ -180,19 +180,19 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
   margin-top: 8px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
 }
 
 .thinking-divider {
   height: 1px;
-  background: #e2e8f0;
+  background: var(--cudx-border-color);
   margin: 10px 0;
 }
 
 .thinking-text {
   font-size: 13px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;
@@ -201,13 +201,13 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 .citation-list {
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--cudx-border-color);
 }
 
 .citation-header {
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   margin-bottom: 8px;
 }
 
@@ -221,16 +221,16 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
   display: block;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
   text-decoration: none;
   color: inherit;
   transition: border-color 0.15s;
 }
 
 .citation-card:hover {
-  border-color: #93c5fd;
-  background: #eff6ff;
+  border-color: var(--cudx-accent-border);
+  background: var(--cudx-accent-bg);
 }
 
 .citation-title {
@@ -261,7 +261,7 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 .citation-name {
   font-size: 12.5px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -269,7 +269,7 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 
 .citation-snippet {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

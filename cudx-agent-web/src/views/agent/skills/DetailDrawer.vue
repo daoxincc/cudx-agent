@@ -117,8 +117,8 @@ defineExpose({ open })
 .detail-meta-card {
   padding: 12px 14px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -144,7 +144,7 @@ defineExpose({ open })
   gap: 5px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .detail-meta-value {
@@ -156,7 +156,7 @@ defineExpose({ open })
 .skill-code {
   padding: 2px 8px;
   border-radius: 4px;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   color: #1d4ed8;
   font-size: 13px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -186,20 +186,20 @@ defineExpose({ open })
   gap: 6px;
   font-size: 13.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .skill-md-preview {
   margin: 0;
   padding: 14px 16px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13px;
   line-height: 1.7;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 </style>

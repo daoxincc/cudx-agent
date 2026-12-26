@@ -262,7 +262,7 @@ function formatTokenCount(n: number): string {
 .chat-footer {
   flex-shrink: 0;
   padding: 12px 20px 20px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--cudx-border-light);
 }
 
 .chat-tools-bar {
@@ -280,21 +280,21 @@ function formatTokenCount(n: number): string {
   height: 28px;
   padding: 0 11px;
   border-radius: 999px;
-  border: 1px solid #d1d5db;
-  background: #ffffff;
-  color: #374151;
+  border: 1px solid var(--cudx-border-strong);
+  background: var(--cudx-bg-surface);
+  color: var(--cudx-text-regular);
   font-size: 12.5px;
   cursor: pointer;
   transition: all 0.15s;
 }
 
 .tool-pill:hover {
-  border-color: #93c5fd;
+  border-color: var(--cudx-accent-border);
   color: #1d4ed8;
 }
 
 .tool-pill.active {
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   border-color: #3b82f6;
   color: #1d4ed8;
   font-weight: 500;
@@ -307,8 +307,8 @@ function formatTokenCount(n: number): string {
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--cudx-bg-muted);
+  color: var(--cudx-text-regular);
   font-size: 12px;
 }
 
@@ -319,7 +319,7 @@ function formatTokenCount(n: number): string {
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  background: #eef2ff;
+  background: var(--cudx-accent-bg);
   border: 1px solid #c7d2fe;
   color: #4338ca;
   font-size: 12px;
@@ -329,7 +329,7 @@ function formatTokenCount(n: number): string {
 .chip-close {
   cursor: pointer;
   font-weight: 700;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .chip-close:hover {
@@ -343,15 +343,15 @@ function formatTokenCount(n: number): string {
   gap: 6px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .token-item strong {
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   font-weight: 600;
 }
 
@@ -372,9 +372,9 @@ function formatTokenCount(n: number): string {
   margin-bottom: 10px;
   border-radius: 8px;
   font-size: 13px;
-  background: #f3f4f6;
-  color: #374151;
-  border: 1px solid #e5e7eb;
+  background: var(--cudx-bg-muted);
+  color: var(--cudx-text-regular);
+  border: 1px solid var(--cudx-border-light);
 }
 
 .status-left {
@@ -399,8 +399,8 @@ function formatTokenCount(n: number): string {
 }
 
 .status-sending {
-  background: #fffbeb;
-  border-color: #fde68a;
+  background: var(--cudx-warning-bg);
+  border-color: var(--cudx-warning-border);
   color: #92400e;
 }
 
@@ -411,8 +411,8 @@ function formatTokenCount(n: number): string {
 
 .status-received,
 .status-streaming {
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: var(--cudx-accent-bg);
+  border-color: var(--cudx-accent-border);
   color: #1d4ed8;
 }
 
@@ -423,8 +423,8 @@ function formatTokenCount(n: number): string {
 }
 
 .status-done {
-  background: #f0fdf4;
-  border-color: #bbf7d0;
+  background: var(--cudx-success-bg);
+  border-color: var(--cudx-success-border);
   color: #15803d;
 }
 
@@ -433,8 +433,8 @@ function formatTokenCount(n: number): string {
 }
 
 .status-error {
-  background: #fef2f2;
-  border-color: #fecaca;
+  background: var(--cudx-danger-bg);
+  border-color: var(--cudx-danger-border);
   color: #b91c1c;
 }
 
@@ -475,12 +475,12 @@ function formatTokenCount(n: number): string {
 .skill-dropdown-name {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .skill-dropdown-desc {
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -502,13 +502,13 @@ function formatTokenCount(n: number): string {
 
 .mention-skill-name {
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   flex-shrink: 0;
 }
 
 .mention-skill-desc {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

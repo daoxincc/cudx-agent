@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizNotifyBell from '@/components/BizNotifyBell.vue'
 import BizLocaleSwitcher from '@/components/BizLocaleSwitcher.vue'
+import BizThemeSwitcher from '@/components/BizThemeSwitcher.vue'
 
 defineProps<{
   collapsed: boolean
@@ -182,6 +183,8 @@ async function handleLogout() {
         <el-tag v-for="rc in currentUser.roles" :key="rc" size="small" effect="plain">{{ rc }}</el-tag>
       </div>
 
+      <BizThemeSwitcher />
+
       <BizLocaleSwitcher />
 
       <el-tooltip :content="t('layout.githubRepo')" placement="bottom">
@@ -246,13 +249,14 @@ async function handleLogout() {
 .navbar {
   height: 50px;
   flex-shrink: 0;
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+  background: var(--cudx-bg-surface);
+  box-shadow: var(--cudx-shadow-navbar);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 18px 0 0;
   z-index: 10;
+  transition: background-color 0.2s ease;
 }
 
 .navbar-left {
@@ -270,12 +274,13 @@ async function handleLogout() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #5a5e66;
-  transition: background 0.2s;
+  color: var(--cudx-text-secondary);
+  transition: background 0.2s, color 0.2s;
 }
 
 .hamburger-container:hover {
-  background: rgba(0, 0, 0, 0.03);
+  background: var(--cudx-bg-hover);
+  color: var(--cudx-text-primary);
 }
 
 .app-breadcrumb {
@@ -295,9 +300,9 @@ async function handleLogout() {
   gap: 6px;
   padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #334155;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
+  color: var(--cudx-text-regular);
   font-size: 13px;
   transition: all 0.2s;
 }
@@ -307,13 +312,13 @@ async function handleLogout() {
 }
 
 .org-switcher.is-clickable:hover {
-  border-color: #409eff;
-  color: #409eff;
-  background: #ecf5ff;
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+  background: var(--cudx-accent-bg-hover);
 }
 
 .org-switcher-icon {
-  color: #409eff;
+  color: var(--el-color-primary);
 }
 
 .org-switcher-name {
@@ -340,12 +345,12 @@ async function handleLogout() {
 
 .org-option-name {
   font-weight: 500;
-  color: #1e293b;
+  color: var(--cudx-text-primary);
 }
 
 .org-option-title {
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .org-option-meta {
@@ -356,7 +361,7 @@ async function handleLogout() {
 
 .org-option-roles {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
 }
 
 .navbar-roles {
@@ -373,7 +378,7 @@ async function handleLogout() {
   align-items: center;
   justify-content: center;
   line-height: 1;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   transition: background-color 0.2s, color 0.2s;
 }
 
@@ -382,8 +387,8 @@ async function handleLogout() {
 }
 
 .navbar-icon-link:hover {
-  background: #f1f5f9;
-  color: #409eff;
+  background: var(--cudx-bg-muted);
+  color: var(--el-color-primary);
 }
 
 .avatar-wrapper {
@@ -397,14 +402,14 @@ async function handleLogout() {
 }
 
 .avatar-wrapper:hover {
-  background: #f5f7fa;
+  background: var(--cudx-bg-hover);
 }
 
 .user-avatar {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #409eff;
+  background: var(--el-color-primary);
   color: #ffffff;
   font-weight: 700;
   font-size: 13px;
@@ -416,6 +421,6 @@ async function handleLogout() {
 .user-nickname {
   font-size: 13.5px;
   font-weight: 500;
-  color: #303133;
+  color: var(--cudx-text-primary);
 }
 </style>

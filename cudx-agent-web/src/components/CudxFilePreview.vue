@@ -639,7 +639,7 @@ defineExpose({ open })
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: #fff;
+  background: var(--cudx-bg-surface);
 }
 
 .preview-image-stage {
@@ -676,7 +676,7 @@ defineExpose({ open })
   min-height: 0;
   overflow: auto;
   padding: 16px;
-  background: #eef1f5;
+  background: var(--cudx-bg-canvas);
 }
 
 .docx-host :deep(.docx-wrapper) {
@@ -695,7 +695,7 @@ defineExpose({ open })
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--cudx-bg-surface);
   padding: 10px;
 }
 
@@ -719,7 +719,7 @@ defineExpose({ open })
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: #fff;
+  background: var(--cudx-bg-surface);
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
@@ -743,7 +743,7 @@ defineExpose({ open })
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .preview-media-stage {
@@ -754,7 +754,7 @@ defineExpose({ open })
   justify-content: center;
   gap: 14px;
   padding: 24px;
-  background: #fff;
+  background: var(--cudx-bg-surface);
 }
 
 .media-filename {

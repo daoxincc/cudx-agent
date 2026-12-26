@@ -142,13 +142,13 @@ const grouped = computed(() => ({
 
 <style scoped>
 .selector-right {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .selector-right__header {
@@ -156,11 +156,11 @@ const grouped = computed(() => ({
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--cudx-bg-subtle);
+  border-bottom: 1px solid var(--cudx-border-color);
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--cudx-text-regular);
 }
 
 .selector-right__body {
@@ -176,7 +176,7 @@ const grouped = computed(() => ({
 .selected-group__title {
   font-size: 11.5px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   margin-bottom: 6px;
 }
 
@@ -186,7 +186,7 @@ const grouped = computed(() => ({
   gap: 6px;
   padding: 5px 8px;
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
   margin-bottom: 5px;
 }
 
@@ -210,7 +210,7 @@ const grouped = computed(() => ({
   flex: 1;
   min-width: 0;
   font-size: 12.5px;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

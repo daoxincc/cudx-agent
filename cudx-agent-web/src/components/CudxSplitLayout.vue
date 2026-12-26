@@ -84,9 +84,9 @@ const asideStyle = computed(() => {
 }
 
 .cudx-split-layout__main.is-card {
-  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
+  border: 1px solid var(--el-border-color-lighter, var(--cudx-border-color));
   border-radius: 10px;
-  background: var(--el-bg-color, #ffffff);
+  background: var(--el-bg-color, var(--cudx-bg-surface));
   padding: 14px 16px;
 }
 

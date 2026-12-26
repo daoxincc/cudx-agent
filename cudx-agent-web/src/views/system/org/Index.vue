@@ -140,11 +140,11 @@ const { t } = useI18n()
 <style scoped>
 .path-text {
   font-size: 13px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
 }
 
 .muted-text {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-size: 12px;
 }
 </style>

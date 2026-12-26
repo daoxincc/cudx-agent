@@ -225,7 +225,7 @@ const { t } = useI18n()
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -242,7 +242,7 @@ const { t } = useI18n()
 }
 
 .bell-trigger:hover {
-  background: #f1f5f9;
+  background: var(--cudx-bg-muted);
   color: #409eff;
 }
 </style>

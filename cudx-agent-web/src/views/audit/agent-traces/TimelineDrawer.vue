@@ -77,7 +77,7 @@ defineExpose({ open })
 }
 .tl-meta {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--cudx-text-muted);
 }
 .tl-danger {
   color: #dc2626;
@@ -86,7 +86,7 @@ defineExpose({ open })
 }
 .tl-text {
   font-size: 12px;
-  color: #374151;
+  color: var(--cudx-text-regular);
   line-height: 1.5;
   word-break: break-word;
 }

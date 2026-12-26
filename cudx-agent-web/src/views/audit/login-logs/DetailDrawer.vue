@@ -94,7 +94,7 @@ defineExpose({ open })
   font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   word-break: break-all;
 }
 </style>

@@ -5,12 +5,14 @@ import { useI18n } from 'vue-i18n'
 import { setUnauthorizedHandler } from './utils/http'
 import { useAuthStore } from './stores/auth'
 import { useLocaleStore } from './stores/locale'
+import { useThemeStore } from './stores/theme'
 import { resetDynamicRoutes } from './router'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const localeStore = useLocaleStore()
+const themeStore = useThemeStore()
 const { t } = useI18n()
 
 const elMessageConfig = {
@@ -48,7 +50,7 @@ onMounted(() => {
       class="auth-restoring-mask"
       v-loading="true"
       :element-loading-text="t('common.loadingWorkspace')"
-      element-loading-background="#f0f2f5"
+      :element-loading-background="themeStore.isDark ? '#0b1120' : '#f0f2f5'"
     />
     <router-view v-else />
   </el-config-provider>
@@ -61,6 +63,6 @@ onMounted(() => {
   height: 100%;
   max-height: 100vh;
   overflow: hidden;
-  background: #f0f2f5;
+  background: var(--cudx-bg-canvas);
 }
 </style>

@@ -193,7 +193,7 @@ onMounted(loadPermissions)
   font-size: 12px;
   font-weight: 500;
   color: #409eff;
-  background-color: #ecf5ff;
+  background-color: var(--cudx-accent-bg-hover);
   border: 1px solid #d9ecff;
   cursor: pointer;
   flex-shrink: 0;
@@ -207,12 +207,12 @@ onMounted(loadPermissions)
 
 .overflow-badge.is-skill {
   color: #67c23a;
-  background-color: #f0f9eb;
+  background-color: var(--cudx-success-bg);
   border-color: #e1f3d8;
 }
 
 .overflow-badge.is-skill:hover {
-  background-color: #e1f3d8;
+  background-color: var(--cudx-success-bg);
   border-color: #b3e19d;
 }
 
@@ -225,7 +225,7 @@ onMounted(loadPermissions)
 .skill-popover-title {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .tag-list {
@@ -235,7 +235,7 @@ onMounted(loadPermissions)
 }
 
 .muted-text {
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-size: 12px;
 }
 </style>

@@ -88,19 +88,19 @@ onMounted(loadPublished)
 .flow-card__title {
   font-size: 15px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--cudx-text-primary);
 }
 
 .flow-card__code {
   margin-top: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .flow-card__desc {
   margin-top: 10px;
   font-size: 13px;
-  color: #475569;
+  color: var(--cudx-text-secondary);
   min-height: 40px;
   line-height: 1.5;
 }

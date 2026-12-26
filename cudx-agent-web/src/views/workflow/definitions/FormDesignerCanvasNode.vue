@@ -256,16 +256,16 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
 }
 
 .designer-item {
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--cudx-border-strong);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   padding: 8px 10px;
   cursor: grab;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .designer-item:hover {
-  border-color: #93c5fd;
+  border-color: var(--cudx-accent-border);
 }
 
 .designer-item.is-selected {
@@ -274,7 +274,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
 }
 
 .designer-item.is-layout {
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .designer-item__bar {
@@ -288,14 +288,14 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
   font-size: 11px;
   font-weight: 600;
   color: #2563eb;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
   padding: 1px 6px;
   border-radius: 4px;
 }
 
 .designer-item__field {
   font-size: 11px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -312,20 +312,20 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
   gap: 8px;
   margin-bottom: 6px;
   font-size: 13px;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .designer-section__desc {
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 
 .designer-dropzone,
 .designer-grid-col {
   min-height: 62px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--cudx-border-strong);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
   padding: 8px;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -333,18 +333,18 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
 .designer-dropzone.is-active,
 .designer-grid-col.is-active {
   border-color: #2563eb;
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
 }
 
 .designer-grid-col__tag {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   margin-bottom: 6px;
 }
 
 .designer-dropzone__empty {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   text-align: center;
   padding: 14px 6px;
 }
@@ -359,7 +359,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
   width: 96px;
   flex-shrink: 0;
   font-size: 12.5px;
-  color: #334155;
+  color: var(--cudx-text-regular);
   text-align: right;
   white-space: nowrap;
   overflow: hidden;

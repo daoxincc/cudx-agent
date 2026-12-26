@@ -282,6 +282,6 @@ defineExpose({ openCreate, openEdit })
 .field-hint {
   margin-left: 10px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

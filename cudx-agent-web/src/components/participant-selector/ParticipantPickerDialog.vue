@@ -554,13 +554,13 @@ defineExpose({ open })
 }
 
 .selector-left {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cudx-border-color);
   border-radius: 8px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--cudx-bg-surface);
 }
 
 .selector-tabs {
@@ -573,7 +573,7 @@ defineExpose({ open })
 .selector-tabs :deep(.el-tabs__header) {
   margin: 0;
   padding: 0 12px;
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .selector-tabs :deep(.el-tabs__content),
@@ -613,11 +613,11 @@ defineExpose({ open })
 }
 
 .pick-row:hover {
-  background: #f8fafc;
+  background: var(--cudx-bg-subtle);
 }
 
 .pick-row.is-checked {
-  background: #eff6ff;
+  background: var(--cudx-accent-bg);
 }
 
 .pick-icon {
@@ -650,13 +650,13 @@ defineExpose({ open })
 
 .pick-row__name {
   font-size: 13px;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
   font-weight: 500;
 }
 
 .pick-row__sub {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--cudx-text-placeholder);
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -670,12 +670,12 @@ defineExpose({ open })
 
 .org-tree-row__name {
   font-size: 13px;
-  color: #1e293b;
+  color: var(--cudx-text-heading);
 }
 
 .org-tree-row__leader {
   margin-left: auto;
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--cudx-text-muted);
 }
 </style>

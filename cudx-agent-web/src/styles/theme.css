@@ -1,0 +1,210 @@
+/* =========================================================================
+ * CUDX Agent 亮色 / 暗色双主题设计变量体系
+ * - 亮色模式（默认）：保持原有清晰高对比的 Slate + 纯白工作台视觉
+ * - 暗色模式（html.dark）：深邃 Obsidian-Slate 分层表面 + 柔和微光边框 + 护眼对比度
+ * ========================================================================= */
+
+:root {
+  color-scheme: light;
+
+  /* 表面层级 */
+  --cudx-bg-canvas: #f0f2f5;
+  --cudx-bg-surface: #ffffff;
+  --cudx-bg-elevated: #ffffff;
+  --cudx-bg-subtle: #f8fafc;
+  --cudx-bg-muted: #f1f5f9;
+  --cudx-bg-hover: #f5f7fa;
+  --cudx-bg-code: #f8fafc;
+
+  /* 侧边栏（亮色模式下保留经典深蓝侧栏） */
+  --cudx-sidebar-bg: #304156;
+  --cudx-sidebar-header-bg: #2b2f3a;
+  --cudx-sidebar-sub-bg: #1f2d3d;
+  --cudx-sidebar-sub-hover: #001528;
+  --cudx-sidebar-text: #bfcbd9;
+  --cudx-sidebar-active: #409eff;
+  --cudx-sidebar-border: transparent;
+
+  /* 边框 */
+  --cudx-border-color: #e2e8f0;
+  --cudx-border-light: #e5e7eb;
+  --cudx-border-lighter: #ebeef5;
+  --cudx-border-strong: #cbd5e1;
+
+  /* 文本层级 */
+  --cudx-text-primary: #0f172a;
+  --cudx-text-heading: #1e293b;
+  --cudx-text-regular: #334155;
+  --cudx-text-secondary: #475569;
+  --cudx-text-muted: #64748b;
+  --cudx-text-placeholder: #94a3b8;
+
+  /* 语义柔色背景与强调色 */
+  --cudx-accent-bg: #eff6ff;
+  --cudx-accent-bg-hover: #ecf5ff;
+  --cudx-accent-border: #93c5fd;
+  --cudx-accent-text: #1d4ed8;
+  --cudx-warning-bg: #fffbeb;
+  --cudx-warning-border: #fcd34d;
+  --cudx-warning-text: #b45309;
+  --cudx-success-bg: #f0fdf4;
+  --cudx-success-border: #86efac;
+  --cudx-success-text: #15803d;
+  --cudx-danger-bg: #fef2f2;
+  --cudx-danger-border: #fca5a5;
+  --cudx-danger-text: #dc2626;
+
+  /* 阴影与登录页渐变 */
+  --cudx-shadow-sm: 0 1px 4px rgba(0, 21, 41, 0.06);
+  --cudx-shadow-navbar: 0 1px 4px rgba(0, 21, 41, 0.08);
+  --cudx-shadow-card: 0 20px 50px rgba(15, 23, 42, 0.08);
+  --cudx-login-bg: radial-gradient(circle at top right, #e0f2fe 0%, #f8fafc 45%, #eef2ff 100%);
+}
+
+html.dark {
+  color-scheme: dark;
+
+  /* 表面层级（Obsidian-Slate 阶梯对比） */
+  --cudx-bg-canvas: #0b1120;
+  --cudx-bg-surface: #111827;
+  --cudx-bg-elevated: #162033;
+  --cudx-bg-subtle: #182235;
+  --cudx-bg-muted: #1e293b;
+  --cudx-bg-hover: #243247;
+  --cudx-bg-code: #0f172a;
+
+  /* 侧边栏（暗色模式下与画布自然融合并加微细分隔线） */
+  --cudx-sidebar-bg: #0f172a;
+  --cudx-sidebar-header-bg: #0b1120;
+  --cudx-sidebar-sub-bg: #0a101d;
+  --cudx-sidebar-sub-hover: #172338;
+  --cudx-sidebar-text: #cbd5e1;
+  --cudx-sidebar-active: #60a5fa;
+  --cudx-sidebar-border: #1e293b;
+
+  /* 边框 */
+  --cudx-border-color: #263347;
+  --cudx-border-light: #1f2b3d;
+  --cudx-border-lighter: #1c2738;
+  --cudx-border-strong: #334155;
+
+  /* 文本层级 */
+  --cudx-text-primary: #f1f5f9;
+  --cudx-text-heading: #e2e8f0;
+  --cudx-text-regular: #cbd5e1;
+  --cudx-text-secondary: #94a3b8;
+  --cudx-text-muted: #94a3b8;
+  --cudx-text-placeholder: #64748b;
+
+  /* 语义柔色背景与强调色（暗色透明叠层，不刺眼） */
+  --cudx-accent-bg: rgba(59, 130, 246, 0.14);
+  --cudx-accent-bg-hover: rgba(59, 130, 246, 0.22);
+  --cudx-accent-border: rgba(96, 165, 250, 0.42);
+  --cudx-accent-text: #93c5fd;
+  --cudx-warning-bg: rgba(245, 158, 11, 0.14);
+  --cudx-warning-border: rgba(251, 191, 36, 0.36);
+  --cudx-warning-text: #fcd34d;
+  --cudx-success-bg: rgba(34, 197, 94, 0.14);
+  --cudx-success-border: rgba(74, 222, 128, 0.36);
+  --cudx-success-text: #86efac;
+  --cudx-danger-bg: rgba(239, 68, 68, 0.14);
+  --cudx-danger-border: rgba(248, 113, 113, 0.36);
+  --cudx-danger-text: #fca5a5;
+
+  /* 阴影与登录页渐变 */
+  --cudx-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.35);
+  --cudx-shadow-navbar: 0 1px 0 rgba(38, 51, 71, 0.9);
+  --cudx-shadow-card: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --cudx-login-bg: radial-gradient(circle at top right, #172554 0%, #0b1120 48%, #1e1b4b 100%);
+
+  /* Element Plus 暗色变量深度校准，与 Obsidian-Slate 保持一体 */
+  --el-color-primary: #3b82f6;
+  --el-color-primary-light-3: #60a5fa;
+  --el-color-primary-light-5: #2563eb;
+  --el-color-primary-light-7: #1d4ed8;
+  --el-color-primary-light-8: rgba(59, 130, 246, 0.22);
+  --el-color-primary-light-9: rgba(59, 130, 246, 0.14);
+  --el-color-primary-dark-2: #60a5fa;
+
+  --el-bg-color: #111827;
+  --el-bg-color-page: #0b1120;
+  --el-bg-color-overlay: #162033;
+
+  --el-text-color-primary: #f1f5f9;
+  --el-text-color-regular: #cbd5e1;
+  --el-text-color-secondary: #94a3b8;
+  --el-text-color-placeholder: #64748b;
+  --el-text-color-disabled: #475569;
+
+  --el-border-color: #263347;
+  --el-border-color-light: #1f2b3d;
+  --el-border-color-lighter: #1c2738;
+  --el-border-color-extra-light: #182235;
+  --el-border-color-dark: #334155;
+  --el-border-color-darker: #475569;
+
+  --el-fill-color: #1e293b;
+  --el-fill-color-light: #182235;
+  --el-fill-color-lighter: #141d2e;
+  --el-fill-color-extra-light: #111827;
+  --el-fill-color-dark: #263449;
+  --el-fill-color-darker: #334155;
+  --el-fill-color-blank: #111827;
+
+  --el-mask-color: rgba(11, 17, 32, 0.72);
+  --el-mask-color-extra-light: rgba(11, 17, 32, 0.38);
+}
+
+/* 暗色模式滚动条适配 */
+html.dark ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.48);
+}
+
+/* 暗色模式 Vue Flow 画布与控件适配 */
+html.dark .vue-flow {
+  background-color: #0b1120;
+}
+
+html.dark .vue-flow__controls {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+html.dark .vue-flow__controls-button {
+  background: #162033;
+  border-color: #263347;
+  color: #cbd5e1;
+  fill: #cbd5e1;
+}
+
+html.dark .vue-flow__controls-button:hover {
+  background: #243247;
+}
+
+html.dark .vue-flow__minimap {
+  background-color: #111827;
+  border: 1px solid #263347;
+}
+
+/* 暗色模式 Markdown / 表格 / 代码微调 */
+html.dark body {
+  background-color: var(--cudx-bg-canvas);
+  color: var(--cudx-text-primary);
+}
+
+html.dark code {
+  color: #93c5fd;
+}
