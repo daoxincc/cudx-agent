@@ -775,11 +775,7 @@ public class FileStorageServiceImpl implements FileStorageService {
      * @return 租户 ID
      */
     private String resolveTenantId() {
-        UserContext user = UserContextHolder.get();
-        if (user != null && StrUtil.isNotBlank(user.tenantId())) {
-            return user.tenantId();
-        }
-        return DEFAULT_TENANT;
+        return UserContextHolder.tenantIdOrDefault();
     }
 
     /**

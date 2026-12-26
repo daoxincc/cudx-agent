@@ -8,6 +8,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.retrieval.constant.RagEvalConstants;
 import com.cudx.cloud.retrieval.dto.EvalDatasetPageQuery;
@@ -982,77 +983,29 @@ public class RagEvalServiceImpl implements RagEvalService {
     }
 
     private KbRetrievalConfig parseRetrievalConfig(String json) {
-        if (!hasText(json)) {
-            return KbRetrievalConfig.defaults();
-        }
-        try {
-            KbRetrievalConfig cfg = objectMapper.readValue(json, KbRetrievalConfig.class);
-            return cfg != null ? cfg : KbRetrievalConfig.defaults();
-        } catch (Exception ex) {
-            log.warn("解析知识库检索配置失败，回退默认配置: {}", ex.getMessage());
-            return KbRetrievalConfig.defaults();
-        }
+        return JsonSupport.readObject(objectMapper, json, KbRetrievalConfig.class, KbRetrievalConfig.defaults());
     }
 
     private List<String> parseStringList(String json) {
-        if (!hasText(json)) {
-            return List.of();
-        }
-        try {
-            List<String> list = objectMapper.readValue(json, new TypeReference<List<String>>() {});
-            return list != null ? list : List.of();
-        } catch (Exception ex) {
-            log.warn("解析字符串列表 JSON 失败: {}", ex.getMessage());
-            return List.of();
-        }
+        return JsonSupport.readStringList(objectMapper, json);
     }
 
     private Map<String, Object> parseJsonMap(String json) {
-        if (!hasText(json)) {
-            return Map.of();
-        }
-        try {
-            Map<String, Object> map = objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
-            return map != null ? map : Map.of();
-        } catch (Exception ex) {
-            log.warn("解析 JSON 对象失败: {}", ex.getMessage());
-            return Map.of();
-        }
+        return JsonSupport.readMap(objectMapper, json);
     }
 
     private List<CandidateTrace> parseCandidateTraces(String json) {
-        if (!hasText(json)) {
-            return List.of();
-        }
-        try {
-            List<CandidateTrace> list = objectMapper.readValue(json, new TypeReference<List<CandidateTrace>>() {});
-            return list != null ? list : List.of();
-        } catch (Exception ex) {
-            log.warn("解析 Top-N 候选快照 JSON 失败: {}", ex.getMessage());
-            return List.of();
-        }
+        return JsonSupport.readList(objectMapper, json, new TypeReference<>() {
+        });
     }
 
     private List<GoldDocTrace> parseGoldTraces(String json) {
-        if (!hasText(json)) {
-            return List.of();
-        }
-        try {
-            List<GoldDocTrace> list = objectMapper.readValue(json, new TypeReference<List<GoldDocTrace>>() {});
-            return list != null ? list : List.of();
-        } catch (Exception ex) {
-            log.warn("解析 Gold 阶段追踪 JSON 失败: {}", ex.getMessage());
-            return List.of();
-        }
+        return JsonSupport.readList(objectMapper, json, new TypeReference<>() {
+        });
     }
 
     private String toJson(Object obj) {
-        try {
-            return objectMapper.writeValueAsString(obj);
-        } catch (Exception ex) {
-            log.warn("序列化评测对象为 JSON 失败: {}", ex.getMessage());
-            return "{}";
-        }
+        return JsonSupport.toJson(objectMapper, obj);
     }
 
     private List<String> cleanList(List<String> raw) {

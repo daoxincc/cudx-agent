@@ -8,7 +8,8 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 
 完整规范见 `docs/DEVELOPMENT_STANDARDS.md` 第二章。编辑任何 `.java`、`pom.xml` 或数据库脚本时必须严格执行以下规则：
 
-## 1. 分层与模块边界
+## 1. 分层、工具复用与模块边界
+- **能用开源工具就用开源工具，严禁重复造轮子**：通用基础能力（字符串/集合/日期/编解码/加解密/文件/IO/JSON/重试/校验等）优先复用 Spring 生态、MyBatis-Plus、Jackson 3、Hutool Core、Spring AI 等成熟开源库及 `cudx-common` 公共能力，严禁在业务代码中手写底层通用轮子；确需引入新三方库时，优先选用社区活跃、轻量且与现有依赖不重叠的方案。
 - 根包统一为 `com.cudx.cloud.<module>`，标准目录：`controller/`、`controller/internal/`、`service/`、`service/impl/`、`mapper/`、`entity/`、`dto/`、`enums/`、`constant/`、`client/`、`config/`，**禁止使用 `api` 替代 `controller`**；仅供微服务内网调用的 `*InternalController` 统一放在 `controller/internal/` 子包下。
 - 持久层微服务统一引入 `cudx-mybatis-spring-boot-starter`，**严禁重复编写 `MybatisPlusConfig.java`**；`cudx-gateway`（WebFlux）严禁引入 `cudx-mybatis-spring-boot-starter`。
 - 单向依赖：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；`cudx-platform` 严禁反向依赖上层 API。

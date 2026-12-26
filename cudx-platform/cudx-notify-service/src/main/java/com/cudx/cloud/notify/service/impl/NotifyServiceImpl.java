@@ -267,7 +267,6 @@ public class NotifyServiceImpl implements NotifyService {
     public void markRead(String tenantId, String userId, UUID recipientRecordId) {
         String effectiveTenant = StrUtil.blankToDefault(tenantId, TenantConstants.DEFAULT_TENANT);
         recipientMapper.update(
-                null,
                 new LambdaUpdateWrapper<NotifyRecipientEntity>()
                         .eq(NotifyRecipientEntity::getId, recipientRecordId)
                         .eq(NotifyRecipientEntity::getTenantId, effectiveTenant)
@@ -291,7 +290,6 @@ public class NotifyServiceImpl implements NotifyService {
     public int markAllRead(String tenantId, String userId) {
         String effectiveTenant = StrUtil.blankToDefault(tenantId, TenantConstants.DEFAULT_TENANT);
         return recipientMapper.update(
-                null,
                 new LambdaUpdateWrapper<NotifyRecipientEntity>()
                         .eq(NotifyRecipientEntity::getTenantId, effectiveTenant)
                         .eq(NotifyRecipientEntity::getRecipientId, userId)
@@ -314,7 +312,6 @@ public class NotifyServiceImpl implements NotifyService {
     public void deleteRecipient(String tenantId, String userId, UUID recipientRecordId) {
         String effectiveTenant = StrUtil.blankToDefault(tenantId, TenantConstants.DEFAULT_TENANT);
         recipientMapper.update(
-                null,
                 new LambdaUpdateWrapper<NotifyRecipientEntity>()
                         .eq(NotifyRecipientEntity::getId, recipientRecordId)
                         .eq(NotifyRecipientEntity::getTenantId, effectiveTenant)

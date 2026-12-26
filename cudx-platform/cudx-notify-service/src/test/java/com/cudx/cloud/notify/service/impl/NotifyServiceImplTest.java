@@ -183,9 +183,9 @@ class NotifyServiceImplTest {
         assertEquals(0L, service.countUnread("default", "u1"));
 
         service.markRead("default", "u1", UUID.randomUUID());
-        when(recipientMapper.update(any(), any())).thenReturn(4);
+        when(recipientMapper.update(any())).thenReturn(4);
         assertEquals(4, service.markAllRead("default", "u1"));
         service.deleteRecipient("default", "u1", UUID.randomUUID());
-        verify(recipientMapper, times(3)).update(any(), any());
+        verify(recipientMapper, times(3)).update(any());
     }
 }

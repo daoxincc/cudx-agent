@@ -257,7 +257,6 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     public void delete(UserContext user, UUID id) {
         WfDefinitionEntity existing = getById(user.tenantId(), id);
         definitionMapper.update(
-                null,
                 new LambdaUpdateWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getId, existing.getId())
                         .set(WfDefinitionEntity::getDeleted, true)

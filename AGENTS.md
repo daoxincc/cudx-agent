@@ -13,7 +13,7 @@
 | :--- | :--- |
 | 后端 | Java 21、Spring Boot 4.2.0、Spring Cloud 2025.1.0、Spring Cloud Alibaba 2025.1.0.0、MyBatis-Plus 3.5.18.1、Jackson 3（`tools.jackson.*`） |
 | AI & 存储 | Spring AI 2.1.0、Spring AI Alibaba 2.1.0.1、PostgreSQL 18（`pgvector` / `tsvector` / `pg_trgm`）、Redis |
-| 前端 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x`、Vue Flow、**统一使用 `pnpm`** |
+| 前端 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`@vueuse/core`、`vue-element-plus-x`、Vue Flow、**统一使用 `pnpm`** |
 
 **Maven 两级聚合结构**（严禁将新微服务平铺在根目录）：
 - `cudx-framework/`：`cudx-common`、`cudx-mybatis-spring-boot-starter`、`cudx-export-spring-boot-starter`
@@ -35,7 +35,8 @@
 2. **基础设施隐身原则**：严禁在前端 UI 文案、提示词、工具描述、思考过程或报错信息中向终端用户暴露 `Nacos`、`MinIO`、`Redis`、`pgvector`、`SkyWalking`、内部微服务地址等底层设施名称。
 3. **双端强鉴权**：所有受控能力必须同时落实前端 `<AuthPermission code="...">` 与后端 `@RequirePermission("...")`（外部不可达的内部接口必须在网关 `blocked-internal-paths` 拦截）。
 4. **单向依赖方向**：`cudx-biz` → `cudx-ai-api` / `cudx-platform-api`；`cudx-ai` → `cudx-platform-api`；**严禁 `cudx-platform` 反向依赖 `cudx-ai-api` 或 `cudx-biz-api`**。
-5. **前后端分流细则**：
+5. **能用成熟开源工具就用开源工具，严禁重复造轮子**：前后端通用能力（如响应式/浏览器 API、日期/集合/字符串/加解密、HTTP/重试/限流、组件交互等）优先复用项目已有或社区成熟活跃的开源工具库（后端如 Spring 生态 / Hutool Core / MyBatis-Plus / Jackson 3 / Spring AI；前端如 Element Plus / `@vueuse/core` / `vue-element-plus-x` / `@xyflow/vue`）及工程 `cudx-common` / `Cudx*` / `Biz*` 通用能力；仅在存在业务差异时做薄适配封装，严禁手写底层通用轮子，同时不重复引入功能重叠的同类依赖。
+6. **前后端分流细则**：
    - 修改后端 Java / POM / SQL 时，必须严格遵守 `.agents/rules/backend-java.md`；
    - 修改前端 Vue / TS 时，必须严格遵守 `.agents/rules/frontend-vue.md`。
 
@@ -51,7 +52,7 @@
 
 ### 前端（详见 `.agents/rules/frontend-vue.md`）
 - **设计原则与依赖治理**：优先检查现有项目与依赖，复用成熟组件库与已有组件，避免重复造轮子，确保源码可控易维护；保持颜色、字体、间距、圆角、图标与动画风格统一，追求简洁现代、无过度装饰的高质量视觉效果；严格控制依赖按需安装、不重复引入同类库；支持响应式布局、交互反馈及加载/错误/空状态。**最终目标：用最少的必要代码和依赖，实现生产级的视觉效果、交互体验与工程质量。**
-- **标准组件与字典强约束**：管理页统一使用 `CudxPage`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload` 及 `Biz*` 业务组件（`BizUserSelector`、`BizParticipantSelector`、`BizDictSelect` / `Tag` / `Radio` / `CheckBox` 等），严禁在业务页重复造轮子；业务枚举下拉/单选/Tag **严禁**硬编码 `<el-option>` / `<el-radio>` 或本地状态映射，必须走平台数据字典并同步 `deploy/postgres/init.sql` 种子数据（纯布尔/数值开关、引擎内部 DSL 算子与动态实体列表除外）。
+- **标准组件与字典强约束**：管理页统一使用 `CudxPage`、`CudxSplitLayout`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload`、`CudxFilePreview`、`CudxCodeBlock`、`CudxCopyText` 及 `Biz*` 业务组件（`BizUserSelector`、`BizParticipantSelector`、`BizDictSelect` / `Tag` / `Radio` / `CheckBox` 等），严禁在业务页重复造轮子；业务枚举下拉/单选/Tag **严禁**硬编码 `<el-option>` / `<el-radio>` 或本地状态映射，必须走平台数据字典并同步 `deploy/postgres/init.sql` 种子数据（纯布尔/数值开关、引擎内部 DSL 算子与动态实体列表除外）。
 - **布局与交互**：严格零全局滚动条；表格操作列 `<el-button>` 统一用 `link` 且**必须配语义化 `:icon`**；日期时间统一走 `src/utils/date.ts`；接口统一走 `src/api/http.ts`，错误提示用 `showApiError`；仅用 `pnpm` 管理依赖。
 - **路由与菜单**：新增菜单页必须同步登记 `cudx-agent-web/src/router/viewComponentMap.ts` 与 `deploy/postgres/init.sql` 的 `sys_permission`。
 

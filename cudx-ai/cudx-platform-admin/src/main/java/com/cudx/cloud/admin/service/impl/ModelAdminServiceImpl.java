@@ -781,11 +781,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      * 获取当前已认证用户的租户标识，缺失登录上下文时按 Fail-Closed 策略拒绝。
      */
     private String requireTenantId() {
-        UserContext ctx = UserContextHolder.get();
-        if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
-        }
-        return ctx.tenantId().trim();
+        return UserContextHolder.requireTenantId();
     }
 
     /**

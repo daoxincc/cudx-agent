@@ -12,12 +12,13 @@
 | AI 框架 | Spring AI 2.1.0、Spring AI Alibaba 2.1.0.1 | 支持 OpenAI 兼容与本地 Ollama 动态路由 |
 | 持久层 | PostgreSQL（`pgvector` + `tsvector` + `pg_trgm`）、MyBatis-Plus 3.5.18.1、Redis | 统一引入 `cudx-mybatis-spring-boot-starter` |
 | 工具与文档 | Hutool Core 5.8.35、SpringDoc OpenAPI 3 + Knife4j 4.5.0、SkyWalking Toolkit 9.4.0 | 网关统一聚合 `/doc.html` |
-| 前端基础 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`vue-element-plus-x`、Vue Flow | 包管理器统一使用 `pnpm` |
+| 前端基础 | Vue 3、TypeScript、Vite、Pinia、Element Plus、`@vueuse/core`、`vue-element-plus-x`、Vue Flow | 包管理器统一使用 `pnpm` |
 
 **核心产品化红线：**
 1. **禁止 POC 思维**：不写硬编码绕过逻辑（如管理员硬编码放行）、不留死代码与临时兜底接口。
 2. **基础设施隐身原则**：严禁在前端页面、提示词、工具描述、思考过程或报错信息中向终端用户暴露 Nacos、AI Registry、内部微服务地址等底层基础设施信息。
 3. **双端强鉴权**：所有受控功能必须同时实现前端 `<AuthPermission>` 控制与后端 `@RequirePermission` 强制校验。
+4. **能用成熟开源工具就用开源工具，严禁重复造轮子**：前后端通用能力优先复用成熟、维护活跃的开源工具库（后端如 Spring 生态 / Hutool Core / MyBatis-Plus / Jackson 3 / Spring AI；前端如 Element Plus / `@vueuse/core` / `vue-element-plus-x` / `@xyflow/vue`）及工程公共组件/模块；必要时只做薄业务适配，严禁在业务代码中手写底层通用轮子，同时避免引入功能重叠的同类依赖。
 
 ---
 

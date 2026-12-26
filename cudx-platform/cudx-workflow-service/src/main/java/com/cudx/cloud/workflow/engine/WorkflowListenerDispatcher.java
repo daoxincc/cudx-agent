@@ -18,6 +18,7 @@ import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -527,12 +528,7 @@ public class WorkflowListenerDispatcher {
     }
 
     private String writeJsonSafe(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception ex) {
-            log.warn("Failed to serialize workflow listener payload: {}", ex.getMessage());
-            return "{}";
-        }
+        return JsonSupport.toJson(objectMapper, value);
     }
 
     private String asString(Object val) {

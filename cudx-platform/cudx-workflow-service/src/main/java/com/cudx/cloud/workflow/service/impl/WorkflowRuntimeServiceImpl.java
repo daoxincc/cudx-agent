@@ -11,6 +11,7 @@ import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
@@ -419,12 +420,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     }
 
     private String writeJsonSafe(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception ex) {
-            log.warn("Failed to serialize workflow payload: {}", ex.getMessage());
-            return "{}";
-        }
+        return JsonSupport.toJson(objectMapper, value);
     }
 
     private boolean isAdmin(UserContext user) {

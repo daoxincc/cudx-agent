@@ -1,5 +1,8 @@
 package com.cudx.cloud.common.security;
 
+import cn.hutool.core.util.StrUtil;
+import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.exception.BusinessException;
 import io.micrometer.context.ContextExecutorService;
 import io.micrometer.context.ContextSnapshot;
 import io.micrometer.context.ContextSnapshotFactory;
@@ -49,6 +52,44 @@ public final class UserContextHolder {
      */
     public static UserContext get() {
         return HOLDER.get();
+    }
+
+    /**
+     * 获取当前已认证用户上下文，未绑定或未通过认证时抛出 401 业务异常。
+     *
+     * @return 已认证用户上下文
+     */
+    public static UserContext requireUser() {
+        UserContext user = HOLDER.get();
+        if (user == null || !user.isAuthenticated()) {
+            throw BusinessException.unauthorized("未登录或会话已失效");
+        }
+        return user;
+    }
+
+    /**
+     * 获取当前已认证用户的租户标识，缺失登录态或租户上下文时按 Fail-Closed 策略抛出 401。
+     *
+     * @return 去空白后的租户标识
+     */
+    public static String requireTenantId() {
+        UserContext user = requireUser();
+        if (StrUtil.isBlank(user.tenantId())) {
+            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+        }
+        return user.tenantId().trim();
+    }
+
+    /**
+     * 获取当前线程用户的租户标识，未绑定或为空时安全回退至默认租户（不抛异常）。
+     *
+     * @return 租户标识或默认租户
+     */
+    public static String tenantIdOrDefault() {
+        UserContext user = HOLDER.get();
+        return user == null
+                ? TenantConstants.DEFAULT_TENANT
+                : StrUtil.blankToDefault(user.tenantId(), TenantConstants.DEFAULT_TENANT);
     }
 
     /**

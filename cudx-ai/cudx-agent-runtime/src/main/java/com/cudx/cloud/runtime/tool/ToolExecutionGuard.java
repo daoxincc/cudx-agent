@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.config.ToolGovernanceProperties;
 import com.cudx.cloud.runtime.entity.ToolExecutionRecordEntity;
@@ -505,10 +506,6 @@ public class ToolExecutionGuard {
     }
 
     private String writeJsonSafe(Object obj) {
-        try {
-            return objectMapper.writeValueAsString(obj != null ? obj : Map.of());
-        } catch (Exception ex) {
-            return "{}";
-        }
+        return JsonSupport.toJson(objectMapper, obj != null ? obj : Map.of());
     }
 }

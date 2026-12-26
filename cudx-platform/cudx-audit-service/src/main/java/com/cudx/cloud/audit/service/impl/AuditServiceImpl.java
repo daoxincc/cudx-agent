@@ -33,6 +33,7 @@ import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -646,15 +647,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     private String toJson(Object value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception ex) {
-            log.warn("Failed to serialize audit object to JSON: {}", ex.getMessage(), ex);
-            return null;
-        }
+        return JsonSupport.toJson(objectMapper, value, null);
     }
 
     private Map<String, Object> fromJsonMap(String json) {

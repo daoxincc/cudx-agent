@@ -9,7 +9,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 完整规范见 `docs/DEVELOPMENT_STANDARDS.md` 第三章。编辑 `cudx-agent-web/` 下任何文件时必须严格执行以下规则：
 
 ## 1. 设计原则、依赖治理与工程目标
-- **优先复用成熟组件库**：优先复用 Element Plus、`vue-element-plus-x`、`@xyflow/vue` 及工程内现有 `Cudx*` / `Biz*` 组件，避免重复造轮子，确保组件源码可控、易于维护。
+- **能用开源工具就用开源工具，严禁重复造轮子**：优先复用 Element Plus、`@vueuse/core`、`vue-element-plus-x`、`@xyflow/vue` 等成熟开源库及工程内现有 `Cudx*` / `Biz*` 组件；浏览器 API、轮询/防抖/剪贴板/存储/响应式观察等通用能力优先使用 `@vueuse/core`（有业务定制需求时仅做薄适配封装），严禁手写通用底层轮子。
 - **统一设计语言**：保持颜色、字体、间距、圆角、图标与动画风格全站一致。
 - **高质量视觉效果**：页面简洁现代、布局合理、交互流畅，避免过度装饰。
 - **严格控制依赖**：按需安装，不重复引入功能相似的库；引入新库前先检查 `cudx-agent-web/package.json`。
@@ -22,7 +22,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **路径别名（`@/`）**：跨目录模块导入统一使用 `@/` 别名（指向 `src/`，如 `@/api/*`、`@/components/*`、`@/utils/*`、`@/stores/*`、`@/composables/*`），禁止层层嵌套 `../../` 相对路径；同目录局部子组件或类型文件保留 `./` 相对路径（如 `./Form.vue`、`./types`）。
 - **页面目录**：严格按 `src/views/<模块>/<功能>/Index.vue`（及同目录局部 `Form.vue` / `*Drawer.vue` / `*Dialog.vue`）组织；**禁止**将仅单页使用的局部弹窗/抽屉塞入 `src/components/`。
 - **公共组件命名**：
-  - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；
+  - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxSplitLayout.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`、`CudxFilePreview.vue`、`CudxCodeBlock.vue`、`CudxCopyText.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；
   - 跨页通用业务组件以 `Biz` 为前缀：`BizUserSelector.vue`、`BizParticipantSelector.vue`、`BizDictSelect.vue`、`BizDictTag.vue`、`BizDictRadio.vue`、`BizDictCheckBox.vue`、`BizChatFloat.vue`、`BizNotifyBell.vue`。
 - **菜单路由与外链映射**：新增菜单页面必须在 `src/router/viewComponentMap.ts` 注册组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 完全一致；外链菜单支持 `INTERNAL` / `IFRAME` / `EXTERNAL` 三种 `link_type`，外部地址须校验 `http://` / `https://` 协议。
 

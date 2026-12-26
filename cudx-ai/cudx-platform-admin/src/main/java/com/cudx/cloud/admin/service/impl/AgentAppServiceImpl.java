@@ -21,6 +21,7 @@ import com.cudx.cloud.common.enums.VisibilityScope;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -654,11 +655,8 @@ public class AgentAppServiceImpl implements AgentAppService {
 
     /** 获取当前已认证用户上下文。 */
     private UserContext requireUser() {
-        UserContext ctx = UserContextHolder.get();
-        if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
-        }
-        return ctx;
+        UserContextHolder.requireTenantId();
+        return UserContextHolder.requireUser();
     }
 
     /** 规范化可见性枚举。 */
@@ -668,27 +666,12 @@ public class AgentAppServiceImpl implements AgentAppService {
 
     /** 序列化对象为 JSON 字符串。 */
     private String toJson(Object obj, String fallback) {
-        try {
-            return objectMapper.writeValueAsString(obj);
-        } catch (Exception ex) {
-            log.warn("Agent 配置 JSON 序列化失败: {}", ex.getMessage());
-            return fallback;
-        }
+        return JsonSupport.toJson(objectMapper, obj, fallback);
     }
 
     /** 解析字符串列表 JSON。 */
-    @SuppressWarnings("unchecked")
     private List<String> parseStringList(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
-        }
-        try {
-            List<?> raw = objectMapper.readValue(json, List.class);
-            return raw.stream().filter(Objects::nonNull).map(String::valueOf).toList();
-        } catch (Exception ex) {
-            log.debug("解析字符串列表 JSON 失败: {}", ex.getMessage());
-            return List.of();
-        }
+        return JsonSupport.readStringList(objectMapper, json);
     }
 
     /** 解析 UUID 列表 JSON。 */

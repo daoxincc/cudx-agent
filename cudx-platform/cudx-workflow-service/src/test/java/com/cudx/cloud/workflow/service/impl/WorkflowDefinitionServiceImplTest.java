@@ -141,7 +141,7 @@ class WorkflowDefinitionServiceImplTest {
         assertEquals("DISABLED", disabled.getStatus());
 
         service.delete(user, id);
-        verify(definitionMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(definitionMapper).update(any(LambdaUpdateWrapper.class));
     }
 
     private UserContext sampleUser() {

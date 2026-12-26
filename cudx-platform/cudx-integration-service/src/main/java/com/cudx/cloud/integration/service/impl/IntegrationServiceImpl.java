@@ -19,6 +19,7 @@ import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.common.security.UrlSafetyValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.dto.EndpointDebugRequest;
@@ -787,24 +788,11 @@ public class IntegrationServiceImpl implements IntegrationService {
     }
 
     private Map<String, Object> readJsonMap(String json) {
-        if (json == null || json.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
-        } catch (Exception ex) {
-            log.warn("Failed to parse integration JSON map: {}", ex.getMessage());
-            return new LinkedHashMap<>();
-        }
+        return JsonSupport.readMap(objectMapper, json);
     }
 
     private String writeJsonSafe(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception ex) {
-            log.warn("Failed to serialize integration JSON: {}", ex.getMessage());
-            return "{}";
-        }
+        return JsonSupport.toJson(objectMapper, value);
     }
 
     private String sanitizeJsonOrTruncate(String raw, int maxLen) {
