@@ -76,20 +76,20 @@ flowchart LR
 > **目标**：让每一次 Agent Run 形成可钻取的层级化 Span 树与指标看板，精准复盘“模型为什么做出了错误决策”，而非仅停留在扁平审计记录。
 
 #### 1.1 数据模型与 Span 采集（`cudx-agent-runtime` + `deploy/postgres/init.sql`）
-- [ ] 设计 `agent_runtime.agent_trace_run` 与 `agent_runtime.agent_trace_span` 表结构（UUIDv7、无物理外键、`tenant_id`/`org_id` 隔离、`parent_span_id` 树形关联、JSONB 存结构化输入输出与元数据）
-- [ ] 定义标准化 Span 类型枚举（`USER_INPUT` / `LLM_CALL` / `RAG_RETRIEVAL` / `TOOL_CALL` / `HITL_APPROVAL` / `MEMORY_RECALL` / `GUARDRAIL` / `SUB_AGENT` / `FINAL_RESPONSE`）
-- [ ] 在 `AgentChatServiceImpl`、`UnifiedAiExecutionServiceImpl`、`LlmExecutionSupport` 埋点采集：记录模型名、Prompt 版本、TTFT（首 Token 延迟）、总耗时、输入/输出/缓存 Token 与真实费用
-- [ ] 在 `RetrievalToolClient` / `cudx-retrieval-service` 透传采集：记录改写后 Query、召回切片 ID/分值、Rerank 精排前后排序与耗时
-- [ ] 在 `ToolExecutionGuard` / `ToolApprovalController` 埋点采集：记录工具名、脱敏参数、执行结果/错误码、幂等命中标记、HITL 审批人、审批决策与等待耗时
-- [ ] 实现 Span 异步批量写入与大字段截断/脱敏策略（避免阻塞 SSE 主链路，并严格通过 `UserContextHolder` 透传上下文）
+- [x] 设计 `agent_runtime.agent_trace_run` 与 `agent_runtime.agent_trace_span` 表结构（UUIDv7、无物理外键、`tenant_id`/`org_id` 隔离、`parent_span_id` 树形关联、JSONB 存结构化输入输出与元数据）
+- [x] 定义标准化 Span 类型枚举（`USER_INPUT` / `LLM_CALL` / `RAG_RETRIEVAL` / `TOOL_CALL` / `HITL_APPROVAL` / `MEMORY_RECALL` / `GUARDRAIL` / `SUB_AGENT` / `FINAL_RESPONSE`）
+- [x] 在 `AgentChatServiceImpl`、`UnifiedAiExecutionServiceImpl`、`LlmExecutionSupport` 埋点采集：记录模型名、Prompt 版本、TTFT（首 Token 延迟）、总耗时、输入/输出/缓存 Token 与真实费用
+- [x] 在 `RetrievalToolClient` / `cudx-retrieval-service` 透传采集：记录改写后 Query、召回切片 ID/分值、Rerank 精排前后排序与耗时
+- [x] 在 `ToolExecutionGuard` / `ToolApprovalController` 埋点采集：记录工具名、脱敏参数、执行结果/错误码、幂等命中标记、HITL 审批人、审批决策与等待耗时
+- [x] 实现 Span 异步批量写入与大字段截断/脱敏策略（避免阻塞 SSE 主链路，并严格通过 `UserContextHolder` 透传上下文）
 
-#### 1.2 指标聚合与可观测看板（`cudx-platform-admin` + `cudx-agent-web`）
-- [ ] 建立按小时/天聚合的运行指标统计表或物化查询（TTFT P50/P95/P99、Agent 总执行时长、Tool 调用成功率、RAG 命中率、任务成功率、模型错误率、Token 消耗趋势、成本趋势）
-- [ ] 开发 **Agent Trace Explorer** 前端页面（遵循 `CudxPage`/`CudxTable`/`CudxDrawer` 规范）：
-  - [ ] 多条件筛选（时间范围、Agent 应用/版本、用户、模型、状态、耗时阈值、包含错误/HITL）
-  - [ ] 交互式 **Span 瀑布时间轴（Waterfall）+ 树形调用栈**，点击任意节点检视 Prompt、输入/输出、RAG 命中切片、工具参数与报错堆栈
-  - [ ] 运行监控大盘（TTFT / 错误率 / 成功率 / Token / 成本趋势图）
-- [ ] 支持将任意异常 Trace 一键转化为 **Eval 评测用例**（与模块 2 形成线上 Bad Case 闭环）
+#### 1.2 指标聚合与可观测看板（`cudx-agent-runtime` + `cudx-agent-web`）
+- [x] 建立按小时/天聚合的运行指标统计表或物化查询（TTFT P50/P95/P99、Agent 总执行时长、Tool 调用成功率、RAG 命中率、任务成功率、模型错误率、Token 消耗趋势、成本趋势）
+- [x] 开发 **Agent Trace Explorer** 前端页面（遵循 `CudxPage`/`CudxTable`/`CudxDrawer` 规范）：
+  - [x] 多条件筛选（时间范围、Agent 应用/版本、用户、模型、状态、耗时阈值、包含错误/HITL）
+  - [x] 交互式 **Span 瀑布时间轴（Waterfall）+ 树形调用栈**，点击任意节点检视 Prompt、输入/输出、RAG 命中切片、工具参数与报错堆栈
+  - [x] 运行监控大盘（TTFT / 错误率 / 成功率 / Token / 成本趋势图）
+- [x] 支持将任意异常 Trace 一键转化为 **Eval 评测用例**（与模块 2 形成线上 Bad Case 闭环）
 
 ---
 

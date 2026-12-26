@@ -20,6 +20,9 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.enums.AgentRunStatus;
+import com.cudx.cloud.runtime.enums.TraceSourceScene;
+import com.cudx.cloud.runtime.enums.TraceSpanType;
+import com.cudx.cloud.runtime.enums.TraceStatus;
 import com.cudx.cloud.runtime.execution.AgentRunCoordinator;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.LlmExecutionSupport;
@@ -34,6 +37,7 @@ import com.cudx.cloud.runtime.tool.AgentRetrievalTools;
 import com.cudx.cloud.runtime.tool.BusinessIntegrationToolFactory;
 import com.cudx.cloud.runtime.tool.NacosSkillTools;
 import com.cudx.cloud.runtime.tool.RetrievalToolClient;
+import com.cudx.cloud.runtime.trace.AgentTraceRecorder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -41,6 +45,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -51,6 +56,8 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -88,6 +95,7 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final AgentChatContextBuilder contextBuilder;
     private final TokenQuotaGuard tokenQuotaGuard;
     private final AgentRunCoordinator runCoordinator;
+    private final AgentTraceRecorder traceRecorder;
 
     /**
      * 兼容构造方法（默认使用本地运行态协同器，便于单元测试直接实例化）。
@@ -110,14 +118,13 @@ public class AgentChatServiceImpl implements AgentChatService {
                 modelFactory, sessionService, memoryService, agentAppInternalClient,
                 retrievalToolClient, businessIntegrationToolFactory, nacosAiRegistryClient,
                 roleSkillAuthClient, auditReporter, objectMapper, contextBuilder, tokenQuotaGuard,
-                AgentRunCoordinator.localOnly(objectMapper)
+                AgentRunCoordinator.localOnly(objectMapper), null
         );
     }
 
     /**
-     * Spring 自动装配完整构造方法，注入分布式运行态协同器。
+     * 兼容十三参构造方法（便于既有单元测试直接实例化）。
      */
-    @Autowired
     public AgentChatServiceImpl(
             DynamicChatModelFactory modelFactory,
             SessionService sessionService,
@@ -133,6 +140,34 @@ public class AgentChatServiceImpl implements AgentChatService {
             TokenQuotaGuard tokenQuotaGuard,
             AgentRunCoordinator runCoordinator
     ) {
+        this(
+                modelFactory, sessionService, memoryService, agentAppInternalClient,
+                retrievalToolClient, businessIntegrationToolFactory, nacosAiRegistryClient,
+                roleSkillAuthClient, auditReporter, objectMapper, contextBuilder, tokenQuotaGuard,
+                runCoordinator, null
+        );
+    }
+
+    /**
+     * Spring 自动装配完整构造方法，注入分布式运行态协同器与全链路 Trace 采集器。
+     */
+    @Autowired
+    public AgentChatServiceImpl(
+            DynamicChatModelFactory modelFactory,
+            SessionService sessionService,
+            MemoryService memoryService,
+            AgentAppInternalClient agentAppInternalClient,
+            RetrievalToolClient retrievalToolClient,
+            BusinessIntegrationToolFactory businessIntegrationToolFactory,
+            NacosAiRegistryClient nacosAiRegistryClient,
+            RoleSkillAuthClient roleSkillAuthClient,
+            AuditReporter auditReporter,
+            ObjectMapper objectMapper,
+            AgentChatContextBuilder contextBuilder,
+            TokenQuotaGuard tokenQuotaGuard,
+            AgentRunCoordinator runCoordinator,
+            ObjectProvider<AgentTraceRecorder> traceRecorderProvider
+    ) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.memoryService = memoryService;
@@ -146,6 +181,9 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.contextBuilder = contextBuilder;
         this.tokenQuotaGuard = tokenQuotaGuard;
         this.runCoordinator = runCoordinator != null ? runCoordinator : AgentRunCoordinator.localOnly(objectMapper);
+        this.traceRecorder = traceRecorderProvider != null && traceRecorderProvider.getIfAvailable() != null
+                ? traceRecorderProvider.getIfAvailable()
+                : AgentTraceRecorder.noop(objectMapper);
     }
 
     /**
@@ -208,8 +246,33 @@ public class AgentChatServiceImpl implements AgentChatService {
         runCoordinator.startRun(new AgentRunCoordinator.StartRunCommand(
                 runId, auditTenantId, auditActorId, sessionId, userMsgId, assistantMsgId, emitter));
 
-        // 评估本轮用户输入风险等级并上报 Agent 用户输入轨迹
+        // 评估本轮用户输入风险等级并上报 Agent 用户输入轨迹与可观测 Run
         AuditRiskAssessment promptRisk = AuditRiskAssessor.assessPrompt(req.message());
+        OffsetDateTime startedOffset = receivedAt.atOffset(ZoneOffset.UTC);
+        traceRecorder.startRun(new AgentTraceRecorder.StartRunCommand(
+                runId, auditTraceId, auditTenantId, auditUser.activeOrgUuid(),
+                auditActorId, auditActorName, sessionId.toString(),
+                TraceSourceScene.CHAT, req.agentAppId(), DEFAULT_AGENT_CODE, null,
+                req.promptKey(), null, null, req.message(),
+                Map.of("webSearch", Boolean.TRUE.equals(req.enableWebSearch())),
+                startedOffset
+        ));
+        if (promptRisk.level() != AuditRiskLevel.LOW) {
+            traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, runId, auditTraceId, auditTenantId, auditUser.activeOrgUuid(),
+                    TraceSpanType.GUARDRAIL,
+                    "输入风险检测: " + promptRisk.level().name(),
+                    TraceStatus.SUCCESS,
+                    startedOffset, OffsetDateTime.now(), 0L, null,
+                    null, req.promptKey(), 0L, 0L, 0L, BigDecimal.ZERO,
+                    null, false, null, null, null,
+                    Map.of("message", req.message() != null ? req.message() : ""),
+                    Map.of("riskLevel", promptRisk.level().name(),
+                            "guardrailType", promptRisk.guardrailType() != null ? promptRisk.guardrailType() : "",
+                            "detail", promptRisk.detail() != null ? promptRisk.detail() : ""),
+                    null
+            ));
+        }
         auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                 auditTenantId, sessionId.toString(), runId, "user-input", AgentAuditEventType.USER_INPUT.name(),
                 auditTraceId, auditActorId, auditActorName, DEFAULT_AGENT_CODE,
@@ -323,6 +386,11 @@ public class AgentChatServiceImpl implements AgentChatService {
                 persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
                 runCoordinator.publishEvent(ctx.runId(), "cancelled", Map.of("reason", "user_cancelled"));
                 runCoordinator.completeRun(ctx.runId(), AgentRunStatus.CANCELLED, "用户主动中止");
+                long elapsed = Math.max(0L, Instant.now().toEpochMilli() - ctx.receivedAt().toEpochMilli());
+                traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
+                        ctx.runId(), DEFAULT_AGENT_CODE, null, ctx.req().promptKey(), null, null,
+                        TraceStatus.CANCELLED, "用户主动中止", fullText.toString(),
+                        null, elapsed, 0L, 0L, 0L, BigDecimal.ZERO, OffsetDateTime.now()));
             }));
         };
         runCoordinator.bindWorkerThread(ctx.runId(), Thread.currentThread(), earlyCancelHandler);
@@ -361,6 +429,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             ));
 
             // 2. 召回长期语义记忆与会话摘要
+            OffsetDateTime memStart = OffsetDateTime.now();
             String memoryContext = memoryEnabled
                     ? contextBuilder.recallMemoryContext(
                             new AgentChatContextBuilder.MemoryRecallRequest(
@@ -369,6 +438,24 @@ public class AgentChatServiceImpl implements AgentChatService {
                             ctx.emitThoughtStep()
                     )
                     : "";
+            if (memoryEnabled) {
+                OffsetDateTime memEnd = OffsetDateTime.now();
+                long memDuration = Math.max(0L, memEnd.toInstant().toEpochMilli() - memStart.toInstant().toEpochMilli());
+                traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                        null, null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
+                        TraceSpanType.MEMORY_RECALL,
+                        "长期记忆与摘要召回",
+                        TraceStatus.SUCCESS,
+                        memStart, memEnd, memDuration, null,
+                        null, null, 0L, 0L, 0L, BigDecimal.ZERO,
+                        null, false, null, null, null,
+                        Map.of("query", ctx.req().message() != null ? ctx.req().message() : ""),
+                        Map.of("recalled", memoryContext != null && !memoryContext.isBlank(),
+                                "contextLength", memoryContext != null ? memoryContext.length() : 0,
+                                "context", memoryContext != null ? memoryContext : ""),
+                        null
+                ));
+            }
 
             // 3. 解析 Prompt 工坊模板与推理参数
             ResolvedPromptConfig promptCfg = resolvePromptConfig(ctx, appConfig, memoryContext);
@@ -416,8 +503,10 @@ public class AgentChatServiceImpl implements AgentChatService {
                 promptSpec = promptSpec.toolCallbacks(tools.businessTools().callbacks());
             }
 
+            String agentVerLabel = appConfig != null && appConfig.versionNo() > 0 ? "v" + appConfig.versionNo() : null;
             StreamSubscribeContext subCtx = new StreamSubscribeContext(
-                    ctx, cfg, effectiveAgentCode, memoryEnabled, promptCfg.promptVersion(),
+                    ctx, cfg, effectiveAgentCode, agentVerLabel, memoryEnabled, promptCfg.promptVersion(),
+                    systemPrompt, userPrompt, OffsetDateTime.now(),
                     fullText, fullThinking, finalized
             );
             subscribeChatStream(promptSpec, subCtx);
@@ -439,6 +528,11 @@ public class AgentChatServiceImpl implements AgentChatService {
             ));
             runCoordinator.publishEvent(ctx.runId(), "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
             runCoordinator.completeRun(ctx.runId(), AgentRunStatus.ERROR, errMsg);
+            long elapsed = Math.max(0L, Instant.now().toEpochMilli() - ctx.receivedAt().toEpochMilli());
+            traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
+                    ctx.runId(), DEFAULT_AGENT_CODE, null, ctx.req().promptKey(), null, null,
+                    TraceStatus.ERROR, errMsg, fullText.toString(),
+                    null, elapsed, 0L, 0L, 0L, BigDecimal.ZERO, OffsetDateTime.now()));
         }
     }
 
@@ -449,8 +543,12 @@ public class AgentChatServiceImpl implements AgentChatService {
             ChatRunContext runCtx,
             ModelRuntimeConfig cfg,
             String effectiveAgentCode,
+            String agentVersion,
             boolean memoryEnabled,
             String auditPromptVersion,
+            String systemPrompt,
+            String userPrompt,
+            OffsetDateTime llmStartedAt,
             StringBuilder fullText,
             StringBuilder fullThinking,
             AtomicBoolean finalized
@@ -464,16 +562,20 @@ public class AgentChatServiceImpl implements AgentChatService {
      */
     private void subscribeChatStream(ChatClient.ChatClientRequestSpec promptSpec, StreamSubscribeContext subCtx) {
         ChatRunContext ctx = subCtx.runCtx();
-        long startMs = ctx.receivedAt().toEpochMilli();
+        long llmStartMs = subCtx.llmStartedAt().toInstant().toEpochMilli();
         final long[] turnPromptTokens = {0L};
         final long[] turnCompletionTokens = {0L};
         final long[] turnCachedTokens = {0L};
         final long[] lastChunkUsageSig = {-1L, -1L, -1L};
+        final long[] firstTokenLatencyMs = {-1L};
         final boolean[] thinkingStarted = {false};
         final boolean[] firstAnswerTokenReceived = {false};
 
         ThinkingStreamParser parser = new ThinkingStreamParser(
                 thinkingDelta -> {
+                    if (firstTokenLatencyMs[0] < 0) {
+                        firstTokenLatencyMs[0] = Math.max(0L, System.currentTimeMillis() - llmStartMs);
+                    }
                     if (!thinkingStarted[0]) {
                         thinkingStarted[0] = true;
                         ctx.emitThoughtStep().accept(Map.of(
@@ -487,6 +589,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                     runCoordinator.publishEvent(ctx.runId(), "thinking", Map.of("delta", thinkingDelta));
                 },
                 answerDelta -> {
+                    if (firstTokenLatencyMs[0] < 0) {
+                        firstTokenLatencyMs[0] = Math.max(0L, System.currentTimeMillis() - llmStartMs);
+                    }
                     if (!firstAnswerTokenReceived[0]) {
                         firstAnswerTokenReceived[0] = true;
                         ctx.emitThoughtStep().accept(Map.of(
@@ -502,7 +607,8 @@ public class AgentChatServiceImpl implements AgentChatService {
         );
 
         StreamChunkAccumulator chunkAcc = new StreamChunkAccumulator(
-                parser, turnPromptTokens, turnCompletionTokens, turnCachedTokens, lastChunkUsageSig, thinkingStarted);
+                parser, turnPromptTokens, turnCompletionTokens, turnCachedTokens,
+                lastChunkUsageSig, firstTokenLatencyMs, thinkingStarted);
 
         // 统一绑定流式阶段取消回调：确保 cancelRun 后刷出部分内容、落 CANCELLED 终态且不漏记已耗 Token
         runCoordinator.bindWorkerThread(ctx.runId(), Thread.currentThread(), () ->
@@ -686,6 +792,71 @@ public class AgentChatServiceImpl implements AgentChatService {
                 ));
             }
             runCoordinator.completeRun(ctx.runId(), status, errorMessage);
+
+            // 5. 写入 LLM_CALL / FINAL_RESPONSE 层级化 Span 并收敛 Run 汇总指标
+            OffsetDateTime endedAt = OffsetDateTime.now();
+            TraceStatus traceStatus = switch (status) {
+                case DONE -> TraceStatus.SUCCESS;
+                case CANCELLED -> TraceStatus.CANCELLED;
+                default -> TraceStatus.ERROR;
+            };
+            Long ttftMs = chunkAcc.firstTokenLatencyMs()[0] >= 0 ? chunkAcc.firstTokenLatencyMs()[0] : null;
+            long llmDurationMs = Math.max(0L, endedAt.toInstant().toEpochMilli()
+                    - subCtx.llmStartedAt().toInstant().toEpochMilli());
+            Map<String, Object> llmInput = new LinkedHashMap<>();
+            llmInput.put("systemPrompt", subCtx.systemPrompt() != null ? subCtx.systemPrompt() : "");
+            llmInput.put("userPrompt", subCtx.userPrompt() != null ? subCtx.userPrompt() : "");
+            Map<String, Object> llmOutput = new LinkedHashMap<>();
+            llmOutput.put("answer", subCtx.fullText().toString());
+            if (!subCtx.fullThinking().isEmpty()) {
+                llmOutput.put("thinking", subCtx.fullThinking().toString());
+            }
+            traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
+                    TraceSpanType.LLM_CALL,
+                    "模型推理: " + subCtx.cfg().displayName(),
+                    traceStatus,
+                    subCtx.llmStartedAt(), endedAt, llmDurationMs, ttftMs,
+                    subCtx.cfg().modelName(), subCtx.auditPromptVersion(),
+                    promptTk, completionTk, cachedTk, estCost,
+                    null, false, null,
+                    status == AgentRunStatus.ERROR ? "LLM_ERROR" : null, errorMessage,
+                    llmInput, llmOutput,
+                    Map.of("providerType", String.valueOf(subCtx.cfg().providerType()),
+                            "displayName", subCtx.cfg().displayName())
+            ));
+            traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
+                    TraceSpanType.FINAL_RESPONSE,
+                    "最终响应交付",
+                    traceStatus,
+                    endedAt, endedAt, 0L, ttftMs,
+                    subCtx.cfg().modelName(), subCtx.auditPromptVersion(),
+                    0L, 0L, 0L, BigDecimal.ZERO,
+                    null, false, null,
+                    status == AgentRunStatus.ERROR ? "RUN_ERROR" : null, errorMessage,
+                    Map.of("citationCount", ctx.collectedCitations().size()),
+                    Map.of("content", subCtx.fullText().toString()),
+                    null
+            ));
+            traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
+                    ctx.runId(),
+                    subCtx.effectiveAgentCode(),
+                    subCtx.agentVersion(),
+                    subCtx.auditPromptVersion(),
+                    subCtx.cfg().modelName(),
+                    String.valueOf(subCtx.cfg().providerType()),
+                    traceStatus,
+                    errorMessage,
+                    subCtx.fullText().toString(),
+                    ttftMs,
+                    durationMs,
+                    promptTk,
+                    completionTk,
+                    cachedTk,
+                    estCost,
+                    endedAt
+            ));
     }
 
     private static final class StreamChunkAccumulator {
@@ -694,6 +865,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         private final long[] turnCompletionTokens;
         private final long[] turnCachedTokens;
         private final long[] lastChunkUsageSig;
+        private final long[] firstTokenLatencyMs;
         private final boolean[] thinkingStarted;
 
         private StreamChunkAccumulator(
@@ -702,12 +874,14 @@ public class AgentChatServiceImpl implements AgentChatService {
                 long[] turnCompletionTokens,
                 long[] turnCachedTokens,
                 long[] lastChunkUsageSig,
+                long[] firstTokenLatencyMs,
                 boolean[] thinkingStarted) {
             this.parser = parser;
             this.turnPromptTokens = turnPromptTokens;
             this.turnCompletionTokens = turnCompletionTokens;
             this.turnCachedTokens = turnCachedTokens;
             this.lastChunkUsageSig = lastChunkUsageSig;
+            this.firstTokenLatencyMs = firstTokenLatencyMs;
             this.thinkingStarted = thinkingStarted;
         }
 
@@ -729,6 +903,10 @@ public class AgentChatServiceImpl implements AgentChatService {
 
         private long[] lastChunkUsageSig() {
             return lastChunkUsageSig;
+        }
+
+        private long[] firstTokenLatencyMs() {
+            return firstTokenLatencyMs;
         }
 
         private boolean[] thinkingStarted() {
@@ -1009,6 +1187,16 @@ public class AgentChatServiceImpl implements AgentChatService {
                             "title", "已拦截未授权技能: " + trimmed,
                             "status", "ERROR"
                     ));
+                    traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                            null, null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
+                            TraceSpanType.GUARDRAIL,
+                            "拦截未授权技能: " + trimmed,
+                            TraceStatus.BLOCKED,
+                            OffsetDateTime.now(), OffsetDateTime.now(), 0L, null,
+                            cfg.modelName(), auditPromptVersion, 0L, 0L, 0L, BigDecimal.ZERO,
+                            trimmed, false, null, "UNAUTHORIZED_SKILL", "未授权技能调用已被拦截",
+                            Map.of("requestedSkill", trimmed), Map.of("blocked", true), null
+                    ));
                     continue;
                 }
                 try {
@@ -1048,31 +1236,33 @@ public class AgentChatServiceImpl implements AgentChatService {
                     ctx.emitThoughtStep()
             ));
         }
+        AgentRetrievalTools.TraceHook retrievalTraceHook = new AgentRetrievalTools.TraceHook(
+                traceRecorder, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid());
         if (webEnabled || docEnabled) {
             if (cfg.supportsToolCalling()) {
                 if (docEnabled) {
                     activeTools.add(new AgentRetrievalTools.DocTools(
                             retrievalToolClient, kbIds, docIds, ctx.sessionId(),
-                            ctx.emitThoughtStep(), ctx.emitCitation()
+                            ctx.emitThoughtStep(), ctx.emitCitation(), retrievalTraceHook
                     ));
                 }
                 if (webEnabled) {
                     activeTools.add(new AgentRetrievalTools.WebTools(
-                            retrievalToolClient, ctx.emitThoughtStep(), ctx.emitCitation()
+                            retrievalToolClient, ctx.emitThoughtStep(), ctx.emitCitation(), retrievalTraceHook
                     ));
                 }
             } else {
                 if (docEnabled) {
                     AgentRetrievalTools.DocTools docTools = new AgentRetrievalTools.DocTools(
                             retrievalToolClient, kbIds, docIds, ctx.sessionId(),
-                            ctx.emitThoughtStep(), ctx.emitCitation()
+                            ctx.emitThoughtStep(), ctx.emitCitation(), retrievalTraceHook
                     );
                     preRetrievedContext.append("【知识库/附件检索结果】\n")
                             .append(docTools.searchDocs(req.message())).append("\n");
                 }
                 if (webEnabled) {
                     AgentRetrievalTools.WebTools webTools = new AgentRetrievalTools.WebTools(
-                            retrievalToolClient, ctx.emitThoughtStep(), ctx.emitCitation()
+                            retrievalToolClient, ctx.emitThoughtStep(), ctx.emitCitation(), retrievalTraceHook
                     );
                     preRetrievedContext.append("【联网搜索结果】\n")
                             .append(webTools.webSearch(req.message())).append("\n");

@@ -27,6 +27,9 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.runtime.enums.TraceSourceScene;
+import com.cudx.cloud.runtime.enums.TraceSpanType;
+import com.cudx.cloud.runtime.enums.TraceStatus;
 import com.cudx.cloud.runtime.model.DynamicChatModelFactory;
 import com.cudx.cloud.runtime.model.LlmExecutionSupport;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
@@ -35,16 +38,20 @@ import com.cudx.cloud.runtime.service.UnifiedAiExecutionService;
 import com.cudx.cloud.runtime.tool.AgentRetrievalTools;
 import com.cudx.cloud.runtime.tool.BusinessIntegrationToolFactory;
 import com.cudx.cloud.runtime.tool.RetrievalToolClient;
+import com.cudx.cloud.runtime.trace.AgentTraceRecorder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -76,9 +83,10 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
     private final AuditReporter auditReporter;
     private final ObjectMapper objectMapper;
     private final TokenQuotaGuard tokenQuotaGuard;
+    private final AgentTraceRecorder traceRecorder;
 
     /**
-     * 构造统一无状态 AI 能力执行服务实现。
+     * 兼容九参构造方法（便于既有单元测试直接实例化）。
      */
     public UnifiedAiExecutionServiceImpl(DynamicChatModelFactory modelFactory,
                                          PromptInternalClient promptInternalClient,
@@ -89,6 +97,24 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                                          AuditReporter auditReporter,
                                          ObjectMapper objectMapper,
                                          TokenQuotaGuard tokenQuotaGuard) {
+        this(modelFactory, promptInternalClient, agentAppInternalClient, aiRegistryClient,
+                retrievalToolClient, businessToolFactory, auditReporter, objectMapper, tokenQuotaGuard, null);
+    }
+
+    /**
+     * Spring 自动装配构造方法，注入全链路 Trace 采集器。
+     */
+    @Autowired
+    public UnifiedAiExecutionServiceImpl(DynamicChatModelFactory modelFactory,
+                                         PromptInternalClient promptInternalClient,
+                                         AgentAppInternalClient agentAppInternalClient,
+                                         NacosAiRegistryClient aiRegistryClient,
+                                         RetrievalToolClient retrievalToolClient,
+                                         BusinessIntegrationToolFactory businessToolFactory,
+                                         AuditReporter auditReporter,
+                                         ObjectMapper objectMapper,
+                                         TokenQuotaGuard tokenQuotaGuard,
+                                         ObjectProvider<AgentTraceRecorder> traceRecorderProvider) {
         this.modelFactory = modelFactory;
         this.promptInternalClient = promptInternalClient;
         this.agentAppInternalClient = agentAppInternalClient;
@@ -98,6 +124,9 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         this.auditReporter = auditReporter;
         this.objectMapper = objectMapper;
         this.tokenQuotaGuard = tokenQuotaGuard;
+        this.traceRecorder = traceRecorderProvider != null && traceRecorderProvider.getIfAvailable() != null
+                ? traceRecorderProvider.getIfAvailable()
+                : AgentTraceRecorder.noop(objectMapper);
     }
 
     /** 内部解析后的执行计划快照。 */
@@ -151,16 +180,29 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         ModelRuntimeConfig modelCfg = modelFactory.fetchRuntimeConfig(plan.modelDefinitionId(), tenantId);
         ChatModel chatModel = modelFactory.createChatModel(modelCfg, plan.modelParams());
 
+        OffsetDateTime runStartedAt = OffsetDateTime.now();
+        TraceSourceScene sourceScene = usageScene == AiUsageScene.WORKFLOW
+                ? TraceSourceScene.WORKFLOW : TraceSourceScene.SYSTEM;
+        traceRecorder.startRun(new AgentTraceRecorder.StartRunCommand(
+                runId, traceId, tenantId, effectiveCostOrgId,
+                actorId, actorName, refId, sourceScene,
+                req.agentAppId(), plan.agentCode(), null,
+                plan.promptVersion(), modelCfg.modelName(), String.valueOf(modelCfg.providerType()),
+                plan.userPrompt(), Map.of("callerModule", callerModule), runStartedAt
+        ));
+
         List<CitationItem> citations = Collections.synchronizedList(new ArrayList<>());
         List<AiToolCallRecord> toolCalls = Collections.synchronizedList(new ArrayList<>());
         List<Object> annotatedTools = new ArrayList<>();
         StringBuilder preRetrievedContext = new StringBuilder();
 
         boolean enableTools = !Boolean.FALSE.equals(req.enableTools());
+        AgentRetrievalTools.TraceHook retrievalTraceHook = new AgentRetrievalTools.TraceHook(
+                traceRecorder, runId, traceId, tenantId, effectiveCostOrgId);
         if (!plan.kbIds().isEmpty()) {
             AgentRetrievalTools.DocTools docTools = new AgentRetrievalTools.DocTools(
                     retrievalToolClient, plan.kbIds(), List.of(), null,
-                    step -> {}, citations::add);
+                    step -> {}, citations::add, retrievalTraceHook);
             if (enableTools && modelCfg.supportsToolCalling()) {
                 annotatedTools.add(docTools);
             } else {
@@ -195,8 +237,11 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                 spec = spec.toolCallbacks(bizTools.callbacks());
             }
             ChatClient.ChatClientRequestSpec finalSpec = spec;
+            OffsetDateTime llmStartedAt = OffsetDateTime.now();
             ChatResponse response = executeWithTimeout(finalSpec, 120L);
+            OffsetDateTime endedAt = OffsetDateTime.now();
             long durationMs = System.currentTimeMillis() - startMs;
+            long llmDurationMs = Math.max(0L, endedAt.toInstant().toEpochMilli() - llmStartedAt.toInstant().toEpochMilli());
 
             String content = extractContent(response);
             long promptTokens = 0L;
@@ -241,6 +286,39 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                     durationMs
             ));
 
+            traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, runId, traceId, tenantId, effectiveCostOrgId,
+                    TraceSpanType.LLM_CALL,
+                    "同步模型推理: " + modelCfg.displayName(),
+                    TraceStatus.SUCCESS,
+                    llmStartedAt, endedAt, llmDurationMs, llmDurationMs,
+                    modelCfg.modelName(), plan.promptVersion(),
+                    promptTokens, completionTokens, cachedTokens, estCost,
+                    null, false, null, null, null,
+                    Map.of("systemPrompt", finalSystemPrompt, "userPrompt", finalUserPrompt),
+                    Map.of("content", content),
+                    Map.of("providerType", String.valueOf(modelCfg.providerType()))
+            ));
+            traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, runId, traceId, tenantId, effectiveCostOrgId,
+                    TraceSpanType.FINAL_RESPONSE,
+                    "同步执行交付",
+                    TraceStatus.SUCCESS,
+                    endedAt, endedAt, 0L, llmDurationMs,
+                    modelCfg.modelName(), plan.promptVersion(),
+                    0L, 0L, 0L, BigDecimal.ZERO,
+                    null, false, null, null, null,
+                    Map.of("citationCount", citations.size(), "toolCallCount", toolCalls.size()),
+                    Map.of("content", content),
+                    null
+            ));
+            traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
+                    runId, plan.agentCode(), null, plan.promptVersion(),
+                    modelCfg.modelName(), String.valueOf(modelCfg.providerType()),
+                    TraceStatus.SUCCESS, null, content,
+                    llmDurationMs, durationMs, promptTokens, completionTokens, cachedTokens, estCost, endedAt
+            ));
+
             return new AiInvokeResponse(
                     runId,
                     modelCfg.modelName(),
@@ -265,6 +343,12 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                     tenantId, refId, runId, traceId, actorId, actorName, plan.agentCode(),
                     modelCfg, plan.promptVersion(), promptRisk, 0L, 0L,
                     0L, BigDecimal.ZERO, durationMs, false, errMsg, finalUserPrompt, null));
+            traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
+                    runId, plan.agentCode(), null, plan.promptVersion(),
+                    modelCfg.modelName(), String.valueOf(modelCfg.providerType()),
+                    TraceStatus.ERROR, errMsg, null,
+                    null, durationMs, 0L, 0L, 0L, BigDecimal.ZERO, OffsetDateTime.now()
+            ));
             throw new BusinessException(500, "AI 能力执行失败：" + errMsg);
         }
     }

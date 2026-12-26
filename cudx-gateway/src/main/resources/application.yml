@@ -47,7 +47,7 @@ spring:
             - id: cudx-agent-runtime
               uri: lb://cudx-agent-runtime
               predicates:
-                - Path=/api/v1/chat/**,/api/v1/sessions/**,/api/v1/memories/**,/api/v1/ai-registry/**
+                - Path=/api/v1/chat/**,/api/v1/sessions/**,/api/v1/memories/**,/api/v1/ai-registry/**,/api/v1/traces/**
               filters:
                 - SetResponseHeader=X-Accel-Buffering, no
             - id: cudx-platform-admin

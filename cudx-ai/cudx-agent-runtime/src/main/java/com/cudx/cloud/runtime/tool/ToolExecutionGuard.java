@@ -124,13 +124,30 @@ public class ToolExecutionGuard {
             Map<String, Object> params
     ) {}
 
+    /** HITL 人工审批观测元数据。 */
+    public record HitlTraceMeta(
+            boolean approved,
+            String operator,
+            String reason,
+            long waitMs,
+            OffsetDateTime startedAt,
+            OffsetDateTime endedAt
+    ) {}
+
     /** 工具执行预检决策结果。 */
     public record GuardCheckResult(
             boolean shouldExecute,
             String idempotencyKey,
             UUID recordId,
-            String shortCircuitOutput
-    ) {}
+            String shortCircuitOutput,
+            boolean idempotentHit,
+            HitlTraceMeta hitlMeta
+    ) {
+        /** 兼容四参构造器。 */
+        public GuardCheckResult(boolean shouldExecute, String idempotencyKey, UUID recordId, String shortCircuitOutput) {
+            this(shouldExecute, idempotencyKey, recordId, shortCircuitOutput, false, null);
+        }
+    }
 
     /** 人工审批决策负载。 */
     public record ApprovalDecision(boolean approved, String operator, String reason) {}
@@ -152,15 +169,18 @@ public class ToolExecutionGuard {
             if (st == ToolExecutionStatus.SUCCEEDED) {
                 String cached = existing.getResultPayload() != null ? existing.getResultPayload() : "已成功执行";
                 return new GuardCheckResult(false, idemKey, existing.getId(),
-                        "【幂等命中】该写操作在当前任务中已成功执行，已自动复用上次结果以避免重复写入：\n" + cached);
+                        "【幂等命中】该写操作在当前任务中已成功执行，已自动复用上次结果以避免重复写入：\n" + cached,
+                        true, null);
             }
             if (st == ToolExecutionStatus.RUNNING || st == ToolExecutionStatus.PENDING_APPROVAL) {
                 return new GuardCheckResult(false, idemKey, existing.getId(),
-                        "该写操作正在处理或等待确认中，已自动拦截重复提交。");
+                        "该写操作正在处理或等待确认中，已自动拦截重复提交。",
+                        true, null);
             }
             if (st == ToolExecutionStatus.REJECTED) {
                 return new GuardCheckResult(false, idemKey, existing.getId(),
-                        "该高危操作已被用户拒绝，未执行外部写操作。");
+                        "该高危操作已被用户拒绝，未执行外部写操作。",
+                        false, null);
             }
         }
 
@@ -168,17 +188,25 @@ public class ToolExecutionGuard {
         ToolExecutionRecordEntity record = createOrReplaceRecord(ctx, idemKey,
                 needsApproval ? ToolExecutionStatus.PENDING_APPROVAL : ToolExecutionStatus.RUNNING);
 
+        HitlTraceMeta hitlMeta = null;
         if (needsApproval) {
+            OffsetDateTime approvalStart = OffsetDateTime.now();
             ApprovalDecision decision = awaitHumanApproval(ctx, record);
+            OffsetDateTime approvalEnd = OffsetDateTime.now();
+            long waitMs = Math.max(0L, approvalEnd.toInstant().toEpochMilli() - approvalStart.toInstant().toEpochMilli());
+            hitlMeta = new HitlTraceMeta(
+                    decision.approved(), decision.operator(), decision.reason(),
+                    waitMs, approvalStart, approvalEnd);
             if (!decision.approved()) {
                 String reason = (decision.reason() != null && !decision.reason().isBlank())
                         ? decision.reason() : "用户未批准或确认超时";
                 return new GuardCheckResult(false, idemKey, record.getId(),
-                        "高危操作「" + ctx.endpointName() + "」未获人工批准，已取消执行（原因：" + reason + "）。");
+                        "高危操作「" + ctx.endpointName() + "」未获人工批准，已取消执行（原因：" + reason + "）。",
+                        false, hitlMeta);
             }
             markStatus(record.getId(), StatusUpdate.of(ToolExecutionStatus.RUNNING));
         }
-        return new GuardCheckResult(true, idemKey, record.getId(), null);
+        return new GuardCheckResult(true, idemKey, record.getId(), null, false, hitlMeta);
     }
 
     /**

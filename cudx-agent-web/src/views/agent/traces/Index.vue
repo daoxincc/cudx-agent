@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { DataAnalysis, Refresh, Search, View } from '@element-plus/icons-vue'
+import CudxPage from '@/components/CudxPage.vue'
+import CudxTable from '@/components/CudxTable.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
+import BizDictTag from '@/components/BizDictTag.vue'
+import MetricsPanel from './MetricsPanel.vue'
+import TraceDetailDrawer from './TraceDetailDrawer.vue'
+import { formatDateTime } from '@/utils/date'
+import { showApiError } from '@/utils/http'
+import {
+  fetchTraceMetrics,
+  pageTraceRuns,
+  type TraceMetricsOverview,
+  type TraceRunQueryParams,
+  type TraceRunSummary
+} from '@/api/agentTrace'
+
+defineOptions({ name: 'AgentTracesView' })
+
+const { t } = useI18n()
+const tableRef = ref<{ reload: (resetPage?: boolean) => void } | null>(null)
+const detailDrawerRef = ref<InstanceType<typeof TraceDetailDrawer> | null>(null)
+
+const showMetrics = ref(true)
+const metricsLoading = ref(false)
+const metricsRangeHours = ref(24)
+const metrics = ref<TraceMetricsOverview | null>(null)
+const timeRange = ref<[string, string] | null>(null)
+
+const query = reactive<TraceRunQueryParams>({
+  agentCode: '',
+  modelName: '',
+  userKeyword: '',
+  status: '',
+  sourceScene: '',
+  minDurationMs: undefined,
+  hasError: false,
+  hasHitl: false,
+  keyword: ''
+})
+
+async function loadMetrics() {
+  metricsLoading.value = true
+  try {
+    metrics.value = await fetchTraceMetrics({
+      hours: metricsRangeHours.value,
+      agentCode: query.agentCode || undefined
+    })
+  } catch (err) {
+    showApiError(err, '加载运行监控指标失败')
+  } finally {
+    metricsLoading.value = false
+  }
+}
+
+async function fetchRuns(params: Record<string, unknown>) {
+  const req: TraceRunQueryParams = {
+    pageNum: Number(params.pageNum ?? 1),
+    pageSize: Number(params.pageSize ?? 20),
+    agentCode: query.agentCode || undefined,
+    modelName: query.modelName || undefined,
+    userKeyword: query.userKeyword || undefined,
+    status: query.status || undefined,
+    sourceScene: query.sourceScene || undefined,
+    minDurationMs: query.minDurationMs || undefined,
+    hasError: query.hasError ? true : undefined,
+    hasHitl: query.hasHitl ? true : undefined,
+    keyword: query.keyword || undefined,
+    startTime: timeRange.value?.[0] || undefined,
+    endTime: timeRange.value?.[1] || undefined
+  }
+  return pageTraceRuns(req)
+}
+
+function handleSearch() {
+  tableRef.value?.reload(true)
+  loadMetrics()
+}
+
+function handleReset() {
+  query.agentCode = ''
+  query.modelName = ''
+  query.userKeyword = ''
+  query.status = ''
+  query.sourceScene = ''
+  query.minDurationMs = undefined
+  query.hasError = false
+  query.hasHitl = false
+  query.keyword = ''
+  timeRange.value = null
+  tableRef.value?.reload(true)
+  loadMetrics()
+}
+
+function handleRangeChange(hours: number) {
+  metricsRangeHours.value = hours
+  loadMetrics()
+}
+
+function openDetail(row: TraceRunSummary) {
+  detailDrawerRef.value?.open(row.runId)
+}
+
+function formatMs(val?: number | null): string {
+  if (val == null) return '-'
+  return val >= 1000 ? `${(val / 1000).toFixed(2)}s` : `${val}ms`
+}
+
+onMounted(() => {
+  loadMetrics()
+})
+</script>
+
+<template>
+  <CudxPage :title="t('trace.title')">
+    <template #subtitle>
+      {{ t('trace.subtitle') }}
+    </template>
+    <template #actions>
+      <el-button
+        :type="showMetrics ? 'primary' : 'default'"
+        plain
+        :icon="DataAnalysis"
+        @click="showMetrics = !showMetrics"
+      >
+        {{ showMetrics ? t('trace.collapseMetrics') : t('trace.expandMetrics') }}
+      </el-button>
+      <el-button :icon="Refresh" @click="handleSearch">{{ t('common.refresh') }}</el-button>
+    </template>
+
+    <MetricsPanel
+      v-if="showMetrics"
+      :metrics="metrics"
+      :loading="metricsLoading"
+      :range-hours="metricsRangeHours"
+      @change-range="handleRangeChange"
+    />
+
+    <div class="filter-bar">
+      <el-input
+        v-model="query.keyword"
+        :placeholder="t('trace.keywordPlaceholder')"
+        clearable
+        style="width: 190px"
+        @keyup.enter="handleSearch"
+      />
+      <el-input
+        v-model="query.agentCode"
+        :placeholder="t('trace.agentCodePlaceholder')"
+        clearable
+        style="width: 125px"
+        @keyup.enter="handleSearch"
+      />
+      <el-input
+        v-model="query.modelName"
+        :placeholder="t('trace.modelNamePlaceholder')"
+        clearable
+        style="width: 125px"
+        @keyup.enter="handleSearch"
+      />
+      <el-input
+        v-model="query.userKeyword"
+        :placeholder="t('trace.userPlaceholder')"
+        clearable
+        style="width: 100px"
+        @keyup.enter="handleSearch"
+      />
+      <BizDictSelect
+        v-model="query.status"
+        code="agent_trace_status"
+        :placeholder="t('trace.statusPlaceholder')"
+        clearable
+        style="width: 105px"
+      />
+      <BizDictSelect
+        v-model="query.sourceScene"
+        code="agent_trace_source_scene"
+        :placeholder="t('trace.scenePlaceholder')"
+        clearable
+        style="width: 115px"
+      />
+      <el-input-number
+        v-model="query.minDurationMs"
+        :min="0"
+        :step="500"
+        controls-position="right"
+        :placeholder="t('trace.minDurationPlaceholder')"
+        style="width: 125px"
+      />
+      <el-date-picker
+        v-model="timeRange"
+        type="datetimerange"
+        value-format="YYYY-MM-DDTHH:mm:ssZ"
+        range-separator="~"
+        :start-placeholder="t('trace.startTimePlaceholder')"
+        :end-placeholder="t('trace.endTimePlaceholder')"
+        style="width: 300px"
+      />
+      <el-checkbox v-model="query.hasError">{{ t('trace.onlyError') }}</el-checkbox>
+      <el-checkbox v-model="query.hasHitl">{{ t('trace.onlyHitl') }}</el-checkbox>
+      <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('common.search') }}</el-button>
+      <el-button @click="handleReset">{{ t('common.reset') }}</el-button>
+    </div>
+
+    <div class="table-wrap">
+      <CudxTable ref="tableRef" :request="fetchRuns" row-key="runId">
+        <el-table-column label="Run ID" width="200">
+          <template #default="{ row }">
+            <CudxCopyText
+              :text="row.runId"
+              label="Run ID"
+              code-badge
+              mono
+              ellipsis
+              max-width="135px"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="96" align="center">
+          <template #default="{ row }">
+            <BizDictTag code="agent_trace_status" :value="row.status" />
+          </template>
+        </el-table-column>
+        <el-table-column label="场景" width="106" align="center">
+          <template #default="{ row }">
+            <BizDictTag code="agent_trace_source_scene" :value="row.sourceScene" />
+          </template>
+        </el-table-column>
+        <el-table-column label="Agent / 模型" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="cell-primary">{{ row.agentCode || '-' }}</div>
+            <div class="cell-sub">{{ row.modelName || '-' }} {{ row.agentVersion || '' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="输入摘要" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ row.inputPreview || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="TTFT / 总耗时" width="140" align="right">
+          <template #default="{ row }">
+            <div>{{ formatMs(row.ttftMs) }}</div>
+            <div class="cell-sub">{{ formatMs(row.totalDurationMs) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="Span / 工具 / RAG" width="145" align="center">
+          <template #default="{ row }">
+            <span>{{ row.spanCount }} / {{ row.toolCallCount }} / {{ row.ragCallCount }}</span>
+            <el-tag v-if="row.hasHitl" size="small" type="danger" style="margin-left: 4px">HITL</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="Token / 费用" width="130" align="right">
+          <template #default="{ row }">
+            <div>{{ Number(row.totalTokens || 0).toLocaleString() }}</div>
+            <div class="cell-sub">¥{{ Number(row.estimatedCost || 0).toFixed(4) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="username" label="触发用户" width="110" show-overflow-tooltip />
+        <el-table-column label="开始时间" width="165">
+          <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('common.actions')" width="110" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button link size="small" type="primary" :icon="View" @click="openDetail(row)">
+              {{ t('trace.waterfallAction') }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </CudxTable>
+    </div>
+
+    <TraceDetailDrawer ref="detailDrawerRef" />
+  </CudxPage>
+</template>
+
+<style scoped>
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cell-primary {
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-sub {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

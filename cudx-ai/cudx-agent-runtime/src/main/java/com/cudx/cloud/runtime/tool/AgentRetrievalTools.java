@@ -3,11 +3,17 @@ package com.cudx.cloud.runtime.tool;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.runtime.enums.TraceSpanType;
+import com.cudx.cloud.runtime.enums.TraceStatus;
+import com.cudx.cloud.runtime.trace.AgentTraceRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -30,6 +36,23 @@ public final class AgentRetrievalTools {
     }
 
     /**
+     * 检索工具链路的 Span 采集挂钩上下文。
+     *
+     * @param recorder 异步 Trace 采集器
+     * @param runId    当前运行 ID
+     * @param traceId  链路追踪 ID
+     * @param tenantId 租户 ID
+     * @param orgId    组织 ID
+     */
+    public record TraceHook(
+            AgentTraceRecorder recorder,
+            String runId,
+            String traceId,
+            String tenantId,
+            UUID orgId
+    ) {}
+
+    /**
      * 本地知识库与会话附件混合检索工具。
      */
     public static class DocTools {
@@ -40,16 +63,10 @@ public final class AgentRetrievalTools {
         private final Consumer<Map<String, Object>> onThoughtStep;
         private final Consumer<CitationItem> onCitation;
         private final UserContext callerContext;
+        private final TraceHook traceHook;
 
         /**
-         * 构造本地知识库与会话附件检索工具实例。
-         *
-         * @param client        检索微服务调用客户端
-         * @param kbIds         限定的知识库 ID 列表
-         * @param docIds        限定的附件文档 ID 列表
-         * @param sessionId     当前会话 ID
-         * @param onThoughtStep 思考步骤事件回调
-         * @param onCitation    引用来源事件回调
+         * 构造本地知识库与会话附件检索工具实例（无 Trace 采集）。
          */
         public DocTools(RetrievalToolClient client,
                         List<UUID> kbIds,
@@ -57,6 +74,19 @@ public final class AgentRetrievalTools {
                         UUID sessionId,
                         Consumer<Map<String, Object>> onThoughtStep,
                         Consumer<CitationItem> onCitation) {
+            this(client, kbIds, docIds, sessionId, onThoughtStep, onCitation, null);
+        }
+
+        /**
+         * 构造本地知识库与会话附件检索工具实例（支持 RAG Span 采集）。
+         */
+        public DocTools(RetrievalToolClient client,
+                        List<UUID> kbIds,
+                        List<UUID> docIds,
+                        UUID sessionId,
+                        Consumer<Map<String, Object>> onThoughtStep,
+                        Consumer<CitationItem> onCitation,
+                        TraceHook traceHook) {
             this.client = client;
             this.kbIds = kbIds;
             this.docIds = docIds;
@@ -64,6 +94,7 @@ public final class AgentRetrievalTools {
             this.onThoughtStep = onThoughtStep;
             this.onCitation = onCitation;
             this.callerContext = UserContextHolder.get();
+            this.traceHook = traceHook;
         }
 
         /**
@@ -76,6 +107,7 @@ public final class AgentRetrievalTools {
         public String searchDocs(
                 @ToolParam(description = "用于检索知识库与附件的关键词或自然语言问题") String query) {
             String stepId = "rag-" + UUID.randomUUID().toString().substring(0, 6);
+            OffsetDateTime startedAt = OffsetDateTime.now();
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
                     "type", "RAG",
@@ -86,6 +118,7 @@ public final class AgentRetrievalTools {
                 List<CitationItem> hits = UserContextHolder.runWith(callerContext, () -> client.searchDocs(
                         new RetrievalToolClient.DocSearchQuery(query, kbIds, docIds, sessionId, 5)));
                 hits.forEach(onCitation);
+                recordRagSpan(query, hits, startedAt, null);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "RAG",
@@ -98,6 +131,7 @@ public final class AgentRetrievalTools {
                 return formatCitations(hits);
             } catch (Exception ex) {
                 LOG.warn("知识库检索工具调用失败: query={}, reason={}", query, ex.getMessage());
+                recordRagSpan(query, List.of(), startedAt, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "RAG",
@@ -106,6 +140,44 @@ public final class AgentRetrievalTools {
                 ));
                 return "知识库检索暂不可用，当前无法获取知识库文档内容，请勿基于猜测作答。";
             }
+        }
+
+        private void recordRagSpan(String query, List<CitationItem> hits, OffsetDateTime startedAt, String errorMsg) {
+            if (traceHook == null || traceHook.recorder() == null) {
+                return;
+            }
+            OffsetDateTime endedAt = OffsetDateTime.now();
+            long durationMs = Math.max(0L, endedAt.toInstant().toEpochMilli() - startedAt.toInstant().toEpochMilli());
+            List<Map<String, Object>> hitSummaries = hits.stream().map(c -> {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("title", c.title());
+                item.put("source", c.urlOrFileName());
+                item.put("score", c.score());
+                item.put("snippet", c.snippet());
+                return item;
+            }).toList();
+            Map<String, Object> input = new LinkedHashMap<>();
+            input.put("query", query);
+            input.put("kbIds", kbIds != null ? kbIds.stream().map(UUID::toString).toList() : List.of());
+            input.put("docIds", docIds != null ? docIds.stream().map(UUID::toString).toList() : List.of());
+            input.put("topK", 5);
+
+            Map<String, Object> output = new LinkedHashMap<>();
+            output.put("hitCount", hits.size());
+            output.put("hits", hitSummaries);
+
+            traceHook.recorder().recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, traceHook.runId(), traceHook.traceId(),
+                    traceHook.tenantId(), traceHook.orgId(),
+                    TraceSpanType.RAG_RETRIEVAL,
+                    "知识库混合检索: " + (query != null ? query : ""),
+                    errorMsg == null ? TraceStatus.SUCCESS : TraceStatus.ERROR,
+                    startedAt, endedAt, durationMs, null,
+                    null, null, 0L, 0L, 0L, BigDecimal.ZERO,
+                    "search_docs", false, hits.size(),
+                    errorMsg != null ? "RAG_ERROR" : null, errorMsg,
+                    input, output, Map.of("topK", 5)
+            ));
         }
     }
 
@@ -117,21 +189,29 @@ public final class AgentRetrievalTools {
         private final Consumer<Map<String, Object>> onThoughtStep;
         private final Consumer<CitationItem> onCitation;
         private final UserContext callerContext;
+        private final TraceHook traceHook;
 
         /**
-         * 构造联网搜索与网页正文抓取工具实例。
-         *
-         * @param client        检索微服务调用客户端
-         * @param onThoughtStep 思考步骤事件回调
-         * @param onCitation    引用来源事件回调
+         * 构造联网搜索与网页正文抓取工具实例（无 Trace 采集）。
          */
         public WebTools(RetrievalToolClient client,
                         Consumer<Map<String, Object>> onThoughtStep,
                         Consumer<CitationItem> onCitation) {
+            this(client, onThoughtStep, onCitation, null);
+        }
+
+        /**
+         * 构造联网搜索与网页正文抓取工具实例（支持 Tool Span 采集）。
+         */
+        public WebTools(RetrievalToolClient client,
+                        Consumer<Map<String, Object>> onThoughtStep,
+                        Consumer<CitationItem> onCitation,
+                        TraceHook traceHook) {
             this.client = client;
             this.onThoughtStep = onThoughtStep;
             this.onCitation = onCitation;
             this.callerContext = UserContextHolder.get();
+            this.traceHook = traceHook;
         }
 
         /**
@@ -144,6 +224,7 @@ public final class AgentRetrievalTools {
         public String webSearch(
                 @ToolParam(description = "搜索关键词或问题") String query) {
             String stepId = "web-" + UUID.randomUUID().toString().substring(0, 6);
+            OffsetDateTime startedAt = OffsetDateTime.now();
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
                     "type", "WEB",
@@ -153,6 +234,8 @@ public final class AgentRetrievalTools {
             try {
                 List<CitationItem> hits = UserContextHolder.runWith(callerContext, () -> client.searchWeb(query, 5));
                 hits.forEach(onCitation);
+                recordWebSpan("web_search", Map.of("query", query != null ? query : ""),
+                        Map.of("hitCount", hits.size()), startedAt, null);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
@@ -165,6 +248,8 @@ public final class AgentRetrievalTools {
                 return formatCitations(hits);
             } catch (Exception ex) {
                 LOG.warn("联网搜索工具调用失败: query={}, reason={}", query, ex.getMessage());
+                recordWebSpan("web_search", Map.of("query", query != null ? query : ""),
+                        Map.of(), startedAt, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
@@ -185,6 +270,7 @@ public final class AgentRetrievalTools {
         public String webFetch(
                 @ToolParam(description = "需要抓取的完整 http/https 网页链接") String url) {
             String stepId = "fetch-" + UUID.randomUUID().toString().substring(0, 6);
+            OffsetDateTime startedAt = OffsetDateTime.now();
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
                     "type", "WEB",
@@ -193,15 +279,20 @@ public final class AgentRetrievalTools {
             ));
             try {
                 Map<String, Object> result = UserContextHolder.runWith(callerContext, () -> client.fetchWeb(url, 4000));
+                String content = String.valueOf(result.getOrDefault("content", "未能提取到有效正文"));
+                recordWebSpan("web_fetch", Map.of("url", url != null ? url : ""),
+                        Map.of("contentLength", content.length()), startedAt, null);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
                         "title", "网页正文提取完成",
                         "status", "SUCCESS"
                 ));
-                return String.valueOf(result.getOrDefault("content", "未能提取到有效正文"));
+                return content;
             } catch (Exception ex) {
                 LOG.warn("网页抓取工具调用失败: url={}, reason={}", url, ex.getMessage());
+                recordWebSpan("web_fetch", Map.of("url", url != null ? url : ""),
+                        Map.of(), startedAt, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
                         "type", "WEB",
@@ -210,6 +301,27 @@ public final class AgentRetrievalTools {
                 ));
                 return "网页正文提取暂不可用，请稍后重试。";
             }
+        }
+
+        private void recordWebSpan(String toolName, Map<String, Object> input, Map<String, Object> output,
+                                   OffsetDateTime startedAt, String errorMsg) {
+            if (traceHook == null || traceHook.recorder() == null) {
+                return;
+            }
+            OffsetDateTime endedAt = OffsetDateTime.now();
+            long durationMs = Math.max(0L, endedAt.toInstant().toEpochMilli() - startedAt.toInstant().toEpochMilli());
+            traceHook.recorder().recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, traceHook.runId(), traceHook.traceId(),
+                    traceHook.tenantId(), traceHook.orgId(),
+                    TraceSpanType.TOOL_CALL,
+                    "联网工具: " + toolName,
+                    errorMsg == null ? TraceStatus.SUCCESS : TraceStatus.ERROR,
+                    startedAt, endedAt, durationMs, null,
+                    null, null, 0L, 0L, 0L, BigDecimal.ZERO,
+                    toolName, false, null,
+                    errorMsg != null ? "WEB_TOOL_ERROR" : null, errorMsg,
+                    input, output, Map.of("category", "WEB")
+            ));
         }
     }
 

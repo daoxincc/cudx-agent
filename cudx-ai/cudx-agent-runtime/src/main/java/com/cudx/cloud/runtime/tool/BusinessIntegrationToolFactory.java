@@ -16,16 +16,21 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.runtime.enums.TraceSpanType;
+import com.cudx.cloud.runtime.enums.TraceStatus;
+import com.cudx.cloud.runtime.trace.AgentTraceRecorder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.DefaultToolDefinition;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,6 +60,7 @@ public class BusinessIntegrationToolFactory {
     private final AuditReporter auditReporter;
     private final ObjectMapper objectMapper;
     private final ToolExecutionGuard toolExecutionGuard;
+    private final AgentTraceRecorder traceRecorder;
 
     /**
      * 兼容构造方法（默认使用本地幂等与审批守护器，供单元测试直接实例化）。
@@ -64,18 +70,30 @@ public class BusinessIntegrationToolFactory {
                                           AuditReporter auditReporter,
                                           ObjectMapper objectMapper) {
         this(integrationClient, agentAppInternalClient, auditReporter, objectMapper,
-                ToolExecutionGuard.localDefault(objectMapper));
+                ToolExecutionGuard.localDefault(objectMapper), null);
     }
 
     /**
-     * Spring 自动装配构造方法，注入工具幂等与高危审批守护器。
+     * 兼容五参构造方法（供单元测试使用）。
+     */
+    public BusinessIntegrationToolFactory(IntegrationClient integrationClient,
+                                          AgentAppInternalClient agentAppInternalClient,
+                                          AuditReporter auditReporter,
+                                          ObjectMapper objectMapper,
+                                          ToolExecutionGuard toolExecutionGuard) {
+        this(integrationClient, agentAppInternalClient, auditReporter, objectMapper, toolExecutionGuard, null);
+    }
+
+    /**
+     * Spring 自动装配构造方法，注入工具幂等与高危审批守护器及 Trace 采集器。
      */
     @Autowired
     public BusinessIntegrationToolFactory(IntegrationClient integrationClient,
                                           AgentAppInternalClient agentAppInternalClient,
                                           AuditReporter auditReporter,
                                           ObjectMapper objectMapper,
-                                          ToolExecutionGuard toolExecutionGuard) {
+                                          ToolExecutionGuard toolExecutionGuard,
+                                          ObjectProvider<AgentTraceRecorder> traceRecorderProvider) {
         this.integrationClient = integrationClient;
         this.agentAppInternalClient = agentAppInternalClient;
         this.auditReporter = auditReporter;
@@ -83,6 +101,9 @@ public class BusinessIntegrationToolFactory {
         this.toolExecutionGuard = toolExecutionGuard != null
                 ? toolExecutionGuard
                 : ToolExecutionGuard.localDefault(objectMapper);
+        this.traceRecorder = traceRecorderProvider != null && traceRecorderProvider.getIfAvailable() != null
+                ? traceRecorderProvider.getIfAvailable()
+                : AgentTraceRecorder.noop(objectMapper);
     }
 
     /**
@@ -208,7 +229,8 @@ public class BusinessIntegrationToolFactory {
                                        String toolInput,
                                        ToolBuildContext ctx) {
         String stepId = "biz-tool-" + UUID.randomUUID().toString().substring(0, 6);
-        long startMs = System.currentTimeMillis();
+        OffsetDateTime startedAt = OffsetDateTime.now();
+        long startMs = startedAt.toInstant().toEpochMilli();
         emitStep(ctx.onThoughtStep(), Map.of(
                 "stepId", stepId,
                 "type", "TOOL",
@@ -225,6 +247,9 @@ public class BusinessIntegrationToolFactory {
                         ctx.tenantId(), ctx.runId(), ctx.sessionId(), ctx.actorId(),
                         ep.endpointCode(), ep.endpointName(), ep.httpMethod(), params
                 ));
+        if (guard.hitlMeta() != null) {
+            recordHitlSpan(ctx, ep, params, guard.hitlMeta());
+        }
         if (!guard.shouldExecute()) {
             long durationMs = System.currentTimeMillis() - startMs;
             String shortCircuit = guard.shortCircuitOutput();
@@ -237,6 +262,10 @@ public class BusinessIntegrationToolFactory {
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), true, durationMs, truncate(shortCircuit, 300)));
             reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, shortCircuit, true, durationMs, riskLevel, null));
+            TraceStatus spanStatus = guard.idempotentHit() ? TraceStatus.SUCCESS : TraceStatus.BLOCKED;
+            recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, params, shortCircuit, spanStatus,
+                    startedAt, durationMs, guard.idempotentHit(), guard.idempotentHit() ? null : "TOOL_BLOCKED",
+                    guard.idempotentHit() ? null : shortCircuit));
             return shortCircuit;
         }
 
@@ -269,8 +298,11 @@ public class BusinessIntegrationToolFactory {
             ));
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), ok, durationMs, truncate(formattedOutput, 300)));
-            reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, formattedOutput, ok, durationMs, riskLevel,
-                    ok ? null : (data != null ? data.errorMessage() : "业务接口未返回有效响应")));
+            String errMessage = ok ? null : (data != null ? data.errorMessage() : "业务接口未返回有效响应");
+            reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, formattedOutput, ok, durationMs, riskLevel, errMessage));
+            recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, params, formattedOutput,
+                    ok ? TraceStatus.SUCCESS : TraceStatus.ERROR, startedAt, durationMs, false,
+                    ok ? null : "INTEGRATION_ERROR", errMessage));
             return formattedOutput;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - startMs;
@@ -287,8 +319,72 @@ public class BusinessIntegrationToolFactory {
                     ep.endpointCode(), false, durationMs, truncate(errMsg, 300)));
             reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, null, false, durationMs,
                     AuditRiskLevel.HIGH, errMsg));
+            recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, params, null, TraceStatus.ERROR,
+                    startedAt, durationMs, false, "TOOL_EXCEPTION", errMsg));
             return "业务接口「" + ep.endpointName() + "」调用失败，请稍后重试或联系管理员检查接口状态";
         }
+    }
+
+    /** 工具 Span 记录命令对象。 */
+    private record ToolSpanCommand(
+            ToolBuildContext ctx,
+            IntegrationEndpointSummary ep,
+            String toolName,
+            Map<String, Object> params,
+            String outputText,
+            TraceStatus status,
+            OffsetDateTime startedAt,
+            long durationMs,
+            boolean idempotentHit,
+            String errorCode,
+            String errorMessage
+    ) {}
+
+    /** 记录工具调用层级化 Span。 */
+    private void recordToolSpan(ToolSpanCommand cmd) {
+        UserContext user = UserContextHolder.get();
+        UUID orgId = user != null ? user.activeOrgUuid() : null;
+        traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                null, null, cmd.ctx().runId(), cmd.ctx().traceId(),
+                cmd.ctx().tenantId(), orgId,
+                TraceSpanType.TOOL_CALL,
+                "业务工具: " + cmd.ep().endpointName(),
+                cmd.status(),
+                cmd.startedAt(), OffsetDateTime.now(), cmd.durationMs(), null,
+                null, null, 0L, 0L, 0L, BigDecimal.ZERO,
+                cmd.ep().endpointCode(), cmd.idempotentHit(), null,
+                cmd.errorCode(), cmd.errorMessage(),
+                cmd.params(),
+                cmd.outputText() != null ? Map.of("result", cmd.outputText()) : Map.of(),
+                Map.of("toolName", cmd.toolName(), "systemCode", String.valueOf(cmd.ep().systemCode()),
+                        "httpMethod", String.valueOf(cmd.ep().httpMethod()))
+        ));
+    }
+
+    /** 记录高危工具 HITL 人工审批 Span。 */
+    private void recordHitlSpan(ToolBuildContext ctx, IntegrationEndpointSummary ep,
+                                Map<String, Object> params, ToolExecutionGuard.HitlTraceMeta meta) {
+        UserContext user = UserContextHolder.get();
+        UUID orgId = user != null ? user.activeOrgUuid() : null;
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("approved", meta.approved());
+        output.put("operator", meta.operator() != null ? meta.operator() : "");
+        output.put("reason", meta.reason() != null ? meta.reason() : "");
+        output.put("waitMs", meta.waitMs());
+        traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                null, null, ctx.runId(), ctx.traceId(),
+                ctx.tenantId(), orgId,
+                TraceSpanType.HITL_APPROVAL,
+                "人工审批: " + ep.endpointName(),
+                meta.approved() ? TraceStatus.SUCCESS : TraceStatus.BLOCKED,
+                meta.startedAt(), meta.endedAt(), meta.waitMs(), null,
+                null, null, 0L, 0L, 0L, BigDecimal.ZERO,
+                ep.endpointCode(), false, null,
+                meta.approved() ? null : "HITL_REJECTED",
+                meta.approved() ? null : meta.reason(),
+                params, output,
+                Map.of("httpMethod", String.valueOf(ep.httpMethod()))
+        ));
     }
 
     /** 业务工具调用审计上报参数对象。 */
