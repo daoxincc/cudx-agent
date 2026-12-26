@@ -145,7 +145,8 @@ defineExpose({ reload, removeAndReload, loading })
 .dict-left-pane {
   width: 400px;
   min-width: 340px;
-  flex-shrink: 0;
+  flex: 1;
+  min-height: 0;
 }
 
 .dict-type-cell {
