@@ -104,7 +104,7 @@ public record KbRetrievalConfig(
         if (rerankTopN != null && rerankTopN > 0) {
             return Math.max(safeTopK, Math.min(rerankTopN, RagConstants.MAX_RERANK_TOP_N));
         }
-        int autoPool = Math.max(safeTopK * RagConstants.CANDIDATE_POOL_MULTIPLIER, RagConstants.MIN_CANDIDATE_LIMIT);
+        int autoPool = Math.max(safeTopK * RagConstants.AUTO_RERANK_POOL_MULTIPLIER, RagConstants.MIN_CANDIDATE_LIMIT);
         return Math.min(autoPool, RagConstants.MAX_RERANK_TOP_N);
     }
 

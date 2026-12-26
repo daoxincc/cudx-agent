@@ -57,10 +57,14 @@ public final class RagConstants {
     public static final double SHORT_QUERY_RERANK_ADAPT_MAX_THRESHOLD = 0.30;
     /** 精排短词动态阈值平滑衰减系数 */
     public static final double SHORT_QUERY_RERANK_DECAY_FACTOR = 0.5;
-    /** 短词/编号查询路由后的默认语义向量权重（适当向关键词倾斜） */
-    public static final double SHORT_KEYWORD_VECTOR_WEIGHT = 0.55;
-    /** 短词/编号查询路由后的默认词法关键词权重 */
-    public static final double SHORT_KEYWORD_LEXICAL_WEIGHT = 0.45;
+    /** 自然语言短词查询路由后的默认语义向量权重（语义主导，防止大库词法噪声挤出正例） */
+    public static final double SHORT_KEYWORD_VECTOR_WEIGHT = 0.72;
+    /** 自然语言短词查询路由后的默认词法关键词权重 */
+    public static final double SHORT_KEYWORD_LEXICAL_WEIGHT = 0.28;
+    /** 精确编码/标识符查询路由后的默认语义向量权重（强字面精确匹配倾斜） */
+    public static final double CODE_KEYWORD_VECTOR_WEIGHT = 0.55;
+    /** 精确编码/标识符查询路由后的默认词法关键词权重 */
+    public static final double CODE_KEYWORD_LEXICAL_WEIGHT = 0.45;
     /** 判定为非问答长文本（续写/摘要/查重）的最小字符长度 */
     public static final int NON_QA_LONG_PASSAGE_MIN_CHARS = 140;
     /** 触发复合多跳问题拆解的最小查询字符长度 */
@@ -90,10 +94,12 @@ public final class RagConstants {
     public static final int DEFAULT_RERANK_TOP_N = 20;
     /** 允许的最大精排候选池上限（Rerank TopN） */
     public static final int MAX_RERANK_TOP_N = 50;
+    /** 默认自动精排候选池倍率（与粗召回池解耦，避免盲目放大精排池增加 GPU 延迟） */
+    public static final int AUTO_RERANK_POOL_MULTIPLIER = 3;
     /** 召回候选池最小条数 */
     public static final int MIN_CANDIDATE_LIMIT = 12;
-    /** 召回候选池倍率 */
-    public static final int CANDIDATE_POOL_MULTIPLIER = 3;
+    /** 单路粗召回候选池倍率（放宽单路粗召回上限以提升万级大库高难查询覆盖率，不增加精排池成本） */
+    public static final int CANDIDATE_POOL_MULTIPLIER = 5;
     /** 默认邻接窗口扩展半径（0 表示关闭，1 表示前后各扩展 1 个相邻切片） */
     public static final int DEFAULT_ADJACENT_WINDOW = 0;
     /** 邻接窗口最大扩展半径 */

@@ -7,6 +7,8 @@ import com.cudx.cloud.retrieval.chunker.ChunkingStrategy;
 import com.cudx.cloud.retrieval.chunker.FixedWindowChunkingStrategy;
 import com.cudx.cloud.retrieval.chunker.ParagraphChunkingStrategy;
 import com.cudx.cloud.retrieval.client.EmbeddingClient;
+import com.cudx.cloud.retrieval.client.RerankClient;
+import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.enricher.BreadcrumbPrefixEnricher;
 import com.cudx.cloud.retrieval.enricher.ChunkEnricher;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
@@ -366,6 +368,54 @@ class RetrieverAndPipelineTest {
         assertEquals(1, caps.get("retrievers").size());
         assertEquals(1, caps.get("fusionStrategies").size());
         assertEquals(1, caps.get("postProcessors").size());
+    }
+
+    @Test
+    void shouldSkipZeroWeightChannelInRetrievalPipeline() {
+        Retriever vecRetriever = mock(Retriever.class);
+        Retriever lexRetriever = mock(Retriever.class);
+        when(vecRetriever.channelCode()).thenReturn(RagConstants.CHANNEL_VECTOR);
+        when(lexRetriever.channelCode()).thenReturn(RagConstants.CHANNEL_LEXICAL);
+
+        ScoredChunk c1 = new ScoredChunk();
+        c1.setChunkId("c1");
+        c1.setDocId("d1");
+        c1.setVectorScore(0.92);
+        c1.setKeywordScore(0.88);
+        when(vecRetriever.retrieve(any())).thenReturn(new Retriever.RetrievalChannelResult(
+                RagConstants.CHANNEL_VECTOR, List.of(c1), 10L, Map.of("embedMs", 5L, "vectorMs", 5L)));
+        when(lexRetriever.retrieve(any())).thenReturn(new Retriever.RetrievalChannelResult(
+                RagConstants.CHANNEL_LEXICAL, List.of(c1), 12L, Map.of("keywordMs", 12L)));
+
+        RetrievalPipeline pipeline = new RetrievalPipeline(
+                List.of(vecRetriever, lexRetriever),
+                new WeightedRrfFusionStrategy(),
+                mock(RerankClient.class),
+                List.of()
+        );
+        try {
+            // 纯向量模式（keywordWeight=0）：必须跳过词法召回器
+            RetrievalContext vecOnlyCtx = new RetrievalContext(
+                    sampleUser(), "测试纯向量", List.of(), List.of(), null, Map.of(),
+                    new KbRetrievalConfig(1.0, 0.0, 0.0, 0, false), 5, 25, false, null, null
+            );
+            RetrievalPipeline.RetrievalResult vecRes = pipeline.execute(vecOnlyCtx);
+            assertEquals(1, vecRes.hits().size());
+            verify(vecRetriever, times(1)).retrieve(any());
+            verify(lexRetriever, times(0)).retrieve(any());
+
+            // 纯词法模式（vectorWeight=0）：必须跳过向量召回器
+            RetrievalContext kwOnlyCtx = new RetrievalContext(
+                    sampleUser(), "测试纯词法", List.of(), List.of(), null, Map.of(),
+                    new KbRetrievalConfig(0.0, 1.0, 0.0, 0, false), 5, 25, false, null, null
+            );
+            RetrievalPipeline.RetrievalResult kwRes = pipeline.execute(kwOnlyCtx);
+            assertEquals(1, kwRes.hits().size());
+            verify(vecRetriever, times(1)).retrieve(any());
+            verify(lexRetriever, times(1)).retrieve(any());
+        } finally {
+            pipeline.shutdown();
+        }
     }
 
     private Map<String, Object> chunkRow(String chunkId, String docId, String fileName, int idx, String content, double vecScore) {

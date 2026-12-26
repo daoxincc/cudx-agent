@@ -52,20 +52,25 @@ public class LightweightQueryRouter implements QueryRouter {
             return new QueryRoutePlan(QueryIntent.STANDARD_QA, List.of(""), vecW, kwW, false, "空查询保持默认配置");
         }
 
-        // 1. 极短词或精确编码/标识符查询
+        // 1. 精确编码/标识符或自然语言极短词查询（编码强词法倾斜，自然语言短词保持语义主导防大库词法噪声）
         int effectiveChars = countEffectiveChars(rawQuery);
-        boolean isShortOrCode = effectiveChars <= RagConstants.SHORT_QUERY_MAX_EFFECTIVE_CHARS
-                || CODE_OR_MODEL_ID_PATTERN.matcher(rawQuery).matches();
-        if (isShortOrCode) {
-            double targetVec = singleChannelOverride ? vecW : RagConstants.SHORT_KEYWORD_VECTOR_WEIGHT;
-            double targetKw = singleChannelOverride ? kwW : RagConstants.SHORT_KEYWORD_LEXICAL_WEIGHT;
+        boolean isCodeOrId = CODE_OR_MODEL_ID_PATTERN.matcher(rawQuery).matches();
+        boolean isShortNatural = effectiveChars <= RagConstants.SHORT_QUERY_MAX_EFFECTIVE_CHARS;
+        if (isCodeOrId || isShortNatural) {
+            double defaultVec = isCodeOrId ? RagConstants.CODE_KEYWORD_VECTOR_WEIGHT : RagConstants.SHORT_KEYWORD_VECTOR_WEIGHT;
+            double defaultKw = isCodeOrId ? RagConstants.CODE_KEYWORD_LEXICAL_WEIGHT : RagConstants.SHORT_KEYWORD_LEXICAL_WEIGHT;
+            double targetVec = singleChannelOverride ? vecW : defaultVec;
+            double targetKw = singleChannelOverride ? kwW : defaultKw;
+            String reason = isCodeOrId
+                    ? "精确编码/标识符查询：已强化词法权重以提升字面精确命中"
+                    : "自然语言短词查询：采用语义主导与适度词法辅助权重以兼顾大库抗干扰";
             return new QueryRoutePlan(
                     QueryIntent.SHORT_KEYWORD,
                     List.of(rawQuery),
                     targetVec,
                     targetKw,
                     false,
-                    "短词/编码查询：已提升词法权重以强化精确匹配"
+                    reason
             );
         }
 

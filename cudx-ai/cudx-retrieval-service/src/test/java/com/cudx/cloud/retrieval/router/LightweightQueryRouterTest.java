@@ -20,11 +20,18 @@ class LightweightQueryRouterTest {
 
     @Test
     void shouldBoostLexicalWeightForShortKeywordAndCodeQueries() {
+        // 自然语言短词：语义主导 + 适度词法辅助
         QueryRouter.QueryRoutePlan plan = router.route(buildContext("无线耳机", KbRetrievalConfig.defaults()));
         assertThat(plan.intent()).isEqualTo(QueryIntent.SHORT_KEYWORD);
         assertThat(plan.effectiveVectorWeight()).isEqualTo(RagConstants.SHORT_KEYWORD_VECTOR_WEIGHT);
         assertThat(plan.effectiveKeywordWeight()).isEqualTo(RagConstants.SHORT_KEYWORD_LEXICAL_WEIGHT);
         assertThat(plan.skipRerank()).isFalse();
+
+        // 精确编码/标识符：强词法精确匹配倾斜
+        QueryRouter.QueryRoutePlan codePlan = router.route(buildContext("QB-9900", KbRetrievalConfig.defaults()));
+        assertThat(codePlan.intent()).isEqualTo(QueryIntent.SHORT_KEYWORD);
+        assertThat(codePlan.effectiveVectorWeight()).isEqualTo(RagConstants.CODE_KEYWORD_VECTOR_WEIGHT);
+        assertThat(codePlan.effectiveKeywordWeight()).isEqualTo(RagConstants.CODE_KEYWORD_LEXICAL_WEIGHT);
 
         // 显式纯向量单路消融时不得篡改权重
         QueryRouter.QueryRoutePlan vecOnly = router.route(

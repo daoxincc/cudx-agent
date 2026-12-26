@@ -164,11 +164,14 @@ public class RetrievalPipeline {
         List<String> recallQueries = (routePlan.subQueries() != null && !routePlan.subQueries().isEmpty())
                 ? routePlan.subQueries() : List.of(context.query());
 
-        // 1. 虚拟线程并行执行所有召回器（复合多跳时并发执行拆解后的多路子查询并按最高分合并）
+        // 1. 虚拟线程并行执行已启用的召回器（0 权重通道直接短路跳过，避免无效 IO 与向量计算开销）
         List<CompletableFuture<Retriever.RetrievalChannelResult>> futures = new ArrayList<>(retrievers.size() * recallQueries.size());
         for (String subQuery : recallQueries) {
             RetrievalContext subCtx = withSubQuery(context, subQuery, effectiveCfg);
             for (Retriever retriever : retrievers) {
+                if (isChannelDisabled(retriever.channelCode(), effectiveCfg)) {
+                    continue;
+                }
                 futures.add(CompletableFuture.supplyAsync(
                         UserContextHolder.wrapSupplier(() -> retriever.retrieve(subCtx)),
                         retrievalExecutor
@@ -416,6 +419,17 @@ public class RetrievalPipeline {
             ));
         }
         return traces;
+    }
+
+    /** 判断指定召回通道在当前生效配置下是否已通过 0 权重显式禁用。 */
+    private boolean isChannelDisabled(String channelCode, KbRetrievalConfig cfg) {
+        if (RagConstants.CHANNEL_VECTOR.equals(channelCode)) {
+            return cfg.resolvedVectorWeight() <= 0.0;
+        }
+        if (RagConstants.CHANNEL_LEXICAL.equals(channelCode)) {
+            return cfg.resolvedKeywordWeight() <= 0.0;
+        }
+        return false;
     }
 
     /** 派生携带指定子查询与路由后检索配置的上下文副本。 */
