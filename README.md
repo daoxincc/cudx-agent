@@ -62,7 +62,7 @@ flowchart LR
 
 ## RAG 评测表现
 
-在三大公开权威基准（1,532 篇/段多领域语料、314 道正负评测题，纯 HTTP 黑盒测试）下综合均分 **`97.58 / 100`（全部 S+）**：
+在三大公开权威基准（1,532 篇/段多领域语料、314 道正负评测题，纯 HTTP 黑盒测试）下综合均分 **`97.58 / 100`（全部 S+）**，并已完成 **5K → 50K（56,936 切片，48× 强干扰）** 大规模扩容压测与针对性调优复测：
 
 | 评测基准 | 得分 / 评级 | 核心指标 |
 | :--- | :---: | :--- |
@@ -70,7 +70,7 @@ flowchart LR
 | **[FlagEmbedding C-MTEB](https://github.com/FlagOpen/FlagEmbedding/tree/master/C_MTEB)**（中文 8 大垂类） | **95.78 / S+** | `NDCG@10=92.66%`、`Hit@5=97.50%`、OOD 100% 拒识 |
 | **[IAAR-Shanghai CRUD-RAG](https://github.com/IAAR-Shanghai/CRUD_RAG)**（新闻多跳 + CRUD） | **99.12 / S+** | `NDCG@10=99.40%`、`Hit@1=99.17%`、多跳 `Full-Recall@10=100%` |
 | **CRUD-RAG 5K 强干扰扩容实测**（5,000 篇 / 8,690 切片） | **切片级归因复测** | `Hit@1=100%`、`MRR@10=1.0000`、`Recall@10=98.00%`、`NDCG@10=97.25%`、`P50=901ms`（两阶段词法检索提速 7.5×） |
-| **C-MTEB 50K 大规模压测**（50,000 篇 / 56,936 切片） | **48× 强干扰实测** | `Full+Rerank` `NDCG@10=75.96%`、`Recall@10=84.48%`、`DuRetrieval=96.29%`、`Vector Only P95=88ms`（0 权重门控提速 6.9×） |
+| **C-MTEB 50K 大规模压测**（50,000 篇 / 56,936 切片） | **48× 强干扰复测** | `Full+Rerank` `NDCG@10=75.96%`、`Recall@10=84.48%`、`Hit@5=83.33%`、`DuRetrieval=96.38%`；推荐 `TH=0.10` 稳态 `P50=623ms` / `OOD 拒识=93.75%`；`Vector Only P95=88ms`（0 权重门控提速 6.9×） |
 
 > 完整 50K 大规模压测分析见 [RAG 评测报告（V4）](docs/RAG_EVALUATION_REPORT_V4.md)；万级扩容、Top-20 错误归因与延迟优化见 [RAG 评测报告（V3）](docs/RAG_EVALUATION_REPORT_V3.md)；三大公开基准消融与 GPU 并发压测见 [RAG 综合评测报告（V2）](docs/RAG_EVALUATION_REPORT_V2.md)。
 
