@@ -47,7 +47,8 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
-import org.springframework.web.server.ResponseStatusException;
+import com.cudx.cloud.auth.enums.AuthErrorCode;
+import com.cudx.cloud.common.exception.BusinessException;
 
 import java.security.Principal;
 import java.time.Duration;
@@ -153,7 +154,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     @Override
     public OAuth2LoginResponse login(String username, String password) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入用户名和密码");
+            // 请输入用户名和密码
+            throw BusinessException.of(AuthErrorCode.CREDENTIALS_REQUIRED);
         }
         String trimmedUsername = username.trim();
         if (SecurityBaselineValidator.isProdEnvironment(environment)) {
@@ -162,23 +164,25 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
                         TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
                         LoginAuditEventType.LOGIN, AuditStatus.FAILED, "生产环境已禁止演示账号登录"
                 ));
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境已禁止使用内置演示账号登录，请使用正式分配账号");
+                // 生产环境已禁止使用内置演示账号登录，请使用正式分配账号
+                throw BusinessException.of(AuthErrorCode.DEMO_ACCOUNT_FORBIDDEN_IN_PROD);
             }
             if (SecurityBaselineValidator.DEMO_DEFAULT_PASSWORDS.contains(password)) {
                 reportLoginEvent(new LoginAuditPayload(
                         TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
                         LoginAuditEventType.LOGIN, AuditStatus.FAILED, "生产环境禁止使用默认演示密码"
                 ));
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境禁止使用默认演示密码登录，请先重置为高强度密码");
+                // 生产环境禁止使用默认演示密码登录，请先重置为高强度密码
+                throw BusinessException.of(AuthErrorCode.DEMO_PASSWORD_FORBIDDEN_IN_PROD);
             }
         }
         CudxUserDetails user;
         try {
             user = loadActiveUser(trimmedUsername);
-        } catch (ResponseStatusException ex) {
+        } catch (BusinessException ex) {
             reportLoginEvent(new LoginAuditPayload(
                     TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
-                    LoginAuditEventType.LOGIN, AuditStatus.FAILED, ex.getReason()
+                    LoginAuditEventType.LOGIN, AuditStatus.FAILED, ex.getMessage()
             ));
             throw ex;
         }
@@ -188,7 +192,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
                     user.getTenantId(), activeOrgUuid, user.getUserId(), user.getUsername(),
                     LoginAuditEventType.LOGIN, AuditStatus.FAILED, "用户名或密码错误"
             ));
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
+            // 用户名或密码错误
+            throw BusinessException.of(AuthErrorCode.INVALID_CREDENTIALS);
         }
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, user, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
@@ -217,19 +222,23 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     @Override
     public OAuth2LoginResponse switchOrg(SwitchOrgCommand cmd) {
         if (cmd == null || cmd.userId() == null || cmd.userId().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+            // 未登录
+            throw BusinessException.of(AuthErrorCode.NOT_LOGGED_IN);
         }
         if (cmd.targetOrgId() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目标组织不能为空");
+            // 目标组织不能为空
+            throw BusinessException.of(AuthErrorCode.TARGET_ORG_REQUIRED);
         }
         UUID userId = parseUuidOrNull(cmd.userId());
         if (userId == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "无效的用户身份");
+            // 无效的用户身份
+            throw BusinessException.of(AuthErrorCode.INVALID_USER_IDENTITY);
         }
 
         CudxUserDetails targetUser = userDetailsService.loadUserByIdAndOrg(userId, cmd.targetOrgId(), true);
         if (!targetUser.isEnabled()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
+            // 该账号已被禁用，请联系管理员
+            throw BusinessException.of(AuthErrorCode.ACCOUNT_DISABLED);
         }
 
         // 立即撤销旧会话与旧刷新令牌（内部撤销不重复记 LOGOUT，由后续 SWITCH_ORG 统一记录）
@@ -262,15 +271,18 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     @Override
     public OAuth2TokenResponse refresh(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "缺少刷新令牌");
+            // 缺少刷新令牌
+            throw BusinessException.of(AuthErrorCode.REFRESH_TOKEN_MISSING);
         }
         OAuth2Authorization existing = authorizationService.findByToken(refreshToken.trim(), OAuth2TokenType.REFRESH_TOKEN);
         if (existing == null || existing.getRefreshToken() == null || !existing.getRefreshToken().isActive()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "刷新令牌无效或已过期，请重新登录");
+            // 刷新令牌无效或已过期，请重新登录
+            throw BusinessException.of(AuthErrorCode.REFRESH_TOKEN_INVALID);
         }
         RegisteredClient client = clientRepository.findById(existing.getRegisteredClientId());
         if (client == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "OAuth2 客户端不存在或已禁用");
+            // 认证客户端不存在或已禁用
+            throw BusinessException.of(AuthErrorCode.CLIENT_NOT_FOUND_OR_DISABLED);
         }
 
         // 保留当前会话的激活组织 ID，并从系统服务重新拉取该组织的最新角色/功能权限/数据权限
@@ -452,7 +464,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         if (preservedUserId != null) {
             CudxUserDetails user = userDetailsService.loadUserByIdAndOrg(preservedUserId, preservedOrgId, false);
             if (!user.isEnabled()) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
+                // 该账号已被禁用，请联系管理员
+                throw BusinessException.of(AuthErrorCode.ACCOUNT_DISABLED);
             }
             return user;
         }
@@ -481,10 +494,12 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         try {
             user = (CudxUserDetails) userDetailsService.loadUserByUsername(username);
         } catch (UsernameNotFoundException ex) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
+            // 用户名或密码错误
+            throw BusinessException.of(AuthErrorCode.INVALID_CREDENTIALS);
         }
         if (!user.isEnabled()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
+            // 该账号已被禁用，请联系管理员
+            throw BusinessException.of(AuthErrorCode.ACCOUNT_DISABLED);
         }
         return user;
     }
@@ -497,8 +512,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     private RegisteredClient loadDefaultWebClient() {
         RegisteredClient client = clientRepository.findByClientId(defaultWebClientId);
         if (client == null) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
-                    "默认 OAuth2 客户端未配置: " + defaultWebClientId);
+            // 默认认证客户端未配置: {0}
+            throw BusinessException.of(AuthErrorCode.DEFAULT_CLIENT_NOT_CONFIGURED, defaultWebClientId);
         }
         return client;
     }
@@ -541,7 +556,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         OAuth2TokenContext accessCtx = ctxBuilder.tokenType(OAuth2TokenType.ACCESS_TOKEN).build();
         OAuth2Token generatedAccess = tokenGenerator.generate(accessCtx);
         if (generatedAccess == null) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "OAuth2 访问令牌签发失败");
+            // 访问令牌签发失败
+            throw BusinessException.of(AuthErrorCode.ACCESS_TOKEN_ISSUE_FAILED);
         }
 
         OAuth2AccessToken accessToken = new OAuth2AccessToken(

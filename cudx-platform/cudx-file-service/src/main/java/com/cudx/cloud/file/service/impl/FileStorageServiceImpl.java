@@ -9,6 +9,7 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.audit.context.DataChangeAuditContext;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.file.enums.FileErrorCode;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
@@ -148,7 +149,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     @DataChangeAudit("上传文件至对象存储")
     public FileObjectVO upload(MultipartFile file, FileUploadCommand command) {
         if (file == null || file.isEmpty()) {
-            throw BusinessException.badRequest("上传文件不能为空");
+            // 上传文件不能为空
+            throw BusinessException.of(FileErrorCode.FILE_EMPTY);
         }
         String originalName = sanitizeFilename(file.getOriginalFilename());
         String extension = extractExtension(originalName);
@@ -185,7 +187,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             throw ex;
         } catch (Exception ex) {
             log.error("MinIO upload failed: bucket={}, objectKey={}, originalName={}", bucket, objectKey, originalName, ex);
-            throw new BusinessException(500, 500, "文件上传至对象存储失败: " + ex.getMessage());
+            // 文件上传失败: {0}
+            throw BusinessException.of(FileErrorCode.UPLOAD_FAILED, ex.getMessage());
         }
 
         UserContext user = UserContextHolder.get();
@@ -222,7 +225,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     @Transactional(rollbackFor = Exception.class)
     public PresignUploadResponse createPresignedUpload(PresignUploadRequest request) {
         if (request == null || StrUtil.isBlank(request.originalName())) {
-            throw BusinessException.badRequest("原始文件名不能为空");
+            // 原始文件名不能为空
+            throw BusinessException.of(FileErrorCode.ORIGINAL_NAME_REQUIRED);
         }
         String originalName = sanitizeFilename(request.originalName());
         String extension = extractExtension(originalName);
@@ -281,7 +285,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             );
         } catch (Exception ex) {
             log.error("MinIO presign PUT failed: bucket={}, objectKey={}", bucket, objectKey, ex);
-            throw new BusinessException(500, 500, "生成预签名上传地址失败: " + ex.getMessage());
+            // 生成预签名上传地址失败: {0}
+            throw BusinessException.of(FileErrorCode.PRESIGN_UPLOAD_FAILED, ex.getMessage());
         }
 
         UserContext user = UserContextHolder.get();
@@ -341,7 +346,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         } catch (Exception ex) {
             log.warn("MinIO statObject failed during confirm: fileId={}, bucket={}, objectKey={}",
                     fileId, entity.getBucketName(), entity.getObjectKey(), ex);
-            throw BusinessException.badRequest("未在对象存储中检测到已上传的文件，请先完成直传后再确认");
+            // 未检测到已上传的文件，请先完成上传后再确认
+            throw BusinessException.of(FileErrorCode.UPLOAD_NOT_FOUND_IN_STORAGE);
         }
     }
 
@@ -365,7 +371,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             return new PresignDownloadResponse(entity.getId(), entity.getOriginalName(), url, expiry);
         } catch (Exception ex) {
             log.error("MinIO presign GET failed: fileId={}, objectKey={}", fileId, entity.getObjectKey(), ex);
-            throw new BusinessException(500, 500, "生成预签名下载链接失败: " + ex.getMessage());
+            // 生成预签名下载链接失败: {0}
+            throw BusinessException.of(FileErrorCode.PRESIGN_DOWNLOAD_FAILED, ex.getMessage());
         }
     }
 
@@ -378,7 +385,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         ensureReady(entity);
         StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
         if (redis == null) {
-            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+            // 临时分享服务暂不可用，请稍后重试
+            throw BusinessException.of(FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
         }
         int ttlSeconds = normalizeExpiry(expirySeconds);
         byte[] randomBytes = new byte[SHARE_TICKET_BYTES];
@@ -389,7 +397,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             redis.opsForValue().set(SHARE_REDIS_KEY_PREFIX + ticket, payload, Duration.ofSeconds(ttlSeconds));
         } catch (Exception ex) {
             log.warn("Failed to persist temporary share ticket for fileId={}: {}", fileId, ex.getMessage());
-            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+            // 临时分享服务暂不可用，请稍后重试
+            throw BusinessException.of(FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
         }
         OffsetDateTime expiresAt = OffsetDateTime.now().plusSeconds(ttlSeconds);
         return new FileShareLinkResponse(
@@ -407,32 +416,38 @@ public class FileStorageServiceImpl implements FileStorageService {
     @Override
     public FileDownloadStream downloadSharedStream(String ticket) {
         if (StrUtil.isBlank(ticket) || !SAFE_TICKET_PATTERN.matcher(ticket.trim()).matches()) {
-            throw BusinessException.notFound("分享链接无效或已过期");
+            // 分享链接无效或已过期
+            throw BusinessException.of(FileErrorCode.SHARE_LINK_INVALID);
         }
         StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
         if (redis == null) {
-            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+            // 临时分享服务暂不可用，请稍后重试
+            throw BusinessException.of(FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
         }
         String payload;
         try {
             payload = redis.opsForValue().get(SHARE_REDIS_KEY_PREFIX + ticket.trim());
         } catch (Exception ex) {
             log.warn("Failed to lookup temporary share ticket: {}", ex.getMessage());
-            throw new BusinessException(503, 503, "临时分享服务暂不可用，请稍后重试");
+            // 临时分享服务暂不可用，请稍后重试
+            throw BusinessException.of(FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
         }
         if (StrUtil.isBlank(payload)) {
-            throw BusinessException.notFound("分享链接不存在或已过期");
+            // 分享链接不存在或已过期
+            throw BusinessException.of(FileErrorCode.SHARE_LINK_NOT_FOUND);
         }
         int sep = payload.lastIndexOf(':');
         if (sep <= 0 || sep >= payload.length() - 1) {
-            throw BusinessException.notFound("分享链接无效或已过期");
+            // 分享链接无效或已过期
+            throw BusinessException.of(FileErrorCode.SHARE_LINK_INVALID);
         }
         String tenantId = payload.substring(0, sep);
         UUID fileId;
         try {
             fileId = UUID.fromString(payload.substring(sep + 1));
         } catch (IllegalArgumentException ex) {
-            throw BusinessException.notFound("分享链接无效或已过期");
+            // 分享链接无效或已过期
+            throw BusinessException.of(FileErrorCode.SHARE_LINK_INVALID);
         }
         FileObjectEntity entity = fileObjectMapper.selectOne(
                 new LambdaQueryWrapper<FileObjectEntity>()
@@ -442,7 +457,8 @@ public class FileStorageServiceImpl implements FileStorageService {
                         .eq(FileObjectEntity::getDeleted, false)
         );
         if (entity == null) {
-            throw BusinessException.notFound("文件不存在或已被删除");
+            // 文件不存在或已被删除
+            throw BusinessException.of(FileErrorCode.FILE_NOT_FOUND_OR_DELETED);
         }
         return openMinioStream(entity);
     }
@@ -463,7 +479,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     @Override
     public FileDownloadStream downloadPublicStream(UUID fileId) {
         if (fileId == null) {
-            throw BusinessException.badRequest("文件 ID 不能为空");
+            // 文件 ID 不能为空
+            throw BusinessException.of(FileErrorCode.FILE_ID_REQUIRED);
         }
         FileObjectEntity entity = fileObjectMapper.selectOne(
                 new LambdaQueryWrapper<FileObjectEntity>()
@@ -473,7 +490,8 @@ public class FileStorageServiceImpl implements FileStorageService {
                         .eq(FileObjectEntity::getDeleted, false)
         );
         if (entity == null) {
-            throw BusinessException.notFound("公开文件不存在或无访问权限");
+            // 公开文件不存在或无访问权限
+            throw BusinessException.of(FileErrorCode.PUBLIC_FILE_NOT_FOUND);
         }
         return openMinioStream(entity);
     }
@@ -580,7 +598,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
             if (!exists) {
                 if (!minioProperties.isAutoCreateBucket()) {
-                    throw new BusinessException(500, 500, "对象存储桶不存在: " + bucket);
+                    // 存储桶不存在: {0}
+                    throw BusinessException.of(FileErrorCode.STORAGE_BUCKET_NOT_FOUND, bucket);
                 }
                 minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
                 log.info("Auto-created MinIO bucket: {}", bucket);
@@ -590,7 +609,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             throw ex;
         } catch (Exception ex) {
             log.error("MinIO bucket check/create failed: bucket={}", bucket, ex);
-            throw new BusinessException(500, 500, "连接对象存储失败: " + ex.getMessage());
+            // 连接文件存储服务失败: {0}
+            throw BusinessException.of(FileErrorCode.STORAGE_CONNECT_FAILED, ex.getMessage());
         }
     }
 
@@ -616,7 +636,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         } catch (Exception ex) {
             log.error("MinIO getObject failed: fileId={}, bucket={}, objectKey={}",
                     entity.getId(), entity.getBucketName(), entity.getObjectKey(), ex);
-            throw new BusinessException(500, 500, "从对象存储读取文件失败: " + ex.getMessage());
+            // 读取文件失败: {0}
+            throw BusinessException.of(FileErrorCode.READ_STORAGE_FAILED, ex.getMessage());
         }
     }
 
@@ -628,7 +649,8 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     private FileObjectEntity requireTenantFile(UUID fileId) {
         if (fileId == null) {
-            throw BusinessException.badRequest("文件 ID 不能为空");
+            // 文件 ID 不能为空
+            throw BusinessException.of(FileErrorCode.FILE_ID_REQUIRED);
         }
         String tenantId = resolveTenantId();
         FileObjectEntity entity = fileObjectMapper.selectOne(
@@ -638,7 +660,8 @@ public class FileStorageServiceImpl implements FileStorageService {
                         .eq(FileObjectEntity::getDeleted, false)
         );
         if (entity == null) {
-            throw BusinessException.notFound("文件不存在或无权访问");
+            // 文件不存在或无权访问
+            throw BusinessException.of(FileErrorCode.FILE_NOT_FOUND_OR_NO_ACCESS);
         }
         DataScopeValidator.assertCanAccess(entity.getOrgId(), entity.getUploaderId());
         return entity;
@@ -651,7 +674,8 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     private void ensureReady(FileObjectEntity entity) {
         if (!STATUS_READY.equals(entity.getUploadStatus())) {
-            throw BusinessException.badRequest("文件尚未完成上传确认，暂不可访问");
+            // 文件尚未完成上传确认，暂不可访问
+            throw BusinessException.of(FileErrorCode.FILE_NOT_READY);
         }
     }
 
@@ -664,7 +688,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     private void validateSizeAndExtension(long sizeBytes, String extension) {
         long maxBytes = minioProperties.getMaxFileSizeMb() * 1024L * 1024L;
         if (maxBytes > 0 && sizeBytes > maxBytes) {
-            throw BusinessException.badRequest("文件大小超过系统限制（最大 " + minioProperties.getMaxFileSizeMb() + " MB）");
+            // 文件大小超过系统限制（最大 {0} MB）
+            throw BusinessException.of(FileErrorCode.FILE_SIZE_EXCEEDED, minioProperties.getMaxFileSizeMb());
         }
         List<String> allowed = minioProperties.getAllowedExtensions();
         if (allowed != null && !allowed.isEmpty()) {
@@ -673,7 +698,8 @@ public class FileStorageServiceImpl implements FileStorageService {
                     .map(ext -> ext.trim().toLowerCase(Locale.ROOT))
                     .anyMatch(ext -> ext.equals(extension));
             if (!matched) {
-                throw BusinessException.badRequest("不支持的文件类型: ." + extension);
+                // 不支持的文件类型: .{0}
+                throw BusinessException.of(FileErrorCode.FILE_TYPE_NOT_SUPPORTED, extension);
             }
         }
     }
@@ -751,7 +777,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
         String upper = accessLevel.trim().toUpperCase(Locale.ROOT);
         if (!ACCESS_PUBLIC.equals(upper) && !ACCESS_PRIVATE.equals(upper)) {
-            throw BusinessException.badRequest("不支持的访问级别，仅支持 PUBLIC 或 PRIVATE");
+            // 不支持的访问级别，仅支持 PUBLIC 或 PRIVATE
+            throw BusinessException.of(FileErrorCode.ACCESS_LEVEL_NOT_SUPPORTED);
         }
         return upper;
     }

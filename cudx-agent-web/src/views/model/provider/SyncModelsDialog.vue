@@ -30,6 +30,7 @@ const onlyUnimported = ref(false)
 const tableRef = ref<TableInstance | null>(null)
 
 const dialogTitle = computed(() =>
+  // 同步模型 - {name} / 同步远程模型
   currentProvider.value ? t('agent.model.syncDialogTitleWithName', { name: currentProvider.value.name }) : t('agent.model.syncDialogTitle')
 )
 
@@ -80,6 +81,7 @@ async function fetchModels() {
     await nextTick()
     tableRef.value?.clearSelection()
   } catch (err: any) {
+    // 拉取远程模型列表失败
     showApiError(err, t('agent.model.fetchRemoteFailed'))
   } finally {
     loading.value = false
@@ -105,6 +107,7 @@ async function handleImport() {
     return
   }
   if (selectedMap.value.size === 0) {
+    // 请至少勾选一个未导入的模型
     return ElMessage.warning(t('agent.model.selectAtLeastOne'))
   }
   submitting.value = true
@@ -117,10 +120,12 @@ async function handleImport() {
       supportsThinking: item.modelType === 'CHAT' ? Boolean(item.supportsThinking) : false
     }))
     const imported = await modelApi.importModels(currentProvider.value.id, payload)
+    // 成功导入 {count} 个模型
     ElMessage.success(t('agent.model.importSuccess', { count: imported.length }))
     visible.value = false
     emit('submitted')
   } catch (err: any) {
+    // 批量导入模型失败
     showApiError(err, t('agent.model.importFailed'))
   } finally {
     submitting.value = false
@@ -134,6 +139,7 @@ defineExpose({ open })
   <CudxDialog v-model="visible" :title="dialogTitle" width="920px">
     <div class="sync-toolbar">
       <div class="sync-filters">
+        <!-- 搜索模型标识 / 归属方 -->
         <el-input
           v-model="keyword"
           :placeholder="t('agent.model.searchRemotePlaceholder')"
@@ -141,22 +147,27 @@ defineExpose({ open })
           style="width: 240px"
           :prefix-icon="Search"
         />
+        <!-- 全部用途 -->
         <BizDictSelect
           v-model="filterType"
           code="ai_model_type"
           :placeholder="t('agent.model.allPurposes')"
           style="width: 130px"
         />
+        <!-- 仅看未导入 -->
         <el-checkbox v-model="onlyUnimported">{{ t('agent.model.onlyUnimported') }}</el-checkbox>
       </div>
       <div class="sync-actions">
         <span class="sync-summary">
+          <!-- 共 {total} 个（已导入 {imported}，已勾选 {selected}） -->
           {{ t('agent.model.syncSummary', { total: remoteModels.length, imported: importedCount, selected: selectedCount }) }}
         </span>
+        <!-- 重新拉取 -->
         <el-button :icon="Refresh" :loading="loading" @click="fetchModels">{{ t('agent.model.refetch') }}</el-button>
       </div>
     </div>
 
+    <!-- 未发现可同步的远程模型 -->
     <el-table
       ref="tableRef"
       v-loading="loading"
@@ -168,12 +179,15 @@ defineExpose({ open })
       @selection-change="handleSelectionChange"
     >
       <el-table-column type="selection" width="48" :selectable="isRowSelectable" :reserve-selection="true" />
+      <!-- 模型标识 -->
       <el-table-column prop="modelName" :label="t('agent.model.colModelId')" min-width="220" show-overflow-tooltip />
+      <!-- 展示名称 -->
       <el-table-column :label="t('agent.model.colDisplayLabel')" min-width="180">
         <template #default="{ row }">
           <el-input v-model="row.displayName" size="small" :disabled="row.imported" />
         </template>
       </el-table-column>
+      <!-- 用途 -->
       <el-table-column :label="t('agent.model.colPurpose')" width="130">
         <template #default="{ row }">
           <BizDictSelect
@@ -185,6 +199,7 @@ defineExpose({ open })
           />
         </template>
       </el-table-column>
+      <!-- 工具调用 -->
       <el-table-column :label="t('agent.model.colToolCalling')" width="84" align="center">
         <template #default="{ row }">
           <el-checkbox
@@ -193,6 +208,7 @@ defineExpose({ open })
           />
         </template>
       </el-table-column>
+      <!-- 深度思考 -->
       <el-table-column :label="t('agent.model.colDeepThinking')" width="84" align="center">
         <template #default="{ row }">
           <el-checkbox
@@ -201,9 +217,11 @@ defineExpose({ open })
           />
         </template>
       </el-table-column>
+      <!-- 状态 -->
       <el-table-column :label="t('common.status')" width="90" align="center">
         <template #default="{ row }">
           <el-tag :type="row.imported ? 'info' : 'success'" size="small">
+            <!-- 已导入 / 未导入 -->
             {{ row.imported ? t('agent.model.imported') : t('agent.model.unimported') }}
           </el-tag>
         </template>
@@ -211,6 +229,7 @@ defineExpose({ open })
     </el-table>
 
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <el-button
         type="primary"
@@ -218,6 +237,7 @@ defineExpose({ open })
         :disabled="selectedCount === 0"
         @click="handleImport"
       >
+        <!-- 确认导入（{count}） -->
         {{ t('agent.model.confirmImport', { count: selectedCount }) }}
       </el-button>
     </template>

@@ -3,7 +3,9 @@ package com.cudx.cloud.system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -149,20 +151,24 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         String roleName = cmd.roleName();
         String description = cmd.description();
         if (rawRoleCode == null || rawRoleCode.isBlank()) {
-            throw new IllegalArgumentException("角色编码不能为空");
+            // 角色编码不能为空
+            throw BusinessException.of(SystemErrorCode.ROLE_CODE_REQUIRED);
         }
         if (roleName == null || roleName.isBlank()) {
-            throw new IllegalArgumentException("角色名称不能为空");
+            // 角色名称不能为空
+            throw BusinessException.of(SystemErrorCode.ROLE_NAME_REQUIRED);
         }
         String roleCode = rawRoleCode.trim().toUpperCase(Locale.ROOT);
         if (!roleCode.matches("^[A-Z0-9_-]{2,64}$")) {
-            throw new IllegalArgumentException("角色编码仅支持 2-64 位大写字母、数字、下划线或短横线");
+            // 角色编码仅支持 2-64 位大写字母、数字、下划线或短横线
+            throw BusinessException.of(SystemErrorCode.ROLE_CODE_INVALID);
         }
         Long dup = roleMapper.selectCount(
                 new LambdaQueryWrapper<SysRoleEntity>().eq(SysRoleEntity::getRoleCode, roleCode)
         );
         if (dup != null && dup > 0) {
-            throw new IllegalArgumentException("角色编码已存在: " + roleCode);
+            // 角色编码已存在: {0}
+            throw BusinessException.of(SystemErrorCode.ROLE_CODE_EXISTS, roleCode);
         }
 
         DataScopeType scope = (cmd.dataScope() != null && !cmd.dataScope().isBlank())
@@ -225,11 +231,13 @@ public class SystemRoleServiceImpl implements SystemRoleService {
                         .eq(SysRoleEntity::getRoleCode, roleCode)
         );
         if (role == null) {
-            throw new IllegalArgumentException("角色不存在: " + roleCode);
+            // 角色不存在: {0}
+            throw BusinessException.of(SystemErrorCode.ROLE_NOT_FOUND, roleCode);
         }
         DataScopeType scope = DataScopeType.fromString(dataScope);
         if (Boolean.TRUE.equals(role.getAdmin()) && scope != DataScopeType.ALL) {
-            throw new IllegalArgumentException("内置系统管理员角色的数据权限必须保持为 ALL");
+            // 内置系统管理员角色的数据权限必须保持为 ALL
+            throw BusinessException.of(SystemErrorCode.ROLE_BUILTIN_ADMIN_SCOPE_LOCKED);
         }
         OffsetDateTime now = OffsetDateTime.now();
         roleMapper.update(
@@ -354,7 +362,8 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     public void deleteRole(String rawRoleCode) {
         String roleCode = normalizeRoleCode(rawRoleCode);
         if (BuiltInRoleConstants.ROLE_ADMIN.equals(roleCode)) {
-            throw new IllegalArgumentException("内置系统管理员角色不可删除");
+            // 内置系统管理员角色不可删除
+            throw BusinessException.of(SystemErrorCode.ROLE_BUILTIN_ADMIN_DELETE_FORBIDDEN);
         }
         userAssignmentMapper.delete(
                 new LambdaQueryWrapper<SysUserAssignmentEntity>()
@@ -458,7 +467,8 @@ public class SystemRoleServiceImpl implements SystemRoleService {
                         .eq(SysRoleEntity::getRoleCode, roleCode)
         );
         if (exists == null || exists == 0) {
-            throw new IllegalArgumentException("角色不存在: " + roleCode);
+            // 角色不存在: {0}
+            throw BusinessException.of(SystemErrorCode.ROLE_NOT_FOUND, roleCode);
         }
     }
 
@@ -471,7 +481,8 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     @Override
     public String normalizeRoleCode(String rawRoleCode) {
         if (rawRoleCode == null || rawRoleCode.isBlank()) {
-            throw new IllegalArgumentException("角色编码不能为空");
+            // 角色编码不能为空
+            throw BusinessException.of(SystemErrorCode.ROLE_CODE_REQUIRED);
         }
         return rawRoleCode.trim().toUpperCase(Locale.ROOT);
     }

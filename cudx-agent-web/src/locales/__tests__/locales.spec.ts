@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import zhCN from '../zh-CN'
 import enUS from '../en-US'
+import { ensureLocaleLoaded, i18n } from '../index'
 import { EXTRA_I18N_LOCALES, SUPPORTED_LOCALES, normalizeLocaleCode } from '../registry'
 
 function collectKeys(obj: Record<string, unknown>, prefix = ''): string[] {
@@ -37,5 +38,13 @@ describe('i18n locales & registry', () => {
   it('exposes extensible locale metadata for dynamic forms', () => {
     expect(SUPPORTED_LOCALES.length).toBeGreaterThanOrEqual(2)
     expect(EXTRA_I18N_LOCALES.some((l) => l.code === 'en-US')).toBe(true)
+  })
+
+  it('lazy-loads non-default locale messages on demand', async () => {
+    const loaded = await ensureLocaleLoaded('en-US')
+    expect(loaded).toBe('en-US')
+    i18n.global.locale.value = 'en-US'
+    expect(i18n.global.t('common.search')).toBe('Search')
+    i18n.global.locale.value = 'zh-CN'
   })
 })

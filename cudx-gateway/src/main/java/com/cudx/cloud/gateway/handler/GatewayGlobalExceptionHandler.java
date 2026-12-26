@@ -2,17 +2,19 @@ package com.cudx.cloud.gateway.handler;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webflux.error.ErrorWebExceptionHandler;
 import org.springframework.cloud.gateway.support.NotFoundException;
+import org.springframework.context.MessageSource;
 import org.springframework.core.annotation.Order;
-import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
-import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
@@ -22,35 +24,56 @@ import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.ConnectException;
-import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.TimeoutException;
 
 /**
  * WebFlux 网关全局统一异常处理器（优先级高于 Spring Boot 默认错误处理器）：
- * 统一捕获路由缺失、下游服务不可用、连接超时及未预期异常，封装为标准 {@link R} JSON 响应。
+ * 统一捕获路由缺失、下游服务不可用、连接超时及未预期异常，按 {@code Accept-Language} 封装为标准 {@link R} JSON 响应（含 {@code messageCode}）。
  */
 @Slf4j
 @Order(-2)
 @Component
 public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
 
-    private static final byte[] FALLBACK_ERROR_BODY =
-            "{\"code\":500,\"message\":\"网关处理异常，请稍后重试\",\"data\":null}"
-                    .getBytes(StandardCharsets.UTF_8);
-
     private final ObjectMapper objectMapper;
+    private final MessageSource messageSource;
 
     /**
-     * 构造网关全局异常处理器。
+     * 构造网关全局异常处理器（供轻量单元测试直接实例化）。
      *
      * @param objectMapper JSON 序列化器
      */
     public GatewayGlobalExceptionHandler(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+        this(objectMapper, (MessageSource) null);
     }
 
     /**
-     * 处理网关链路中抛出的异常并输出标准 JSON 错误响应。
+     * 构造带多语言消息源的网关全局异常处理器（供国际化单元测试实例化）。
+     *
+     * @param objectMapper  JSON 序列化器
+     * @param messageSource 多语言消息源
+     */
+    public GatewayGlobalExceptionHandler(ObjectMapper objectMapper, MessageSource messageSource) {
+        this.objectMapper = objectMapper;
+        this.messageSource = messageSource;
+    }
+
+    /**
+     * Spring 自动装配构造器。
+     *
+     * @param objectMapper          JSON 序列化器
+     * @param messageSourceProvider 多语言消息源提供者
+     */
+    @Autowired
+    public GatewayGlobalExceptionHandler(
+            ObjectMapper objectMapper,
+            ObjectProvider<MessageSource> messageSourceProvider) {
+        this(objectMapper, messageSourceProvider != null ? messageSourceProvider.getIfAvailable() : null);
+    }
+
+    /**
+     * 处理网关链路中抛出的异常并输出标准多语言 JSON 错误响应。
      *
      * @param exchange 当前请求交换上下文
      * @param ex       捕获到的异常
@@ -63,52 +86,93 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
             return Mono.error(ex);
         }
 
-        ErrorResolution resolution = resolveError(ex);
+        Locale locale = GatewayErrorResponseHelper.resolveLocale(exchange);
+        ErrorResolution resolution = resolveError(ex, locale);
         logErrorWithTrace(exchange, resolution, ex);
 
-        response.setStatusCode(resolution.httpStatus());
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        byte[] payload = serializeBody(resolution);
-        DataBuffer buffer = response.bufferFactory().wrap(payload);
-        return response.writeWith(Mono.just(buffer));
+        return GatewayErrorResponseHelper.writeError(
+                response,
+                resolution.httpStatus(),
+                R.fail(resolution.code(), resolution.messageCode(), resolution.message()),
+                objectMapper);
     }
 
     /**
-     * 根据异常类型解析对应的 HTTP 状态码、业务错误码及脱敏提示文案。
+     * 根据异常类型与请求语言解析对应的 HTTP 状态码、业务错误码、语义化 {@code messageCode} 及本地化提示文案。
      *
-     * @param ex 捕获到的异常
+     * @param ex     捕获到的异常
+     * @param locale 请求区域
      * @return 解析后的错误响应信息
      */
-    private ErrorResolution resolveError(Throwable ex) {
+    private ErrorResolution resolveError(Throwable ex, Locale locale) {
         if (ex instanceof BusinessException bizEx) {
             HttpStatus status = HttpStatus.resolve(bizEx.getHttpStatus());
-            return new ErrorResolution(
-                    status != null ? status : HttpStatus.BAD_REQUEST,
-                    bizEx.getCode(),
-                    bizEx.getMessage()
-            );
+            HttpStatus effectiveStatus = status != null ? status : HttpStatus.BAD_REQUEST;
+            boolean hasCode = bizEx.getMessageCode() != null && !bizEx.getMessageCode().isBlank();
+            String messageCode = hasCode ? bizEx.getMessageCode() : fallbackMessageCode(effectiveStatus.value());
+            String message = hasCode
+                    ? GatewayErrorResponseHelper.resolveMessage(
+                            messageSource, bizEx.getMessageCode(), bizEx.getMessageArgs(), bizEx.getMessage(), locale)
+                    : bizEx.getMessage();
+            return new ErrorResolution(effectiveStatus, bizEx.getCode(), messageCode, message);
         }
         if (ex instanceof NotFoundException) {
-            return new ErrorResolution(HttpStatus.SERVICE_UNAVAILABLE, 503, "目标微服务暂不可用，请稍后重试");
+            // 目标服务暂不可用，请稍后重试
+            return fromCommonError(CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE, locale);
         }
         if (ex instanceof ResponseStatusException rse) {
             HttpStatusCode statusCode = rse.getStatusCode();
             int code = statusCode.value();
             if (code == HttpStatus.NOT_FOUND.value()) {
-                return new ErrorResolution(statusCode, 404, "请求路径不存在");
+                // 请求路径不存在
+                return fromCommonError(CommonErrorCode.GATEWAY_ROUTE_NOT_FOUND, locale);
             }
             if (code == HttpStatus.SERVICE_UNAVAILABLE.value()) {
-                return new ErrorResolution(statusCode, 503, "目标服务暂不可用，请稍后重试");
+                // 目标服务暂不可用，请稍后重试
+                return fromCommonError(CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE, locale);
             }
+            String messageCode = fallbackMessageCode(code);
             String msg = rse.getReason() != null && !rse.getReason().isBlank()
                     ? rse.getReason()
-                    : "网关请求异常";
-            return new ErrorResolution(statusCode, code, msg);
+                    : GatewayErrorResponseHelper.resolveMessage(
+                            // 请求处理异常，请检查后重试
+                            messageSource, CommonErrorCode.GATEWAY_REQUEST_ERROR, locale);
+            return new ErrorResolution(statusCode, code, messageCode, msg);
         }
         if (isDownstreamUnavailable(ex)) {
-            return new ErrorResolution(HttpStatus.SERVICE_UNAVAILABLE, 503, "下游服务连接失败或响应超时，请稍后重试");
+            // 下游服务连接失败或响应超时，请稍后重试
+            return fromCommonError(CommonErrorCode.GATEWAY_DOWNSTREAM_TIMEOUT, locale);
         }
-        return new ErrorResolution(HttpStatus.INTERNAL_SERVER_ERROR, 500, "网关处理异常，请稍后重试");
+        // 服务处理异常，请稍后重试
+        return fromCommonError(CommonErrorCode.GATEWAY_INTERNAL_ERROR, locale);
+    }
+
+    private ErrorResolution fromCommonError(CommonErrorCode errorCode, Locale locale) {
+        HttpStatus status = HttpStatus.resolve(errorCode.httpStatus());
+        String msg = GatewayErrorResponseHelper.resolveMessage(messageSource, errorCode, locale);
+        return new ErrorResolution(
+                status != null ? status : HttpStatus.INTERNAL_SERVER_ERROR,
+                errorCode.code(),
+                errorCode.messageCode(),
+                msg);
+    }
+
+    private String fallbackMessageCode(int status) {
+        return switch (status) {
+            // 未登录或会话已过期，请重新登录
+            case 401 -> CommonErrorCode.UNAUTHORIZED.messageCode();
+            // 无权执行该操作
+            case 403 -> CommonErrorCode.FORBIDDEN.messageCode();
+            // 请求路径不存在
+            case 404 -> CommonErrorCode.GATEWAY_ROUTE_NOT_FOUND.messageCode();
+            // 目标服务暂不可用，请稍后重试
+            case 503 -> CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE.messageCode();
+            default -> status >= 500
+                    // 服务处理异常，请稍后重试
+                    ? CommonErrorCode.GATEWAY_INTERNAL_ERROR.messageCode()
+                    // 请求处理异常，请检查后重试
+                    : CommonErrorCode.GATEWAY_REQUEST_ERROR.messageCode();
+        };
     }
 
     /**
@@ -129,21 +193,6 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
     }
 
     /**
-     * 将错误响应序列化为 UTF-8 JSON 字节数组。
-     *
-     * @param resolution 解析后的错误响应信息
-     * @return JSON 字节数组
-     */
-    private byte[] serializeBody(ErrorResolution resolution) {
-        try {
-            return objectMapper.writeValueAsBytes(R.fail(resolution.code(), resolution.message()));
-        } catch (Exception serializeEx) {
-            log.warn("Failed to serialize gateway error response", serializeEx);
-            return FALLBACK_ERROR_BODY;
-        }
-    }
-
-    /**
      * 注入当前请求的 TraceId 到 MDC 后按严重级别记录异常日志。
      *
      * @param exchange   当前请求交换上下文
@@ -158,11 +207,13 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
         }
         try {
             if (resolution.httpStatus().is5xxServerError()) {
-                log.error("Gateway error: method={}, path={}, status={}, msg={}",
-                        request.getMethod(), request.getURI().getPath(), resolution.code(), resolution.message(), ex);
+                log.error("Gateway error: method={}, path={}, status={}, code={}, msg={}",
+                        request.getMethod(), request.getURI().getPath(),
+                        resolution.code(), resolution.messageCode(), resolution.message(), ex);
             } else {
-                log.warn("Gateway client error: method={}, path={}, status={}, msg={}",
-                        request.getMethod(), request.getURI().getPath(), resolution.code(), resolution.message());
+                log.warn("Gateway client error: method={}, path={}, status={}, code={}, msg={}",
+                        request.getMethod(), request.getURI().getPath(),
+                        resolution.code(), resolution.messageCode(), resolution.message());
             }
         } finally {
             MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
@@ -172,9 +223,10 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
     /**
      * 网关异常解析结果载体。
      *
-     * @param httpStatus HTTP 状态码
-     * @param code       业务错误码
-     * @param message    脱敏后的错误提示
+     * @param httpStatus  HTTP 状态码
+     * @param code        业务错误码
+     * @param messageCode 语义化错误码
+     * @param message     脱敏后的本地化错误提示
      */
-    private record ErrorResolution(HttpStatusCode httpStatus, int code, String message) {}
+    private record ErrorResolution(HttpStatusCode httpStatus, int code, String messageCode, String message) {}
 }

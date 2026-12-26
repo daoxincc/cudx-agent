@@ -43,7 +43,8 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
-import org.springframework.web.server.ResponseStatusException;
+import com.cudx.cloud.auth.enums.AuthErrorCode;
+import com.cudx.cloud.common.exception.BusinessException;
 
 import java.time.Instant;
 import java.util.List;
@@ -114,17 +115,18 @@ class AuthFacadeServiceImplTest {
 
     @Test
     void login_validatesBlankAndProdDemoRestrictions() {
-        assertEquals(HttpStatus.BAD_REQUEST,
-                assertThrows(ResponseStatusException.class, () -> service.login(" ", "pwd")).getStatusCode());
+        BusinessException blankEx = assertThrows(BusinessException.class, () -> service.login(" ", "pwd"));
+        assertEquals(400, blankEx.getHttpStatus());
+        assertEquals(AuthErrorCode.CREDENTIALS_REQUIRED.messageCode(), blankEx.getMessageCode());
 
         MockEnvironment prodEnv = new MockEnvironment();
         prodEnv.setActiveProfiles("prod");
         service.setEnvironment(prodEnv);
 
-        assertEquals(HttpStatus.FORBIDDEN,
-                assertThrows(ResponseStatusException.class, () -> service.login("dev", "Strong#Pass123")).getStatusCode());
-        assertEquals(HttpStatus.FORBIDDEN,
-                assertThrows(ResponseStatusException.class, () -> service.login("admin", "admin123")).getStatusCode());
+        assertEquals(403,
+                assertThrows(BusinessException.class, () -> service.login("dev", "Strong#Pass123")).getHttpStatus());
+        assertEquals(403,
+                assertThrows(BusinessException.class, () -> service.login("admin", "admin123")).getHttpStatus());
     }
 
     @Test
@@ -136,8 +138,8 @@ class AuthFacadeServiceImplTest {
 
         when(userDetailsService.loadUserByUsername("alice")).thenReturn(user);
         when(passwordEncoder.matches("wrong", "{bcrypt}hash")).thenReturn(false);
-        assertEquals(HttpStatus.UNAUTHORIZED,
-                assertThrows(ResponseStatusException.class, () -> service.login("alice", "wrong")).getStatusCode());
+        assertEquals(401,
+                assertThrows(BusinessException.class, () -> service.login("alice", "wrong")).getHttpStatus());
 
         when(passwordEncoder.matches("Strong#123", "{bcrypt}hash")).thenReturn(true);
         when(clientRepository.findByClientId("cudx-web")).thenReturn(client);
@@ -156,15 +158,15 @@ class AuthFacadeServiceImplTest {
 
     @Test
     void switchOrg_revokesOldSessionAndIssuesNewTokens() {
-        assertEquals(HttpStatus.UNAUTHORIZED,
-                assertThrows(ResponseStatusException.class, () -> service.switchOrg(null)).getStatusCode());
+        assertEquals(401,
+                assertThrows(BusinessException.class, () -> service.switchOrg(null)).getHttpStatus());
 
         UUID userId = UUID.randomUUID();
         UUID targetOrg = UUID.randomUUID();
-        assertEquals(HttpStatus.BAD_REQUEST,
-                assertThrows(ResponseStatusException.class,
+        assertEquals(400,
+                assertThrows(BusinessException.class,
                         () -> service.switchOrg(new AuthFacadeService.SwitchOrgCommand(userId.toString(), null, null, null)))
-                        .getStatusCode());
+                        .getHttpStatus());
 
         CudxUserDetails targetUser = sampleUser(userId, targetOrg, true);
         when(userDetailsService.loadUserByIdAndOrg(userId, targetOrg, true)).thenReturn(targetUser);
@@ -181,8 +183,8 @@ class AuthFacadeServiceImplTest {
 
     @Test
     void refresh_renewsTokensPreservingActiveOrg() {
-        assertEquals(HttpStatus.UNAUTHORIZED,
-                assertThrows(ResponseStatusException.class, () -> service.refresh(" ")).getStatusCode());
+        assertEquals(401,
+                assertThrows(BusinessException.class, () -> service.refresh(" ")).getHttpStatus());
 
         UUID userId = UUID.randomUUID();
         UUID orgId = UUID.randomUUID();

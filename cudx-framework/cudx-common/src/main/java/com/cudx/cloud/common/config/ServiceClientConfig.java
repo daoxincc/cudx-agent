@@ -2,6 +2,7 @@ package com.cudx.cloud.common.config;
 
 import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
+import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.UserContext;
@@ -50,6 +51,7 @@ public class ServiceClientConfig {
             if (auditCtx != null) {
                 propagateAuditHeaders(headers, auditCtx);
             }
+            putIfAbsent(headers, HttpHeaders.ACCEPT_LANGUAGE, CudxLocaleSupport.currentLanguageTag());
             InternalAuthSigner signer = signerProvider.getIfAvailable();
             if (signer != null && signer.isEnabled()) {
                 signer.signHeaders(headers);

@@ -9,16 +9,21 @@ import './styles/utilities.css'
 import ElementPlusX from 'vue-element-plus-x'
 import App from './App.vue'
 import { router } from './router'
-import { i18n } from './locales'
+import { i18n, initAppLocale } from './locales'
 import AuthPermission from './components/AuthPermission.vue'
 import { installGlobalErrorHandler } from './api/errorHandler'
 
-const app = createApp(App)
-installGlobalErrorHandler(app)
-app.use(createPinia())
-app.use(i18n)
-app.use(router)
-app.use(ElementPlus)
-app.use(ElementPlusX)
-app.component('AuthPermission', AuthPermission)
-app.mount('#app')
+async function bootstrap() {
+  await initAppLocale()
+  const app = createApp(App)
+  installGlobalErrorHandler(app)
+  app.use(createPinia())
+  app.use(i18n)
+  app.use(router)
+  app.use(ElementPlus)
+  app.use(ElementPlusX)
+  app.component('AuthPermission', AuthPermission)
+  app.mount('#app')
+}
+
+void bootstrap()

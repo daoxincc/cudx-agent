@@ -51,6 +51,7 @@ const uploadingCount = ref(0)
 
 function beforeUpload(rawFile: File) {
   if (props.maxSizeMb > 0 && rawFile.size > props.maxSizeMb * 1024 * 1024) {
+    // 文件「{name}」超过大小限制（最大 {maxSize} MB）
     ElMessage.warning(t('common.uploadExceedSize', { name: rawFile.name, maxSize: props.maxSizeMb }))
     return false
   }
@@ -73,6 +74,7 @@ async function handleHttpRequest(options: UploadRequestOptions) {
     emit('uploaded', result)
     options.onSuccess?.(result)
   } catch (err: any) {
+    // 上传「{name}」失败
     showApiError(err, t('common.uploadFailed', { name: rawFile.name }))
     emit('error', err)
     options.onError?.(err)
@@ -99,11 +101,13 @@ defineExpose({
   >
     <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
     <div class="el-upload__text">
+      <!-- 将文件拖拽到此处，或 / 点击选择文件 -->
       {{ t('common.uploadDragText') }} <em>{{ t('common.uploadClickText') }}</em>
     </div>
     <template #tip>
       <div class="el-upload__tip cudx-upload-tip">
         <span>
+          <!-- 当前模式：{mode}，单文件上限 {maxSize} MB / 高速直传 / 标准上传 -->
           {{
             tip ||
             t('common.uploadModeHint', {
@@ -113,6 +117,7 @@ defineExpose({
           }}
         </span>
         <span v-if="uploadingCount > 0" class="cudx-upload-status">
+          <!-- 正在上传 {count} 个文件... -->
           {{ t('common.uploadingCount', { count: uploadingCount }) }}
         </span>
       </div>

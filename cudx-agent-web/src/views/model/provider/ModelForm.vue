@@ -37,6 +37,7 @@ const form = reactive({
   isDefault: false
 })
 
+// 编辑模型配置 / 添加模型配置
 const dialogTitle = computed(() => (editingId.value ? t('agent.model.editModelTitle') : t('agent.model.createModelTitle')))
 
 function openCreate() {
@@ -79,20 +80,24 @@ function openEdit(row: ModelDefinition) {
 
 async function handleSubmit() {
   if (!form.providerId || !form.modelName.trim()) {
+    // 请选择供应商并填写 Model ID
     return ElMessage.warning(t('agent.model.providerAndModelRequired'))
   }
   submitting.value = true
   try {
     if (editingId.value) {
       await modelApi.updateModel(editingId.value, { ...form })
+      // 模型配置已更新
       ElMessage.success(t('agent.model.modelUpdated'))
     } else {
       await modelApi.createModel({ ...form })
+      // 模型配置已添加
       ElMessage.success(t('agent.model.modelCreated'))
     }
     visible.value = false
     emit('submitted')
   } catch (err: any) {
+    // 更新模型失败 / 添加模型失败
     showApiError(err, editingId.value ? t('agent.model.updateModelFailed') : t('agent.model.createModelFailed'))
   } finally {
     submitting.value = false
@@ -107,6 +112,7 @@ defineExpose({ openCreate, openEdit })
     <el-form :model="form" label-width="120px">
       <el-row :gutter="12">
         <el-col :span="12">
+          <!-- 供应商 -->
           <el-form-item :label="t('agent.model.colProvider')" required>
             <el-select v-model="form.providerId" style="width: 100%">
               <el-option v-for="p in props.providers" :key="p.id" :label="p.name" :value="p.id" />
@@ -114,6 +120,7 @@ defineExpose({ openCreate, openEdit })
           </el-form-item>
         </el-col>
         <el-col :span="12">
+          <!-- 用途类型 -->
           <el-form-item :label="t('agent.model.purposeType')" required>
             <BizDictSelect v-model="form.modelType" code="ai_model_type" :clearable="false" />
           </el-form-item>
@@ -122,22 +129,27 @@ defineExpose({ openCreate, openEdit })
       <el-row :gutter="12">
         <el-col :span="12">
           <el-form-item label="Model ID" required>
+            <!-- 如 gpt-4o / qwen2.5:7b -->
             <el-input v-model="form.modelName" :placeholder="t('agent.model.modelIdPlaceholder')" />
           </el-form-item>
         </el-col>
         <el-col :span="12">
+          <!-- 显示名称 -->
           <el-form-item :label="t('agent.model.colDisplayName')">
+            <!-- 前端展示名称 -->
             <el-input v-model="form.displayName" :placeholder="t('agent.model.displayNamePlaceholder')" />
           </el-form-item>
         </el-col>
       </el-row>
       <el-row :gutter="12">
         <el-col :span="12">
+          <!-- 上下文窗口 -->
           <el-form-item :label="t('agent.model.contextWindow')">
             <el-input-number v-model="form.contextWindow" :min="1024" :max="2000000" :step="4096" style="width: 100%" />
           </el-form-item>
         </el-col>
         <el-col :span="12">
+          <!-- 计费币种 -->
           <el-form-item :label="t('agent.model.currency')">
             <BizDictSelect v-model="form.currency" code="ai_currency" :clearable="false" />
           </el-form-item>
@@ -145,16 +157,19 @@ defineExpose({ openCreate, openEdit })
       </el-row>
       <el-row :gutter="12">
         <el-col :span="8">
+          <!-- 输入单价/1K -->
           <el-form-item :label="t('agent.model.inputPricePer1k')">
             <el-input-number v-model="form.inputPricePer1k" :min="0" :precision="6" :step="0.001" style="width: 100%" />
           </el-form-item>
         </el-col>
         <el-col :span="8">
+          <!-- 输出单价/1K -->
           <el-form-item :label="t('agent.model.outputPricePer1k')">
             <el-input-number v-model="form.outputPricePer1k" :min="0" :precision="6" :step="0.001" style="width: 100%" />
           </el-form-item>
         </el-col>
         <el-col :span="8">
+          <!-- 缓存单价/1K -->
           <el-form-item :label="t('agent.model.cachedPricePer1k')">
             <el-input-number v-model="form.cachedPricePer1k" :min="0" :precision="6" :step="0.001" style="width: 100%" />
           </el-form-item>
@@ -162,24 +177,32 @@ defineExpose({ openCreate, openEdit })
       </el-row>
       <el-row :gutter="12">
         <el-col :span="12">
+          <!-- RPM 限流 -->
           <el-form-item :label="t('agent.model.rpmLimit')">
             <el-input-number v-model="form.rateLimitRpm" :min="0" :step="10" style="width: 100%" />
           </el-form-item>
         </el-col>
         <el-col :span="12">
+          <!-- TPM 限流 -->
           <el-form-item :label="t('agent.model.tpmLimit')">
             <el-input-number v-model="form.rateLimitTpm" :min="0" :step="1000" style="width: 100%" />
           </el-form-item>
         </el-col>
       </el-row>
+      <!-- 能力与默认 -->
       <el-form-item :label="t('agent.model.capabilitiesAndDefault')">
+        <!-- 支持工具调用 -->
         <el-checkbox v-model="form.supportsToolCalling">{{ t('agent.model.supportsToolCalling') }}</el-checkbox>
+        <!-- 支持深度思考 -->
         <el-checkbox v-model="form.supportsThinking">{{ t('agent.model.supportsThinking') }}</el-checkbox>
+        <!-- 设为同用途默认模型 -->
         <el-checkbox v-model="form.isDefault">{{ t('agent.model.setAsDefaultForType') }}</el-checkbox>
       </el-form-item>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 确认 -->
       <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.confirm') }}</el-button>
     </template>
   </CudxDialog>

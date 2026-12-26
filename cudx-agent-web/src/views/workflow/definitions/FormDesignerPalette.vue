@@ -14,31 +14,48 @@ const paletteGroups = computed<Array<{
   items: Array<{ widget: FormWidgetType; label: string }>
 }>>(() => [
   {
+    // 排版布局
     title: t('workflow.formDesigner.palette.layoutGroup'),
     items: [
+      // 栅格分栏
       { widget: 'GRID', label: t('workflow.formDesigner.widgets.GRID') },
+      // 分组区块
       { widget: 'SECTION', label: t('workflow.formDesigner.widgets.SECTION') },
+      // 分割线
       { widget: 'DIVIDER', label: t('workflow.formDesigner.widgets.DIVIDER') }
     ]
   },
   {
+    // 基础控件
     title: t('workflow.formDesigner.palette.basicGroup'),
     items: [
+      // 单行文本
       { widget: 'INPUT', label: t('workflow.formDesigner.widgets.INPUT') },
+      // 多行文本
       { widget: 'TEXTAREA', label: t('workflow.formDesigner.widgets.TEXTAREA') },
+      // 数字 / 金额
       { widget: 'NUMBER', label: t('workflow.formDesigner.widgets.NUMBER') },
+      // 下拉选择
       { widget: 'SELECT', label: t('workflow.formDesigner.widgets.SELECT') },
+      // 单选框组
       { widget: 'RADIO', label: t('workflow.formDesigner.widgets.RADIO') },
+      // 多选框组
       { widget: 'CHECKBOX', label: t('workflow.formDesigner.widgets.CHECKBOX') },
+      // 开关
       { widget: 'SWITCH', label: t('workflow.formDesigner.widgets.SWITCH') },
+      // 日期选择
       { widget: 'DATE', label: t('workflow.formDesigner.widgets.DATE') },
+      // 日期范围
       { widget: 'DATERANGE', label: t('workflow.formDesigner.widgets.DATERANGE') }
     ]
   },
   {
+    // 平台业务控件
     title: t('workflow.formDesigner.palette.bizGroup'),
     items: [
+      // 数据字典
       { widget: 'DICT_SELECT', label: t('workflow.formDesigner.widgets.DICT_SELECT') },
+      // 人员选择
       { widget: 'USER_SELECT', label: t('workflow.formDesigner.widgets.USER_SELECT') }
     ]
   }
@@ -72,6 +89,7 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
       </div>
     </div>
     <div class="wf-fd-tip">
+      <!-- 提示：可直接拖拽控件到画布或栅格列中，或先点击选中目标栅格列/分组再点击左侧控件添加。 -->
       {{ t('workflow.formDesigner.palette.tip') }}
     </div>
   </div>

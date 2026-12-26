@@ -69,10 +69,15 @@ const flowEdges = computed<Edge[]>(() =>
 <template>
   <div class="wf-status-graph">
     <div class="wf-status-graph__legend">
+      <!-- 已完成 -->
       <span class="legend-item"><i class="dot dot--done" />{{ t('components.workflow.legendDone') }}</span>
+      <!-- 等待审批 / 等待汇聚 -->
       <span class="legend-item"><i class="dot dot--wait" />{{ t('components.workflow.legendWait') }}</span>
+      <!-- 执行中 -->
       <span class="legend-item"><i class="dot dot--run" />{{ t('components.workflow.legendRun') }}</span>
+      <!-- 失败 / 驳回 -->
       <span class="legend-item"><i class="dot dot--fail" />{{ t('components.workflow.legendFail') }}</span>
+      <!-- 未执行 -->
       <span class="legend-item"><i class="dot dot--idle" />{{ t('components.workflow.legendIdle') }}</span>
     </div>
     <div class="wf-status-graph__canvas">

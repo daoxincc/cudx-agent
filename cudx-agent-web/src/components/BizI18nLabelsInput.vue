@@ -36,7 +36,9 @@ function updateLocaleValue(code: string, val: string) {
 <template>
   <div v-if="EXTRA_I18N_LOCALES.length > 0" class="i18n-labels-section">
     <div class="i18n-section-header">
+      <!-- 多语言译文配置（可选） -->
       <span class="i18n-section-title">{{ t('system.i18nSectionTitle') }}</span>
+      <!-- 留空时将自动回退至默认名称；切换界面语言后实时生效 -->
       <span class="i18n-section-hint">{{ t('system.i18nSectionHint') }}</span>
     </div>
     <el-form-item
@@ -45,6 +47,7 @@ function updateLocaleValue(code: string, val: string) {
       :label="`${loc.label} (${loc.code})`"
       :label-width="labelWidth"
     >
+      <!-- 请输入 {lang} 展示名称 -->
       <el-input
         :model-value="modelValue?.[loc.code] || ''"
         :placeholder="t('system.i18nPlaceholder', { lang: loc.label })"

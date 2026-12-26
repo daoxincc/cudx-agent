@@ -12,13 +12,15 @@ import java.util.Map;
 @Data
 public class DictItemSaveRequest {
 
-    @NotBlank(message = "字典标签不能为空")
+    // 字典标签不能为空
+    @NotBlank(message = "{system.dict.item_label_required}")
     private String itemLabel;
 
     /** 多语言标签映射（如 {"en-US": "Active", "ja-JP": "有効"}） */
     private Map<String, String> i18nLabels;
 
-    @NotBlank(message = "字典键值不能为空")
+    // 字典键值不能为空
+    @NotBlank(message = "{system.dict.item_value_required}")
     private String itemValue;
 
     /** Element Plus Tag 样式类型：primary / success / warning / danger / info / '' */

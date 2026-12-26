@@ -16,7 +16,9 @@ const highlightChunkId = ref<string | null>(null)
 async function openByDocId(docId: string, docName: string, targetChunkId?: string | null, chunkCount?: number) {
   title.value =
     chunkCount !== undefined
+      // {name}（共 {count} 个切片）
       ? t('knowledge.base.chunkDrawerTitleWithCount', { name: docName, count: chunkCount })
+      // {name} - 切片详情
       : t('knowledge.base.chunkDrawerTitle', { name: docName })
   highlightChunkId.value = targetChunkId || null
   visible.value = true
@@ -26,6 +28,7 @@ async function openByDocId(docId: string, docName: string, targetChunkId?: strin
     const list = await kbApi.listDocChunks(docId)
     chunks.value = list
     if (chunkCount === undefined) {
+      // {name}（共 {count} 个切片）
       title.value = t('knowledge.base.chunkDrawerTitleWithCount', { name: docName, count: list.length })
     }
     if (highlightChunkId.value) {
@@ -36,6 +39,7 @@ async function openByDocId(docId: string, docName: string, targetChunkId?: strin
       }
     }
   } catch (err: any) {
+    // 加载切片失败
     showApiError(err, t('knowledge.base.loadChunksFailed'))
   } finally {
     loading.value = false
@@ -51,7 +55,9 @@ defineExpose({ open, openByDocId })
 
 <template>
   <CudxDrawer v-model="visible" :title="title" size="52%">
+    <!-- 正在加载切片详情... -->
     <div v-if="loading" style="color: #64748b">{{ t('knowledge.base.loadingChunks') }}</div>
+    <!-- 该文档暂无切片 -->
     <div v-else-if="chunks.length === 0" style="color: #94a3b8">{{ t('knowledge.base.noChunks') }}</div>
     <div v-else class="chunk-drawer-list">
       <div
@@ -63,8 +69,10 @@ defineExpose({ open, openByDocId })
       >
         <div class="chunk-card-head">
           <div class="chunk-title-row">
+            <!-- 切片 #{index} -->
             <strong>{{ t('knowledge.base.chunkIndexTitle', { index: c.chunk_index + 1 }) }}</strong>
             <el-tag v-if="highlightChunkId && c.id === highlightChunkId" size="small" type="primary" effect="dark">
+              <!-- 当前命中切片 -->
               {{ t('knowledge.base.currentMatchedChunk') }}
             </el-tag>
             <span v-if="c.page_no" class="score-pill page-tag">P{{ c.page_no }}</span>
@@ -72,14 +80,17 @@ defineExpose({ open, openByDocId })
               v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_index !== null && c.parent_index !== undefined"
               class="score-pill parent-tag"
             >
+              <!-- 所属父块 #{index} -->
               {{ t('knowledge.base.parentChunkTag', { index: c.parent_index + 1 }) }}
             </span>
             <span v-if="c.heading_path" class="score-pill heading-tag">{{ c.heading_path }}</span>
           </div>
           <div class="chunk-meta-row">
+            <!-- {count} 字 -->
             <span class="score-pill">{{ t('knowledge.base.charCountUnit', { count: c.char_count }) }}</span>
             <span v-if="c.token_count" class="score-pill">~{{ c.token_count }} tok</span>
             <span class="score-pill" :class="c.has_embedding ? 'primary' : ''">
+              <!-- 已向量化 ({dim}d) / 已向量化 / 仅词法索引 -->
               {{
                 c.has_embedding
                   ? c.embedding_dim
@@ -92,16 +103,19 @@ defineExpose({ open, openByDocId })
         </div>
         <div class="chunk-card-body">{{ c.content }}</div>
         <details v-if="c.index_content && c.index_content !== c.content" class="parent-preview">
+          <!-- 查看上下文增强建索文本 -->
           <summary>{{ t('knowledge.base.viewEnhancedIndexText') }}</summary>
           <div class="parent-preview-body">{{ c.index_content }}</div>
         </details>
         <details v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_content" class="parent-preview">
+          <!-- 查看所属父块全文（{count} 字） -->
           <summary>{{ t('knowledge.base.viewParentFullText', { count: c.parent_content.length }) }}</summary>
           <div class="parent-preview-body">{{ c.parent_content }}</div>
         </details>
       </div>
     </div>
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="visible = false">{{ t('common.close') }}</el-button>
     </template>
   </CudxDrawer>

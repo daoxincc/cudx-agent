@@ -45,6 +45,7 @@ onMounted(() => {
     :message="elMessageConfig"
     :button="elButtonConfig"
   >
+    <!-- 正在加载工作台... -->
     <div
       v-if="authStore.isRestoringSession && route.path !== '/login'"
       class="auth-restoring-mask"

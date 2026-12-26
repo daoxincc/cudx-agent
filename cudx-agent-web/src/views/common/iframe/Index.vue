@@ -10,6 +10,7 @@ const route = useRoute()
 const loading = ref(true)
 const refreshKey = ref(0)
 
+// 外部集成页面
 const pageTitle = computed(() => String(route.meta?.title || t('ops.commonPages.iframe.defaultTitle')))
 const rawLinkUrl = computed(() => String(route.meta?.linkUrl || '').trim())
 const safeLinkUrl = computed(() => {
@@ -50,13 +51,16 @@ function handleFrameLoad() {
         <span v-if="safeLinkUrl" class="iframe-toolbar__url" :title="safeLinkUrl">{{ safeLinkUrl }}</span>
       </div>
       <div class="iframe-toolbar__actions">
+        <!-- 刷新 -->
         <el-button :icon="Refresh" :disabled="!safeLinkUrl" @click="handleReload">{{ t('common.refresh') }}</el-button>
         <el-button type="primary" plain :icon="Link" :disabled="!safeLinkUrl" @click="handleOpenExternal">
+          <!-- 新窗口打开 -->
           {{ t('ops.commonPages.iframe.openExternal') }}
         </el-button>
       </div>
     </div>
 
+    <!-- 正在加载外部页面... -->
     <div v-if="safeLinkUrl" v-loading="loading" :element-loading-text="t('ops.commonPages.iframe.loadingText')" class="iframe-stage">
       <iframe
         :key="`${safeLinkUrl}#${refreshKey}`"
@@ -71,6 +75,7 @@ function handleFrameLoad() {
     </div>
 
     <div v-else class="iframe-empty">
+      <!-- 外链地址无效或未配置，请在菜单管理中填写以 http:// 或 https:// 开头的目标地址 -->
       <el-empty :description="t('ops.commonPages.iframe.emptyDesc')" />
     </div>
   </div>

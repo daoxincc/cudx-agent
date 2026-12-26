@@ -36,23 +36,28 @@ const { t } = useI18n()
 </script>
 
 <template>
+  <!-- Token 配额管理 / 按租户与组织配置对话和工作流 Token 预算配额与用量台账 -->
   <CudxPage :title="t('pages.agent.quotasTitle')" :subtitle="t('pages.agent.quotasSubtitle')">
     <template #actions>
       <AuthPermission perm="ai:quota:manage">
+        <!-- 新增 -->
         <el-button type="primary" :icon="Plus" @click="policyFormRef?.openCreate()">{{ t('common.create') }}</el-button>
       </AuthPermission>
     </template>
 
     <div class="cudx-flex-fill">
       <el-tabs v-model="activeTab" class="cudx-tabs-fill" @tab-change="handleTabChange">
+        <!-- 配额规则配置 -->
         <el-tab-pane :label="t('agent.quotas.tabPolicies')" name="policies">
           <QuotaPolicyTab ref="policyTabRef" @edit="(row) => policyFormRef?.openEdit(row)" />
         </el-tab-pane>
 
+        <!-- 周期用量账本 -->
         <el-tab-pane :label="t('agent.quotas.tabLedger')" name="ledger">
           <QuotaLedgerTab ref="ledgerTabRef" />
         </el-tab-pane>
 
+        <!-- Token 消耗流水 -->
         <el-tab-pane :label="t('agent.quotas.tabLogs')" name="logs">
           <QuotaUsageLogTab ref="logTabRef" :org-tree="orgTree" />
         </el-tab-pane>

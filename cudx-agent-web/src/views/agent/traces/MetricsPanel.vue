@@ -16,9 +16,13 @@ const emit = defineEmits<{
 }>()
 
 const rangeOptions = computed(() => [
+  // 近 24 小时
   { label: t('trace.range24h'), value: 24 },
+  // 近 72 小时
   { label: t('trace.range72h'), value: 72 },
+  // 近 7 天
   { label: t('trace.range7d'), value: 168 },
+  // 近 30 天
   { label: t('trace.range30d'), value: 720 }
 ])
 
@@ -51,6 +55,7 @@ function barHeightPercent(value: number): string {
 <template>
   <div v-loading="loading" class="metrics-panel">
     <div class="metrics-toolbar">
+      <!-- 运行监控大盘 -->
       <span class="metrics-title">{{ t('trace.metricsTitle') }}</span>
       <el-radio-group
         :model-value="rangeHours"
@@ -64,17 +69,20 @@ function barHeightPercent(value: number): string {
 
     <div class="kpi-grid">
       <div class="kpi-card">
+        <!-- 总运行次数 / 任务成功率 -->
         <div class="kpi-label">{{ t('trace.kpiTotalRuns') }}</div>
         <div class="kpi-value">
           {{ formatNumber(metrics?.totalRuns) }}
           <span class="kpi-badge success">{{ (metrics?.taskSuccessRate ?? 0).toFixed(1) }}%</span>
         </div>
         <div class="kpi-sub">
+          <!-- 错误 {errors}（错误率 {rate}%）· HITL {hitl} -->
           {{ t('trace.kpiErrorSub', { errors: formatNumber(metrics?.errorRuns), rate: (metrics?.modelErrorRate ?? 0).toFixed(1), hitl: formatNumber(metrics?.hitlRuns) }) }}
         </div>
       </div>
 
       <div class="kpi-card">
+        <!-- 首 Token 延迟（TTFT P50 / P95） -->
         <div class="kpi-label">{{ t('trace.kpiTtft') }}</div>
         <div class="kpi-value">
           {{ formatMs(metrics?.ttftP50Ms) }}
@@ -82,11 +90,13 @@ function barHeightPercent(value: number): string {
           <span class="kpi-secondary">{{ formatMs(metrics?.ttftP95Ms) }}</span>
         </div>
         <div class="kpi-sub">
+          <!-- P99 {p99} · 平均总耗时 {avg} -->
           {{ t('trace.kpiTtftSub', { p99: formatMs(metrics?.ttftP99Ms), avg: formatMs(metrics?.avgDurationMs) }) }}
         </div>
       </div>
 
       <div class="kpi-card">
+        <!-- 工具成功率 / RAG 命中率 -->
         <div class="kpi-label">{{ t('trace.kpiToolRag') }}</div>
         <div class="kpi-value">
           {{ (metrics?.toolSuccessRate ?? 100).toFixed(1) }}%
@@ -94,17 +104,20 @@ function barHeightPercent(value: number): string {
           <span class="kpi-secondary">{{ (metrics?.ragHitRate ?? 0).toFixed(1) }}%</span>
         </div>
         <div class="kpi-sub">
+          <!-- 工具调用 {tools}（失败 {toolErrors}）· RAG {rags} 次 -->
           {{ t('trace.kpiToolRagSub', { tools: formatNumber(metrics?.totalToolCalls), toolErrors: formatNumber(metrics?.totalToolErrors), rags: formatNumber(metrics?.totalRagCalls) }) }}
         </div>
       </div>
 
       <div class="kpi-card">
+        <!-- 累计 Token 与预估成本 -->
         <div class="kpi-label">{{ t('trace.kpiTokensCost') }}</div>
         <div class="kpi-value">
           {{ formatNumber(metrics?.totalTokens) }}
           <span class="kpi-badge cost">{{ formatCost(metrics?.totalCost) }}</span>
         </div>
         <div class="kpi-sub">
+          <!-- 输入 {prompt} · 输出 {completion} · 缓存 {cached} -->
           {{ t('trace.kpiTokenSub', { prompt: formatNumber(metrics?.totalPromptTokens), completion: formatNumber(metrics?.totalCompletionTokens), cached: formatNumber(metrics?.totalCachedTokens) }) }}
         </div>
       </div>
@@ -113,14 +126,18 @@ function barHeightPercent(value: number): string {
     <div v-if="metrics && metrics.trend.length > 0" class="trend-card">
       <div class="trend-header">
         <span class="trend-title">
+          <!-- 调用量与错误趋势（按小时聚合） / 调用量与错误趋势（按天聚合） -->
           {{ metrics.bucketGranularity === 'hour' ? t('trace.trendTitleHour') : t('trace.trendTitleDay') }}
         </span>
         <div class="trend-legend">
+          <!-- 成功 -->
           <span class="legend-item"><i class="dot ok" /> {{ t('trace.legendSuccess') }}</span>
+          <!-- 错误 -->
           <span class="legend-item"><i class="dot err" /> {{ t('trace.legendError') }}</span>
         </div>
       </div>
       <div class="trend-bars">
+        <!-- {bucket} | 总运行 {total}（成功 {ok} / 错误 {err}）| 平均 TTFT {ttft} | Token {tokens} | 费用 {cost} -->
         <el-tooltip
           v-for="pt in metrics.trend"
           :key="pt.bucketLabel"

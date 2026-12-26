@@ -1,3 +1,4 @@
+import type { AppMessageSchema } from '../schema'
 import common from './common'
 import layout from './layout'
 import auth from './auth'
@@ -10,7 +11,7 @@ import knowledge from './knowledge'
 import workflow from './workflow'
 import ops from './ops'
 
-export default {
+const messages = {
   common,
   layout,
   auth,
@@ -22,4 +23,6 @@ export default {
   knowledge,
   workflow,
   ops
-} as const
+} as const satisfies AppMessageSchema
+
+export default messages

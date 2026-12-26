@@ -121,6 +121,7 @@ function handleClick() {
       {{ text }}
     </span>
 
+    <!-- 已复制 / 复制{label} -->
     <el-tooltip
       :content="copied ? i18n.global.t('common.copied') : i18n.global.t('common.copyWithLabel', { label })"
       placement="top"
@@ -133,6 +134,7 @@ function handleClick() {
         class="cudx-copy-text__btn"
         @click.stop="handleCopy"
       >
+        <!-- 已复制 / 复制 -->
         <template v-if="showButtonText">{{ copied ? i18n.global.t('common.copied') : i18n.global.t('common.copy') }}</template>
       </el-button>
     </el-tooltip>

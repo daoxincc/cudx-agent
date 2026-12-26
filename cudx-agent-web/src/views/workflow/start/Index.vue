@@ -20,6 +20,7 @@ async function loadPublished() {
   try {
     definitions.value = await workflowApi.listPublishedDefinitions()
   } catch (err: any) {
+    // 加载已发布流程失败
     showApiError(err, t('workflow.start.loadFailed'))
   } finally {
     loading.value = false
@@ -34,12 +35,14 @@ onMounted(loadPublished)
 </script>
 
 <template>
+  <!-- 发起流程 / 选择已发布的企业审批流或 AI 智能编排流程，填写表单后一键提交运行 -->
   <CudxPage
     scrollable
     :title="t('pages.workflow.startTitle')"
     :subtitle="t('workflow.start.subtitle')"
   >
     <template #actions>
+      <!-- 刷新 -->
       <el-button :icon="Refresh" :loading="loading" @click="loadPublished">{{ t('common.refresh') }}</el-button>
     </template>
 
@@ -50,10 +53,12 @@ onMounted(loadPublished)
           <BizDictTag code="wf_category" :value="def.category" effect="plain" />
         </div>
         <div class="flow-card__code">{{ def.flowCode }} · v{{ def.currentVersion }}</div>
+        <!-- 暂无流程描述 -->
         <div class="flow-card__desc">{{ def.description || t('workflow.start.noDescription') }}</div>
         <div class="flow-card__footer">
           <AuthPermission perm="wf:instance:start">
             <el-button type="primary" :icon="Promotion" @click="startDialogRef?.open(def)">
+              <!-- 立即发起 -->
               {{ t('workflow.start.startNow') }}
             </el-button>
           </AuthPermission>
@@ -61,6 +66,7 @@ onMounted(loadPublished)
       </el-card>
     </div>
 
+    <!-- 暂无已发布的工作流，请先在「流程设计」中发布流程 -->
     <el-empty v-if="!loading && definitions.length === 0" :description="t('workflow.start.emptyPublished')" />
 
     <StartDialog ref="startDialogRef" @started="handleStarted" />

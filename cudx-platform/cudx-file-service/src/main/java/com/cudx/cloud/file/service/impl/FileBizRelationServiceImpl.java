@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.file.enums.FileErrorCode;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.api.file.dto.FileBizBatchQueryRequest;
 import com.cudx.cloud.api.file.dto.FileBizBindRequest;
@@ -302,7 +303,8 @@ public class FileBizRelationServiceImpl implements FileBizRelationService {
         }
         for (UUID id : fileIds) {
             if (!foundIds.contains(id)) {
-                throw BusinessException.notFound("待绑定的文件不存在或已删除: " + id);
+                // 待绑定的文件不存在或已删除: {0}
+                throw BusinessException.of(FileErrorCode.BIND_FILE_NOT_FOUND, id);
             }
         }
     }
@@ -339,14 +341,16 @@ public class FileBizRelationServiceImpl implements FileBizRelationService {
 
     private String requireBizType(String bizType) {
         if (StrUtil.isBlank(bizType)) {
-            throw BusinessException.badRequest("业务类型 bizType 不能为空");
+            // 业务类型 bizType 不能为空
+            throw BusinessException.of(FileErrorCode.BIZ_TYPE_REQUIRED);
         }
         return bizType.trim().toUpperCase(Locale.ROOT);
     }
 
     private String requireBizId(String bizId) {
         if (StrUtil.isBlank(bizId)) {
-            throw BusinessException.badRequest("业务单据 ID bizId 不能为空");
+            // 业务单据 ID bizId 不能为空
+            throw BusinessException.of(FileErrorCode.BIZ_ID_REQUIRED);
         }
         return bizId.trim();
     }

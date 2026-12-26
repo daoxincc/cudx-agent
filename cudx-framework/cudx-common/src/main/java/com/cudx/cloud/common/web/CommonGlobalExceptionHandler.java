@@ -2,6 +2,7 @@ package com.cudx.cloud.common.web;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -25,7 +26,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Servlet 微服务全局统一异常处理器：确保所有错误均以标准 {@link R} 契约返回，不泄露内部堆栈。
+ * Servlet 微服务全局统一异常处理器：确保所有错误均以标准 {@link R} 契约（含稳定 {@code messageCode} 与本地化 {@code message}）返回，不泄露内部堆栈。
  */
 @RestControllerAdvice
 @Order(Ordered.LOWEST_PRECEDENCE)
@@ -37,6 +38,15 @@ public class CommonGlobalExceptionHandler {
     /** 无参默认构造器（供单元测试直接实例化）。 */
     public CommonGlobalExceptionHandler() {
         this.messageSource = null;
+    }
+
+    /**
+     * 直接传入 {@link MessageSource} 的构造器（便于国际化单元测试）。
+     *
+     * @param messageSource 多语言消息源
+     */
+    public CommonGlobalExceptionHandler(MessageSource messageSource) {
+        this.messageSource = messageSource;
     }
 
     /** Spring 自动装配构造器，注入多语言消息源。 */
@@ -56,7 +66,7 @@ public class CommonGlobalExceptionHandler {
     }
 
     /**
-     * 处理业务异常并按其携带的业务码与 HTTP 状态码返回标准响应。
+     * 处理业务异常并按其携带的业务码、语义化 {@code messageCode} 与 HTTP 状态码返回标准响应。
      *
      * @param ex       业务异常
      * @param response 当前 HTTP 响应
@@ -74,12 +84,14 @@ public class CommonGlobalExceptionHandler {
             }
             return null;
         }
-        String resolvedMessage = ex.getMessageKey() != null && !ex.getMessageKey().isBlank()
-                ? resolveMessage(ex.getMessageKey(), ex.getMessageArgs(), ex.getMessage())
+        boolean hasMessageCode = ex.getMessageCode() != null && !ex.getMessageCode().isBlank();
+        String messageCode = hasMessageCode ? ex.getMessageCode() : fallbackMessageCode(status.value());
+        String resolvedMessage = hasMessageCode
+                ? resolveMessage(ex.getMessageCode(), ex.getMessageArgs(), ex.getMessage())
                 : ex.getMessage();
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(ex.getCode(), resolvedMessage));
+                .body(R.fail(ex.getCode(), messageCode, resolvedMessage));
     }
 
     /**
@@ -98,10 +110,11 @@ public class CommonGlobalExceptionHandler {
             return null;
         }
         int code = ex.getStatusCode().value();
+        String messageCode = fallbackMessageCode(code);
         String message = ex.getReason() != null && !ex.getReason().isBlank() ? ex.getReason() : ex.getMessage();
         return ResponseEntity.status(ex.getStatusCode())
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(code, message));
+                .body(R.fail(code, messageCode, message));
     }
 
     /**
@@ -115,10 +128,16 @@ public class CommonGlobalExceptionHandler {
         String message = ex.getBindingResult().getFieldErrors().stream()
                 .findFirst()
                 .map(err -> err.getField() + ": " + err.getDefaultMessage())
-                .orElseGet(() -> resolveMessage("common.error.validation_failed", null, "请求参数校验失败"));
+                .orElseGet(() -> resolveMessage(
+                        // 请求参数校验失败
+                        CommonErrorCode.VALIDATION_FAILED.messageCode(),
+                        null,
+                        // 请求参数校验失败
+                        CommonErrorCode.VALIDATION_FAILED.defaultMessage()));
         return ResponseEntity.badRequest()
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(400, message));
+                // 请求参数校验失败
+                .body(R.fail(400, CommonErrorCode.VALIDATION_FAILED.messageCode(), message));
     }
 
     /**
@@ -136,10 +155,16 @@ public class CommonGlobalExceptionHandler {
     public ResponseEntity<R<Void>> handleBadRequest(Exception ex) {
         String message = ex instanceof IllegalArgumentException
                 ? ex.getMessage()
-                : resolveMessage("common.error.bad_request", null, "请求参数格式不正确");
+                : resolveMessage(
+                        // 请求参数格式不正确
+                        CommonErrorCode.BAD_REQUEST.messageCode(),
+                        null,
+                        // 请求参数格式不正确
+                        CommonErrorCode.BAD_REQUEST.defaultMessage());
         return ResponseEntity.badRequest()
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(400, message));
+                // 请求参数格式不正确
+                .body(R.fail(400, CommonErrorCode.BAD_REQUEST.messageCode(), message));
     }
 
     /**
@@ -159,10 +184,32 @@ public class CommonGlobalExceptionHandler {
             return null;
         }
         log.error("Unhandled exception", ex);
-        String msg = resolveMessage("common.error.internal", null, "服务内部异常，请稍后重试");
+        String msg = resolveMessage(
+                // 服务内部异常，请稍后重试
+                CommonErrorCode.INTERNAL.messageCode(),
+                null,
+                // 服务内部异常，请稍后重试
+                CommonErrorCode.INTERNAL.defaultMessage());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(500, msg));
+                // 服务内部异常，请稍后重试
+                .body(R.fail(500, CommonErrorCode.INTERNAL.messageCode(), msg));
+    }
+
+    private String fallbackMessageCode(int status) {
+        return switch (status) {
+            // 未登录或会话已过期，请重新登录
+            case 401 -> CommonErrorCode.UNAUTHORIZED.messageCode();
+            // 无权执行该操作
+            case 403 -> CommonErrorCode.FORBIDDEN.messageCode();
+            // 请求的资源不存在
+            case 404 -> CommonErrorCode.NOT_FOUND.messageCode();
+            default -> status >= 500
+                    // 服务内部异常，请稍后重试
+                    ? CommonErrorCode.INTERNAL.messageCode()
+                    // 请求参数格式不正确
+                    : CommonErrorCode.BAD_REQUEST.messageCode();
+        };
     }
 
     private String resolveMessage(String key, Object[] args, String defaultMessage) {

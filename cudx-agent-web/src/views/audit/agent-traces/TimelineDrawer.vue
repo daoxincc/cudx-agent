@@ -22,6 +22,7 @@ async function open(targetSessionId?: string | null) {
   try {
     items.value = await fetchSessionAuditTimeline(targetSessionId)
   } catch (e: any) {
+    // 加载会话全链路轨迹失败
     showApiError(e, t('ops.audit.agentTraces.timelineLoadFailed'))
   } finally {
     loading.value = false
@@ -32,6 +33,7 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 会话全链路审计轨迹 ({sessionId}) -->
   <CudxDrawer v-model="visible" :title="t('ops.audit.agentTraces.timelineTitle', { sessionId })" size="720px">
     <div v-loading="loading" class="timeline-wrap">
       <el-timeline v-if="items.length > 0">
@@ -49,14 +51,18 @@ defineExpose({ open })
               <span v-if="item.latencyMs" class="tl-meta">{{ item.latencyMs }}ms</span>
             </div>
             <div v-if="item.guardrailDetail" class="tl-danger">{{ item.guardrailDetail }}</div>
+            <!-- 输入： -->
             <div v-if="item.inputSummary" class="tl-text"><strong>{{ t('ops.audit.agentTraces.timelineInputLabel') }}</strong>{{ item.inputSummary }}</div>
+            <!-- 输出： -->
             <div v-if="item.outputSummary" class="tl-text"><strong>{{ t('ops.audit.agentTraces.timelineOutputLabel') }}</strong>{{ item.outputSummary }}</div>
           </el-card>
         </el-timeline-item>
       </el-timeline>
+      <!-- 暂无该会话的审计轨迹 -->
       <el-empty v-else :description="t('ops.audit.agentTraces.timelineEmpty')" />
     </div>
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="visible = false">{{ t('common.close') }}</el-button>
     </template>
   </CudxDrawer>

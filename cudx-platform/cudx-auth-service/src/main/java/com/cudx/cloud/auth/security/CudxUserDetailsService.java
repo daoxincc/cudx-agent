@@ -2,15 +2,15 @@ package com.cudx.cloud.auth.security;
 
 import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.api.system.dto.SystemUserAuthDTO;
+import com.cudx.cloud.auth.enums.AuthErrorCode;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.enums.EnableStatus;
-import org.springframework.http.HttpStatus;
+import com.cudx.cloud.common.exception.BusinessException;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
@@ -54,7 +54,8 @@ public class CudxUserDetailsService implements UserDetailsService {
         } catch (HttpClientErrorException.NotFound ex) {
             throw new UsernameNotFoundException("用户不存在: " + username, ex);
         } catch (HttpClientErrorException.Forbidden ex) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前账号未分配有效组织任职或已被禁用", ex);
+            // 当前账号未分配有效组织任职或已被禁用
+            throw BusinessException.of(AuthErrorCode.NO_ACTIVE_ORG_ASSIGNMENT);
         }
     }
 
@@ -71,13 +72,16 @@ public class CudxUserDetailsService implements UserDetailsService {
             R<SystemUserAuthDTO> response = systemAuthClient.loadUserByIdAndOrg(userId, targetOrgId, strict);
             SystemUserAuthDTO dto = response != null ? response.data() : null;
             if (dto == null || dto.id() == null) {
-                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除");
+                // 用户不存在或已删除
+                throw BusinessException.of(AuthErrorCode.USER_NOT_FOUND_OR_DELETED);
             }
             return toUserDetails(dto);
         } catch (HttpClientErrorException.Forbidden ex) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织", ex);
+            // 无权切换至未任职或已停用的组织
+            throw BusinessException.of(AuthErrorCode.ORG_SWITCH_FORBIDDEN);
         } catch (HttpClientErrorException.NotFound ex) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除", ex);
+            // 用户不存在或已删除
+            throw BusinessException.of(AuthErrorCode.USER_NOT_FOUND_OR_DELETED);
         }
     }
 

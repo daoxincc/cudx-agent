@@ -2,7 +2,9 @@ package com.cudx.cloud.auth.security;
 
 import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.api.system.dto.SystemUserAuthDTO;
+import com.cudx.cloud.auth.enums.AuthErrorCode;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.exception.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -86,8 +88,9 @@ class CudxUserDetailsServiceTest {
 
         when(systemAuthClient.loadUserByUsername("disabled")).thenThrow(
                 HttpClientErrorException.create(HttpStatus.FORBIDDEN, "forbidden", HttpHeaders.EMPTY, new byte[0], StandardCharsets.UTF_8));
-        ResponseStatusException forbidden = assertThrows(ResponseStatusException.class, () -> service.loadUserByUsername("disabled"));
-        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+        BusinessException forbidden = assertThrows(BusinessException.class, () -> service.loadUserByUsername("disabled"));
+        assertEquals(403, forbidden.getHttpStatus());
+        assertEquals(AuthErrorCode.NO_ACTIVE_ORG_ASSIGNMENT.messageCode(), forbidden.getMessageCode());
     }
 
     @Test
@@ -106,13 +109,13 @@ class CudxUserDetailsServiceTest {
 
         when(systemAuthClient.loadUserByIdAndOrg(userId, orgId, false)).thenThrow(
                 HttpClientErrorException.create(HttpStatus.FORBIDDEN, "forbidden", HttpHeaders.EMPTY, new byte[0], StandardCharsets.UTF_8));
-        assertEquals(HttpStatus.FORBIDDEN,
-                assertThrows(ResponseStatusException.class, () -> service.loadUserByIdAndOrg(userId, orgId, false)).getStatusCode());
+        assertEquals(403,
+                assertThrows(BusinessException.class, () -> service.loadUserByIdAndOrg(userId, orgId, false)).getHttpStatus());
 
         UUID missingId = UUID.randomUUID();
         when(systemAuthClient.loadUserByIdAndOrg(missingId, null, false)).thenThrow(
                 HttpClientErrorException.create(HttpStatus.NOT_FOUND, "not found", HttpHeaders.EMPTY, new byte[0], StandardCharsets.UTF_8));
-        assertEquals(HttpStatus.UNAUTHORIZED,
-                assertThrows(ResponseStatusException.class, () -> service.loadUserByIdAndOrg(missingId, null, false)).getStatusCode());
+        assertEquals(401,
+                assertThrows(BusinessException.class, () -> service.loadUserByIdAndOrg(missingId, null, false)).getHttpStatus());
     }
 }

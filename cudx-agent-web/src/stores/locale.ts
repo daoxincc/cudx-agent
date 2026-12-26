@@ -6,6 +6,7 @@ import {
   DEFAULT_LOCALE,
   LOCALE_STORAGE_KEY,
   SUPPORTED_LOCALES,
+  ensureLocaleLoaded,
   getLocaleMeta,
   i18n,
   normalizeLocaleCode,
@@ -35,17 +36,20 @@ export const useLocaleStore = defineStore('locale', () => {
     }
   }
 
-  // 初始化同步一次 DOM lang 与 i18n 实例
-  i18n.global.locale.value = locale.value as 'zh-CN' | 'en-US'
-  syncDomLang(locale.value)
+  // 初始化同步一次 DOM lang 与 i18n 实例（非默认语种按需加载后生效）
+  void ensureLocaleLoaded(locale.value).then((loaded) => {
+    i18n.global.locale.value = loaded
+    syncDomLang(loaded)
+  })
 
   async function setLocale(nextCode: AppLocaleCode, options?: { silent?: boolean }) {
     const normalized = normalizeLocaleCode(nextCode)
     if (normalized === locale.value) {
       return
     }
+    await ensureLocaleLoaded(normalized)
     storedLocale.value = normalized
-    i18n.global.locale.value = normalized as 'zh-CN' | 'en-US'
+    i18n.global.locale.value = normalized
     syncDomLang(normalized)
 
     // 刷新已缓存的数据字典与动态菜单（后端将按新 Accept-Language 返回对应译文）
@@ -75,6 +79,7 @@ export const useLocaleStore = defineStore('locale', () => {
 
     if (!options?.silent) {
       const meta = getLocaleMeta(normalized)
+      // 界面语言已切换为 {lang}
       ElMessage.success(i18n.global.t('common.switchLanguageSuccess', { lang: meta.label }))
     }
   }

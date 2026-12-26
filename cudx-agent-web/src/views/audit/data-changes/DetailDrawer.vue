@@ -41,27 +41,34 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 数据变更详情（敏感字段已脱敏） -->
   <CudxDrawer v-model="visible" :title="t('ops.audit.dataChanges.detailTitle')" size="1040px">
     <template v-if="currentRow">
       <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
+        <!-- 业务表 -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.bizTableLabel')">
           <span class="inline-meta">
             <BizDictTag code="audit_biz_module" :value="currentRow.bizModule" effect="plain" />
             <span class="mono">{{ currentRow.bizTable }}</span>
           </span>
         </el-descriptions-item>
+        <!-- 动作 -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.colAction')">
           <BizDictTag code="audit_change_action" :value="currentRow.action" />
         </el-descriptions-item>
+        <!-- 业务单据 ID -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.bizId')">{{ currentRow.bizId || '-' }}</el-descriptions-item>
+        <!-- 操作主体 -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.actorType')">
           <span class="inline-meta">
             <BizDictTag code="audit_operator_type" :value="currentRow.actorType" effect="plain" />
             <span>{{ currentRow.actorName || '-' }}</span>
           </span>
         </el-descriptions-item>
+        <!-- 客户端 IP -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.clientIp')">{{ currentRow.clientIp || '-' }}</el-descriptions-item>
         <el-descriptions-item label="TraceId">
+          <!-- 点击查看关联的 Agent 审计轨迹 -->
           <CudxCopyText
             :text="currentRow.traceId"
             label="TraceId"
@@ -70,14 +77,19 @@ defineExpose({ open })
             @click="onClickTrace"
           />
         </el-descriptions-item>
+        <!-- 请求路径 -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.requestUri')" :span="2">{{ currentRow.requestUri || '-' }}</el-descriptions-item>
+        <!-- 工单 / 原因 -->
         <el-descriptions-item :label="t('ops.audit.dataChanges.ticketOrReason')" :span="2">{{ currentRow.ticketNo || currentRow.reason || '-' }}</el-descriptions-item>
+        <!-- SHA-256 哈希 -->
         <el-descriptions-item :label="t('ops.audit.sha256Hash')" :span="2">
+          <!-- SHA-256 哈希 -->
           <CudxCopyText :text="currentRow.recordHash" :label="t('ops.audit.sha256Hash')" />
         </el-descriptions-item>
       </el-descriptions>
 
       <div v-if="currentRow.executedSql" class="sql-block-wrap">
+        <!-- 执行 SQL（敏感参数已脱敏） / 执行 SQL -->
         <CudxCodeBlock
           :title="t('ops.audit.dataChanges.executedSqlTitle')"
           :copy-label="t('ops.audit.dataChanges.executedSqlCopy')"
@@ -91,6 +103,7 @@ defineExpose({ open })
               type="info"
               effect="plain"
             >
+              <!-- 影响行数：{count} -->
               {{ t('ops.audit.dataChanges.affectedRows', { count: currentRow.affectedRows }) }}
             </el-tag>
           </template>
@@ -98,14 +111,19 @@ defineExpose({ open })
       </div>
 
       <template v-if="currentRow.beforeData || currentRow.afterData || (currentRow.changedFields && currentRow.changedFields.length > 0)">
+        <!-- 字段级变更高亮 Diff -->
         <div class="section-title">{{ t('ops.audit.dataChanges.fieldDiffTitle') }}</div>
         <div class="diff-table-wrap">
           <table class="diff-table">
             <thead>
               <tr>
+                <!-- 字段名 -->
                 <th style="width: 180px">{{ t('ops.audit.dataChanges.colFieldName') }}</th>
+                <!-- 变更类型 -->
                 <th style="width: 100px">{{ t('ops.audit.dataChanges.colChangeType') }}</th>
+                <!-- 变更前 (Before) -->
                 <th>{{ t('ops.audit.dataChanges.colBefore') }}</th>
+                <!-- 变更后 (After) -->
                 <th>{{ t('ops.audit.dataChanges.colAfter') }}</th>
               </tr>
             </thead>
@@ -121,6 +139,7 @@ defineExpose({ open })
                 <td class="mono break-all">{{ formatVal(item.afterValue) }}</td>
               </tr>
               <tr v-if="!currentRow.changedFields || currentRow.changedFields.length === 0">
+                <!-- 无字段差异 -->
                 <td colspan="4" style="text-align: center; color: #9ca3af">{{ t('ops.audit.dataChanges.noFieldDiff') }}</td>
               </tr>
             </tbody>
@@ -128,6 +147,7 @@ defineExpose({ open })
         </div>
 
         <div class="snapshot-grid">
+          <!-- 操作前完整快照 (before_data) / 操作前快照 -->
           <CudxCodeBlock
             :title="t('ops.audit.dataChanges.beforeSnapshotTitle')"
             :copy-label="t('ops.audit.dataChanges.beforeSnapshotCopy')"
@@ -136,6 +156,7 @@ defineExpose({ open })
             empty-text="null"
             max-height="200px"
           />
+          <!-- 操作后完整快照 (after_data) / 操作后快照 -->
           <CudxCodeBlock
             :title="t('ops.audit.dataChanges.afterSnapshotTitle')"
             :copy-label="t('ops.audit.dataChanges.afterSnapshotCopy')"
@@ -147,10 +168,12 @@ defineExpose({ open })
         </div>
       </template>
       <div v-else-if="currentRow.executedSql" class="sql-only-hint">
+        <!-- 本次变更采用轻量 SQL 审计模式，未开启变更前后行快照对比。 -->
         {{ t('ops.audit.dataChanges.sqlOnlyHint') }}
       </div>
     </template>
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="visible = false">{{ t('common.close') }}</el-button>
     </template>
   </CudxDrawer>

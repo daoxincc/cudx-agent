@@ -51,8 +51,10 @@ const props = withDefaults(
 
 const t = i18n.global.t
 
+// 选择参与对象（人员 / 角色 / 组织）
 const resolvedTitle = computed(() => props.title || t('components.participantSelector.defaultTitle'))
 const resolvedPlaceholder = computed(
+  // 点击选择人员、角色或组织机构
   () => props.placeholder || t('components.participantSelector.defaultPlaceholder')
 )
 
@@ -114,10 +116,12 @@ function handleConfirm(next: ParticipantItem[]) {
       <div v-else class="selector-placeholder">{{ resolvedPlaceholder }}</div>
 
       <div v-if="!disabled" class="selector-footer" @click.stop>
+        <!-- 已选 {count} 项 -->
         <span class="selector-count">{{
           t('components.participantSelector.selectedCount', { count: safeValue.length })
         }}</span>
         <el-button type="primary" link size="small" :icon="Plus" @click="openDialog">
+          <!-- 选择参与对象 -->
           {{ t('components.participantSelector.selectAction') }}
         </el-button>
       </div>

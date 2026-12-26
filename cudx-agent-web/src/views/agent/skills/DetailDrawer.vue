@@ -26,6 +26,7 @@ async function open(name: string) {
   try {
     detail.value = await skillsApi.getSkillDetail(name)
   } catch (err: unknown) {
+    // 读取技能详情失败
     showApiError(err, t('agent.skills.loadDetailFailed'))
   } finally {
     loading.value = false
@@ -43,6 +44,7 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 技能规范 · {name} / 技能规范 -->
   <CudxDrawer
     v-model="visible"
     :title="currentName ? t('agent.skills.drawerTitleWithName', { name: currentName }) : t('agent.skills.drawerTitle')"
@@ -55,13 +57,16 @@ defineExpose({ open })
     <div v-else-if="detail" class="skill-detail">
       <div class="detail-meta-card">
         <div class="detail-meta-row">
+          <!-- 技能标识 -->
           <span class="detail-meta-label">{{ t('agent.skills.skillIdentifier') }}</span>
+          <!-- 技能标识 -->
           <CudxCopyText :text="detail.name" :label="t('agent.skills.skillIdentifier')" code-badge show-button-text />
         </div>
 
         <div v-if="detail.resourceFiles.length > 0" class="detail-meta-row detail-meta-row--files">
           <span class="detail-meta-label">
             <el-icon><FolderOpened /></el-icon>
+            <!-- 附带资源（{count}） -->
             {{ t('agent.skills.attachedResources', { count: detail.resourceFiles.length }) }}
           </span>
           <div class="resource-tags">
@@ -78,6 +83,7 @@ defineExpose({ open })
         </div>
       </div>
 
+      <!-- 技能说明文档 / 技能规范全文 / 暂无规范文档内容 -->
       <CudxCodeBlock
         :title="t('agent.skills.docTitle')"
         :copy-label="t('agent.skills.docCopyLabel')"
@@ -87,9 +93,11 @@ defineExpose({ open })
       />
     </div>
 
+    <!-- 未能加载技能规范内容 -->
     <el-empty v-else :description="t('agent.skills.emptyDetail')" :image-size="68" />
 
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="visible = false">{{ t('common.close') }}</el-button>
       <el-button
         v-if="detail"
@@ -97,6 +105,7 @@ defineExpose({ open })
         :icon="ChatDotRound"
         @click="handleUseInChat"
       >
+        <!-- 在对话中使用 -->
         {{ t('agent.skills.useInChat') }}
       </el-button>
     </template>

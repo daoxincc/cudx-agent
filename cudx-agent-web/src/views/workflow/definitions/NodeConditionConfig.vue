@@ -17,11 +17,14 @@ const { t } = useI18n()
 
 <template>
   <div class="branch-header">
+    <!-- 分支规则列表 -->
     <span>{{ t('workflow.nodeConfig.condition.header') }}</span>
+    <!-- 添加分支 -->
     <el-button type="primary" link size="small" :icon="Plus" @click="emit('add')">{{ t('workflow.nodeConfig.condition.addBranch') }}</el-button>
   </div>
   <div v-for="(branch, idx) in branches" :key="branch.id" class="branch-card">
     <div class="branch-card__top">
+      <!-- 分支名称 -->
       <el-input v-model="branch.label" size="small" :placeholder="t('workflow.nodeConfig.condition.branchNamePlaceholder')" />
       <el-button
         v-if="!branch.isDefault"
@@ -33,6 +36,7 @@ const { t } = useI18n()
       />
     </div>
     <template v-if="!branch.isDefault">
+      <!-- 变量路径，如 start.amount 或 ai_1.riskLevel -->
       <el-input
         v-model="branch.expression"
         size="small"
@@ -40,18 +44,28 @@ const { t } = useI18n()
       />
       <div class="branch-card__expr">
         <el-select v-model="branch.operator" size="small" style="width: 110px">
+          <!-- 等于 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.EQ')" value="EQ" />
+          <!-- 不等于 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.NE')" value="NE" />
+          <!-- 大于 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.GT')" value="GT" />
+          <!-- 大于等于 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.GTE')" value="GTE" />
+          <!-- 小于 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.LT')" value="LT" />
+          <!-- 小于等于 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.LTE')" value="LTE" />
+          <!-- 包含 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.CONTAINS')" value="CONTAINS" />
+          <!-- 非空 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.NOT_EMPTY')" value="NOT_EMPTY" />
         </el-select>
+        <!-- 期望值 -->
         <el-input v-model="branch.value" size="small" :placeholder="t('workflow.nodeConfig.condition.valuePlaceholder')" />
       </div>
     </template>
+    <!-- 未命中上述任何条件时自动走此默认分支 -->
     <div v-else class="branch-default-tip">{{ t('workflow.nodeConfig.condition.defaultTip') }}</div>
   </div>
 </template>

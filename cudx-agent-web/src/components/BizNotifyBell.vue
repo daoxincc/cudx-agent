@@ -185,6 +185,7 @@ const { t } = useI18n()
 
 <template>
   <div class="notify-bell-root">
+    <!-- 站内信通知 -->
     <button type="button" class="bell-trigger" :title="t('common.notifyTitle')" @click="openDrawer">
       <el-badge :value="unreadCount" :hidden="unreadCount <= 0" :max="99">
         <el-icon :size="18"><Bell /></el-icon>

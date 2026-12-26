@@ -33,19 +33,25 @@ async function fetchInstances(params: { pageNum: number; pageSize: number }) {
 async function handleRetry(row: WorkflowInstance) {
   try {
     await ElMessageBox.confirm(
+      // 确定从失败节点重新执行流程实例「{title}」吗？
       t('workflow.instances.retryConfirmMessage', { title: row.title }),
+      // 失败重试
       t('workflow.instances.retryConfirmTitle'),
       {
         type: 'warning',
+        // 确定重试
         confirmButtonText: t('workflow.instances.retryConfirmButton'),
+        // 取消
         cancelButtonText: t('common.cancel')
       }
     )
     await workflowApi.retryFailedInstance(row.id)
+    // 已触发失败节点重试
     ElMessage.success(t('workflow.instances.retrySuccess'))
     await tableRef.value?.reload()
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
+      // 重试失败
       showApiError(err, t('workflow.instances.retryFailed'))
     }
   }
@@ -54,19 +60,26 @@ async function handleRetry(row: WorkflowInstance) {
 async function handleTerminate(row: WorkflowInstance) {
   try {
     await ElMessageBox.confirm(
+      // 确定强制终止流程实例「{title}」吗？
       t('workflow.instances.terminateConfirmMessage', { title: row.title }),
+      // 终止流程实例
       t('workflow.instances.terminateConfirmTitle'),
       {
         type: 'warning',
+        // 确定终止
         confirmButtonText: t('workflow.instances.terminateConfirmButton'),
+        // 取消
         cancelButtonText: t('common.cancel')
       }
     )
+    // 管理员强制终止
     await workflowApi.terminateInstance(row.id, t('workflow.instances.terminateReason'))
+    // 流程实例已终止
     ElMessage.success(t('workflow.instances.terminateSuccess'))
     await tableRef.value?.reload()
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
+      // 终止失败
       showApiError(err, t('workflow.instances.terminateFailed'))
     }
   }
@@ -74,11 +87,14 @@ async function handleTerminate(row: WorkflowInstance) {
 </script>
 
 <template>
+  <!-- 流程监控 / 全局监控所有运行中与历史工作流实例，查看 AI 节点执行输出与审批轨迹 -->
   <CudxPage :title="t('pages.workflow.instancesTitle')" :subtitle="t('workflow.instances.subtitle')">
     <template #actions>
+      <!-- 刷新 -->
       <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
+    <!-- 加载流程实例失败 -->
     <CudxTable
       ref="tableRef"
       :request="fetchInstances"
@@ -86,7 +102,9 @@ async function handleTerminate(row: WorkflowInstance) {
       :error-message="t('workflow.instances.loadFailed')"
     >
       <template #search>
+        <!-- 搜索标题 / 流程名称 / 发起人 -->
         <el-input v-model="query.keyword" :placeholder="t('workflow.instances.searchPlaceholder')" clearable style="width: 240px" />
+        <!-- 全部状态 -->
         <BizDictSelect
           v-model="query.status"
           code="wf_instance_status"
@@ -95,23 +113,31 @@ async function handleTerminate(row: WorkflowInstance) {
         />
       </template>
 
+      <!-- 流程标题 -->
       <el-table-column prop="title" :label="t('workflow.instances.flowTitle')" min-width="220" show-overflow-tooltip />
+      <!-- 所属流程 -->
       <el-table-column prop="flowName" :label="t('workflow.instances.belongFlow')" min-width="150" />
+      <!-- 版本 -->
       <el-table-column :label="t('workflow.instances.version')" width="76" align="center">
         <template #default="{ row }">v{{ row.version }}</template>
       </el-table-column>
+      <!-- 发起人 -->
       <el-table-column prop="starterName" :label="t('workflow.instances.starter')" width="110" />
+      <!-- 状态 -->
       <el-table-column :label="t('common.status')" width="96" align="center">
         <template #default="{ row }">
           <BizDictTag code="wf_instance_status" :value="row.status" />
         </template>
       </el-table-column>
+      <!-- 发起时间 -->
       <el-table-column :label="t('workflow.instances.startedAt')" width="180">
         <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
       </el-table-column>
+      <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="180" fixed="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
+            <!-- 轨迹详情 -->
             {{ t('workflow.instances.traceDetail') }}
           </el-button>
           <el-button
@@ -122,6 +148,7 @@ async function handleTerminate(row: WorkflowInstance) {
             :icon="RefreshRight"
             @click="handleRetry(row)"
           >
+            <!-- 重试 -->
             {{ t('workflow.instances.retry') }}
           </el-button>
           <AuthPermission
@@ -129,6 +156,7 @@ async function handleTerminate(row: WorkflowInstance) {
             perm="wf:instance:terminate"
           >
             <el-button size="small" type="danger" link :icon="CircleClose" @click="handleTerminate(row)">
+              <!-- 终止 -->
               {{ t('workflow.instances.terminate') }}
             </el-button>
           </AuthPermission>

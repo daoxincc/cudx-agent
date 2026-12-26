@@ -52,5 +52,28 @@ export default {
   chatFloatTipIdle: 'Open AI Chat Workspace (draggable)',
   chatRestoreSize: 'Restore window size',
   chatExpandFull: 'Expand full screen',
-  chatMinimizeTip: 'Minimize workspace (keep current chat)'
+  chatMinimizeTip: 'Minimize workspace (keep current chat)',
+  httpError: {
+    400: 'Invalid request parameters, please check and try again',
+    401: 'Your session has expired, please sign in again',
+    403: 'You do not have permission to perform this action',
+    404: 'The requested endpoint or resource was not found',
+    405: 'Request method is not allowed',
+    408: 'Request timed out, please try again later',
+    409: 'Data conflict, please refresh and try again',
+    413: 'Upload content exceeds the size limit',
+    422: 'Submitted data failed validation',
+    429: 'Too many requests, please try again later',
+    500: 'Internal server error, please try again later',
+    502: 'Service returned an invalid response, please try again later',
+    503: 'Service is temporarily unavailable, please try again later',
+    504: 'Service request timed out, please try again later',
+    defaultStatus: 'Request failed (HTTP {status})',
+    requestFailed: 'Request failed, please try again later',
+    requestProcessFailed: 'Failed to process request, please try again later',
+    operationFailed: 'Operation failed, please try again later',
+    timeout: 'Request timed out, please try again later',
+    network: 'Network error, please check your connection or service status',
+    canceled: 'Request canceled'
+  }
 } as const

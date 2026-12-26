@@ -135,6 +135,7 @@ function formatTokenCount(n: number): string {
         <span class="status-text">{{ requestStatus.label }}</span>
       </div>
       <span v-if="requestStatus.runId" class="ack-badge">
+        <!-- ✓ 服务端已签收 · Run #{runId} -->
         {{ t('agent.chat.serverAck', { runId: requestStatus.runId.slice(0, 8) }) }}
         <template v-if="requestStatus.receivedAt"> · {{ requestStatus.receivedAt }}</template>
       </span>
@@ -147,9 +148,11 @@ function formatTokenCount(n: number): string {
         :class="{ active: enableWebSearch }"
         @click="enableWebSearch = !enableWebSearch"
       >
+        <!-- 联网搜索 / （已开） -->
         🌐 {{ t('agent.chat.webSearch') }}{{ enableWebSearch ? t('agent.chat.webSearchOn') : '' }}
       </button>
 
+      <!-- 挂载知识库（可选） -->
       <el-select
         v-model="selectedKbIds"
         multiple
@@ -160,6 +163,7 @@ function formatTokenCount(n: number): string {
         :placeholder="t('agent.chat.mountKbPlaceholder')"
         style="width: 190px"
       >
+        <!-- {name} ({count}文档) -->
         <el-option
           v-for="kb in knowledgeBases"
           :key="kb.id"
@@ -181,6 +185,7 @@ function formatTokenCount(n: number): string {
         :disabled="uploadingAttachment"
         @click="chatFileInputRef?.click()"
       >
+        <!-- 解析中... / 上传附件 -->
         📎 {{ uploadingAttachment ? t('agent.chat.parsingAttachment') : t('agent.chat.uploadAttachment') }}
       </button>
 
@@ -191,6 +196,7 @@ function formatTokenCount(n: number): string {
         @command="handleToggleSkillFromMenu"
       >
         <button type="button" class="tool-pill" :class="{ active: selectedSkills.length > 0 }">
+          <!-- 技能 -->
           ⚡ {{ t('agent.chat.skillsLabel') }}{{ selectedSkills.length > 0 ? ` (${selectedSkills.length})` : '' }}
         </button>
         <template #dropdown>
@@ -221,18 +227,23 @@ function formatTokenCount(n: number): string {
         <span class="chip-close" @click="emit('remove-attachment', att.id)">×</span>
       </span>
 
+      <!-- 当前会话累计 Token：总计 {total} -->
       <div
         class="token-stats"
         :title="t('agent.chat.sessionTokenTitle', { total: formatTokenCount(sessionTokens.prompt + sessionTokens.completion) })"
       >
+        <!-- 输入 -->
         <span class="token-item">{{ t('agent.chat.tokenInput') }} <strong>{{ formatTokenCount(sessionTokens.prompt) }}</strong></span>
         <span class="token-sep">·</span>
+        <!-- 输出 -->
         <span class="token-item">{{ t('agent.chat.tokenOutput') }} <strong>{{ formatTokenCount(sessionTokens.completion) }}</strong></span>
         <span class="token-sep">·</span>
+        <!-- 缓存 -->
         <span class="token-item is-cached">{{ t('agent.chat.tokenCached') }} <strong>{{ formatTokenCount(sessionTokens.cached) }}</strong></span>
       </div>
     </div>
 
+    <!-- 输入你的任务（输入 / 选择已授权技能），按 Enter 发送... -->
     <MentionSender
       ref="mentionSenderRef"
       v-model="inputText"

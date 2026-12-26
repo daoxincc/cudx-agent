@@ -7,6 +7,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
@@ -187,15 +188,15 @@ class SystemUserServiceImplTest {
     @Test
     @DisplayName("createUser 校验非法入参、重名，并支持默认角色/组织任职创建")
     void createUser_validatesAndPersistsWithFallbackAssignment() {
-        assertThrows(IllegalArgumentException.class, () -> service.createUser(
+        assertThrows(BusinessException.class, () -> service.createUser(
                 new SystemUserService.CreateUserCommand("a", "123456", "昵称", "", null, null)));
-        assertThrows(IllegalArgumentException.class, () -> service.createUser(
+        assertThrows(BusinessException.class, () -> service.createUser(
                 new SystemUserService.CreateUserCommand("valid_user", "123", "昵称", "", null, null)));
-        assertThrows(IllegalArgumentException.class, () -> service.createUser(
+        assertThrows(BusinessException.class, () -> service.createUser(
                 new SystemUserService.CreateUserCommand("valid_user", "123456", "  ", "", null, null)));
 
         when(userMapper.selectCount(any())).thenReturn(1L);
-        assertThrows(IllegalArgumentException.class, () -> service.createUser(
+        assertThrows(BusinessException.class, () -> service.createUser(
                 new SystemUserService.CreateUserCommand("dup_user", "123456", "重名", "", null, null)));
 
         // 正常创建（无显式 assignments 时回落至当前激活组织 + 默认 GUEST 角色）
@@ -222,16 +223,16 @@ class SystemUserServiceImplTest {
 
         // 用户不存在
         when(userMapper.selectOne(any())).thenReturn(null);
-        assertThrows(IllegalArgumentException.class, () -> service.updateUser(
+        assertThrows(BusinessException.class, () -> service.updateUser(
                 userId, new SystemUserService.UpdateUserCommand("新名", "", "ACTIVE", null)));
 
         // 内置 admin 禁止禁用
         when(userMapper.selectOne(any())).thenReturn(admin);
-        assertThrows(IllegalArgumentException.class, () -> service.updateUser(
+        assertThrows(BusinessException.class, () -> service.updateUser(
                 userId, new SystemUserService.UpdateUserCommand("管理员", "", "DISABLED", null)));
 
         // 重置密码过短
-        assertThrows(IllegalArgumentException.class, () -> service.updateUser(
+        assertThrows(BusinessException.class, () -> service.updateUser(
                 userId, new SystemUserService.UpdateUserCommand("管理员", "", "ACTIVE", "123")));
 
         // 正常更新 + 重置密码
@@ -240,10 +241,10 @@ class SystemUserServiceImplTest {
         verify(userNameCacheService).putUserName(userId, "超级管理员");
 
         // 内置 admin 不可清空任职或去掉 ADMIN 角色
-        assertThrows(IllegalArgumentException.class, () -> service.updateUserAssignments(userId, List.of()));
+        assertThrows(BusinessException.class, () -> service.updateUserAssignments(userId, List.of()));
         when(roleService.normalizeRoleCode("USER")).thenReturn("USER");
         when(orgMapper.selectById(orgId)).thenReturn(buildOrg(orgId, "HQ", "总部"));
-        assertThrows(IllegalArgumentException.class, () -> service.updateUserAssignments(
+        assertThrows(BusinessException.class, () -> service.updateUserAssignments(
                 userId, List.of(new SystemUserService.UserAssignmentCommand(orgId, "USER", "职员", true))));
 
         // 普通用户清空任职并清理 lastActiveOrgId
@@ -262,9 +263,9 @@ class SystemUserServiceImplTest {
         assertEquals(List.of("USER"), updatedRoles);
 
         // deleteUser：禁止删自己、禁止删内置 admin、正常删除普通用户
-        assertThrows(IllegalArgumentException.class, () -> service.deleteUser(normalId, normalId.toString()));
+        assertThrows(BusinessException.class, () -> service.deleteUser(normalId, normalId.toString()));
         when(userMapper.selectOne(any())).thenReturn(admin);
-        assertThrows(IllegalArgumentException.class, () -> service.deleteUser(userId, "other"));
+        assertThrows(BusinessException.class, () -> service.deleteUser(userId, "other"));
 
         when(userMapper.selectOne(any())).thenReturn(normal);
         service.deleteUser(normalId, "other");

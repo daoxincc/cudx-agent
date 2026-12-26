@@ -30,7 +30,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.env.MockEnvironment;
-import org.springframework.web.server.ResponseStatusException;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 
 import java.util.List;
 import java.util.Optional;
@@ -89,26 +90,27 @@ class SystemAuthServiceImplTest {
     @Test
     @DisplayName("登录时校验空参数、不存在用户、禁用账号与错误密码")
     void login_validatesCredentialsAndAccountStatus() {
-        ResponseStatusException blankEx = assertThrows(ResponseStatusException.class,
+        BusinessException blankEx = assertThrows(BusinessException.class,
                 () -> authService.login(" ", "123456"));
-        assertEquals(HttpStatus.BAD_REQUEST, blankEx.getStatusCode());
+        assertEquals(400, blankEx.getHttpStatus());
+        assertEquals(SystemErrorCode.AUTH_CREDENTIALS_REQUIRED.messageCode(), blankEx.getMessageCode());
 
         when(userMapper.selectOne(any())).thenReturn(null);
-        ResponseStatusException notFoundEx = assertThrows(ResponseStatusException.class,
+        BusinessException notFoundEx = assertThrows(BusinessException.class,
                 () -> authService.login("unknown", "123456"));
-        assertEquals(HttpStatus.UNAUTHORIZED, notFoundEx.getStatusCode());
+        assertEquals(401, notFoundEx.getHttpStatus());
 
         SysUserEntity disabledUser = buildUser("alice", "Pass@2026", EnableStatus.DISABLED.name());
         when(userMapper.selectOne(any())).thenReturn(disabledUser);
-        ResponseStatusException disabledEx = assertThrows(ResponseStatusException.class,
+        BusinessException disabledEx = assertThrows(BusinessException.class,
                 () -> authService.login("alice", "Pass@2026"));
-        assertEquals(HttpStatus.FORBIDDEN, disabledEx.getStatusCode());
+        assertEquals(403, disabledEx.getHttpStatus());
 
         SysUserEntity activeUser = buildUser("alice", "Pass@2026", EnableStatus.ACTIVE.name());
         when(userMapper.selectOne(any())).thenReturn(activeUser);
-        ResponseStatusException wrongPwdEx = assertThrows(ResponseStatusException.class,
+        BusinessException wrongPwdEx = assertThrows(BusinessException.class,
                 () -> authService.login("alice", "WrongPass"));
-        assertEquals(HttpStatus.UNAUTHORIZED, wrongPwdEx.getStatusCode());
+        assertEquals(401, wrongPwdEx.getHttpStatus());
     }
 
     @Test
@@ -175,9 +177,9 @@ class SystemAuthServiceImplTest {
         when(orgMapper.selectBatchIds(anyCollection()))
                 .thenReturn(List.of(buildOrg(orgA, "ORG_A", "组织A"), buildOrg(orgB, "ORG_B", "组织B")));
 
-        ResponseStatusException forbidden = assertThrows(ResponseStatusException.class,
+        BusinessException forbidden = assertThrows(BusinessException.class,
                 () -> authService.loadUserAuthByUserIdAndOrg(user.getId(), unownedOrg, true));
-        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+        assertEquals(403, forbidden.getHttpStatus());
 
         when(roleService.resolveAllowedSkills(List.of("APPROVER")))
                 .thenReturn(new SystemRoleService.AllowedSkillsResult(List.of("APPROVER"), false, List.of()));
@@ -197,14 +199,14 @@ class SystemAuthServiceImplTest {
     void changePassword_validatesOldPasswordAndUpdatesHash() {
         SysUserEntity user = buildUser("alice", "OldPass@1", EnableStatus.ACTIVE.name());
 
-        ResponseStatusException shortEx = assertThrows(ResponseStatusException.class,
+        BusinessException shortEx = assertThrows(BusinessException.class,
                 () -> authService.changePassword(user.getId().toString(), "OldPass@1", "123"));
-        assertEquals(HttpStatus.BAD_REQUEST, shortEx.getStatusCode());
+        assertEquals(400, shortEx.getHttpStatus());
 
         when(userMapper.selectById(user.getId())).thenReturn(user);
-        ResponseStatusException wrongOldEx = assertThrows(ResponseStatusException.class,
+        BusinessException wrongOldEx = assertThrows(BusinessException.class,
                 () -> authService.changePassword(user.getId().toString(), "WrongOld", "NewPass@2"));
-        assertEquals(HttpStatus.BAD_REQUEST, wrongOldEx.getStatusCode());
+        assertEquals(400, wrongOldEx.getHttpStatus());
 
         authService.changePassword(user.getId().toString(), "OldPass@1", "NewPass@2");
         verify(userMapper).update(any());
@@ -217,13 +219,13 @@ class SystemAuthServiceImplTest {
         prodEnv.setActiveProfiles("prod");
         authService.setEnvironment(prodEnv);
 
-        ResponseStatusException devEx = assertThrows(ResponseStatusException.class,
+        BusinessException devEx = assertThrows(BusinessException.class,
                 () -> authService.login("dev", "dev123"));
-        assertEquals(HttpStatus.FORBIDDEN, devEx.getStatusCode());
+        assertEquals(403, devEx.getHttpStatus());
 
-        ResponseStatusException guestEx = assertThrows(ResponseStatusException.class,
+        BusinessException guestEx = assertThrows(BusinessException.class,
                 () -> authService.loadUserAuthByUsername("guest"));
-        assertEquals(HttpStatus.FORBIDDEN, guestEx.getStatusCode());
+        assertEquals(403, guestEx.getHttpStatus());
     }
 
     @Test
@@ -236,13 +238,13 @@ class SystemAuthServiceImplTest {
         SysUserEntity weakAdmin = buildUser("admin", "admin123", EnableStatus.ACTIVE.name());
         when(userMapper.selectOne(any())).thenReturn(weakAdmin);
 
-        ResponseStatusException loginEx = assertThrows(ResponseStatusException.class,
+        BusinessException loginEx = assertThrows(BusinessException.class,
                 () -> authService.login("admin", "admin123"));
-        assertEquals(HttpStatus.FORBIDDEN, loginEx.getStatusCode());
+        assertEquals(403, loginEx.getHttpStatus());
 
-        ResponseStatusException loadEx = assertThrows(ResponseStatusException.class,
+        BusinessException loadEx = assertThrows(BusinessException.class,
                 () -> authService.loadUserAuthByUsername("admin"));
-        assertEquals(HttpStatus.FORBIDDEN, loadEx.getStatusCode());
+        assertEquals(403, loadEx.getHttpStatus());
     }
 
     private SysUserEntity buildUser(String username, String rawPassword, String status) {

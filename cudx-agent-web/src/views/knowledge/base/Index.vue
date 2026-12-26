@@ -138,8 +138,10 @@ async function handleSaveKbChunkConfig() {
       }
     })
     await refreshKbs()
+    // 知识库解析、切块与检索默认配置已保存
     ElMessage.success(t('knowledge.base.configSaved'))
   } catch (err: unknown) {
+    // 保存配置失败
     showApiError(err, t('knowledge.base.saveConfigFailed'))
   } finally {
     savingConfig.value = false
@@ -150,11 +152,15 @@ async function handleDeleteKb(id: string) {
   const target = knowledgeBases.value.find((k) => k.id === id)
   try {
     await ElMessageBox.confirm(
+      // 确认删除知识库「{name}」及其全部文档和切片吗？
       t('knowledge.base.deleteKbConfirm', { name: target?.name || id }),
+      // 删除确认
       t('knowledge.base.deleteConfirmTitle'),
       {
         type: 'warning',
+        // 确定删除
         confirmButtonText: t('knowledge.base.confirmDelete'),
+        // 取消
         cancelButtonText: t('common.cancel')
       }
     )
@@ -166,9 +172,11 @@ async function handleDeleteKb(id: string) {
     if (!activeKbId.value && knowledgeBases.value.length > 0) {
       selectKb(knowledgeBases.value[0].id)
     }
+    // 知识库已删除
     ElMessage.success(t('knowledge.base.kbDeleted'))
   } catch (err: unknown) {
     if (err !== 'cancel' && err !== 'close') {
+      // 删除知识库失败
       showApiError(err, t('knowledge.base.deleteKbFailed'))
     }
   }
@@ -180,6 +188,7 @@ function handleViewChunks(doc: DocumentFile) {
 
 function handlePreviewDoc(doc: DocumentFile) {
   if (!doc.file_object_id) {
+    // 该文档为早期导入记录，暂未关联原文件
     ElMessage.info(t('knowledge.base.legacyDocNoSourceFile'))
     return
   }
@@ -198,6 +207,7 @@ async function handleRefreshAll() {
       await docPanelRef.value?.reload(false)
     }
   } catch (err: unknown) {
+    // 刷新知识库失败
     showApiError(err, t('knowledge.base.refreshKbFailed'))
   }
 }
@@ -213,16 +223,20 @@ onMounted(async () => {
       selectKb(knowledgeBases.value[0].id)
     }
   } catch (e: unknown) {
+    // 加载知识库失败
     showApiError(e, t('knowledge.base.loadKbFailed'))
   }
 })
 </script>
 
 <template>
+  <!-- 知识库管理 / 上传企业文档自动解析切片与向量化，支持检索调试、在线预览与分享 -->
   <CudxPage :title="t('pages.kb.title')" :subtitle="t('pages.kb.subtitle')">
     <template #actions>
+      <!-- 刷新 -->
       <el-button :icon="Refresh" @click="handleRefreshAll">{{ t('common.refresh') }}</el-button>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
+        <!-- 新建知识库 -->
         <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">{{ t('knowledge.base.createKb') }}</el-button>
       </AuthPermission>
     </template>
@@ -249,6 +263,7 @@ onMounted(async () => {
                 effect="plain"
               />
               <el-tag v-if="activeKb.embedding_dim" size="small" effect="plain" type="info">
+                <!-- {dim} 维向量 -->
                 {{ t('knowledge.base.embeddingDimTag', { dim: activeKb.embedding_dim }) }}
               </el-tag>
             </div>
@@ -256,14 +271,17 @@ onMounted(async () => {
           </div>
           <div class="kb-summary-metrics">
             <div class="kb-metric-pill">
+              <!-- 文档总数 -->
               <span class="kb-metric-label">{{ t('knowledge.base.totalDocs') }}</span>
               <strong class="kb-metric-val">{{ activeKb.doc_count }}</strong>
             </div>
             <div class="kb-metric-pill">
+              <!-- 切片总数 -->
               <span class="kb-metric-label">{{ t('knowledge.base.totalChunks') }}</span>
               <strong class="kb-metric-val">{{ activeKb.total_chunks }}</strong>
             </div>
             <div class="kb-metric-pill">
+              <!-- 切块规格 -->
               <span class="kb-metric-label">{{ t('knowledge.base.chunkSpec') }}</span>
               <strong class="kb-metric-val">{{ chunkConfig.chunkSize }} / {{ chunkConfig.chunkOverlap }}</strong>
             </div>
@@ -275,6 +293,7 @@ onMounted(async () => {
             <template #label>
               <span class="kb-tab-label">
                 <el-icon><Document /></el-icon>
+                <!-- 文档管理 -->
                 <span>{{ t('knowledge.base.tabDocs') }}</span>
               </span>
             </template>
@@ -292,6 +311,7 @@ onMounted(async () => {
             <template #label>
               <span class="kb-tab-label">
                 <el-icon><Search /></el-icon>
+                <!-- 检索调试 -->
                 <span>{{ t('knowledge.base.tabDebug') }}</span>
               </span>
             </template>
@@ -308,6 +328,7 @@ onMounted(async () => {
             <template #label>
               <span class="kb-tab-label">
                 <el-icon><Setting /></el-icon>
+                <!-- 策略与模型配置 -->
                 <span>{{ t('knowledge.base.tabConfig') }}</span>
               </span>
             </template>
@@ -322,6 +343,7 @@ onMounted(async () => {
         </el-tabs>
       </template>
 
+      <!-- 请从左侧选择一个知识库，或点击右上角「新建知识库」开始使用 -->
       <el-empty v-else :description="t('knowledge.base.emptySelectKb')" :image-size="80" />
     </CudxSplitLayout>
 

@@ -17,6 +17,7 @@ const errorText = ref('')
 onMounted(async () => {
   const code = typeof route.query.code === 'string' ? route.query.code : ''
   if (!code) {
+    // 缺少 OAuth2 授权码（code），请重新发起登录
     errorText.value = t('ops.authExtra.callback.missingCode')
     return
   }
@@ -30,9 +31,11 @@ onMounted(async () => {
     const profile = await authStore.fetchCurrentUser()
     const firstPath = registerDynamicRoutes(profile.menus || [])
     authStore.markRoutesLoaded(true)
+    // 欢迎回来，{name}
     ElMessage.success(t('auth.welcomeBack', { name: profile.nickname }))
     await router.replace(firstPath)
   } catch (err: any) {
+    // OAuth2 回调认证失败，请重新登录
     errorText.value = err?.message || t('ops.authExtra.callback.authFailedDefault')
   }
 })
@@ -42,14 +45,17 @@ onMounted(async () => {
   <div class="callback-page">
     <div class="callback-card">
       <template v-if="errorText">
+        <!-- OAuth2 认证失败 -->
         <el-result icon="error" :title="t('ops.authExtra.callback.resultTitle')" :sub-title="errorText">
           <template #extra>
+            <!-- 返回登录页 -->
             <el-button type="primary" @click="router.replace('/login')">{{ t('ops.authExtra.callback.backToLogin') }}</el-button>
           </template>
         </el-result>
       </template>
       <template v-else>
         <el-skeleton :rows="3" animated />
+        <!-- 正在完成 OAuth2 令牌交换与权限初始化... -->
         <p class="callback-hint">{{ t('ops.authExtra.callback.loadingHint') }}</p>
       </template>
     </div>

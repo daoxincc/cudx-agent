@@ -44,8 +44,10 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           @change="emit('toggle', 'SELF')"
         />
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
+        <!-- 发起人本人 -->
         <span class="starter-card__title">{{ t('components.participantSelector.starterSelf') }}</span>
       </div>
+      <!-- 将当前流程提交人作为参与对象，常用于确认、销假或抄送本人 -->
       <div class="starter-card__desc">{{ t('components.participantSelector.starterSelfDesc') }}</div>
     </div>
 
@@ -61,8 +63,10 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           @change="emit('toggle', 'DEPT_LEADER')"
         />
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
+        <!-- 发起人所属部门负责人 -->
         <span class="starter-card__title">{{ t('components.participantSelector.starterDeptLeader') }}</span>
       </div>
+      <!-- 按发起人所在组织的负责人实时解析（优先发起组织，其次主岗组织） -->
       <div class="starter-card__desc">{{ t('components.participantSelector.starterDeptLeaderDesc') }}</div>
       <div class="starter-card__opts" @click.stop>
         <el-checkbox
@@ -70,6 +74,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           size="small"
           @change="(val: string | number | boolean) => emit('sync-dept-escalate', Boolean(val))"
         >
+          <!-- 负责人为发起人本人时向上顺延 -->
           {{ t('components.participantSelector.escalateIfStarter') }}
         </el-checkbox>
       </div>
@@ -81,6 +86,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
     >
       <div class="starter-card__top">
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
+        <!-- 发起人上级部门负责人 -->
         <span class="starter-card__title">{{ t('components.participantSelector.starterUpperLeaderTitle') }}</span>
         <el-button
           size="small"
@@ -89,6 +95,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           style="margin-left: auto"
           @click="emit('toggle', 'UPPER_LEADER')"
         >
+          <!-- 移除第 {level} 级 / 添加第 {level} 级 -->
           {{
             isSelected('UPPER_LEADER', upperLeaderLevel)
               ? t('components.participantSelector.removeLevel', { level: upperLeaderLevel })
@@ -96,8 +103,10 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           }}
         </el-button>
       </div>
+      <!-- 沿组织树向上查找第 N 级父级部门负责人（可叠加添加多个层级） -->
       <div class="starter-card__desc">{{ t('components.participantSelector.starterUpperLeaderDesc') }}</div>
       <div class="starter-card__opts">
+        <!-- 向上级数： -->
         <span class="starter-opt-label">{{ t('components.participantSelector.upperLevelLabel') }}</span>
         <el-input-number v-model="upperLeaderLevel" :min="1" :max="5" size="small" style="width: 96px" />
         <el-checkbox
@@ -105,6 +114,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           size="small"
           @change="(val: string | number | boolean) => emit('sync-upper-escalate', Boolean(val))"
         >
+          <!-- 负责人为发起人本人时向上顺延 -->
           {{ t('components.participantSelector.escalateIfStarter') }}
         </el-checkbox>
       </div>
@@ -122,8 +132,10 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           @change="emit('toggle', 'DEPT_MEMBERS')"
         />
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
+        <!-- 发起人同部门成员 -->
         <span class="starter-card__title">{{ t('components.participantSelector.starterDeptMembers') }}</span>
       </div>
+      <!-- 实时展开与发起人同属一个组织机构的全部在职成员 -->
       <div class="starter-card__desc">{{ t('components.participantSelector.starterDeptMembersDesc') }}</div>
     </div>
   </div>

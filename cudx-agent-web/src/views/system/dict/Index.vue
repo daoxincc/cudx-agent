@@ -129,10 +129,12 @@ const { t } = useI18n()
 </script>
 
 <template>
+  <!-- 数据字典管理 / 统一维护平台业务枚举字典与多语言展示标签 -->
   <CudxPage :title="t('system.dict.title')" :subtitle="t('system.dict.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:dict:refresh">
         <el-button :icon="Refresh" :loading="refreshingCache" @click="onRefreshCache">
+          <!-- 刷新缓存 -->
           {{ t('system.dict.refreshCache') }}
         </el-button>
       </AuthPermission>
@@ -141,6 +143,7 @@ const { t } = useI18n()
         :loading="typePaneRef?.loading || itemPaneRef?.loading"
         @click="typePaneRef?.reload()"
       >
+        <!-- 刷新 -->
         {{ t('common.refresh') }}
       </el-button>
     </template>

@@ -9,6 +9,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -132,7 +133,8 @@ public class SystemDictServiceImpl implements SystemDictService {
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
                 .eq(SysDictTypeEntity::getDictCode, code));
         if (exists > 0) {
-            throw BusinessException.badRequest("字典编码已存在：" + code);
+            // 字典编码已存在：{0}
+            throw BusinessException.of(SystemErrorCode.DICT_CODE_EXISTS, code);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -167,14 +169,16 @@ public class SystemDictServiceImpl implements SystemDictService {
 
         if (!Objects.equals(oldCode, newCode)) {
             if (Boolean.TRUE.equals(existing.getSystemBuiltIn())) {
-                throw BusinessException.badRequest("系统内置字典禁止修改字典编码");
+                // 系统内置字典禁止修改字典编码
+                throw BusinessException.of(SystemErrorCode.DICT_BUILTIN_RENAME_FORBIDDEN);
             }
             long duplicate = dictTypeMapper.selectCount(new LambdaQueryWrapper<SysDictTypeEntity>()
                     .eq(SysDictTypeEntity::getTenantId, tenantId)
                     .eq(SysDictTypeEntity::getDictCode, newCode)
                     .ne(SysDictTypeEntity::getId, id));
             if (duplicate > 0) {
-                throw BusinessException.badRequest("字典编码已存在：" + newCode);
+                // 字典编码已存在：{0}
+                throw BusinessException.of(SystemErrorCode.DICT_CODE_EXISTS, newCode);
             }
             // 级联更新子字典项的 dict_code
             dictItemMapper.update(new LambdaUpdateWrapper<SysDictItemEntity>()
@@ -208,7 +212,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         String tenantId = currentTenant();
         SysDictTypeEntity existing = requireType(tenantId, id);
         if (Boolean.TRUE.equals(existing.getSystemBuiltIn())) {
-            throw BusinessException.badRequest("系统内置字典禁止删除：" + existing.getDictCode());
+            // 系统内置字典禁止删除：{0}
+            throw BusinessException.of(SystemErrorCode.DICT_BUILTIN_DELETE_FORBIDDEN, existing.getDictCode());
         }
         String code = existing.getDictCode();
         long itemCount = countItems(tenantId, code);
@@ -254,7 +259,8 @@ public class SystemDictServiceImpl implements SystemDictService {
                 .eq(SysDictItemEntity::getDictCode, code)
                 .eq(SysDictItemEntity::getItemValue, itemValue));
         if (duplicate > 0) {
-            throw BusinessException.badRequest("当前字典下已存在相同键值：" + itemValue);
+            // 当前字典下已存在相同键值：{0}
+            throw BusinessException.of(SystemErrorCode.DICT_ITEM_VALUE_EXISTS, itemValue);
         }
 
         boolean isDefault = Boolean.TRUE.equals(request.getIsDefault());
@@ -296,7 +302,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         String tenantId = currentTenant();
         SysDictItemEntity existing = dictItemMapper.selectById(id);
         if (existing == null || !Objects.equals(tenantId, existing.getTenantId())) {
-            throw BusinessException.notFound("字典项不存在");
+            // 字典项不存在
+            throw BusinessException.of(SystemErrorCode.DICT_ITEM_NOT_FOUND);
         }
         String code = existing.getDictCode();
         String newValue = request.getItemValue().trim();
@@ -307,7 +314,8 @@ public class SystemDictServiceImpl implements SystemDictService {
                     .eq(SysDictItemEntity::getItemValue, newValue)
                     .ne(SysDictItemEntity::getId, id));
             if (duplicate > 0) {
-                throw BusinessException.badRequest("当前字典下已存在相同键值：" + newValue);
+                // 当前字典下已存在相同键值：{0}
+                throw BusinessException.of(SystemErrorCode.DICT_ITEM_VALUE_EXISTS, newValue);
             }
         }
 
@@ -343,7 +351,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         String tenantId = currentTenant();
         SysDictItemEntity existing = dictItemMapper.selectById(id);
         if (existing == null || !Objects.equals(tenantId, existing.getTenantId())) {
-            throw BusinessException.notFound("字典项不存在");
+            // 字典项不存在
+            throw BusinessException.of(SystemErrorCode.DICT_ITEM_NOT_FOUND);
         }
         dictItemMapper.deleteById(id);
         evictCache(tenantId, existing.getDictCode());
@@ -481,7 +490,8 @@ public class SystemDictServiceImpl implements SystemDictService {
     private SysDictTypeEntity requireType(String tenantId, UUID id) {
         SysDictTypeEntity entity = dictTypeMapper.selectById(id);
         if (entity == null || !Objects.equals(tenantId, entity.getTenantId())) {
-            throw BusinessException.notFound("字典类型不存在");
+            // 字典类型不存在
+            throw BusinessException.of(SystemErrorCode.DICT_TYPE_NOT_FOUND);
         }
         return entity;
     }
@@ -491,7 +501,8 @@ public class SystemDictServiceImpl implements SystemDictService {
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
                 .eq(SysDictTypeEntity::getDictCode, dictCode));
         if (entity == null) {
-            throw BusinessException.notFound("字典类型不存在：" + dictCode);
+            // 字典类型不存在：{0}
+            throw BusinessException.of(SystemErrorCode.DICT_TYPE_NOT_FOUND_BY_CODE, dictCode);
         }
         return entity;
     }
@@ -578,7 +589,8 @@ public class SystemDictServiceImpl implements SystemDictService {
 
     private String normalizeCode(String code) {
         if (!StringUtils.hasText(code)) {
-            throw BusinessException.badRequest("字典编码不能为空");
+            // 字典编码不能为空
+            throw BusinessException.of(SystemErrorCode.DICT_CODE_REQUIRED);
         }
         return code.trim();
     }
@@ -590,7 +602,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         try {
             return EnableStatus.parseOrDefault(status).name();
         } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest("无效的字典状态：" + status);
+            // 无效的字典状态：{0}
+            throw BusinessException.of(SystemErrorCode.DICT_STATUS_INVALID, status);
         }
     }
 

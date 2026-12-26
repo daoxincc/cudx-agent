@@ -43,14 +43,18 @@ const { t } = useI18n()
     <div class="strategy-scroll">
       <section class="strategy-section">
         <div class="strategy-section__head">
+          <!-- 模型绑定 -->
           <h4 class="strategy-section__title">{{ t('knowledge.base.sectionModelBinding') }}</h4>
           <span class="strategy-section__hint">
+            <!-- 未指定时自动沿用租户默认向量模型；精排模型用于多路召回后的相关性重排 -->
             {{ t('knowledge.base.sectionModelBindingHint') }}
           </span>
         </div>
         <div class="strategy-grid">
           <div class="strategy-field">
+            <!-- 默认向量模型 -->
             <label class="strategy-label">{{ t('knowledge.base.defaultEmbeddingModelLabel') }}</label>
+            <!-- 使用租户默认向量模型 -->
             <el-select
               v-model="config.embeddingModelId"
               clearable
@@ -60,7 +64,9 @@ const { t } = useI18n()
             </el-select>
           </div>
           <div class="strategy-field">
+            <!-- 默认精排模型 -->
             <label class="strategy-label">{{ t('knowledge.base.defaultRerankModelLabel') }}</label>
+            <!-- 未绑定（按需在检索时指定） -->
             <el-select
               v-model="config.rerankModelId"
               clearable
@@ -74,17 +80,21 @@ const { t } = useI18n()
 
       <section class="strategy-section">
         <div class="strategy-section__head">
+          <!-- 文档解析与切块策略 -->
           <h4 class="strategy-section__title">{{ t('knowledge.base.sectionParseChunk') }}</h4>
           <span class="strategy-section__hint">
+            <!-- 作为该知识库后续新上传文档的默认解析与切块参数（不影响已入库历史切片） -->
             {{ t('knowledge.base.sectionParseChunkHint') }}
           </span>
         </div>
         <div class="strategy-grid strategy-grid--3">
           <div class="strategy-field">
+            <!-- 切块方案 -->
             <label class="strategy-label">{{ t('knowledge.base.chunkStrategyLabel') }}</label>
             <BizDictSelect v-model="config.chunkStrategy" code="kb_chunk_strategy" :clearable="false" />
           </div>
           <div class="strategy-field">
+            <!-- 目标切块长度（字符） -->
             <label class="strategy-label">{{ t('knowledge.base.targetChunkSizeLabel') }}</label>
             <el-input-number
               v-model="config.chunkSize"
@@ -96,6 +106,7 @@ const { t } = useI18n()
             />
           </div>
           <div class="strategy-field">
+            <!-- 相邻切片重叠（字符） -->
             <label class="strategy-label">{{ t('knowledge.base.chunkOverlapLabel') }}</label>
             <el-input-number
               v-model="config.chunkOverlap"
@@ -109,7 +120,9 @@ const { t } = useI18n()
         </div>
 
         <div v-if="config.chunkStrategy === 'PARAGRAPH'" class="strategy-field strategy-field--narrow">
+          <!-- 自定义分段分隔符 -->
           <label class="strategy-label">{{ t('knowledge.base.customParagraphDelimiterLabel') }}</label>
+          <!-- 留空默认按空行分段 -->
           <el-input
             v-model="config.chunkDelimiter"
             :placeholder="t('knowledge.base.customParagraphDelimiterPlaceholder')"
@@ -117,24 +130,31 @@ const { t } = useI18n()
         </div>
 
         <div class="strategy-switches">
+          <!-- 上下文锚点增强 -->
           <el-checkbox v-model="config.enableContextPrefix">{{ t('knowledge.base.enableContextPrefix') }}</el-checkbox>
+          <!-- 表格表头复写保护 -->
           <el-checkbox v-model="config.preserveTableHeader">{{ t('knowledge.base.preserveTableHeader') }}</el-checkbox>
+          <!-- PDF 页眉页脚去噪 -->
           <el-checkbox v-model="config.stripPdfHeaderFooter">{{ t('knowledge.base.stripPdfHeaderFooter') }}</el-checkbox>
         </div>
       </section>
 
       <section class="strategy-section">
         <div class="strategy-section__head">
+          <!-- 默认混合检索策略 -->
           <h4 class="strategy-section__title">{{ t('knowledge.base.sectionHybridRetrieval') }}</h4>
           <span class="strategy-section__hint">
+            <!-- 应用于智能体知识库问答及检索调试台的默认召回权重与过滤参数 -->
             {{ t('knowledge.base.sectionHybridRetrievalHint') }}
           </span>
         </div>
 
         <div class="strategy-weight-row">
           <div class="strategy-weight-header">
+            <!-- 语义向量与词法检索权重配比 -->
             <span class="strategy-label">{{ t('knowledge.base.hybridWeightFullLabel') }}</span>
             <span class="strategy-weight-value">
+              <!-- 语义 {semantic}% / 词法 {lexical}% -->
               {{
                 t('knowledge.base.weightRatioText', {
                   semantic: Math.round(config.vectorWeight * 100),
@@ -148,6 +168,7 @@ const { t } = useI18n()
 
         <div class="strategy-grid strategy-grid--3">
           <div class="strategy-field">
+            <!-- 最低相关性得分阈值 -->
             <label class="strategy-label">{{ t('knowledge.base.minScoreThresholdLabel') }}</label>
             <el-input-number
               v-model="config.minScoreThreshold"
@@ -160,15 +181,21 @@ const { t } = useI18n()
             />
           </div>
           <div class="strategy-field">
+            <!-- 邻接上下文扩展窗口 -->
             <label class="strategy-label">{{ t('knowledge.base.adjacentExpandWindowLabel') }}</label>
             <el-select v-model="config.adjacentWindow">
+              <!-- 关闭 -->
               <el-option :value="0" :label="t('knowledge.base.windowOff')" />
+              <!-- 前后各扩展 1 块 -->
               <el-option :value="1" :label="t('knowledge.base.windowExpand1')" />
+              <!-- 前后各扩展 2 块 -->
               <el-option :value="2" :label="t('knowledge.base.windowExpand2')" />
             </el-select>
           </div>
           <div class="strategy-field strategy-field--switch">
+            <!-- 默认开启精排 -->
             <label class="strategy-label">{{ t('knowledge.base.defaultEnableRerankLabel') }}</label>
+            <!-- 开启 / 关闭 -->
             <el-switch
               v-model="config.defaultEnableRerank"
               :active-text="t('knowledge.base.switchOn')"
@@ -179,6 +206,7 @@ const { t } = useI18n()
 
         <div class="strategy-grid strategy-grid--3">
           <div class="strategy-field">
+            <!-- 默认返回条数（Top-K） -->
             <label class="strategy-label">{{ t('knowledge.base.defaultTopKLabel') }}</label>
             <el-input-number
               v-model="config.defaultTopK"
@@ -188,9 +216,11 @@ const { t } = useI18n()
               controls-position="right"
               style="width: 100%"
             />
+            <!-- 未显式传参时生效（1~20） -->
             <span class="strategy-field__tip">{{ t('knowledge.base.defaultTopKTip') }}</span>
           </div>
           <div class="strategy-field">
+            <!-- 精排候选池（Top-N） -->
             <label class="strategy-label">{{ t('knowledge.base.rerankTopNLabel') }}</label>
             <el-input-number
               v-model="config.rerankTopN"
@@ -200,9 +230,11 @@ const { t } = useI18n()
               controls-position="right"
               style="width: 100%"
             />
+            <!-- 0 表示按 Top-K 自动计算，最大 50 -->
             <span class="strategy-field__tip">{{ t('knowledge.base.rerankTopNTip') }}</span>
           </div>
           <div class="strategy-field">
+            <!-- 单文档主切片配额 -->
             <label class="strategy-label">{{ t('knowledge.base.maxChunksPerDocLabel') }}</label>
             <el-input-number
               v-model="config.maxChunksPerDoc"
@@ -212,6 +244,7 @@ const { t } = useI18n()
               controls-position="right"
               style="width: 100%"
             />
+            <!-- 0 表示不限；多文档库建议设 1 提升多样性 -->
             <span class="strategy-field__tip">{{ t('knowledge.base.maxChunksPerDocTip') }}</span>
           </div>
         </div>
@@ -221,6 +254,7 @@ const { t } = useI18n()
     <div class="strategy-footer">
       <AuthPermission perm="kb:manage">
         <el-button type="primary" :icon="Check" :loading="saving" @click="emit('save')">
+          <!-- 保存默认配置 -->
           {{ t('knowledge.base.saveDefaultConfigBtn') }}
         </el-button>
       </AuthPermission>

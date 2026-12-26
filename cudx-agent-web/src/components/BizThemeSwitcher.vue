@@ -20,8 +20,11 @@ const { t } = useI18n()
 const themeStore = useThemeStore()
 
 const options = computed(() => [
+  // 浅色模式
   { mode: 'light' as ThemeMode, label: t('layout.themeLight'), icon: Sunny },
+  // 暗色模式
   { mode: 'dark' as ThemeMode, label: t('layout.themeDark'), icon: Moon },
+  // 跟随系统
   { mode: 'auto' as ThemeMode, label: t('layout.themeAuto'), icon: Monitor }
 ])
 
@@ -32,6 +35,7 @@ const activeIcon = computed(() => {
 
 const activeLabel = computed(() => {
   const found = options.value.find((o) => o.mode === themeStore.mode)
+  // 外观主题
   return found ? found.label : t('layout.theme')
 })
 
@@ -42,6 +46,7 @@ function handleCommand(mode: ThemeMode) {
 
 <template>
   <el-dropdown trigger="click" @command="handleCommand">
+    <!-- 外观主题 -->
     <el-button
       class="theme-trigger"
       text

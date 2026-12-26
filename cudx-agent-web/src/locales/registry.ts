@@ -1,6 +1,7 @@
 import type { Language } from 'element-plus/es/locale'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
+import type { AppMessageSchema } from './schema'
 
 export type AppLocaleCode = 'zh-CN' | 'en-US' | (string & {})
 
@@ -11,17 +12,21 @@ export interface SupportedLocaleMeta {
   label: string
   /** 顶栏紧凑简称 */
   shortLabel: string
-  /** 是否为默认主语种（数据库中 perm_name / item_label 的默认语言） */
+  /** 是否为默认主语种（数据库中 perm_name / item_label 的默认语言，同步打包防首屏闪烁） */
   isDefault?: boolean
   /** 对应的 Element Plus 国际化语言包 */
   elementLocale: Language
+  /** 扩展语种按需懒加载器（默认主语种无需配置） */
+  loadMessages?: () => Promise<{ default: AppMessageSchema }>
 }
 
 /**
  * 平台支持语种注册中心（单一数据源）。
  * <p>
- * 后续扩展其他语言（如 zh-TW、ja-JP）时，只需在此追加配置并新增对应 locales/<code >/index.ts 文件，
- * 菜单管理、字典管理的多语言表单及顶栏语言切换器将自动适配。
+ * 后续扩展新语种（如 zh-TW、ja-JP）时，只需：
+ * 1. 新建 `src/locales/<code>/` 目录并导出 `satisfies AppMessageSchema`；
+ * 2. 在本数组中追加一条配置（含 `loadMessages: () => import('./<code>')`）。
+ * 顶栏切换器、菜单/字典多语言表单、首屏初始化与按需分包均会自动生效。
  */
 export const SUPPORTED_LOCALES: SupportedLocaleMeta[] = [
   {
@@ -36,7 +41,8 @@ export const SUPPORTED_LOCALES: SupportedLocaleMeta[] = [
     label: 'English',
     shortLabel: 'EN',
     isDefault: false,
-    elementLocale: en
+    elementLocale: en,
+    loadMessages: () => import('./en-US')
   }
 ]
 
@@ -55,7 +61,9 @@ export function normalizeLocaleCode(raw?: string | null): AppLocaleCode {
   const exact = SUPPORTED_LOCALES.find((l) => l.code.toLowerCase() === normalized.toLowerCase())
   if (exact) return exact.code
   const prefix = normalized.split('-')[0].toLowerCase()
-  const byPrefix = SUPPORTED_LOCALES.find((l) => l.code.toLowerCase().startsWith(`${prefix}-`) || l.code.toLowerCase() === prefix)
+  const byPrefix = SUPPORTED_LOCALES.find(
+    (l) => l.code.toLowerCase().startsWith(`${prefix}-`) || l.code.toLowerCase() === prefix
+  )
   return byPrefix ? byPrefix.code : DEFAULT_LOCALE
 }
 

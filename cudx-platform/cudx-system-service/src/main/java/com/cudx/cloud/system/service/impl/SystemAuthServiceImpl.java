@@ -27,7 +27,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -119,7 +120,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     @Override
     public LoginResult login(String username, String password) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入用户名和密码");
+            // 请输入用户名和密码
+            throw BusinessException.of(SystemErrorCode.AUTH_CREDENTIALS_REQUIRED);
         }
         String trimmedUsername = username.trim();
         rejectProdDemoUsername(trimmedUsername);
@@ -127,14 +129,17 @@ public class SystemAuthServiceImpl implements SystemAuthService {
                 new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, trimmedUsername)
         );
         if (user == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
+            // 用户名或密码错误
+            throw BusinessException.of(SystemErrorCode.AUTH_INVALID_CREDENTIALS);
         }
         if (!EnableStatus.isActive(user.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号已被禁用，请联系管理员");
+            // 该账号已被禁用，请联系管理员
+            throw BusinessException.of(SystemErrorCode.AUTH_ACCOUNT_DISABLED);
         }
         rejectProdDefaultDemoPassword(user);
         if (!PasswordHashUtil.matches(password, user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码错误");
+            // 用户名或密码错误
+            throw BusinessException.of(SystemErrorCode.AUTH_INVALID_CREDENTIALS);
         }
 
         UserProfile profile = buildUserProfile(user, null, false);
@@ -161,7 +166,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     @Override
     public UserAuthDetails loadUserAuthByUsername(String username) {
         if (username == null || username.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "用户名不能为空");
+            // 用户名不能为空
+            throw BusinessException.of(SystemErrorCode.AUTH_USERNAME_REQUIRED);
         }
         String trimmedUsername = username.trim();
         rejectProdDemoUsername(trimmedUsername);
@@ -169,7 +175,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
                 new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, trimmedUsername)
         );
         if (user == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在");
+            // 用户不存在
+            throw BusinessException.of(SystemErrorCode.USER_NOT_FOUND);
         }
         rejectProdDefaultDemoPassword(user);
         return toUserAuthDetails(user, buildUserProfile(user, null, false));
@@ -185,7 +192,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
             return;
         }
         if (SecurityBaselineValidator.DEMO_USERNAMES.contains(username.toLowerCase(java.util.Locale.ROOT))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境已禁止使用内置演示账号登录，请使用正式分配账号");
+            // 生产环境已禁止使用内置演示账号登录，请使用正式分配账号
+            throw BusinessException.of(SystemErrorCode.AUTH_DEMO_ACCOUNT_FORBIDDEN_IN_PROD);
         }
     }
 
@@ -200,7 +208,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         }
         for (String defaultPassword : SecurityBaselineValidator.DEMO_DEFAULT_PASSWORDS) {
             if (PasswordHashUtil.matches(defaultPassword, user.getPasswordHash())) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "生产环境禁止使用默认演示密码登录，请先重置为高强度密码");
+                // 生产环境禁止使用默认演示密码登录，请先重置为高强度密码
+                throw BusinessException.of(SystemErrorCode.AUTH_DEMO_PASSWORD_FORBIDDEN_IN_PROD);
             }
         }
     }
@@ -219,14 +228,17 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     @Override
     public UserAuthDetails loadUserAuthByUserIdAndOrg(UUID userId, UUID targetOrgId, boolean strict) {
         if (userId == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+            // 未登录
+            throw BusinessException.of(SystemErrorCode.AUTH_NOT_LOGGED_IN);
         }
         SysUserEntity user = userMapper.selectById(userId);
         if (user == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在或已删除");
+            // 用户不存在
+            throw BusinessException.of(SystemErrorCode.USER_NOT_FOUND);
         }
         if (!EnableStatus.isActive(user.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用");
+            // 该账号已被禁用，请联系管理员
+            throw BusinessException.of(SystemErrorCode.AUTH_ACCOUNT_DISABLED);
         }
         UserProfile profile = buildUserProfile(user, targetOrgId, strict && targetOrgId != null);
         if (strict && profile.activeOrgId() != null) {
@@ -256,20 +268,24 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     @Override
     public UserProfile getUserProfile(String userIdStr, UUID activeOrgId) {
         if (userIdStr == null || userIdStr.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+            // 未登录
+            throw BusinessException.of(SystemErrorCode.AUTH_NOT_LOGGED_IN);
         }
         UUID userId;
         try {
             userId = UUID.fromString(userIdStr.trim());
         } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "无效的用户身份");
+            // 无效的用户身份
+            throw BusinessException.of(SystemErrorCode.AUTH_INVALID_USER_IDENTITY);
         }
         SysUserEntity user = userMapper.selectById(userId);
         if (user == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户不存在或已删除");
+            // 用户不存在或已删除
+            throw BusinessException.of(SystemErrorCode.AUTH_USER_NOT_FOUND_OR_DELETED);
         }
         if (!EnableStatus.isActive(user.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用");
+            // 该账号已被禁用，请联系管理员
+            throw BusinessException.of(SystemErrorCode.AUTH_ACCOUNT_DISABLED);
         }
         return buildUserProfile(user, activeOrgId, false);
     }
@@ -307,15 +323,18 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     @Override
     public void changePassword(String userIdStr, String oldPassword, String newPassword) {
         if (oldPassword == null || oldPassword.isBlank() || newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "新密码长度不能少于 6 位");
+            // 新密码长度不能少于 6 位
+            throw BusinessException.of(SystemErrorCode.AUTH_NEW_PASSWORD_TOO_SHORT);
         }
         UUID userId = UUID.fromString(userIdStr.trim());
         SysUserEntity user = userMapper.selectById(userId);
         if (user == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在");
+            // 用户不存在
+            throw BusinessException.of(SystemErrorCode.USER_NOT_FOUND);
         }
         if (!PasswordHashUtil.matches(oldPassword, user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "原密码不正确");
+            // 原密码不正确
+            throw BusinessException.of(SystemErrorCode.AUTH_OLD_PASSWORD_INCORRECT);
         }
         userMapper.update(
                 new LambdaUpdateWrapper<SysUserEntity>()
@@ -391,7 +410,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         );
         if (rawAssignments.isEmpty()) {
             if (strictMatch) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织");
+                // 无权切换至未任职或已停用的组织
+                throw BusinessException.of(SystemErrorCode.AUTH_ORG_SWITCH_FORBIDDEN);
             }
             persistLastActiveOrg(user, null);
             return buildEmptyOrgUserProfile(user);
@@ -408,7 +428,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         }
         if (activeOrgMap.isEmpty()) {
             if (strictMatch) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织");
+                // 无权切换至未任职或已停用的组织
+                throw BusinessException.of(SystemErrorCode.AUTH_ORG_SWITCH_FORBIDDEN);
             }
             persistLastActiveOrg(user, null);
             return buildEmptyOrgUserProfile(user);
@@ -450,7 +471,8 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         if (requestedOrgId != null && byOrg.containsKey(requestedOrgId)) {
             effectiveOrgId = requestedOrgId;
         } else if (requestedOrgId != null && strictMatch) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权切换至未任职或已停用的组织");
+            // 无权切换至未任职或已停用的组织
+            throw BusinessException.of(SystemErrorCode.AUTH_ORG_SWITCH_FORBIDDEN);
         } else if (user.getLastActiveOrgId() != null && byOrg.containsKey(user.getLastActiveOrgId())) {
             // 优先恢复用户退出登录前最后一次激活的组织
             effectiveOrgId = user.getLastActiveOrgId();

@@ -84,6 +84,7 @@ function formatSkillTime(ts?: number | null): string {
   <div class="skill-catalog">
     <div class="skill-search-bar">
       <div class="skill-search-fields">
+        <!-- 搜索技能名称或能力描述 -->
         <el-input
           v-model="keyword"
           :placeholder="t('agent.skills.searchPlaceholder')"
@@ -92,19 +93,25 @@ function formatSkillTime(ts?: number | null): string {
           style="width: 280px"
         />
         <el-select v-model="sortBy" style="width: 150px">
+          <!-- 按名称排序 -->
           <el-option value="name" :label="t('agent.skills.sortByName')" />
+          <!-- 按最近更新排序 -->
           <el-option value="updated" :label="t('agent.skills.sortByUpdated')" />
         </el-select>
+        <!-- 重置 -->
         <el-button v-if="keyword || sortBy !== 'name'" @click="handleReset">{{ t('common.reset') }}</el-button>
       </div>
 
       <div class="skill-search-right">
+        <!-- 共 {count} 项技能 -->
         <span class="skill-count-hint">{{ t('agent.skills.totalCount', { count: filteredSkills.length }) }}</span>
         <el-radio-group v-model="viewMode" size="small">
           <el-radio-button value="card">
+            <!-- 卡片 -->
             <span class="view-toggle-item"><el-icon><Grid /></el-icon>{{ t('agent.skills.viewCard') }}</span>
           </el-radio-button>
           <el-radio-button value="table">
+            <!-- 列表 -->
             <span class="view-toggle-item"><el-icon><List /></el-icon>{{ t('agent.skills.viewTable') }}</span>
           </el-radio-button>
         </el-radio-group>
@@ -128,7 +135,9 @@ function formatSkillTime(ts?: number | null): string {
               </div>
             </div>
 
+            <!-- 暂无能力描述 -->
             <p class="skill-card__desc" :title="skill.description || t('agent.skills.noDescTitle')">
+              <!-- 暂无能力描述，点击「查看规范」阅读详细使用说明。 -->
               {{ skill.description || t('agent.skills.noDescFallback') }}
             </p>
 
@@ -140,6 +149,7 @@ function formatSkillTime(ts?: number | null): string {
                 :icon="View"
                 @click="emit('view-detail', skill.name)"
               >
+                <!-- 查看规范 -->
                 {{ t('agent.skills.viewSpec') }}
               </el-button>
               <el-button
@@ -149,6 +159,7 @@ function formatSkillTime(ts?: number | null): string {
                 :icon="ChatDotRound"
                 @click="emit('use-in-chat', skill.name)"
               >
+                <!-- 对话中使用 -->
                 {{ t('agent.skills.useInChatShort') }}
               </el-button>
             </div>
@@ -156,6 +167,7 @@ function formatSkillTime(ts?: number | null): string {
         </div>
 
         <div v-else-if="!loading" class="skill-empty-wrap">
+          <!-- 未找到匹配的已授权技能 / 当前账号所属角色暂未获授权任何技能，请联系管理员赋权 -->
           <el-empty
             :description="
               keyword.trim()
@@ -164,8 +176,10 @@ function formatSkillTime(ts?: number | null): string {
             "
             :image-size="72"
           >
+            <!-- 清空搜索条件 -->
             <el-button v-if="keyword.trim()" @click="handleReset">{{ t('agent.skills.clearSearch') }}</el-button>
             <AuthPermission v-else :perm="['menu:system:roles', 'sys:skill:grant']">
+              <!-- 前往角色授权 -->
               <el-button type="primary" :icon="Key" @click="emit('go-grant')">{{ t('agent.skills.goGrant') }}</el-button>
             </AuthPermission>
           </el-empty>
@@ -195,15 +209,19 @@ function formatSkillTime(ts?: number | null): string {
         :show-search-actions="false"
         row-key="name"
       >
+        <!-- 技能名称 -->
         <el-table-column prop="name" :label="t('agent.skills.colSkillName')" width="240" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="skill-name-mono">{{ row.name }}</span>
           </template>
         </el-table-column>
+        <!-- 能力描述 -->
         <el-table-column prop="description" :label="t('agent.skills.colDescription')" min-width="280" show-overflow-tooltip />
+        <!-- 最近更新 -->
         <el-table-column :label="t('agent.skills.colLastUpdated')" width="170">
           <template #default="{ row }">{{ formatSkillTime(row.updateTime) || '-' }}</template>
         </el-table-column>
+        <!-- 操作 -->
         <el-table-column :label="t('common.actions')" width="210" fixed="right">
           <template #default="{ row }">
             <el-button
@@ -213,6 +231,7 @@ function formatSkillTime(ts?: number | null): string {
               :icon="View"
               @click="emit('view-detail', row.name)"
             >
+              <!-- 查看规范 -->
               {{ t('agent.skills.viewSpec') }}
             </el-button>
             <el-button
@@ -222,12 +241,14 @@ function formatSkillTime(ts?: number | null): string {
               :icon="ChatDotRound"
               @click="emit('use-in-chat', row.name)"
             >
+              <!-- 对话中使用 -->
               {{ t('agent.skills.useInChatShort') }}
             </el-button>
           </template>
         </el-table-column>
 
         <template #empty>
+          <!-- 未找到匹配的已授权技能 / 当前账号所属角色暂未获授权任何技能，请联系管理员赋权 -->
           <el-empty
             :description="
               keyword.trim()

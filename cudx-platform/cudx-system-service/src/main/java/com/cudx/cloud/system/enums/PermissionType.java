@@ -1,5 +1,7 @@
 package com.cudx.cloud.system.enums;
 
+import com.cudx.cloud.common.exception.BusinessException;
+
 import java.util.Locale;
 
 /**
@@ -40,7 +42,8 @@ public enum PermissionType {
         try {
             return PermissionType.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("仅支持 DIR（目录）、MENU（菜单）、BUTTON（按钮）类型");
+            // 仅支持 DIR（目录）、MENU（菜单）、BUTTON（按钮）类型
+            throw BusinessException.of(SystemErrorCode.MENU_PERM_TYPE_INVALID);
         }
     }
 }

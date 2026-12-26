@@ -36,18 +36,22 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
 </script>
 
 <template>
+  <!-- 站内信通知 -->
   <CudxDrawer v-model="visible" :title="t('common.notifyTitle')" size="460px">
     <div class="notify-drawer-body">
       <div class="notify-toolbar">
         <el-radio-group v-model="filterTab" size="small" @change="emit('tab-change')">
+          <!-- 全部 -->
           <el-radio-button value="all">{{ t('common.all') }}</el-radio-button>
           <el-radio-button value="unread">
+            <!-- 未读 ({count}) -->
             {{ t('components.notify.unreadWithCount', { count: unreadCount }) }}
           </el-radio-button>
         </el-radio-group>
         <div class="notify-toolbar-actions">
           <AuthPermission perm="sys:notify:send">
             <el-button link type="primary" size="small" :icon="Promotion" @click="emit('open-send')">
+              <!-- 发通知 -->
               {{ t('components.notify.sendNotice') }}
             </el-button>
           </AuthPermission>
@@ -59,6 +63,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
             :disabled="unreadCount <= 0"
             @click="emit('mark-all-read')"
           >
+            <!-- 全部已读 -->
             {{ t('components.notify.markAllRead') }}
           </el-button>
         </div>
@@ -84,6 +89,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
               </el-tag>
               <span class="notify-card-title">{{ item.title }}</span>
             </div>
+            <!-- 删除 -->
             <el-button
               link
               type="danger"
@@ -95,11 +101,13 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
           </div>
           <div v-if="item.content" class="notify-card-content">{{ item.content }}</div>
           <div class="notify-card-meta">
+            <!-- 系统通知 -->
             <span>{{ item.senderName || t('components.notify.systemNotice') }}</span>
             <span>{{ formatDateTime(item.createdAt, '') }}</span>
           </div>
         </div>
 
+        <!-- 暂无站内信通知 -->
         <el-empty
           v-if="!loading && items.length === 0"
           :description="t('components.notify.emptyInbox')"
@@ -120,7 +128,9 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
           :total="total"
           @current-change="(p: number) => emit('page-change', p)"
         />
+        <!-- 共 {total} 条 -->
         <span v-else class="notify-total">{{ t('components.notify.totalCount', { total }) }}</span>
+        <!-- 关闭 -->
         <el-button @click="visible = false">{{ t('common.close') }}</el-button>
       </div>
     </template>

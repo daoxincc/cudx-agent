@@ -63,6 +63,7 @@ function addAssignmentRow() {
 
 function removeAssignmentRow(index: number) {
   if (mode.value === 'create' && form.assignments.length <= 1) {
+    // 新建用户时请至少配置一条组织任职关系
     return ElMessage.warning(t('system.user.minAssignmentOnCreate'))
   }
   const removed = form.assignments.splice(index, 1)[0]
@@ -115,6 +116,7 @@ function openEdit(user: SystemUserItem) {
 function validateAssignments(): UserAssignmentCommand[] | null {
   if (form.assignments.length === 0) {
     if (mode.value === 'create') {
+      // 请至少配置一条组织任职关系
       ElMessage.warning(t('system.user.minAssignmentRequired'))
       return null
     }
@@ -123,10 +125,12 @@ function validateAssignments(): UserAssignmentCommand[] | null {
   for (let i = 0; i < form.assignments.length; i++) {
     const row = form.assignments[i]
     if (!row.orgId) {
+      // 第 {index} 条任职请选择所属组织
       ElMessage.warning(t('system.user.rowOrgRequired', { index: i + 1 }))
       return null
     }
     if (!row.roleCode) {
+      // 第 {index} 条任职请选择角色
       ElMessage.warning(t('system.user.rowRoleRequired', { index: i + 1 }))
       return null
     }
@@ -142,9 +146,11 @@ function validateAssignments(): UserAssignmentCommand[] | null {
 
 async function handleSubmit() {
   if (!form.nickname.trim()) {
+    // 请填写用户昵称
     return ElMessage.warning(t('system.user.nicknameRequired'))
   }
   if (mode.value === 'create' && (!form.username.trim() || !form.password)) {
+    // 请填写用户名与初始密码
     return ElMessage.warning(t('system.user.usernamePasswordRequired'))
   }
   const assignments = validateAssignments()
@@ -160,6 +166,7 @@ async function handleSubmit() {
         email: form.email.trim(),
         assignments
       })
+      // 用户创建成功
       ElMessage.success(t('system.user.createSuccess'))
       visible.value = false
       emit('submitted', false)
@@ -171,11 +178,13 @@ async function handleSubmit() {
         newPassword: form.password || undefined
       })
       await systemApi.updateUserAssignments(form.id, assignments)
+      // 用户信息与组织任职已更新
       ElMessage.success(t('system.user.updateSuccess'))
       visible.value = false
       emit('submitted', true)
     }
   } catch (err: any) {
+    // 创建用户失败 / 更新用户失败
     showApiError(err, mode.value === 'create' ? t('system.user.createFailed') : t('system.user.updateFailed'))
   } finally {
     submitting.value = false
@@ -186,20 +195,25 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
+  <!-- 新增用户 / 编辑用户：{username} -->
   <CudxDialog
     v-model="visible"
     :title="mode === 'create' ? t('system.user.createTitle') : t('system.user.editTitle', { username: form.username })"
     width="720px"
   >
     <el-form :model="form" label-width="100px">
+      <!-- 用户名 -->
       <el-form-item :label="t('system.user.username')" required>
+        <!-- 3-64位字母、数字、点、下划线或短横线 -->
         <el-input
           v-model="form.username"
           :disabled="mode === 'edit'"
           :placeholder="t('system.user.usernamePlaceholder')"
         />
       </el-form-item>
+      <!-- 初始密码 / 重置密码 -->
       <el-form-item :label="mode === 'create' ? t('system.user.initialPassword') : t('system.user.resetPassword')" :required="mode === 'create'">
+        <!-- 至少 6 位 / 留空表示不修改密码 -->
         <el-input
           v-model="form.password"
           type="password"
@@ -207,18 +221,25 @@ defineExpose({ openCreate, openEdit })
           :placeholder="mode === 'create' ? t('system.user.passwordCreatePlaceholder') : t('system.user.passwordEditPlaceholder')"
         />
       </el-form-item>
+      <!-- 昵称 -->
       <el-form-item :label="t('system.user.nickname')" required>
+        <!-- 如 张三 -->
         <el-input v-model="form.nickname" :placeholder="t('system.user.nicknamePlaceholder')" />
       </el-form-item>
+      <!-- 邮箱 -->
       <el-form-item :label="t('system.user.email')">
+        <!-- 可选，如 alice@company.com -->
         <el-input v-model="form.email" :placeholder="t('system.user.emailPlaceholder')" />
       </el-form-item>
+      <!-- 账号状态 -->
       <el-form-item v-if="mode === 'edit'" :label="t('system.user.accountStatus')">
         <BizDictRadio v-model="form.status" code="sys_common_status" :disabled="form.username === 'admin'" />
       </el-form-item>
+      <!-- 组织任职 -->
       <el-form-item :label="t('system.user.orgAssignments')" required>
         <div class="assignments-box">
           <div v-for="(row, index) in form.assignments" :key="index" class="assignment-row">
+            <!-- 选择组织 -->
             <el-tree-select
               v-model="row.orgId"
               :data="props.orgTree"
@@ -230,6 +251,7 @@ defineExpose({ openCreate, openEdit })
               :placeholder="t('system.user.selectOrg')"
               style="width: 190px"
             />
+            <!-- 选择角色 -->
             <el-select v-model="row.roleCode" filterable :placeholder="t('system.user.selectRole')" style="width: 155px">
               <el-option
                 v-for="r in props.roles"
@@ -238,16 +260,22 @@ defineExpose({ openCreate, openEdit })
                 :value="r.roleCode"
               />
             </el-select>
+            <!-- 岗位名称(可选) -->
             <el-input v-model="row.positionTitle" :placeholder="t('system.user.positionPlaceholder')" style="width: 135px" />
+            <!-- 主组织 -->
             <el-checkbox :model-value="row.primary" @change="markPrimaryRow(index)">{{ t('system.user.primaryOrg') }}</el-checkbox>
+            <!-- 移除 -->
             <el-button type="danger" link size="small" @click="removeAssignmentRow(index)">{{ t('system.user.removeAssignment') }}</el-button>
           </div>
+          <!-- + 添加兼职组织 / 角色 -->
           <el-button type="primary" link size="small" @click="addAssignmentRow">{{ t('system.user.addAssignment') }}</el-button>
         </div>
       </el-form-item>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 确认 -->
       <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.confirm') }}</el-button>
     </template>
   </CudxDialog>

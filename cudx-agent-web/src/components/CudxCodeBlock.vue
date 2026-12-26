@@ -37,6 +37,7 @@ const props = withDefaults(
 )
 
 const { copied, copy } = useClipboard()
+// （空）
 const resolvedEmptyText = computed(() => props.emptyText || i18n.global.t('common.emptyParen'))
 
 const formattedText = computed(() => {
@@ -84,6 +85,7 @@ async function handleCopy() {
         :icon="copied ? Check : CopyDocument"
         @click="handleCopy"
       >
+        <!-- 已复制 / 复制 -->
         {{ copied ? i18n.global.t('common.copied') : i18n.global.t('common.copy') }}
       </el-button>
     </div>

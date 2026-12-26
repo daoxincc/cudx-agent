@@ -122,7 +122,13 @@ com.cudx.cloud.<module>
 ### 2.4 接口契约、安全与可观测性
 
 1. **统一响应、统一 API 前缀与 Jackson 3 兼容**：
-   - 普通接口统一返回 `R<T>`，分页接口统一返回 `PageResult<T>`；
+   - 普通接口统一返回 `R<T>`（含 `code`、`messageCode`、`message`、`data`；成功时 `messageCode` 为 `null` 且不序列化，失败时稳定携带语义化 `messageCode` 与按 `Accept-Language` 本地化后的 `message`），分页接口统一返回 `PageResult<T>`；
+   - **后端错误码与国际化消息规范（分层自治 + `messageCode`）**：
+     - **语义化 `messageCode`**：统一采用全小写点分格式 `<module>.<domain>.<reason>`（如 `auth.login.invalid_credentials`、`system.user.not_found`），一码两用（既是响应体 `R.messageCode`，也是 `MessageSource` 资源键），**禁止**使用无语义编号（如 `Err.0003`），**严禁**在业务代码中直接抛出硬编码中文 `BusinessException` / `IllegalArgumentException` / `ResponseStatusException`；
+     - **枚举化与校验键**：各模块在 `enums/` 下定义实现 `ErrorCode` 接口的枚举（如 `CommonErrorCode`、`AuthErrorCode`、`SystemErrorCode`），业务侧统一通过 `BusinessException.of(ErrorCode, Object... args)` 抛出；DTO 的 Jakarta Bean Validation 注解（`@NotBlank` 等）必须使用 `{<module>.<domain>.<reason>}` 引用消息键（由 `CudxI18nAutoConfiguration` 自动绑定 `cudxMessageSource`）；
+     - **资源文件分层自治**：公共/框架/网关级词条维护在 `cudx-framework/cudx-common/src/main/resources/i18n/cudx-common-messages_{zh_CN,en_US}.properties`（`common.*`）；各微服务业务词条自治维护在各自 `<service>/src/main/resources/i18n/messages_{zh_CN,en_US}.properties`（`<module>.*`），**严禁**将具体业务词条堆入 `cudx-common`；新增语种只需按需追加对应 `_<locale>.properties` 文件；
+     - **跨服务透传与防漏翻门禁**：内部 `@HttpExchange` 调用由 `ServiceClientConfig` 自动透传上游 `Accept-Language`；每个定义 `*ErrorCode` 枚举的模块必须配套单元测试遍历全部枚举项，校验 `zh_CN` 与 `en_US` 译文均存在且非空；
+     - **调用处可读性注释**：在业务代码中调用 `BusinessException.of(...)` / `*Key(...)` 或在 DTO 校验注解中使用 `{<module>.<domain>.<reason>}` 等国际化消息键时，必须在对应行上方添加一行 `// <中文文案>` 注释，方便开发人员不切文件即可直观理解消息内容；
    - **统一 API 前缀**：`cudx-common` 的 `CommonWebAutoConfiguration` 通过 Spring MVC `PathMatchConfigurer#addPathPrefix` 为 `com.cudx.cloud.` 下所有 Servlet `@RestController` 自动挂载 `/api/v1` 前缀（可通过 `cudx.web.api.*` 配置）。业务 Controller 的 `@RequestMapping` **禁止重复硬编码 `/api/v1`**（直接写领域路径如 `@RequestMapping("/system/dicts")`）；如需协议级根路径或完全自定义路径，标注 `@IgnoreApiPrefix`；如需多版本并存（如 `/api/v2/...`），显式声明以 `/api/` 开头的类级路径即可自动豁免叠加。`cudx-gateway`（WebFlux）控制器不受 Servlet 自动装配影响；
    - Spring Boot 4.x（Jackson 3）默认开启 `FAIL_ON_NULL_FOR_PRIMITIVES`，请求体 `record` 中所有可选布尔/数值字段必须使用包装类型（`Boolean`、`Integer`）。
 2. **内部微服务调用规范（域内 `*-api` + `@HttpExchange` + `@ImportHttpServices`）**：
@@ -257,6 +263,9 @@ cudx-agent-web/src
    - 业务 `catch` 块中如需兜底提示，统一调用 `showApiError(err, '操作失败')`（会自动跳过已由统一拦截器提示的 `ApiError` 和用户主动 `AbortError`，杜绝重复弹窗）。
 8. **交互细节规范**：
    - 对话输入框使用 `/` 触发技能选择时，回车仅确认选中技能而不误触发发送；删除文本框中的 `/skill` 文本时自动同步清理顶部技能 Tag；技能下拉列表保持精简，不堆砌冗长描述。
+9. **前端国际化配置与可读性注释规范**：
+   - 语言包按模块/子域拆分为细粒度文件维护在 `src/locales/<locale>/` 下，默认语种 `zh-CN` 同步内置，非默认语种（如 `en-US`）通过 `as const satisfies AppMessageSchema` 实现编译期防漏翻，并在 `src/locales/registry.ts` 中以动态 `import()` 按需懒加载；
+   - 在代码中使用 `t('...')` / `$t('...')` 等国际化消息键时，必须在对应行上方添加一行注释标注中文文案：`<script>` / `.ts` 代码使用 `// <中文文案>`，`<template>` 模板在对应元素上方使用 `<!-- <中文文案> -->`（同一元素多个属性含 `t()` 时合并为一行，如 `<!-- 名称 / 请输入名称 -->`），方便开发人员直接阅读。
 
 ---
 
@@ -265,7 +274,7 @@ cudx-agent-web/src
 在提交任意新功能前，须逐项核对以下内容：
 
 - [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
-- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-mybatis-spring-boot-starter`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
+- [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-mybatis-spring-boot-starter`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；业务异常已通过实现 `ErrorCode` 的模块枚举 + `BusinessException.of(...)` 抛出并同步补齐模块 `i18n/messages_{zh_CN,en_US}.properties` 与防漏翻单测（DTO 校验注解使用 `{key}`）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
 - [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；优先复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余新依赖；业务枚举下拉/单选/Tag 均已接入平台数据字典（无硬编码 `<el-option>` / `<el-radio>` 及本地状态映射，且新增字典种子数据已同步 `deploy/postgres/init.sql`）；设计语言统一、无全局滚动条且支持响应式；完整覆盖加载/错误/空状态与交互反馈；表格 `link` 按钮均配语义化 `:icon`；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
 - [ ] **测试、可观测性与构建**：核心逻辑具备单元测试（`mvn test` 通过）；静态扫描零 Bugs / Vulnerabilities / Code Smells；`logback-spring.xml` 配置 `CudxTraceIdConverter` 与 `prod` 365 天按天归档；网关已配置路由、内部路径拦截与 Knife4j 聚合；`Dockerfile` 与 `README.md` 同步更新；`mvn -B clean compile` 与 `pnpm --dir cudx-agent-web run build` 均零错误通过。

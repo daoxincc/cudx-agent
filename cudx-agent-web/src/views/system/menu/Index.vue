@@ -37,20 +37,26 @@ async function handleSubmitted() {
 async function handleDelete(row: MenuTreeNode) {
   try {
     await ElMessageBox.confirm(
+      // 确定删除「{name} ({code})」及其所有下级菜单/按钮权限吗？
       t('system.menu.deleteConfirm', { name: row.permName, code: row.permCode }),
+      // 删除菜单节点
       t('system.menu.deleteTitle'),
       {
         type: 'warning',
+        // 删除
         confirmButtonText: t('common.delete'),
+        // 取消
         cancelButtonText: t('common.cancel')
       }
     )
     await systemApi.deleteMenu(row.id)
     await tableRef.value?.reload()
     await syncCurrentUserMenus()
+    // 已删除，动态路由已刷新
     ElMessage.success(t('system.menu.deleteSuccess'))
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
+      // 删除失败
       showApiError(err, t('system.menu.deleteFailed'))
     }
   }
@@ -59,14 +65,18 @@ const { t } = useI18n()
 </script>
 
 <template>
+  <!-- 菜单管理 / 动态维护系统目录、路由菜单与按钮权限树，支持多语言译文配置 -->
   <CudxPage :title="t('system.menu.title')" :subtitle="t('system.menu.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:menu:create">
+        <!-- 新增菜单 -->
         <el-button type="primary" @click="formRef?.openCreate()">+ {{ t('system.menu.createTop') }}</el-button>
       </AuthPermission>
+      <!-- 刷新 -->
       <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
+    <!-- 加载菜单树失败 -->
     <CudxTable
       ref="tableRef"
       :request="systemApi.listMenuTree"
@@ -75,7 +85,9 @@ const { t } = useI18n()
       :error-message="t('system.menu.loadTreeFailed')"
       @loaded="(rows) => (menuTree = rows)"
     >
+      <!-- 菜单/按钮名称 -->
       <el-table-column prop="permName" :label="t('system.menu.permName')" min-width="200" />
+      <!-- 节点类型 -->
       <el-table-column :label="t('system.menu.permType')" width="120" align="center">
         <template #default="{ row }">
           <BizDictTag
@@ -86,30 +98,39 @@ const { t } = useI18n()
           <BizDictTag v-else code="sys_perm_type" :value="row.permType" />
         </template>
       </el-table-column>
+      <!-- 权限标识 -->
       <el-table-column prop="permCode" :label="t('system.menu.permCode')" min-width="180" />
+      <!-- 路由路径 -->
       <el-table-column :label="t('system.menu.routePath')" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <span v-if="row.linkType && row.linkType !== 'INTERNAL'">{{ row.linkUrl }}</span>
           <span v-else>{{ row.routePath }}</span>
         </template>
       </el-table-column>
+      <!-- 页面组件 -->
       <el-table-column prop="component" :label="t('system.menu.component')" min-width="150" />
+      <!-- 图标 -->
       <el-table-column prop="icon" :label="t('system.menu.icon')" width="150" />
+      <!-- 排序 -->
       <el-table-column prop="sortOrder" :label="t('system.menu.sortOrder')" width="76" align="center" />
+      <!-- 状态 -->
       <el-table-column :label="t('common.status')" width="84" align="center">
         <template #default="{ row }">
           <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
+      <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="250" fixed="right">
         <template #default="{ row }">
           <AuthPermission v-if="row.permType !== 'BUTTON'" perm="sys:menu:create">
             <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">
+              <!-- 新增子项 -->
               {{ t('system.menu.createChild') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:menu:edit">
             <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">
+              <!-- 编辑 -->
               {{ t('common.edit') }}
             </el-button>
           </AuthPermission>
@@ -118,6 +139,7 @@ const { t } = useI18n()
             perm="sys:menu:delete"
           >
             <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">
+              <!-- 删除 -->
               {{ t('common.delete') }}
             </el-button>
           </AuthPermission>

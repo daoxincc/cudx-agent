@@ -56,18 +56,23 @@ function setAllPermissions(perm: FieldPermission) {
 
 <template>
   <div v-if="!selectedNode" class="inspector-body">
+    <!-- 请先在画布中选中「开始」或「人工审批」节点 -->
     <el-empty :description="t('workflow.nodeConfig.fieldPerm.selectNodeTip')" :image-size="60" />
   </div>
   <div v-else-if="!canConfigFieldPerm" class="inspector-body">
+    <!-- 仅「开始」与「人工审批」节点支持配置字段显隐与编辑权限 -->
     <el-empty :description="t('workflow.nodeConfig.fieldPerm.unsupportedNodeTip')" :image-size="60" />
   </div>
   <div v-else-if="allFormFields.length === 0" class="inspector-body">
+    <!-- 尚未配置任何表单字段 -->
     <el-empty :description="t('workflow.nodeConfig.fieldPerm.noFieldsTip')" :image-size="60">
+      <!-- 前往表单设计 -->
       <el-button type="primary" @click="emit('go-form-design')">{{ t('workflow.nodeConfig.fieldPerm.goFormDesign') }}</el-button>
     </el-empty>
   </div>
   <div v-else class="inspector-body">
     <div class="perm-tip">
+      <!-- 当前节点： / （未显式配置的字段默认{perm}） / 可修改 / 只读 -->
       {{ t('workflow.nodeConfig.fieldPerm.currentNodePrefix') }}<strong>{{ selectedNode.data.label }}</strong>{{
         t('workflow.nodeConfig.fieldPerm.defaultPermHint', {
           perm: defaultPerm === 'EDIT' ? t('workflow.nodeConfig.fieldPerm.defaultEditable') : t('workflow.nodeConfig.fieldPerm.defaultReadonly')
@@ -75,9 +80,13 @@ function setAllPermissions(perm: FieldPermission) {
       }}
     </div>
     <div class="perm-batch-bar">
+      <!-- 批量设置： -->
       <span>{{ t('workflow.nodeConfig.fieldPerm.batchSet') }}</span>
+      <!-- 全可改 -->
       <el-button link type="primary" size="small" @click="setAllPermissions('EDIT')">{{ t('workflow.nodeConfig.fieldPerm.allEdit') }}</el-button>
+      <!-- 全只读 -->
       <el-button link type="info" size="small" @click="setAllPermissions('READONLY')">{{ t('workflow.nodeConfig.fieldPerm.allReadonly') }}</el-button>
+      <!-- 全隐藏 -->
       <el-button link type="warning" size="small" @click="setAllPermissions('HIDDEN')">{{ t('workflow.nodeConfig.fieldPerm.allHidden') }}</el-button>
     </div>
     <div v-for="field in allFormFields" :key="field.id" class="perm-row">

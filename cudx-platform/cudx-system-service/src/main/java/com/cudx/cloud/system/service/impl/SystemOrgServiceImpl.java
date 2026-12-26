@@ -10,6 +10,7 @@ import com.cudx.cloud.api.audit.context.DataChangeAuditContext;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.service.SystemOrgService;
@@ -132,16 +133,19 @@ public class SystemOrgServiceImpl implements SystemOrgService {
     @DataChangeAudit("新增组织机构")
     public OrgTreeNode createOrg(SaveOrgCommand cmd) {
         if (!StringUtils.hasText(cmd.orgCode())) {
-            throw BusinessException.badRequest("机构编码不能为空");
+            // 机构编码不能为空
+            throw BusinessException.of(SystemErrorCode.ORG_CODE_REQUIRED);
         }
         if (!StringUtils.hasText(cmd.orgName())) {
-            throw BusinessException.badRequest("机构名称不能为空");
+            // 机构名称不能为空
+            throw BusinessException.of(SystemErrorCode.ORG_NAME_REQUIRED);
         }
         String code = cmd.orgCode().trim();
         Long dup = orgMapper.selectCount(new LambdaQueryWrapper<SysOrgEntity>()
                 .eq(SysOrgEntity::getOrgCode, code));
         if (dup != null && dup > 0) {
-            throw new BusinessException(409, "机构编码已存在: " + code);
+            // 机构编码已存在: {0}
+            throw BusinessException.of(SystemErrorCode.ORG_CODE_EXISTS, code);
         }
 
         String parentIds = "";
@@ -149,7 +153,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         if (parentId != null) {
             SysOrgEntity parent = orgMapper.selectById(parentId);
             if (parent == null) {
-                throw BusinessException.notFound("上级机构不存在");
+                // 上级机构不存在
+                throw BusinessException.of(SystemErrorCode.ORG_PARENT_NOT_FOUND);
             }
             parentIds = appendPath(parent.getParentIds(), parent.getId());
         }
@@ -190,24 +195,29 @@ public class SystemOrgServiceImpl implements SystemOrgService {
     public OrgTreeNode updateOrg(UUID id, SaveOrgCommand cmd) {
         SysOrgEntity existing = orgMapper.selectById(id);
         if (existing == null) {
-            throw BusinessException.notFound("组织机构不存在");
+            // 组织机构不存在
+            throw BusinessException.of(SystemErrorCode.ORG_NOT_FOUND);
         }
         if (!StringUtils.hasText(cmd.orgName())) {
-            throw BusinessException.badRequest("机构名称不能为空");
+            // 机构名称不能为空
+            throw BusinessException.of(SystemErrorCode.ORG_NAME_REQUIRED);
         }
 
         UUID newParentId = cmd.parentId();
         String newParentIds = "";
         if (newParentId != null) {
             if (newParentId.equals(id)) {
-                throw BusinessException.badRequest("上级机构不能选择自身");
+                // 上级机构不能选择自身
+                throw BusinessException.of(SystemErrorCode.ORG_PARENT_SELF_FORBIDDEN);
             }
             SysOrgEntity newParent = orgMapper.selectById(newParentId);
             if (newParent == null) {
-                throw BusinessException.notFound("上级机构不存在");
+                // 上级机构不存在
+                throw BusinessException.of(SystemErrorCode.ORG_PARENT_NOT_FOUND);
             }
             if (parseParentIds(newParent.getParentIds()).contains(id)) {
-                throw BusinessException.badRequest("上级机构不能选择自身的下级机构");
+                // 上级机构不能选择自身的下级机构
+                throw BusinessException.of(SystemErrorCode.ORG_PARENT_DESCENDANT_FORBIDDEN);
             }
             newParentIds = appendPath(newParent.getParentIds(), newParent.getId());
         }

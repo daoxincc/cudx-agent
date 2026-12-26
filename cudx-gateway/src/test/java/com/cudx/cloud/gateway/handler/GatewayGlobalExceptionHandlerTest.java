@@ -32,7 +32,7 @@ class GatewayGlobalExceptionHandlerTest {
         assertHandled(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "请求过于频繁"), HttpStatus.TOO_MANY_REQUESTS, "请求过于频繁");
         assertHandled(new RuntimeException("wrap", new ConnectException("refused")), HttpStatus.SERVICE_UNAVAILABLE, "连接失败");
         assertHandled(new TimeoutException("read timeout"), HttpStatus.SERVICE_UNAVAILABLE, "响应超时");
-        assertHandled(new IllegalStateException("boom"), HttpStatus.INTERNAL_SERVER_ERROR, "网关处理异常");
+        assertHandled(new IllegalStateException("boom"), HttpStatus.INTERNAL_SERVER_ERROR, "服务处理异常");
     }
 
     private void assertHandled(Throwable ex, HttpStatus expectedStatus, String expectedSnippet) {

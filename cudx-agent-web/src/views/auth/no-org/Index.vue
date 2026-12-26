@@ -25,12 +25,15 @@ async function handleRecheck() {
     if (profile.activeOrgId && (profile.availableOrgs?.length || 0) > 0) {
       const firstPath = registerDynamicRoutes(profile.menus || [])
       authStore.markRoutesLoaded(true)
+      // 已为您激活组织「{name}」
       ElMessage.success(t('ops.authExtra.noOrg.activatedOrg', { name: profile.activeOrgName }))
       await router.replace(firstPath)
     } else {
+      // 暂未检测到可用组织机构，请先联系管理员给你分配组织机构
       ElMessage.warning(t('ops.authExtra.noOrg.noAvailableOrg'))
     }
   } catch (err: any) {
+    // 刷新组织状态失败
     showApiError(err, t('ops.authExtra.noOrg.refreshFailed'))
   } finally {
     checking.value = false
@@ -46,6 +49,7 @@ async function handleLogout() {
   authStore.clearSession()
   await router.replace('/login')
   resetDynamicRoutes()
+  // 已退出登录
   ElMessage.info(t('ops.authExtra.noOrg.loggedOut'))
 }
 </script>
@@ -56,20 +60,25 @@ async function handleLogout() {
       <div class="no-org-icon-wrap">
         <el-icon :size="40" color="#f59e0b"><OfficeBuilding /></el-icon>
       </div>
+      <!-- 暂无可访问菜单 / 请先联系管理员给你分配组织机构 -->
       <h2 class="no-org-title">{{ hasOrg ? t('ops.authExtra.noOrg.titleNoMenus') : t('ops.authExtra.noOrg.titleNoOrg') }}</h2>
       <p class="no-org-desc">
         <template v-if="hasOrg">
+          <!-- 当前激活组织「{orgName}」下暂未配置可见功能菜单，请联系系统管理员为您分配角色权限。 -->
           {{ t('ops.authExtra.noOrg.descNoMenus', { orgName: authStore.activeOrgName }) }}
         </template>
         <template v-else>
+          <!-- 当前账号尚未关联任何有效的组织机构任职（或所属组织已被管理员撤除/停用），分配完成后可点击下方按钮重新进入工作台。 -->
           {{ t('ops.authExtra.noOrg.descNoOrg') }}
         </template>
       </p>
       <div class="no-org-actions">
         <el-button type="primary" :icon="Refresh" :loading="checking" @click="handleRecheck">
+          <!-- 重新检查 -->
           {{ t('ops.authExtra.noOrg.recheck') }}
         </el-button>
         <el-button :icon="SwitchButton" @click="handleLogout">
+          <!-- 退出登录 -->
           {{ t('ops.authExtra.noOrg.logout') }}
         </el-button>
       </div>

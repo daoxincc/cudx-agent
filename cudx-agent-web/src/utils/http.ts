@@ -21,7 +21,7 @@ import {
   resolveErrorKind,
   resolveHttpErrorMessage
 } from '@/api/errorHandler'
-import { getCurrentLocale } from '@/locales'
+import { getCurrentLocale, i18n } from '@/locales'
 
 export {
   ENCRYPT_FIELDS_HEADER,
@@ -41,6 +41,7 @@ export {
 
 export interface ApiResponse<T> {
   code: number
+  messageCode?: string
   message: string
   data: T
 }
@@ -287,7 +288,9 @@ httpClient.interceptors.response.use(
       if (error instanceof ApiError) {
         return Promise.reject(error)
       }
-      const message = error instanceof Error ? error.message : '请求处理失败，请稍后重试'
+      const message =
+        // 请求处理失败，请稍后重试
+        error instanceof Error ? error.message : i18n.global.t('common.httpError.requestProcessFailed')
       return Promise.reject(handleApiError(new ApiError(message, 500, 500, 'SERVER')))
     }
 
@@ -296,7 +299,10 @@ httpClient.interceptors.response.use(
     const url = config.url || ''
 
     if (axios.isCancel(axiosErr) || axiosErr.code === 'ERR_CANCELED') {
-      return Promise.reject(new ApiError('请求已取消', 0, 0, 'ABORT', undefined, url))
+      return Promise.reject(
+        // 请求已取消
+        new ApiError(i18n.global.t('common.httpError.canceled'), 0, 0, 'ABORT', undefined, url)
+      )
     }
 
     const res = axiosErr.response
@@ -340,7 +346,15 @@ httpClient.interceptors.response.use(
       if (axiosErr.code === 'ECONNABORTED' || axiosErr.code === 'ETIMEDOUT') {
         return Promise.reject(
           handleApiError(
-            new ApiError(config.errorMessage || '请求超时，请稍后重试', 408, 408, 'TIMEOUT', undefined, url),
+            new ApiError(
+              // 请求超时，请稍后重试
+              config.errorMessage || i18n.global.t('common.httpError.timeout'),
+              408,
+              408,
+              'TIMEOUT',
+              undefined,
+              url
+            ),
             { silent: config.silent }
           )
         )
@@ -348,7 +362,8 @@ httpClient.interceptors.response.use(
       return Promise.reject(
         handleApiError(
           new ApiError(
-            config.errorMessage || '网络连接异常，请检查网络或服务状态',
+            // 网络连接异常，请检查网络或服务状态
+            config.errorMessage || i18n.global.t('common.httpError.network'),
             0,
             0,
             'NETWORK',
@@ -363,12 +378,15 @@ httpClient.interceptors.response.use(
     const traceId = getHeaderString(res.headers, 'X-Trace-Id')
     const json = await extractErrorPayload(res.data)
     const code = typeof json?.code === 'number' ? json.code : res.status
+    const messageCode = typeof json?.messageCode === 'string' && json.messageCode.trim()
+      ? json.messageCode.trim()
+      : undefined
     const message =
       (typeof json?.message === 'string' && json.message.trim()) ||
       resolveHttpErrorMessage(res.status, config.errorMessage)
     const kind = resolveErrorKind(res.status, code)
     return Promise.reject(
-      handleApiError(new ApiError(message, code, res.status, kind, traceId, url), {
+      handleApiError(new ApiError(message, code, res.status, kind, traceId, url, messageCode), {
         silent: config.silent
       })
     )
@@ -451,16 +469,26 @@ export async function executeFetch(url: string, options?: RequestOptions): Promi
   } catch (err) {
     if (timedOut) {
       throw handleApiError(
-        new ApiError(errorMessage || '请求超时，请稍后重试', 408, 408, 'TIMEOUT', undefined, url),
+        new ApiError(
+          // 请求超时，请稍后重试
+          errorMessage || i18n.global.t('common.httpError.timeout'),
+          408,
+          408,
+          'TIMEOUT',
+          undefined,
+          url
+        ),
         { silent }
       )
     }
     if (isAbortError(err)) {
-      throw new ApiError('请求已取消', 0, 0, 'ABORT', undefined, url)
+      // 请求已取消
+      throw new ApiError(i18n.global.t('common.httpError.canceled'), 0, 0, 'ABORT', undefined, url)
     }
     throw handleApiError(
       new ApiError(
-        errorMessage || '网络连接异常，请检查网络或服务状态',
+        // 网络连接异常，请检查网络或服务状态
+        errorMessage || i18n.global.t('common.httpError.network'),
         0,
         0,
         'NETWORK',
@@ -514,11 +542,14 @@ export async function throwHttpError(
     // 非 JSON 响应兜底
   }
   const code = typeof json?.code === 'number' ? json.code : res.status
+  const messageCode = typeof json?.messageCode === 'string' && json.messageCode.trim()
+    ? json.messageCode.trim()
+    : undefined
   const message =
     (typeof json?.message === 'string' && json.message.trim()) ||
     resolveHttpErrorMessage(res.status, options?.errorMessage)
   const kind = resolveErrorKind(res.status, code)
-  throw handleApiError(new ApiError(message, code, res.status, kind, traceId, url), {
+  throw handleApiError(new ApiError(message, code, res.status, kind, traceId, url, messageCode), {
     silent: options?.silent
   })
 }
@@ -532,11 +563,14 @@ function unwrapApiResponse<T>(
   const json = res.data
   if (!json || json.code !== 0) {
     const code = typeof json?.code === 'number' ? json.code : res.status
+    const messageCode = typeof json?.messageCode === 'string' && json.messageCode.trim()
+      ? json.messageCode.trim()
+      : undefined
     const message =
       (typeof json?.message === 'string' && json.message.trim()) ||
       resolveHttpErrorMessage(res.status, options?.errorMessage)
     const kind = resolveErrorKind(res.status, code)
-    throw handleApiError(new ApiError(message, code, res.status, kind, traceId, url), {
+    throw handleApiError(new ApiError(message, code, res.status, kind, traceId, url, messageCode), {
       silent: options?.silent
     })
   }

@@ -23,20 +23,31 @@ const activeTab = defineModel<'item' | 'form'>('activeTab', { required: true })
 const { t } = useI18n()
 
 const gridPresets = computed<Array<{ label: string; spans: number[] }>>(() => [
+  // 单列 (24)
   { label: t('workflow.formDesigner.inspector.gridPresets.single'), spans: [24] },
+  // 两列均分 (12+12)
   { label: t('workflow.formDesigner.inspector.gridPresets.twoEqual'), spans: [12, 12] },
+  // 三列均分 (8+8+8)
   { label: t('workflow.formDesigner.inspector.gridPresets.threeEqual'), spans: [8, 8, 8] },
+  // 左宽右窄 (16+8)
   { label: t('workflow.formDesigner.inspector.gridPresets.leftWide'), spans: [16, 8] },
+  // 左窄右宽 (8+16)
   { label: t('workflow.formDesigner.inspector.gridPresets.rightWide'), spans: [8, 16] }
 ])
 
 function getPatternPresetLabel(key: string, fallback: string): string {
   const map: Record<string, string> = {
+    // 无限制
     '': t('workflow.formDesigner.inspector.patternPresets.none'),
+    // 中国大陆手机号
     PHONE: t('workflow.formDesigner.inspector.patternPresets.phone'),
+    // 电子邮箱
     EMAIL: t('workflow.formDesigner.inspector.patternPresets.email'),
+    // 身份证号（18位）
     ID_CARD: t('workflow.formDesigner.inspector.patternPresets.idCard'),
+    // 网址（http/https）
     URL: t('workflow.formDesigner.inspector.patternPresets.url'),
+    // 正整数
     POS_INT: t('workflow.formDesigner.inspector.patternPresets.integer')
   }
   return map[key] || fallback
@@ -44,10 +55,15 @@ function getPatternPresetLabel(key: string, fallback: string): string {
 
 function getPatternPresetMessage(key: string, fallback: string): string {
   const map: Record<string, string> = {
+    // 请输入有效的 11 位手机号
     PHONE: t('workflow.formDesigner.inspector.patternPresets.phoneMsg'),
+    // 请输入有效的电子邮箱地址
     EMAIL: t('workflow.formDesigner.inspector.patternPresets.emailMsg'),
+    // 请输入有效的 18 位身份证号
     ID_CARD: t('workflow.formDesigner.inspector.patternPresets.idCardMsg'),
+    // 请输入以 http:// 或 https:// 开头的有效网址
     URL: t('workflow.formDesigner.inspector.patternPresets.urlMsg'),
+    // 请输入正整数
     POS_INT: t('workflow.formDesigner.inspector.patternPresets.integerMsg')
   }
   return map[key] || fallback
@@ -102,6 +118,7 @@ function addOption() {
   if (!selectedField.value.options) selectedField.value.options = []
   const nextIdx = selectedField.value.options.length + 1
   selectedField.value.options.push({
+    // 选项{index}
     label: t('workflow.formDesigner.inspector.optionDefaultLabel', { index: nextIdx }),
     value: `opt${nextIdx}`
   })
@@ -130,13 +147,16 @@ function applyPatternPreset(presetKey: string) {
 <template>
   <div class="wf-fd-inspector">
     <el-tabs v-model="activeTab" stretch>
+      <!-- 控件属性 -->
       <el-tab-pane :label="t('workflow.formDesigner.inspector.itemTab')" name="item">
         <div v-if="!selectedItem" class="wf-fd-empty-tip">
+          <!-- 点击画布中的控件或布局容器以配置属性与校验规则 -->
           {{ t('workflow.formDesigner.inspector.emptyTip') }}
         </div>
 
         <!-- 栅格属性 -->
         <el-form v-else-if="selectedGrid" label-position="top" size="small">
+          <!-- 快捷分栏预设（24 栅格） -->
           <el-form-item :label="t('workflow.formDesigner.inspector.gridPresetsLabel')">
             <div class="preset-btns">
               <el-button
@@ -149,12 +169,15 @@ function applyPatternPreset(presetKey: string) {
               </el-button>
             </div>
           </el-form-item>
+          <!-- 列间距 (px) -->
           <el-form-item :label="t('workflow.formDesigner.inspector.gutterLabel')">
             <el-input-number v-model="selectedGrid.gutter" :min="0" :max="48" :step="4" style="width: 100%" />
           </el-form-item>
+          <!-- 各列宽度 (span 1~24) -->
           <el-form-item :label="t('workflow.formDesigner.inspector.colWidthLabel')">
             <div class="col-editor-list">
               <div v-for="(col, idx) in selectedGrid.cols" :key="col.id" class="col-editor-row">
+                <!-- 列 {index} -->
                 <span>{{ t('workflow.formDesigner.inspector.colIndex', { index: idx + 1 }) }}</span>
                 <el-input-number v-model="col.span" :min="1" :max="24" size="small" />
                 <el-button
@@ -165,6 +188,7 @@ function applyPatternPreset(presetKey: string) {
                   @click="removeGridCol(idx)"
                 />
               </div>
+              <!-- 新增一列 -->
               <el-button size="small" plain :icon="Plus" @click="addGridCol">{{ t('workflow.formDesigner.inspector.addCol') }}</el-button>
             </div>
           </el-form-item>
@@ -172,16 +196,20 @@ function applyPatternPreset(presetKey: string) {
 
         <!-- 分组区块属性 -->
         <el-form v-else-if="selectedSection" label-position="top" size="small">
+          <!-- 分组标题 -->
           <el-form-item :label="t('workflow.formDesigner.inspector.sectionTitle')">
             <el-input v-model="selectedSection.label" />
           </el-form-item>
+          <!-- 分组说明 -->
           <el-form-item :label="t('workflow.formDesigner.inspector.sectionDesc')">
+            <!-- 选填，显示在分组标题右侧 -->
             <el-input v-model="selectedSection.description" :placeholder="t('workflow.formDesigner.inspector.sectionDescPlaceholder')" />
           </el-form-item>
         </el-form>
 
         <!-- 分割线属性 -->
         <el-form v-else-if="selectedItem.widget === 'DIVIDER'" label-position="top" size="small">
+          <!-- 分割线文字 -->
           <el-form-item :label="t('workflow.formDesigner.inspector.dividerText')">
             <el-input v-model="selectedItem.label" />
           </el-form-item>
@@ -189,12 +217,16 @@ function applyPatternPreset(presetKey: string) {
 
         <!-- 字段控件属性 + 校验规则 -->
         <el-form v-else-if="selectedField" label-position="top" size="small">
+          <!-- 字段标识（field，用于条件/AI 表达式） -->
           <el-form-item :label="t('workflow.formDesigner.inspector.fieldKeyLabel')">
+            <!-- 如 amount、itemName -->
             <el-input v-model="selectedField.field" :placeholder="t('workflow.formDesigner.inspector.fieldKeyPlaceholder')" />
           </el-form-item>
+          <!-- 显示标题 -->
           <el-form-item :label="t('workflow.formDesigner.inspector.fieldLabel')">
             <el-input v-model="selectedField.label" />
           </el-form-item>
+          <!-- 占位提示语 -->
           <el-form-item
             v-if="
               selectedField.widget !== 'SWITCH' &&
@@ -207,15 +239,19 @@ function applyPatternPreset(presetKey: string) {
           </el-form-item>
 
           <template v-if="selectedField.widget === 'DICT_SELECT'">
+            <!-- 字典类型编码 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.dictCodeLabel')">
+              <!-- 如 sys_common_status -->
               <el-input v-model="selectedField.dictCode" :placeholder="t('workflow.formDesigner.inspector.dictCodePlaceholder')" />
             </el-form-item>
+            <!-- 允许复选 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.allowMultiple')">
               <el-switch v-model="selectedField.multiple" />
             </el-form-item>
           </template>
 
           <template v-if="selectedField.widget === 'USER_SELECT' || selectedField.widget === 'SELECT'">
+            <!-- 允许复选 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.allowMultiple')">
               <el-switch v-model="selectedField.multiple" />
             </el-form-item>
@@ -228,19 +264,24 @@ function applyPatternPreset(presetKey: string) {
               selectedField.widget === 'CHECKBOX'
             "
           >
+            <!-- 选项列表 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.optionsLabel')">
               <div class="option-list">
                 <div v-for="(opt, idx) in selectedField.options || []" :key="idx" class="option-row">
+                  <!-- 显示文本 -->
                   <el-input v-model="opt.label" :placeholder="t('workflow.formDesigner.inspector.optionLabelPlaceholder')" />
+                  <!-- 选项值 -->
                   <el-input v-model="opt.value" :placeholder="t('workflow.formDesigner.inspector.optionValuePlaceholder')" />
                   <el-button link type="danger" :icon="Delete" @click="removeOption(idx)" />
                 </div>
+                <!-- 添加选项 -->
                 <el-button size="small" plain :icon="Plus" @click="addOption">{{ t('workflow.formDesigner.inspector.addOption') }}</el-button>
               </div>
             </el-form-item>
           </template>
 
           <template v-if="selectedField.widget === 'NUMBER'">
+            <!-- 小数精度 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.precisionLabel')">
               <el-input-number
                 :model-value="selectedField.props?.precision ?? 2"
@@ -253,6 +294,7 @@ function applyPatternPreset(presetKey: string) {
           </template>
 
           <template v-if="selectedField.widget === 'TEXTAREA'">
+            <!-- 默认行数 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.defaultRowsLabel')">
               <el-input-number
                 :model-value="selectedField.props?.rows ?? 3"
@@ -282,6 +324,7 @@ function applyPatternPreset(presetKey: string) {
           <template v-if="selectedField.widget === 'INPUT' || selectedField.widget === 'TEXTAREA'">
             <el-row :gutter="8">
               <el-col :span="12">
+                <!-- 最小长度 -->
                 <el-form-item :label="t('workflow.formDesigner.inspector.minLength')">
                   <el-input-number
                     :model-value="selectedField.rules?.minLength"
@@ -292,6 +335,7 @@ function applyPatternPreset(presetKey: string) {
                 </el-form-item>
               </el-col>
               <el-col :span="12">
+                <!-- 最大长度 -->
                 <el-form-item :label="t('workflow.formDesigner.inspector.maxLength')">
                   <el-input-number
                     :model-value="selectedField.rules?.maxLength"
@@ -302,6 +346,7 @@ function applyPatternPreset(presetKey: string) {
                 </el-form-item>
               </el-col>
             </el-row>
+            <!-- 常用格式校验 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.patternPresetLabel')">
               <el-select
                 :model-value="selectedField.rules?.patternPreset || ''"
@@ -316,14 +361,18 @@ function applyPatternPreset(presetKey: string) {
                 />
               </el-select>
             </el-form-item>
+            <!-- 正则表达式 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.regexLabel')">
+              <!-- 可选，如 ^[A-Z0-9-]+$ -->
               <el-input
                 :model-value="selectedField.rules?.pattern || ''"
                 :placeholder="t('workflow.formDesigner.inspector.regexPlaceholder')"
                 @update:model-value="(v: string) => updateFieldRule('pattern', v)"
               />
             </el-form-item>
+            <!-- 格式错误提示 -->
             <el-form-item v-if="selectedField.rules?.pattern" :label="t('workflow.formDesigner.inspector.patternMessageLabel')">
+              <!-- 格式校验失败时的提示文本 -->
               <el-input
                 v-model="selectedField.rules.patternMessage"
                 :placeholder="t('workflow.formDesigner.inspector.patternMessagePlaceholder')"
@@ -334,6 +383,7 @@ function applyPatternPreset(presetKey: string) {
           <template v-if="selectedField.widget === 'NUMBER'">
             <el-row :gutter="8">
               <el-col :span="12">
+                <!-- 最小值 -->
                 <el-form-item :label="t('workflow.formDesigner.inspector.minValue')">
                   <el-input-number
                     :model-value="selectedField.rules?.min"
@@ -343,6 +393,7 @@ function applyPatternPreset(presetKey: string) {
                 </el-form-item>
               </el-col>
               <el-col :span="12">
+                <!-- 最大值 -->
                 <el-form-item :label="t('workflow.formDesigner.inspector.maxValue')">
                   <el-input-number
                     :model-value="selectedField.rules?.max"

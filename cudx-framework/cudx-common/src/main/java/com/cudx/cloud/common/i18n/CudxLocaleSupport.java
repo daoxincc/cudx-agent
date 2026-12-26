@@ -3,6 +3,7 @@ package com.cudx.cloud.common.i18n;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -40,6 +41,40 @@ public final class CudxLocaleSupport {
      */
     public static String currentLanguageTag() {
         return normalizeLanguageTag(currentLocale());
+    }
+
+    /**
+     * 解析 HTTP {@code Accept-Language} 请求头为标准 {@link Locale}（供 WebFlux 网关等无 Servlet LocaleResolver 场景使用）。
+     * <p>
+     * 优先匹配首个合法语言范围，英文自动归一为 {@link Locale#US}，简体中文归一为 {@link Locale#SIMPLIFIED_CHINESE}，
+     * 请求头为空或格式非法时安全回退 {@link Locale#SIMPLIFIED_CHINESE}。
+     *
+     * @param acceptLanguage HTTP {@code Accept-Language} 请求头值
+     * @return 解析后的 {@link Locale}
+     */
+    public static Locale parseAcceptLanguage(String acceptLanguage) {
+        if (acceptLanguage == null || acceptLanguage.isBlank()) {
+            return Locale.SIMPLIFIED_CHINESE;
+        }
+        try {
+            List<Locale.LanguageRange> ranges = Locale.LanguageRange.parse(acceptLanguage);
+            if (ranges.isEmpty()) {
+                return Locale.SIMPLIFIED_CHINESE;
+            }
+            for (Locale.LanguageRange range : ranges) {
+                String tag = range.getRange();
+                if (tag == null || tag.isBlank() || "*".equals(tag)) {
+                    continue;
+                }
+                Locale parsed = Locale.forLanguageTag(tag);
+                if (parsed.getLanguage() != null && !parsed.getLanguage().isBlank()) {
+                    return Locale.forLanguageTag(normalizeLanguageTag(parsed));
+                }
+            }
+        } catch (IllegalArgumentException ignored) {
+            return Locale.SIMPLIFIED_CHINESE;
+        }
+        return Locale.SIMPLIFIED_CHINESE;
     }
 
     /**

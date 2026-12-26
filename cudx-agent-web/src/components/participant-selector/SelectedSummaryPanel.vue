@@ -35,6 +35,7 @@ const grouped = computed(() => ({
 <template>
   <div class="selector-right">
     <div class="selector-right__header">
+      <!-- 已选对象（{count}） -->
       <span>{{ t('components.participantSelector.selectedHeader', { count: draftList.length }) }}</span>
       <el-button
         v-if="draftList.length > 0"
@@ -44,6 +45,7 @@ const grouped = computed(() => ({
         :icon="Delete"
         @click="emit('clear')"
       >
+        <!-- 清空 -->
         {{ t('components.participantSelector.clearAll') }}
       </el-button>
     </div>
@@ -52,6 +54,7 @@ const grouped = computed(() => ({
       <template v-if="draftList.length > 0">
         <div v-if="grouped.users.length > 0" class="selected-group">
           <div class="selected-group__title">
+            <!-- 人员（{count}） -->
             {{ t('components.participantSelector.groupUsers', { count: grouped.users.length }) }}
           </div>
           <div v-for="item in grouped.users" :key="participantItemKey(item)" class="selected-row">
@@ -63,6 +66,7 @@ const grouped = computed(() => ({
 
         <div v-if="grouped.roles.length > 0" class="selected-group">
           <div class="selected-group__title">
+            <!-- 角色（{count}） -->
             {{ t('components.participantSelector.groupRoles', { count: grouped.roles.length }) }}
           </div>
           <div v-for="item in grouped.roles" :key="participantItemKey(item)" class="selected-row">
@@ -74,6 +78,7 @@ const grouped = computed(() => ({
 
         <div v-if="grouped.orgs.length > 0" class="selected-group">
           <div class="selected-group__title">
+            <!-- 组织机构（{count}） -->
             {{ t('components.participantSelector.groupOrgs', { count: grouped.orgs.length }) }}
           </div>
           <div v-for="item in grouped.orgs" :key="participantItemKey(item)" class="selected-row">
@@ -86,7 +91,9 @@ const grouped = computed(() => ({
               style="width: 82px; flex-shrink: 0"
               @update:model-value="(val: OrgResolveMode) => emit('update-org-mode', item, val)"
             >
+              <!-- 全员 -->
               <el-option :label="t('components.participantSelector.orgOptionMembers')" value="MEMBERS" />
+              <!-- 负责人 -->
               <el-option :label="t('components.participantSelector.orgOptionLeader')" value="LEADER" />
             </el-select>
             <el-button link size="small" :icon="Close" @click="emit('remove', item)" />
@@ -95,6 +102,7 @@ const grouped = computed(() => ({
 
         <div v-if="grouped.starters.length > 0" class="selected-group">
           <div class="selected-group__title">
+            <!-- 发起人相关（{count}） -->
             {{ t('components.participantSelector.groupStarters', { count: grouped.starters.length }) }}
           </div>
           <div
@@ -118,6 +126,7 @@ const grouped = computed(() => ({
                 size="small"
                 @change="(val: string | number | boolean) => emit('toggle-starter-escalate', item, Boolean(val))"
               >
+                <!-- 本人负责时向上顺延 -->
                 {{ t('components.participantSelector.escalateShort') }}
               </el-checkbox>
             </div>
@@ -126,6 +135,7 @@ const grouped = computed(() => ({
 
         <div v-if="grouped.formUsers.length > 0" class="selected-group">
           <div class="selected-group__title">
+            <!-- 表单人员（{count}） -->
             {{ t('components.participantSelector.groupFormUsers', { count: grouped.formUsers.length }) }}
           </div>
           <div v-for="item in grouped.formUsers" :key="participantItemKey(item)" class="selected-row">
@@ -135,6 +145,7 @@ const grouped = computed(() => ({
           </div>
         </div>
       </template>
+      <!-- 请从左侧选择参与对象 -->
       <el-empty v-else :description="t('components.participantSelector.emptySelected')" :image-size="52" />
     </div>
   </div>

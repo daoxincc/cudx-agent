@@ -63,6 +63,7 @@ async function loadDiff() {
   try {
     diffData.value = await ragEvalApi.diffRuns(baseRunId.value, targetRunId.value)
   } catch (err) {
+    // 加载实验对比失败
     showApiError(err, t('knowledge.eval.loadDiffFailed'))
   } finally {
     loading.value = false
@@ -83,11 +84,14 @@ function fmtDelta(target?: number | null, base?: number | null): string {
 </script>
 
 <template>
+  <!-- 实验 A/B 差异对比 -->
   <CudxDrawer v-model="visible" :title="t('knowledge.eval.diffDrawerTitle')" size="78%">
     <div class="diff-shell">
       <div class="diff-selector">
         <div class="selector-item">
+          <!-- 基准实验 (A) -->
           <span class="selector-label">{{ t('knowledge.eval.baseRunLabel') }}</span>
+          <!-- 选择基准实验 -->
           <el-select
             v-model="baseRunId"
             filterable
@@ -98,7 +102,9 @@ function fmtDelta(target?: number | null, base?: number | null): string {
           </el-select>
         </div>
         <div class="selector-item">
+          <!-- 目标实验 (B) -->
           <span class="selector-label">{{ t('knowledge.eval.targetRunLabel') }}</span>
+          <!-- 选择目标实验 -->
           <el-select
             v-model="targetRunId"
             filterable
@@ -109,6 +115,7 @@ function fmtDelta(target?: number | null, base?: number | null): string {
           </el-select>
         </div>
         <el-button type="primary" :loading="loading" :disabled="!baseRunId || !targetRunId" @click="loadDiff">
+          <!-- 开始对比 -->
           {{ t('knowledge.eval.startDiffBtn') }}
         </el-button>
       </div>
@@ -136,10 +143,14 @@ function fmtDelta(target?: number | null, base?: number | null): string {
           <div class="metric-delta">{{ fmtDelta(diffData.targetSummary.mrrAt10, diffData.baseSummary.mrrAt10) }}</div>
         </div>
         <div class="metric-box">
+          <!-- Query 变化分布 -->
           <div class="metric-title">{{ t('knowledge.eval.queryChangeDist') }}</div>
           <div class="metric-val">
+            <!-- 改进 {count} -->
             <span class="text-success">{{ t('knowledge.eval.improvedWithCount', { count: diffData.improvedCount }) }}</span> /
+            <!-- 退化 {count} -->
             <span class="text-danger">{{ t('knowledge.eval.regressedWithCount', { count: diffData.regressedCount }) }}</span> /
+            <!-- 持平 {count} -->
             <span class="text-info">{{ t('knowledge.eval.unchangedWithCount', { count: diffData.unchangedCount }) }}</span>
           </div>
         </div>
@@ -147,22 +158,29 @@ function fmtDelta(target?: number | null, base?: number | null): string {
 
       <div v-if="diffData" class="diff-filter">
         <el-radio-group v-model="changeFilter">
+          <!-- 全部 ({count}) -->
           <el-radio-button value="ALL">{{ t('knowledge.eval.filterAllCount', { count: diffData.items.length }) }}</el-radio-button>
+          <!-- 退化 ({count}) -->
           <el-radio-button value="REGRESSED">{{ t('knowledge.eval.filterRegressedCount', { count: diffData.regressedCount }) }}</el-radio-button>
+          <!-- 改进 ({count}) -->
           <el-radio-button value="IMPROVED">{{ t('knowledge.eval.filterImprovedCount', { count: diffData.improvedCount }) }}</el-radio-button>
+          <!-- 持平 ({count}) -->
           <el-radio-button value="UNCHANGED">{{ t('knowledge.eval.filterUnchangedCount', { count: diffData.unchangedCount }) }}</el-radio-button>
         </el-radio-group>
       </div>
 
       <div v-loading="loading" class="diff-table-wrap">
         <el-table v-if="diffData" :data="filteredItems" border height="100%" row-key="queryId">
+          <!-- 评测问句 -->
           <el-table-column prop="queryText" :label="t('knowledge.eval.colQueryText')" min-width="260" show-overflow-tooltip />
+          <!-- 变化 -->
           <el-table-column :label="t('knowledge.eval.colChange')" width="90" align="center">
             <template #default="{ row }">
               <el-tag
                 size="small"
                 :type="row.changeType === 'IMPROVED' ? 'success' : row.changeType === 'REGRESSED' ? 'danger' : 'info'"
               >
+                <!-- 改进 / 退化 / 持平 -->
                 {{
                   row.changeType === 'IMPROVED'
                     ? t('knowledge.eval.changeImproved')
@@ -173,11 +191,13 @@ function fmtDelta(target?: number | null, base?: number | null): string {
               </el-tag>
             </template>
           </el-table-column>
+          <!-- 基准归因 (A) -->
           <el-table-column :label="t('knowledge.eval.colBaseError')" width="130" align="center">
             <template #default="{ row }">
               <BizDictTag code="rag_eval_error_type" :value="row.baseErrorType" />
             </template>
           </el-table-column>
+          <!-- 目标归因 (B) -->
           <el-table-column :label="t('knowledge.eval.colTargetError')" width="130" align="center">
             <template #default="{ row }">
               <BizDictTag code="rag_eval_error_type" :value="row.targetErrorType" />
@@ -193,17 +213,21 @@ function fmtDelta(target?: number | null, base?: number | null): string {
               {{ fmtPct(row.baseMrrAt10) }} → {{ fmtPct(row.targetMrrAt10) }}
             </template>
           </el-table-column>
+          <!-- 操作 -->
           <el-table-column :label="t('common.actions')" width="170" fixed="right" align="center">
             <template #default="{ row }">
               <el-button link size="small" type="primary" :icon="View" @click="emit('inspect-result', row.baseResultId)">
+                <!-- 看 A -->
                 {{ t('knowledge.eval.inspectABtn') }}
               </el-button>
               <el-button link size="small" type="primary" :icon="View" @click="emit('inspect-result', row.targetResultId)">
+                <!-- 看 B -->
                 {{ t('knowledge.eval.inspectBBtn') }}
               </el-button>
             </template>
           </el-table-column>
         </el-table>
+        <!-- 请选择两个不同的实验批次进行对比 -->
         <el-empty v-else :description="t('knowledge.eval.emptyDiffPrompt')" />
       </div>
     </div>

@@ -1,6 +1,7 @@
 package com.cudx.cloud.common.security;
 
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -151,23 +152,28 @@ public final class UrlSafetyValidator {
     public static InetAddress[] resolveAndValidateHost(String host, boolean strictExternal, HostResolver resolver) {
         String normalizedHost = normalizeHost(host);
         if (normalizedHost.isEmpty()) {
-            throw BusinessException.badRequest("目标 URL 缺少有效主机名");
+            // 目标 URL 缺少有效主机名
+            throw BusinessException.of(CommonErrorCode.URL_HOST_MISSING);
         }
         if (strictExternal && isBlockedHostname(normalizedHost)) {
-            throw BusinessException.badRequest("禁止访问受限的内网或本地地址");
+            // 禁止访问受限的内网或本地地址
+            throw BusinessException.of(CommonErrorCode.URL_LOCAL_OR_PRIVATE_FORBIDDEN);
         }
         if (!strictExternal && isMetadataHostname(normalizedHost)) {
-            throw BusinessException.badRequest("目标地址属于受禁用的云元数据域名");
+            // 目标地址属于受禁用的云元数据域名
+            throw BusinessException.of(CommonErrorCode.URL_METADATA_HOST_FORBIDDEN);
         }
         InetAddress[] addresses = resolveHost(normalizedHost, resolver);
         for (InetAddress addr : addresses) {
             if (strictExternal) {
                 if (isDisallowedExternalAddress(addr)) {
-                    throw BusinessException.badRequest("禁止访问内网、回环或元数据地址");
+                    // 禁止访问内网、回环或元数据地址
+                    throw BusinessException.of(CommonErrorCode.URL_PRIVATE_OR_METADATA_FORBIDDEN);
                 }
             } else {
                 if (isMetadataOrInvalidAddress(addr)) {
-                    throw BusinessException.badRequest("目标地址属于受禁用的元数据或非法网段");
+                    // 目标地址属于受禁用的元数据或非法网段
+                    throw BusinessException.of(CommonErrorCode.URL_METADATA_OR_INVALID_SEGMENT);
                 }
             }
         }
@@ -202,28 +208,34 @@ public final class UrlSafetyValidator {
      */
     private static URI parseAndCheckScheme(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
-            throw BusinessException.badRequest("目标 URL 不能为空");
+            // 目标 URL 不能为空
+            throw BusinessException.of(CommonErrorCode.URL_REQUIRED);
         }
         URI uri;
         try {
             uri = URI.create(rawUrl.trim());
         } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest("目标 URL 格式非法");
+            // 目标 URL 格式非法
+            throw BusinessException.of(CommonErrorCode.URL_INVALID_FORMAT);
         }
         String scheme = uri.getScheme();
         if (scheme == null || (!HTTP.equalsIgnoreCase(scheme) && !HTTPS.equalsIgnoreCase(scheme))) {
-            throw BusinessException.badRequest("仅允许使用 http 或 https 协议");
+            // 仅允许使用 http 或 https 协议
+            throw BusinessException.of(CommonErrorCode.URL_SCHEME_NOT_ALLOWED);
         }
         if (uri.getUserInfo() != null && !uri.getUserInfo().isBlank()) {
-            throw BusinessException.badRequest("目标 URL 不允许携带内嵌认证凭据");
+            // 目标 URL 不允许携带内嵌认证凭据
+            throw BusinessException.of(CommonErrorCode.URL_USERINFO_FORBIDDEN);
         }
         String host = uri.getHost();
         if (host == null || host.isBlank()) {
-            throw BusinessException.badRequest("目标 URL 缺少有效主机名");
+            // 目标 URL 缺少有效主机名
+            throw BusinessException.of(CommonErrorCode.URL_HOST_MISSING);
         }
         int port = uri.getPort();
         if (port == 0 || port > MAX_PORT) {
-            throw BusinessException.badRequest("目标 URL 端口非法");
+            // 目标 URL 端口非法
+            throw BusinessException.of(CommonErrorCode.URL_PORT_INVALID);
         }
         return uri;
     }
@@ -268,11 +280,13 @@ public final class UrlSafetyValidator {
         try {
             InetAddress[] addresses = effective.resolve(host);
             if (addresses == null || addresses.length == 0) {
-                throw BusinessException.badRequest("无法解析目标主机地址");
+                // 无法解析目标主机地址
+                throw BusinessException.of(CommonErrorCode.URL_HOST_UNRESOLVABLE);
             }
             return addresses;
         } catch (UnknownHostException ex) {
-            throw BusinessException.badRequest("无法解析目标主机地址: " + host);
+            // 无法解析目标主机地址: {0}
+            throw BusinessException.of(CommonErrorCode.URL_HOST_UNRESOLVABLE_DETAIL, host);
         }
     }
 

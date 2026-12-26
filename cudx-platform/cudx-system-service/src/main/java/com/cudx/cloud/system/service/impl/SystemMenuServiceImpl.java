@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.CudxBeanUtil;
@@ -186,14 +188,17 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         String rawPermCode = cmd.permCode();
         String permName = cmd.permName();
         if (rawPermCode == null || rawPermCode.isBlank()) {
-            throw new IllegalArgumentException("权限标识不能为空");
+            // 权限标识不能为空
+            throw BusinessException.of(SystemErrorCode.MENU_PERM_CODE_REQUIRED);
         }
         if (permName == null || permName.isBlank()) {
-            throw new IllegalArgumentException("菜单/按钮名称不能为空");
+            // 菜单/按钮名称不能为空
+            throw BusinessException.of(SystemErrorCode.MENU_NAME_REQUIRED);
         }
         String permCode = rawPermCode.trim();
         if (!permCode.matches("^[a-zA-Z0-9:_-]{2,128}$")) {
-            throw new IllegalArgumentException("权限标识仅支持字母、数字、冒号、下划线或短横线");
+            // 权限标识仅支持字母、数字、冒号、下划线或短横线
+            throw BusinessException.of(SystemErrorCode.MENU_PERM_CODE_INVALID);
         }
         String permType = PermissionType.parseOrDefault(cmd.permType()).name();
         String status = EnableStatus.parseOrDefault(cmd.status()).name();
@@ -205,7 +210,8 @@ public class SystemMenuServiceImpl implements SystemMenuService {
                 new LambdaQueryWrapper<SysPermissionEntity>().eq(SysPermissionEntity::getPermCode, permCode)
         );
         if (dup != null && dup > 0) {
-            throw new IllegalArgumentException("权限标识已存在: " + permCode);
+            // 权限标识已存在: {0}
+            throw BusinessException.of(SystemErrorCode.MENU_PERM_CODE_EXISTS, permCode);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -278,16 +284,19 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         String permName = cmd.permName();
         SysPermissionEntity existing = permissionMapper.selectById(id);
         if (existing == null) {
-            throw new IllegalArgumentException("菜单或权限节点不存在");
+            // 菜单或权限节点不存在
+            throw BusinessException.of(SystemErrorCode.MENU_NOT_FOUND);
         }
         if (permName == null || permName.isBlank()) {
-            throw new IllegalArgumentException("菜单/按钮名称不能为空");
+            // 菜单/按钮名称不能为空
+            throw BusinessException.of(SystemErrorCode.MENU_NAME_REQUIRED);
         }
         String permType = PermissionType.parseOrDefault(cmd.permType()).name();
         String status = EnableStatus.parseOrDefault(cmd.status()).name();
         String pCode = cmd.parentCode() != null ? cmd.parentCode().trim() : "";
         if (existing.getPermCode().equals(pCode)) {
-            throw new IllegalArgumentException("父级节点不能是自身");
+            // 父级节点不能是自身
+            throw BusinessException.of(SystemErrorCode.MENU_PARENT_SELF_FORBIDDEN);
         }
         String iconName = cmd.icon() != null ? cmd.icon().trim() : "";
         ResolvedMenuLink resolvedLink = resolveMenuLink(permType, existing.getPermCode(), cmd);
@@ -347,7 +356,8 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         }
         String rootCode = root.getPermCode();
         if (CORE_SYSTEM_MENU_CODE.equals(rootCode) || CORE_MENUS_MENU_CODE.equals(rootCode)) {
-            throw new IllegalArgumentException("系统核心菜单不可删除");
+            // 系统核心菜单不可删除
+            throw BusinessException.of(SystemErrorCode.MENU_CORE_DELETE_FORBIDDEN);
         }
 
         List<SysPermissionEntity> allRows = loadAllMenuRows();
@@ -501,16 +511,19 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         String linkUrl = cmd.linkUrl() != null ? cmd.linkUrl().trim() : "";
         if (LINK_TYPE_INTERNAL.equals(linkType)) {
             if (path.isBlank()) {
-                throw new IllegalArgumentException("内部菜单必须填写路由路径（如 /analytics）");
+                // 内部菜单必须填写路由路径（如 /analytics）
+                throw BusinessException.of(SystemErrorCode.MENU_INTERNAL_ROUTE_REQUIRED);
             }
             return new ResolvedMenuLink(LINK_TYPE_INTERNAL, "", path, comp);
         }
         if (linkUrl.isBlank()) {
-            throw new IllegalArgumentException("外链菜单必须填写目标地址（以 http:// 或 https:// 开头）");
+            // 外链菜单必须填写目标地址（以 http:// 或 https:// 开头）
+            throw BusinessException.of(SystemErrorCode.MENU_EXTERNAL_URL_REQUIRED);
         }
         String lowerUrl = linkUrl.toLowerCase(Locale.ROOT);
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) {
-            throw new IllegalArgumentException("外链地址仅支持 http:// 或 https:// 协议");
+            // 外链地址仅支持 http:// 或 https:// 协议
+            throw BusinessException.of(SystemErrorCode.MENU_EXTERNAL_URL_SCHEME_INVALID);
         }
         if (LINK_TYPE_IFRAME.equals(linkType)) {
             String effectivePath = path.isBlank()

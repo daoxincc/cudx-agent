@@ -48,6 +48,7 @@ async function loadOptions() {
     orgTree.value = orgs || []
     roleList.value = roles || []
   } catch (err) {
+    // 加载组织与角色选项失败
     showApiError(err, t('agent.quotas.loadOptionsFailed'))
   }
 }
@@ -57,6 +58,7 @@ watch(
   (val) => {
     if (mode.value === 'create') {
       form.targetId = val === 'TENANT_DEFAULT' ? 'DEFAULT' : ''
+      // 全租户默认配额
       form.targetName = val === 'TENANT_DEFAULT' ? t('agent.quotas.tenantDefaultName') : ''
       form.exceedAction = val === 'WORKFLOW_ORG' ? 'WARN' : 'BLOCK'
     }
@@ -75,6 +77,7 @@ function findOrgName(nodes: OrgTreeNode[], id: string): string {
 }
 
 function resolveTargetName(): string {
+  // 全租户默认配额
   if (form.scopeType === 'TENANT_DEFAULT') return t('agent.quotas.tenantDefaultName')
   if (form.scopeType === 'ORG' || form.scopeType === 'WORKFLOW_ORG') {
     return findOrgName(orgTree.value, form.targetId) || form.targetName || form.targetId
@@ -91,6 +94,7 @@ function openCreate() {
   form.id = ''
   form.scopeType = 'TENANT_DEFAULT'
   form.targetId = 'DEFAULT'
+  // 全租户默认配额
   form.targetName = t('agent.quotas.tenantDefaultName')
   form.dailyTokenLimit = 100000
   form.monthlyTokenLimit = 2000000
@@ -120,6 +124,7 @@ function openEdit(row: TokenQuotaPolicy) {
 
 async function handleSubmit() {
   if (form.scopeType !== 'TENANT_DEFAULT' && !form.targetId) {
+    // 请选择配额目标对象
     return ElMessage.warning(t('agent.quotas.targetRequired'))
   }
   submitting.value = true
@@ -137,14 +142,17 @@ async function handleSubmit() {
     }
     if (mode.value === 'create') {
       await quotaApi.createPolicy(payload)
+      // 配额规则创建成功
       ElMessage.success(t('agent.quotas.createdSuccess'))
     } else {
       await quotaApi.updatePolicy(form.id, payload)
+      // 配额规则更新成功
       ElMessage.success(t('agent.quotas.updatedSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (err) {
+    // 保存配额规则失败
     showApiError(err, t('agent.quotas.saveFailed'))
   } finally {
     submitting.value = false
@@ -155,8 +163,10 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
+  <!-- 新增配额规则 / 编辑配额规则 -->
   <CudxDialog v-model="visible" :title="mode === 'create' ? t('agent.quotas.createPolicyTitle') : t('agent.quotas.editPolicyTitle')" width="540px">
     <el-form :model="form" label-width="160px">
+      <!-- 生效维度 -->
       <el-form-item :label="t('agent.quotas.scopeType')" required>
         <BizDictSelect
           v-model="form.scopeType"
@@ -166,11 +176,15 @@ defineExpose({ openCreate, openEdit })
         />
       </el-form-item>
 
+      <!-- 目标用户 -->
       <el-form-item v-if="form.scopeType === 'USER'" :label="t('agent.quotas.targetUser')" required>
+        <!-- 搜索并选择用户 -->
         <BizUserSelector v-model="form.targetId" :placeholder="t('agent.quotas.selectUserPlaceholder')" />
       </el-form-item>
 
+      <!-- 目标角色 -->
       <el-form-item v-else-if="form.scopeType === 'ROLE'" :label="t('agent.quotas.targetRole')" required>
+        <!-- 请选择角色 -->
         <el-select v-model="form.targetId" filterable :placeholder="t('agent.quotas.selectRolePlaceholder')" style="width: 100%">
           <el-option
             v-for="r in roleList"
@@ -181,11 +195,13 @@ defineExpose({ openCreate, openEdit })
         </el-select>
       </el-form-item>
 
+      <!-- 目标组织 -->
       <el-form-item
         v-else-if="form.scopeType === 'ORG' || form.scopeType === 'WORKFLOW_ORG'"
         :label="t('agent.quotas.targetOrg')"
         required
       >
+        <!-- 请选择组织机构 -->
         <el-tree-select
           v-model="form.targetId"
           :data="orgTree"
@@ -197,26 +213,35 @@ defineExpose({ openCreate, openEdit })
         />
       </el-form-item>
 
+      <!-- 每日 Token 上限 -->
       <el-form-item :label="t('agent.quotas.dailyTokenLimit')" required>
         <el-input-number v-model="form.dailyTokenLimit" :min="-1" :step="10000" style="width: 220px" />
+        <!-- -1 表示不限制，0 表示禁用 -->
         <span class="hint-text">{{ t('agent.quotas.limitHint') }}</span>
       </el-form-item>
 
+      <!-- 每月 Token 上限 -->
       <el-form-item :label="t('agent.quotas.monthlyTokenLimit')" required>
         <el-input-number v-model="form.monthlyTokenLimit" :min="-1" :step="100000" style="width: 220px" />
+        <!-- -1 表示不限制，0 表示禁用 -->
         <span class="hint-text">{{ t('agent.quotas.limitHint') }}</span>
       </el-form-item>
 
+      <!-- 超额处理策略 -->
       <el-form-item :label="t('agent.quotas.exceedAction')" required>
         <BizDictSelect v-model="form.exceedAction" code="ai_quota_exceed_action" style="width: 100%" />
       </el-form-item>
 
+      <!-- 备注 -->
       <el-form-item :label="t('common.remark')">
+        <!-- 如：研发团队月度扩充额度 -->
         <el-input v-model="form.remark" type="textarea" :rows="2" :placeholder="t('agent.quotas.remarkPlaceholder')" />
       </el-form-item>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 保存 -->
       <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>

@@ -67,6 +67,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
       class="wf-form-section"
     >
       <div class="wf-form-section__header">
+        <!-- 分组信息 -->
         <span class="wf-form-section__title">{{ item.label || t('components.workflow.defaultSectionTitle') }}</span>
         <span v-if="item.description" class="wf-form-section__desc">{{ item.description }}</span>
       </div>
@@ -128,6 +129,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         :placeholder="item.placeholder"
       />
 
+      <!-- 请选择 -->
       <el-select
         v-else-if="item.widget === 'SELECT'"
         v-model="model[item.field]"
@@ -172,6 +174,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         :disabled="isDisabled(item)"
       />
 
+      <!-- 请选择日期 -->
       <el-date-picker
         v-else-if="item.widget === 'DATE'"
         v-model="model[item.field]"
@@ -182,6 +185,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         style="width: 100%"
       />
 
+      <!-- 开始日期 / 结束日期 -->
       <el-date-picker
         v-else-if="item.widget === 'DATERANGE'"
         v-model="model[item.field]"
@@ -193,6 +197,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         style="width: 100%"
       />
 
+      <!-- 请选择字典项 -->
       <BizDictSelect
         v-else-if="item.widget === 'DICT_SELECT'"
         v-model="model[item.field]"
@@ -203,6 +208,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         style="width: 100%"
       />
 
+      <!-- 请选择人员 -->
       <BizUserSelector
         v-else-if="item.widget === 'USER_SELECT'"
         v-model="model[item.field]"

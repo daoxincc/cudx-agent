@@ -194,11 +194,13 @@ const { t } = useI18n()
   <template v-if="canUseChat">
     <transition name="chat-fab-fade">
       <div v-show="!chatDrawerStore.visible" class="biz-chat-fab-wrap" :style="fabStyle">
+        <!-- AI 正在生成回复，点击查看（可拖拽移动） / 打开 AI 对话工作台（可拖拽移动） -->
         <el-tooltip
           :disabled="isDragging || chatDrawerStore.visible"
           :content="chatDrawerStore.isStreaming ? t('common.chatFloatTipStreaming') : t('common.chatFloatTipIdle')"
           :placement="tooltipPlacement"
         >
+          <!-- AI 对话工作台 -->
           <el-button
             ref="fabRef"
             type="primary"
@@ -211,6 +213,7 @@ const { t } = useI18n()
             @pointerdown="handlePointerDown"
             @click="handleFabClick"
           >
+            <!-- AI 助手 -->
             <span>{{ t('common.chatAssistant') }}</span>
             <span v-if="chatDrawerStore.isStreaming" class="biz-chat-fab__pulse" />
           </el-button>
@@ -232,13 +235,16 @@ const { t } = useI18n()
             <span class="biz-chat-drawer__badge">
               <el-icon :size="16"><ChatDotRound /></el-icon>
             </span>
+            <!-- AI 对话工作台 -->
             <span>{{ t('common.chatWorkspace') }}</span>
             <span v-if="chatDrawerStore.isStreaming" class="biz-chat-drawer__streaming-tag">
               <span class="biz-chat-drawer__streaming-dot" />
+              <!-- 生成中 -->
               {{ t('common.chatGenerating') }}
             </span>
           </div>
           <div class="biz-chat-drawer__actions">
+            <!-- 还原窗口大小 / 全屏展开 -->
             <el-tooltip :content="chatDrawerStore.expanded ? t('common.chatRestoreSize') : t('common.chatExpandFull')" placement="bottom">
               <el-button
                 text
@@ -247,6 +253,7 @@ const { t } = useI18n()
                 @click="chatDrawerStore.toggleExpand()"
               />
             </el-tooltip>
+            <!-- 收起工作台（保留当前对话） -->
             <el-tooltip :content="t('common.chatMinimizeTip')" placement="bottom">
               <el-button text circle :icon="Close" @click="chatDrawerStore.close()" />
             </el-tooltip>

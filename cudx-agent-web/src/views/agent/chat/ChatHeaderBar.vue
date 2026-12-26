@@ -26,6 +26,7 @@ const emit = defineEmits<{
 <template>
   <header class="chat-header" :class="{ 'is-embedded': embedded }">
     <div class="chat-header-left">
+      <!-- 收起历史会话 / 展开历史会话 -->
       <el-tooltip
         v-if="embedded"
         :content="sessionPanelVisible ? t('pages.agent.chatCollapseHistory') : t('pages.agent.chatExpandHistory')"
@@ -38,9 +39,11 @@ const emit = defineEmits<{
           @click="emit('toggle-sidebar')"
         />
       </el-tooltip>
+      <!-- 当前对话 / 通用自主 Agent 工作台 -->
       <span>{{ embedded ? t('pages.agent.chatCurrentDialog') : t('pages.agent.chatWorkbenchTitle') }}</span>
     </div>
     <div class="chat-header-right">
+      <!-- 通用助手（可切换应用） -->
       <el-select
         v-if="workspaceApps.length > 0"
         :model-value="selectedAgentAppId"
@@ -51,6 +54,7 @@ const emit = defineEmits<{
       >
         <el-option v-for="app in workspaceApps" :key="app.id" :label="app.name" :value="app.id" />
       </el-select>
+      <!-- 选择对话模型 -->
       <el-select
         :model-value="selectedModelId"
         :placeholder="t('pages.agent.chatSelectModel')"
@@ -64,6 +68,7 @@ const emit = defineEmits<{
           :value="m.id"
         />
       </el-select>
+      <!-- 我的记忆 -->
       <el-button :icon="CollectionTag" @click="emit('open-memory')">{{ t('pages.agent.chatMyMemory') }}</el-button>
     </div>
   </header>

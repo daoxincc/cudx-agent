@@ -29,6 +29,7 @@ const { t } = useI18n()
         <div class="dir-header">
           <span class="dir-dot" :class="{ 'is-implicit': !node.granted }" />
           <span class="dir-name" :class="{ 'is-implicit': !node.granted }">{{ node.name }}</span>
+          <!-- 上级目录 -->
           <span v-if="!node.granted" class="implicit-hint">{{ t('system.role.parentDirHint') }}</span>
         </div>
         <div v-if="node.buttons.length > 0" class="btn-row is-indented">
@@ -70,6 +71,7 @@ const { t } = useI18n()
               {{ btn.name }}
             </el-tag>
           </div>
+          <!-- 仅访问 -->
           <span v-else-if="node.children.length === 0" class="no-btn-hint">{{ t('system.role.accessOnly') }}</span>
         </div>
         <PermTreeBranch v-if="node.children.length > 0" :nodes="node.children" :depth="(depth || 0) + 1" />

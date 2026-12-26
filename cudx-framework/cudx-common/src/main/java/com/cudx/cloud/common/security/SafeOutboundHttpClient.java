@@ -1,6 +1,7 @@
 package com.cudx.cloud.common.security;
 
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.client5.http.config.ConnectionConfig;
@@ -185,7 +186,8 @@ public class SafeOutboundHttpClient implements AutoCloseable {
      */
     public OutboundResponse execute(OutboundRequest request) throws IOException, InterruptedException {
         if (request == null) {
-            throw BusinessException.badRequest("出站请求参数不能为空");
+            // 出站请求参数不能为空
+            throw BusinessException.of(CommonErrorCode.OUTBOUND_REQUEST_REQUIRED);
         }
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("出站请求执行前线程已中断");

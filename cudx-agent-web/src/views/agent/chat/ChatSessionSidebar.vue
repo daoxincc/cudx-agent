@@ -19,6 +19,7 @@ const emit = defineEmits<{
 
 <template>
   <aside class="session-panel" :class="{ 'is-embedded': embedded }">
+    <!-- 新建对话 -->
     <el-button type="primary" class="new-session-btn" @click="emit('create')">+ {{ t('pages.agent.chatNewSession') }}</el-button>
     <div
       v-for="s in sessions"
@@ -28,6 +29,7 @@ const emit = defineEmits<{
       @click="emit('select', s.id)"
     >
       <span class="session-title" :title="s.title">
+        <!-- 已置顶 -->
         <span v-if="s.is_pinned" class="pin-mark" :title="t('pages.agent.chatPinnedMark')">📌</span>
         {{ s.title }}
       </span>
@@ -36,10 +38,13 @@ const emit = defineEmits<{
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item command="pin">
+              <!-- 取消置顶 / 置顶会话 -->
               {{ s.is_pinned ? t('pages.agent.chatUnpinSession') : t('pages.agent.chatPinSession') }}
             </el-dropdown-item>
+            <!-- 重命名 -->
             <el-dropdown-item command="rename">{{ t('pages.agent.chatRenameSession') }}</el-dropdown-item>
             <el-dropdown-item command="delete" divided style="color: #ef4444">
+              <!-- 删除会话 -->
               {{ t('pages.agent.chatDeleteSession') }}
             </el-dropdown-item>
           </el-dropdown-menu>

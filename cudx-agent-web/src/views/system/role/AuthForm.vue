@@ -128,9 +128,11 @@ async function handleSubmit() {
       systemApi.updateRoleDataScope(form.roleCode, form.dataScope, customOrgIds)
     ])
     visible.value = false
+    // 已保存角色「{name}」的功能权限、数据权限与技能白名单
     ElMessage.success(t('system.role.saveAuthSuccess', { name: form.roleName }))
     emit('submitted')
   } catch (err: any) {
+    // 保存授权失败
     showApiError(err, t('system.role.saveAuthFailed'))
   } finally {
     submitting.value = false
@@ -141,8 +143,10 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 编辑角色授权：{name} ({code}) -->
   <CudxDialog v-model="visible" :title="t('system.role.editAuthTitle', { name: form.roleName, code: form.roleCode })" width="640px">
     <el-form :model="form" label-width="150px">
+      <!-- 数据权限范围 -->
       <el-form-item :label="t('system.role.dataScopeLabel')">
         <BizDictSelect
           v-model="form.dataScope"
@@ -152,13 +156,16 @@ defineExpose({ open })
           @change="handleScopeChange"
         />
       </el-form-item>
+      <!-- 自定义可见组织 -->
       <el-form-item v-if="form.dataScope === 'CUSTOM'" :label="t('system.role.customOrgs')">
+        <!-- 加载组织架构... -->
         <div
           v-loading="orgLoading"
           :element-loading-text="t('system.role.loadingOrgs')"
           class="perm-tree-box perm-tree-box--org"
         >
           <el-scrollbar max-height="180px">
+            <!-- 暂无组织数据 -->
             <el-tree
               ref="orgTreeRef"
               :data="orgTree"
@@ -172,13 +179,16 @@ defineExpose({ open })
           </el-scrollbar>
         </div>
       </el-form-item>
+      <!-- 菜单与按钮权限 -->
       <el-form-item :label="t('system.role.menuButtonPerms')">
+        <!-- 加载菜单与按钮权限... -->
         <div
           v-loading="menuLoading"
           :element-loading-text="t('system.role.loadingPerms')"
           class="perm-tree-box perm-tree-box--menu"
         >
           <el-scrollbar max-height="280px">
+            <!-- 暂无权限数据 -->
             <el-tree
               ref="permTreeRef"
               :data="menuTree"
@@ -204,7 +214,9 @@ defineExpose({ open })
           </el-scrollbar>
         </div>
       </el-form-item>
+      <!-- Agent 技能白名单 -->
       <el-form-item :label="t('system.role.skillAllowlist')">
+        <!-- 选择允许该角色在对话中使用的技能 -->
         <el-select
           v-model="form.skillNames"
           multiple
@@ -219,7 +231,9 @@ defineExpose({ open })
       </el-form-item>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 保存授权 -->
       <el-button type="primary" :loading="submitting" :disabled="treeDataLoading" @click="handleSubmit">{{ t('system.role.saveAuth') }}</el-button>
     </template>
   </CudxDialog>

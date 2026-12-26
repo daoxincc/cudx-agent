@@ -27,6 +27,7 @@ function open() {
 async function testValidate() {
   const ok = await rendererRef.value?.validate()
   if (ok) {
+    // 表单校验通过！
     ElMessage.success(t('workflow.formDesigner.preview.validatePassed'))
   }
 }
@@ -35,10 +36,13 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 自定义表单预览（发起态校验测试） -->
   <CudxDialog v-model="visible" :title="t('workflow.formDesigner.preview.title')" width="760px">
     <WorkflowFormRenderer ref="rendererRef" :schema="schema" :model-value="previewData" />
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="visible = false">{{ t('common.close') }}</el-button>
+      <!-- 测试表单校验 -->
       <el-button type="primary" @click="testValidate">{{ t('workflow.formDesigner.preview.testValidate') }}</el-button>
     </template>
   </CudxDialog>

@@ -124,6 +124,7 @@ function buildAuthConfigPayload(): Record<string, unknown> {
 
 async function submit() {
   if (!form.systemCode.trim() || !form.systemName.trim() || !form.baseUrl.trim()) {
+    // 请填写系统编码、名称和基础地址
     ElMessage.warning(t('system.integration.systemRequiredWarning'))
     return
   }
@@ -143,15 +144,18 @@ async function submit() {
     let createdId: string | undefined
     if (editingId.value) {
       await integrationApi.updateSystem(editingId.value, payload)
+      // 外部系统已更新
       ElMessage.success(t('system.integration.systemUpdated'))
     } else {
       const created = await integrationApi.createSystem(payload)
       createdId = created.id
+      // 外部系统已创建
       ElMessage.success(t('system.integration.systemCreated'))
     }
     visible.value = false
     emit('saved', createdId)
   } catch (err: unknown) {
+    // 保存外部系统失败
     showApiError(err, t('system.integration.saveSystemFailed'))
   } finally {
     submitting.value = false
@@ -162,39 +166,54 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
+  <!-- 编辑外部系统连接器 / 新建外部系统连接器 -->
   <CudxDialog
     v-model="visible"
     :title="editingId ? t('system.integration.editSystemTitle') : t('system.integration.createSystemTitle')"
     width="600px"
   >
     <el-form label-width="150px">
+      <!-- 系统编码 -->
       <el-form-item :label="t('system.integration.systemCode')" required>
+        <!-- 如 erp-sap、oa-weaver -->
         <el-input v-model="form.systemCode" :placeholder="t('system.integration.systemCodePlaceholder')" />
       </el-form-item>
+      <!-- 系统名称 -->
       <el-form-item :label="t('system.integration.systemName')" required>
+        <!-- 如 企业 ERP 系统 -->
         <el-input v-model="form.systemName" :placeholder="t('system.integration.systemNamePlaceholder')" />
       </el-form-item>
+      <!-- 基础地址 -->
       <el-form-item :label="t('system.integration.baseUrl')" required>
         <el-input v-model="form.baseUrl" placeholder="https://api.example.com" />
       </el-form-item>
+      <!-- 默认协议 -->
       <el-form-item :label="t('system.integration.defaultProtocol')">
         <BizDictSelect v-model="form.defaultProtocol" code="integration_protocol" :clearable="false" />
       </el-form-item>
+      <!-- 鉴权方式 -->
       <el-form-item :label="t('system.integration.authType')">
         <BizDictSelect v-model="form.authType" code="integration_auth_type" :clearable="false" />
       </el-form-item>
 
       <template v-if="form.authType === 'API_KEY'">
+        <!-- 传递位置 -->
         <el-form-item :label="t('system.integration.apiKeyLocation')">
           <el-radio-group v-model="form.location">
+            <!-- 请求头（Header） -->
             <el-radio value="HEADER">{{ t('system.integration.locationHeader') }}</el-radio>
+            <!-- 查询参数（Query） -->
             <el-radio value="QUERY">{{ t('system.integration.locationQuery') }}</el-radio>
           </el-radio-group>
         </el-form-item>
+        <!-- 参数名称 -->
         <el-form-item :label="t('system.integration.paramName')">
+          <!-- 如 X-API-Key -->
           <el-input v-model="form.keyName" :placeholder="t('system.integration.paramNamePlaceholder')" />
         </el-form-item>
+        <!-- 密钥值 -->
         <el-form-item :label="t('system.integration.secretValue')">
+          <!-- 编辑时保持 ****** 则不修改原密钥 -->
           <el-input
             v-model="form.apiKey"
             type="password"
@@ -205,10 +224,14 @@ defineExpose({ openCreate, openEdit })
       </template>
 
       <template v-else-if="form.authType === 'BEARER'">
+        <!-- 令牌前缀 -->
         <el-form-item :label="t('system.integration.tokenPrefix')">
+          <!-- 默认 Bearer -->
           <el-input v-model="form.prefix" :placeholder="t('system.integration.tokenPrefixPlaceholder')" />
         </el-form-item>
+        <!-- Token 值 -->
         <el-form-item :label="t('system.integration.tokenValue')">
+          <!-- 编辑时保持 ****** 则不修改原令牌 -->
           <el-input
             v-model="form.token"
             type="password"
@@ -219,10 +242,13 @@ defineExpose({ openCreate, openEdit })
       </template>
 
       <template v-else-if="form.authType === 'BASIC'">
+        <!-- 用户名 -->
         <el-form-item :label="t('system.integration.basicUsername')">
           <el-input v-model="form.username" />
         </el-form-item>
+        <!-- 密码 -->
         <el-form-item :label="t('system.integration.basicPassword')">
+          <!-- 编辑时保持 ****** 则不修改原密码 -->
           <el-input
             v-model="form.password"
             type="password"
@@ -233,6 +259,7 @@ defineExpose({ openCreate, openEdit })
       </template>
 
       <template v-else-if="form.authType === 'OAUTH2_CLIENT'">
+        <!-- Token 地址 -->
         <el-form-item :label="t('system.integration.tokenUrl')" required>
           <el-input v-model="form.tokenUrl" placeholder="https://auth.example.com/oauth2/token" />
         </el-form-item>
@@ -240,6 +267,7 @@ defineExpose({ openCreate, openEdit })
           <el-input v-model="form.clientId" />
         </el-form-item>
         <el-form-item label="Client Secret" required>
+          <!-- 编辑时保持 ****** 则不修改原密钥 -->
           <el-input
             v-model="form.clientSecret"
             type="password"
@@ -247,23 +275,30 @@ defineExpose({ openCreate, openEdit })
             :placeholder="t('system.integration.keepSecretPlaceholder')"
           />
         </el-form-item>
+        <!-- Scope（选填） -->
         <el-form-item :label="t('system.integration.scopeOptional')">
+          <!-- 如 read write -->
           <el-input v-model="form.scope" :placeholder="t('system.integration.scopePlaceholder')" />
         </el-form-item>
       </template>
 
+      <!-- 默认超时(ms) -->
       <el-form-item :label="t('system.integration.defaultTimeoutMs')">
         <el-input-number v-model="form.timeoutMs" :min="1000" :max="120000" :step="1000" style="width: 100%" />
       </el-form-item>
+      <!-- 状态 -->
       <el-form-item :label="t('common.status')">
         <BizDictRadio v-model="form.status" code="integration_status" />
       </el-form-item>
+      <!-- 说明描述 -->
       <el-form-item :label="t('system.integration.description')">
         <el-input v-model="form.description" type="textarea" :rows="2" />
       </el-form-item>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 保存 -->
       <el-button type="primary" :loading="submitting" @click="submit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>

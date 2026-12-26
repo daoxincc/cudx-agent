@@ -10,10 +10,12 @@ import lombok.Data;
 @Data
 public class DictTypeSaveRequest {
 
-    @NotBlank(message = "字典编码不能为空")
+    // 字典编码不能为空
+    @NotBlank(message = "{system.dict.code_required}")
     private String dictCode;
 
-    @NotBlank(message = "字典名称不能为空")
+    // 字典名称不能为空
+    @NotBlank(message = "{system.dict.name_required}")
     private String dictName;
 
     /** ACTIVE / DISABLED */

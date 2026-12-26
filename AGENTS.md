@@ -48,12 +48,13 @@
 - **包结构**：`com.cudx.cloud.<module>`（`controller` / `controller/internal` / `service/impl` / `mapper` / `entity` / `dto` / `enums` / `constant` / `client` / `config`），禁止用 `api` 替代 `controller`；仅供内网 `@HttpExchange` 调用的 `*InternalController` 统一置于 `controller/internal/`。
 - **数据库**：**严禁物理外键**；主键统一用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()` + `IdType.INPUT`）；表结构与种子数据同步至 `deploy/postgres/init.sql`；禁止 `SELECT *` 与 `.last("LIMIT ...")`；异步回调/状态流转/多方并发写同一行时**严禁** `updateById` 全实体回写，一律用 `mapper.update(LambdaUpdateWrapper.set(...))` 定向局部更新防并发覆盖。
 - **P3C 强制项**：方法参数 **≤ 4 个**；`@Transactional(rollbackFor = Exception.class)`；Entity 布尔字段严禁 `is` 前缀；**严禁通配符导入 `import *`**；**严禁空 `catch` 或无日志静默吞异常**；禁止 `catch (Throwable)`；全量中文 Javadoc。
-- **契约、安全与治理**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `message()`）；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 统一前缀（业务 Controller 禁止重复写 `/api/v1`，特殊端点用 `@IgnoreApiPrefix`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`；状态/类型等固定字符串必须枚举化（跨服务放 `*-api/enums`，模块内放 `enums`），`0`/`1`/`2` 等业务数字编码必须收敛至 `constant/*Constants` 常量类，严禁散落魔法值；能力发现先按服务元数据过滤（禁止盲目探测）；强制落实 `tenant_id` 与 `DataScopeType` 隔离；跨线程/虚拟线程/反应式回调统一走 `UserContextHolder`（Micrometer Context Propagation：`wrapExecutor` / `wrap` / `wrapSupplier` / `runWith`）自动透传与清理，禁止裸线程丢失上下文或额外引入 TTL；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设 TTL；禁止全局禁用 CSRF 与 ReDoS 正则；SSE 须注册三重清理回调。
+- **契约、错误码国际化、安全与治理**：`R<T>` 是 Java Record（访问器为 `data()` / `code()` / `messageCode()` / `message()`）；业务错误必须通过实现 `ErrorCode` 的模块枚举 + `BusinessException.of(ErrorCode, args)` 抛出（DTO 校验注解用 `{key}`），`messageCode` 统一采用语义化点分格式 `<module>.<domain>.<reason>`，严禁硬编码中文报错；**使用国际化消息键（`BusinessException.of(...)` / `*Key(...)` / `{key}` 校验注解）时必须在上方加一行 `// <中文文案>` 注释便于阅读**；多语言 `.properties` 分层自治（公共/网关在 `cudx-common` 的 `i18n/cudx-common-messages_*.properties`，业务在各微服务自身 `i18n/messages_*.properties`）且须配防漏翻单测；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 统一前缀（业务 Controller 禁止重复写 `/api/v1`，特殊端点用 `@IgnoreApiPrefix`）；Jackson 3 请求体可选原始类型须用包装类型；Record 拷贝用 `CudxBeanUtil.copyProperties`；内部跨服务调用走 `cudx-*-api` 的 `@HttpExchange`（自动透传 `Accept-Language`）；状态/类型等固定字符串必须枚举化（跨服务放 `*-api/enums`，模块内放 `enums`），`0`/`1`/`2` 等业务数字编码必须收敛至 `constant/*Constants` 常量类，严禁散落魔法值；能力发现先按服务元数据过滤（禁止盲目探测）；强制落实 `tenant_id` 与 `DataScopeType` 隔离；跨线程/虚拟线程/反应式回调统一走 `UserContextHolder`（Micrometer Context Propagation：`wrapExecutor` / `wrap` / `wrapSupplier` / `runWith`）自动透传与清理，禁止裸线程丢失上下文或额外引入 TTL；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设 TTL；禁止全局禁用 CSRF 与 ReDoS 正则；SSE 须注册三重清理回调。
 
 ### 前端（详见 `.agents/rules/frontend-vue.md`）
 - **设计原则与依赖治理**：优先检查现有项目与依赖，复用成熟组件库与已有组件，避免重复造轮子，确保源码可控易维护；保持颜色、字体、间距、圆角、图标与动画风格统一，追求简洁现代、无过度装饰的高质量视觉效果；严格控制依赖按需安装、不重复引入同类库；支持响应式布局、交互反馈及加载/错误/空状态。**最终目标：用最少的必要代码和依赖，实现生产级的视觉效果、交互体验与工程质量。**
 - **标准组件与字典强约束**：管理页统一使用 `CudxPage`、`CudxSplitLayout`、`CudxTable`、`CudxDialog`、`CudxDrawer`、`CudxUpload`、`CudxFilePreview`、`CudxCodeBlock`、`CudxCopyText` 及 `Biz*` 业务组件（`BizUserSelector`、`BizParticipantSelector`、`BizDictSelect` / `Tag` / `Radio` / `CheckBox` 等），严禁在业务页重复造轮子；业务枚举下拉/单选/Tag **严禁**硬编码 `<el-option>` / `<el-radio>` 或本地状态映射，必须走平台数据字典并同步 `deploy/postgres/init.sql` 种子数据（纯布尔/数值开关、引擎内部 DSL 算子与动态实体列表除外）。
 - **布局与交互**：严格零全局滚动条；表格操作列 `<el-button>` 统一用 `link` 且**必须配语义化 `:icon`**；日期时间统一走 `src/utils/date.ts`；接口统一走 `src/api/http.ts`，错误提示用 `showApiError`；仅用 `pnpm` 管理依赖。
+- **国际化与注释**：语言包按子域拆分维护并通过 `AppMessageSchema` + `satisfies` 编译期防漏翻、扩展语种按需懒加载；使用 `t('...')` / `$t('...')` 时须在上方加一行中文文案注释（`<script>`/`.ts` 用 `// 中文文案`，`<template>` 在元素上方用 `<!-- 中文文案 -->`，同元素多属性合并一行）。
 - **路由与菜单**：新增菜单页必须同步登记 `cudx-agent-web/src/router/viewComponentMap.ts` 与 `deploy/postgres/init.sql` 的 `sys_permission`。
 
 ---
@@ -76,7 +77,7 @@
 
 ### 交付前必查清单
 - [ ] 数据库无物理外键、使用 `UUIDv7`、DDL 与菜单/权限种子数据已同步 `deploy/postgres/init.sql`
-- [ ] 后端无 `import *`、无空 `catch`、方法参数 ≤ 4、`@Transactional(rollbackFor = Exception.class)`、无散落字符串/数字魔法值（状态/类型枚举化、数字编码收敛至 `*Constants`）、关键写操作已接入审计、中文 Javadoc 完整
+- [ ] 后端无 `import *`、无空 `catch`、方法参数 ≤ 4、`@Transactional(rollbackFor = Exception.class)`、无散落字符串/数字魔法值（状态/类型枚举化、数字编码收敛至 `*Constants`）、业务报错走 `ErrorCode` 枚举 + `BusinessException.of(...)` 并同步模块 `i18n/messages_{zh_CN,en_US}.properties` 与防漏翻单测、关键写操作已接入审计、中文 Javadoc 完整
 - [ ] 前后端双端权限标识一致，前端页面复用成熟组件与 `Cudx*` / `Biz*` 标准组件、业务枚举已接入数据字典（无硬编码 `<el-option>`/`<el-radio>`，新增字典已同步 `deploy/postgres/init.sql`）、无冗余依赖、设计风格统一且覆盖加载/错误/空状态与响应式、表格 `link` 按钮均带 `:icon`、日期格式化走 `src/utils/date.ts`、无底层设施词汇泄露
 - [ ] 对应后端 `mvn` 与前端 `pnpm run build` 均零错误通过
 

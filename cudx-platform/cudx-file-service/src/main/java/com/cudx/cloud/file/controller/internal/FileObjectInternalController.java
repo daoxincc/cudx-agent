@@ -3,6 +3,7 @@ package com.cudx.cloud.file.controller.internal;
 import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.file.enums.FileErrorCode;
 import com.cudx.cloud.file.dto.FileDownloadStream;
 import com.cudx.cloud.file.service.FileStorageService;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -63,7 +64,8 @@ public class FileObjectInternalController {
                     .contentLength(bytes.length)
                     .body(bytes);
         } catch (IOException ex) {
-            throw new BusinessException(500, 500, "读取文件字节流失败: " + ex.getMessage());
+            // 读取文件字节流失败: {0}
+            throw BusinessException.of(FileErrorCode.READ_BYTES_FAILED, ex.getMessage());
         }
     }
 }

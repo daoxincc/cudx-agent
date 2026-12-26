@@ -50,4 +50,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **按钮级权限**：所有新增、编辑、删除、授权、导出、执行、重试、归档等操作按钮必须用 `<AuthPermission code="...">` 包裹，严禁按角色名硬编码显隐。
 - **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/api/http.ts`；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
 - **按需请求**：页面仅在挂载时请求自身所需数据，禁止在全局布局预加载无关模块数据。
+- **国际化配置与可读性注释**：
+  - 语言包位于 `src/locales/<locale>/`，大型模块按子域目录拆分为小文件；非默认语种须通过 `as const satisfies AppMessageSchema` 实现编译期防漏翻，并在 `src/locales/registry.ts` 中通过 `loadMessages` 按需懒加载；
+  - 使用 `t('...')` / `$t('...')` 等国际化消息键时，必须在对应代码上方添加一行注释标注中文文案：`<script>` / `.ts` 中写 `// <中文文案>`，`<template>` 中在对应元素上方写 `<!-- <中文文案> -->`（同一元素多个属性均调用 `t()` 时合并为一行，如 `<!-- 名称 / 请输入名称 -->`），方便开发人员直接阅读。
 - **基础设施隐身**：所有页面标题、提示语、占位符、弹窗文案、报错信息**严禁出现** `Nacos`、`MinIO`、`Redis`、`pgvector`、`SkyWalking` 等底层基础设施名称。

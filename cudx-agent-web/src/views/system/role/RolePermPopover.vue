@@ -155,15 +155,20 @@ function getTagType(type: RolePermTreeNode['type']) {
     >
       <template #reference>
         <span class="overflow-badge">
+          <!-- 层级 -->
           {{ summary.overflowCount > 0 ? `+${summary.overflowCount}` : t('system.role.hierarchyBadge') }}
         </span>
       </template>
       <div class="perm-popover">
         <div class="perm-popover-header">
+          <!-- 已授权权限层级（共 {count} 项） -->
           <span class="perm-popover-title">{{ t('system.role.grantedPermsTitle', { count: summary.total }) }}</span>
           <div class="perm-popover-stats">
+            <!-- 目录 {count} -->
             <span v-if="summary.dirCount" class="stat-pill is-dir">{{ t('system.role.statDir', { count: summary.dirCount }) }}</span>
+            <!-- 菜单 {count} -->
             <span v-if="summary.menuCount" class="stat-pill is-menu">{{ t('system.role.statMenu', { count: summary.menuCount }) }}</span>
+            <!-- 按钮 {count} -->
             <span v-if="summary.buttonCount" class="stat-pill is-btn">{{ t('system.role.statButton', { count: summary.buttonCount }) }}</span>
           </div>
         </div>
@@ -171,6 +176,7 @@ function getTagType(type: RolePermTreeNode['type']) {
           <div class="perm-popover-body">
             <PermTreeBranch v-if="summary.tree.length > 0" :nodes="summary.tree" />
             <div v-if="summary.orphanButtons.length > 0" class="orphan-group">
+              <!-- 其他权限 -->
               <div class="orphan-label">{{ t('system.role.otherPerms') }}</div>
               <div class="orphan-tags">
                 <el-tag
@@ -189,6 +195,7 @@ function getTagType(type: RolePermTreeNode['type']) {
       </div>
     </el-popover>
   </div>
+  <!-- 未配置 -->
   <span v-else class="muted-text">{{ t('system.role.unconfigured') }}</span>
 </template>
 

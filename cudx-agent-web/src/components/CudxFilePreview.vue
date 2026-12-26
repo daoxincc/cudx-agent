@@ -129,6 +129,7 @@ async function loadPreview() {
 
   const limit = PREVIEW_SIZE_LIMITS[kind]
   if (current.sizeBytes && current.sizeBytes > limit) {
+    // 当前文件体积为 {size}，超过在线预览上限（{limit}），请直接下载到本地查看。
     oversizedReason.value = t('components.filePreview.oversizedReason', {
       size: formatFileBytes(current.sizeBytes),
       limit: formatFileBytes(limit)
@@ -199,6 +200,7 @@ async function loadPreview() {
       textTruncated.value = clipped
       textContent.value = clipped ? rawText.slice(0, MAX_TEXT_PREVIEW_CHARS) : rawText
       const matrix = parseCsvMatrix(rawText)
+      // CSV 数据
       const csvSheet = buildTabularSheet(t('components.filePreview.csvSheetName'), matrix, MAX_TABLE_PREVIEW_ROWS)
       sheets.value = [csvSheet]
       activeSheet.value = csvSheet.name
@@ -224,6 +226,7 @@ async function loadPreview() {
     textContent.value = clipped ? rawText.slice(0, MAX_TEXT_PREVIEW_CHARS) : rawText
   } catch (err: unknown) {
     if (seq !== requestSeq || isAbortError(err)) return
+    // 加载文件预览失败，请稍后重试
     errorMessage.value = err instanceof Error && err.message ? err.message : t('components.filePreview.loadFailed')
   } finally {
     if (seq === requestSeq) {
@@ -256,6 +259,7 @@ async function handleDownload() {
   try {
     await fileApi.downloadFile(target.value.fileId, target.value.fileName)
   } catch (err) {
+    // 下载文件失败
     showApiError(err, t('components.filePreview.downloadFailed'))
   } finally {
     downloading.value = false
@@ -268,8 +272,10 @@ async function handleCopyText() {
   if (!textContent.value) return
   const ok = await copyToClipboard(textContent.value)
   if (ok) {
+    // 内容已复制到剪贴板
     ElMessage.success(t('components.filePreview.copySuccess'))
   } else {
+    // 复制失败，请手动选中复制
     ElMessage.warning(t('components.filePreview.copyFailed'))
   }
 }
@@ -283,8 +289,10 @@ async function handleCopyAccessLink() {
         : `${window.location.origin}${target.value.publicUrl}`
       const ok = await copyToClipboard(fullUrl)
       if (ok) {
+        // 公开访问链接已复制到剪贴板（长期有效）
         ElMessage.success(t('components.filePreview.publicLinkCopied'))
       } else {
+        // 复制失败，请手动选中复制
         ElMessage.warning(t('components.filePreview.copyFailed'))
       }
       return
@@ -296,11 +304,14 @@ async function handleCopyAccessLink() {
     const ok = await copyToClipboard(fullUrl)
     const minutes = Math.max(1, Math.round(res.expirySeconds / 60))
     if (ok) {
+      // 临时分享链接已复制到剪贴板（{minutes} 分钟内有效，无需登录）
       ElMessage.success(t('components.filePreview.tempLinkCopied', { minutes }))
     } else {
+      // 复制失败，请手动选中复制
       ElMessage.warning(t('components.filePreview.copyFailed'))
     }
   } catch (err) {
+    // 生成分享链接失败
     showApiError(err, t('components.filePreview.shareLinkFailed'))
   }
 }
@@ -320,6 +331,7 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 文件预览 -->
   <CudxDrawer
     v-model="visible"
     :class="['cudx-file-preview-drawer', { 'is-fullscreen': fullscreen }]"
@@ -338,7 +350,9 @@ defineExpose({ open })
             v-model="markdownMode"
             size="small"
           >
+            <!-- 排版视图 -->
             <el-radio-button value="render">{{ t('components.filePreview.markdownRender') }}</el-radio-button>
+            <!-- 源码 -->
             <el-radio-button value="source">{{ t('components.filePreview.markdownSource') }}</el-radio-button>
           </el-radio-group>
 
@@ -347,13 +361,16 @@ defineExpose({ open })
             v-model="csvMode"
             size="small"
           >
+            <!-- 表格视图 -->
             <el-radio-button value="table">{{ t('components.filePreview.csvTable') }}</el-radio-button>
+            <!-- 原文 -->
             <el-radio-button value="source">{{ t('components.filePreview.csvSource') }}</el-radio-button>
           </el-radio-group>
         </div>
 
         <div class="toolbar-right">
           <el-button v-if="canCopyText" size="small" :icon="CopyDocument" @click="handleCopyText">
+            <!-- 复制内容 -->
             {{ t('components.filePreview.copyContent') }}
           </el-button>
           <el-button
@@ -362,9 +379,11 @@ defineExpose({ open })
             :icon="Link"
             @click="openBlobInNewTab"
           >
+            <!-- 新窗口打开 -->
             {{ t('components.filePreview.openInNewTab') }}
           </el-button>
           <el-button size="small" :icon="Link" @click="handleCopyAccessLink">
+            <!-- 复制链接 -->
             {{ t('components.filePreview.copyLink') }}
           </el-button>
           <el-button
@@ -375,9 +394,11 @@ defineExpose({ open })
             :icon="InfoFilled"
             @click="showMeta = !showMeta"
           >
+            <!-- 文件信息 -->
             {{ t('components.filePreview.fileInfo') }}
           </el-button>
           <el-button size="small" :icon="FullScreen" @click="fullscreen = !fullscreen">
+            <!-- 还原 / 全屏 -->
             {{ fullscreen ? t('components.filePreview.restore') : t('components.filePreview.fullscreen') }}
           </el-button>
           <el-button
@@ -387,21 +408,26 @@ defineExpose({ open })
             :loading="downloading"
             @click="handleDownload"
           >
+            <!-- 下载 -->
             {{ t('common.download') }}
           </el-button>
         </div>
       </div>
 
       <el-descriptions v-if="showMeta && target" :column="2" border size="small" class="meta-panel">
+        <!-- 文件名 -->
         <el-descriptions-item :label="t('components.filePreview.metaFileName')" :span="2">
           {{ target.fileName }}
         </el-descriptions-item>
+        <!-- 大小 -->
         <el-descriptions-item :label="t('components.filePreview.metaSize')">
           {{ formatFileBytes(target.sizeBytes) }}
         </el-descriptions-item>
+        <!-- 类型 -->
         <el-descriptions-item :label="t('components.filePreview.metaType')">
           {{ target.contentType || extBadge }}
         </el-descriptions-item>
+        <!-- 对象键 -->
         <el-descriptions-item v-if="target.objectKey" :label="t('components.filePreview.metaObjectKey')" :span="2">
           <span class="mono-text">{{ target.objectKey }}</span>
         </el-descriptions-item>
@@ -410,12 +436,16 @@ defineExpose({ open })
         </el-descriptions-item>
       </el-descriptions>
 
+      <!-- 正在加载文件内容... -->
       <div v-loading="loading" :element-loading-text="t('components.filePreview.loadingText')" class="preview-stage">
         <div v-if="errorMessage" class="preview-fallback">
+          <!-- 文件预览加载失败 -->
           <el-result icon="error" :title="t('components.filePreview.errorTitle')" :sub-title="errorMessage">
             <template #extra>
+              <!-- 重试 -->
               <el-button :icon="RefreshRight" @click="loadPreview">{{ t('components.filePreview.retry') }}</el-button>
               <el-button type="primary" :icon="Download" :loading="downloading" @click="handleDownload">
+                <!-- 直接下载 -->
                 {{ t('components.filePreview.directDownload') }}
               </el-button>
             </template>
@@ -425,17 +455,20 @@ defineExpose({ open })
         <div v-else-if="oversizedReason" class="preview-fallback">
           <el-empty :description="oversizedReason" :image-size="72">
             <el-button type="primary" :icon="Download" :loading="downloading" @click="handleDownload">
+              <!-- 下载到本地查看 -->
               {{ t('components.filePreview.downloadLocal') }}
             </el-button>
           </el-empty>
         </div>
 
         <div v-else-if="previewKind === 'unsupported'" class="preview-fallback">
+          <!-- 当前文件格式暂不支持在线预览，您可以下载原文件后使用本地应用打开 -->
           <el-empty
             :description="t('components.filePreview.unsupportedDesc')"
             :image-size="72"
           >
             <el-button type="primary" :icon="Download" :loading="downloading" @click="handleDownload">
+              <!-- 下载原文件 -->
               {{ t('components.filePreview.downloadOriginal') }}
             </el-button>
           </el-empty>
@@ -450,10 +483,12 @@ defineExpose({ open })
             fit="contain"
             class="preview-image"
           />
+          <!-- 点击图片可全屏缩放与旋转查看 -->
           <span class="image-tip">{{ t('components.filePreview.imageTip') }}</span>
         </div>
 
         <!-- PDF -->
+        <!-- PDF 在线预览 -->
         <iframe
           v-else-if="previewKind === 'pdf' && blobUrl"
           :src="blobUrl"
@@ -477,6 +512,7 @@ defineExpose({ open })
 
           <template v-for="sheet in sheets" :key="sheet.name">
             <div v-if="sheet.name === activeSheet" class="sheet-table-wrap">
+              <!-- 当前工作表共 {totalRows} 行，为保障流畅度仅展示前 {maxRows} 行，完整内容请下载查看 -->
               <el-alert
                 v-if="sheet.truncated"
                 type="info"
@@ -490,6 +526,7 @@ defineExpose({ open })
                 "
                 class="stage-alert"
               />
+              <!-- 该工作表为空 -->
               <el-empty
                 v-if="sheet.columns.length === 0"
                 :description="t('components.filePreview.sheetEmpty')"
@@ -520,6 +557,7 @@ defineExpose({ open })
 
         <!-- Markdown -->
         <div v-else-if="previewKind === 'markdown'" class="preview-doc-stage">
+          <!-- 文档内容较长，在线预览已截断展示前 300,000 字符，完整内容请下载查看 -->
           <el-alert
             v-if="textTruncated"
             type="info"
@@ -539,6 +577,7 @@ defineExpose({ open })
           v-else-if="previewKind === 'json' || previewKind === 'text' || (previewKind === 'csv' && csvMode === 'source')"
           class="preview-doc-stage"
         >
+          <!-- JSON 格式解析未通过，已自动回退为原始文本展示 -->
           <el-alert
             v-if="jsonInvalid"
             type="warning"
@@ -547,6 +586,7 @@ defineExpose({ open })
             :title="t('components.filePreview.jsonInvalidFallback')"
             class="stage-alert"
           />
+          <!-- 文件内容较长，在线预览已截断展示前 300,000 字符，完整内容请下载查看 -->
           <el-alert
             v-if="textTruncated"
             type="info"
@@ -573,6 +613,7 @@ defineExpose({ open })
     </div>
 
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="visible = false">{{ t('common.close') }}</el-button>
     </template>
   </CudxDrawer>

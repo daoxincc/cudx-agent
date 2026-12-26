@@ -38,7 +38,12 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 - **中文 Javadoc**：所有接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
 
 ## 4. 契约、跨服务调用、安全与审计
-- **统一响应、统一 API 前缀 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `message()`），分页返回 `PageResult<T>`；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 前缀（`cudx.web.api.*`），**严禁在业务 Controller 中重复硬编码 `/api/v1`**（协议根路径或自定义前缀用 `@IgnoreApiPrefix`，`v2` 显式写 `/api/v2/...` 自动豁免）；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。
+- **统一响应、统一 API 前缀 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `messageCode()` / `message()`；成功时 `messageCode` 为 `null` 不序列化，失败时稳定输出语义化 `messageCode` 与本地化 `message`），分页返回 `PageResult<T>`；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 前缀（`cudx.web.api.*`），**严禁在业务 Controller 中重复硬编码 `/api/v1`**（协议根路径或自定义前缀用 `@IgnoreApiPrefix`，`v2` 显式写 `/api/v2/...` 自动豁免）；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。
+- **错误码与国际化消息（分层自治 + `messageCode`）**：
+  - 业务错误统一通过实现 `ErrorCode` 的模块枚举（`enums/*ErrorCode`）定义并调用 `BusinessException.of(ErrorCode, Object... args)` 抛出，DTO 校验注解使用 `{<module>.<domain>.<reason>}` 键，**严禁**直接抛出硬编码中文错误文案或使用无语义编号（如 `Err.0003`）；
+  - `messageCode` 采用全小写点分格式 `<module>.<domain>.<reason>`（既是响应体 `R.messageCode`，也是 i18n 资源键）；
+  - 资源文件分层自治：公共/框架/网关词条放 `cudx-common/src/main/resources/i18n/cudx-common-messages_{zh_CN,en_US}.properties`（`common.*`），各微服务业务词条放各自 `src/main/resources/i18n/messages_{zh_CN,en_US}.properties`（`<module>.*`），**严禁**把业务词条堆入 `cudx-common`；跨服务 `@HttpExchange` 自动透传 `Accept-Language`；每个 `*ErrorCode` 枚举须配套单测校验中英文译文完整非空；
+  - **可读性注释**：调用 `BusinessException.of(...)` / `*Key(...)` 或在校验注解中使用 `{<module>.<domain>.<reason>}` 等国际化消息键时，必须在调用行上方添加一行 `// <中文文案>` 注释，方便开发人员直接阅读含义。
 - **内部跨服务调用与能力发现**：抽离至域内 `cudx-*-api`（`com.cudx.cloud.api.<service>.client` + `@HttpExchange`），由 `cudx-common` 自动扫描注入，禁止手写内部服务的 `RestClient` 样板代码（调用外部动态地址服务除外）；调度/编排服务严禁向全量微服务盲目发探测请求，必须通过 `EnvironmentPostProcessor` 注入服务元数据并在调用前过滤。
 - **多租户、数据权限与缓存**：业务读写必须强制绑定 `UserContextHolder.get().tenantId()` 与 `DataScopeType` 过滤，严禁信任前端传入的身份参数；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设置合理 TTL，禁止生产使用 `KEYS *`。
 - **鉴权、安全与审计**：受控接口标注 `@RequirePermission`；内部回调路径须配置到网关 `blocked-internal-paths`；有状态表单登录必须保留 CSRF 防护（禁止全局 `csrf().disable()`）；正则防 ReDoS 且 Unicode 场景加 `Pattern.UNICODE_CASE`；动态表名/列名须白名单校验；关键数据变更接入 `AuditReporter.recordDataChange`（或 `@DataChangeAudit`）；Controller 标注 `@Tag`、`@Operation`；核心逻辑补齐无外部依赖的 JUnit 5 单元测试。

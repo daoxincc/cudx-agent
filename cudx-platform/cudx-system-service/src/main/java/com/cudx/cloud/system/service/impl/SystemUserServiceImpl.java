@@ -7,6 +7,8 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -284,20 +286,24 @@ public class SystemUserServiceImpl implements SystemUserService {
         String nickname = cmd.nickname();
         String email = cmd.email();
         if (username == null || !username.trim().matches("^[a-zA-Z0-9._-]{3,64}$")) {
-            throw new IllegalArgumentException("用户名仅支持 3-64 位字母、数字、点、下划线或短横线");
+            // 用户名仅支持 3-64 位字母、数字、点、下划线或短横线
+            throw BusinessException.of(SystemErrorCode.USER_USERNAME_INVALID);
         }
         if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
-            throw new IllegalArgumentException("初始密码长度不能少于 6 位");
+            // 初始密码长度不能少于 6 位
+            throw BusinessException.of(SystemErrorCode.USER_INIT_PASSWORD_TOO_SHORT);
         }
         if (nickname == null || nickname.isBlank()) {
-            throw new IllegalArgumentException("用户昵称不能为空");
+            // 用户昵称不能为空
+            throw BusinessException.of(SystemErrorCode.USER_NICKNAME_REQUIRED);
         }
         String normalizedUsername = username.trim().toLowerCase(Locale.ROOT);
         Long dup = userMapper.selectCount(
                 new LambdaQueryWrapper<SysUserEntity>().eq(SysUserEntity::getUsername, normalizedUsername)
         );
         if (dup != null && dup > 0) {
-            throw new IllegalArgumentException("用户名已存在: " + normalizedUsername);
+            // 用户名已存在: {0}
+            throw BusinessException.of(SystemErrorCode.USER_USERNAME_EXISTS, normalizedUsername);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -361,12 +367,14 @@ public class SystemUserServiceImpl implements SystemUserService {
                         .eq(SysUserEntity::getId, userId)
         );
         if (existing == null) {
-            throw new IllegalArgumentException("用户不存在");
+            // 用户不存在
+            throw BusinessException.of(SystemErrorCode.USER_NOT_FOUND);
         }
         EnableStatus effectiveStatus = EnableStatus.parseOrDefault(status);
         if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername())
                 && effectiveStatus != EnableStatus.ACTIVE) {
-            throw new IllegalArgumentException("内置系统管理员账号不可禁用");
+            // 内置系统管理员账号不可禁用
+            throw BusinessException.of(SystemErrorCode.USER_BUILTIN_ADMIN_DISABLE_FORBIDDEN);
         }
 
         LambdaUpdateWrapper<SysUserEntity> wrapper = new LambdaUpdateWrapper<SysUserEntity>()
@@ -380,7 +388,8 @@ public class SystemUserServiceImpl implements SystemUserService {
         }
         if (newPassword != null && !newPassword.isBlank()) {
             if (newPassword.length() < MIN_PASSWORD_LENGTH) {
-                throw new IllegalArgumentException("重置密码长度不能少于 6 位");
+                // 重置密码长度不能少于 6 位
+                throw BusinessException.of(SystemErrorCode.USER_RESET_PASSWORD_TOO_SHORT);
             }
             wrapper.set(SysUserEntity::getPasswordHash, PasswordHashUtil.hash(newPassword));
         }
@@ -437,11 +446,13 @@ public class SystemUserServiceImpl implements SystemUserService {
                         .eq(SysUserEntity::getId, userId)
         );
         if (existing == null) {
-            throw new IllegalArgumentException("用户不存在");
+            // 用户不存在
+            throw BusinessException.of(SystemErrorCode.USER_NOT_FOUND);
         }
         if (assignments == null || assignments.isEmpty()) {
             if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername())) {
-                throw new IllegalArgumentException("内置系统管理员账号必须至少保留一条 ADMIN 角色任职");
+                // 内置系统管理员账号必须至少保留一条 ADMIN 角色任职
+                throw BusinessException.of(SystemErrorCode.USER_BUILTIN_ADMIN_ROLE_REQUIRED);
             }
             userAssignmentMapper.delete(
                     new LambdaQueryWrapper<SysUserAssignmentEntity>()
@@ -458,7 +469,8 @@ public class SystemUserServiceImpl implements SystemUserService {
         boolean hasAdminRole = false;
         for (UserAssignmentCommand item : assignments) {
             if (item == null || item.orgId() == null) {
-                throw new IllegalArgumentException("任职组织不能为空");
+                // 任职组织不能为空
+                throw BusinessException.of(SystemErrorCode.USER_ASSIGNMENT_ORG_REQUIRED);
             }
             String roleCode = roleService.normalizeRoleCode(item.roleCode());
             roleService.ensureRoleExists(roleCode);
@@ -479,7 +491,8 @@ public class SystemUserServiceImpl implements SystemUserService {
             ));
         }
         if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername()) && !hasAdminRole) {
-            throw new IllegalArgumentException("内置系统管理员账号必须至少保留一条 ADMIN 角色任职");
+            // 内置系统管理员账号必须至少保留一条 ADMIN 角色任职
+            throw BusinessException.of(SystemErrorCode.USER_BUILTIN_ADMIN_ROLE_REQUIRED);
         }
         if (primaryOrgId == null) {
             primaryOrgId = dedup.values().iterator().next().orgId();
@@ -529,7 +542,8 @@ public class SystemUserServiceImpl implements SystemUserService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteUser(UUID userId, String operatorUserId) {
         if (operatorUserId != null && operatorUserId.equalsIgnoreCase(userId.toString())) {
-            throw new IllegalArgumentException("不能删除当前登录账号");
+            // 不能删除当前登录账号
+            throw BusinessException.of(SystemErrorCode.USER_SELF_DELETE_FORBIDDEN);
         }
         SysUserEntity existing = userMapper.selectOne(
                 new LambdaQueryWrapper<SysUserEntity>()
@@ -540,7 +554,8 @@ public class SystemUserServiceImpl implements SystemUserService {
             return;
         }
         if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername())) {
-            throw new IllegalArgumentException("内置系统管理员账号不可删除");
+            // 内置系统管理员账号不可删除
+            throw BusinessException.of(SystemErrorCode.USER_BUILTIN_ADMIN_DELETE_FORBIDDEN);
         }
         userAssignmentMapper.delete(
                 new LambdaQueryWrapper<SysUserAssignmentEntity>()
@@ -673,7 +688,8 @@ public class SystemUserServiceImpl implements SystemUserService {
         ).getRecords();
         SysOrgEntity rootOrg = rootOrgs.isEmpty() ? null : rootOrgs.get(0);
         if (rootOrg == null) {
-            throw new IllegalArgumentException("系统尚未初始化组织机构，请先创建组织");
+            // 系统尚未初始化组织机构，请先创建组织
+            throw BusinessException.of(SystemErrorCode.USER_ORG_NOT_INITIALIZED);
         }
         return rootOrg.getId();
     }
@@ -686,7 +702,8 @@ public class SystemUserServiceImpl implements SystemUserService {
     private void ensureOrgExists(UUID orgId) {
         SysOrgEntity org = orgMapper.selectById(orgId);
         if (org == null) {
-            throw new IllegalArgumentException("组织机构不存在: " + orgId);
+            // 组织机构不存在: {0}
+            throw BusinessException.of(SystemErrorCode.USER_ORG_NOT_FOUND, orgId);
         }
     }
 

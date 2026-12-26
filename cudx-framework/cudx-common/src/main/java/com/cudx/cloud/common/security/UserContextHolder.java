@@ -3,6 +3,7 @@ package com.cudx.cloud.common.security;
 import cn.hutool.core.util.StrUtil;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import io.micrometer.context.ContextExecutorService;
 import io.micrometer.context.ContextSnapshot;
 import io.micrometer.context.ContextSnapshotFactory;
@@ -62,7 +63,8 @@ public final class UserContextHolder {
     public static UserContext requireUser() {
         UserContext user = HOLDER.get();
         if (user == null || !user.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话已失效");
+            // 未登录或会话已失效
+            throw BusinessException.of(CommonErrorCode.AUTH_SESSION_EXPIRED);
         }
         return user;
     }
@@ -75,7 +77,8 @@ public final class UserContextHolder {
     public static String requireTenantId() {
         UserContext user = requireUser();
         if (StrUtil.isBlank(user.tenantId())) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+            // 未登录或缺少租户上下文
+            throw BusinessException.of(CommonErrorCode.AUTH_TENANT_MISSING);
         }
         return user.tenantId().trim();
     }

@@ -39,6 +39,7 @@ const filteredSystems = computed(() => {
 <template>
   <aside class="system-panel">
     <div class="system-panel__header">
+      <!-- 搜索外部系统名称 / 编码 -->
       <el-input
         v-model="systemKeyword"
         :placeholder="t('system.integration.searchSystemPlaceholder')"
@@ -55,9 +56,11 @@ const filteredSystems = computed(() => {
         @click="emit('select', '')"
       >
         <div class="system-item__top">
+          <!-- 全部外部系统 -->
           <strong>{{ t('system.integration.allSystems') }}</strong>
           <el-tag size="small" effect="plain" type="info">{{ systems.length }}</el-tag>
         </div>
+        <!-- 查看所有已登记系统的外部接口 -->
         <div class="system-item__meta">{{ t('system.integration.allSystemsMeta') }}</div>
       </div>
 
@@ -75,6 +78,7 @@ const filteredSystems = computed(() => {
             :type="getTagType('integration_status', sys.status) || 'info'"
             effect="plain"
           >
+            <!-- {count} 接口 -->
             {{ t('system.integration.endpointCount', { count: sys.endpointCount }) }}
           </el-tag>
         </div>
@@ -93,18 +97,22 @@ const filteredSystems = computed(() => {
               :loading="testingSystemId === sys.id"
               @click="emit('test', sys)"
             >
+              <!-- 测试 -->
               {{ t('system.integration.test') }}
             </el-button>
             <el-button size="small" type="primary" link :icon="Edit" @click="emit('edit', sys)">
+              <!-- 编辑 -->
               {{ t('common.edit') }}
             </el-button>
             <el-button size="small" type="danger" link :icon="Delete" @click="emit('delete', sys)">
+              <!-- 删除 -->
               {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </div>
       </div>
 
+      <!-- 暂无外部系统 -->
       <el-empty v-if="!loading && filteredSystems.length === 0" :description="t('system.integration.emptySystems')" :image-size="56" />
     </div>
   </aside>

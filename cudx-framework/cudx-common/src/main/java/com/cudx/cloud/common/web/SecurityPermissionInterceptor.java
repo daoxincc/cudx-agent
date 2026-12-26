@@ -5,6 +5,7 @@ import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -78,7 +79,8 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
         }
 
         if (!context.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或身份凭证无效，请重新登录");
+            // 未登录或身份凭证无效，请重新登录
+            throw BusinessException.of(CommonErrorCode.AUTH_UNAUTHENTICATED);
         }
 
         String[] required = annotation.value();
@@ -87,7 +89,8 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
                 : context.hasAnyPermission(required);
 
         if (!permitted) {
-            throw BusinessException.forbidden("权限不足：当前账号缺少所需操作权限");
+            // 权限不足：当前账号缺少所需操作权限
+            throw BusinessException.of(CommonErrorCode.AUTH_PERMISSION_DENIED);
         }
         return true;
     }

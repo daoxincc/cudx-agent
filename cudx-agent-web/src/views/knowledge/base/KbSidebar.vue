@@ -37,9 +37,11 @@ const filteredKbs = computed(() => {
   <aside class="kb-sidebar">
     <div class="kb-sidebar__header">
       <div class="kb-sidebar__title-row">
+        <!-- 知识库列表 -->
         <span class="kb-sidebar__title">{{ t('knowledge.base.sidebarTitle') }}</span>
         <el-tag size="small" effect="plain" type="info">{{ knowledgeBases.length }}</el-tag>
       </div>
+      <!-- 搜索知识库名称或描述 -->
       <el-input
         v-model="keyword"
         :placeholder="t('knowledge.base.searchKbPlaceholder')"
@@ -60,6 +62,7 @@ const filteredKbs = computed(() => {
         <div class="kb-card__top">
           <strong class="kb-card__name" :title="kb.name">{{ kb.name }}</strong>
           <el-tag size="small" effect="plain" :type="kb.id === activeKbId ? 'primary' : 'info'">
+            <!-- {count} 文档 -->
             {{ t('knowledge.base.docCountLabel', { count: kb.doc_count }) }}
           </el-tag>
         </div>
@@ -71,10 +74,12 @@ const filteredKbs = computed(() => {
         <div class="kb-card__meta">
           <span class="kb-card__stat">
             <el-icon><Document /></el-icon>
+            <!-- {count} 切片 -->
             {{ t('knowledge.base.chunkCountLabel', { count: kb.total_chunks }) }}
           </span>
           <span class="kb-card__dot">·</span>
           <span>
+            <!-- 语义分块 -->
             {{ getLabel('kb_chunk_strategy', kb.chunk_strategy || 'RECURSIVE', t('knowledge.base.defaultChunkStrategyLabel')) }}
           </span>
           <template v-if="kb.embedding_dim">
@@ -92,12 +97,14 @@ const filteredKbs = computed(() => {
               :icon="Delete"
               @click="emit('delete', kb.id)"
             >
+              <!-- 删除 -->
               {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </div>
       </div>
 
+      <!-- 未找到匹配的知识库 / 暂无知识库，请点击右上角新建 -->
       <el-empty
         v-if="!loading && filteredKbs.length === 0"
         :description="keyword.trim() ? t('knowledge.base.noMatchedKb') : t('knowledge.base.noKbYet')"

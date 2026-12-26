@@ -1,28 +1,28 @@
 package com.cudx.cloud.gateway.security;
 
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
+import com.cudx.cloud.gateway.handler.GatewayErrorResponseHelper;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.context.MessageSource;
 import org.springframework.core.Ordered;
-import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
-import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 
@@ -38,17 +38,11 @@ import java.util.Optional;
 @Component
 public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
 
-    private static final byte[] UNAUTHORIZED_BODY =
-            "{\"code\":401,\"message\":\"未登录或登录已过期，请重新登录\",\"data\":null}"
-                    .getBytes(StandardCharsets.UTF_8);
-
-    private static final byte[] FORBIDDEN_INTERNAL_BODY =
-            "{\"code\":403,\"message\":\"禁止从外部网关直接访问内部服务接口\",\"data\":null}"
-                    .getBytes(StandardCharsets.UTF_8);
-
     private final OAuth2JwtVerifier jwtVerifier;
     private final GatewayAuthProperties authProperties;
     private final InternalAuthSigner internalAuthSigner;
+    private final MessageSource messageSource;
+    private final ObjectMapper objectMapper;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     /**
@@ -62,13 +56,12 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 构造网关全局 JWT 鉴权过滤器（Spring 自动装配入口）。
+     * 构造带指定内部签名器的网关全局 JWT 鉴权过滤器（兼容既有单元测试）。
      *
      * @param jwtVerifier        OAuth2 RS256/JWKS + Redis 活跃会话校验器
      * @param authProperties     网关鉴权白名单与内部拦截路径配置
      * @param internalAuthSigner 内部服务间身份头 HMAC 签名器
      */
-    @Autowired
     public JwtAuthGlobalFilter(
             OAuth2JwtVerifier jwtVerifier,
             GatewayAuthProperties authProperties,
@@ -78,6 +71,31 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         this.internalAuthSigner = internalAuthSigner != null
                 ? internalAuthSigner
                 : InternalAuthSigner.defaultEnabled();
+        this.messageSource = null;
+        this.objectMapper = null;
+    }
+
+    /**
+     * 构造网关全局 JWT 鉴权过滤器（Spring 自动装配入口，注入多语言消息源）。
+     *
+     * @param jwtVerifier           OAuth2 RS256/JWKS + Redis 活跃会话校验器
+     * @param authProperties        网关鉴权白名单与内部拦截路径配置
+     * @param internalAuthSigner    内部服务间身份头 HMAC 签名器
+     * @param messageSourceProvider 多语言消息源提供者
+     */
+    @Autowired
+    public JwtAuthGlobalFilter(
+            OAuth2JwtVerifier jwtVerifier,
+            GatewayAuthProperties authProperties,
+            InternalAuthSigner internalAuthSigner,
+            ObjectProvider<MessageSource> messageSourceProvider) {
+        this.jwtVerifier = jwtVerifier;
+        this.authProperties = authProperties;
+        this.internalAuthSigner = internalAuthSigner != null
+                ? internalAuthSigner
+                : InternalAuthSigner.defaultEnabled();
+        this.messageSource = messageSourceProvider != null ? messageSourceProvider.getIfAvailable() : null;
+        this.objectMapper = null;
     }
 
     /**
@@ -116,7 +134,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
         if (matchesAny(path, authProperties.getBlockedInternalPaths())) {
             logWarnWithTrace(exchange, "Blocked external access to internal endpoint: method={}, path={}",
                     sanitizedRequest.getMethod(), path);
-            return writeForbidden(exchange.getResponse());
+            return writeForbidden(exchange);
         }
         if (matchesAny(path, authProperties.getWhitelist())) {
             return chain.filter(exchange.mutate().request(sanitizedRequest).build());
@@ -130,7 +148,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     if (claimsOpt.isEmpty()) {
                         logWarnWithTrace(exchange, "JWT auth rejected: method={}, path={}, hasToken={}",
                                 sanitizedRequest.getMethod(), path, token != null && !token.isBlank());
-                        return writeUnauthorized(exchange.getResponse());
+                        return writeUnauthorized(exchange);
                     }
                     var claims = claimsOpt.get();
                     exchange.getAttributes().put(AccessLogGlobalFilter.ATTR_AUTH_USER, claims.username());
@@ -192,29 +210,27 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 向客户端写入 401 未认证 JSON 错误响应。
+     * 向客户端写入 401 未认证多语言 JSON 错误响应。
      *
-     * @param response 网关响应对象
+     * @param exchange 当前请求交换上下文
      * @return 异步写出完成信号
      */
-    private Mono<Void> writeUnauthorized(ServerHttpResponse response) {
-        response.setStatusCode(HttpStatus.UNAUTHORIZED);
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        DataBuffer buffer = response.bufferFactory().wrap(UNAUTHORIZED_BODY);
-        return response.writeWith(Mono.just(buffer));
+    private Mono<Void> writeUnauthorized(ServerWebExchange exchange) {
+        return GatewayErrorResponseHelper.writeError(
+                // 未登录或会话已过期，请重新登录
+                exchange, CommonErrorCode.UNAUTHORIZED, messageSource, objectMapper);
     }
 
     /**
-     * 向客户端写入 403 禁止访问内部接口的 JSON 错误响应。
+     * 向客户端写入 403 禁止访问内部接口的多语言 JSON 错误响应。
      *
-     * @param response 网关响应对象
+     * @param exchange 当前请求交换上下文
      * @return 异步写出完成信号
      */
-    private Mono<Void> writeForbidden(ServerHttpResponse response) {
-        response.setStatusCode(HttpStatus.FORBIDDEN);
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        DataBuffer buffer = response.bufferFactory().wrap(FORBIDDEN_INTERNAL_BODY);
-        return response.writeWith(Mono.just(buffer));
+    private Mono<Void> writeForbidden(ServerWebExchange exchange) {
+        return GatewayErrorResponseHelper.writeError(
+                // 禁止从外部直接访问内部服务接口
+                exchange, CommonErrorCode.GATEWAY_INTERNAL_FORBIDDEN, messageSource, objectMapper);
     }
 
     /**

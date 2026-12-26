@@ -44,13 +44,16 @@ onMounted(refreshAuthorizedSkills)
 </script>
 
 <template>
+  <!-- 技能中心 / 浏览与调试平台已注册的智能体技能包 -->
   <CudxPage :title="t('pages.agent.skillsTitle')" :subtitle="t('pages.agent.skillsSubtitle')">
     <template #actions>
       <AuthPermission :perm="['menu:system:roles', 'sys:skill:grant']">
         <el-button type="primary" plain :icon="Key" @click="handleGoGrant">
+          <!-- 角色授权 -->
           {{ t('system.role.title') }}
         </el-button>
       </AuthPermission>
+      <!-- 刷新 -->
       <el-button :icon="Refresh" :loading="loading" @click="refreshAuthorizedSkills">{{ t('common.refresh') }}</el-button>
     </template>
 

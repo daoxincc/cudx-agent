@@ -31,6 +31,7 @@ async function loadMemories() {
   try {
     memories.value = await memoryApi.listMyMemories(categoryFilter.value || undefined, keyword.value.trim() || undefined)
   } catch (err: any) {
+    // 加载长期记忆失败
     showApiError(err, t('agent.chat.memoryLoadFailed'))
   } finally {
     loading.value = false
@@ -60,30 +61,37 @@ function openEdit(row: LongTermMemoryItem) {
 
 async function handleSave() {
   if (!form.content.trim()) {
+    // 请输入记忆内容
     return ElMessage.warning(t('agent.chat.memoryContentRequired'))
   }
   try {
     if (editingId.value) {
       await memoryApi.updateMemory(editingId.value, { ...form })
+      // 记忆已更新
       ElMessage.success(t('agent.chat.memoryUpdatedSuccess'))
     } else {
       await memoryApi.createMemory({ ...form })
+      // 记忆已添加
       ElMessage.success(t('agent.chat.memoryCreatedSuccess'))
     }
     editVisible.value = false
     await loadMemories()
   } catch (err: any) {
+    // 保存记忆失败
     showApiError(err, t('agent.chat.memorySaveFailed'))
   }
 }
 
 async function handleDelete(row: LongTermMemoryItem) {
   try {
+    // 确认遗忘并删除这条长期记忆吗？ / 删除确认
     await ElMessageBox.confirm(t('agent.chat.memoryDeleteConfirm'), t('agent.chat.memoryDeleteTitle'), { type: 'warning' })
     await memoryApi.deleteMemory(row.id)
+    // 记忆已删除
     ElMessage.success(t('agent.chat.memoryDeletedSuccess'))
     await loadMemories()
   } catch (err: any) {
+    // 删除记忆失败
     if (err !== 'cancel') showApiError(err, t('agent.chat.memoryDeleteFailed'))
   }
 }
@@ -92,8 +100,10 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 我的长期记忆（透明可控） -->
   <CudxDrawer v-model="visible" :title="t('agent.chat.memoryDrawerTitle')" size="560px">
     <div class="memory-toolbar">
+      <!-- 全部类别 -->
       <BizDictSelect
         v-model="categoryFilter"
         code="ai_memory_type"
@@ -102,6 +112,7 @@ defineExpose({ open })
         style="width: 120px"
         @change="loadMemories"
       />
+      <!-- 搜索记忆内容 -->
       <el-input
         v-model="keyword"
         clearable
@@ -111,6 +122,7 @@ defineExpose({ open })
         @clear="loadMemories"
       />
       <el-button :icon="Refresh" :loading="loading" @click="loadMemories" />
+      <!-- 新增记忆 -->
       <el-button type="primary" :icon="Plus" @click="openCreate">{{ t('agent.chat.addMemory') }}</el-button>
     </div>
 
@@ -118,28 +130,38 @@ defineExpose({ open })
       <div v-for="m in memories" :key="m.id" class="memory-card">
         <div class="memory-card-head">
           <BizDictTag code="ai_memory_type" :value="m.category" />
+          <!-- 召回 {count} 次 · {time} -->
           <span class="memory-meta">{{ t('agent.chat.memoryRecallMeta', { count: m.accessCount || 0, time: formatDateTime(m.updatedAt) }) }}</span>
           <div class="memory-ops">
+            <!-- 编辑 -->
             <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(m)">{{ t('common.edit') }}</el-button>
+            <!-- 遗忘 -->
             <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(m)">{{ t('agent.chat.forgetMemory') }}</el-button>
           </div>
         </div>
         <div class="memory-content">{{ m.content }}</div>
       </div>
+      <!-- 暂无长期记忆，可在对话中告知偏好或点击上方手动添加 -->
       <el-empty v-if="!loading && memories.length === 0" :description="t('agent.chat.emptyMemory')" />
     </div>
 
+    <!-- 编辑长期记忆 / 新增长期记忆 -->
     <CudxDialog v-model="editVisible" :title="editingId ? t('agent.chat.editMemoryTitle') : t('agent.chat.createMemoryTitle')" width="460px">
       <el-form :model="form" label-width="100px">
+        <!-- 类别 -->
         <el-form-item :label="t('agent.chat.memoryCategory')">
           <BizDictSelect v-model="form.category" code="ai_memory_type" :clearable="false" />
         </el-form-item>
+        <!-- 记忆内容 -->
         <el-form-item :label="t('agent.chat.memoryContent')" required>
+          <!-- 如：回答技术方案时请优先使用 Java 21 与表格对比 -->
           <el-input v-model="form.content" type="textarea" :rows="4" :placeholder="t('agent.chat.memoryContentPlaceholder')" />
         </el-form-item>
       </el-form>
       <template #footer>
+        <!-- 取消 -->
         <el-button @click="editVisible = false">{{ t('common.cancel') }}</el-button>
+        <!-- 确认 -->
         <el-button type="primary" @click="handleSave">{{ t('common.confirm') }}</el-button>
       </template>
     </CudxDialog>

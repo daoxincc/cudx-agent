@@ -48,6 +48,7 @@ const form = reactive({
 })
 
 const rules = computed<FormRules>(() => ({
+  // 请选择目标知识库
   kbId: [{ required: true, message: t('knowledge.eval.selectTargetKbPlaceholder'), trigger: 'change' }]
 }))
 
@@ -100,10 +101,12 @@ async function handleConfirm() {
           }
         : {})
     })
+    // 评测实验已启动，后台正在采样计算
     ElMessage.success(t('knowledge.eval.runStarted'))
     visible.value = false
     emit('started', run)
   } catch (err) {
+    // 发起评测实验失败
     showApiError(err, t('knowledge.eval.startRunFailed'))
   } finally {
     submitting.value = false
@@ -112,62 +115,81 @@ async function handleConfirm() {
 </script>
 
 <template>
+  <!-- 发起检索评测实验 -->
   <CudxDialog
     v-model="visible"
     :title="t('knowledge.eval.runDialogTitle')"
     width="580px"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="130px" label-position="right">
+      <!-- 当前评测集 -->
       <el-form-item :label="t('knowledge.eval.currentDatasetLabel')">
+        <!-- {name}（共 {count} 条） -->
         <el-input
           :model-value="t('knowledge.eval.currentDatasetValue', { name: dataset?.name || '', count: dataset?.queryCount || 0 })"
           disabled
         />
       </el-form-item>
+      <!-- 目标知识库 -->
       <el-form-item :label="t('knowledge.eval.targetKbLabel')" prop="kbId">
         <el-select v-model="form.kbId" filterable style="width: 100%" @change="syncKbDefaults">
           <el-option v-for="kb in kbs" :key="kb.id" :label="kb.name" :value="kb.id" />
         </el-select>
       </el-form-item>
+      <!-- 实验名称 -->
       <el-form-item :label="t('knowledge.eval.runNameLabel')">
+        <!-- 留空则按时间自动命名，例如：权重0.8消融实验 -->
         <el-input v-model="form.runName" :placeholder="t('knowledge.eval.runNamePlaceholder')" maxlength="128" />
       </el-form-item>
+      <!-- 评估截断 Top-K -->
       <el-form-item :label="t('knowledge.eval.evalTopKLabel')">
         <el-input-number v-model="form.topK" :min="1" :max="50" style="width: 100%" />
       </el-form-item>
+      <!-- 候选采样 Top-N -->
       <el-form-item :label="t('knowledge.eval.traceTopNLabel')">
         <el-input-number v-model="form.traceTopN" :min="5" :max="50" style="width: 100%" />
       </el-form-item>
+      <!-- 覆写检索参数 -->
       <el-form-item :label="t('knowledge.eval.overrideParamsLabel')">
+        <!-- 本次实验临时调参（不影响线上配置） -->
         <el-switch v-model="overrideParams" :active-text="t('knowledge.eval.overrideParamsSwitchText')" />
       </el-form-item>
 
       <template v-if="overrideParams">
+        <!-- 启用精排模型 -->
         <el-form-item :label="t('knowledge.eval.enableRerankLabel')">
           <el-switch v-model="form.enableRerank" />
         </el-form-item>
+        <!-- 向量路权重 -->
         <el-form-item :label="t('knowledge.eval.vectorWeightLabel')">
           <el-input-number v-model="form.vectorWeight" :min="0" :max="1" :step="0.05" :precision="2" style="width: 100%" />
         </el-form-item>
+        <!-- 词法路权重 -->
         <el-form-item :label="t('knowledge.eval.keywordWeightLabel')">
           <el-input-number v-model="form.keywordWeight" :min="0" :max="1" :step="0.05" :precision="2" style="width: 100%" />
         </el-form-item>
+        <!-- 相关性阈值 -->
         <el-form-item :label="t('knowledge.eval.minScoreThresholdLabel')">
           <el-input-number v-model="form.minScoreThreshold" :min="0" :max="1" :step="0.05" :precision="2" style="width: 100%" />
         </el-form-item>
+        <!-- 邻接扩展窗口 -->
         <el-form-item :label="t('knowledge.eval.adjacentWindowLabel')">
           <el-input-number v-model="form.adjacentWindow" :min="0" :max="2" style="width: 100%" />
         </el-form-item>
+        <!-- 精排候选池 Top-N -->
         <el-form-item :label="t('knowledge.eval.rerankTopNLabel')">
           <el-input-number v-model="form.rerankTopN" :min="0" :max="50" :step="5" style="width: 100%" />
         </el-form-item>
+        <!-- 单文档主切片配额 -->
         <el-form-item :label="t('knowledge.eval.maxChunksPerDocLabel')">
           <el-input-number v-model="form.maxChunksPerDoc" :min="0" :max="10" :step="1" style="width: 100%" />
         </el-form-item>
       </template>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 开始评测 -->
       <el-button type="primary" :loading="submitting" @click="handleConfirm">{{ t('knowledge.eval.startEvalBtn') }}</el-button>
     </template>
   </CudxDialog>

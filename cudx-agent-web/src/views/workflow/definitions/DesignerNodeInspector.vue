@@ -50,6 +50,7 @@ const isAiNode = computed(() => {
 <template>
   <aside class="designer-inspector">
     <el-tabs v-model="activeTab" class="inspector-tabs">
+      <!-- 节点属性 -->
       <el-tab-pane :label="t('workflow.definitions.inspector.nodeTab')" name="node">
         <div v-if="selectedNode" class="inspector-body">
           <div class="inspector-node-bar">
@@ -62,10 +63,12 @@ const isAiNode = computed(() => {
               :icon="Delete"
               @click="emit('delete-node')"
             >
+              <!-- 删除节点 -->
               {{ t('workflow.definitions.inspector.deleteNode') }}
             </el-button>
           </div>
           <el-form label-position="top" size="small">
+            <!-- 节点名称 -->
             <el-form-item :label="t('workflow.definitions.inspector.nodeName')">
               <el-input v-model="selectedNode.data.label" />
             </el-form-item>
@@ -79,7 +82,9 @@ const isAiNode = computed(() => {
             />
 
             <template v-else-if="selectedNode.data.nodeType === 'CC'">
+              <!-- 抄送对象（人员 / 角色 / 组织 / 发起人 / 表单人员可并列） -->
               <el-form-item :label="t('workflow.nodeConfig.cc.targetsLabel')">
+                <!-- 选择抄送对象（人员 / 角色 / 组织 / 发起人 / 表单人员） / 点击选择抄送人、角色、组织、发起人相关或表单人员 -->
                 <BizParticipantSelector
                   v-model="selectedNode.data.config.ccTargets"
                   :allowed-types="WORKFLOW_PARTICIPANT_TYPES"
@@ -91,21 +96,28 @@ const isAiNode = computed(() => {
             </template>
 
             <template v-else-if="selectedNode.data.nodeType === 'PARALLEL'">
+              <!-- 网关模式 -->
               <el-form-item :label="t('workflow.nodeConfig.parallel.modeLabel')">
                 <el-radio-group v-model="selectedNode.data.config.mode">
+                  <!-- 并行分叉（Fork） -->
                   <el-radio value="FORK">{{ t('workflow.nodeConfig.parallel.fork') }}</el-radio>
+                  <!-- 并行汇聚（Join） -->
                   <el-radio value="JOIN">{{ t('workflow.nodeConfig.parallel.join') }}</el-radio>
                 </el-radio-group>
               </el-form-item>
+              <!-- 汇聚等待策略 -->
               <el-form-item v-if="selectedNode.data.config.mode === 'JOIN'" :label="t('workflow.nodeConfig.parallel.joinStrategyLabel')">
                 <el-radio-group v-model="selectedNode.data.config.joinStrategy">
+                  <!-- 全部上游分支到达后继续 -->
                   <el-radio value="ALL">{{ t('workflow.nodeConfig.parallel.joinAll') }}</el-radio>
+                  <!-- 任一上游分支到达即继续 -->
                   <el-radio value="ANY">{{ t('workflow.nodeConfig.parallel.joinAny') }}</el-radio>
                 </el-radio-group>
               </el-form-item>
             </template>
 
             <template v-else-if="selectedNode.data.nodeType === 'HTTP'">
+              <!-- 请求方法 -->
               <el-form-item :label="t('workflow.nodeConfig.http.methodLabel')">
                 <BizDictSelect
                   v-model="selectedNode.data.config.method"
@@ -113,12 +125,15 @@ const isAiNode = computed(() => {
                   :clearable="false"
                 />
               </el-form-item>
+              <!-- 请求 URL（支持变量模板） -->
               <el-form-item :label="t('workflow.nodeConfig.http.urlLabel')">
                 <el-input v-model="selectedNode.data.config.url" placeholder="https://example.com/webhook" />
               </el-form-item>
+              <!-- 超时时间（秒） -->
               <el-form-item :label="t('workflow.nodeConfig.http.timeoutLabel')">
                 <el-input-number v-model="selectedNode.data.config.timeoutSeconds" :min="1" :max="120" />
               </el-form-item>
+              <!-- 请求头 JSON（选填） -->
               <el-form-item :label="t('workflow.nodeConfig.http.headersLabel')">
                 <el-input
                   v-model="selectedNode.data.config.headers"
@@ -127,6 +142,7 @@ const isAiNode = computed(() => {
                   placeholder='{"X-Token":"xxx"}'
                 />
               </el-form-item>
+              <!-- 请求体 JSON 模板 -->
               <el-form-item v-if="selectedNode.data.config.method !== 'GET'" :label="t('workflow.nodeConfig.http.bodyLabel')">
                 <el-input v-model="selectedNode.data.config.bodyTemplate" type="textarea" :rows="4" />
               </el-form-item>
@@ -154,9 +170,11 @@ const isAiNode = computed(() => {
             :node-type="selectedNode.data.nodeType"
           />
         </div>
+        <!-- 点击画布中的节点以配置属性 -->
         <el-empty v-else :description="t('workflow.definitions.inspector.emptyTip')" :image-size="68" />
       </el-tab-pane>
 
+      <!-- 表单权限 -->
       <el-tab-pane :label="t('workflow.definitions.inspector.permTab')" name="perm">
         <NodeFieldPermTab
           :selected-node="selectedNode"

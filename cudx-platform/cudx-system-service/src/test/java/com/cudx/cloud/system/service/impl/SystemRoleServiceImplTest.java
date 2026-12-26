@@ -2,6 +2,7 @@ package com.cudx.cloud.system.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.system.entity.SysRoleEntity;
@@ -105,7 +106,7 @@ class SystemRoleServiceImplTest {
     @DisplayName("创建角色、更新数据权限、权限授权（含 ADMIN 保底）、技能授权及级联删除应正常工作")
     void roleLifecycleAndAdminGuards() {
         // 校验非法编码
-        assertThrows(IllegalArgumentException.class, () -> service.createRole(
+        assertThrows(BusinessException.class, () -> service.createRole(
                 new SystemRoleService.CreateRoleCommand("a", "太短", "", null, null)));
 
         UUID customOrg = UUID.randomUUID();
@@ -120,7 +121,7 @@ class SystemRoleServiceImplTest {
         // ADMIN 数据范围不可降级
         SysRoleEntity adminRole = buildRole(UUID.randomUUID(), BuiltInRoleConstants.ROLE_ADMIN, true, "ALL");
         when(roleMapper.selectOne(any())).thenReturn(adminRole);
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(BusinessException.class,
                 () -> service.updateRoleDataScope("ADMIN", DataScopeType.SELF.name(), List.of()));
 
         // 普通角色更新数据范围
@@ -142,7 +143,7 @@ class SystemRoleServiceImplTest {
         assertEquals(List.of("skill_a"), skills);
 
         // 内置 ADMIN 不可删除；普通角色级联删除
-        assertThrows(IllegalArgumentException.class, () -> service.deleteRole("ADMIN"));
+        assertThrows(BusinessException.class, () -> service.deleteRole("ADMIN"));
         service.deleteRole("ops_mgr");
         verify(userAssignmentMapper).delete(any());
         verify(roleMapper).delete(any());

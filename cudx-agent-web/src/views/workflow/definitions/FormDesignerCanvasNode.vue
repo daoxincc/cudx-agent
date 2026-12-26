@@ -76,6 +76,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
         <span class="designer-item__badge">{{ getWidgetLabel(item.widget) }}</span>
         <span v-if="'field' in item" class="designer-item__field">{{ item.field }}</span>
         <div class="designer-item__actions" @click.stop>
+          <!-- 上移 -->
           <el-button
             link
             size="small"
@@ -84,6 +85,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             :title="t('workflow.formDesigner.canvas.moveUp')"
             @click="emit('move', containerId, idx, -1)"
           />
+          <!-- 下移 -->
           <el-button
             link
             size="small"
@@ -92,6 +94,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             :title="t('workflow.formDesigner.canvas.moveDown')"
             @click="emit('move', containerId, idx, 1)"
           />
+          <!-- 复制 -->
           <el-button
             link
             size="small"
@@ -99,6 +102,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             :title="t('common.copy')"
             @click="emit('duplicate', containerId, idx)"
           />
+          <!-- 删除 -->
           <el-button
             link
             type="danger"
@@ -112,12 +116,14 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
 
       <!-- 分割线 -->
       <div v-if="item.widget === 'DIVIDER'" class="designer-item__content">
+        <!-- 分割标题 -->
         <el-divider content-position="left" style="margin: 8px 0">{{ item.label || t('workflow.formDesigner.canvas.dividerDefault') }}</el-divider>
       </div>
 
       <!-- 分组区块 -->
       <div v-else-if="item.widget === 'SECTION'" class="designer-section">
         <div class="designer-section__header">
+          <!-- 分组信息 -->
           <strong>{{ item.label || t('workflow.formDesigner.canvas.sectionDefault') }}</strong>
           <span v-if="item.description" class="designer-section__desc">{{ item.description }}</span>
         </div>
@@ -143,6 +149,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             @drop-move="emit('drop-move', $event)"
           />
           <div v-else class="designer-dropzone__empty">
+            <!-- 拖拽或选中此区域后点击左侧控件添加到分组中 -->
             {{ t('workflow.formDesigner.canvas.sectionDropEmpty') }}
           </div>
         </div>
@@ -159,6 +166,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
               @dragover="onContainerDragOver"
               @drop="onDropInto($event, col.id)"
             >
+              <!-- 列 {index}（span={span}） -->
               <div class="designer-grid-col__tag">{{ t('workflow.formDesigner.canvas.gridColTag', { index: colIdx + 1, span: col.span }) }}</div>
               <FormDesignerCanvasNode
                 v-if="col.children.length > 0"
@@ -174,6 +182,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
                 @drop-widget="emit('drop-widget', $event)"
                 @drop-move="emit('drop-move', $event)"
               />
+              <!-- 拖入控件 -->
               <div v-else class="designer-dropzone__empty">{{ t('workflow.formDesigner.canvas.gridDropEmpty') }}</div>
             </div>
           </el-col>
@@ -187,12 +196,14 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
           <span>{{ item.label }}</span>
         </div>
         <div class="designer-field-preview__control">
+          <!-- 单行文本 -->
           <el-input
             v-if="item.widget === 'INPUT'"
             :placeholder="item.placeholder || t('workflow.formDesigner.widgets.INPUT')"
             disabled
             size="small"
           />
+          <!-- 多行文本 -->
           <el-input
             v-else-if="item.widget === 'TEXTAREA'"
             type="textarea"
@@ -201,6 +212,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             disabled
             size="small"
           />
+          <!-- 数字 -->
           <el-input-number
             v-else-if="item.widget === 'NUMBER'"
             :placeholder="item.placeholder || t('workflow.formDesigner.canvas.numberPlaceholder')"
@@ -226,6 +238,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             </el-checkbox>
           </el-checkbox-group>
           <el-switch v-else-if="item.widget === 'SWITCH'" disabled size="small" />
+          <!-- 选择日期 -->
           <el-date-picker
             v-else-if="item.widget === 'DATE'"
             :placeholder="item.placeholder || t('workflow.formDesigner.canvas.datePlaceholder')"
@@ -233,6 +246,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
             size="small"
             style="width: 100%"
           />
+          <!-- 开始日期 / 结束日期 -->
           <el-date-picker
             v-else-if="item.widget === 'DATERANGE'"
             type="daterange"

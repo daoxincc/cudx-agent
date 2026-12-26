@@ -61,6 +61,7 @@ async function open(runId: string) {
       selectedSpanId.value = res.spans[0].spanId
     }
   } catch (err) {
+    // 加载链路 Span 详情失败
     showApiError(err, t('trace.loadDetailFailed'))
   } finally {
     loading.value = false
@@ -75,6 +76,7 @@ async function handleExportEval() {
     evalExport.value = await exportTraceEvalCase(runId)
     evalDialogVisible.value = true
   } catch (err) {
+    // 生成 Eval 评测用例失败
     showApiError(err, t('trace.exportEvalFailed'))
   } finally {
     exportingEval.value = false
@@ -92,6 +94,7 @@ function downloadJsonl() {
   link.download = `eval-case-${evalExport.value.runId.slice(0, 12)}.jsonl`
   link.click()
   URL.revokeObjectURL(url)
+  // 已下载 JSONL 评测用例文件
   ElMessage.success(t('trace.jsonlDownloaded'))
 }
 
@@ -122,6 +125,7 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- Agent 全链路 Span 瀑布分析 -->
   <CudxDrawer
     v-model="visible"
     :title="t('trace.drawerTitle')"
@@ -130,6 +134,7 @@ defineExpose({ open })
   >
     <template #header>
       <div class="drawer-header-bar">
+        <!-- Agent 全链路 Span 瀑布分析 -->
         <span class="drawer-header-title">{{ t('trace.drawerTitle') }}</span>
         <AuthPermission perm="ai:trace:export">
           <el-button
@@ -140,6 +145,7 @@ defineExpose({ open })
             :disabled="!detail"
             @click="handleExportEval"
           >
+            <!-- 转化为 Eval 用例 -->
             {{ t('trace.convertEvalBtn') }}
           </el-button>
         </AuthPermission>
@@ -155,29 +161,35 @@ defineExpose({ open })
             <CudxCopyText :text="detail.run.runId" label="Run ID" code-badge mono />
           </div>
           <div class="summary-item">
+            <!-- 状态 -->
             <span class="label">{{ t('trace.colStatus') }}</span>
             <BizDictTag code="agent_trace_status" :value="detail.run.status" />
           </div>
           <div class="summary-item">
+            <!-- Agent / 模型 -->
             <span class="label">{{ t('trace.colAgentModel') }}</span>
             <span class="val">{{ detail.run.agentCode || '-' }} · {{ detail.run.modelName || '-' }}</span>
           </div>
           <div class="summary-item">
+            <!-- TTFT / 总耗时 -->
             <span class="label">{{ t('trace.colTtftDuration') }}</span>
             <span class="val">{{ formatMs(detail.run.ttftMs) }} / {{ formatMs(detail.run.totalDurationMs) }}</span>
           </div>
           <div class="summary-item">
+            <!-- Token / 费用 -->
             <span class="label">{{ t('trace.colTokenCost') }}</span>
             <span class="val">
               {{ detail.run.totalTokens.toLocaleString() }} · ¥{{ Number(detail.run.estimatedCost || 0).toFixed(4) }}
             </span>
           </div>
           <div class="summary-item">
+            <!-- 开始时间 -->
             <span class="label">{{ t('trace.colStartedAt') }}</span>
             <span class="val">{{ formatDateTime(detail.run.startedAt) }}</span>
           </div>
         </div>
 
+        <!-- 运行异常：{msg} -->
         <el-alert
           v-if="detail.run.errorMessage"
           type="error"
@@ -193,7 +205,9 @@ defineExpose({ open })
             <template #aside>
               <div class="waterfall-pane">
                 <div class="pane-header">
+                  <!-- 调用栈与瀑布时间轴（{count} 个 Span） -->
                   <span>{{ t('trace.waterfallPaneTitle', { count: detail.spans.length }) }}</span>
+                  <!-- 总时长 {duration} -->
                   <span class="pane-hint">{{ t('trace.totalDurationLabel', { duration: formatMs(totalRunMs) }) }}</span>
                 </div>
                 <div class="waterfall-list">
@@ -208,6 +222,7 @@ defineExpose({ open })
                       <BizDictTag code="agent_trace_span_type" :value="span.spanType" size="small" />
                       <span class="wf-name" :title="span.spanName">{{ span.spanName }}</span>
                       <el-tag v-if="span.idempotentHit" type="info" size="small" effect="plain">
+                        <!-- 幂等 -->
                         {{ t('trace.idempotentTag') }}
                       </el-tag>
                       <el-tag v-if="span.status === 'ERROR' || span.status === 'BLOCKED'" type="danger" size="small">
@@ -239,24 +254,32 @@ defineExpose({ open })
                   <el-descriptions-item label="Span ID">
                     <CudxCopyText :text="selectedSpan.spanId" label="Span ID" code-badge mono />
                   </el-descriptions-item>
+                  <!-- 相对起点 / 耗时 -->
                   <el-descriptions-item :label="t('trace.descOffsetDuration')">
                     +{{ formatMs(selectedSpan.offsetMs) }} / {{ formatMs(selectedSpan.durationMs) }}
                   </el-descriptions-item>
+                  <!-- 首 Token 延迟 (TTFT) -->
                   <el-descriptions-item v-if="selectedSpan.ttftMs != null" :label="t('trace.descTtft')">
                     {{ formatMs(selectedSpan.ttftMs) }}
                   </el-descriptions-item>
+                  <!-- 模型 / Prompt -->
                   <el-descriptions-item v-if="selectedSpan.modelName" :label="t('trace.descModelPrompt')">
                     {{ selectedSpan.modelName }} {{ selectedSpan.promptVersion ? `(${selectedSpan.promptVersion})` : '' }}
                   </el-descriptions-item>
+                  <!-- Token 消耗 -->
                   <el-descriptions-item v-if="selectedSpan.totalTokens > 0" :label="t('trace.descTokens')">
+                    <!-- 输入 {prompt} / 输出 {completion} / 缓存 {cached} -->
                     {{ t('trace.descTokensVal', { prompt: selectedSpan.promptTokens, completion: selectedSpan.completionTokens, cached: selectedSpan.cachedTokens }) }}
                   </el-descriptions-item>
+                  <!-- 工具标识 -->
                   <el-descriptions-item v-if="selectedSpan.toolName" :label="t('trace.descToolName')">
                     {{ selectedSpan.toolName }}
                   </el-descriptions-item>
+                  <!-- RAG 命中切片数 -->
                   <el-descriptions-item v-if="selectedSpan.ragHitCount != null" :label="t('trace.descRagHits')">
                     {{ selectedSpan.ragHitCount }}
                   </el-descriptions-item>
+                  <!-- 开始时间 -->
                   <el-descriptions-item :label="t('trace.descStartedAt')">
                     {{ formatDateTime(selectedSpan.startedAt) }}
                   </el-descriptions-item>
@@ -271,6 +294,7 @@ defineExpose({ open })
                   class="span-error-alert"
                 />
 
+                <!-- 输入负载（Prompt / Query / 工具参数） -->
                 <CudxCodeBlock
                   :title="t('trace.inputPayloadTitle')"
                   :content="selectedSpan.inputPayload"
@@ -278,6 +302,7 @@ defineExpose({ open })
                   max-height="260px"
                 />
 
+                <!-- 输出负载（回复 / 思考链 / RAG 命中切片 / 工具返回） -->
                 <CudxCodeBlock
                   :title="t('trace.outputPayloadTitle')"
                   :content="selectedSpan.outputPayload"
@@ -285,6 +310,7 @@ defineExpose({ open })
                   max-height="280px"
                 />
 
+                <!-- 扩展元数据 -->
                 <CudxCodeBlock
                   v-if="Object.keys(selectedSpan.metadata || {}).length > 0"
                   :title="t('trace.metadataTitle')"
@@ -294,14 +320,17 @@ defineExpose({ open })
                 />
               </div>
             </div>
+            <!-- 请选择左侧任意 Span 节点检视详情 -->
             <el-empty v-else :description="t('trace.selectSpanHint')" />
           </CudxSplitLayout>
         </div>
       </template>
+      <!-- 未找到该运行轨迹详情 -->
       <el-empty v-else-if="!loading" :description="t('trace.notFoundDetail')" />
     </div>
   </CudxDrawer>
 
+  <!-- 一键转化为 Eval 评测用例 -->
   <CudxDialog
     v-model="evalDialogVisible"
     :title="t('trace.evalDialogTitle')"
@@ -309,28 +338,37 @@ defineExpose({ open })
   >
     <div v-if="evalExport" class="eval-export-body">
       <el-descriptions :column="2" border size="small">
+        <!-- 来源 Run ID -->
         <el-descriptions-item :label="t('trace.evalSourceRun')">{{ evalExport.runId }}</el-descriptions-item>
+        <!-- 用例标题 -->
         <el-descriptions-item :label="t('trace.evalCaseTitle')">{{ evalExport.caseTitle }}</el-descriptions-item>
+        <!-- Agent / 模型 -->
         <el-descriptions-item :label="t('trace.colAgentModel')">
           {{ evalExport.agentCode || '-' }} / {{ evalExport.modelName || '-' }}
         </el-descriptions-item>
+        <!-- 基线耗时 / 成本 -->
         <el-descriptions-item :label="t('trace.evalBaseline')">
           {{ formatMs(evalExport.baselineDurationMs) }} / ¥{{ Number(evalExport.baselineCost || 0).toFixed(4) }}
         </el-descriptions-item>
+        <!-- 期望工具集 -->
         <el-descriptions-item :label="t('trace.evalExpectedTools')" :span="2">
           <el-space wrap>
             <el-tag v-for="t in evalExport.invokedTools" :key="t" size="small" type="warning">{{ t }}</el-tag>
+            <!-- 无工具调用 -->
             <span v-if="evalExport.invokedTools.length === 0" class="muted">{{ t('trace.evalNoTools') }}</span>
           </el-space>
         </el-descriptions-item>
+        <!-- RAG 命中来源 -->
         <el-descriptions-item :label="t('trace.evalRagSources')" :span="2">
           <el-space wrap>
             <el-tag v-for="s in evalExport.retrievedSources" :key="s" size="small" type="success">{{ s }}</el-tag>
+            <!-- 无检索引用 -->
             <span v-if="evalExport.retrievedSources.length === 0" class="muted">{{ t('trace.evalNoSources') }}</span>
           </el-space>
         </el-descriptions-item>
       </el-descriptions>
 
+      <!-- 标准 JSONL 评测用例（可直接导入 Eval 评测中心） -->
       <CudxCodeBlock
         :title="t('trace.evalJsonlTitle')"
         :content="evalExport.jsonlLine"
@@ -339,11 +377,14 @@ defineExpose({ open })
       />
     </div>
     <template #footer>
+      <!-- 关闭 -->
       <el-button @click="evalDialogVisible = false">{{ t('common.close') }}</el-button>
       <el-button :icon="DocumentCopy" @click="copy(evalExport?.jsonlLine || '', 'JSONL')">
+        <!-- 复制 JSONL -->
         {{ t('trace.copyJsonl') }}
       </el-button>
       <el-button type="primary" :icon="Download" @click="downloadJsonl">
+        <!-- 下载 .jsonl 文件 -->
         {{ t('trace.downloadJsonl') }}
       </el-button>
     </template>

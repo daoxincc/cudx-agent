@@ -1,5 +1,7 @@
 package com.cudx.cloud.common.exception;
 
+import java.text.MessageFormat;
+
 /**
  * 统一业务异常，携带明确业务错误码与对应的 HTTP 状态码。
  */
@@ -63,9 +65,59 @@ public class BusinessException extends RuntimeException {
         return messageKey;
     }
 
+    /**
+     * 获取语义化错误码（与 {@link #getMessageKey()} 等价，用于写入响应体 {@code R.messageCode}）。
+     *
+     * @return 语义化错误码，未指定时为 {@code null}
+     */
+    public String getMessageCode() {
+        return messageKey;
+    }
+
     /** 获取国际化消息插值参数。 */
     public Object[] getMessageArgs() {
         return messageArgs != null ? messageArgs.clone() : null;
+    }
+
+    /**
+     * 基于标准 {@link ErrorCode} 枚举构造支持国际化的业务异常（推荐）。
+     *
+     * @param errorCode 错误码枚举项
+     * @param args      多语言消息插值参数（如 {@code {0}}、{@code {1}}）
+     * @return 业务异常实例
+     */
+    public static BusinessException of(ErrorCode errorCode, Object... args) {
+        if (errorCode == null) {
+            return new BusinessException(
+                    // 服务内部异常，请稍后重试
+                    CommonErrorCode.INTERNAL.code(),
+                    // 服务内部异常，请稍后重试
+                    CommonErrorCode.INTERNAL.httpStatus(),
+                    // 服务内部异常，请稍后重试
+                    CommonErrorCode.INTERNAL.defaultMessage(),
+                    // 服务内部异常，请稍后重试
+                    CommonErrorCode.INTERNAL.messageCode(),
+                    null);
+        }
+        Object[] effectiveArgs = args != null && args.length > 0 ? args : null;
+        String fallback = formatDefaultMessage(errorCode.defaultMessage(), effectiveArgs);
+        return new BusinessException(
+                errorCode.code(),
+                errorCode.httpStatus(),
+                fallback,
+                errorCode.messageCode(),
+                effectiveArgs);
+    }
+
+    private static String formatDefaultMessage(String pattern, Object[] args) {
+        if (pattern == null || args == null || args.length == 0) {
+            return pattern;
+        }
+        try {
+            return MessageFormat.format(pattern, args);
+        } catch (IllegalArgumentException ex) {
+            return pattern;
+        }
     }
 
     /**
@@ -80,6 +132,54 @@ public class BusinessException extends RuntimeException {
     public static BusinessException ofKey(int code, String messageKey, String defaultMessage, Object... args) {
         int status = code >= 400 && code < 600 ? code : 400;
         return new BusinessException(code, status, defaultMessage, messageKey, args);
+    }
+
+    /**
+     * 构造带语义化错误码的 400 请求参数错误异常。
+     *
+     * @param messageCode    语义化错误码
+     * @param defaultMessage 兜底默认文案
+     * @param args           插值参数
+     * @return 业务异常实例
+     */
+    public static BusinessException badRequestKey(String messageCode, String defaultMessage, Object... args) {
+        return new BusinessException(400, 400, defaultMessage, messageCode, args);
+    }
+
+    /**
+     * 构造带语义化错误码的 401 未认证异常。
+     *
+     * @param messageCode    语义化错误码
+     * @param defaultMessage 兜底默认文案
+     * @param args           插值参数
+     * @return 业务异常实例
+     */
+    public static BusinessException unauthorizedKey(String messageCode, String defaultMessage, Object... args) {
+        return new BusinessException(401, 401, defaultMessage, messageCode, args);
+    }
+
+    /**
+     * 构造带语义化错误码的 403 无权限异常。
+     *
+     * @param messageCode    语义化错误码
+     * @param defaultMessage 兜底默认文案
+     * @param args           插值参数
+     * @return 业务异常实例
+     */
+    public static BusinessException forbiddenKey(String messageCode, String defaultMessage, Object... args) {
+        return new BusinessException(403, 403, defaultMessage, messageCode, args);
+    }
+
+    /**
+     * 构造带语义化错误码的 404 资源不存在异常。
+     *
+     * @param messageCode    语义化错误码
+     * @param defaultMessage 兜底默认文案
+     * @param args           插值参数
+     * @return 业务异常实例
+     */
+    public static BusinessException notFoundKey(String messageCode, String defaultMessage, Object... args) {
+        return new BusinessException(404, 404, defaultMessage, messageCode, args);
     }
 
     /**

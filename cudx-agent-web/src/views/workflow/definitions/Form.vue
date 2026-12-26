@@ -62,9 +62,11 @@ function openEdit(row: WorkflowDefinition) {
 
 async function handleSubmit() {
   if (mode.value === 'create' && !form.flowCode.trim()) {
+    // 请填写流程编码
     return ElMessage.warning(t('workflow.definitions.flowCodeRequired'))
   }
   if (!form.flowName.trim()) {
+    // 请填写流程名称
     return ElMessage.warning(t('workflow.definitions.flowNameRequired'))
   }
   submitting.value = true
@@ -78,6 +80,7 @@ async function handleSubmit() {
         description: form.description.trim(),
         costOrgId
       })
+      // 流程创建成功，请点击「设计画布」配置节点
       ElMessage.success(t('workflow.definitions.createSuccess'))
     } else {
       await workflowApi.updateDefinition(form.id, {
@@ -86,11 +89,13 @@ async function handleSubmit() {
         description: form.description.trim(),
         costOrgId
       })
+      // 更新成功
       ElMessage.success(t('workflow.definitions.updateSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (err: any) {
+    // 保存失败
     showApiError(err, t('workflow.definitions.saveFailed'))
   } finally {
     submitting.value = false
@@ -101,22 +106,30 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
+  <!-- 新建工作流 / 编辑：{name} -->
   <CudxDialog
     v-model="visible"
     :title="mode === 'create' ? t('workflow.definitions.formCreateTitle') : t('workflow.definitions.formEditTitle', { name: form.flowName })"
     width="500px"
   >
     <el-form :model="form" label-width="115px">
+      <!-- 流程编码 -->
       <el-form-item :label="t('workflow.definitions.flowCode')" required>
+        <!-- 如 leave_approval / ai_contract_review -->
         <el-input v-model="form.flowCode" :disabled="mode === 'edit'" :placeholder="t('workflow.definitions.flowCodePlaceholder')" />
       </el-form-item>
+      <!-- 流程名称 -->
       <el-form-item :label="t('workflow.definitions.flowName')" required>
+        <!-- 如 采购智能审批流 -->
         <el-input v-model="form.flowName" :placeholder="t('workflow.definitions.flowNamePlaceholder')" />
       </el-form-item>
+      <!-- 流程分类 -->
       <el-form-item :label="t('workflow.definitions.flowCategory')" required>
         <BizDictRadio v-model="form.category" code="wf_category" />
       </el-form-item>
+      <!-- AI 成本组织 -->
       <el-form-item :label="t('workflow.definitions.costOrg')">
+        <!-- 选填，留空时默认归属流程发起人组织 -->
         <el-tree-select
           v-model="form.costOrgId"
           :data="orgTree"
@@ -128,12 +141,16 @@ defineExpose({ openCreate, openEdit })
           style="width: 100%"
         />
       </el-form-item>
+      <!-- 流程描述 -->
       <el-form-item :label="t('workflow.definitions.flowDescription')">
+        <!-- 说明该流程的业务场景与自动化规则 -->
         <el-input v-model="form.description" type="textarea" :rows="3" :placeholder="t('workflow.definitions.flowDescriptionPlaceholder')" />
       </el-form-item>
     </el-form>
     <template #footer>
+      <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <!-- 保存 -->
       <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>

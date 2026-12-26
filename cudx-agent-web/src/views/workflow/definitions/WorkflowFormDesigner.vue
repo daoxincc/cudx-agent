@@ -216,6 +216,7 @@ function clearCanvas() {
     >
       <div class="wf-fd-canvas-toolbar" @click.stop>
         <span class="wf-fd-canvas-toolbar__hint">
+          <!-- 当前投放目标：{target} / 表单根画布 / 已选容器内部 -->
           {{
             t('workflow.formDesigner.dropTargetHint', {
               target: activeContainerId === 'root' ? t('workflow.formDesigner.targetRoot') : t('workflow.formDesigner.targetContainer')
@@ -223,10 +224,13 @@ function clearCanvas() {
           }}
         </span>
         <div class="wf-fd-canvas-toolbar__actions">
+          <!-- + 插入双栏 -->
           <el-button @click="addWidget('GRID', 'root')">{{ t('workflow.formDesigner.insertTwoCols') }}</el-button>
           <el-button :icon="View" @click="previewDialogRef?.open()">
+            <!-- 实时预览与校验测试 -->
             {{ t('workflow.formDesigner.previewAndValidate') }}
           </el-button>
+          <!-- 清空 -->
           <el-button type="danger" plain :icon="Delete" @click="clearCanvas">{{ t('workflow.formDesigner.clear') }}</el-button>
         </div>
       </div>
@@ -251,6 +255,7 @@ function clearCanvas() {
           @drop-widget="handleDropWidget"
           @drop-move="handleDropMove"
         />
+        <!-- 从左侧点击或拖拽布局/字段控件到此处开始排版设计 -->
         <el-empty
           v-else
           :description="t('workflow.formDesigner.canvasEmpty')"

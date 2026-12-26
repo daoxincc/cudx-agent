@@ -37,16 +37,19 @@ const { getLabel: getDictLabel } = useDict('ai_prompt_category')
       </div>
       <div class="prompt-meta">
         {{ tpl.code }} · {{ getDictLabel('ai_prompt_category', tpl.category, tpl.category) }} ·
+        <!-- {count} 版本 -->
         {{ t('agent.prompts.versionCount', { count: tpl.versionCount }) }}
       </div>
       <div class="prompt-actions">
         <AuthPermission perm="prompt:manage">
           <el-button size="small" type="danger" link :icon="Delete" @click.stop="emit('delete', tpl)">
+            <!-- 删除 -->
             {{ t('common.delete') }}
           </el-button>
         </AuthPermission>
       </div>
     </div>
+    <!-- 暂无 Prompt 模板 -->
     <el-empty v-if="!loading && templates.length === 0" :description="t('agent.prompts.emptyTemplates')" :image-size="60" />
   </div>
 </template>

@@ -99,8 +99,11 @@ const props = withDefaults(
   }
 )
 
+// 查询
 const resolvedSearchText = computed(() => props.searchText || i18n.global.t('common.search'))
+// 重置
 const resolvedResetText = computed(() => props.resetText || i18n.global.t('common.reset'))
+// 加载列表失败
 const resolvedErrorMessage = computed(() => props.errorMessage || i18n.global.t('common.loadListFailed'))
 
 const emit = defineEmits<{

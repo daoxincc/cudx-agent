@@ -2,6 +2,7 @@ package com.cudx.cloud.system.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.system.entity.SysPermissionEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
 import com.cudx.cloud.system.mapper.SysPermissionMapper;
@@ -84,9 +85,9 @@ class SystemMenuServiceImplTest {
     @DisplayName("创建/更新菜单应校验内部路径与 IFRAME/EXTERNAL 外链、自动赋权 ADMIN 并支持 BFS 级联删除")
     void menuCrudAndCascadeDelete() {
         // 内部菜单缺少路径、外链缺少 https 均应拒绝
-        assertThrows(IllegalArgumentException.class, () -> service.createMenu(
+        assertThrows(BusinessException.class, () -> service.createMenu(
                 new SystemMenuService.SaveMenuCommand("menu:a", "A", "MENU", "", "", "", "INTERNAL", "", "", true, "ACTIVE", 1)));
-        assertThrows(IllegalArgumentException.class, () -> service.createMenu(
+        assertThrows(BusinessException.class, () -> service.createMenu(
                 new SystemMenuService.SaveMenuCommand("menu:b", "B", "MENU", "", "", "", "IFRAME", "ftp://bad", "", true, "ACTIVE", 1)));
 
         when(permissionMapper.selectCount(any())).thenReturn(0L);
@@ -104,7 +105,7 @@ class SystemMenuServiceImplTest {
         SysPermissionEntity stored = buildPerm("menu:grafana", "监控大盘", "MENU", "", "/ext/menu-grafana", true, "ACTIVE");
         stored.setId(iframeNode.id());
         when(permissionMapper.selectById(iframeNode.id())).thenReturn(stored);
-        assertThrows(IllegalArgumentException.class, () -> service.updateMenu(iframeNode.id(),
+        assertThrows(BusinessException.class, () -> service.updateMenu(iframeNode.id(),
                 new SystemMenuService.SaveMenuCommand("menu:grafana", "监控", "MENU", "menu:grafana", "", "",
                         "EXTERNAL", "https://docs.example.com", "", true, "ACTIVE", 10)));
 
@@ -117,7 +118,7 @@ class SystemMenuServiceImplTest {
         // 核心菜单禁止删除
         SysPermissionEntity core = buildPerm("menu:system", "系统管理", "DIR", "", "/system", true, "ACTIVE");
         when(permissionMapper.selectById(core.getId())).thenReturn(core);
-        assertThrows(IllegalArgumentException.class, () -> service.deleteMenu(core.getId()));
+        assertThrows(BusinessException.class, () -> service.deleteMenu(core.getId()));
 
         // BFS 级联删除父子节点
         SysPermissionEntity childBtn = buildPerm("grafana:view", "查看", "BUTTON", "menu:grafana", "", true, "ACTIVE");

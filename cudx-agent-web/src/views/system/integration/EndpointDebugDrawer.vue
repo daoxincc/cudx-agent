@@ -35,12 +35,14 @@ async function runDebug() {
   try {
     parsedParams = paramsJson.value.trim() ? JSON.parse(paramsJson.value) : {}
   } catch {
+    // 业务参数 JSON 格式不正确
     ElMessage.warning(t('system.integration.invalidParamsJson'))
     return
   }
   try {
     parsedHeaders = headersJson.value.trim() ? JSON.parse(headersJson.value) : {}
   } catch {
+    // 附加请求头 JSON 格式不正确
     ElMessage.warning(t('system.integration.invalidHeadersJson'))
     return
   }
@@ -52,6 +54,7 @@ async function runDebug() {
       extraHeaders: parsedHeaders
     })
   } catch (err: unknown) {
+    // 在线调试失败
     showApiError(err, t('system.integration.debugFailed'))
   } finally {
     running.value = false
@@ -62,6 +65,7 @@ defineExpose({ open })
 </script>
 
 <template>
+  <!-- 在线调试：{name} -->
   <CudxDrawer
     v-model="visible"
     :title="t('system.integration.debugTitle', { name: endpoint?.endpointName || '' })"
@@ -69,32 +73,39 @@ defineExpose({ open })
   >
     <div v-if="endpoint" class="debug-panel">
       <el-descriptions :column="2" border size="small">
+        <!-- 接口编码 -->
         <el-descriptions-item :label="t('system.integration.endpointCode')">{{ endpoint.endpointCode }}</el-descriptions-item>
+        <!-- 通信协议 -->
         <el-descriptions-item :label="t('system.integration.protocol')">
           <BizDictTag code="integration_protocol" :value="endpoint.protocol" />
         </el-descriptions-item>
+        <!-- 方法 / 路径 -->
         <el-descriptions-item :label="t('system.integration.methodPath')" :span="2">
           {{ endpoint.httpMethod }} {{ endpoint.path || '/' }}
         </el-descriptions-item>
       </el-descriptions>
 
       <div class="debug-block">
+        <!-- 调试业务参数（JSON，用于替换模板中的 {variable}） -->
         <div class="debug-title">{{ t('system.integration.debugParamsTitle', { variable: VAR_PLACEHOLDER }) }}</div>
         <el-input v-model="paramsJson" type="textarea" :rows="5" />
       </div>
 
       <div class="debug-block">
+        <!-- 附加请求头（选填 JSON） -->
         <div class="debug-title">{{ t('system.integration.debugHeadersTitle') }}</div>
         <el-input v-model="headersJson" type="textarea" :rows="2" />
       </div>
 
       <div>
         <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runDebug">
+          <!-- 发起真实调用 -->
           {{ t('system.integration.runDebug') }}
         </el-button>
       </div>
 
       <template v-if="result">
+        <!-- 调用成功（HTTP {statusCode} · 耗时 {durationMs}ms） / 调用失败（HTTP {statusCode} · 耗时 {durationMs}ms）：{error} -->
         <el-alert
           :type="result.success ? 'success' : 'error'"
           :closable="false"
@@ -106,6 +117,7 @@ defineExpose({ open })
           "
         />
 
+        <!-- 提取后的结构化结果 -->
         <CudxCodeBlock
           :title="t('system.integration.extractedDataTitle')"
           :content="result.extractedData"
@@ -113,6 +125,7 @@ defineExpose({ open })
           max-height="240px"
         />
 
+        <!-- 原始响应报文 -->
         <CudxCodeBlock
           :title="t('system.integration.rawResponseTitle')"
           :content="result.rawBody"

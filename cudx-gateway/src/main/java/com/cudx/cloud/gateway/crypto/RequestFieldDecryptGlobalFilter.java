@@ -1,22 +1,25 @@
 package com.cudx.cloud.gateway.crypto;
 
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.CryptoHeaderConstants;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
+import com.cudx.cloud.gateway.handler.GatewayErrorResponseHelper;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.context.MessageSource;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
-import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
@@ -25,7 +28,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -42,16 +44,13 @@ import java.util.List;
 @Component
 public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
 
-    private static final byte[] DECRYPT_FAILED_BODY =
-            "{\"code\":400,\"message\":\"加密字段解密失败，请刷新页面后重试\",\"data\":null}"
-                    .getBytes(StandardCharsets.UTF_8);
-
     private final GatewayCryptoProperties properties;
     private final GatewayRsaKeyManager keyManager;
     private final ObjectMapper objectMapper;
+    private final MessageSource messageSource;
 
     /**
-     * 构造网关字段级自动解密过滤器。
+     * 构造网关字段级自动解密过滤器（兼容单元测试）。
      *
      * @param properties   网关加解密配置属性
      * @param keyManager   网关 RSA 密钥管理器
@@ -61,9 +60,27 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
             GatewayCryptoProperties properties,
             GatewayRsaKeyManager keyManager,
             ObjectMapper objectMapper) {
+        this(properties, keyManager, objectMapper, null);
+    }
+
+    /**
+     * 构造网关字段级自动解密过滤器（Spring 自动装配入口，注入多语言消息源）。
+     *
+     * @param properties            网关加解密配置属性
+     * @param keyManager            网关 RSA 密钥管理器
+     * @param objectMapper          Jackson 序列化器
+     * @param messageSourceProvider 多语言消息源提供者
+     */
+    @Autowired
+    public RequestFieldDecryptGlobalFilter(
+            GatewayCryptoProperties properties,
+            GatewayRsaKeyManager keyManager,
+            ObjectMapper objectMapper,
+            ObjectProvider<MessageSource> messageSourceProvider) {
         this.properties = properties;
         this.keyManager = keyManager;
         this.objectMapper = objectMapper;
+        this.messageSource = messageSourceProvider != null ? messageSourceProvider.getIfAvailable() : null;
     }
 
     /**
@@ -111,7 +128,7 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
                 .onErrorResume(GatewayRsaKeyManager.CryptoDecryptException.class, ex -> {
                     logWarnWithTrace(exchange, "Failed to decrypt request fields: path={}, fields={}, kid={}, reason={}",
                             request.getURI().getPath(), encryptFieldsHeader, keyId, ex.getMessage());
-                    return writeDecryptError(exchange.getResponse());
+                    return writeDecryptError(exchange);
                 });
     }
 
@@ -229,12 +246,11 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
                 .toList();
     }
 
-    private Mono<Void> writeDecryptError(ServerHttpResponse response) {
-        response.setStatusCode(HttpStatus.BAD_REQUEST);
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        response.getHeaders().set(CryptoHeaderConstants.HEADER_CRYPTO_KEY_INVALID, "true");
-        DataBuffer buffer = response.bufferFactory().wrap(DECRYPT_FAILED_BODY);
-        return response.writeWith(Mono.just(buffer));
+    private Mono<Void> writeDecryptError(ServerWebExchange exchange) {
+        exchange.getResponse().getHeaders().set(CryptoHeaderConstants.HEADER_CRYPTO_KEY_INVALID, "true");
+        return GatewayErrorResponseHelper.writeError(
+                // 加密字段解密失败，请刷新页面后重试
+                exchange, CommonErrorCode.GATEWAY_DECRYPT_FAILED, messageSource, objectMapper);
     }
 
     private void logWarnWithTrace(ServerWebExchange exchange, String format, Object... args) {

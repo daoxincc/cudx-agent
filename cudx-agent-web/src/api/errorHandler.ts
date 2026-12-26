@@ -1,5 +1,6 @@
 import type { App } from 'vue'
 import { ElMessage } from 'element-plus'
+import { i18n } from '@/locales'
 
 export type ApiErrorKind =
   | 'BUSINESS'
@@ -17,6 +18,7 @@ export class ApiError extends Error {
   readonly kind: ApiErrorKind
   readonly traceId?: string
   readonly url?: string
+  readonly messageCode?: string
   notified = false
 
   constructor(
@@ -25,7 +27,8 @@ export class ApiError extends Error {
     status: number,
     kind: ApiErrorKind = 'BUSINESS',
     traceId?: string,
-    url?: string
+    url?: string,
+    messageCode?: string
   ) {
     super(message)
     this.name = 'ApiError'
@@ -34,6 +37,7 @@ export class ApiError extends Error {
     this.kind = kind
     this.traceId = traceId
     this.url = url
+    this.messageCode = messageCode
   }
 
   get isAborted(): boolean {
@@ -41,22 +45,9 @@ export class ApiError extends Error {
   }
 }
 
-const HTTP_STATUS_MESSAGES: Record<number, string> = {
-  400: '请求参数有误，请检查后重试',
-  401: '登录状态已过期，请重新登录',
-  403: '您没有权限执行该操作',
-  404: '请求的接口或资源不存在',
-  405: '请求方法不被允许',
-  408: '请求超时，请稍后重试',
-  409: '数据状态冲突，请刷新后重试',
-  413: '上传内容超出大小限制',
-  422: '提交的数据校验未通过',
-  429: '请求过于频繁，请稍后再试',
-  500: '服务器内部错误，请稍后重试',
-  502: '网关响应异常，请稍后重试',
-  503: '服务暂时不可用，请稍后重试',
-  504: '网关请求超时，请稍后重试'
-}
+const KNOWN_HTTP_STATUS_CODES = new Set([
+  400, 401, 403, 404, 405, 408, 409, 413, 422, 429, 500, 502, 503, 504
+])
 
 const TOAST_COOLDOWN_MS = 2000
 const UNAUTHORIZED_COOLDOWN_MS = 2500
@@ -72,7 +63,15 @@ export function resolveErrorKind(status: number, code?: number): ApiErrorKind {
 }
 
 export function resolveHttpErrorMessage(status: number, fallback?: string): string {
-  return fallback || HTTP_STATUS_MESSAGES[status] || `请求失败（HTTP ${status}）`
+  if (fallback) {
+    return fallback
+  }
+  const t = i18n.global.t
+  if (KNOWN_HTTP_STATUS_CODES.has(status)) {
+    return t(`common.httpError.${status}`)
+  }
+  // 请求失败（HTTP {status}）
+  return t('common.httpError.defaultStatus', { status })
 }
 
 export function isAbortError(err: unknown): boolean {
@@ -100,7 +99,8 @@ function shouldThrottleToast(key: string, cooldownMs: number): boolean {
 }
 
 export function notifyErrorMessage(message: string, dedupKey?: string, cooldownMs = TOAST_COOLDOWN_MS): void {
-  const text = (message || '').trim() || '请求失败，请稍后重试'
+  // 请求失败，请稍后重试
+  const text = (message || '').trim() || i18n.global.t('common.httpError.requestFailed')
   const key = dedupKey || text
   if (shouldThrottleToast(key, cooldownMs)) {
     return
@@ -129,6 +129,7 @@ export function handleApiError(err: ApiError, options?: HandleErrorOptions): Api
     url: err.url,
     status: err.status,
     code: err.code,
+    messageCode: err.messageCode,
     kind: err.kind,
     traceId: err.traceId,
     message: err.message
@@ -163,7 +164,8 @@ export function showApiError(err: unknown, fallbackPrefix?: string): void {
     ? rawMessage
       ? `${fallbackPrefix}: ${rawMessage}`
       : fallbackPrefix
-    : rawMessage || '操作失败，请稍后重试'
+    // 操作失败，请稍后重试
+    : rawMessage || i18n.global.t('common.httpError.operationFailed')
   notifyErrorMessage(text)
 }
 

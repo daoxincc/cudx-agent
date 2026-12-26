@@ -153,8 +153,11 @@ function formatNonChangeOutput(outputObj: Record<string, unknown>): string {
 }
 
 function formatChangeVal(val: unknown): string {
+  // （空）
   if (val === undefined || val === null || val === '') return t('common.emptyParen')
+  // 、
   if (Array.isArray(val)) return val.join(t('workflow.tasks.timeline.listSeparator'))
+  // 是 / 否
   if (typeof val === 'boolean') return val ? t('common.yes') : t('common.no')
   if (typeof val === 'object') return JSON.stringify(val)
   return String(val)
@@ -173,8 +176,10 @@ function buildDurationSegment(
   if (ongoing) {
     const elapsed = startMs !== null ? Math.max(0, currentNowMs - startMs) : 0
     if (normalizedStatus === 'RUNNING') {
+      // 执行中 · 已耗时 {duration}
       return t('workflow.tasks.timeline.runningElapsed', { duration: formatWaitDuration(elapsed) })
     }
+    // 进行中 · 已等待 {duration}
     return t('workflow.tasks.timeline.ongoingWaited', { duration: formatWaitDuration(elapsed) })
   }
 
@@ -184,8 +189,10 @@ function buildDurationSegment(
   if (!formatted) return ''
 
   if (nodeMeta.isParallelJoin && effectiveMs >= 1000) {
+    // 累计等待 {duration}
     return t('workflow.tasks.timeline.totalWaited', { duration: formatted })
   }
+  // 耗时 {duration}
   return t('workflow.tasks.timeline.durationCost', { duration: formatted })
 }
 
@@ -199,22 +206,27 @@ function buildActorSegments(
   const comments: Array<{ actor: string; comment: string }> = []
   const normalizedType = (exec.nodeType || '').toUpperCase()
   const normalizedStatus = (exec.status || '').toUpperCase()
+  // 、
   const sep = t('workflow.tasks.timeline.listSeparator')
 
   if (normalizedType === 'START') {
     const pendingTask = matchedTasks.find((task) => task.status === 'PENDING')
     const handledTask = matchedTasks.find((task) => task.status === 'APPROVED')
     if (normalizedStatus === 'WAITING' && pendingTask) {
+      // 当前待办：{names}
       segments.push(t('workflow.tasks.timeline.currentPending', { names: pendingTask.assigneeName || starterName || '-' }))
     } else if (handledTask) {
+      // 重新提交：{name}
       segments.push(t('workflow.tasks.timeline.resubmittedBy', { name: handledTask.assigneeName || starterName || '-' }))
       if (handledTask.comment?.trim()) {
         comments.push({
+          // 发起人
           actor: handledTask.assigneeName || starterName || t('workflow.tasks.timeline.starterFallback'),
           comment: handledTask.comment.trim()
         })
       }
     } else if (starterName) {
+      // 发起人：{name}
       segments.push(t('workflow.tasks.timeline.starterLabel', { name: starterName }))
     }
     return { segments, comments }
@@ -244,6 +256,7 @@ function buildActorSegments(
     if (handledTasks.length > 0) {
       const handledSummary = handledTasks
         .map((task) =>
+          // {name}（{status}）
           t('workflow.tasks.timeline.handledItem', {
             name: task.assigneeName,
             status: getWorkflowStatusLabel(task.status)
@@ -252,7 +265,9 @@ function buildActorSegments(
         .join(sep)
       segments.push(
         pendingNames.length > 0
+          // 已处理：{summary}
           ? t('workflow.tasks.timeline.handledBy', { summary: handledSummary })
+          // 实际处理人：{summary}
           : t('workflow.tasks.timeline.actualHandler', { summary: handledSummary })
       )
       for (const task of handledTasks) {
@@ -262,9 +277,11 @@ function buildActorSegments(
       }
     }
     if (pendingNames.length > 0) {
+      // 当前待办：{names}
       segments.push(t('workflow.tasks.timeline.currentPending', { names: pendingNames.join(sep) }))
     }
     if (waitingTurnNames.length > 0) {
+      // 待轮到：{names}
       segments.push(t('workflow.tasks.timeline.waitingTurn', { names: waitingTurnNames.join(sep) }))
     }
     return { segments, comments }
@@ -276,8 +293,10 @@ function buildActorSegments(
       : []
     const ccCount = typeof outputObj.ccCount === 'number' ? outputObj.ccCount : ccNames.length
     if (ccNames.length > 0) {
+      // 抄送对象：{names}
       segments.push(t('workflow.tasks.timeline.ccTargets', { names: ccNames.join(sep) }))
     } else if (ccCount > 0) {
+      // 已抄送 {count} 人
       segments.push(t('workflow.tasks.timeline.ccCount', { count: ccCount }))
     }
   }
@@ -293,6 +312,7 @@ function buildProgressHint(
   const normalizedStatus = (exec.status || '').toUpperCase()
   if (nodeMeta.isParallelFork) {
     const branchCount = typeof outputObj.branchCount === 'number' ? outputObj.branchCount : 0
+    // 同时派发 {count} 条并行分支
     return branchCount > 0 ? t('workflow.tasks.timeline.parallelForkHint', { count: branchCount }) : ''
   }
   if (nodeMeta.isParallelJoin) {
@@ -300,8 +320,10 @@ function buildProgressHint(
     const required = typeof outputObj.requiredBranches === 'number' ? outputObj.requiredBranches : null
     if (arrived !== null && required !== null && required > 0) {
       if (normalizedStatus === 'WAITING_JOIN') {
+        // 汇聚进度：已到达 {arrived} / {required} 条分支，等待其余分支完成
         return t('workflow.tasks.timeline.parallelJoinWaiting', { arrived, required })
       }
+      // 已汇聚 {arrived} / {required} 条分支
       return t('workflow.tasks.timeline.parallelJoinDone', { arrived, required })
     }
   }
@@ -385,6 +407,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 
         <div v-if="row.comments.length > 0" class="exec-card__comments">
           <div v-for="(item, idx) in row.comments" :key="idx" class="comment-row">
+            <!-- ： -->
             <span class="comment-actor">{{ item.actor }}{{ t('workflow.tasks.timeline.colon') }}</span>
             <span>{{ item.comment }}</span>
           </div>
@@ -397,9 +420,11 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
             class="change-audit-box"
           >
             <div class="change-audit-box__title">
+              <!-- 表单修改留痕 · {operator}（{time}） -->
               {{ t('workflow.tasks.timeline.formChangeAuditTitle', { operator: entry.operatorName, time: formatDateTime(entry.handledAt) }) }}
             </div>
             <div v-for="(chg, cIdx) in entry.changes" :key="cIdx" class="change-audit-row">
+              <!-- ： -->
               <span class="change-field">{{ chg.label || chg.field }}{{ t('workflow.tasks.timeline.colon') }}</span>
               <span class="change-old">{{ formatChangeVal(chg.oldValue) }}</span>
               <span class="change-arrow">→</span>

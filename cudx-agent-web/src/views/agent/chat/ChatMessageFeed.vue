@@ -17,17 +17,22 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
   const hasThinking = Boolean(item.thinkingContent && item.thinkingContent.trim())
   const stepCount = item.thoughtSteps?.length || 0
   if (item.thinkingStatus === 'error') {
+    // 处理出现异常
     return t('agent.chat.thinkingError')
   }
   if (item.thinkingStatus === 'thinking' || item.thinkingStatus === 'start') {
+    // 深度思考中... / 正在调度与处理...
     return hasThinking ? t('agent.chat.thinkingDeep') : t('agent.chat.thinkingDispatching')
   }
   if (hasThinking && stepCount > 0) {
+    // 已深度思考 · {count} 个执行步骤
     return t('agent.chat.thoughtWithSteps', { count: stepCount })
   }
   if (hasThinking) {
+    // 已深度思考
     return t('agent.chat.thoughtDone')
   }
+  // 执行过程 · {count} 步
   return t('agent.chat.execSteps', { count: stepCount })
 }
 </script>
@@ -89,6 +94,7 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
           v-if="item.role === 'assistant' && item.citations && item.citations.length > 0"
           class="citation-list"
         >
+          <!-- 参考来源（{count}） -->
           <div class="citation-header">{{ t('agent.chat.citationsHeader', { count: item.citations.length }) }}</div>
           <div class="citation-grid">
             <a

@@ -27,10 +27,12 @@ export function useClipboard(options: UseClipboardOptions = {}) {
   ): Promise<boolean> {
     const raw = toValue(source)
     if (!raw || raw === 'N/A') return false
+    // 内容
     const effectiveLabel = label || i18n.global.t('common.content')
 
     if (!isSupported.value) {
       if (notify) {
+        // 当前浏览器不支持自动复制，请手动选中复制
         ElMessage.warning(i18n.global.t('common.copyUnsupported'))
       }
       return false
@@ -39,11 +41,13 @@ export function useClipboard(options: UseClipboardOptions = {}) {
     try {
       await rawCopy(raw)
       if (notify) {
+        // 已复制{label}
         ElMessage.success(i18n.global.t('common.copiedWithLabel', { label: effectiveLabel }))
       }
       return true
     } catch {
       if (notify) {
+        // 当前浏览器不支持自动复制，请手动选中复制
         ElMessage.warning(i18n.global.t('common.copyUnsupported'))
       }
       return false
