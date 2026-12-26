@@ -70,8 +70,9 @@ flowchart LR
 | **[FlagEmbedding C-MTEB](https://github.com/FlagOpen/FlagEmbedding/tree/master/C_MTEB)**（中文 8 大垂类） | **95.78 / S+** | `NDCG@10=92.66%`、`Hit@5=97.50%`、OOD 100% 拒识 |
 | **[IAAR-Shanghai CRUD-RAG](https://github.com/IAAR-Shanghai/CRUD_RAG)**（新闻多跳 + CRUD） | **99.12 / S+** | `NDCG@10=99.40%`、`Hit@1=99.17%`、多跳 `Full-Recall@10=100%` |
 | **CRUD-RAG 5K 强干扰扩容实测**（5,000 篇 / 8,690 切片） | **切片级归因复测** | `Hit@1=100%`、`MRR@10=1.0000`、`Recall@10=98.00%`、`NDCG@10=97.25%`、`P50=901ms`（两阶段词法检索提速 7.5×） |
+| **C-MTEB 50K 大规模压测**（50,000 篇 / 56,936 切片） | **48× 强干扰实测** | `Full+Rerank` `NDCG@10=75.81%`、`Recall@10=83.65%`、`DuRetrieval=96.38%`、`P50=621~684ms`（HNSW 均耗时 `39~50ms`） |
 
-> 完整消融实验、5 万切片 HNSW 扩容与 GPU 精排并发压测数据见 [RAG 综合评测报告（V2）](docs/RAG_EVALUATION_REPORT_V2.md)。
+> 完整 50K 大规模压测分析见 [RAG 评测报告（V4）](docs/RAG_EVALUATION_REPORT_V4.md)；万级扩容、Top-20 错误归因与延迟优化见 [RAG 评测报告（V3）](docs/RAG_EVALUATION_REPORT_V3.md)；三大公开基准消融与 GPU 并发压测见 [RAG 综合评测报告（V2）](docs/RAG_EVALUATION_REPORT_V2.md)。
 
 ---
 
@@ -120,7 +121,9 @@ cd cudx-agent-web && pnpm install && pnpm run dev
 | :--- | :--- |
 | [DEVELOPMENT_STANDARDS.md](docs/DEVELOPMENT_STANDARDS.md) / [AGENTS.md](AGENTS.md) | 前后端研发规范、架构红线、测试门禁与 AI 协作约束 |
 | [RAG_LEARNING_GUIDE.md](docs/RAG_LEARNING_GUIDE.md) | RAG 架构原理、算法设计与源码阅读指南 |
-| [RAG_EVALUATION_REPORT_V2.md](docs/RAG_EVALUATION_REPORT_V2.md) | 三大权威基准评测与生产级专项压测报告 |
+| [RAG_EVALUATION_REPORT_V4.md](docs/RAG_EVALUATION_REPORT_V4.md) | C-MTEB 50K（56,936 切片）大规模强干扰压测、OOD 阈值水位与延迟扩展性报告（V4） |
+| [RAG_EVALUATION_REPORT_V3.md](docs/RAG_EVALUATION_REPORT_V3.md) | 万级扩容、Top-20 错误归因、多样性重排与两阶段词法延迟优化评测报告（V3） |
+| [RAG_EVALUATION_REPORT_V2.md](docs/RAG_EVALUATION_REPORT_V2.md) | 三大权威基准复测与生产级专项压测报告（V2） |
 | [ENTERPRISE_ROADMAP.md](docs/ENTERPRISE_ROADMAP.md) | 现阶段差距分析与企业级演进路线（Wave 1 ~ Wave 4） |
 | [deploy/README.md](deploy/README.md) | 本地 / Quickstart / SIT 部署架构、端口清单与增量 SQL 同步说明 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) / [SECURITY.md](SECURITY.md) | 贡献指南与安全漏洞披露策略 |
