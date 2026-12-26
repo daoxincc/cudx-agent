@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { systemApi, type OrgTreeNode } from '@/api/system'
 import { showApiError } from '@/utils/http'
@@ -15,6 +16,7 @@ const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
 
+const { t } = useI18n()
 const visible = ref(false)
 const saving = ref(false)
 const isEdit = ref(false)
@@ -101,11 +103,11 @@ function openEdit(row: OrgTreeNode) {
 
 async function handleSubmit() {
   if (!isEdit.value && !form.orgCode.trim()) {
-    ElMessage.warning('请填写机构编码')
+    ElMessage.warning(t('system.org.orgCodeRequired'))
     return
   }
   if (!form.orgName.trim()) {
-    ElMessage.warning('请填写机构名称')
+    ElMessage.warning(t('system.org.orgNameRequired'))
     return
   }
 
@@ -124,15 +126,15 @@ async function handleSubmit() {
     }
     if (isEdit.value && editingId.value) {
       await systemApi.updateOrg(editingId.value, payload)
-      ElMessage.success('组织机构已更新')
+      ElMessage.success(t('system.org.updateSuccess'))
     } else {
       await systemApi.createOrg(payload)
-      ElMessage.success('组织机构已创建')
+      ElMessage.success(t('system.org.createSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (err: any) {
-    showApiError(err, '保存失败')
+    showApiError(err, t('system.org.saveFailed'))
   } finally {
     saving.value = false
   }
@@ -144,12 +146,12 @@ defineExpose({ openCreate, openEdit })
 <template>
   <CudxDialog
     v-model="visible"
-    :title="isEdit ? '编辑组织机构' : '新增组织机构'"
+    :title="isEdit ? t('system.org.editTitle') : t('system.org.createTitle')"
     width="640px"
     destroy-on-close
   >
     <el-form :model="form" label-width="100px">
-      <el-form-item label="上级机构">
+      <el-form-item :label="t('system.org.parentOrg')">
         <el-tree-select
           v-model="form.parentId"
           :data="parentTreeOptions"
@@ -157,63 +159,63 @@ defineExpose({ openCreate, openEdit })
           clearable
           filterable
           default-expand-all
-          placeholder="留空表示为一级顶级机构"
+          :placeholder="t('system.org.parentPlaceholder')"
           style="width: 100%"
         />
       </el-form-item>
 
       <div class="form-grid-2">
-        <el-form-item label="机构编码" required>
+        <el-form-item :label="t('system.org.orgCode')" required>
           <el-input
             v-model="form.orgCode"
             :disabled="isEdit"
-            placeholder="如 CUDX_RD_BE"
+            :placeholder="t('system.org.orgCodePlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="机构名称" required>
-          <el-input v-model="form.orgName" placeholder="如 后端研发部" />
+        <el-form-item :label="t('system.org.orgName')" required>
+          <el-input v-model="form.orgName" :placeholder="t('system.org.orgNamePlaceholder')" />
         </el-form-item>
       </div>
 
       <div class="form-grid-2">
-        <el-form-item label="负责人">
+        <el-form-item :label="t('system.org.leader')">
           <BizUserSelector
             v-model="form.leaderId"
             :initial-label="form.leaderName"
-            placeholder="请选择机构负责人"
+            :placeholder="t('system.org.leaderPlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="联系电话">
-          <el-input v-model="form.phone" placeholder="如 010-88880001" />
+        <el-form-item :label="t('system.org.phone')">
+          <el-input v-model="form.phone" :placeholder="t('system.org.phonePlaceholder')" />
         </el-form-item>
       </div>
 
       <div class="form-grid-2">
-        <el-form-item label="联系邮箱">
-          <el-input v-model="form.email" placeholder="如 dept@cudx.local" />
+        <el-form-item :label="t('system.org.email')">
+          <el-input v-model="form.email" :placeholder="t('system.org.emailPlaceholder')" />
         </el-form-item>
-        <el-form-item label="排序号">
+        <el-form-item :label="t('system.org.sortOrderLabel')">
           <el-input-number v-model="form.sortOrder" :min="0" :max="9999" style="width: 100%" />
         </el-form-item>
       </div>
 
-      <el-form-item label="状态">
+      <el-form-item :label="t('common.status')">
         <BizDictRadio v-model="form.status" code="sys_common_status" />
       </el-form-item>
 
-      <el-form-item label="备注">
+      <el-form-item :label="t('common.remark')">
         <el-input
           v-model="form.remark"
           type="textarea"
           :rows="2"
-          placeholder="机构职责或补充说明（可选）"
+          :placeholder="t('system.org.remarkPlaceholder')"
         />
       </el-form-item>
     </el-form>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="handleSubmit">保存</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Document, RefreshLeft } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
@@ -25,6 +26,8 @@ const emit = defineEmits<{
   (e: 'reviewed', detail: RagEvalResultDetail): void
 }>()
 
+const { t } = useI18n()
+
 const visible = computed({
   get: () => props.modelValue,
   set: (v: boolean) => emit('update:modelValue', v)
@@ -38,10 +41,10 @@ const pendingLabels = reactive<Record<string, number | null>>({})
 
 function openDocChunks(docId?: string | null, docName?: string | null, chunkId?: string | null) {
   if (!docId) {
-    ElMessage.warning('该记录未关联文档 ID，无法加载切片')
+    ElMessage.warning(t('knowledge.eval.noDocIdWarning'))
     return
   }
-  chunkDrawerRef.value?.openByDocId(docId, docName || '文档', chunkId)
+  chunkDrawerRef.value?.openByDocId(docId, docName || t('knowledge.eval.defaultDocName'), chunkId)
 }
 
 const reviewForm = reactive({
@@ -72,7 +75,7 @@ async function loadDetail(id: string) {
       delete pendingLabels[key]
     }
   } catch (err) {
-    showApiError(err, '加载单条 Query 归因详情失败')
+    showApiError(err, t('knowledge.eval.loadResultDetailFailed'))
   } finally {
     loading.value = false
   }
@@ -138,12 +141,12 @@ async function handleSaveReview() {
     }
     ElMessage.success(
       updated.syncedToDataset
-        ? '复核已保存，指标已重算并同步回写评测集标注'
-        : '复核已保存，本条与本轮汇总指标已实时重算'
+        ? t('knowledge.eval.reviewSavedSynced')
+        : t('knowledge.eval.reviewSavedOnly')
     )
     emit('reviewed', updated)
   } catch (err) {
-    showApiError(err, '保存复核与改标失败')
+    showApiError(err, t('knowledge.eval.saveReviewFailed'))
   } finally {
     saving.value = false
   }
@@ -151,54 +154,62 @@ async function handleSaveReview() {
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" title="Query 检索全链路归因透视" size="84%">
+  <CudxDrawer v-model="visible" :title="t('knowledge.eval.resultDrawerTitle')" size="84%">
     <div v-loading="loading" class="result-drawer">
       <template v-if="detail">
         <!-- 顶部 Query 概览与核心指标 -->
         <div class="query-header">
           <div class="query-title-row">
-            <el-tag v-if="detail.ood" type="warning" size="small">域外拒答题</el-tag>
-            <el-tag v-else type="info" size="small">常规检索题</el-tag>
+            <el-tag v-if="detail.ood" type="warning" size="small">{{ t('knowledge.eval.oodQueryOption') }}</el-tag>
+            <el-tag v-else type="info" size="small">{{ t('knowledge.eval.normalQueryOption') }}</el-tag>
             <span class="query-text">{{ detail.queryText }}</span>
           </div>
           <div class="query-meta-row">
-            <span>系统归因：<BizDictTag code="rag_eval_error_type" :value="detail.autoErrorType" /></span>
+            <span>{{ t('knowledge.eval.autoErrorLabel') }}<BizDictTag code="rag_eval_error_type" :value="detail.autoErrorType" /></span>
             <span v-if="detail.humanErrorType">
-              人工归因：<BizDictTag code="rag_eval_error_type" :value="detail.humanErrorType" />
+              {{ t('knowledge.eval.humanErrorLabel') }}<BizDictTag code="rag_eval_error_type" :value="detail.humanErrorType" />
             </span>
-            <span v-if="!detail.ood">Hit@1：<strong>{{ (detail.hitAt1 * 100).toFixed(0) }}%</strong></span>
-            <span v-if="!detail.ood">Recall@10：<strong>{{ (detail.recallAt10 * 100).toFixed(1) }}%</strong></span>
-            <span v-if="!detail.ood">MRR@10：<strong>{{ (detail.mrrAt10 * 100).toFixed(1) }}%</strong></span>
+            <span v-if="!detail.ood">Hit@1: <strong>{{ (detail.hitAt1 * 100).toFixed(0) }}%</strong></span>
+            <span v-if="!detail.ood">Recall@10: <strong>{{ (detail.recallAt10 * 100).toFixed(1) }}%</strong></span>
+            <span v-if="!detail.ood">MRR@10: <strong>{{ (detail.mrrAt10 * 100).toFixed(1) }}%</strong></span>
             <span v-else>
-              拒答结果：
+              {{ t('knowledge.eval.oodRejectResultLabel') }}
               <el-tag :type="detail.oodRejected ? 'success' : 'danger'" size="small">
-                {{ detail.oodRejected ? '成功拒答' : '误召回' }}
+                {{ detail.oodRejected ? t('knowledge.eval.oodRejectedSuccess') : t('knowledge.eval.oodFalseRecall') }}
               </el-tag>
             </span>
-            <span>耗时：<strong>{{ formatDuration(detail.latencyMs) }}</strong></span>
+            <span>{{ t('knowledge.eval.latencyLabel') }}<strong>{{ formatDuration(detail.latencyMs) }}</strong></span>
           </div>
         </div>
 
         <!-- Gold 正例全链路阶段追踪条 -->
         <div v-if="!detail.ood && detail.goldTrace.length > 0" class="gold-trace-box">
-          <div class="section-title">标注正例（Gold）全链路去向追踪</div>
+          <div class="section-title">{{ t('knowledge.eval.goldTraceTitle') }}</div>
           <div class="gold-list">
             <div v-for="g in detail.goldTrace" :key="g.goldKey" class="gold-item">
               <span class="gold-name" :title="g.docName || g.goldKey">{{ g.docName || g.goldKey }}</span>
               <span class="stage-pill" :class="{ hit: g.vectorRank !== null }">
-                向量路：{{ fmtRankScore(g.vectorRank, g.vectorScore) }}
+                {{ t('knowledge.eval.stageVector', { val: fmtRankScore(g.vectorRank, g.vectorScore) }) }}
               </span>
               <span class="stage-pill" :class="{ hit: g.lexicalRank !== null }">
-                词法路：{{ fmtRankScore(g.lexicalRank, g.lexicalScore) }}
+                {{ t('knowledge.eval.stageLexical', { val: fmtRankScore(g.lexicalRank, g.lexicalScore) }) }}
               </span>
               <span class="stage-pill" :class="{ hit: g.fusedRank !== null }">
-                融合后：{{ fmtRankScore(g.fusedRank, g.fusedScore) }}
+                {{ t('knowledge.eval.stageFused', { val: fmtRankScore(g.fusedRank, g.fusedScore) }) }}
               </span>
               <span class="stage-pill" :class="{ hit: g.finalRank !== null }">
-                精排后：{{ fmtRankScore(g.finalRank, g.rerankScore) }}
+                {{ t('knowledge.eval.stageFinal', { val: fmtRankScore(g.finalRank, g.rerankScore) }) }}
               </span>
               <el-tag size="small" :type="g.inFinalTopK ? 'success' : g.passedThreshold ? 'warning' : 'danger'">
-                {{ g.inFinalTopK ? '进入 Top-K' : g.passedThreshold ? '未进 Top-K' : g.finalRank ? '阈值过滤' : '未进候选池' }}
+                {{
+                  g.inFinalTopK
+                    ? t('knowledge.eval.goldInTopK')
+                    : g.passedThreshold
+                      ? t('knowledge.eval.goldNotInTopK')
+                      : g.finalRank
+                        ? t('knowledge.eval.goldThresholdFiltered')
+                        : t('knowledge.eval.goldNotInCandidates')
+                }}
               </el-tag>
               <el-button
                 v-if="g.docId"
@@ -208,7 +219,7 @@ async function handleSaveReview() {
                 :icon="Document"
                 @click="openDocChunks(g.docId, g.docName || g.goldKey)"
               >
-                查看切片
+                {{ t('knowledge.base.viewChunksBtn') }}
               </el-button>
             </div>
           </div>
@@ -217,25 +228,29 @@ async function handleSaveReview() {
         <!-- Top-20 候选全链路打分透视表 -->
         <div class="candidates-section">
           <div class="section-header">
-            <span class="section-title">Top-{{ detail.topCandidates.length }} 候选全链路打分与相关性标注</span>
-            <span v-if="modifiedCount > 0" class="pending-tip">已暂存 {{ modifiedCount }} 条改标，点击下方保存生效</span>
+            <span class="section-title">{{ t('knowledge.eval.candidatesTitle', { count: detail.topCandidates.length }) }}</span>
+            <span v-if="modifiedCount > 0" class="pending-tip">
+              {{ t('knowledge.eval.pendingLabelTip', { count: modifiedCount }) }}
+            </span>
           </div>
           <div class="table-wrap">
             <el-table :data="detail.topCandidates" border height="100%" row-key="chunkId">
               <el-table-column type="expand">
                 <template #default="{ row }">
                   <div class="snippet-expand">
-                    <div v-if="row.headingPath" class="expand-heading">章节路径：{{ row.headingPath }}</div>
+                    <div v-if="row.headingPath" class="expand-heading">
+                      {{ t('knowledge.eval.headingPathLabel', { path: row.headingPath }) }}
+                    </div>
                     <pre class="expand-body">{{ row.snippet }}</pre>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="排名" width="66" align="center">
+              <el-table-column :label="t('knowledge.eval.colRank')" width="66" align="center">
                 <template #default="{ row }">
                   <strong>#{{ row.finalRank }}</strong>
                 </template>
               </el-table-column>
-              <el-table-column label="文档与切片摘要" min-width="260">
+              <el-table-column :label="t('knowledge.eval.colDocChunkSummary')" min-width="260">
                 <template #default="{ row }">
                   <div class="doc-cell">
                     <div class="doc-head-row">
@@ -249,33 +264,33 @@ async function handleSaveReview() {
                         :icon="Document"
                         @click="openDocChunks(row.docId, row.docName, row.chunkId)"
                       >
-                        查看切片
+                        {{ t('knowledge.base.viewChunksBtn') }}
                       </el-button>
                     </div>
                     <div class="doc-snippet">{{ row.snippet }}</div>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="向量分(排)" width="126" align="center">
+              <el-table-column :label="t('knowledge.eval.colVectorScoreRank')" width="126" align="center">
                 <template #default="{ row }">{{ fmtRankScore(row.vectorRank, row.vectorScore) }}</template>
               </el-table-column>
-              <el-table-column label="词法分(排)" width="126" align="center">
+              <el-table-column :label="t('knowledge.eval.colLexicalScoreRank')" width="126" align="center">
                 <template #default="{ row }">{{ fmtRankScore(row.lexicalRank, row.lexicalScore) }}</template>
               </el-table-column>
-              <el-table-column label="融合分(排)" width="126" align="center">
+              <el-table-column :label="t('knowledge.eval.colFusedScoreRank')" width="126" align="center">
                 <template #default="{ row }">{{ fmtRankScore(row.fusedRank, row.fusedScore) }}</template>
               </el-table-column>
-              <el-table-column label="Rerank 分" width="96" align="center">
+              <el-table-column :label="t('knowledge.eval.colRerankScore')" width="96" align="center">
                 <template #default="{ row }">{{ fmtScore(row.rerankScore) }}</template>
               </el-table-column>
-              <el-table-column label="状态" width="96" align="center">
+              <el-table-column :label="t('common.status')" width="96" align="center">
                 <template #default="{ row }">
                   <el-tag v-if="row.inFinalTopK" size="small" type="success">Top-K</el-tag>
                   <el-tag v-else-if="row.passedThreshold" size="small" type="info">Top-N</el-tag>
-                  <el-tag v-else size="small" type="warning">阈值过滤</el-tag>
+                  <el-tag v-else size="small" type="warning">{{ t('knowledge.eval.thresholdFilteredTag') }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="相关性标签" width="160" align="center" fixed="right">
+              <el-table-column :label="t('knowledge.eval.colRelevanceLabel')" width="160" align="center" fixed="right">
                 <template #default="{ row }">
                   <div class="label-cell">
                     <el-tag
@@ -283,7 +298,7 @@ async function handleSaveReview() {
                       :type="getEffectiveLabel(row) === 1 ? 'success' : 'info'"
                       :effect="isModified(row) ? 'dark' : 'light'"
                     >
-                      {{ getEffectiveLabel(row) === 1 ? '正例 (1)' : '负例 (0)' }}
+                      {{ getEffectiveLabel(row) === 1 ? t('knowledge.eval.positiveLabel') : t('knowledge.eval.negativeLabel') }}
                     </el-tag>
                     <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
                       <el-button
@@ -294,7 +309,7 @@ async function handleSaveReview() {
                         :icon="Check"
                         @click="toggleRelevance(row, 1)"
                       >
-                        标正例
+                        {{ t('knowledge.eval.markPositiveBtn') }}
                       </el-button>
                       <el-button
                         v-else
@@ -304,7 +319,7 @@ async function handleSaveReview() {
                         :icon="RefreshLeft"
                         @click="toggleRelevance(row, 0)"
                       >
-                        标负例
+                        {{ t('knowledge.eval.markNegativeBtn') }}
                       </el-button>
                       <el-button
                         v-if="row.humanRelevanceLabel !== null || isModified(row)"
@@ -314,7 +329,7 @@ async function handleSaveReview() {
                         :icon="RefreshLeft"
                         @click="resetLabel(row)"
                       >
-                        还原
+                        {{ t('knowledge.eval.restoreLabelBtn') }}
                       </el-button>
                     </AuthPermission>
                   </div>
@@ -329,24 +344,24 @@ async function handleSaveReview() {
           <div class="review-footer">
             <el-form :model="reviewForm" label-width="110px" label-position="right" class="review-form">
               <div class="review-grid">
-                <el-form-item label="人工归因结论">
+                <el-form-item :label="t('knowledge.eval.humanErrorConclusionLabel')">
                   <BizDictSelect
                     v-model="reviewForm.humanErrorType"
                     code="rag_eval_error_type"
-                    placeholder="留空则沿用系统自动归因"
+                    :placeholder="t('knowledge.eval.humanErrorPlaceholder')"
                     clearable
                   />
                 </el-form-item>
-                <el-form-item label="复核分析备注">
-                  <el-input v-model="reviewForm.humanNote" placeholder="记录定位结论（如：切分跨段、漏标正例等）" />
+                <el-form-item :label="t('knowledge.eval.humanNoteLabel')">
+                  <el-input v-model="reviewForm.humanNote" :placeholder="t('knowledge.eval.humanNotePlaceholder')" />
                 </el-form-item>
               </div>
               <div class="review-actions">
                 <el-checkbox v-if="!detail.ood" v-model="reviewForm.syncToDataset">
-                  同步回写至评测集标注（默认仅在当前实验生效）
+                  {{ t('knowledge.eval.syncToDatasetCheckbox') }}
                 </el-checkbox>
                 <el-button type="primary" :loading="saving" @click="handleSaveReview">
-                  保存复核并重算指标
+                  {{ t('knowledge.eval.saveReviewBtn') }}
                 </el-button>
               </div>
             </el-form>

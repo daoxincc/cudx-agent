@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Close, Plus, Switch } from '@element-plus/icons-vue'
 import {
@@ -42,6 +43,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   handled: []
 }>()
+
+const { t } = useI18n()
 
 const visible = shallowRef(false)
 const loading = shallowRef(false)
@@ -95,7 +98,7 @@ const returnableNodes = computed<ReturnableNodeItem[]>(() => {
 
   if (strategy === 'START') {
     return startNode
-      ? [{ nodeId: startNode.id, nodeName: startNode.label || '开始', nodeType: 'START' }]
+      ? [{ nodeId: startNode.id, nodeName: startNode.label || t('workflow.definitions.nodeLabels.START'), nodeType: 'START' }]
       : []
   }
 
@@ -110,7 +113,7 @@ const returnableNodes = computed<ReturnableNodeItem[]>(() => {
     }
     if (prev) return [prev]
     return startNode
-      ? [{ nodeId: startNode.id, nodeName: startNode.label || '开始', nodeType: 'START' }]
+      ? [{ nodeId: startNode.id, nodeName: startNode.label || t('workflow.definitions.nodeLabels.START'), nodeType: 'START' }]
       : []
   }
 
@@ -165,12 +168,16 @@ async function handleRetryListenerLog(logItem: WorkflowListenerLog) {
       listenerLogs.value.splice(idx, 1, updated)
     }
     if (updated.status === 'SUCCESS') {
-      ElMessage.success(`监听重试成功（耗时 ${updated.durationMs}ms）`)
+      ElMessage.success(t('workflow.tasks.detail.listenerRetrySuccess', { ms: updated.durationMs }))
     } else {
-      ElMessage.warning(`监听重试仍失败：${updated.errorMessage || '未知错误'}`)
+      ElMessage.warning(
+        t('workflow.tasks.detail.listenerRetryFailed', {
+          error: updated.errorMessage || t('workflow.tasks.detail.unknownError')
+        })
+      )
     }
   } catch (err: unknown) {
-    showApiError(err, '重试监听失败')
+    showApiError(err, t('workflow.tasks.detail.retryListenerFailed'))
   } finally {
     retryingListenerId.value = null
   }
@@ -211,7 +218,7 @@ async function open(instanceId: string, task?: WorkflowTask) {
     }
     Object.assign(editableFormData, buildInitialFormData(formSchema.value, rawData))
   } catch (err: unknown) {
-    showApiError(err, '加载流程详情失败')
+    showApiError(err, t('workflow.tasks.detail.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -222,7 +229,7 @@ async function handleApprove() {
   if (hasEditableFields.value) {
     const valid = await formRendererRef.value?.validate()
     if (valid === false) {
-      ElMessage.warning('请先修正当前节点可修改表单字段的校验错误')
+      ElMessage.warning(t('workflow.tasks.detail.fixEditableFormErrors'))
       return
     }
   }
@@ -233,11 +240,11 @@ async function handleApprove() {
       comment: comment.value.trim(),
       formData: hasEditableFields.value ? { ...editableFormData } : undefined
     })
-    ElMessage.success(isStartNodeTask.value ? '已修改并重新提交流程' : '已同意并推进流程')
+    ElMessage.success(isStartNodeTask.value ? t('workflow.tasks.detail.resubmitSuccess') : t('workflow.tasks.detail.approveSuccess'))
     visible.value = false
     emit('handled')
   } catch (err: unknown) {
-    showApiError(err, isStartNodeTask.value ? '重新提交失败' : '审批提交失败')
+    showApiError(err, isStartNodeTask.value ? t('workflow.tasks.detail.resubmitFailed') : t('workflow.tasks.detail.approveFailed'))
   } finally {
     submitting.value = false
   }
@@ -254,34 +261,34 @@ defineExpose({ open })
 <template>
   <CudxDrawer
     v-model="visible"
-    :title="detail?.instance?.title || '流程实例详情'"
+    :title="detail?.instance?.title || t('workflow.tasks.detail.defaultTitle')"
     size="920px"
   >
     <div v-loading="loading" class="detail-container">
       <template v-if="detail">
         <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="流程名称">
+          <el-descriptions-item :label="t('workflow.tasks.detail.flowName')">
             {{ detail.instance.flowName }} (v{{ detail.instance.version }})
           </el-descriptions-item>
-          <el-descriptions-item label="当前状态">
+          <el-descriptions-item :label="t('workflow.tasks.detail.currentStatus')">
             <el-tag :type="getWorkflowStatusTagType(detail.instance.status)" size="small">
               {{ getWorkflowStatusLabel(detail.instance.status) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ detail.instance.starterName }}</el-descriptions-item>
-          <el-descriptions-item label="发起时间">{{ formatDateTime(detail.instance.startedAt) }}</el-descriptions-item>
-          <el-descriptions-item v-if="detail.instance.errorMessage" label="说明 / 原因" :span="2">
+          <el-descriptions-item :label="t('workflow.tasks.detail.starter')">{{ detail.instance.starterName }}</el-descriptions-item>
+          <el-descriptions-item :label="t('workflow.tasks.detail.startedAt')">{{ formatDateTime(detail.instance.startedAt) }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.instance.errorMessage" :label="t('workflow.tasks.detail.errorReason')" :span="2">
             <span class="error-text">{{ detail.instance.errorMessage }}</span>
           </el-descriptions-item>
         </el-descriptions>
 
         <div class="section-header">
-          <span class="section-title">申请表单</span>
+          <span class="section-title">{{ t('workflow.tasks.detail.applicationForm') }}</span>
           <el-tag v-if="isPendingTask && isStartNodeTask" type="warning" size="small" effect="light">
-            当前流程已被驳回，请修改申请表单后重新提交
+            {{ t('workflow.tasks.detail.rejectedResubmitTip') }}
           </el-tag>
           <el-tag v-else-if="hasEditableFields" type="primary" size="small" effect="light">
-            当前审批节点包含可修改字段，提交审批时将同步保存并记录变更
+            {{ t('workflow.tasks.detail.editableFieldsTip') }}
           </el-tag>
         </div>
 
@@ -305,13 +312,13 @@ defineExpose({ open })
             {{ val }}
           </el-descriptions-item>
         </el-descriptions>
-        <el-empty v-else description="无表单字段" :image-size="48" />
+        <el-empty v-else :description="t('workflow.tasks.detail.noFormFields')" :image-size="48" />
 
-        <div class="section-title">流程实时状态图</div>
+        <div class="section-title">{{ t('workflow.tasks.detail.statusGraphTitle') }}</div>
         <WorkflowStatusGraph :graph-json="detail.graphJson" :executions="detail.executions" />
 
         <div class="section-title">
-          {{ props.showExecutionJson ? '节点执行轨迹（含输出 JSON 与表单修改留痕）' : '节点执行轨迹' }}
+          {{ props.showExecutionJson ? t('workflow.tasks.detail.timelineWithJsonTitle') : t('workflow.tasks.detail.timelineTitle') }}
         </div>
         <InstanceExecutionTimeline
           :executions="detail.executions"
@@ -322,24 +329,24 @@ defineExpose({ open })
         />
 
         <template v-if="detail.tasks.length > 0">
-          <div class="section-title">人工审批记录</div>
+          <div class="section-title">{{ t('workflow.tasks.detail.approvalRecordsTitle') }}</div>
           <div v-for="task in detail.tasks" :key="task.id" class="task-row">
             <div class="task-row__main">
               <strong>{{ task.nodeName }}</strong>
-              <span>审批人：{{ task.assigneeName }}</span>
+              <span>{{ t('workflow.tasks.detail.approver', { name: task.assigneeName }) }}</span>
               <el-tag :type="getWorkflowStatusTagType(task.status)" size="small">
                 {{ getWorkflowStatusLabel(task.status) }}
               </el-tag>
               <span v-if="task.handledAt" class="task-row__time">
-                处理时间：{{ formatDateTime(task.handledAt) }}
+                {{ t('workflow.tasks.detail.handledAt', { time: formatDateTime(task.handledAt) }) }}
               </span>
             </div>
-            <div v-if="task.comment" class="task-row__comment">意见：{{ task.comment }}</div>
+            <div v-if="task.comment" class="task-row__comment">{{ t('workflow.tasks.detail.commentPrefix', { comment: task.comment }) }}</div>
           </div>
         </template>
 
         <template v-if="props.showExecutionJson && listenerLogs.length > 0">
-          <div class="section-title">业务监听执行记录</div>
+          <div class="section-title">{{ t('workflow.tasks.detail.listenerLogsTitle') }}</div>
           <InstanceListenerLogs
             :logs="listenerLogs"
             :retrying-id="retryingListenerId"
@@ -348,12 +355,12 @@ defineExpose({ open })
         </template>
 
         <template v-if="isPendingTask">
-          <div class="section-title">{{ isStartNodeTask ? '重新提交说明' : '审批意见' }}</div>
+          <div class="section-title">{{ isStartNodeTask ? t('workflow.tasks.detail.resubmitCommentTitle') : t('workflow.tasks.detail.approvalCommentTitle') }}</div>
           <el-input
             v-model="comment"
             type="textarea"
             :rows="3"
-            :placeholder="isStartNodeTask ? '请输入本次修改说明（选填）' : '请输入审批意见（驳回时必填）'"
+            :placeholder="isStartNodeTask ? t('workflow.tasks.detail.resubmitCommentPlaceholder') : t('workflow.tasks.detail.approvalCommentPlaceholder')"
           />
         </template>
       </template>
@@ -363,8 +370,8 @@ defineExpose({ open })
       <div class="drawer-footer-bar">
         <div class="drawer-footer-bar__left">
           <AuthPermission v-if="!isStartNodeTask" perm="wf:task:handle">
-            <el-button :icon="Switch" @click="actionDialogRef?.open('TRANSFER')">转办</el-button>
-            <el-button :icon="Plus" @click="actionDialogRef?.open('ADD_SIGN')">加签</el-button>
+            <el-button :icon="Switch" @click="actionDialogRef?.open('TRANSFER')">{{ t('workflow.tasks.detail.transfer') }}</el-button>
+            <el-button :icon="Plus" @click="actionDialogRef?.open('ADD_SIGN')">{{ t('workflow.tasks.detail.addSign') }}</el-button>
           </AuthPermission>
         </div>
         <div class="drawer-footer-bar__right">
@@ -375,10 +382,10 @@ defineExpose({ open })
               :icon="Close"
               @click="actionDialogRef?.open('RETURN', comment)"
             >
-              驳回
+              {{ t('workflow.tasks.detail.reject') }}
             </el-button>
             <el-button type="primary" :icon="Check" :loading="submitting" @click="handleApprove">
-              {{ isStartNodeTask ? '重新提交' : '同意' }}
+              {{ isStartNodeTask ? t('workflow.tasks.detail.resubmit') : t('workflow.tasks.detail.approve') }}
             </el-button>
           </AuthPermission>
         </div>

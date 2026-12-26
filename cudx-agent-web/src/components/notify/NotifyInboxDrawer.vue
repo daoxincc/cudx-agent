@@ -3,7 +3,10 @@ import { Check, Delete, Promotion } from '@element-plus/icons-vue'
 import type { NoticeInboxItem } from '@/api/notify'
 import { formatDateTime } from '@/utils/date'
 import { useDict } from '@/composables/useDict'
+import { i18n } from '@/locales'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+
+const t = i18n.global.t
 
 defineProps<{
   loading: boolean
@@ -33,17 +36,19 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" title="站内信通知" size="460px">
+  <CudxDrawer v-model="visible" :title="t('common.notifyTitle')" size="460px">
     <div class="notify-drawer-body">
       <div class="notify-toolbar">
         <el-radio-group v-model="filterTab" size="small" @change="emit('tab-change')">
-          <el-radio-button value="all">全部</el-radio-button>
-          <el-radio-button value="unread">未读 ({{ unreadCount }})</el-radio-button>
+          <el-radio-button value="all">{{ t('common.all') }}</el-radio-button>
+          <el-radio-button value="unread">
+            {{ t('components.notify.unreadWithCount', { count: unreadCount }) }}
+          </el-radio-button>
         </el-radio-group>
         <div class="notify-toolbar-actions">
           <AuthPermission perm="sys:notify:send">
             <el-button link type="primary" size="small" :icon="Promotion" @click="emit('open-send')">
-              发通知
+              {{ t('components.notify.sendNotice') }}
             </el-button>
           </AuthPermission>
           <el-button
@@ -54,7 +59,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
             :disabled="unreadCount <= 0"
             @click="emit('mark-all-read')"
           >
-            全部已读
+            {{ t('components.notify.markAllRead') }}
           </el-button>
         </div>
       </div>
@@ -84,18 +89,22 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
               type="danger"
               size="small"
               :icon="Delete"
-              title="删除"
+              :title="t('common.delete')"
               @click.stop="emit('delete-item', item)"
             />
           </div>
           <div v-if="item.content" class="notify-card-content">{{ item.content }}</div>
           <div class="notify-card-meta">
-            <span>{{ item.senderName || '系统通知' }}</span>
+            <span>{{ item.senderName || t('components.notify.systemNotice') }}</span>
             <span>{{ formatDateTime(item.createdAt, '') }}</span>
           </div>
         </div>
 
-        <el-empty v-if="!loading && items.length === 0" description="暂无站内信通知" :image-size="72" />
+        <el-empty
+          v-if="!loading && items.length === 0"
+          :description="t('components.notify.emptyInbox')"
+          :image-size="72"
+        />
       </div>
     </div>
 
@@ -111,8 +120,8 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
           :total="total"
           @current-change="(p: number) => emit('page-change', p)"
         />
-        <span v-else class="notify-total">共 {{ total }} 条</span>
-        <el-button @click="visible = false">关闭</el-button>
+        <span v-else class="notify-total">{{ t('components.notify.totalCount', { total }) }}</span>
+        <el-button @click="visible = false">{{ t('common.close') }}</el-button>
       </div>
     </template>
   </CudxDrawer>

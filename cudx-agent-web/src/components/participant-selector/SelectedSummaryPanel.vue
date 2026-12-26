@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Avatar, Close, Delete, Document, OfficeBuilding, User, UserFilled } from '@element-plus/icons-vue'
+import { i18n } from '@/locales'
 import {
   formatParticipantLabel,
   participantItemKey,
@@ -20,6 +21,8 @@ const emit = defineEmits<{
   'toggle-starter-escalate': [item: ParticipantItem, val: boolean]
 }>()
 
+const t = i18n.global.t
+
 const grouped = computed(() => ({
   users: props.draftList.filter((i) => i.type === 'USER'),
   roles: props.draftList.filter((i) => i.type === 'ROLE'),
@@ -32,7 +35,7 @@ const grouped = computed(() => ({
 <template>
   <div class="selector-right">
     <div class="selector-right__header">
-      <span>已选对象（{{ draftList.length }}）</span>
+      <span>{{ t('components.participantSelector.selectedHeader', { count: draftList.length }) }}</span>
       <el-button
         v-if="draftList.length > 0"
         link
@@ -41,14 +44,16 @@ const grouped = computed(() => ({
         :icon="Delete"
         @click="emit('clear')"
       >
-        清空
+        {{ t('components.participantSelector.clearAll') }}
       </el-button>
     </div>
 
     <div class="selector-right__body">
       <template v-if="draftList.length > 0">
         <div v-if="grouped.users.length > 0" class="selected-group">
-          <div class="selected-group__title">人员（{{ grouped.users.length }}）</div>
+          <div class="selected-group__title">
+            {{ t('components.participantSelector.groupUsers', { count: grouped.users.length }) }}
+          </div>
           <div v-for="item in grouped.users" :key="participantItemKey(item)" class="selected-row">
             <el-icon class="pick-icon pick-icon--user"><User /></el-icon>
             <span class="selected-row__name">{{ item.name }}</span>
@@ -57,7 +62,9 @@ const grouped = computed(() => ({
         </div>
 
         <div v-if="grouped.roles.length > 0" class="selected-group">
-          <div class="selected-group__title">角色（{{ grouped.roles.length }}）</div>
+          <div class="selected-group__title">
+            {{ t('components.participantSelector.groupRoles', { count: grouped.roles.length }) }}
+          </div>
           <div v-for="item in grouped.roles" :key="participantItemKey(item)" class="selected-row">
             <el-icon class="pick-icon pick-icon--role"><UserFilled /></el-icon>
             <span class="selected-row__name">{{ item.name }}</span>
@@ -66,7 +73,9 @@ const grouped = computed(() => ({
         </div>
 
         <div v-if="grouped.orgs.length > 0" class="selected-group">
-          <div class="selected-group__title">组织机构（{{ grouped.orgs.length }}）</div>
+          <div class="selected-group__title">
+            {{ t('components.participantSelector.groupOrgs', { count: grouped.orgs.length }) }}
+          </div>
           <div v-for="item in grouped.orgs" :key="participantItemKey(item)" class="selected-row">
             <el-icon class="pick-icon pick-icon--org"><OfficeBuilding /></el-icon>
             <span class="selected-row__name" :title="item.name">{{ item.name }}</span>
@@ -77,15 +86,17 @@ const grouped = computed(() => ({
               style="width: 82px; flex-shrink: 0"
               @update:model-value="(val: OrgResolveMode) => emit('update-org-mode', item, val)"
             >
-              <el-option label="全员" value="MEMBERS" />
-              <el-option label="负责人" value="LEADER" />
+              <el-option :label="t('components.participantSelector.orgOptionMembers')" value="MEMBERS" />
+              <el-option :label="t('components.participantSelector.orgOptionLeader')" value="LEADER" />
             </el-select>
             <el-button link size="small" :icon="Close" @click="emit('remove', item)" />
           </div>
         </div>
 
         <div v-if="grouped.starters.length > 0" class="selected-group">
-          <div class="selected-group__title">发起人相关（{{ grouped.starters.length }}）</div>
+          <div class="selected-group__title">
+            {{ t('components.participantSelector.groupStarters', { count: grouped.starters.length }) }}
+          </div>
           <div
             v-for="item in grouped.starters"
             :key="participantItemKey(item)"
@@ -107,14 +118,16 @@ const grouped = computed(() => ({
                 size="small"
                 @change="(val: string | number | boolean) => emit('toggle-starter-escalate', item, Boolean(val))"
               >
-                本人负责时向上顺延
+                {{ t('components.participantSelector.escalateShort') }}
               </el-checkbox>
             </div>
           </div>
         </div>
 
         <div v-if="grouped.formUsers.length > 0" class="selected-group">
-          <div class="selected-group__title">表单人员（{{ grouped.formUsers.length }}）</div>
+          <div class="selected-group__title">
+            {{ t('components.participantSelector.groupFormUsers', { count: grouped.formUsers.length }) }}
+          </div>
           <div v-for="item in grouped.formUsers" :key="participantItemKey(item)" class="selected-row">
             <el-icon class="pick-icon pick-icon--form"><Document /></el-icon>
             <span class="selected-row__name" :title="item.name">{{ item.name }}</span>
@@ -122,7 +135,7 @@ const grouped = computed(() => ({
           </div>
         </div>
       </template>
-      <el-empty v-else description="请从左侧选择参与对象" :image-size="52" />
+      <el-empty v-else :description="t('components.participantSelector.emptySelected')" :image-size="52" />
     </div>
   </div>
 </template>

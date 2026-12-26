@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Upload } from '@element-plus/icons-vue'
 import {
@@ -41,6 +42,8 @@ import type { RejectCandidateNode } from './NodeApprovalConfig.vue'
 const emit = defineEmits<{
   saved: []
 }>()
+
+const { t } = useI18n()
 
 const nodeTypes = {
   workflowNode: markRaw(FlowNodeCard) as any
@@ -130,7 +133,7 @@ async function open(def: WorkflowDefinition) {
     publishedAgentApps.value = apps.filter((a) => a.status === 'ACTIVE' && Boolean(a.publishedVersionId))
     loadGraphAndForm(latest.draftGraph, latest.draftForm)
   } catch (err: unknown) {
-    showApiError(err, '加载流程画布失败')
+    showApiError(err, t('workflow.definitions.loadCanvasFailed'))
   }
 }
 
@@ -204,8 +207,8 @@ function buildDefaultNodeConfig(type: WorkflowNodeType): Record<string, unknown>
       promptSource: 'CUSTOM',
       promptCode: '',
       promptVariables: {},
-      systemPrompt: '你是企业智能审批助手，请分析上下文并输出结构化结论。',
-      userPrompt: '申请信息：{{start.summary}}',
+      systemPrompt: t('workflow.definitions.defaultSystemPrompt'),
+      userPrompt: t('workflow.definitions.defaultUserPrompt', { expr: '{{start.summary}}' }),
       outputJson: true
     }
   }
@@ -215,7 +218,7 @@ function buildDefaultNodeConfig(type: WorkflowNodeType): Record<string, unknown>
       agentAppCode: '',
       agentAppName: '',
       modelDefinitionId: '',
-      inputTemplate: '请结合申请信息分析并处理：{{start.summary}}',
+      inputTemplate: t('workflow.definitions.defaultAgentInput', { expr: '{{start.summary}}' }),
       enableTools: true,
       outputJson: false
     }
@@ -224,7 +227,7 @@ function buildDefaultNodeConfig(type: WorkflowNodeType): Record<string, unknown>
     return { queryTemplate: '{{start.summary}}', kbIds: [], topK: 5, enableRerank: false }
   }
   if (type === 'AI_SKILL') {
-    return { skillName: '', modelDefinitionId: '', inputTemplate: '请结合申请信息执行分析：{{start.summary}}' }
+    return { skillName: '', modelDefinitionId: '', inputTemplate: t('workflow.definitions.defaultSkillInput', { expr: '{{start.summary}}' }) }
   }
   if (type === 'CC') return { ccTargets: [] }
   if (type === 'PARALLEL') return { mode: 'FORK', joinStrategy: 'ALL' }
@@ -240,8 +243,8 @@ function buildDefaultNodeConfig(type: WorkflowNodeType): Record<string, unknown>
   if (type === 'CONDITION') {
     return {
       branches: [
-        { id: `b_${Date.now().toString(36).slice(-3)}`, label: '条件1', expression: 'start.amount', operator: 'GTE', value: '10000' },
-        { id: 'b_default', label: '默认分支', isDefault: true }
+        { id: `b_${Date.now().toString(36).slice(-3)}`, label: t('workflow.definitions.conditionBranchDefault'), expression: 'start.amount', operator: 'GTE', value: '10000' },
+        { id: 'b_default', label: t('workflow.definitions.defaultBranchLabel'), isDefault: true }
       ]
     }
   }
@@ -252,17 +255,17 @@ function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
   const id = `${type.toLowerCase()}_${Date.now().toString(36).slice(-4)}`
   const offset = nodes.value.length * 36
   const labelMap: Record<WorkflowNodeType, string> = {
-    START: '开始',
-    END: '结束',
-    APPROVAL: '人工审批',
-    CONDITION: '条件分支',
-    AI_LLM: 'AI 大模型',
-    AI_AGENT: 'AI 智能体',
-    AI_RAG: 'AI 知识检索',
-    AI_SKILL: 'AI 技能执行',
-    CC: '抄送节点',
-    PARALLEL: '并行网关',
-    HTTP: 'HTTP 调用'
+    START: t('workflow.definitions.nodeLabels.START'),
+    END: t('workflow.definitions.nodeLabels.END'),
+    APPROVAL: t('workflow.definitions.nodeLabels.APPROVAL'),
+    CONDITION: t('workflow.definitions.nodeLabels.CONDITION'),
+    AI_LLM: t('workflow.definitions.nodeLabels.AI_LLM'),
+    AI_AGENT: t('workflow.definitions.nodeLabels.AI_AGENT'),
+    AI_RAG: t('workflow.definitions.nodeLabels.AI_RAG'),
+    AI_SKILL: t('workflow.definitions.nodeLabels.AI_SKILL'),
+    CC: t('workflow.definitions.nodeLabels.CC'),
+    PARALLEL: t('workflow.definitions.nodeLabels.PARALLEL'),
+    HTTP: t('workflow.definitions.nodeLabels.HTTP')
   }
   nodes.value = [
     ...nodes.value,
@@ -340,7 +343,7 @@ function cleanupDeletedRejectRefs(deletedIds: Set<string>) {
 function handleDeleteSelectedNode() {
   if (!selectedNode.value) return
   if (selectedNode.value.data.nodeType === 'START') {
-    ElMessage.warning('开始节点不可删除')
+    ElMessage.warning(t('workflow.definitions.startNodeCannotDelete'))
     return
   }
   const targetId = selectedNode.value.id
@@ -384,7 +387,7 @@ function handleCanvasKeyDown(event: KeyboardEvent) {
   if (edgeIdsToDelete.size === 0 && nodeIdsToDelete.size === 0) {
     if (triedDeleteStart) {
       event.preventDefault()
-      ElMessage.warning('开始节点不可删除')
+      ElMessage.warning(t('workflow.definitions.startNodeCannotDelete'))
     }
     return
   }
@@ -413,7 +416,7 @@ function addConditionBranch() {
   if (!Array.isArray(cfg.branches)) cfg.branches = []
   const newBranch: WorkflowConditionBranch = {
     id: `b_${Date.now().toString(36).slice(-4)}`,
-    label: `分支 ${cfg.branches.length + 1}`,
+    label: t('workflow.definitions.branchNLabel', { n: cfg.branches.length + 1 }),
     expression: 'start.amount',
     operator: 'GTE',
     value: ''
@@ -428,7 +431,7 @@ function removeConditionBranch(idx: number) {
   const cfg = selectedNode.value.data.config
   const removed = cfg.branches[idx]
   if (removed?.isDefault) {
-    ElMessage.warning('默认分支不可删除')
+    ElMessage.warning(t('workflow.definitions.defaultBranchCannotDelete'))
     return
   }
   cfg.branches.splice(idx, 1)
@@ -467,7 +470,7 @@ const rejectCandidateNodes = computed<RejectCandidateNode[]>(() => {
       nodeType: n.data.nodeType as WorkflowNodeType,
       label:
         n.data.nodeType === 'START'
-          ? `${n.data.label || '开始'}（起始节点）`
+          ? t('workflow.definitions.startNodeSuffix', { label: n.data.label || t('workflow.definitions.nodeLabels.START') })
           : n.data.label || n.id
     }))
   list.sort((a, b) => (a.nodeType === 'START' ? -1 : b.nodeType === 'START' ? 1 : 0))
@@ -507,11 +510,11 @@ async function handleSaveDraft(): Promise<boolean> {
       draftForm: JSON.stringify(formSchema.value)
     })
     activeDef.value = updated
-    ElMessage.success('画布与表单草稿已保存')
+    ElMessage.success(t('workflow.definitions.draftSavedSuccess'))
     emit('saved')
     return true
   } catch (err: unknown) {
-    showApiError(err, '保存草稿失败')
+    showApiError(err, t('workflow.definitions.saveDraftFailed'))
     return false
   } finally {
     saving.value = false
@@ -528,7 +531,7 @@ async function handlePublish() {
       const tid = n.data.config.rejectTargetNodeId
       if (!tid || !ancestors.has(tid)) {
         ElMessage.warning(
-          `审批节点「${n.data.label || n.id}」配置了“驳回到指定节点”，请选择有效的上游目标节点`
+          t('workflow.definitions.rejectSpecificInvalid', { name: n.data.label || n.id })
         )
         selectedNodeId.value = n.id
         rightTab.value = 'node'
@@ -540,7 +543,7 @@ async function handlePublish() {
       )
       if (invalid.length > 0) {
         ElMessage.warning(
-          `审批节点「${n.data.label || n.id}」的允许驳回范围包含非上游节点，请重新确认`
+          t('workflow.definitions.rejectSelectableInvalid', { name: n.data.label || n.id })
         )
         selectedNodeId.value = n.id
         rightTab.value = 'node'
@@ -554,10 +557,10 @@ async function handlePublish() {
   try {
     const published = await workflowApi.publishDefinition(activeDef.value.id)
     activeDef.value = published
-    ElMessage.success(`已发布 v${published.currentVersion} 版本，现在可前往「发起流程」使用`)
+    ElMessage.success(t('workflow.definitions.publishedAndReady', { version: published.currentVersion }))
     emit('saved')
   } catch (err: unknown) {
-    showApiError(err, '发布失败')
+    showApiError(err, t('workflow.definitions.publishFailed'))
   } finally {
     publishing.value = false
   }
@@ -577,23 +580,23 @@ defineExpose({ open })
     <template #header>
       <div class="designer-header">
         <div class="designer-header__title">
-          <span>流程与表单设计：{{ activeDef?.flowName }}</span>
+          <span>{{ t('workflow.definitions.designerHeaderTitle', { name: activeDef?.flowName || '' }) }}</span>
           <el-tag size="small" type="info">{{ activeDef?.flowCode }}</el-tag>
           <el-tag v-if="activeDef?.currentVersion" size="small" type="success">
-            当前版本 v{{ activeDef.currentVersion }}
+            {{ t('workflow.definitions.designerVersionTag', { version: activeDef.currentVersion }) }}
           </el-tag>
         </div>
         <div class="designer-header__switch">
           <el-radio-group v-model="designMode" size="small">
-            <el-radio-button value="flow">流程画布</el-radio-button>
-            <el-radio-button value="form">表单设计 ({{ allFormFields.length }})</el-radio-button>
+            <el-radio-button value="flow">{{ t('workflow.definitions.modeFlow') }}</el-radio-button>
+            <el-radio-button value="form">{{ t('workflow.definitions.modeForm', { count: allFormFields.length }) }}</el-radio-button>
           </el-radio-group>
         </div>
         <div class="designer-header__actions">
-          <el-button :icon="Check" :loading="saving" @click="handleSaveDraft">保存草稿</el-button>
+          <el-button :icon="Check" :loading="saving" @click="handleSaveDraft">{{ t('workflow.definitions.saveDraft') }}</el-button>
           <AuthPermission perm="wf:def:publish">
             <el-button type="primary" :icon="Upload" :loading="publishing" @click="handlePublish">
-              保存并发布
+              {{ t('workflow.definitions.saveAndPublish') }}
             </el-button>
           </AuthPermission>
         </div>

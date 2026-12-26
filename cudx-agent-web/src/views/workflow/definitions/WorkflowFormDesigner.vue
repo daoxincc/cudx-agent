@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Delete, View } from '@element-plus/icons-vue'
 import {
   createDefaultFormItem,
@@ -20,6 +21,8 @@ defineOptions({
 const props = defineProps<{
   schema: FormSchemaV2
 }>()
+
+const { t } = useI18n()
 
 const selectedId = shallowRef<string | null>(null)
 const activeContainerId = shallowRef<string | null>('root')
@@ -213,14 +216,18 @@ function clearCanvas() {
     >
       <div class="wf-fd-canvas-toolbar" @click.stop>
         <span class="wf-fd-canvas-toolbar__hint">
-          当前投放目标：{{ activeContainerId === 'root' ? '表单根画布' : '已选容器内部' }}
+          {{
+            t('workflow.formDesigner.dropTargetHint', {
+              target: activeContainerId === 'root' ? t('workflow.formDesigner.targetRoot') : t('workflow.formDesigner.targetContainer')
+            })
+          }}
         </span>
         <div class="wf-fd-canvas-toolbar__actions">
-          <el-button @click="addWidget('GRID', 'root')">+ 插入双栏</el-button>
+          <el-button @click="addWidget('GRID', 'root')">{{ t('workflow.formDesigner.insertTwoCols') }}</el-button>
           <el-button :icon="View" @click="previewDialogRef?.open()">
-            实时预览与校验测试
+            {{ t('workflow.formDesigner.previewAndValidate') }}
           </el-button>
-          <el-button type="danger" plain :icon="Delete" @click="clearCanvas">清空</el-button>
+          <el-button type="danger" plain :icon="Delete" @click="clearCanvas">{{ t('workflow.formDesigner.clear') }}</el-button>
         </div>
       </div>
 
@@ -246,7 +253,7 @@ function clearCanvas() {
         />
         <el-empty
           v-else
-          description="从左侧点击或拖拽布局/字段控件到此处开始排版设计"
+          :description="t('workflow.formDesigner.canvasEmpty')"
           :image-size="64"
         />
       </div>

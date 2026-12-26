@@ -13,6 +13,7 @@ import {
 } from '@/locales'
 import { useAuthStore } from '@/stores/auth'
 import { useDictStore } from '@/stores/dict'
+import { registerDynamicRoutes } from '@/router'
 
 /**
  * 平台全局语言状态管理仓库。
@@ -58,7 +59,16 @@ export const useLocaleStore = defineStore('locale', () => {
 
     const authStore = useAuthStore()
     if (authStore.hasToken() && authStore.currentUser) {
-      refreshTasks.push(authStore.fetchCurrentUser().catch(() => {}))
+      refreshTasks.push(
+        authStore
+          .fetchCurrentUser()
+          .then((profile) => {
+            if (profile?.menus) {
+              registerDynamicRoutes(profile.menus)
+            }
+          })
+          .catch(() => {})
+      )
     }
 
     await Promise.all(refreshTasks)

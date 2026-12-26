@@ -9,6 +9,7 @@ import {
   type UserOptionItem
 } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { i18n } from '@/locales'
 import CudxDialog from '@/components/CudxDialog.vue'
 import StarterRuleTab from './StarterRuleTab.vue'
 import SelectedSummaryPanel from './SelectedSummaryPanel.vue'
@@ -32,6 +33,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   confirm: [items: ParticipantItem[]]
 }>()
+
+const t = i18n.global.t
 
 const visible = shallowRef(false)
 const activeTab = shallowRef<ParticipantType>('USER')
@@ -84,7 +87,7 @@ const filteredFormUserFields = computed(() => {
 
 function canAddMore(): boolean {
   if (props.maxCount > 0 && draftList.value.length >= props.maxCount) {
-    ElMessage.warning(`最多只能选择 ${props.maxCount} 项`)
+    ElMessage.warning(t('components.participantSelector.maxCountLimit', { max: props.maxCount }))
     return false
   }
   return true
@@ -160,7 +163,7 @@ function toggleStarterRule(ruleType: StarterRuleType) {
       draftList.value.push({
         type: 'STARTER',
         id: 'UPPER_LEADER',
-        name: `发起人第 ${lv} 级上级部门负责人`,
+        name: t('components.participantSelector.upperLeaderName', { level: lv }),
         extra: { level: lv, escalateIfStarter: upperLeaderEscalate.value }
       })
     }
@@ -172,9 +175,9 @@ function toggleStarterRule(ruleType: StarterRuleType) {
     draftList.value.splice(idx, 1)
   } else if (canAddMore()) {
     const nameMap: Record<Exclude<StarterRuleType, 'UPPER_LEADER'>, string> = {
-      SELF: '发起人本人',
-      DEPT_LEADER: '发起人所属部门负责人',
-      DEPT_MEMBERS: '发起人同部门成员'
+      SELF: t('components.participantSelector.starterSelf'),
+      DEPT_LEADER: t('components.participantSelector.starterDeptLeader'),
+      DEPT_MEMBERS: t('components.participantSelector.starterDeptMembers')
     }
     draftList.value.push({
       type: 'STARTER',
@@ -233,7 +236,7 @@ function updateDraftOrgMode(item: ParticipantItem, mode: OrgResolveMode) {
       (other.extra?.orgMode || 'MEMBERS') === mode
   )
   if (duplicate) {
-    ElMessage.warning('已存在相同解析模式的该组织')
+    ElMessage.warning(t('components.participantSelector.duplicateOrgMode'))
     return
   }
   if (!item.extra) item.extra = {}
@@ -254,7 +257,7 @@ async function fetchUsers(keyword = '') {
       limit: 30
     })
   } catch (err: unknown) {
-    showApiError(err, '加载人员列表失败')
+    showApiError(err, t('components.participantSelector.loadUsersFailed'))
   } finally {
     userLoading.value = false
   }
@@ -267,7 +270,7 @@ async function ensureRolesLoaded() {
     roleList.value = await systemApi.listRoles()
     roleLoaded.value = true
   } catch (err: unknown) {
-    showApiError(err, '加载角色列表失败')
+    showApiError(err, t('components.participantSelector.loadRolesFailed'))
   } finally {
     roleLoading.value = false
   }
@@ -280,7 +283,7 @@ async function ensureOrgTreeLoaded() {
     orgTree.value = await systemApi.listOrgTree({ status: 'ACTIVE' })
     orgLoaded.value = true
   } catch (err: unknown) {
-    showApiError(err, '加载组织机构树失败')
+    showApiError(err, t('components.participantSelector.loadOrgsFailed'))
   } finally {
     orgLoading.value = false
   }
@@ -355,12 +358,12 @@ defineExpose({ open })
     <div class="selector-dialog-body">
       <div class="selector-left">
         <el-tabs v-model="activeTab" class="selector-tabs">
-          <el-tab-pane v-if="allowedTypes.includes('USER')" label="按人员" name="USER">
+          <el-tab-pane v-if="allowedTypes.includes('USER')" :label="t('components.participantSelector.tabUser')" name="USER">
             <div class="tab-search">
               <el-input
                 v-model="userKeyword"
                 :prefix-icon="Search"
-                placeholder="搜索姓名或账号"
+                :placeholder="t('components.participantSelector.searchUserPlaceholder')"
                 clearable
                 size="small"
               />
@@ -380,16 +383,20 @@ defineExpose({ open })
                   <span class="pick-row__sub">{{ u.username }}</span>
                 </div>
               </div>
-              <el-empty v-if="!userLoading && userOptions.length === 0" description="未找到匹配人员" :image-size="48" />
+              <el-empty
+                v-if="!userLoading && userOptions.length === 0"
+                :description="t('components.participantSelector.emptyUser')"
+                :image-size="48"
+              />
             </div>
           </el-tab-pane>
 
-          <el-tab-pane v-if="allowedTypes.includes('ROLE')" label="按角色" name="ROLE">
+          <el-tab-pane v-if="allowedTypes.includes('ROLE')" :label="t('components.participantSelector.tabRole')" name="ROLE">
             <div class="tab-search">
               <el-input
                 v-model="roleKeyword"
                 :prefix-icon="Search"
-                placeholder="搜索角色名称或编码"
+                :placeholder="t('components.participantSelector.searchRolePlaceholder')"
                 clearable
                 size="small"
               />
@@ -409,22 +416,26 @@ defineExpose({ open })
                   <span class="pick-row__sub">{{ r.roleCode }}</span>
                 </div>
               </div>
-              <el-empty v-if="!roleLoading && filteredRoles.length === 0" description="暂无匹配角色" :image-size="48" />
+              <el-empty
+                v-if="!roleLoading && filteredRoles.length === 0"
+                :description="t('components.participantSelector.emptyRole')"
+                :image-size="48"
+              />
             </div>
           </el-tab-pane>
 
-          <el-tab-pane v-if="allowedTypes.includes('ORG')" label="按组织机构" name="ORG">
+          <el-tab-pane v-if="allowedTypes.includes('ORG')" :label="t('components.participantSelector.tabOrg')" name="ORG">
             <div class="tab-search tab-search--org">
               <el-input
                 v-model="orgKeyword"
                 :prefix-icon="Search"
-                placeholder="搜索组织名称或编码"
+                :placeholder="t('components.participantSelector.searchOrgPlaceholder')"
                 clearable
                 size="small"
               />
               <el-radio-group v-if="enableOrgLeaderMode" v-model="defaultOrgMode" size="small">
-                <el-radio-button value="MEMBERS">按全员</el-radio-button>
-                <el-radio-button value="LEADER">按负责人</el-radio-button>
+                <el-radio-button value="MEMBERS">{{ t('components.participantSelector.orgModeByMembers') }}</el-radio-button>
+                <el-radio-button value="LEADER">{{ t('components.participantSelector.orgModeByLeader') }}</el-radio-button>
               </el-radio-group>
             </div>
             <div v-loading="orgLoading" class="tab-scroll-list">
@@ -447,16 +458,20 @@ defineExpose({ open })
                     <el-icon class="pick-icon pick-icon--org"><OfficeBuilding /></el-icon>
                     <span class="org-tree-row__name">{{ data.orgName }}</span>
                     <span v-if="data.leaderName" class="org-tree-row__leader">
-                      负责人：{{ data.leaderName }}
+                      {{ t('components.participantSelector.orgLeaderPrefix', { name: data.leaderName }) }}
                     </span>
                   </div>
                 </template>
               </el-tree>
-              <el-empty v-if="!orgLoading && orgTree.length === 0" description="暂无组织机构数据" :image-size="48" />
+              <el-empty
+                v-if="!orgLoading && orgTree.length === 0"
+                :description="t('components.participantSelector.emptyOrg')"
+                :image-size="48"
+              />
             </div>
           </el-tab-pane>
 
-          <el-tab-pane v-if="allowedTypes.includes('STARTER')" label="发起人相关" name="STARTER">
+          <el-tab-pane v-if="allowedTypes.includes('STARTER')" :label="t('components.participantSelector.tabStarter')" name="STARTER">
             <StarterRuleTab
               v-model:dept-leader-escalate="deptLeaderEscalate"
               v-model:upper-leader-level="upperLeaderLevel"
@@ -468,12 +483,12 @@ defineExpose({ open })
             />
           </el-tab-pane>
 
-          <el-tab-pane v-if="allowedTypes.includes('FORM_USER')" label="表单人员" name="FORM_USER">
+          <el-tab-pane v-if="allowedTypes.includes('FORM_USER')" :label="t('components.participantSelector.tabFormUser')" name="FORM_USER">
             <div class="tab-search">
               <el-input
                 v-model="formFieldKeyword"
                 :prefix-icon="Search"
-                placeholder="搜索表单人员字段名称或编码"
+                :placeholder="t('components.participantSelector.searchFormFieldPlaceholder')"
                 clearable
                 size="small"
               />
@@ -501,8 +516,8 @@ defineExpose({ open })
                 v-if="filteredFormUserFields.length === 0"
                 :description="
                   formUserFields.length === 0
-                    ? '当前表单暂无「人员选择」字段，请先在表单设计中添加'
-                    : '未找到匹配的表单人员字段'
+                    ? t('components.participantSelector.emptyFormFieldsNotConfigured')
+                    : t('components.participantSelector.emptyFormFieldsNoMatch')
                 "
                 :image-size="48"
               />
@@ -522,8 +537,10 @@ defineExpose({ open })
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" @click="handleConfirm">确定选择（{{ draftList.length }}）</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" @click="handleConfirm">
+        {{ t('components.participantSelector.confirmSelection', { count: draftList.length }) }}
+      </el-button>
     </template>
   </CudxDialog>
 </template>

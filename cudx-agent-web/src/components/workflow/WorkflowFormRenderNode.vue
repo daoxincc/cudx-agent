@@ -5,12 +5,15 @@ import {
   type FormFieldItem,
   type FormItem
 } from '@/utils/workflowForm'
+import { i18n } from '@/locales'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizUserSelector from '@/components/BizUserSelector.vue'
 
 defineOptions({
   name: 'WorkflowFormRenderNode'
 })
+
+const t = i18n.global.t
 
 const props = withDefaults(
   defineProps<{
@@ -64,7 +67,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
       class="wf-form-section"
     >
       <div class="wf-form-section__header">
-        <span class="wf-form-section__title">{{ item.label || '分组信息' }}</span>
+        <span class="wf-form-section__title">{{ item.label || t('components.workflow.defaultSectionTitle') }}</span>
         <span v-if="item.description" class="wf-form-section__desc">{{ item.description }}</span>
       </div>
       <div class="wf-form-section__body">
@@ -132,7 +135,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         :multiple="Boolean(item.multiple)"
         clearable
         filterable
-        :placeholder="item.placeholder || '请选择'"
+        :placeholder="item.placeholder || t('components.workflow.selectPlaceholder')"
         style="width: 100%"
       >
         <el-option
@@ -175,7 +178,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         :type="item.props?.type || 'date'"
         :value-format="item.props?.valueFormat || 'YYYY-MM-DD'"
         :disabled="isDisabled(item)"
-        :placeholder="item.placeholder || '请选择日期'"
+        :placeholder="item.placeholder || t('components.workflow.datePlaceholder')"
         style="width: 100%"
       />
 
@@ -185,8 +188,8 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         type="daterange"
         :value-format="item.props?.valueFormat || 'YYYY-MM-DD'"
         :disabled="isDisabled(item)"
-        start-placeholder="开始日期"
-        end-placeholder="结束日期"
+        :start-placeholder="t('components.workflow.startDatePlaceholder')"
+        :end-placeholder="t('components.workflow.endDatePlaceholder')"
         style="width: 100%"
       />
 
@@ -196,7 +199,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         :code="item.dictCode || ''"
         :multiple="Boolean(item.multiple)"
         :disabled="isDisabled(item)"
-        :placeholder="item.placeholder || '请选择字典项'"
+        :placeholder="item.placeholder || t('components.workflow.dictSelectPlaceholder')"
         style="width: 100%"
       />
 
@@ -205,7 +208,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         v-model="model[item.field]"
         :multiple="Boolean(item.multiple)"
         :disabled="isDisabled(item)"
-        :placeholder="item.placeholder || '请选择人员'"
+        :placeholder="item.placeholder || t('components.workflow.userSelectPlaceholder')"
         style="width: 100%"
       />
 

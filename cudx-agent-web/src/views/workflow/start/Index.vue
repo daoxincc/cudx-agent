@@ -9,6 +9,7 @@ import CudxPage from '@/components/CudxPage.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import StartDialog from './StartDialog.vue'
 
+const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
 const definitions = ref<WorkflowDefinition[]>([])
@@ -19,7 +20,7 @@ async function loadPublished() {
   try {
     definitions.value = await workflowApi.listPublishedDefinitions()
   } catch (err: any) {
-    showApiError(err, '加载已发布流程失败')
+    showApiError(err, t('workflow.start.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -29,7 +30,6 @@ function handleStarted() {
   router.push('/workflow/tasks')
 }
 
-const { t } = useI18n()
 onMounted(loadPublished)
 </script>
 
@@ -37,7 +37,7 @@ onMounted(loadPublished)
   <CudxPage
     scrollable
     :title="t('pages.workflow.startTitle')"
-    subtitle="选择已发布的企业审批流或 AI 智能编排流程，填写表单后一键提交运行"
+    :subtitle="t('workflow.start.subtitle')"
   >
     <template #actions>
       <el-button :icon="Refresh" :loading="loading" @click="loadPublished">{{ t('common.refresh') }}</el-button>
@@ -50,18 +50,18 @@ onMounted(loadPublished)
           <BizDictTag code="wf_category" :value="def.category" effect="plain" />
         </div>
         <div class="flow-card__code">{{ def.flowCode }} · v{{ def.currentVersion }}</div>
-        <div class="flow-card__desc">{{ def.description || '暂无流程描述' }}</div>
+        <div class="flow-card__desc">{{ def.description || t('workflow.start.noDescription') }}</div>
         <div class="flow-card__footer">
           <AuthPermission perm="wf:instance:start">
             <el-button type="primary" :icon="Promotion" @click="startDialogRef?.open(def)">
-              立即发起
+              {{ t('workflow.start.startNow') }}
             </el-button>
           </AuthPermission>
         </div>
       </el-card>
     </div>
 
-    <el-empty v-if="!loading && definitions.length === 0" description="暂无已发布的工作流，请先在「流程设计」中发布流程" />
+    <el-empty v-if="!loading && definitions.length === 0" :description="t('workflow.start.emptyPublished')" />
 
     <StartDialog ref="startDialogRef" @started="handleStarted" />
   </CudxPage>

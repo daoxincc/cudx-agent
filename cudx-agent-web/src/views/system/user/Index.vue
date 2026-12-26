@@ -54,17 +54,21 @@ async function handleFormSubmitted(roleUpdated: boolean) {
 
 async function handleDeleteUser(user: SystemUserItem) {
   try {
-    await ElMessageBox.confirm(`确定删除用户「${user.nickname} (${user.username})」吗？`, '删除用户', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      t('system.user.deleteConfirm', { nickname: user.nickname, username: user.username }),
+      t('system.user.deleteTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
     await systemApi.deleteUser(user.id)
     await tableRef.value?.removeAndReload()
-    ElMessage.success('用户已删除')
+    ElMessage.success(t('system.user.deleteSuccess'))
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除失败')
+      showApiError(err, t('system.user.deleteFailed'))
     }
   }
 }
@@ -94,12 +98,12 @@ const { t } = useI18n()
       :request="systemApi.listUsers"
       :query="query"
       row-key="id"
-      error-message="加载用户列表失败"
+      :error-message="t('system.user.loadFailed')"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="搜索用户名 / 昵称 / 邮箱"
+          :placeholder="t('system.user.searchPlaceholder')"
           clearable
           style="width: 240px"
           @keyup.enter="search"
@@ -108,7 +112,7 @@ const { t } = useI18n()
         <BizDictSelect
           v-model="query.status"
           code="sys_common_status"
-          placeholder="账号状态"
+          :placeholder="t('system.user.accountStatus')"
           style="width: 130px"
           @change="search"
         />
@@ -121,13 +125,13 @@ const { t } = useI18n()
           default-expand-all
           clearable
           filterable
-          placeholder="所属组织"
+          :placeholder="t('system.user.belongOrg')"
           style="width: 190px"
           @change="search"
         />
         <el-select
           v-model="query.roleCode"
-          placeholder="所属角色"
+          :placeholder="t('system.user.belongRole')"
           clearable
           filterable
           style="width: 180px"
@@ -142,15 +146,15 @@ const { t } = useI18n()
         </el-select>
       </template>
 
-      <el-table-column prop="username" label="用户名" width="140" />
-      <el-table-column prop="nickname" label="昵称" width="140" />
-      <el-table-column prop="email" label="邮箱" min-width="180" />
-      <el-table-column label="状态" width="90" align="center">
+      <el-table-column prop="username" :label="t('system.user.username')" width="140" />
+      <el-table-column prop="nickname" :label="t('system.user.nickname')" width="140" />
+      <el-table-column prop="email" :label="t('system.user.email')" min-width="180" />
+      <el-table-column :label="t('common.status')" width="90" align="center">
         <template #default="{ row }">
           <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
-      <el-table-column label="组织与任职" min-width="260">
+      <el-table-column :label="t('system.user.assignments')" min-width="260">
         <template #default="{ row }">
           <div class="tag-list">
             <el-tag
@@ -160,19 +164,19 @@ const { t } = useI18n()
               :type="a.primary ? 'primary' : 'info'"
               effect="plain"
             >
-              {{ a.orgName }} · {{ roleNameMap[a.roleCode] || a.roleCode }}{{ a.primary ? ' (主)' : '' }}
+              {{ a.orgName }} · {{ roleNameMap[a.roleCode] || a.roleCode }}{{ a.primary ? t('system.user.primarySuffix') : '' }}
             </el-tag>
-            <span v-if="!row.assignments || row.assignments.length === 0" class="muted-text">未分配</span>
+            <span v-if="!row.assignments || row.assignments.length === 0" class="muted-text">{{ t('system.user.unassigned') }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column :label="t('common.actions')" width="160" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:user:edit">
-            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">{{ t('common.edit') }}</el-button>
           </AuthPermission>
           <AuthPermission v-if="row.username !== 'admin'" perm="sys:user:delete">
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteUser(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteUser(row)">{{ t('common.delete') }}</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

@@ -52,9 +52,9 @@ async function onExport(format: 'xlsx' | 'json') {
   exporting.value = true
   try {
     await exportLoginLogsFile(format, buildParams())
-    ElMessage.success(`已导出带合规水印的 ${format.toUpperCase()} 文件`)
+    ElMessage.success(t('ops.audit.exportSuccess', { format: format.toUpperCase() }))
   } catch (err: unknown) {
-    showApiError(err, '导出登录日志失败')
+    showApiError(err, t('ops.audit.loginLogs.exportFailed'))
   } finally {
     exporting.value = false
   }
@@ -65,7 +65,7 @@ const { t } = useI18n()
 <template>
   <CudxPage
     :title="t('pages.audit.loginLogsTitle')"
-    subtitle="记录用户登录成功/失败、主动登出与组织切换轨迹，支持防暴力破解异常告警与带水印合规导出"
+    :subtitle="t('ops.audit.loginLogs.subtitle')"
   >
     <template #actions>
       <AuthPermission perm="audit:login:export">
@@ -80,13 +80,13 @@ const { t } = useI18n()
       :request="loadLoginLogs"
       :query="query"
       row-key="id"
-      error-message="加载登录日志失败"
+      :error-message="t('ops.audit.loginLogs.loadFailed')"
       @reset="handleReset"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="搜索用户名 / 客户端 IP"
+          :placeholder="t('ops.audit.loginLogs.keywordPlaceholder')"
           clearable
           :prefix-icon="Search"
           style="width: 210px"
@@ -96,80 +96,80 @@ const { t } = useI18n()
         <BizDictSelect
           v-model="query.eventType"
           code="audit_login_event_type"
-          placeholder="事件类型"
+          :placeholder="t('ops.audit.loginLogs.eventType')"
           style="width: 130px"
           @change="search"
         />
         <BizDictSelect
           v-model="query.status"
           code="audit_login_status"
-          placeholder="登录状态"
+          :placeholder="t('ops.audit.loginLogs.loginStatus')"
           style="width: 120px"
           @change="search"
         />
         <BizDictSelect
           v-model="query.loginMethod"
           code="audit_login_method"
-          placeholder="认证方式"
+          :placeholder="t('ops.audit.loginLogs.loginMethod')"
           style="width: 130px"
           @change="search"
         />
         <el-date-picker
           v-model="timeRange"
           type="datetimerange"
-          range-separator="至"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
+          :range-separator="t('ops.audit.loginLogs.rangeSeparator')"
+          :start-placeholder="t('ops.audit.loginLogs.startTime')"
+          :end-placeholder="t('ops.audit.loginLogs.endTime')"
           value-format="YYYY-MM-DDTHH:mm:ssZ"
           style="width: 340px"
           @change="search"
         />
       </template>
 
-      <el-table-column label="时间" width="168">
+      <el-table-column :label="t('ops.audit.loginLogs.colTime')" width="168">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
 
-      <el-table-column prop="username" label="用户名" min-width="120" show-overflow-tooltip />
+      <el-table-column prop="username" :label="t('auth.username')" min-width="120" show-overflow-tooltip />
 
-      <el-table-column label="事件类型" width="110" align="center">
+      <el-table-column :label="t('ops.audit.loginLogs.eventType')" width="110" align="center">
         <template #default="{ row }">
           <BizDictTag code="audit_login_event_type" :value="row.eventType" />
         </template>
       </el-table-column>
 
-      <el-table-column label="认证方式" width="115" align="center">
+      <el-table-column :label="t('ops.audit.loginLogs.loginMethod')" width="115" align="center">
         <template #default="{ row }">
           <BizDictTag code="audit_login_method" :value="row.loginMethod" />
         </template>
       </el-table-column>
 
-      <el-table-column label="状态" width="90" align="center">
+      <el-table-column :label="t('common.status')" width="90" align="center">
         <template #default="{ row }">
           <BizDictTag code="audit_login_status" :value="row.status" />
         </template>
       </el-table-column>
 
-      <el-table-column label="客户端 IP" width="145" show-overflow-tooltip>
+      <el-table-column :label="t('ops.audit.loginLogs.colClientIp')" width="145" show-overflow-tooltip>
         <template #default="{ row }">
           <code class="mono">{{ row.clientIp || '-' }}</code>
         </template>
       </el-table-column>
 
-      <el-table-column label="终端环境" min-width="150" show-overflow-tooltip>
+      <el-table-column :label="t('ops.audit.loginLogs.colDevice')" min-width="150" show-overflow-tooltip>
         <template #default="{ row }">
-          {{ row.os || '未知' }} / {{ row.browser || '未知' }}
+          {{ row.os || t('ops.audit.unknown') }} / {{ row.browser || t('ops.audit.unknown') }}
         </template>
       </el-table-column>
 
-      <el-table-column label="失败原因" min-width="180" show-overflow-tooltip>
+      <el-table-column :label="t('ops.audit.loginLogs.colFailureReason')" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <span v-if="row.failureReason" class="failure-text">{{ row.failureReason }}</span>
           <span v-else class="muted">-</span>
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="95" fixed="right" align="center">
+      <el-table-column :label="t('common.actions')" width="95" fixed="right" align="center">
         <template #default="{ row }">
           <el-button
             type="primary"
@@ -178,7 +178,7 @@ const { t } = useI18n()
             :icon="View"
             @click="detailDrawerRef?.open(row)"
           >
-            详情
+            {{ t('ops.audit.detail') }}
           </el-button>
         </template>
       </el-table-column>

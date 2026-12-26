@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
@@ -179,11 +180,12 @@ onBeforeUnmount(() => {
     window.clearTimeout(reconnectTimer)
   }
 })
+const { t } = useI18n()
 </script>
 
 <template>
   <div class="notify-bell-root">
-    <button type="button" class="bell-trigger" title="站内信通知" @click="openDrawer">
+    <button type="button" class="bell-trigger" :title="t('common.notifyTitle')" @click="openDrawer">
       <el-badge :value="unreadCount" :hidden="unreadCount <= 0" :max="99">
         <el-icon :size="18"><Bell /></el-icon>
       </el-badge>

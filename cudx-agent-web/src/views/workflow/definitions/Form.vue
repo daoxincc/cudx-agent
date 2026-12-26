@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { workflowApi, type WorkflowCategory, type WorkflowDefinition } from '@/api/workflow'
 import { systemApi, type OrgTreeNode } from '@/api/system'
@@ -10,6 +11,8 @@ import BizDictRadio from '@/components/BizDictRadio.vue'
 const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
+
+const { t } = useI18n()
 
 const visible = ref(false)
 const mode = ref<'create' | 'edit'>('create')
@@ -59,10 +62,10 @@ function openEdit(row: WorkflowDefinition) {
 
 async function handleSubmit() {
   if (mode.value === 'create' && !form.flowCode.trim()) {
-    return ElMessage.warning('请填写流程编码')
+    return ElMessage.warning(t('workflow.definitions.flowCodeRequired'))
   }
   if (!form.flowName.trim()) {
-    return ElMessage.warning('请填写流程名称')
+    return ElMessage.warning(t('workflow.definitions.flowNameRequired'))
   }
   submitting.value = true
   try {
@@ -75,7 +78,7 @@ async function handleSubmit() {
         description: form.description.trim(),
         costOrgId
       })
-      ElMessage.success('流程创建成功，请点击「设计画布」配置节点')
+      ElMessage.success(t('workflow.definitions.createSuccess'))
     } else {
       await workflowApi.updateDefinition(form.id, {
         flowName: form.flowName.trim(),
@@ -83,12 +86,12 @@ async function handleSubmit() {
         description: form.description.trim(),
         costOrgId
       })
-      ElMessage.success('更新成功')
+      ElMessage.success(t('workflow.definitions.updateSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (err: any) {
-    showApiError(err, '保存失败')
+    showApiError(err, t('workflow.definitions.saveFailed'))
   } finally {
     submitting.value = false
   }
@@ -98,18 +101,22 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <CudxDialog v-model="visible" :title="mode === 'create' ? '新建工作流' : `编辑：${form.flowName}`" width="500px">
+  <CudxDialog
+    v-model="visible"
+    :title="mode === 'create' ? t('workflow.definitions.formCreateTitle') : t('workflow.definitions.formEditTitle', { name: form.flowName })"
+    width="500px"
+  >
     <el-form :model="form" label-width="115px">
-      <el-form-item label="流程编码" required>
-        <el-input v-model="form.flowCode" :disabled="mode === 'edit'" placeholder="如 leave_approval / ai_contract_review" />
+      <el-form-item :label="t('workflow.definitions.flowCode')" required>
+        <el-input v-model="form.flowCode" :disabled="mode === 'edit'" :placeholder="t('workflow.definitions.flowCodePlaceholder')" />
       </el-form-item>
-      <el-form-item label="流程名称" required>
-        <el-input v-model="form.flowName" placeholder="如 采购智能审批流" />
+      <el-form-item :label="t('workflow.definitions.flowName')" required>
+        <el-input v-model="form.flowName" :placeholder="t('workflow.definitions.flowNamePlaceholder')" />
       </el-form-item>
-      <el-form-item label="流程分类" required>
+      <el-form-item :label="t('workflow.definitions.flowCategory')" required>
         <BizDictRadio v-model="form.category" code="wf_category" />
       </el-form-item>
-      <el-form-item label="AI 成本组织">
+      <el-form-item :label="t('workflow.definitions.costOrg')">
         <el-tree-select
           v-model="form.costOrgId"
           :data="orgTree"
@@ -117,17 +124,17 @@ defineExpose({ openCreate, openEdit })
           check-strictly
           clearable
           filterable
-          placeholder="选填，留空时默认归属流程发起人组织"
+          :placeholder="t('workflow.definitions.costOrgPlaceholder')"
           style="width: 100%"
         />
       </el-form-item>
-      <el-form-item label="流程描述">
-        <el-input v-model="form.description" type="textarea" :rows="3" placeholder="说明该流程的业务场景与自动化规则" />
+      <el-form-item :label="t('workflow.definitions.flowDescription')">
+        <el-input v-model="form.description" type="textarea" :rows="3" :placeholder="t('workflow.definitions.flowDescriptionPlaceholder')" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>
 </template>

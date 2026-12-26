@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useIntervalFn } from '@vueuse/core'
 import type {
   WorkflowGraphData,
@@ -66,6 +67,8 @@ const props = withDefaults(
     showExecutionJson: false
   }
 )
+
+const { t } = useI18n()
 
 const nowMs = shallowRef(Date.now())
 
@@ -150,9 +153,9 @@ function formatNonChangeOutput(outputObj: Record<string, unknown>): string {
 }
 
 function formatChangeVal(val: unknown): string {
-  if (val === undefined || val === null || val === '') return '（空）'
-  if (Array.isArray(val)) return val.join('、')
-  if (typeof val === 'boolean') return val ? '是' : '否'
+  if (val === undefined || val === null || val === '') return t('common.emptyParen')
+  if (Array.isArray(val)) return val.join(t('workflow.tasks.timeline.listSeparator'))
+  if (typeof val === 'boolean') return val ? t('common.yes') : t('common.no')
   if (typeof val === 'object') return JSON.stringify(val)
   return String(val)
 }
@@ -170,9 +173,9 @@ function buildDurationSegment(
   if (ongoing) {
     const elapsed = startMs !== null ? Math.max(0, currentNowMs - startMs) : 0
     if (normalizedStatus === 'RUNNING') {
-      return `执行中 · 已耗时 ${formatWaitDuration(elapsed)}`
+      return t('workflow.tasks.timeline.runningElapsed', { duration: formatWaitDuration(elapsed) })
     }
-    return `进行中 · 已等待 ${formatWaitDuration(elapsed)}`
+    return t('workflow.tasks.timeline.ongoingWaited', { duration: formatWaitDuration(elapsed) })
   }
 
   const effectiveMs =
@@ -181,9 +184,9 @@ function buildDurationSegment(
   if (!formatted) return ''
 
   if (nodeMeta.isParallelJoin && effectiveMs >= 1000) {
-    return `累计等待 ${formatted}`
+    return t('workflow.tasks.timeline.totalWaited', { duration: formatted })
   }
-  return `耗时 ${formatted}`
+  return t('workflow.tasks.timeline.durationCost', { duration: formatted })
 }
 
 function buildActorSegments(
@@ -196,19 +199,23 @@ function buildActorSegments(
   const comments: Array<{ actor: string; comment: string }> = []
   const normalizedType = (exec.nodeType || '').toUpperCase()
   const normalizedStatus = (exec.status || '').toUpperCase()
+  const sep = t('workflow.tasks.timeline.listSeparator')
 
   if (normalizedType === 'START') {
-    const pendingTask = matchedTasks.find((t) => t.status === 'PENDING')
-    const handledTask = matchedTasks.find((t) => t.status === 'APPROVED')
+    const pendingTask = matchedTasks.find((task) => task.status === 'PENDING')
+    const handledTask = matchedTasks.find((task) => task.status === 'APPROVED')
     if (normalizedStatus === 'WAITING' && pendingTask) {
-      segments.push(`当前待办：${pendingTask.assigneeName || starterName || '-'}`)
+      segments.push(t('workflow.tasks.timeline.currentPending', { names: pendingTask.assigneeName || starterName || '-' }))
     } else if (handledTask) {
-      segments.push(`重新提交：${handledTask.assigneeName || starterName || '-'}`)
+      segments.push(t('workflow.tasks.timeline.resubmittedBy', { name: handledTask.assigneeName || starterName || '-' }))
       if (handledTask.comment?.trim()) {
-        comments.push({ actor: handledTask.assigneeName || starterName || '发起人', comment: handledTask.comment.trim() })
+        comments.push({
+          actor: handledTask.assigneeName || starterName || t('workflow.tasks.timeline.starterFallback'),
+          comment: handledTask.comment.trim()
+        })
       }
     } else if (starterName) {
-      segments.push(`发起人：${starterName}`)
+      segments.push(t('workflow.tasks.timeline.starterLabel', { name: starterName }))
     }
     return { segments, comments }
   }
@@ -217,39 +224,48 @@ function buildActorSegments(
     const pendingNames = Array.from(
       new Set(
         matchedTasks
-          .filter((t) => t.status === 'PENDING')
-          .map((t) => t.assigneeName)
+          .filter((task) => task.status === 'PENDING')
+          .map((task) => task.assigneeName)
           .filter(Boolean)
       )
     )
     const waitingTurnNames = Array.from(
       new Set(
         matchedTasks
-          .filter((t) => t.status === 'WAITING_TURN')
-          .map((t) => t.assigneeName)
+          .filter((task) => task.status === 'WAITING_TURN')
+          .map((task) => task.assigneeName)
           .filter(Boolean)
       )
     )
     const handledTasks = matchedTasks.filter(
-      (t) => t.status === 'APPROVED' || t.status === 'REJECTED' || t.status === 'TRANSFERRED'
+      (task) => task.status === 'APPROVED' || task.status === 'REJECTED' || task.status === 'TRANSFERRED'
     )
 
     if (handledTasks.length > 0) {
       const handledSummary = handledTasks
-        .map((t) => `${t.assigneeName}（${getWorkflowStatusLabel(t.status)}）`)
-        .join('、')
-      segments.push(`${pendingNames.length > 0 ? '已处理' : '实际处理人'}：${handledSummary}`)
-      for (const t of handledTasks) {
-        if (t.comment?.trim()) {
-          comments.push({ actor: t.assigneeName, comment: t.comment.trim() })
+        .map((task) =>
+          t('workflow.tasks.timeline.handledItem', {
+            name: task.assigneeName,
+            status: getWorkflowStatusLabel(task.status)
+          })
+        )
+        .join(sep)
+      segments.push(
+        pendingNames.length > 0
+          ? t('workflow.tasks.timeline.handledBy', { summary: handledSummary })
+          : t('workflow.tasks.timeline.actualHandler', { summary: handledSummary })
+      )
+      for (const task of handledTasks) {
+        if (task.comment?.trim()) {
+          comments.push({ actor: task.assigneeName, comment: task.comment.trim() })
         }
       }
     }
     if (pendingNames.length > 0) {
-      segments.push(`当前待办：${pendingNames.join('、')}`)
+      segments.push(t('workflow.tasks.timeline.currentPending', { names: pendingNames.join(sep) }))
     }
     if (waitingTurnNames.length > 0) {
-      segments.push(`待轮到：${waitingTurnNames.join('、')}`)
+      segments.push(t('workflow.tasks.timeline.waitingTurn', { names: waitingTurnNames.join(sep) }))
     }
     return { segments, comments }
   }
@@ -260,9 +276,9 @@ function buildActorSegments(
       : []
     const ccCount = typeof outputObj.ccCount === 'number' ? outputObj.ccCount : ccNames.length
     if (ccNames.length > 0) {
-      segments.push(`抄送对象：${ccNames.join('、')}`)
+      segments.push(t('workflow.tasks.timeline.ccTargets', { names: ccNames.join(sep) }))
     } else if (ccCount > 0) {
-      segments.push(`已抄送 ${ccCount} 人`)
+      segments.push(t('workflow.tasks.timeline.ccCount', { count: ccCount }))
     }
   }
 
@@ -277,16 +293,16 @@ function buildProgressHint(
   const normalizedStatus = (exec.status || '').toUpperCase()
   if (nodeMeta.isParallelFork) {
     const branchCount = typeof outputObj.branchCount === 'number' ? outputObj.branchCount : 0
-    return branchCount > 0 ? `同时派发 ${branchCount} 条并行分支` : ''
+    return branchCount > 0 ? t('workflow.tasks.timeline.parallelForkHint', { count: branchCount }) : ''
   }
   if (nodeMeta.isParallelJoin) {
     const arrived = typeof outputObj.arrivedBranches === 'number' ? outputObj.arrivedBranches : null
     const required = typeof outputObj.requiredBranches === 'number' ? outputObj.requiredBranches : null
     if (arrived !== null && required !== null && required > 0) {
       if (normalizedStatus === 'WAITING_JOIN') {
-        return `汇聚进度：已到达 ${arrived} / ${required} 条分支，等待其余分支完成`
+        return t('workflow.tasks.timeline.parallelJoinWaiting', { arrived, required })
       }
-      return `已汇聚 ${arrived} / ${required} 条分支`
+      return t('workflow.tasks.timeline.parallelJoinDone', { arrived, required })
     }
   }
   return ''
@@ -369,7 +385,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 
         <div v-if="row.comments.length > 0" class="exec-card__comments">
           <div v-for="(item, idx) in row.comments" :key="idx" class="comment-row">
-            <span class="comment-actor">{{ item.actor }}：</span>
+            <span class="comment-actor">{{ item.actor }}{{ t('workflow.tasks.timeline.colon') }}</span>
             <span>{{ item.comment }}</span>
           </div>
         </div>
@@ -381,10 +397,10 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
             class="change-audit-box"
           >
             <div class="change-audit-box__title">
-              表单修改留痕 · {{ entry.operatorName }}（{{ formatDateTime(entry.handledAt) }}）
+              {{ t('workflow.tasks.timeline.formChangeAuditTitle', { operator: entry.operatorName, time: formatDateTime(entry.handledAt) }) }}
             </div>
             <div v-for="(chg, cIdx) in entry.changes" :key="cIdx" class="change-audit-row">
-              <span class="change-field">{{ chg.label || chg.field }}：</span>
+              <span class="change-field">{{ chg.label || chg.field }}{{ t('workflow.tasks.timeline.colon') }}</span>
               <span class="change-old">{{ formatChangeVal(chg.oldValue) }}</span>
               <span class="change-arrow">→</span>
               <span class="change-new">{{ formatChangeVal(chg.newValue) }}</span>

@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { CollectionTag, Expand, Fold } from '@element-plus/icons-vue'
 import type { AgentAppItem } from '@/api/agentApp'
 import type { ModelDefinition } from '@/api/model'
+
+const { t } = useI18n()
 
 defineProps<{
   embedded?: boolean
@@ -25,7 +28,7 @@ const emit = defineEmits<{
     <div class="chat-header-left">
       <el-tooltip
         v-if="embedded"
-        :content="sessionPanelVisible ? '收起历史会话' : '展开历史会话'"
+        :content="sessionPanelVisible ? t('pages.agent.chatCollapseHistory') : t('pages.agent.chatExpandHistory')"
         placement="bottom"
       >
         <el-button
@@ -35,14 +38,14 @@ const emit = defineEmits<{
           @click="emit('toggle-sidebar')"
         />
       </el-tooltip>
-      <span>{{ embedded ? '当前对话' : '通用自主 Agent 工作台' }}</span>
+      <span>{{ embedded ? t('pages.agent.chatCurrentDialog') : t('pages.agent.chatWorkbenchTitle') }}</span>
     </div>
     <div class="chat-header-right">
       <el-select
         v-if="workspaceApps.length > 0"
         :model-value="selectedAgentAppId"
         clearable
-        placeholder="通用助手（可切换应用）"
+        :placeholder="t('pages.agent.chatGeneralApp')"
         style="width: 210px"
         @update:model-value="(val: string | null) => emit('change-app', val)"
       >
@@ -50,7 +53,7 @@ const emit = defineEmits<{
       </el-select>
       <el-select
         :model-value="selectedModelId"
-        placeholder="选择对话模型"
+        :placeholder="t('pages.agent.chatSelectModel')"
         style="width: 240px"
         @update:model-value="(val: string | null) => emit('change-model', val)"
       >
@@ -61,7 +64,7 @@ const emit = defineEmits<{
           :value="m.id"
         />
       </el-select>
-      <el-button :icon="CollectionTag" @click="emit('open-memory')">我的记忆</el-button>
+      <el-button :icon="CollectionTag" @click="emit('open-memory')">{{ t('pages.agent.chatMyMemory') }}</el-button>
     </div>
   </header>
 </template>

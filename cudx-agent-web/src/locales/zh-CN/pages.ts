@@ -17,7 +17,20 @@ export default {
     skillsTitle: '技能中心',
     skillsSubtitle: '浏览与调试平台已注册的智能体技能包',
     quotasTitle: 'Token 配额管理',
-    quotasSubtitle: '按租户与组织配置对话和工作流 Token 预算配额与用量台账'
+    quotasSubtitle: '按租户与组织配置对话和工作流 Token 预算配额与用量台账',
+    chatGeneralApp: '通用助手（可切换应用）',
+    chatSelectModel: '选择对话模型',
+    chatMyMemory: '我的记忆',
+    chatNewSession: '新建对话',
+    chatPinSession: '置顶会话',
+    chatUnpinSession: '取消置顶',
+    chatRenameSession: '重命名',
+    chatDeleteSession: '删除会话',
+    chatCollapseHistory: '收起历史会话',
+    chatExpandHistory: '展开历史会话',
+    chatCurrentDialog: '当前对话',
+    chatWorkbenchTitle: '通用自主 Agent 工作台',
+    chatPinnedMark: '已置顶'
   },
   audit: {
     overviewTitle: '审计概览与治理看板',

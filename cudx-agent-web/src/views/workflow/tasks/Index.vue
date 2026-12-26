@@ -17,6 +17,7 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
+const { t } = useI18n()
 const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')
 const taskTableRef = ref<CudxTableInstance<WorkflowTask> | null>(null)
 const startedTableRef = ref<CudxTableInstance<WorkflowInstance> | null>(null)
@@ -83,45 +84,48 @@ async function handleOpenCcDetail(row: WorkflowCcRecord) {
 async function handleMarkAllCcRead() {
   try {
     await workflowApi.markAllCcRead()
-    ElMessage.success('已全部标为已读')
+    ElMessage.success(t('workflow.tasks.markAllReadSuccess'))
     await ccTableRef.value?.reload()
   } catch (err: any) {
-    showApiError(err, '操作失败')
+    showApiError(err, t('common.failed'))
   }
 }
 
 async function handleWithdraw(row: WorkflowInstance) {
   try {
-    await ElMessageBox.confirm(`确定撤回流程「${row.title}」吗？撤回后所有待办审批任务将作废。`, '撤回流程', {
-      type: 'warning',
-      confirmButtonText: '确定撤回',
-      cancelButtonText: '取消'
-    })
-    await workflowApi.terminateInstance(row.id, '发起人主动撤回')
-    ElMessage.success('流程已撤回')
+    await ElMessageBox.confirm(
+      t('workflow.tasks.withdrawConfirmMessage', { title: row.title }),
+      t('workflow.tasks.withdrawConfirmTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('workflow.tasks.withdrawConfirmButton'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
+    await workflowApi.terminateInstance(row.id, t('workflow.tasks.withdrawReason'))
+    ElMessage.success(t('workflow.tasks.withdrawSuccess'))
     await startedTableRef.value?.reload()
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '撤回失败')
+      showApiError(err, t('workflow.tasks.withdrawFailed'))
     }
   }
 }
-const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage :title="t('pages.workflow.tasksTitle')" subtitle="统一办理待我审批的任务、回顾已办记录并跟踪我发起的工作流进度">
+  <CudxPage :title="t('pages.workflow.tasksTitle')" :subtitle="t('workflow.tasks.subtitle')">
     <template #actions>
-      <el-button v-if="activeTab === 'CC'" :icon="Finished" @click="handleMarkAllCcRead">全部已读</el-button>
+      <el-button v-if="activeTab === 'CC'" :icon="Finished" @click="handleMarkAllCcRead">{{ t('workflow.tasks.markAllRead') }}</el-button>
       <el-button :icon="Refresh" @click="reloadActive">{{ t('common.refresh') }}</el-button>
     </template>
 
     <div class="tasks-tabs-wrap">
       <el-tabs v-model="activeTab" class="tasks-tabs">
-        <el-tab-pane label="待我审批" name="TODO" />
-        <el-tab-pane label="我已处理" name="DONE" />
-        <el-tab-pane label="我发起的" name="STARTED" />
-        <el-tab-pane label="抄送我的" name="CC" />
+        <el-tab-pane :label="t('workflow.tasks.tabTodo')" name="TODO" />
+        <el-tab-pane :label="t('workflow.tasks.tabDone')" name="DONE" />
+        <el-tab-pane :label="t('workflow.tasks.tabStarted')" name="STARTED" />
+        <el-tab-pane :label="t('workflow.tasks.tabCc')" name="CC" />
       </el-tabs>
 
       <CudxTable
@@ -129,27 +133,27 @@ const { t } = useI18n()
         ref="taskTableRef"
         :request="fetchTasks"
         :query="query"
-        error-message="加载审批任务失败"
+        :error-message="t('workflow.tasks.loadTasksFailed')"
       >
         <template #search>
-          <el-input v-model="query.keyword" placeholder="搜索流程标题 / 流程名称 / 节点" clearable style="width: 240px" />
+          <el-input v-model="query.keyword" :placeholder="t('workflow.tasks.searchTaskPlaceholder')" clearable style="width: 240px" />
         </template>
 
-        <el-table-column prop="instanceTitle" label="流程标题" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="flowName" label="所属流程" min-width="140" />
-        <el-table-column prop="nodeName" label="审批节点" min-width="140" />
-        <el-table-column prop="starterName" label="发起人" width="110" />
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column prop="instanceTitle" :label="t('workflow.tasks.flowTitle')" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="flowName" :label="t('workflow.tasks.belongFlow')" min-width="140" />
+        <el-table-column prop="nodeName" :label="t('workflow.tasks.approvalNode')" min-width="140" />
+        <el-table-column prop="starterName" :label="t('workflow.tasks.starter')" width="110" />
+        <el-table-column :label="t('common.status')" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="getWorkflowStatusTagType(row.status)" size="small">
               {{ getWorkflowStatusLabel(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="到达时间" width="180">
+        <el-table-column :label="t('workflow.tasks.arrivedAt')" width="180">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
+        <el-table-column :label="t('common.actions')" width="140" fixed="right">
           <template #default="{ row }">
             <el-button
               size="small"
@@ -158,7 +162,7 @@ const { t } = useI18n()
               :icon="row.status === 'PENDING' ? Check : View"
               @click="detailRef?.open(row.instanceId, row)"
             >
-              {{ row.status === 'PENDING' ? '审批办理' : '查看详情' }}
+              {{ row.status === 'PENDING' ? t('workflow.tasks.handleApproval') : t('workflow.tasks.viewDetail') }}
             </el-button>
           </template>
         </el-table-column>
@@ -169,26 +173,26 @@ const { t } = useI18n()
         ref="startedTableRef"
         :request="fetchMyStarted"
         :query="query"
-        error-message="加载我发起的流程失败"
+        :error-message="t('workflow.tasks.loadStartedFailed')"
       >
         <template #search>
-          <el-input v-model="query.keyword" placeholder="搜索流程标题或名称" clearable style="width: 240px" />
+          <el-input v-model="query.keyword" :placeholder="t('workflow.tasks.searchTitlePlaceholder')" clearable style="width: 240px" />
         </template>
 
-        <el-table-column prop="title" label="流程标题" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="flowName" label="所属流程" min-width="140" />
-        <el-table-column label="状态" width="96" align="center">
+        <el-table-column prop="title" :label="t('workflow.tasks.flowTitle')" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="flowName" :label="t('workflow.tasks.belongFlow')" min-width="140" />
+        <el-table-column :label="t('common.status')" width="96" align="center">
           <template #default="{ row }">
             <BizDictTag code="wf_instance_status" :value="row.status" />
           </template>
         </el-table-column>
-        <el-table-column label="发起时间" width="180">
+        <el-table-column :label="t('workflow.tasks.startedAt')" width="180">
           <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column :label="t('common.actions')" width="180" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
-              查看进度
+              {{ t('workflow.tasks.viewProgress') }}
             </el-button>
             <el-button
               v-if="row.status === 'RUNNING' || row.status === 'WAITING_HUMAN'"
@@ -198,7 +202,7 @@ const { t } = useI18n()
               :icon="CircleClose"
               @click="handleWithdraw(row)"
             >
-              撤回
+              {{ t('workflow.tasks.withdraw') }}
             </el-button>
           </template>
         </el-table-column>
@@ -208,28 +212,28 @@ const { t } = useI18n()
         ref="ccTableRef"
         :request="fetchMyCc"
         :query="query"
-        error-message="加载抄送记录失败"
+        :error-message="t('workflow.tasks.loadCcFailed')"
       >
         <template #search>
-          <el-input v-model="query.keyword" placeholder="搜索流程标题或名称" clearable style="width: 240px" />
+          <el-input v-model="query.keyword" :placeholder="t('workflow.tasks.searchTitlePlaceholder')" clearable style="width: 240px" />
         </template>
 
-        <el-table-column prop="instanceTitle" label="流程标题" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="flowName" label="所属流程" min-width="150" />
-        <el-table-column label="阅读状态" width="96" align="center">
+        <el-table-column prop="instanceTitle" :label="t('workflow.tasks.flowTitle')" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="flowName" :label="t('workflow.tasks.belongFlow')" min-width="150" />
+        <el-table-column :label="t('workflow.tasks.readStatus')" width="96" align="center">
           <template #default="{ row }">
             <el-tag :type="row.isRead ? 'info' : 'warning'" size="small">
-              {{ row.isRead ? '已读' : '未读' }}
+              {{ row.isRead ? t('workflow.tasks.read') : t('workflow.tasks.unread') }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="抄送时间" width="180">
+        <el-table-column :label="t('workflow.tasks.ccTime')" width="180">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
+        <el-table-column :label="t('common.actions')" width="140" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link :icon="View" @click="handleOpenCcDetail(row)">
-              查看详情
+              {{ t('workflow.tasks.viewDetail') }}
             </el-button>
           </template>
         </el-table-column>

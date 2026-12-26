@@ -48,7 +48,7 @@ async function loadAll() {
     alerts.value = a.records || []
     archives.value = ar || []
   } catch (e: any) {
-    showApiError(e, '加载审计概览失败')
+    showApiError(e, t('ops.audit.overview.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -59,12 +59,12 @@ async function onVerifyIntegrity() {
   try {
     integrity.value = await verifyAuditIntegrity()
     if (integrity.value.allIntact) {
-      ElMessage.success('防篡改 SHA-256 哈希链校验通过，审计记录完整无篡改')
+      ElMessage.success(t('ops.audit.overview.verifySuccess'))
     } else {
-      ElMessage.error('警告：检测到审计哈希链异常，请立即核查！')
+      ElMessage.error(t('ops.audit.overview.verifyTampered'))
     }
   } catch (e: any) {
-    showApiError(e, '哈希链校验失败')
+    showApiError(e, t('ops.audit.overview.verifyFailed'))
   } finally {
     verifying.value = false
   }
@@ -74,10 +74,10 @@ async function onRunArchive() {
   archiving.value = true
   try {
     await runAuditArchive(stats.value?.hotRetentionDays)
-    ElMessage.success('冷热分离归档任务已执行完成')
+    ElMessage.success(t('ops.audit.overview.archiveSuccess'))
     archives.value = await fetchAuditArchives()
   } catch (e: any) {
-    showApiError(e, '触发归档失败')
+    showApiError(e, t('ops.audit.overview.archiveFailed'))
   } finally {
     archiving.value = false
   }
@@ -95,43 +95,43 @@ onMounted(loadAll)
 <template>
   <CudxPage :title="t('pages.audit.overviewTitle')">
     <template #subtitle>
-      Append-Only 不可篡改审计 · 实时异常告警 · 冷热分离归档（热数据保留 {{ stats?.hotRetentionDays ?? 90 }} 天）
+      {{ t('ops.audit.overview.subtitle', { days: stats?.hotRetentionDays ?? 90 }) }}
     </template>
     <template #actions>
       <AuthPermission perm="audit:integrity:verify">
         <el-button type="primary" plain :icon="CircleCheck" :loading="verifying" @click="onVerifyIntegrity">
-          防篡改哈希链校验
+          {{ t('ops.audit.overview.verifyIntegrity') }}
         </el-button>
       </AuthPermission>
       <AuthPermission perm="audit:archive:run">
         <el-button type="warning" plain :icon="FolderOpened" :loading="archiving" @click="onRunArchive">
-          执行冷热归档
+          {{ t('ops.audit.overview.runArchive') }}
         </el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadAll">{{ t('common.refresh') }}</el-button>
     </template>
 
     <!-- 统计卡片 -->
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-label">数据变更审计总量</div>
+        <div class="stat-label">{{ t('ops.audit.overview.totalDataChanges') }}</div>
         <div class="stat-value">{{ stats?.totalDataChanges ?? 0 }}</div>
-        <div class="stat-sub">今日新增：{{ stats?.todayDataChanges ?? 0 }}</div>
+        <div class="stat-sub">{{ t('ops.audit.overview.todayAdded', { count: stats?.todayDataChanges ?? 0 }) }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Agent 执行轨迹总步数</div>
+        <div class="stat-label">{{ t('ops.audit.overview.totalAgentSteps') }}</div>
         <div class="stat-value">{{ stats?.totalAgentSteps ?? 0 }}</div>
-        <div class="stat-sub">覆盖推理 / 工具 / 护栏</div>
+        <div class="stat-sub">{{ t('ops.audit.overview.agentStepsSub') }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">累计 Token 消耗</div>
+        <div class="stat-label">{{ t('ops.audit.overview.totalTokens') }}</div>
         <div class="stat-value">{{ (stats?.totalTokens ?? 0).toLocaleString() }}</div>
-        <div class="stat-sub">估算费用：${{ Number(stats?.totalEstimatedCost ?? 0).toFixed(4) }}</div>
+        <div class="stat-sub">{{ t('ops.audit.overview.estimatedCost', { cost: Number(stats?.totalEstimatedCost ?? 0).toFixed(4) }) }}</div>
       </div>
       <div class="stat-card danger-card">
-        <div class="stat-label">高危动作 / 安全拦截</div>
+        <div class="stat-label">{{ t('ops.audit.overview.highRiskOrBlocked') }}</div>
         <div class="stat-value">{{ stats?.highRiskOrBlockedCount ?? 0 }}</div>
-        <div class="stat-sub">未处置告警：{{ stats?.openAlertCount ?? 0 }}</div>
+        <div class="stat-sub">{{ t('ops.audit.overview.openAlerts', { count: stats?.openAlertCount ?? 0 }) }}</div>
       </div>
     </div>
 
@@ -142,12 +142,12 @@ onMounted(loadAll)
       :type="integrity.allIntact ? 'success' : 'error'"
       show-icon
       :closable="true"
-      :title="integrity.allIntact ? '哈希链完整性校验通过（数据未被篡改）' : '检测到审计哈希链异常！'"
+      :title="integrity.allIntact ? t('ops.audit.overview.integrityPassedTitle') : t('ops.audit.overview.integrityFailedTitle')"
     >
       <template #default>
         <div class="integrity-detail">
-          <span>数据变更链：已检 {{ integrity.dataChangeChain.totalChecked }} 条 — {{ integrity.dataChangeChain.message }}</span>
-          <span>Agent 轨迹链：已检 {{ integrity.agentTraceChain.totalChecked }} 条 — {{ integrity.agentTraceChain.message }}</span>
+          <span>{{ t('ops.audit.overview.dataChangeChain', { count: integrity.dataChangeChain.totalChecked, message: integrity.dataChangeChain.message }) }}</span>
+          <span>{{ t('ops.audit.overview.agentTraceChain', { count: integrity.agentTraceChain.totalChecked, message: integrity.agentTraceChain.message }) }}</span>
         </div>
       </template>
     </el-alert>
@@ -157,7 +157,7 @@ onMounted(loadAll)
       <el-tabs v-model="activeTab" class="audit-tabs">
         <el-tab-pane name="alerts">
           <template #label>
-            <span class="tab-label"><el-icon><Warning /></el-icon> 实时异常告警 ({{ alerts.length }})</span>
+            <span class="tab-label"><el-icon><Warning /></el-icon> {{ t('ops.audit.overview.tabAlerts', { count: alerts.length }) }}</span>
           </template>
           <CudxTable
             :data="alerts"
@@ -167,18 +167,18 @@ onMounted(loadAll)
             stripe
             row-key="id"
           >
-            <el-table-column prop="createdAt" label="触发时间" width="170">
+            <el-table-column prop="createdAt" :label="t('ops.audit.overview.colTriggerTime')" width="170">
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column prop="severity" label="级别" width="95">
+            <el-table-column prop="severity" :label="t('ops.audit.overview.colSeverity')" width="95">
               <template #default="{ row }">
                 <BizDictTag code="audit_risk_level" :value="row.severity" />
               </template>
             </el-table-column>
-            <el-table-column prop="alertType" label="告警类型" width="180" />
-            <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="detail" label="详情" min-width="260" show-overflow-tooltip />
-            <el-table-column prop="traceId" label="关联 TraceId" width="180" show-overflow-tooltip>
+            <el-table-column prop="alertType" :label="t('ops.audit.overview.colAlertType')" width="180" />
+            <el-table-column prop="title" :label="t('ops.audit.overview.colTitle')" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="detail" :label="t('ops.audit.overview.colDetail')" min-width="260" show-overflow-tooltip />
+            <el-table-column prop="traceId" :label="t('ops.audit.overview.colRelatedTraceId')" width="180" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-link
                   v-if="row.traceId && row.traceId !== 'N/A'"
@@ -190,12 +190,12 @@ onMounted(loadAll)
                 <span v-else>-</span>
               </template>
             </el-table-column>
-            <el-table-column prop="status" label="状态" width="110">
+            <el-table-column prop="status" :label="t('common.status')" width="110">
               <template #default="{ row }">
                 <BizDictTag code="audit_alert_status" :value="row.status" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="120" fixed="right">
+            <el-table-column :label="t('common.actions')" width="120" fixed="right">
               <template #default="{ row }">
                 <AuthPermission perm="audit:alert:handle">
                   <el-button
@@ -206,7 +206,7 @@ onMounted(loadAll)
                     :icon="Edit"
                     @click="alertHandleDialogRef?.open(row)"
                   >
-                    处置
+                    {{ t('ops.audit.overview.handleAction') }}
                   </el-button>
                   <span v-else class="muted-text">{{ row.handledBy || '-' }}</span>
                 </AuthPermission>
@@ -215,7 +215,7 @@ onMounted(loadAll)
           </CudxTable>
         </el-tab-pane>
 
-        <el-tab-pane name="archives" label="冷热分离归档记录">
+        <el-tab-pane name="archives" :label="t('ops.audit.overview.tabArchives')">
           <CudxTable
             :data="archives"
             :loading="loading"
@@ -224,18 +224,18 @@ onMounted(loadAll)
             stripe
             row-key="id"
           >
-            <el-table-column prop="createdAt" label="执行时间" width="170">
+            <el-table-column prop="createdAt" :label="t('ops.audit.overview.colExecTime')" width="170">
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column prop="auditType" label="审计类型" width="140" />
-            <el-table-column prop="cutoffTime" label="截止时间" width="170">
+            <el-table-column prop="auditType" :label="t('ops.audit.overview.colAuditType')" width="140" />
+            <el-table-column prop="cutoffTime" :label="t('ops.audit.overview.colCutoffTime')" width="170">
               <template #default="{ row }">{{ formatDateTime(row.cutoffTime) }}</template>
             </el-table-column>
-            <el-table-column prop="recordCount" label="归档条数" width="100" />
-            <el-table-column prop="archivePath" label="冷存储路径" min-width="240" show-overflow-tooltip />
-            <el-table-column prop="fileSha256" label="文件 SHA-256 摘要" min-width="200" show-overflow-tooltip />
-            <el-table-column prop="triggeredBy" label="触发人" width="120" show-overflow-tooltip />
-            <el-table-column prop="status" label="状态" width="100">
+            <el-table-column prop="recordCount" :label="t('ops.audit.overview.colRecordCount')" width="100" />
+            <el-table-column prop="archivePath" :label="t('ops.audit.overview.colArchivePath')" min-width="240" show-overflow-tooltip />
+            <el-table-column prop="fileSha256" :label="t('ops.audit.overview.colFileSha256')" min-width="200" show-overflow-tooltip />
+            <el-table-column prop="triggeredBy" :label="t('ops.audit.overview.colTriggeredBy')" width="120" show-overflow-tooltip />
+            <el-table-column prop="status" :label="t('common.status')" width="100">
               <template #default="{ row }">
                 <BizDictTag code="audit_archive_status" :value="row.status" />
               </template>

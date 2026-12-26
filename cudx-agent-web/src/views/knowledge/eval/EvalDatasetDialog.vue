@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import CudxDialog from '@/components/CudxDialog.vue'
@@ -23,12 +24,18 @@ const emit = defineEmits<{
   (e: 'saved', datasetId: string): void
 }>()
 
+const { t } = useI18n()
+
 const visible = computed({
   get: () => props.modelValue,
   set: (v: boolean) => emit('update:modelValue', v)
 })
 
-const title = computed(() => (props.mode === 'create' ? '新建评测集' : `导入评测条目 - ${props.dataset?.name || ''}`))
+const title = computed(() =>
+  props.mode === 'create'
+    ? t('knowledge.eval.createDatasetBtn')
+    : t('knowledge.eval.importDialogTitle', { name: props.dataset?.name || '' })
+)
 
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
@@ -38,10 +45,10 @@ const createForm = reactive({
   description: ''
 })
 
-const createRules: FormRules = {
-  kbId: [{ required: true, message: '请选择关联知识库', trigger: 'change' }],
-  name: [{ required: true, message: '请输入评测集名称', trigger: 'blur' }]
-}
+const createRules = computed<FormRules>(() => ({
+  kbId: [{ required: true, message: t('knowledge.eval.kbRequired'), trigger: 'change' }],
+  name: [{ required: true, message: t('knowledge.eval.datasetNameRequired'), trigger: 'blur' }]
+}))
 
 const rawText = ref('')
 const replaceExisting = ref(false)
@@ -135,12 +142,14 @@ function parseInputText() {
       }
     }
     if (items.length === 0) {
-      parseError.value = '未解析到有效问句，请确认字段包含 query / queryText'
+      parseError.value = t('knowledge.eval.parseNoValidQuery')
       return
     }
     parsedItems.value = items
   } catch (err) {
-    parseError.value = `格式解析失败：${err instanceof Error ? err.message : '请检查 JSON / JSONL 语法'}`
+    parseError.value = t('knowledge.eval.parseFormatFailed', {
+      error: err instanceof Error ? err.message : t('knowledge.eval.parseJsonSyntaxHint')
+    })
   }
 }
 
@@ -172,11 +181,11 @@ async function handleConfirm() {
         name: createForm.name.trim(),
         description: createForm.description.trim()
       })
-      ElMessage.success('评测集创建成功')
+      ElMessage.success(t('knowledge.eval.datasetCreated'))
       visible.value = false
       emit('saved', created.id)
     } catch (err) {
-      showApiError(err, '创建评测集失败')
+      showApiError(err, t('knowledge.eval.createDatasetFailed'))
     } finally {
       submitting.value = false
     }
@@ -186,7 +195,7 @@ async function handleConfirm() {
   if (!props.dataset) return
   parseInputText()
   if (parseError.value || parsedItems.value.length === 0) {
-    ElMessage.warning(parseError.value || '请先输入或上传有效的评测集数据')
+    ElMessage.warning(parseError.value || t('knowledge.eval.importInputRequired'))
     return
   }
   submitting.value = true
@@ -195,11 +204,13 @@ async function handleConfirm() {
       replaceExisting: replaceExisting.value,
       items: parsedItems.value
     })
-    ElMessage.success(`成功导入 ${res.importedCount} 条评测 Query（当前共 ${res.queryCount} 条）`)
+    ElMessage.success(
+      t('knowledge.eval.importSuccess', { imported: res.importedCount, total: res.queryCount })
+    )
     visible.value = false
     emit('saved', props.dataset.id)
   } catch (err) {
-    showApiError(err, '导入评测条目失败')
+    showApiError(err, t('knowledge.eval.importFailed'))
   } finally {
     submitting.value = false
   }
@@ -220,22 +231,37 @@ async function handleConfirm() {
       label-width="115px"
       label-position="right"
     >
-      <el-form-item label="关联知识库" prop="kbId">
-        <el-select v-model="createForm.kbId" placeholder="请选择目标知识库" filterable style="width: 100%">
+      <el-form-item :label="t('knowledge.eval.linkedKbLabel')" prop="kbId">
+        <el-select
+          v-model="createForm.kbId"
+          :placeholder="t('knowledge.eval.selectTargetKbPlaceholder')"
+          filterable
+          style="width: 100%"
+        >
           <el-option v-for="kb in kbs" :key="kb.id" :label="kb.name" :value="kb.id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="评测集名称" prop="name">
-        <el-input v-model="createForm.name" placeholder="例如：核心制度问答回归集 v1" maxlength="128" show-word-limit />
+      <el-form-item :label="t('knowledge.eval.datasetNameLabel')" prop="name">
+        <el-input
+          v-model="createForm.name"
+          :placeholder="t('knowledge.eval.datasetNamePlaceholder')"
+          maxlength="128"
+          show-word-limit
+        />
       </el-form-item>
-      <el-form-item label="描述说明">
-        <el-input v-model="createForm.description" type="textarea" :rows="3" placeholder="可选：记录数据来源与评测目标" />
+      <el-form-item :label="t('knowledge.eval.descriptionLabel')">
+        <el-input
+          v-model="createForm.description"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('knowledge.eval.descriptionPlaceholder')"
+        />
       </el-form-item>
     </el-form>
 
     <div v-else class="import-panel">
       <div class="import-toolbar">
-        <el-button :icon="Upload" @click="triggerFileSelect">从 JSON / JSONL 文件导入</el-button>
+        <el-button :icon="Upload" @click="triggerFileSelect">{{ t('knowledge.eval.importFromFileBtn') }}</el-button>
         <input
           ref="fileInputRef"
           type="file"
@@ -243,34 +269,37 @@ async function handleConfirm() {
           style="display: none"
           @change="handleFileChange"
         />
-        <el-checkbox v-model="replaceExisting">覆盖清空原有条目</el-checkbox>
+        <el-checkbox v-model="replaceExisting">{{ t('knowledge.eval.replaceExistingLabel') }}</el-checkbox>
         <span v-if="parsedItems.length > 0" class="parse-ok">
-          已解析 {{ parsedItems.length }} 条（域外拒答题 {{ parsedItems.filter((i) => i.ood).length }} 条）
+          {{
+            t('knowledge.eval.parsedSummary', {
+              total: parsedItems.length,
+              ood: parsedItems.filter((i) => i.ood).length
+            })
+          }}
         </span>
       </div>
 
       <el-alert
         type="info"
         :closable="false"
-        title="支持 JSON 数组、JSONL 或含 queries 字段的对象；每条需包含 query/queryText，可选 goldDocNames / goldDocIds / ood。"
+        :title="t('knowledge.eval.importFormatAlert')"
       />
 
       <el-input
         v-model="rawText"
         type="textarea"
         :rows="11"
-        placeholder='示例 JSONL：
-{"query": "差旅住宿报销标准是多少？", "goldDocNames": ["差旅管理办法.md"], "ood": false}
-{"query": "今天火星气温是多少？", "ood": true}'
+        :placeholder="t('knowledge.eval.importPlaceholder')"
         @blur="parseInputText"
       />
 
       <el-alert v-if="parseError" type="error" :closable="false" :title="parseError" />
     </div>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <el-button type="primary" :loading="submitting" @click="handleConfirm">
-        {{ mode === 'create' ? '创建' : '确认导入' }}
+        {{ mode === 'create' ? t('knowledge.base.createBtn') : t('knowledge.eval.confirmImportBtn') }}
       </el-button>
     </template>
   </CudxDialog>

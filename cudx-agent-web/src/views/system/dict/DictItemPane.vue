@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictItemEntity, type DictTypeItem } from '@/api/dict'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   delete: [row: DictItemEntity]
 }>()
 
+const { t } = useI18n()
 const tableRef = ref<CudxTableInstance<DictItemEntity> | null>(null)
 const query = reactive({ keyword: '', status: '' })
 
@@ -62,7 +64,11 @@ defineExpose({ reload, loading })
     <div class="pane-header">
       <div class="right-title-group">
         <span class="pane-title">
-          {{ selectedType ? `${selectedType.dictName} — 字典数据项` : '字典数据项' }}
+          {{
+            selectedType
+              ? t('system.dict.itemListTitleWithDict', { name: selectedType.dictName })
+              : t('system.dict.itemListTitle')
+          }}
         </span>
         <el-tag v-if="selectedType" size="small" type="info" effect="plain">
           {{ selectedType.dictCode }}
@@ -76,7 +82,7 @@ defineExpose({ reload, loading })
           :disabled="!selectedType"
           @click="handleCreate"
         >
-          新增字典项
+          {{ t('system.dict.createItem') }}
         </el-button>
       </AuthPermission>
     </div>
@@ -88,12 +94,12 @@ defineExpose({ reload, loading })
       :pagination="false"
       :auto-load="false"
       row-key="id"
-      error-message="加载字典项列表失败"
+      :error-message="t('system.dict.loadItemsFailed')"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="搜索标签 / 键值"
+          :placeholder="t('system.dict.itemSearchPlaceholder')"
           clearable
           style="width: 220px"
           :prefix-icon="Search"
@@ -104,7 +110,7 @@ defineExpose({ reload, loading })
         <BizDictSelect
           v-model="query.status"
           code="sys_common_status"
-          placeholder="状态"
+          :placeholder="t('common.status')"
           style="width: 110px"
           :disabled="!selectedType"
           @change="search"
@@ -113,14 +119,14 @@ defineExpose({ reload, loading })
 
       <template #empty>
         <el-empty
-          :description="selectedType ? '当前字典暂无数据项' : '请在左侧选择一个字典类型'"
+          :description="selectedType ? t('system.dict.itemEmptyNoData') : t('system.dict.itemEmptySelectHint')"
           :image-size="72"
         />
       </template>
 
-      <el-table-column prop="sortOrder" label="排序" width="75" align="center" />
+      <el-table-column prop="sortOrder" :label="t('system.menu.sortOrder')" width="75" align="center" />
 
-      <el-table-column prop="itemLabel" label="字典标签" min-width="140">
+      <el-table-column prop="itemLabel" :label="t('system.dict.itemLabel')" min-width="140">
         <template #default="{ row }">
           <el-tag
             v-if="row.tagType"
@@ -134,36 +140,42 @@ defineExpose({ reload, loading })
         </template>
       </el-table-column>
 
-      <el-table-column prop="itemValue" label="字典键值" min-width="130">
+      <el-table-column prop="itemValue" :label="t('system.dict.itemValue')" min-width="130">
         <template #default="{ row }">
           <code>{{ row.itemValue }}</code>
         </template>
       </el-table-column>
 
-      <el-table-column prop="isDefault" label="默认项" width="85" align="center">
+      <el-table-column prop="isDefault" :label="t('system.dict.isDefault')" width="85" align="center">
         <template #default="{ row }">
-          <el-tag v-if="row.isDefault" size="small" type="primary" effect="plain">默认</el-tag>
+          <el-tag v-if="row.isDefault" size="small" type="primary" effect="plain">
+            {{ t('system.dict.defaultTag') }}
+          </el-tag>
           <span v-else style="color: var(--el-text-color-placeholder)">-</span>
         </template>
       </el-table-column>
 
-      <el-table-column prop="status" label="状态" width="85" align="center">
+      <el-table-column prop="status" :label="t('common.status')" width="85" align="center">
         <template #default="{ row }">
           <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
 
-      <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip>
+      <el-table-column prop="remark" :label="t('common.remark')" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ row.remark || '-' }}</template>
       </el-table-column>
 
-      <el-table-column label="操作" width="145" fixed="right" align="center">
+      <el-table-column :label="t('common.actions')" width="145" fixed="right" align="center">
         <template #default="{ row }">
           <AuthPermission perm="sys:dict:edit">
-            <el-button link size="small" type="primary" :icon="Edit" @click="emit('edit', row)">编辑</el-button>
+            <el-button link size="small" type="primary" :icon="Edit" @click="emit('edit', row)">
+              {{ t('common.edit') }}
+            </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:dict:delete">
-            <el-button link size="small" type="danger" :icon="Delete" @click="emit('delete', row)">删除</el-button>
+            <el-button link size="small" type="danger" :icon="Delete" @click="emit('delete', row)">
+              {{ t('common.delete') }}
+            </el-button>
           </AuthPermission>
         </template>
       </el-table-column>

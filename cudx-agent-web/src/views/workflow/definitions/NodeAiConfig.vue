@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { WorkflowNodeType } from '@/api/workflow'
 import type { ModelDefinition } from '@/api/model'
 import type { PromptTemplateItem } from '@/api/prompt'
@@ -12,6 +13,10 @@ const props = defineProps<{
   promptTemplates: PromptTemplateItem[]
   publishedAgentApps: AgentAppItem[]
 }>()
+
+const { t } = useI18n()
+
+const fieldExprExample = computed(() => t('workflow.nodeConfig.ai.fieldExprExample'))
 
 const activeLlmPromptTemplate = computed(() => {
   const code = props.config?.promptCode
@@ -62,40 +67,40 @@ function handleAgentAppSelect(appId: string) {
 <template>
   <!-- AI 知识检索 -->
   <template v-if="nodeType === 'AI_RAG'">
-    <el-form-item label="检索查询模板（支持 {{start.字段}}）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.queryTemplateLabel', { expr: fieldExprExample })">
       <el-input v-model="config.queryTemplate" type="textarea" :rows="3" />
     </el-form-item>
-    <el-form-item label="召回条数（Top-K）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.topKLabel')">
       <el-input-number v-model="config.topK" :min="1" :max="20" />
     </el-form-item>
-    <el-form-item label="启用精排（Rerank）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.enableRerankLabel')">
       <el-switch v-model="config.enableRerank" />
     </el-form-item>
   </template>
 
   <!-- AI 技能执行 -->
   <template v-else-if="nodeType === 'AI_SKILL'">
-    <el-form-item label="技能名称（技能中心已上线技能编码）">
-      <el-input v-model="config.skillName" placeholder="如 contract-audit" />
+    <el-form-item :label="t('workflow.nodeConfig.ai.skillNameLabel')">
+      <el-input v-model="config.skillName" :placeholder="t('workflow.nodeConfig.ai.skillNamePlaceholder')" />
     </el-form-item>
-    <el-form-item label="对话模型（留空使用默认模型）">
-      <el-select v-model="config.modelDefinitionId" clearable placeholder="平台默认对话模型" style="width: 100%">
+    <el-form-item :label="t('workflow.nodeConfig.ai.chatModelOptionalLabel')">
+      <el-select v-model="config.modelDefinitionId" clearable :placeholder="t('workflow.nodeConfig.ai.chatModelPlatformPlaceholder')" style="width: 100%">
         <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
       </el-select>
     </el-form-item>
-    <el-form-item label="输入参数模板（支持 {{start.字段}}）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.inputTemplateLabel', { expr: fieldExprExample })">
       <el-input v-model="config.inputTemplate" type="textarea" :rows="4" />
     </el-form-item>
   </template>
 
   <!-- AI 智能体应用 -->
   <template v-else-if="nodeType === 'AI_AGENT'">
-    <el-form-item label="已发布 Agent 应用">
+    <el-form-item :label="t('workflow.nodeConfig.ai.publishedAgentAppLabel')">
       <el-select
         v-model="config.agentAppId"
         filterable
         clearable
-        placeholder="选择已发布的业务 Agent 应用"
+        :placeholder="t('workflow.nodeConfig.ai.publishedAgentAppPlaceholder')"
         style="width: 100%"
         @change="handleAgentAppSelect"
       >
@@ -107,42 +112,42 @@ function handleAgentAppSelect(appId: string) {
         />
       </el-select>
     </el-form-item>
-    <el-form-item label="对话模型覆盖（留空继承应用默认模型）">
-      <el-select v-model="config.modelDefinitionId" clearable placeholder="继承 Agent 应用绑定模型" style="width: 100%">
+    <el-form-item :label="t('workflow.nodeConfig.ai.chatModelOverrideLabel')">
+      <el-select v-model="config.modelDefinitionId" clearable :placeholder="t('workflow.nodeConfig.ai.chatModelInheritPlaceholder')" style="width: 100%">
         <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
       </el-select>
     </el-form-item>
-    <el-form-item label="任务输入模板（支持 {{start.字段}}）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.taskInputTemplateLabel', { expr: fieldExprExample })">
       <el-input v-model="config.inputTemplate" type="textarea" :rows="4" />
     </el-form-item>
-    <el-form-item label="启用应用绑定的知识库与业务接口工具">
+    <el-form-item :label="t('workflow.nodeConfig.ai.enableToolsLabel')">
       <el-switch v-model="config.enableTools" />
     </el-form-item>
-    <el-form-item label="结构化 JSON 输出（自动解析字段供下游分支判断）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.outputJsonLabel')">
       <el-switch v-model="config.outputJson" />
     </el-form-item>
   </template>
 
   <!-- AI 大模型 -->
   <template v-else-if="nodeType === 'AI_LLM'">
-    <el-form-item label="对话模型（留空使用平台默认模型）">
-      <el-select v-model="config.modelDefinitionId" clearable placeholder="平台默认对话模型" style="width: 100%">
+    <el-form-item :label="t('workflow.nodeConfig.ai.chatModelPlatformDefaultLabel')">
+      <el-select v-model="config.modelDefinitionId" clearable :placeholder="t('workflow.nodeConfig.ai.chatModelPlatformPlaceholder')" style="width: 100%">
         <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name}`" :value="m.id" />
       </el-select>
     </el-form-item>
-    <el-form-item label="提示词来源">
+    <el-form-item :label="t('workflow.nodeConfig.ai.promptSourceLabel')">
       <el-radio-group v-model="selectedLlmPromptSource">
-        <el-radio-button value="TEMPLATE">引用 Prompt 工坊</el-radio-button>
-        <el-radio-button value="CUSTOM">自定义手写</el-radio-button>
+        <el-radio-button value="TEMPLATE">{{ t('workflow.nodeConfig.ai.promptSourceTemplate') }}</el-radio-button>
+        <el-radio-button value="CUSTOM">{{ t('workflow.nodeConfig.ai.promptSourceCustom') }}</el-radio-button>
       </el-radio-group>
     </el-form-item>
     <template v-if="selectedLlmPromptSource === 'TEMPLATE'">
-      <el-form-item label="Prompt 模板（跟随线上发布版本）">
+      <el-form-item :label="t('workflow.nodeConfig.ai.promptTemplateLabel')">
         <el-select
           v-model="config.promptCode"
           filterable
           clearable
-          placeholder="选择 Prompt 工坊已发布模板"
+          :placeholder="t('workflow.nodeConfig.ai.promptTemplatePlaceholder')"
           style="width: 100%"
           @change="handleLlmPromptTemplateChange"
         >
@@ -158,29 +163,29 @@ function handleAgentAppSelect(appId: string) {
         <el-form-item
           v-for="v in activeLlmPromptTemplate.publishedVariables"
           :key="v"
-          :label="`模板变量 {{${v}}}（支持 {{start.字段}}）`"
+          :label="t('workflow.nodeConfig.ai.promptVarLabel', { varExpr: `{{${v}}}`, expr: fieldExprExample })"
         >
-          <el-input v-model="config.promptVariables[v]" placeholder="如 {{start.itemName}}" />
+          <el-input v-model="config.promptVariables[v]" :placeholder="t('workflow.nodeConfig.ai.promptVarPlaceholder', { expr: '{{start.itemName}}' })" />
         </el-form-item>
       </template>
-      <el-form-item label="补充用户输入（可选，支持 {{start.字段}}）">
+      <el-form-item :label="t('workflow.nodeConfig.ai.extraUserPromptLabel', { expr: fieldExprExample })">
         <el-input
           v-model="config.userPrompt"
           type="textarea"
           :rows="2"
-          placeholder="若模板未定义用户提示词模板，将使用此处内容"
+          :placeholder="t('workflow.nodeConfig.ai.extraUserPromptPlaceholder')"
         />
       </el-form-item>
     </template>
     <template v-else>
-      <el-form-item label="System Prompt（角色设定）">
+      <el-form-item :label="t('workflow.nodeConfig.ai.systemPromptLabel')">
         <el-input v-model="config.systemPrompt" type="textarea" :rows="4" />
       </el-form-item>
-      <el-form-item label="User Prompt（支持 {{start.字段}} 引用）">
+      <el-form-item :label="t('workflow.nodeConfig.ai.userPromptLabel', { expr: fieldExprExample })">
         <el-input v-model="config.userPrompt" type="textarea" :rows="4" />
       </el-form-item>
     </template>
-    <el-form-item label="结构化 JSON 输出（自动解析字段供下游分支判断）">
+    <el-form-item :label="t('workflow.nodeConfig.ai.outputJsonLabel')">
       <el-switch v-model="config.outputJson" />
     </el-form-item>
   </template>

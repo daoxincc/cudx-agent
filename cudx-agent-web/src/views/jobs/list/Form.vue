@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatDateTime } from '@/utils/date'
 import { computed, nextTick, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
@@ -14,6 +15,8 @@ import {
   type JobInfoSavePayload
 } from '@/api/job'
 import { showApiError } from '@/utils/http'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   executors: ExecutorServiceItem[]
@@ -76,17 +79,17 @@ const currentServiceHandlers = computed(() => {
   return found?.handlers ?? []
 })
 
-const rules: FormRules = {
-  jobCode: [{ required: true, message: '请输入任务编码', trigger: 'blur' }],
-  jobName: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
-  handlerName: [{ required: true, message: '请输入处理器名称或目标 URL', trigger: 'blur' }],
-  scheduleConf: [{ required: true, message: '请输入调度配置', trigger: 'blur' }]
-}
+const rules = computed<FormRules>(() => ({
+  jobCode: [{ required: true, message: t('ops.jobs.form.jobCodeRequired'), trigger: 'blur' }],
+  jobName: [{ required: true, message: t('ops.jobs.form.jobNameRequired'), trigger: 'blur' }],
+  handlerName: [{ required: true, message: t('ops.jobs.form.handlerNameRequired'), trigger: 'blur' }],
+  scheduleConf: [{ required: true, message: t('ops.jobs.form.scheduleConfRequired'), trigger: 'blur' }]
+}))
 
 function schedulePlaceholder() {
-  if (form.scheduleType === 'FIX_RATE') return '固定间隔秒数，例如：60'
-  if (form.scheduleType === 'ONCE') return 'ISO-8601 时间，例如：2026-12-31T23:59:00+08:00'
-  return 'Spring 6 位 Cron，例如：0 30 2 * * ?'
+  if (form.scheduleType === 'FIX_RATE') return t('ops.jobs.form.schedulePlaceholderFixRate')
+  if (form.scheduleType === 'ONCE') return t('ops.jobs.form.schedulePlaceholderOnce')
+  return t('ops.jobs.form.schedulePlaceholderCron')
 }
 
 
@@ -130,7 +133,7 @@ function openEdit(row: JobInfoItem) {
 
 async function onPreviewNextTimes() {
   if (!form.scheduleConf?.trim()) {
-    ElMessage.warning('请先填写调度配置')
+    ElMessage.warning(t('ops.jobs.form.scheduleConfFillFirst'))
     return
   }
   previewLoading.value = true
@@ -138,7 +141,7 @@ async function onPreviewNextTimes() {
     previewTimes.value = await jobApi.previewNextTimes(form.scheduleType, form.scheduleConf.trim(), 5)
   } catch (e: any) {
     previewTimes.value = []
-    showApiError(e, '调度表达式校验失败')
+    showApiError(e, t('ops.jobs.form.previewFailed'))
   } finally {
     previewLoading.value = false
   }
@@ -150,7 +153,7 @@ async function onSubmit() {
   if (!valid) return
 
   if (form.executorType === 'BEAN' && !form.serviceName) {
-    ElMessage.warning('BEAN 模式下请选择或输入目标执行服务')
+    ElMessage.warning(t('ops.jobs.form.beanServiceRequired'))
     return
   }
 
@@ -158,15 +161,15 @@ async function onSubmit() {
   try {
     if (isEdit.value) {
       await jobApi.updateJob(editingId.value, { ...form })
-      ElMessage.success('任务更新成功')
+      ElMessage.success(t('ops.jobs.form.updateSuccess'))
     } else {
       await jobApi.createJob({ ...form })
-      ElMessage.success('任务创建成功')
+      ElMessage.success(t('ops.jobs.form.createSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (e: any) {
-    showApiError(e, isEdit.value ? '更新任务失败' : '创建任务失败')
+    showApiError(e, isEdit.value ? t('ops.jobs.form.updateFailed') : t('ops.jobs.form.createFailed'))
   } finally {
     submitting.value = false
   }
@@ -178,48 +181,48 @@ defineExpose({ openCreate, openEdit })
 <template>
   <CudxDrawer
     v-model="visible"
-    :title="isEdit ? '编辑定时任务' : '新增定时任务'"
+    :title="isEdit ? t('ops.jobs.form.editTitle') : t('ops.jobs.form.createTitle')"
     size="680px"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="130px">
-      <el-form-item label="任务编码" prop="jobCode">
-        <el-input v-model="form.jobCode" :disabled="isEdit" placeholder="全局唯一标识，例如 audit_cold_hot_archive" />
+      <el-form-item :label="t('ops.jobs.form.jobCode')" prop="jobCode">
+        <el-input v-model="form.jobCode" :disabled="isEdit" :placeholder="t('ops.jobs.form.jobCodePlaceholder')" />
       </el-form-item>
-      <el-form-item label="任务名称" prop="jobName">
-        <el-input v-model="form.jobName" placeholder="任务中文描述名称" />
+      <el-form-item :label="t('ops.jobs.form.jobName')" prop="jobName">
+        <el-input v-model="form.jobName" :placeholder="t('ops.jobs.form.jobNamePlaceholder')" />
       </el-form-item>
-      <el-form-item label="任务分组" prop="jobGroup">
+      <el-form-item :label="t('ops.jobs.list.jobGroup')" prop="jobGroup">
         <BizDictSelect v-model="form.jobGroup" code="job_group" :clearable="false" />
       </el-form-item>
-      <el-form-item label="执行模式" prop="executorType">
+      <el-form-item :label="t('ops.jobs.form.executorType')" prop="executorType">
         <BizDictRadio v-model="form.executorType" code="job_executor_type" option-type="button" />
       </el-form-item>
-      <el-form-item v-if="form.executorType === 'BEAN'" label="目标服务" prop="serviceName">
+      <el-form-item v-if="form.executorType === 'BEAN'" :label="t('ops.jobs.list.targetService')" prop="serviceName">
         <el-select
           v-model="form.serviceName"
           filterable
           allow-create
           default-first-option
           :loading="loadingExecutors"
-          placeholder="选择在线执行服务或手动输入"
+          :placeholder="t('ops.jobs.form.serviceNamePlaceholder')"
           style="width: 100%"
         >
           <el-option
             v-for="svc in executors"
             :key="svc.serviceName"
-            :label="`${svc.serviceName}（在线实例: ${svc.instanceCount}，处理器: ${svc.handlers.length}）`"
+            :label="t('ops.jobs.form.serviceOptionLabel', { name: svc.serviceName, instances: svc.instanceCount, handlers: svc.handlers.length })"
             :value="svc.serviceName"
           />
         </el-select>
       </el-form-item>
-      <el-form-item :label="form.executorType === 'BEAN' ? '处理器名称' : '目标 URL'" prop="handlerName">
+      <el-form-item :label="form.executorType === 'BEAN' ? t('ops.jobs.form.handlerName') : t('ops.jobs.form.targetUrl')" prop="handlerName">
         <el-select
           v-if="form.executorType === 'BEAN' && currentServiceHandlers.length > 0"
           v-model="form.handlerName"
           filterable
           allow-create
           default-first-option
-          placeholder="选择任务处理器名称"
+          :placeholder="t('ops.jobs.form.handlerSelectPlaceholder')"
           style="width: 100%"
         >
           <el-option
@@ -232,77 +235,77 @@ defineExpose({ openCreate, openEdit })
         <el-input
           v-else
           v-model="form.handlerName"
-          :placeholder="form.executorType === 'BEAN' ? '输入任务处理器名称' : '输入 http(s)://... 目标地址'"
+          :placeholder="form.executorType === 'BEAN' ? t('ops.jobs.form.handlerInputPlaceholder') : t('ops.jobs.form.targetUrlPlaceholder')"
         />
       </el-form-item>
-      <el-form-item label="执行参数" prop="jobParam">
+      <el-form-item :label="t('ops.jobs.form.jobParam')" prop="jobParam">
         <el-input
           v-model="form.jobParam"
           type="textarea"
           :rows="2"
-          placeholder='可选 JSON 参数，例如 {"retentionDays": 30}'
+          :placeholder="t('ops.jobs.form.jobParamPlaceholder', { example: '{&quot;retentionDays&quot;: 30}' })"
         />
       </el-form-item>
-      <el-form-item label="调度类型" prop="scheduleType">
+      <el-form-item :label="t('ops.jobs.form.scheduleType')" prop="scheduleType">
         <BizDictRadio v-model="form.scheduleType" code="job_schedule_type" option-type="button" />
       </el-form-item>
-      <el-form-item label="调度配置" prop="scheduleConf">
+      <el-form-item :label="t('ops.jobs.form.scheduleConf')" prop="scheduleConf">
         <div class="schedule-row">
           <el-input v-model="form.scheduleConf" :placeholder="schedulePlaceholder()" />
-          <el-button :icon="Clock" :loading="previewLoading" @click="onPreviewNextTimes">预览</el-button>
+          <el-button :icon="Clock" :loading="previewLoading" @click="onPreviewNextTimes">{{ t('ops.jobs.form.previewBtn') }}</el-button>
         </div>
         <div v-if="previewTimes.length > 0" class="preview-box">
-          <div class="preview-title">未来 5 次触发时间：</div>
-          <div v-for="(t, idx) in previewTimes" :key="idx" class="preview-item">
-            {{ idx + 1 }}. {{ formatDateTime(t) }}
+          <div class="preview-title">{{ t('ops.jobs.form.previewTitle') }}</div>
+          <div v-for="(time, idx) in previewTimes" :key="idx" class="preview-item">
+            {{ idx + 1 }}. {{ formatDateTime(time) }}
           </div>
         </div>
       </el-form-item>
-      <el-form-item v-if="form.executorType === 'BEAN'" label="路由策略" prop="routeStrategy">
+      <el-form-item v-if="form.executorType === 'BEAN'" :label="t('ops.jobs.form.routeStrategy')" prop="routeStrategy">
         <BizDictSelect v-model="form.routeStrategy" code="job_route_strategy" :clearable="false" />
       </el-form-item>
-      <el-form-item label="阻塞策略" prop="blockStrategy">
+      <el-form-item :label="t('ops.jobs.form.blockStrategy')" prop="blockStrategy">
         <BizDictSelect v-model="form.blockStrategy" code="job_block_strategy" :clearable="false" />
       </el-form-item>
-      <el-form-item label="过期策略" prop="misfireStrategy">
+      <el-form-item :label="t('ops.jobs.form.misfireStrategy')" prop="misfireStrategy">
         <BizDictSelect v-model="form.misfireStrategy" code="job_misfire_strategy" :clearable="false" />
       </el-form-item>
       <el-row :gutter="16">
         <el-col :span="12">
-          <el-form-item label="超时时间(秒)" prop="timeoutSeconds">
+          <el-form-item :label="t('ops.jobs.form.timeoutSeconds')" prop="timeoutSeconds">
             <el-input-number v-model="form.timeoutSeconds" :min="5" :max="86400" style="width: 100%" />
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="失败重试次数" prop="retryCount">
+          <el-form-item :label="t('ops.jobs.form.retryCount')" prop="retryCount">
             <el-input-number v-model="form.retryCount" :min="0" :max="10" style="width: 100%" />
           </el-form-item>
         </el-col>
       </el-row>
-      <el-form-item label="告警接收人">
+      <el-form-item :label="t('ops.jobs.form.alarmUsers')">
         <BizUserSelector
           v-model="alarmUserIdList"
           multiple
-          placeholder="任务失败或超时时发送站内信告警"
+          :placeholder="t('ops.jobs.form.alarmUsersPlaceholder')"
         />
       </el-form-item>
-      <el-form-item label="初始状态">
+      <el-form-item :label="t('ops.jobs.form.initialStatus')">
         <el-switch
           v-model="form.status"
           :active-value="1"
           :inactive-value="0"
-          active-text="运行中"
-          inactive-text="暂停"
+          :active-text="t('ops.jobs.form.statusRunning')"
+          :inactive-text="t('ops.jobs.form.statusPaused')"
         />
       </el-form-item>
-      <el-form-item label="备注">
-        <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="任务用途说明" />
+      <el-form-item :label="t('common.remark')">
+        <el-input v-model="form.remark" type="textarea" :rows="2" :placeholder="t('ops.jobs.form.remarkPlaceholder')" />
       </el-form-item>
     </el-form>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="onSubmit">保存</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="onSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDrawer>
 </template>

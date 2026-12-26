@@ -47,7 +47,7 @@ async function loadSystems() {
       selectedSystemId.value = ''
     }
   } catch (err: unknown) {
-    showApiError(err, '加载外部系统列表失败')
+    showApiError(err, t('system.integration.loadSystemsFailed'))
   } finally {
     systemsLoading.value = false
   }
@@ -83,13 +83,13 @@ async function handleEndpointSaved() {
 
 async function handleDeleteSystem(sys: IntegrationSystem) {
   try {
-    await ElMessageBox.confirm(`确定删除外部系统「${sys.systemName}」吗？`, '删除确认', {
+    await ElMessageBox.confirm(t('system.integration.deleteSystemConfirm', { name: sys.systemName }), t('system.integration.deleteConfirmTitle'), {
       type: 'warning',
-      confirmButtonText: '确定删除',
-      cancelButtonText: '取消'
+      confirmButtonText: t('system.integration.confirmDelete'),
+      cancelButtonText: t('common.cancel')
     })
     await integrationApi.deleteSystem(sys.id)
-    ElMessage.success('外部系统已删除')
+    ElMessage.success(t('system.integration.deleteSystemSuccess'))
     if (selectedSystemId.value === sys.id) {
       selectedSystemId.value = ''
     }
@@ -97,7 +97,7 @@ async function handleDeleteSystem(sys: IntegrationSystem) {
     await endpointTableRef.value?.reload(true)
   } catch (err: unknown) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除外部系统失败')
+      showApiError(err, t('system.integration.deleteSystemFailed'))
     }
   }
 }
@@ -107,12 +107,12 @@ async function handleTestSystem(sys: IntegrationSystem) {
   try {
     const res = await integrationApi.testSystem(sys.id)
     if (res.success) {
-      ElMessage.success(`${res.message}（${res.durationMs}ms）`)
+      ElMessage.success(t('system.integration.testSuccess', { message: res.message, durationMs: res.durationMs }))
     } else {
       ElMessage.error(res.message)
     }
   } catch (err: unknown) {
-    showApiError(err, '连接测试失败')
+    showApiError(err, t('system.integration.testFailed'))
   } finally {
     testingSystemId.value = null
   }
@@ -120,7 +120,7 @@ async function handleTestSystem(sys: IntegrationSystem) {
 
 function openCreateEndpoint() {
   if (systems.value.length === 0) {
-    ElMessage.warning('请先在左侧创建一个外部系统连接器')
+    ElMessage.warning(t('system.integration.createSystemFirst'))
     return
   }
   endpointFormRef.value?.openCreate(activeSystem.value || systems.value[0])
@@ -128,18 +128,18 @@ function openCreateEndpoint() {
 
 async function handleDeleteEndpoint(ep: IntegrationEndpoint) {
   try {
-    await ElMessageBox.confirm(`确定删除外部接口「${ep.endpointName}」吗？`, '删除确认', {
+    await ElMessageBox.confirm(t('system.integration.deleteEndpointConfirm', { name: ep.endpointName }), t('system.integration.deleteConfirmTitle'), {
       type: 'warning',
-      confirmButtonText: '确定删除',
-      cancelButtonText: '取消'
+      confirmButtonText: t('system.integration.confirmDelete'),
+      cancelButtonText: t('common.cancel')
     })
     await integrationApi.deleteEndpoint(ep.id)
-    ElMessage.success('外部接口已删除')
+    ElMessage.success(t('system.integration.deleteEndpointSuccess'))
     await loadSystems()
     await endpointTableRef.value?.reload()
   } catch (err: unknown) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除外部接口失败')
+      showApiError(err, t('system.integration.deleteEndpointFailed'))
     }
   }
 }
@@ -164,10 +164,10 @@ const { t } = useI18n()
     <template #actions>
       <el-button :icon="Refresh" @click="handleRefresh">{{ t('common.refresh') }}</el-button>
       <AuthPermission perm="integration:system:manage">
-        <el-button :icon="Plus" @click="systemFormRef?.openCreate()">新建外部系统</el-button>
+        <el-button :icon="Plus" @click="systemFormRef?.openCreate()">{{ t('system.integration.createSystem') }}</el-button>
       </AuthPermission>
       <AuthPermission perm="integration:endpoint:manage">
-        <el-button type="primary" :icon="Plus" @click="openCreateEndpoint">新建外部接口</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreateEndpoint">{{ t('system.integration.createEndpoint') }}</el-button>
       </AuthPermission>
     </template>
 
@@ -189,24 +189,24 @@ const { t } = useI18n()
           ref="endpointTableRef"
           :request="fetchEndpoints"
           :query="endpointQuery"
-          error-message="加载外部接口定义失败"
+          :error-message="t('system.integration.loadEndpointsFailed')"
         >
           <template #search>
             <el-input
               v-model="endpointQuery.keyword"
-              placeholder="搜索接口名称 / 编码 / 路径"
+              :placeholder="t('system.integration.searchPlaceholder')"
               clearable
               style="width: 240px"
             />
             <BizDictSelect
               v-model="endpointQuery.protocol"
               code="integration_protocol"
-              placeholder="全部协议"
+              :placeholder="t('system.integration.allProtocols')"
               style="width: 170px"
             />
           </template>
 
-          <el-table-column label="接口名称 / 编码" min-width="200" show-overflow-tooltip>
+          <el-table-column :label="t('system.integration.endpointNameCode')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <div class="ep-cell">
                 <strong>{{ row.endpointName }}</strong>
@@ -214,15 +214,15 @@ const { t } = useI18n()
               </div>
             </template>
           </el-table-column>
-          <el-table-column v-if="!selectedSystemId" label="所属系统" width="140" show-overflow-tooltip>
+          <el-table-column v-if="!selectedSystemId" :label="t('system.integration.belongSystem')" width="140" show-overflow-tooltip>
             <template #default="{ row }">{{ getSystemName(row.systemId) }}</template>
           </el-table-column>
-          <el-table-column label="协议类型" width="160" align="center">
+          <el-table-column :label="t('system.integration.protocolType')" width="160" align="center">
             <template #default="{ row }">
               <BizDictTag code="integration_protocol" :value="row.protocol" effect="plain" />
             </template>
           </el-table-column>
-          <el-table-column label="方法 / 路径" min-width="200" show-overflow-tooltip>
+          <el-table-column :label="t('system.integration.methodPath')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <BizDictTag
                 code="integration_http_method"
@@ -233,15 +233,15 @@ const { t } = useI18n()
               <span class="ep-code">{{ row.path || '/' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="84" align="center">
+          <el-table-column :label="t('common.status')" width="84" align="center">
             <template #default="{ row }">
               <BizDictTag code="integration_status" :value="row.status" />
             </template>
           </el-table-column>
-          <el-table-column label="更新时间" width="170">
+          <el-table-column :label="t('common.updatedAt')" width="170">
             <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="210" fixed="right">
+          <el-table-column :label="t('common.actions')" width="210" fixed="right">
             <template #default="{ row }">
               <AuthPermission perm="integration:endpoint:debug">
                 <el-button
@@ -251,7 +251,7 @@ const { t } = useI18n()
                   :icon="VideoPlay"
                   @click="debugDrawerRef?.open(row)"
                 >
-                  调试
+                  {{ t('system.integration.debug') }}
                 </el-button>
               </AuthPermission>
               <AuthPermission perm="integration:endpoint:manage">
@@ -262,7 +262,7 @@ const { t } = useI18n()
                   :icon="Edit"
                   @click="endpointFormRef?.openEdit(row)"
                 >
-                  编辑
+                  {{ t('common.edit') }}
                 </el-button>
                 <el-button
                   size="small"
@@ -271,7 +271,7 @@ const { t } = useI18n()
                   :icon="Delete"
                   @click="handleDeleteEndpoint(row)"
                 >
-                  删除
+                  {{ t('common.delete') }}
                 </el-button>
               </AuthPermission>
             </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import type { MenuLinkType, MenuTreeNode } from '@/api/auth'
 import { systemApi } from '@/api/system'
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
 
+const { t } = useI18n()
 const visible = ref(false)
 const mode = ref<'create' | 'edit'>('create')
 const submitting = ref(false)
@@ -62,7 +64,7 @@ const COMPONENT_OPTIONS = VIEW_COMPONENT_OPTIONS
 
 const parentOptions = computed(() => {
   const list: Array<{ label: string; value: string; permType: string }> = [
-    { label: '顶级菜单（无父级）', value: '', permType: 'ROOT' }
+    { label: t('system.menu.parentRoot'), value: '', permType: 'ROOT' }
   ]
   function walk(nodes: MenuTreeNode[], depth: number) {
     for (const n of nodes) {
@@ -139,23 +141,23 @@ function openEdit(row: MenuTreeNode) {
 
 async function handleSubmit() {
   if (!form.permName.trim()) {
-    return ElMessage.warning('请填写菜单或按钮名称')
+    return ElMessage.warning(t('system.menu.nameRequired'))
   }
   if (mode.value === 'create' && !form.permCode.trim()) {
-    return ElMessage.warning('请填写权限标识')
+    return ElMessage.warning(t('system.menu.permCodeRequired'))
   }
   if (form.permType === 'MENU') {
     if (form.linkType === 'INTERNAL') {
       if (!form.routePath.trim()) {
-        return ElMessage.warning('内部菜单请填写路由路径（如 /analytics）')
+        return ElMessage.warning(t('system.menu.routePathRequired'))
       }
     } else {
       const url = form.linkUrl.trim()
       if (!url) {
-        return ElMessage.warning('外链菜单请填写目标地址')
+        return ElMessage.warning(t('system.menu.linkUrlRequired'))
       }
       if (!/^https?:\/\//i.test(url)) {
-        return ElMessage.warning('外链地址必须以 http:// 或 https:// 开头')
+        return ElMessage.warning(t('system.menu.linkUrlInvalid'))
       }
     }
   }
@@ -188,7 +190,7 @@ async function handleSubmit() {
         status: form.status,
         sortOrder: form.sortOrder
       })
-      ElMessage.success('新增成功，动态路由已刷新')
+      ElMessage.success(t('system.menu.createSuccess'))
     } else {
       await systemApi.updateMenu(form.id, {
         permName: form.permName.trim(),
@@ -204,12 +206,12 @@ async function handleSubmit() {
         status: form.status,
         sortOrder: form.sortOrder
       })
-      ElMessage.success('更新成功，动态路由已刷新')
+      ElMessage.success(t('system.menu.updateSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (err: any) {
-    showApiError(err, '保存失败')
+    showApiError(err, t('system.menu.saveFailed'))
   } finally {
     submitting.value = false
   }
@@ -221,73 +223,73 @@ defineExpose({ openCreate, openEdit })
 <template>
   <CudxDialog
     v-model="visible"
-    :title="mode === 'create' ? '新增菜单 / 按钮权限' : `编辑：${form.permName}`"
+    :title="mode === 'create' ? t('system.menu.createTitle') : t('system.menu.editTitle', { name: form.permName })"
     width="520px"
   >
     <el-form :model="form" label-width="110px">
-      <el-form-item label="节点类型" required>
+      <el-form-item :label="t('system.menu.permType')" required>
         <BizDictRadio v-model="form.permType" code="sys_perm_type" />
       </el-form-item>
-      <el-form-item label="上级菜单">
+      <el-form-item :label="t('system.menu.parentMenu')">
         <el-select v-model="form.parentCode" filterable style="width: 100%">
           <el-option v-for="opt in parentOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
         </el-select>
       </el-form-item>
-      <el-form-item label="名称" required>
-        <el-input v-model="form.permName" placeholder="如 审计日志 / 导出报表" />
+      <el-form-item :label="t('system.menu.name')" required>
+        <el-input v-model="form.permName" :placeholder="t('system.menu.namePlaceholder')" />
       </el-form-item>
       <BizI18nLabelsInput v-model="form.i18nLabels" label-width="110px" />
-      <el-form-item label="权限标识" required>
+      <el-form-item :label="t('system.menu.permCode')" required>
         <el-input
           v-model="form.permCode"
           :disabled="mode === 'edit'"
-          placeholder="如 menu:audit 或 audit:export"
+          :placeholder="t('system.menu.permCodePlaceholder')"
         />
       </el-form-item>
       <template v-if="form.permType !== 'BUTTON'">
-        <el-form-item v-if="form.permType === 'MENU'" label="打开方式" required>
+        <el-form-item v-if="form.permType === 'MENU'" :label="t('system.menu.linkType')" required>
           <BizDictRadio v-model="form.linkType" code="sys_menu_link_type" />
         </el-form-item>
-        <el-form-item v-if="form.permType === 'MENU' && form.linkType !== 'INTERNAL'" label="外链地址" required>
-          <el-input v-model="form.linkUrl" placeholder="请输入以 http:// 或 https:// 开头的完整地址" />
+        <el-form-item v-if="form.permType === 'MENU' && form.linkType !== 'INTERNAL'" :label="t('system.menu.linkUrl')" required>
+          <el-input v-model="form.linkUrl" :placeholder="t('system.menu.linkUrlPlaceholder')" />
           <div v-if="form.linkType === 'IFRAME'" class="form-item-tip">
-            将在当前系统主区域内嵌打开；若目标站点禁止 iframe 嵌入（X-Frame-Options），可切换为「新窗口打开」
+            {{ t('system.menu.iframeTip') }}
           </div>
         </el-form-item>
         <el-form-item
           v-if="form.permType === 'DIR' || form.linkType !== 'EXTERNAL'"
-          label="路由路径"
+          :label="t('system.menu.routePath')"
           :required="form.permType === 'MENU' && form.linkType === 'INTERNAL'"
         >
           <el-input
             v-model="form.routePath"
-            :placeholder="form.linkType === 'IFRAME' ? '选填，留空将自动生成 /ext/xxx' : '如 /audit 或 /system/audit'"
+            :placeholder="form.linkType === 'IFRAME' ? t('system.menu.routePathPlaceholderIframe') : t('system.menu.routePathPlaceholderInternal')"
           />
         </el-form-item>
-        <el-form-item v-if="form.permType === 'DIR' || form.linkType === 'INTERNAL'" label="页面组件">
+        <el-form-item v-if="form.permType === 'DIR' || form.linkType === 'INTERNAL'" :label="t('system.menu.component')">
           <el-select v-model="form.component" filterable allow-create default-first-option style="width: 100%">
             <el-option v-for="c in COMPONENT_OPTIONS" :key="c.value" :label="c.label" :value="c.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="菜单图标">
+        <el-form-item :label="t('system.menu.menuIcon')">
           <el-select v-model="form.icon" filterable clearable style="width: 100%">
             <el-option v-for="ic in ICON_OPTIONS" :key="ic" :label="ic" :value="ic" />
           </el-select>
         </el-form-item>
-        <el-form-item label="侧边栏显示">
+        <el-form-item :label="t('system.menu.sidebarVisible')">
           <el-switch v-model="form.visible" />
         </el-form-item>
       </template>
-      <el-form-item label="排序值">
+      <el-form-item :label="t('system.menu.sortOrderLabel')">
         <el-input-number v-model="form.sortOrder" :min="0" :max="9999" style="width: 160px" />
       </el-form-item>
-      <el-form-item label="状态">
+      <el-form-item :label="t('common.status')">
         <BizDictRadio v-model="form.status" code="sys_common_status" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>
 </template>

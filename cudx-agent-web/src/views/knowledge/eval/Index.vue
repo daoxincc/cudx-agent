@@ -41,6 +41,7 @@ defineOptions({
   name: 'KbEvalView'
 })
 
+const { t } = useI18n()
 const dictStore = useDictStore()
 const kbs = ref<KnowledgeBase[]>([])
 const datasets = ref<RagEvalDataset[]>([])
@@ -133,7 +134,7 @@ async function loadKbsAndDatasets(selectDatasetId?: string) {
     }
     await loadRuns()
   } catch (err) {
-    showApiError(err, '加载知识库与评测集失败')
+    showApiError(err, t('knowledge.eval.loadKbsDatasetsFailed'))
   }
 }
 
@@ -156,7 +157,7 @@ async function loadRuns(selectRunId?: string) {
       resultTableRef.value?.reload(true)
     }
   } catch (err) {
-    showApiError(err, '加载评测实验批次失败')
+    showApiError(err, t('knowledge.eval.loadRunsFailed'))
   } finally {
     loadingRuns.value = false
   }
@@ -192,7 +193,7 @@ function openCreateDataset() {
 
 function openImportQueries() {
   if (!activeDataset.value) {
-    ElMessage.warning('请先创建并选择评测集')
+    ElMessage.warning(t('knowledge.eval.selectDatasetFirst'))
     return
   }
   datasetDialogMode.value = 'import'
@@ -203,25 +204,25 @@ async function handleDeleteDataset() {
   if (!activeDataset.value) return
   try {
     await ElMessageBox.confirm(
-      `确认删除评测集「${activeDataset.value.name}」及其全部实验记录？此操作不可恢复。`,
-      '删除确认',
+      t('knowledge.eval.deleteDatasetConfirm', { name: activeDataset.value.name }),
+      t('knowledge.eval.deleteConfirmTitle'),
       { type: 'warning' }
     )
     await ragEvalApi.deleteDataset(activeDataset.value.id)
-    ElMessage.success('评测集已删除')
+    ElMessage.success(t('knowledge.eval.datasetDeleted'))
     await loadKbsAndDatasets()
   } catch (err) {
-    if (err !== 'cancel') showApiError(err, '删除评测集失败')
+    if (err !== 'cancel') showApiError(err, t('knowledge.eval.deleteDatasetFailed'))
   }
 }
 
 function openStartRun() {
   if (!activeDataset.value) {
-    ElMessage.warning('请先创建并选择评测集')
+    ElMessage.warning(t('knowledge.eval.selectDatasetFirst'))
     return
   }
   if (!activeDataset.value.queryCount) {
-    ElMessage.warning('当前评测集暂无 Query，请先导入评测条目')
+    ElMessage.warning(t('knowledge.eval.datasetEmptyWarning'))
     return
   }
   runDialogVisible.value = true
@@ -233,23 +234,25 @@ async function handleCancelRun() {
     const updated = await ragEvalApi.cancelRun(activeRun.value.id)
     const idx = runs.value.findIndex((r) => r.id === updated.id)
     if (idx >= 0) runs.value[idx] = updated
-    ElMessage.success('已请求取消评测实验')
+    ElMessage.success(t('knowledge.eval.cancelRunRequested'))
   } catch (err) {
-    showApiError(err, '取消实验失败')
+    showApiError(err, t('knowledge.eval.cancelRunFailed'))
   }
 }
 
 async function handleDeleteRun() {
   if (!activeRun.value) return
   try {
-    await ElMessageBox.confirm(`确认删除实验「${activeRun.value.runName}」及其归因明细？`, '删除确认', {
-      type: 'warning'
-    })
+    await ElMessageBox.confirm(
+      t('knowledge.eval.deleteRunConfirm', { name: activeRun.value.runName }),
+      t('knowledge.eval.deleteConfirmTitle'),
+      { type: 'warning' }
+    )
     await ragEvalApi.deleteRun(activeRun.value.id)
-    ElMessage.success('评测实验已删除')
+    ElMessage.success(t('knowledge.eval.runDeleted'))
     await loadRuns()
   } catch (err) {
-    if (err !== 'cancel') showApiError(err, '删除评测实验失败')
+    if (err !== 'cancel') showApiError(err, t('knowledge.eval.deleteRunFailed'))
   }
 }
 
@@ -265,7 +268,7 @@ async function handleExportJsonl() {
     a.click()
     URL.revokeObjectURL(url)
   } catch (err) {
-    showApiError(err, '导出 JSONL 失败')
+    showApiError(err, t('knowledge.eval.exportJsonlFailed'))
   } finally {
     exporting.value = false
   }
@@ -293,33 +296,34 @@ onMounted(() => {
   dictStore.ensureDict('rag_eval_error_type')
   loadKbsAndDatasets()
 })
-const { t } = useI18n()
 </script>
 
 <template>
   <CudxPage :title="t('pages.kb.evalTitle')" :subtitle="t('pages.kb.evalSubtitle')">
     <template #actions>
       <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
-        <el-button :icon="Plus" @click="openCreateDataset">新建评测集</el-button>
-        <el-button :icon="Upload" :disabled="!activeDataset" @click="openImportQueries">导入 Query</el-button>
+        <el-button :icon="Plus" @click="openCreateDataset">{{ t('knowledge.eval.createDatasetBtn') }}</el-button>
+        <el-button :icon="Upload" :disabled="!activeDataset" @click="openImportQueries">
+          {{ t('knowledge.eval.importQueryBtn') }}
+        </el-button>
       </AuthPermission>
       <AuthPermission :perm="['kb:eval:run', 'kb:eval:manage', 'kb:manage']">
         <el-button type="primary" :icon="VideoPlay" :disabled="!activeDataset" @click="openStartRun">
-          发起评测实验
+          {{ t('knowledge.eval.startRunBtn') }}
         </el-button>
       </AuthPermission>
       <el-button :icon="Switch" :disabled="runs.length < 2" @click="diffDrawerVisible = true">
-        A/B 对比
+        {{ t('knowledge.eval.abDiffBtn') }}
       </el-button>
     </template>
 
     <!-- 评测集与实验切换栏 -->
     <div class="control-bar">
       <div class="selector-group">
-        <span class="bar-label">评测集</span>
+        <span class="bar-label">{{ t('knowledge.eval.datasetLabel') }}</span>
         <el-select
           v-model="activeDatasetId"
-          placeholder="请选择或新建评测集"
+          :placeholder="t('knowledge.eval.selectOrCreateDataset')"
           filterable
           style="width: 240px"
           @change="handleDatasetChange"
@@ -327,26 +331,26 @@ const { t } = useI18n()
           <el-option
             v-for="ds in datasets"
             :key="ds.id"
-            :label="`${ds.name} (${ds.queryCount}条)`"
+            :label="t('knowledge.eval.datasetOptionLabel', { name: ds.name, count: ds.queryCount })"
             :value="ds.id"
           />
         </el-select>
         <el-button v-if="activeDataset" :icon="List" @click="datasetDrawerVisible = true">
-          管理条目
+          {{ t('knowledge.eval.manageQueriesBtn') }}
         </el-button>
         <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
           <el-button v-if="activeDataset" link type="danger" :icon="Delete" @click="handleDeleteDataset">
-            删除
+            {{ t('common.delete') }}
           </el-button>
         </AuthPermission>
       </div>
 
       <div class="selector-group">
-        <span class="bar-label">实验批次</span>
+        <span class="bar-label">{{ t('knowledge.eval.runBatchLabel') }}</span>
         <el-select
           v-model="activeRunId"
           v-loading="loadingRuns"
-          placeholder="暂无实验记录"
+          :placeholder="t('knowledge.eval.noRunsPlaceholder')"
           filterable
           style="width: 280px"
           @change="handleRunChange"
@@ -364,12 +368,16 @@ const { t } = useI18n()
           style="width: 140px"
         />
         <AuthPermission v-if="isRunInProgress" :perm="['kb:eval:run', 'kb:eval:manage', 'kb:manage']">
-          <el-button :icon="VideoPause" type="warning" plain @click="handleCancelRun">取消</el-button>
+          <el-button :icon="VideoPause" type="warning" plain @click="handleCancelRun">{{ t('common.cancel') }}</el-button>
         </AuthPermission>
-        <el-button :icon="Refresh" @click="loadRuns(activeRunId)">刷新</el-button>
-        <el-button :icon="Download" :loading="exporting" @click="handleExportJsonl">导出 JSONL</el-button>
+        <el-button :icon="Refresh" @click="loadRuns(activeRunId)">{{ t('common.refresh') }}</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="handleExportJsonl">
+          {{ t('knowledge.eval.exportJsonlBtn') }}
+        </el-button>
         <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
-          <el-button link type="danger" :icon="Delete" @click="handleDeleteRun">删除实验</el-button>
+          <el-button link type="danger" :icon="Delete" @click="handleDeleteRun">
+            {{ t('knowledge.eval.deleteRunBtn') }}
+          </el-button>
         </AuthPermission>
       </div>
     </div>
@@ -396,11 +404,11 @@ const { t } = useI18n()
           </div>
         </div>
         <div class="metric-card">
-          <div class="metric-label">域外拒答率</div>
+          <div class="metric-label">{{ t('knowledge.eval.metricOodRejectRate') }}</div>
           <div class="metric-value">{{ fmtPct(summaryMetrics.oodRejectRate) }}</div>
         </div>
         <div class="metric-card">
-          <div class="metric-label">P50 / P95 延迟</div>
+          <div class="metric-label">{{ t('knowledge.eval.metricLatency') }}</div>
           <div class="metric-value">
             {{ formatDuration(summaryMetrics.p50LatencyMs) }} / {{ formatDuration(summaryMetrics.p95LatencyMs) }}
           </div>
@@ -408,13 +416,13 @@ const { t } = useI18n()
       </div>
 
       <div class="bucket-bar">
-        <span class="bucket-title"><el-icon><DataAnalysis /></el-icon> 按错因快速过滤：</span>
+        <span class="bucket-title"><el-icon><DataAnalysis /></el-icon> {{ t('knowledge.eval.filterByErrorBucket') }}</span>
         <el-tag
           class="bucket-chip"
           :effect="resultQuery.errorType === '' ? 'dark' : 'plain'"
           @click="selectErrorBucket('')"
         >
-          全部 ({{ summaryMetrics.totalCount ?? activeRun.completedCount }})
+          {{ t('knowledge.eval.allWithCount', { count: summaryMetrics.totalCount ?? activeRun.completedCount }) }}
         </el-tag>
         <el-tag
           v-for="item in errorTypeDict"
@@ -439,30 +447,37 @@ const { t } = useI18n()
       :default-page-size="20"
     >
       <template #search>
-        <el-form-item label="问句关键词">
-          <el-input v-model="resultQuery.keyword" placeholder="搜索评测问句" clearable style="width: 220px" />
+        <el-form-item :label="t('knowledge.eval.queryKeywordLabel')">
+          <el-input
+            v-model="resultQuery.keyword"
+            :placeholder="t('knowledge.eval.searchQueryPlaceholder')"
+            clearable
+            style="width: 220px"
+          />
         </el-form-item>
-        <el-form-item label="题目类型">
-          <el-select v-model="resultQuery.ood" placeholder="全部" clearable style="width: 130px">
-            <el-option label="常规检索题" :value="false" />
-            <el-option label="域外拒答题" :value="true" />
+        <el-form-item :label="t('knowledge.eval.queryTypeLabel')">
+          <el-select v-model="resultQuery.ood" :placeholder="t('common.all')" clearable style="width: 130px">
+            <el-option :label="t('knowledge.eval.normalQueryOption')" :value="false" />
+            <el-option :label="t('knowledge.eval.oodQueryOption')" :value="true" />
           </el-select>
         </el-form-item>
-        <el-form-item label="复核状态">
-          <el-select v-model="resultQuery.reviewed" placeholder="全部" clearable style="width: 130px">
-            <el-option label="已复核" :value="true" />
-            <el-option label="未复核" :value="false" />
+        <el-form-item :label="t('knowledge.eval.reviewStatusLabel')">
+          <el-select v-model="resultQuery.reviewed" :placeholder="t('common.all')" clearable style="width: 130px">
+            <el-option :label="t('knowledge.eval.reviewedOption')" :value="true" />
+            <el-option :label="t('knowledge.eval.unreviewedOption')" :value="false" />
           </el-select>
         </el-form-item>
       </template>
 
-      <el-table-column prop="queryText" label="评测问句" min-width="280" show-overflow-tooltip />
-      <el-table-column label="类型" width="96" align="center">
+      <el-table-column prop="queryText" :label="t('knowledge.eval.colQueryText')" min-width="280" show-overflow-tooltip />
+      <el-table-column :label="t('knowledge.eval.colType')" width="96" align="center">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.ood ? 'warning' : 'info'">{{ row.ood ? '域外题' : '常规题' }}</el-tag>
+          <el-tag size="small" :type="row.ood ? 'warning' : 'info'">
+            {{ row.ood ? t('knowledge.eval.oodShortTag') : t('knowledge.eval.normalShortTag') }}
+          </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="归因结论" width="136" align="center">
+      <el-table-column :label="t('knowledge.eval.colErrorConclusion')" width="136" align="center">
         <template #default="{ row }">
           <BizDictTag code="rag_eval_error_type" :value="row.effectiveErrorType" />
         </template>
@@ -476,18 +491,20 @@ const { t } = useI18n()
       <el-table-column label="MRR@10" width="96" align="center">
         <template #default="{ row }">{{ row.ood ? '-' : fmtPct(row.mrrAt10) }}</template>
       </el-table-column>
-      <el-table-column label="复核" width="84" align="center">
+      <el-table-column :label="t('knowledge.eval.colReview')" width="84" align="center">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.reviewed ? 'success' : 'info'">{{ row.reviewed ? '已复核' : '待复核' }}</el-tag>
+          <el-tag size="small" :type="row.reviewed ? 'success' : 'info'">
+            {{ row.reviewed ? t('knowledge.eval.reviewedOption') : t('knowledge.eval.pendingReviewTag') }}
+          </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="耗时" width="90" align="center">
+      <el-table-column :label="t('knowledge.eval.colLatency')" width="90" align="center">
         <template #default="{ row }">{{ formatDuration(row.latencyMs) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="120" fixed="right" align="center">
+      <el-table-column :label="t('common.actions')" width="120" fixed="right" align="center">
         <template #default="{ row }">
           <el-button link size="small" type="primary" :icon="View" @click="openResultDetail(row.id)">
-            归因透视
+            {{ t('knowledge.eval.inspectAttributionBtn') }}
           </el-button>
         </template>
       </el-table-column>
@@ -497,8 +514,8 @@ const { t } = useI18n()
       <el-empty
         :description="
           datasets.length === 0
-            ? '暂无评测集，点击右上角「新建评测集」并导入 Query 即可开始错误分析'
-            : '当前评测集尚未运行实验，点击「发起评测实验」即可采集 Top-20 全链路打分'
+            ? t('knowledge.eval.emptyNoDatasets')
+            : t('knowledge.eval.emptyNoRuns')
         "
       />
     </div>

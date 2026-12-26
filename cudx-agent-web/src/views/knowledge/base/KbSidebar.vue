@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Delete, Document, Search } from '@element-plus/icons-vue'
 import type { KnowledgeBase } from '@/api/kb'
 import { useDict } from '@/composables/useDict'
@@ -11,6 +12,7 @@ const props = defineProps<{
   activeKbId: string | null
 }>()
 
+const { t } = useI18n()
 const { getLabel } = useDict('kb_chunk_strategy')
 
 const emit = defineEmits<{
@@ -35,12 +37,12 @@ const filteredKbs = computed(() => {
   <aside class="kb-sidebar">
     <div class="kb-sidebar__header">
       <div class="kb-sidebar__title-row">
-        <span class="kb-sidebar__title">知识库列表</span>
+        <span class="kb-sidebar__title">{{ t('knowledge.base.sidebarTitle') }}</span>
         <el-tag size="small" effect="plain" type="info">{{ knowledgeBases.length }}</el-tag>
       </div>
       <el-input
         v-model="keyword"
-        placeholder="搜索知识库名称或描述"
+        :placeholder="t('knowledge.base.searchKbPlaceholder')"
         :prefix-icon="Search"
         clearable
         size="small"
@@ -58,7 +60,7 @@ const filteredKbs = computed(() => {
         <div class="kb-card__top">
           <strong class="kb-card__name" :title="kb.name">{{ kb.name }}</strong>
           <el-tag size="small" effect="plain" :type="kb.id === activeKbId ? 'primary' : 'info'">
-            {{ kb.doc_count }} 文档
+            {{ t('knowledge.base.docCountLabel', { count: kb.doc_count }) }}
           </el-tag>
         </div>
 
@@ -69,10 +71,12 @@ const filteredKbs = computed(() => {
         <div class="kb-card__meta">
           <span class="kb-card__stat">
             <el-icon><Document /></el-icon>
-            {{ kb.total_chunks }} 切片
+            {{ t('knowledge.base.chunkCountLabel', { count: kb.total_chunks }) }}
           </span>
           <span class="kb-card__dot">·</span>
-          <span>{{ getLabel('kb_chunk_strategy', kb.chunk_strategy || 'RECURSIVE', '语义分块') }}</span>
+          <span>
+            {{ getLabel('kb_chunk_strategy', kb.chunk_strategy || 'RECURSIVE', t('knowledge.base.defaultChunkStrategyLabel')) }}
+          </span>
           <template v-if="kb.embedding_dim">
             <span class="kb-card__dot">·</span>
             <span>{{ kb.embedding_dim }}d</span>
@@ -88,7 +92,7 @@ const filteredKbs = computed(() => {
               :icon="Delete"
               @click="emit('delete', kb.id)"
             >
-              删除
+              {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </div>
@@ -96,7 +100,7 @@ const filteredKbs = computed(() => {
 
       <el-empty
         v-if="!loading && filteredKbs.length === 0"
-        :description="keyword.trim() ? '未找到匹配的知识库' : '暂无知识库，请点击右上角新建'"
+        :description="keyword.trim() ? t('knowledge.base.noMatchedKb') : t('knowledge.base.noKbYet')"
         :image-size="60"
       />
     </div>

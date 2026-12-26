@@ -61,7 +61,7 @@ async function open(runId: string) {
       selectedSpanId.value = res.spans[0].spanId
     }
   } catch (err) {
-    showApiError(err, '加载链路 Span 详情失败')
+    showApiError(err, t('trace.loadDetailFailed'))
   } finally {
     loading.value = false
   }
@@ -75,7 +75,7 @@ async function handleExportEval() {
     evalExport.value = await exportTraceEvalCase(runId)
     evalDialogVisible.value = true
   } catch (err) {
-    showApiError(err, '生成 Eval 评测用例失败')
+    showApiError(err, t('trace.exportEvalFailed'))
   } finally {
     exportingEval.value = false
   }
@@ -92,7 +92,7 @@ function downloadJsonl() {
   link.download = `eval-case-${evalExport.value.runId.slice(0, 12)}.jsonl`
   link.click()
   URL.revokeObjectURL(url)
-  ElMessage.success('已下载 JSONL 评测用例文件')
+  ElMessage.success(t('trace.jsonlDownloaded'))
 }
 
 function barStyle(span: TraceSpanNode) {
@@ -155,25 +155,25 @@ defineExpose({ open })
             <CudxCopyText :text="detail.run.runId" label="Run ID" code-badge mono />
           </div>
           <div class="summary-item">
-            <span class="label">状态</span>
+            <span class="label">{{ t('trace.colStatus') }}</span>
             <BizDictTag code="agent_trace_status" :value="detail.run.status" />
           </div>
           <div class="summary-item">
-            <span class="label">Agent / 模型</span>
+            <span class="label">{{ t('trace.colAgentModel') }}</span>
             <span class="val">{{ detail.run.agentCode || '-' }} · {{ detail.run.modelName || '-' }}</span>
           </div>
           <div class="summary-item">
-            <span class="label">TTFT / 总耗时</span>
+            <span class="label">{{ t('trace.colTtftDuration') }}</span>
             <span class="val">{{ formatMs(detail.run.ttftMs) }} / {{ formatMs(detail.run.totalDurationMs) }}</span>
           </div>
           <div class="summary-item">
-            <span class="label">Token / 费用</span>
+            <span class="label">{{ t('trace.colTokenCost') }}</span>
             <span class="val">
               {{ detail.run.totalTokens.toLocaleString() }} · ¥{{ Number(detail.run.estimatedCost || 0).toFixed(4) }}
             </span>
           </div>
           <div class="summary-item">
-            <span class="label">开始时间</span>
+            <span class="label">{{ t('trace.colStartedAt') }}</span>
             <span class="val">{{ formatDateTime(detail.run.startedAt) }}</span>
           </div>
         </div>
@@ -183,7 +183,7 @@ defineExpose({ open })
           type="error"
           show-icon
           :closable="false"
-          :title="`运行异常：${detail.run.errorMessage}`"
+          :title="t('trace.runErrorPrefix', { msg: detail.run.errorMessage })"
           class="run-error-alert"
         />
 
@@ -207,7 +207,9 @@ defineExpose({ open })
                     <div class="wf-info" :style="{ paddingLeft: `${span.depth * 16 + 8}px` }">
                       <BizDictTag code="agent_trace_span_type" :value="span.spanType" size="small" />
                       <span class="wf-name" :title="span.spanName">{{ span.spanName }}</span>
-                      <el-tag v-if="span.idempotentHit" type="info" size="small" effect="plain">幂等</el-tag>
+                      <el-tag v-if="span.idempotentHit" type="info" size="small" effect="plain">
+                        {{ t('trace.idempotentTag') }}
+                      </el-tag>
                       <el-tag v-if="span.status === 'ERROR' || span.status === 'BLOCKED'" type="danger" size="small">
                         {{ span.status }}
                       </el-tag>
@@ -237,25 +239,25 @@ defineExpose({ open })
                   <el-descriptions-item label="Span ID">
                     <CudxCopyText :text="selectedSpan.spanId" label="Span ID" code-badge mono />
                   </el-descriptions-item>
-                  <el-descriptions-item label="相对起点 / 耗时">
+                  <el-descriptions-item :label="t('trace.descOffsetDuration')">
                     +{{ formatMs(selectedSpan.offsetMs) }} / {{ formatMs(selectedSpan.durationMs) }}
                   </el-descriptions-item>
-                  <el-descriptions-item v-if="selectedSpan.ttftMs != null" label="首 Token 延迟 (TTFT)">
+                  <el-descriptions-item v-if="selectedSpan.ttftMs != null" :label="t('trace.descTtft')">
                     {{ formatMs(selectedSpan.ttftMs) }}
                   </el-descriptions-item>
-                  <el-descriptions-item v-if="selectedSpan.modelName" label="模型 / Prompt">
+                  <el-descriptions-item v-if="selectedSpan.modelName" :label="t('trace.descModelPrompt')">
                     {{ selectedSpan.modelName }} {{ selectedSpan.promptVersion ? `(${selectedSpan.promptVersion})` : '' }}
                   </el-descriptions-item>
-                  <el-descriptions-item v-if="selectedSpan.totalTokens > 0" label="Token 消耗">
-                    输入 {{ selectedSpan.promptTokens }} / 输出 {{ selectedSpan.completionTokens }} / 缓存 {{ selectedSpan.cachedTokens }}
+                  <el-descriptions-item v-if="selectedSpan.totalTokens > 0" :label="t('trace.descTokens')">
+                    {{ t('trace.descTokensVal', { prompt: selectedSpan.promptTokens, completion: selectedSpan.completionTokens, cached: selectedSpan.cachedTokens }) }}
                   </el-descriptions-item>
-                  <el-descriptions-item v-if="selectedSpan.toolName" label="工具标识">
+                  <el-descriptions-item v-if="selectedSpan.toolName" :label="t('trace.descToolName')">
                     {{ selectedSpan.toolName }}
                   </el-descriptions-item>
-                  <el-descriptions-item v-if="selectedSpan.ragHitCount != null" label="RAG 命中切片数">
+                  <el-descriptions-item v-if="selectedSpan.ragHitCount != null" :label="t('trace.descRagHits')">
                     {{ selectedSpan.ragHitCount }}
                   </el-descriptions-item>
-                  <el-descriptions-item label="开始时间">
+                  <el-descriptions-item :label="t('trace.descStartedAt')">
                     {{ formatDateTime(selectedSpan.startedAt) }}
                   </el-descriptions-item>
                 </el-descriptions>
@@ -307,30 +309,30 @@ defineExpose({ open })
   >
     <div v-if="evalExport" class="eval-export-body">
       <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="来源 Run ID">{{ evalExport.runId }}</el-descriptions-item>
-        <el-descriptions-item label="用例标题">{{ evalExport.caseTitle }}</el-descriptions-item>
-        <el-descriptions-item label="Agent / 模型">
+        <el-descriptions-item :label="t('trace.evalSourceRun')">{{ evalExport.runId }}</el-descriptions-item>
+        <el-descriptions-item :label="t('trace.evalCaseTitle')">{{ evalExport.caseTitle }}</el-descriptions-item>
+        <el-descriptions-item :label="t('trace.colAgentModel')">
           {{ evalExport.agentCode || '-' }} / {{ evalExport.modelName || '-' }}
         </el-descriptions-item>
-        <el-descriptions-item label="基线耗时 / 成本">
+        <el-descriptions-item :label="t('trace.evalBaseline')">
           {{ formatMs(evalExport.baselineDurationMs) }} / ¥{{ Number(evalExport.baselineCost || 0).toFixed(4) }}
         </el-descriptions-item>
-        <el-descriptions-item label="期望工具集" :span="2">
+        <el-descriptions-item :label="t('trace.evalExpectedTools')" :span="2">
           <el-space wrap>
             <el-tag v-for="t in evalExport.invokedTools" :key="t" size="small" type="warning">{{ t }}</el-tag>
-            <span v-if="evalExport.invokedTools.length === 0" class="muted">无工具调用</span>
+            <span v-if="evalExport.invokedTools.length === 0" class="muted">{{ t('trace.evalNoTools') }}</span>
           </el-space>
         </el-descriptions-item>
-        <el-descriptions-item label="RAG 命中来源" :span="2">
+        <el-descriptions-item :label="t('trace.evalRagSources')" :span="2">
           <el-space wrap>
             <el-tag v-for="s in evalExport.retrievedSources" :key="s" size="small" type="success">{{ s }}</el-tag>
-            <span v-if="evalExport.retrievedSources.length === 0" class="muted">无检索引用</span>
+            <span v-if="evalExport.retrievedSources.length === 0" class="muted">{{ t('trace.evalNoSources') }}</span>
           </el-space>
         </el-descriptions-item>
       </el-descriptions>
 
       <CudxCodeBlock
-        title="标准 JSONL 评测用例（可直接导入 Eval 评测中心）"
+        :title="t('trace.evalJsonlTitle')"
         :content="evalExport.jsonlLine"
         format-json
         max-height="260px"

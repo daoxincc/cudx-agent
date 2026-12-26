@@ -28,6 +28,7 @@ export interface CudxTableInstance<T extends Record<string, any> = Record<string
 
 <script setup lang="ts" generic="T extends Record<string, any> = Record<string, any>">
 import { computed, onMounted, ref, useSlots, watch } from 'vue'
+import { i18n } from '@/locales'
 import { showApiError } from '@/utils/http'
 
 defineOptions({
@@ -91,12 +92,16 @@ const props = withDefaults(
     pageSizes: () => [10, 20, 50, 100],
     paginationLayout: 'total, sizes, prev, pager, next, jumper',
     showSearchActions: true,
-    searchText: '查询',
-    resetText: '重置',
+    searchText: '',
+    resetText: '',
     autoToastError: true,
-    errorMessage: '加载列表失败'
+    errorMessage: ''
   }
 )
+
+const resolvedSearchText = computed(() => props.searchText || i18n.global.t('common.search'))
+const resolvedResetText = computed(() => props.resetText || i18n.global.t('common.reset'))
+const resolvedErrorMessage = computed(() => props.errorMessage || i18n.global.t('common.loadListFailed'))
 
 const emit = defineEmits<{
   (e: 'update:pageNum', val: number): void
@@ -218,7 +223,7 @@ async function fetchData() {
     if (seq !== requestSeq) return
     emit('error', err)
     if (props.autoToastError) {
-      showApiError(err, props.errorMessage)
+      showApiError(err, resolvedErrorMessage.value)
     }
   } finally {
     if (seq === requestSeq) {
@@ -358,10 +363,10 @@ defineExpose({
       <div v-if="slots['search-actions'] || showSearchActions" class="data-table-search-actions">
         <slot name="search-actions" :search="search" :reset="reset" :loading="resolvedLoading">
           <el-button type="primary" :loading="resolvedLoading" @click="search">
-            {{ searchText }}
+            {{ resolvedSearchText }}
           </el-button>
           <el-button @click="reset">
-            {{ resetText }}
+            {{ resolvedResetText }}
           </el-button>
         </slot>
       </div>

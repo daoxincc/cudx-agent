@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { i18n } from '@/locales'
 import InstanceExecutionTimeline from '../InstanceExecutionTimeline.vue'
 import type { WorkflowNodeExecution, WorkflowTask } from '@/api/workflow'
 
@@ -40,6 +41,7 @@ const GRAPH_JSON = JSON.stringify({
 
 describe('InstanceExecutionTimeline', () => {
   beforeEach(() => {
+    i18n.global.locale.value = 'zh-CN'
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 11, 24, 16, 8, 0))
   })
@@ -153,6 +155,7 @@ describe('InstanceExecutionTimeline', () => {
         showExecutionJson: false
       },
       global: {
+        plugins: [i18n],
         stubs: {
           'el-timeline': { template: '<div class="timeline"><slot /></div>' },
           'el-timeline-item': {

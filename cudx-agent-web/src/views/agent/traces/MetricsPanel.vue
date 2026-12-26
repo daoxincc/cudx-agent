@@ -70,7 +70,7 @@ function barHeightPercent(value: number): string {
           <span class="kpi-badge success">{{ (metrics?.taskSuccessRate ?? 0).toFixed(1) }}%</span>
         </div>
         <div class="kpi-sub">
-          错误 {{ formatNumber(metrics?.errorRuns) }}（错误率 {{ (metrics?.modelErrorRate ?? 0).toFixed(1) }}%）· HITL {{ formatNumber(metrics?.hitlRuns) }}
+          {{ t('trace.kpiErrorSub', { errors: formatNumber(metrics?.errorRuns), rate: (metrics?.modelErrorRate ?? 0).toFixed(1), hitl: formatNumber(metrics?.hitlRuns) }) }}
         </div>
       </div>
 
@@ -82,7 +82,7 @@ function barHeightPercent(value: number): string {
           <span class="kpi-secondary">{{ formatMs(metrics?.ttftP95Ms) }}</span>
         </div>
         <div class="kpi-sub">
-          P99 {{ formatMs(metrics?.ttftP99Ms) }} · 平均总耗时 {{ formatMs(metrics?.avgDurationMs) }}
+          {{ t('trace.kpiTtftSub', { p99: formatMs(metrics?.ttftP99Ms), avg: formatMs(metrics?.avgDurationMs) }) }}
         </div>
       </div>
 
@@ -94,7 +94,7 @@ function barHeightPercent(value: number): string {
           <span class="kpi-secondary">{{ (metrics?.ragHitRate ?? 0).toFixed(1) }}%</span>
         </div>
         <div class="kpi-sub">
-          工具调用 {{ formatNumber(metrics?.totalToolCalls) }}（失败 {{ formatNumber(metrics?.totalToolErrors) }}）· RAG {{ formatNumber(metrics?.totalRagCalls) }} 次
+          {{ t('trace.kpiToolRagSub', { tools: formatNumber(metrics?.totalToolCalls), toolErrors: formatNumber(metrics?.totalToolErrors), rags: formatNumber(metrics?.totalRagCalls) }) }}
         </div>
       </div>
 
@@ -105,7 +105,7 @@ function barHeightPercent(value: number): string {
           <span class="kpi-badge cost">{{ formatCost(metrics?.totalCost) }}</span>
         </div>
         <div class="kpi-sub">
-          输入 {{ formatNumber(metrics?.totalPromptTokens) }} · 输出 {{ formatNumber(metrics?.totalCompletionTokens) }} · 缓存 {{ formatNumber(metrics?.totalCachedTokens) }}
+          {{ t('trace.kpiTokenSub', { prompt: formatNumber(metrics?.totalPromptTokens), completion: formatNumber(metrics?.totalCompletionTokens), cached: formatNumber(metrics?.totalCachedTokens) }) }}
         </div>
       </div>
     </div>
@@ -113,11 +113,11 @@ function barHeightPercent(value: number): string {
     <div v-if="metrics && metrics.trend.length > 0" class="trend-card">
       <div class="trend-header">
         <span class="trend-title">
-          调用量与错误趋势（按{{ metrics.bucketGranularity === 'hour' ? '小时' : '天' }}聚合）
+          {{ metrics.bucketGranularity === 'hour' ? t('trace.trendTitleHour') : t('trace.trendTitleDay') }}
         </span>
         <div class="trend-legend">
-          <span class="legend-item"><i class="dot ok" /> 成功</span>
-          <span class="legend-item"><i class="dot err" /> 错误</span>
+          <span class="legend-item"><i class="dot ok" /> {{ t('trace.legendSuccess') }}</span>
+          <span class="legend-item"><i class="dot err" /> {{ t('trace.legendError') }}</span>
         </div>
       </div>
       <div class="trend-bars">
@@ -125,7 +125,7 @@ function barHeightPercent(value: number): string {
           v-for="pt in metrics.trend"
           :key="pt.bucketLabel"
           placement="top"
-          :content="`${pt.bucketLabel} | 总运行 ${pt.totalRuns}（成功 ${pt.successRuns} / 错误 ${pt.errorRuns}）| 平均 TTFT ${formatMs(pt.avgTtftMs)} | Token ${formatNumber(pt.totalTokens)} | 费用 ${formatCost(pt.totalCost)}`"
+          :content="t('trace.trendTooltip', { bucket: pt.bucketLabel, total: pt.totalRuns, ok: pt.successRuns, err: pt.errorRuns, ttft: formatMs(pt.avgTtftMs), tokens: formatNumber(pt.totalTokens), cost: formatCost(pt.totalCost) })"
         >
           <div class="bar-col">
             <div class="bar-track">

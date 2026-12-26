@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { BubbleList, ThoughtChain } from 'vue-element-plus-x'
 import type { ChatMessageItem } from './types'
 
@@ -10,22 +11,24 @@ const emit = defineEmits<{
   'toggle-thinking': [item: ChatMessageItem]
 }>()
 
+const { t } = useI18n()
+
 function getThinkingTriggerLabel(item: ChatMessageItem): string {
   const hasThinking = Boolean(item.thinkingContent && item.thinkingContent.trim())
   const stepCount = item.thoughtSteps?.length || 0
   if (item.thinkingStatus === 'error') {
-    return '处理出现异常'
+    return t('agent.chat.thinkingError')
   }
   if (item.thinkingStatus === 'thinking' || item.thinkingStatus === 'start') {
-    return hasThinking ? '深度思考中...' : '正在调度与处理...'
+    return hasThinking ? t('agent.chat.thinkingDeep') : t('agent.chat.thinkingDispatching')
   }
   if (hasThinking && stepCount > 0) {
-    return `已深度思考 · ${stepCount} 个执行步骤`
+    return t('agent.chat.thoughtWithSteps', { count: stepCount })
   }
   if (hasThinking) {
-    return '已深度思考'
+    return t('agent.chat.thoughtDone')
   }
-  return `执行过程 · ${stepCount} 步`
+  return t('agent.chat.execSteps', { count: stepCount })
 }
 </script>
 
@@ -86,7 +89,7 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
           v-if="item.role === 'assistant' && item.citations && item.citations.length > 0"
           class="citation-list"
         >
-          <div class="citation-header">参考来源（{{ item.citations.length }}）</div>
+          <div class="citation-header">{{ t('agent.chat.citationsHeader', { count: item.citations.length }) }}</div>
           <div class="citation-grid">
             <a
               v-for="(c, idx) in item.citations"

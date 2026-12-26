@@ -3,10 +3,13 @@ import { reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { notifyApi } from '@/api/notify'
 import { showApiError } from '@/utils/http'
+import { i18n } from '@/locales'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizUserSelector from '@/components/BizUserSelector.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
+
+const t = i18n.global.t
 
 const visible = shallowRef(false)
 const sending = shallowRef(false)
@@ -33,11 +36,11 @@ function open() {
 
 async function submit() {
   if (!form.title.trim()) {
-    ElMessage.warning('请输入通知标题')
+    ElMessage.warning(t('components.notify.titleRequired'))
     return
   }
   if (form.targetType === 'USER' && form.recipientIds.length === 0) {
-    ElMessage.warning('请至少选择一位接收用户，或切换为“全体成员”')
+    ElMessage.warning(t('components.notify.recipientRequired'))
     return
   }
   sending.value = true
@@ -52,9 +55,9 @@ async function submit() {
       recipientIds: form.targetType === 'USER' ? form.recipientIds : undefined
     })
     visible.value = false
-    ElMessage.success(`通知已投递至消息队列（共 ${res?.recipientCount ?? 0} 位接收人）`)
+    ElMessage.success(t('components.notify.sendSuccess', { count: res?.recipientCount ?? 0 }))
   } catch (err: unknown) {
-    showApiError(err, '发送通知失败')
+    showApiError(err, t('components.notify.sendFailed'))
   } finally {
     sending.value = false
   }
@@ -64,43 +67,48 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDialog v-model="visible" title="发送站内信通知" width="520px">
+  <CudxDialog v-model="visible" :title="t('components.notify.sendDialogTitle')" width="520px">
     <el-form :model="form" label-width="100px">
-      <el-form-item label="发送范围" required>
+      <el-form-item :label="t('components.notify.scopeLabel')" required>
         <el-radio-group v-model="form.targetType">
-          <el-radio value="USER">指定用户</el-radio>
-          <el-radio value="ALL">全体成员</el-radio>
+          <el-radio value="USER">{{ t('components.notify.scopeUser') }}</el-radio>
+          <el-radio value="ALL">{{ t('components.notify.scopeAll') }}</el-radio>
         </el-radio-group>
       </el-form-item>
-      <el-form-item v-if="form.targetType === 'USER'" label="接收用户" required>
+      <el-form-item v-if="form.targetType === 'USER'" :label="t('components.notify.recipientsLabel')" required>
         <BizUserSelector
           v-model="form.recipientIds"
           multiple
-          placeholder="请选择接收用户（支持按姓名/账号搜索多选）"
+          :placeholder="t('components.notify.recipientsPlaceholder')"
         />
       </el-form-item>
-      <el-form-item v-else label="投递说明">
-        <span class="send-scope-hint">将向当前租户下的全体启用状态用户实时推送该站内信</span>
+      <el-form-item v-else :label="t('components.notify.deliveryNoteLabel')">
+        <span class="send-scope-hint">{{ t('components.notify.deliveryAllHint') }}</span>
       </el-form-item>
-      <el-form-item label="通知标题" required>
-        <el-input v-model="form.title" maxlength="100" placeholder="请输入通知标题" />
+      <el-form-item :label="t('components.notify.titleLabel')" required>
+        <el-input v-model="form.title" maxlength="100" :placeholder="t('components.notify.titlePlaceholder')" />
       </el-form-item>
-      <el-form-item label="消息分类">
+      <el-form-item :label="t('components.notify.categoryLabel')">
         <BizDictSelect v-model="form.category" code="sys_notice_category" :clearable="false" />
       </el-form-item>
-      <el-form-item label="紧急级别">
+      <el-form-item :label="t('components.notify.levelLabel')">
         <BizDictRadio v-model="form.level" code="sys_notice_level" />
       </el-form-item>
-      <el-form-item label="正文内容">
-        <el-input v-model="form.content" type="textarea" :rows="3" placeholder="请输入通知详细内容" />
+      <el-form-item :label="t('components.notify.contentLabel')">
+        <el-input
+          v-model="form.content"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('components.notify.contentPlaceholder')"
+        />
       </el-form-item>
-      <el-form-item label="跳转路径">
-        <el-input v-model="form.linkUrl" placeholder="可选，如 /audit/data-changes" />
+      <el-form-item :label="t('components.notify.linkUrlLabel')">
+        <el-input v-model="form.linkUrl" :placeholder="t('components.notify.linkUrlPlaceholder')" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="sending" @click="submit">投递发送</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="sending" @click="submit">{{ t('components.notify.submitSend') }}</el-button>
     </template>
   </CudxDialog>
 </template>

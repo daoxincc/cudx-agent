@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictTypeItem } from '@/api/dict'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   delete: [row: DictTypeItem]
 }>()
 
+const { t } = useI18n()
 const tableRef = ref<CudxTableInstance<DictTypeItem> | null>(null)
 const query = reactive({ keyword: '', status: '' })
 
@@ -37,10 +39,10 @@ defineExpose({ reload, removeAndReload, loading })
 <template>
   <section class="dict-left-pane">
     <div class="pane-header">
-      <span class="pane-title">字典类型</span>
+      <span class="pane-title">{{ t('system.dict.typeListTitle') }}</span>
       <AuthPermission perm="sys:dict:create">
         <el-button type="primary" :icon="Plus" @click="emit('create')">
-          新增类型
+          {{ t('system.dict.createType') }}
         </el-button>
       </AuthPermission>
     </div>
@@ -57,14 +59,14 @@ defineExpose({ reload, removeAndReload, loading })
       highlight-current-row
       :current-row-key="selectedTypeId"
       size="small"
-      error-message="加载字典类型列表失败"
+      :error-message="t('system.dict.loadTypesFailed')"
       @loaded="(rows) => emit('loaded', rows)"
       @current-change="(row: DictTypeItem | null) => emit('select', row)"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="名称 / 编码"
+          :placeholder="t('system.dict.typeSearchPlaceholder')"
           clearable
           size="small"
           style="flex: 1; min-width: 120px"
@@ -75,36 +77,38 @@ defineExpose({ reload, removeAndReload, loading })
         <BizDictSelect
           v-model="query.status"
           code="sys_common_status"
-          placeholder="状态"
+          :placeholder="t('common.status')"
           size="small"
           style="width: 96px; flex-shrink: 0"
           @change="search"
         />
       </template>
 
-      <el-table-column label="字典类型" min-width="170">
+      <el-table-column :label="t('system.dict.typeListTitle')" min-width="170">
         <template #default="{ row }">
           <div class="dict-type-cell">
             <div class="dict-type-top">
               <span class="dict-type-name">{{ row.dictName }}</span>
-              <el-tag v-if="row.systemBuiltIn" size="small" type="info" effect="plain">内置</el-tag>
+              <el-tag v-if="row.systemBuiltIn" size="small" type="info" effect="plain">
+                {{ t('system.dict.builtInTag') }}
+              </el-tag>
               <el-tag v-if="row.status === 'DISABLED'" size="small" type="danger" effect="plain">
-                停用
+                {{ t('system.dict.disabledTag') }}
               </el-tag>
             </div>
             <div class="dict-type-sub">
               <code>{{ row.dictCode }}</code>
-              <span class="item-count">{{ row.itemCount }} 项</span>
+              <span class="item-count">{{ t('system.dict.itemCountSuffix', { count: row.itemCount }) }}</span>
             </div>
           </div>
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="120" align="right">
+      <el-table-column :label="t('common.actions')" width="120" align="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:dict:edit">
             <el-button link type="primary" size="small" :icon="Edit" @click.stop="emit('edit', row)">
-              编辑
+              {{ t('common.edit') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:dict:delete">
@@ -116,7 +120,7 @@ defineExpose({ reload, removeAndReload, loading })
               :disabled="row.systemBuiltIn"
               @click.stop="emit('delete', row)"
             >
-              删除
+              {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </template>

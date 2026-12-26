@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { VideoPlay } from '@element-plus/icons-vue'
 import {
@@ -12,6 +13,8 @@ import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 
+const { t } = useI18n()
+const VAR_PLACEHOLDER = '{{var}}'
 const visible = shallowRef(false)
 const running = shallowRef(false)
 const endpoint = ref<IntegrationEndpoint | null>(null)
@@ -32,13 +35,13 @@ async function runDebug() {
   try {
     parsedParams = paramsJson.value.trim() ? JSON.parse(paramsJson.value) : {}
   } catch {
-    ElMessage.warning('业务参数 JSON 格式不正确')
+    ElMessage.warning(t('system.integration.invalidParamsJson'))
     return
   }
   try {
     parsedHeaders = headersJson.value.trim() ? JSON.parse(headersJson.value) : {}
   } catch {
-    ElMessage.warning('附加请求头 JSON 格式不正确')
+    ElMessage.warning(t('system.integration.invalidHeadersJson'))
     return
   }
 
@@ -49,7 +52,7 @@ async function runDebug() {
       extraHeaders: parsedHeaders
     })
   } catch (err: unknown) {
-    showApiError(err, '在线调试失败')
+    showApiError(err, t('system.integration.debugFailed'))
   } finally {
     running.value = false
   }
@@ -61,33 +64,33 @@ defineExpose({ open })
 <template>
   <CudxDrawer
     v-model="visible"
-    :title="`在线调试：${endpoint?.endpointName || ''}`"
+    :title="t('system.integration.debugTitle', { name: endpoint?.endpointName || '' })"
     size="820px"
   >
     <div v-if="endpoint" class="debug-panel">
       <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="接口编码">{{ endpoint.endpointCode }}</el-descriptions-item>
-        <el-descriptions-item label="通信协议">
+        <el-descriptions-item :label="t('system.integration.endpointCode')">{{ endpoint.endpointCode }}</el-descriptions-item>
+        <el-descriptions-item :label="t('system.integration.protocol')">
           <BizDictTag code="integration_protocol" :value="endpoint.protocol" />
         </el-descriptions-item>
-        <el-descriptions-item label="方法 / 路径" :span="2">
+        <el-descriptions-item :label="t('system.integration.methodPath')" :span="2">
           {{ endpoint.httpMethod }} {{ endpoint.path || '/' }}
         </el-descriptions-item>
       </el-descriptions>
 
       <div class="debug-block">
-        <div class="debug-title">调试业务参数（JSON，用于替换模板中的 &#123;&#123;变量&#125;&#125;）</div>
+        <div class="debug-title">{{ t('system.integration.debugParamsTitle', { variable: VAR_PLACEHOLDER }) }}</div>
         <el-input v-model="paramsJson" type="textarea" :rows="5" />
       </div>
 
       <div class="debug-block">
-        <div class="debug-title">附加请求头（选填 JSON）</div>
+        <div class="debug-title">{{ t('system.integration.debugHeadersTitle') }}</div>
         <el-input v-model="headersJson" type="textarea" :rows="2" />
       </div>
 
       <div>
         <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runDebug">
-          发起真实调用
+          {{ t('system.integration.runDebug') }}
         </el-button>
       </div>
 
@@ -98,20 +101,20 @@ defineExpose({ open })
           show-icon
           :title="
             result.success
-              ? `调用成功（HTTP ${result.statusCode} · 耗时 ${result.durationMs}ms）`
-              : `调用失败（HTTP ${result.statusCode} · 耗时 ${result.durationMs}ms）：${result.errorMessage}`
+              ? t('system.integration.debugSuccessSummary', { statusCode: result.statusCode, durationMs: result.durationMs })
+              : t('system.integration.debugFailureSummary', { statusCode: result.statusCode, durationMs: result.durationMs, error: result.errorMessage || '' })
           "
         />
 
         <CudxCodeBlock
-          title="提取后的结构化结果"
+          :title="t('system.integration.extractedDataTitle')"
           :content="result.extractedData"
           format-json
           max-height="240px"
         />
 
         <CudxCodeBlock
-          title="原始响应报文"
+          :title="t('system.integration.rawResponseTitle')"
           :content="result.rawBody"
           format-json
           max-height="240px"

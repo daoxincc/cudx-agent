@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { FieldPermission } from '@/api/workflow'
 import { FIELD_PERMISSION_OPTIONS, type FormFieldItem } from '@/utils/workflowForm'
 import type { WorkflowFlowNode } from './flowTypes'
@@ -12,6 +13,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'go-form-design': []
 }>()
+
+const { t } = useI18n()
 
 const canConfigFieldPerm = computed(
   () =>
@@ -53,26 +56,29 @@ function setAllPermissions(perm: FieldPermission) {
 
 <template>
   <div v-if="!selectedNode" class="inspector-body">
-    <el-empty description="请先在画布中选中「开始」或「人工审批」节点" :image-size="60" />
+    <el-empty :description="t('workflow.nodeConfig.fieldPerm.selectNodeTip')" :image-size="60" />
   </div>
   <div v-else-if="!canConfigFieldPerm" class="inspector-body">
-    <el-empty description="仅「开始」与「人工审批」节点支持配置字段显隐与编辑权限" :image-size="60" />
+    <el-empty :description="t('workflow.nodeConfig.fieldPerm.unsupportedNodeTip')" :image-size="60" />
   </div>
   <div v-else-if="allFormFields.length === 0" class="inspector-body">
-    <el-empty description="尚未配置任何表单字段" :image-size="60">
-      <el-button type="primary" @click="emit('go-form-design')">前往表单设计</el-button>
+    <el-empty :description="t('workflow.nodeConfig.fieldPerm.noFieldsTip')" :image-size="60">
+      <el-button type="primary" @click="emit('go-form-design')">{{ t('workflow.nodeConfig.fieldPerm.goFormDesign') }}</el-button>
     </el-empty>
   </div>
   <div v-else class="inspector-body">
     <div class="perm-tip">
-      当前节点：<strong>{{ selectedNode.data.label }}</strong>（未显式配置的字段默认
-      {{ defaultPerm === 'EDIT' ? '可修改' : '只读' }}）
+      {{ t('workflow.nodeConfig.fieldPerm.currentNodePrefix') }}<strong>{{ selectedNode.data.label }}</strong>{{
+        t('workflow.nodeConfig.fieldPerm.defaultPermHint', {
+          perm: defaultPerm === 'EDIT' ? t('workflow.nodeConfig.fieldPerm.defaultEditable') : t('workflow.nodeConfig.fieldPerm.defaultReadonly')
+        })
+      }}
     </div>
     <div class="perm-batch-bar">
-      <span>批量设置：</span>
-      <el-button link type="primary" size="small" @click="setAllPermissions('EDIT')">全可改</el-button>
-      <el-button link type="info" size="small" @click="setAllPermissions('READONLY')">全只读</el-button>
-      <el-button link type="warning" size="small" @click="setAllPermissions('HIDDEN')">全隐藏</el-button>
+      <span>{{ t('workflow.nodeConfig.fieldPerm.batchSet') }}</span>
+      <el-button link type="primary" size="small" @click="setAllPermissions('EDIT')">{{ t('workflow.nodeConfig.fieldPerm.allEdit') }}</el-button>
+      <el-button link type="info" size="small" @click="setAllPermissions('READONLY')">{{ t('workflow.nodeConfig.fieldPerm.allReadonly') }}</el-button>
+      <el-button link type="warning" size="small" @click="setAllPermissions('HIDDEN')">{{ t('workflow.nodeConfig.fieldPerm.allHidden') }}</el-button>
     </div>
     <div v-for="field in allFormFields" :key="field.id" class="perm-row">
       <div class="perm-row__meta">
@@ -88,7 +94,7 @@ function setAllPermissions(perm: FieldPermission) {
         <el-option
           v-for="opt in FIELD_PERMISSION_OPTIONS"
           :key="opt.value"
-          :label="opt.label"
+          :label="t(`workflow.nodeConfig.fieldPerm.options.${opt.value}`)"
           :value="opt.value"
         />
       </el-select>

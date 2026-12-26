@@ -17,7 +17,20 @@ export default {
     skillsTitle: 'Skill Center',
     skillsSubtitle: 'Browse and inspect registered platform agent skill packages',
     quotasTitle: 'Token Quotas',
-    quotasSubtitle: 'Configure tenant/org token quotas and monitor usage ledgers'
+    quotasSubtitle: 'Configure tenant/org token quotas and monitor usage ledgers',
+    chatGeneralApp: 'General Assistant (Switch App)',
+    chatSelectModel: 'Select Chat Model',
+    chatMyMemory: 'My Memory',
+    chatNewSession: 'New Chat',
+    chatPinSession: 'Pin',
+    chatUnpinSession: 'Unpin',
+    chatRenameSession: 'Rename',
+    chatDeleteSession: 'Delete',
+    chatCollapseHistory: 'Collapse chat history',
+    chatExpandHistory: 'Expand chat history',
+    chatCurrentDialog: 'Current Chat',
+    chatWorkbenchTitle: 'Autonomous Agent Workbench',
+    chatPinnedMark: 'Pinned'
   },
   audit: {
     overviewTitle: 'Audit Overview & Governance',

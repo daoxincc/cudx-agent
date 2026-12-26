@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Plus, Upload } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
@@ -24,6 +25,8 @@ const emit = defineEmits<{
   (e: 'open-import'): void
   (e: 'changed'): void
 }>()
+
+const { t } = useI18n()
 
 const visible = computed({
   get: () => props.modelValue,
@@ -85,7 +88,7 @@ function splitLinesOrCommas(raw: string): string[] {
 async function handleAddSingle() {
   if (!props.dataset) return
   if (!addForm.queryText.trim()) {
-    ElMessage.warning('请输入评测问句')
+    ElMessage.warning(t('knowledge.eval.queryTextRequired'))
     return
   }
   adding.value = true
@@ -102,12 +105,12 @@ async function handleAddSingle() {
         }
       ]
     })
-    ElMessage.success('已添加评测 Query')
+    ElMessage.success(t('knowledge.eval.queryAdded'))
     addDialogVisible.value = false
     tableRef.value?.reload(true)
     emit('changed')
   } catch (err) {
-    showApiError(err, '添加评测 Query 失败')
+    showApiError(err, t('knowledge.eval.addQueryFailed'))
   } finally {
     adding.value = false
   }
@@ -116,13 +119,15 @@ async function handleAddSingle() {
 async function handleDeleteQuery(row: RagEvalQueryItem) {
   if (!props.dataset) return
   try {
-    await ElMessageBox.confirm('确认删除该条评测 Query？', '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('knowledge.eval.deleteQueryConfirm'), t('knowledge.eval.deleteConfirmTitle'), {
+      type: 'warning'
+    })
     await ragEvalApi.deleteQuery(props.dataset.id, row.id)
-    ElMessage.success('已删除评测条目')
+    ElMessage.success(t('knowledge.eval.queryDeleted'))
     tableRef.value?.removeAndReload(1)
     emit('changed')
   } catch (err) {
-    if (err !== 'cancel') showApiError(err, '删除评测条目失败')
+    if (err !== 'cancel') showApiError(err, t('knowledge.eval.deleteQueryFailed'))
   }
 }
 
@@ -132,19 +137,21 @@ defineExpose({
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" :title="`评测集管理 - ${dataset?.name || ''}`" size="78%">
+  <CudxDrawer v-model="visible" :title="t('knowledge.eval.datasetDrawerTitle', { name: dataset?.name || '' })" size="78%">
     <div v-if="dataset" class="dataset-drawer">
       <div class="dataset-meta">
         <div class="meta-info">
-          <span>关联知识库：<strong>{{ dataset.kbName || '-' }}</strong></span>
-          <span>条目总数：<strong>{{ dataset.queryCount }}</strong></span>
-          <span>域外拒答题：<strong>{{ dataset.oodCount }}</strong></span>
-          <span v-if="dataset.description" class="meta-desc">说明：{{ dataset.description }}</span>
+          <span>{{ t('knowledge.eval.metaLinkedKb') }}<strong>{{ dataset.kbName || '-' }}</strong></span>
+          <span>{{ t('knowledge.eval.metaTotalQueries') }}<strong>{{ dataset.queryCount }}</strong></span>
+          <span>{{ t('knowledge.eval.metaOodQueries') }}<strong>{{ dataset.oodCount }}</strong></span>
+          <span v-if="dataset.description" class="meta-desc">
+            {{ t('knowledge.eval.metaDesc', { desc: dataset.description }) }}
+          </span>
         </div>
         <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
           <div class="meta-actions">
-            <el-button :icon="Plus" type="primary" @click="openAddDialog">新增单条 Query</el-button>
-            <el-button :icon="Upload" @click="emit('open-import')">批量导入</el-button>
+            <el-button :icon="Plus" type="primary" @click="openAddDialog">{{ t('knowledge.eval.addSingleQueryBtn') }}</el-button>
+            <el-button :icon="Upload" @click="emit('open-import')">{{ t('knowledge.eval.batchImportBtn') }}</el-button>
           </div>
         </AuthPermission>
       </div>
@@ -158,26 +165,33 @@ defineExpose({
           :default-page-size="20"
         >
           <template #search>
-            <el-form-item label="问句关键词">
-              <el-input v-model="queryParams.keyword" placeholder="搜索评测问句" clearable style="width: 220px" />
+            <el-form-item :label="t('knowledge.eval.queryKeywordLabel')">
+              <el-input
+                v-model="queryParams.keyword"
+                :placeholder="t('knowledge.eval.searchQueryPlaceholder')"
+                clearable
+                style="width: 220px"
+              />
             </el-form-item>
-            <el-form-item label="题目类型">
-              <el-select v-model="queryParams.ood" placeholder="全部" clearable style="width: 130px">
-                <el-option label="常规检索题" :value="false" />
-                <el-option label="域外拒答题" :value="true" />
+            <el-form-item :label="t('knowledge.eval.queryTypeLabel')">
+              <el-select v-model="queryParams.ood" :placeholder="t('common.all')" clearable style="width: 130px">
+                <el-option :label="t('knowledge.eval.normalQueryOption')" :value="false" />
+                <el-option :label="t('knowledge.eval.oodQueryOption')" :value="true" />
               </el-select>
             </el-form-item>
           </template>
 
-          <el-table-column prop="queryText" label="评测问句" min-width="280" show-overflow-tooltip />
-          <el-table-column label="类型" width="96" align="center">
+          <el-table-column prop="queryText" :label="t('knowledge.eval.colQueryText')" min-width="280" show-overflow-tooltip />
+          <el-table-column :label="t('knowledge.eval.colType')" width="96" align="center">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.ood ? 'warning' : 'info'">{{ row.ood ? '域外题' : '常规题' }}</el-tag>
+              <el-tag size="small" :type="row.ood ? 'warning' : 'info'">
+                {{ row.ood ? t('knowledge.eval.oodShortTag') : t('knowledge.eval.normalShortTag') }}
+              </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="标注正例文档（Gold）" min-width="220">
+          <el-table-column :label="t('knowledge.eval.colGoldDocs')" min-width="220">
             <template #default="{ row }">
-              <div v-if="row.ood" class="muted-text">域外题无需正例</div>
+              <div v-if="row.ood" class="muted-text">{{ t('knowledge.eval.oodNoGoldNeeded') }}</div>
               <div v-else class="gold-tags">
                 <el-tag
                   v-for="name in [...(row.goldDocNames || []), ...(row.goldDocIds || [])]"
@@ -192,22 +206,22 @@ defineExpose({
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="标签" width="140">
+          <el-table-column :label="t('knowledge.eval.colTags')" width="140">
             <template #default="{ row }">
               <div class="gold-tags">
-                <el-tag v-for="t in row.tags || []" :key="t" size="small" effect="light">{{ t }}</el-tag>
+                <el-tag v-for="tag in row.tags || []" :key="tag" size="small" effect="light">{{ tag }}</el-tag>
                 <span v-if="!row.tags?.length" class="muted-text">-</span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" width="165" align="center">
+          <el-table-column :label="t('common.createdAt')" width="165" align="center">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="90" fixed="right" align="center">
+          <el-table-column :label="t('common.actions')" width="90" fixed="right" align="center">
             <template #default="{ row }">
               <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
                 <el-button link size="small" type="danger" :icon="Delete" @click="handleDeleteQuery(row)">
-                  删除
+                  {{ t('common.delete') }}
                 </el-button>
               </AuthPermission>
             </template>
@@ -216,32 +230,37 @@ defineExpose({
       </div>
     </div>
 
-    <CudxDialog v-model="addDialogVisible" title="新增单条评测 Query" width="560px">
+    <CudxDialog v-model="addDialogVisible" :title="t('knowledge.eval.addSingleDialogTitle')" width="560px">
       <el-form :model="addForm" label-width="120px" label-position="right">
-        <el-form-item label="评测问句" required>
-          <el-input v-model="addForm.queryText" type="textarea" :rows="3" placeholder="请输入待评测的自然语言问句" />
+        <el-form-item :label="t('knowledge.eval.colQueryText')" required>
+          <el-input
+            v-model="addForm.queryText"
+            type="textarea"
+            :rows="3"
+            :placeholder="t('knowledge.eval.queryTextPlaceholder')"
+          />
         </el-form-item>
-        <el-form-item label="域外拒答题">
-          <el-switch v-model="addForm.ood" active-text="知识库中无答案，应触发拒答" />
+        <el-form-item :label="t('knowledge.eval.oodQueryOption')">
+          <el-switch v-model="addForm.ood" :active-text="t('knowledge.eval.oodSwitchText')" />
         </el-form-item>
-        <el-form-item v-if="!addForm.ood" label="正例文档名">
+        <el-form-item v-if="!addForm.ood" :label="t('knowledge.eval.goldDocNamesLabel')">
           <el-input
             v-model="addForm.goldDocNamesText"
             type="textarea"
             :rows="2"
-            placeholder="多个文档名用换行或逗号分隔，需与知识库文档文件名一致"
+            :placeholder="t('knowledge.eval.goldDocNamesPlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="自定义标签">
-          <el-input v-model="addForm.tagsText" placeholder="可选，多个标签用逗号分隔，例如：多跳,制度" />
+        <el-form-item :label="t('knowledge.eval.customTagsLabel')">
+          <el-input v-model="addForm.tagsText" :placeholder="t('knowledge.eval.customTagsPlaceholder')" />
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="addForm.remark" placeholder="可选：记录来源或预期要点" />
+        <el-form-item :label="t('common.remark')">
+          <el-input v-model="addForm.remark" :placeholder="t('knowledge.eval.queryRemarkPlaceholder')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="addDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="adding" @click="handleAddSingle">保存</el-button>
+        <el-button @click="addDialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="adding" @click="handleAddSingle">{{ t('common.save') }}</el-button>
       </template>
     </CudxDialog>
   </CudxDrawer>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, type ElTree } from 'element-plus'
 import type { MenuTreeNode } from '@/api/auth'
 import { skillsApi, type SkillSummary } from '@/api/skills'
@@ -13,6 +14,7 @@ const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
 
+const { t } = useI18n()
 const visible = ref(false)
 const submitting = ref(false)
 const menuLoading = ref(false)
@@ -126,10 +128,10 @@ async function handleSubmit() {
       systemApi.updateRoleDataScope(form.roleCode, form.dataScope, customOrgIds)
     ])
     visible.value = false
-    ElMessage.success(`已保存角色「${form.roleName}」的功能权限、数据权限与技能白名单`)
+    ElMessage.success(t('system.role.saveAuthSuccess', { name: form.roleName }))
     emit('submitted')
   } catch (err: any) {
-    showApiError(err, '保存授权失败')
+    showApiError(err, t('system.role.saveAuthFailed'))
   } finally {
     submitting.value = false
   }
@@ -139,9 +141,9 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDialog v-model="visible" :title="`编辑角色授权：${form.roleName} (${form.roleCode})`" width="640px">
+  <CudxDialog v-model="visible" :title="t('system.role.editAuthTitle', { name: form.roleName, code: form.roleCode })" width="640px">
     <el-form :model="form" label-width="150px">
-      <el-form-item label="数据权限范围">
+      <el-form-item :label="t('system.role.dataScopeLabel')">
         <BizDictSelect
           v-model="form.dataScope"
           code="sys_data_scope"
@@ -150,10 +152,10 @@ defineExpose({ open })
           @change="handleScopeChange"
         />
       </el-form-item>
-      <el-form-item v-if="form.dataScope === 'CUSTOM'" label="自定义可见组织">
+      <el-form-item v-if="form.dataScope === 'CUSTOM'" :label="t('system.role.customOrgs')">
         <div
           v-loading="orgLoading"
-          element-loading-text="加载组织架构..."
+          :element-loading-text="t('system.role.loadingOrgs')"
           class="perm-tree-box perm-tree-box--org"
         >
           <el-scrollbar max-height="180px">
@@ -164,16 +166,16 @@ defineExpose({ open })
               show-checkbox
               check-strictly
               default-expand-all
-              :empty-text="orgLoading ? '' : '暂无组织数据'"
+              :empty-text="orgLoading ? '' : t('system.role.emptyOrgs')"
               :props="{ label: 'orgName', children: 'children' }"
             />
           </el-scrollbar>
         </div>
       </el-form-item>
-      <el-form-item label="菜单与按钮权限">
+      <el-form-item :label="t('system.role.menuButtonPerms')">
         <div
           v-loading="menuLoading"
-          element-loading-text="加载菜单与按钮权限..."
+          :element-loading-text="t('system.role.loadingPerms')"
           class="perm-tree-box perm-tree-box--menu"
         >
           <el-scrollbar max-height="280px">
@@ -184,7 +186,7 @@ defineExpose({ open })
               show-checkbox
               check-strictly
               default-expand-all
-              :empty-text="menuLoading ? '' : '暂无权限数据'"
+              :empty-text="menuLoading ? '' : t('system.role.emptyPerms')"
               :props="{ label: 'permName', children: 'children' }"
             >
               <template #default="{ data }">
@@ -202,7 +204,7 @@ defineExpose({ open })
           </el-scrollbar>
         </div>
       </el-form-item>
-      <el-form-item label="Agent 技能白名单">
+      <el-form-item :label="t('system.role.skillAllowlist')">
         <el-select
           v-model="form.skillNames"
           multiple
@@ -210,15 +212,15 @@ defineExpose({ open })
           clearable
           :loading="skillsLoading"
           style="width: 100%"
-          placeholder="选择允许该角色在对话中使用的技能"
+          :placeholder="t('system.role.skillPlaceholder')"
         >
           <el-option v-for="sk in allSkills" :key="sk.name" :label="sk.name" :value="sk.name" />
         </el-select>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="treeDataLoading" @click="handleSubmit">保存授权</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="treeDataLoading" @click="handleSubmit">{{ t('system.role.saveAuth') }}</el-button>
     </template>
   </CudxDialog>
 </template>

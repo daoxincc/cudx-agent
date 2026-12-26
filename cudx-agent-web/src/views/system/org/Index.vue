@@ -41,20 +41,20 @@ async function handleSubmitted() {
 async function handleDelete(row: OrgTreeNode) {
   try {
     await ElMessageBox.confirm(
-      `确定删除组织机构「${row.orgName} (${row.orgCode})」及其所有下级机构吗？`,
-      '删除组织机构',
+      t('system.org.deleteConfirm', { name: row.orgName, code: row.orgCode }),
+      t('system.org.deleteTitle'),
       {
         type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消'
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel')
       }
     )
     await systemApi.deleteOrg(row.id)
     await handleSubmitted()
-    ElMessage.success('组织机构已删除')
+    ElMessage.success(t('system.org.deleteSuccess'))
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除失败')
+      showApiError(err, t('system.org.deleteFailed'))
     }
   }
 }
@@ -76,13 +76,13 @@ const { t } = useI18n()
       :query="query"
       :pagination="false"
       tree
-      error-message="加载组织机构树失败"
+      :error-message="t('system.org.loadTreeFailed')"
       @loaded="handleLoaded"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="搜索机构名称 / 编码 / 负责人"
+          :placeholder="t('system.org.searchPlaceholder')"
           clearable
           style="width: 240px"
           @keyup.enter="search"
@@ -91,43 +91,43 @@ const { t } = useI18n()
         <BizDictSelect
           v-model="query.status"
           code="sys_common_status"
-          placeholder="机构状态"
+          :placeholder="t('system.org.statusPlaceholder')"
           style="width: 130px"
           @change="search"
         />
       </template>
 
-      <el-table-column prop="orgName" label="机构名称" min-width="200" />
-      <el-table-column prop="orgCode" label="机构编码" width="150" />
-      <el-table-column label="上级路径" min-width="200" show-overflow-tooltip>
+      <el-table-column prop="orgName" :label="t('system.org.orgName')" min-width="200" />
+      <el-table-column prop="orgCode" :label="t('system.org.orgCode')" width="150" />
+      <el-table-column :label="t('system.org.ancestorPath')" min-width="200" show-overflow-tooltip>
         <template #default="{ row }">
           <span v-if="row.ancestorNames" class="path-text">{{ row.ancestorNames }}</span>
           <span v-else class="muted-text">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="负责人" width="120">
+      <el-table-column :label="t('system.org.leader')" width="120">
         <template #default="{ row }">
           <span v-if="row.leaderName">{{ row.leaderName }}</span>
-          <span v-else class="muted-text">未设置</span>
+          <span v-else class="muted-text">{{ t('system.org.leaderUnset') }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="phone" label="联系电话" width="140" />
-      <el-table-column prop="sortOrder" label="排序" width="76" align="center" />
-      <el-table-column label="状态" width="84" align="center">
+      <el-table-column prop="phone" :label="t('system.org.phone')" width="140" />
+      <el-table-column prop="sortOrder" :label="t('system.org.sortOrder')" width="76" align="center" />
+      <el-table-column :label="t('common.status')" width="84" align="center">
         <template #default="{ row }">
           <BizDictTag code="sys_common_status" :value="row.status" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="245" fixed="right">
+      <el-table-column :label="t('common.actions')" width="245" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:org:create">
-            <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">新增下级</el-button>
+            <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">{{ t('system.org.createChild') }}</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:org:edit">
-            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">编辑</el-button>
+            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">{{ t('common.edit') }}</el-button>
           </AuthPermission>
           <AuthPermission perm="sys:org:delete">
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

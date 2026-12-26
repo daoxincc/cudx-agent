@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Delete } from '@element-plus/icons-vue'
 import type { WorkflowFlowNode } from './flowTypes'
 import type { ModelDefinition } from '@/api/model'
@@ -36,6 +37,8 @@ const emit = defineEmits<{
   'go-form-design': []
 }>()
 
+const { t } = useI18n()
+
 const WORKFLOW_PARTICIPANT_TYPES: ParticipantType[] = ['USER', 'ROLE', 'ORG', 'STARTER', 'FORM_USER']
 
 const isAiNode = computed(() => {
@@ -47,7 +50,7 @@ const isAiNode = computed(() => {
 <template>
   <aside class="designer-inspector">
     <el-tabs v-model="activeTab" class="inspector-tabs">
-      <el-tab-pane label="节点属性" name="node">
+      <el-tab-pane :label="t('workflow.definitions.inspector.nodeTab')" name="node">
         <div v-if="selectedNode" class="inspector-body">
           <div class="inspector-node-bar">
             <el-tag size="small">{{ selectedNode.data.nodeType }}</el-tag>
@@ -59,11 +62,11 @@ const isAiNode = computed(() => {
               :icon="Delete"
               @click="emit('delete-node')"
             >
-              删除节点
+              {{ t('workflow.definitions.inspector.deleteNode') }}
             </el-button>
           </div>
           <el-form label-position="top" size="small">
-            <el-form-item label="节点名称">
+            <el-form-item :label="t('workflow.definitions.inspector.nodeName')">
               <el-input v-model="selectedNode.data.label" />
             </el-form-item>
 
@@ -76,47 +79,47 @@ const isAiNode = computed(() => {
             />
 
             <template v-else-if="selectedNode.data.nodeType === 'CC'">
-              <el-form-item label="抄送对象（人员 / 角色 / 组织 / 发起人 / 表单人员可并列）">
+              <el-form-item :label="t('workflow.nodeConfig.cc.targetsLabel')">
                 <BizParticipantSelector
                   v-model="selectedNode.data.config.ccTargets"
                   :allowed-types="WORKFLOW_PARTICIPANT_TYPES"
                   :form-user-fields="formUserFields"
-                  title="选择抄送对象（人员 / 角色 / 组织 / 发起人 / 表单人员）"
-                  placeholder="点击选择抄送人、角色、组织、发起人相关或表单人员"
+                  :title="t('workflow.nodeConfig.cc.selectorTitle')"
+                  :placeholder="t('workflow.nodeConfig.cc.selectorPlaceholder')"
                 />
               </el-form-item>
             </template>
 
             <template v-else-if="selectedNode.data.nodeType === 'PARALLEL'">
-              <el-form-item label="网关模式">
+              <el-form-item :label="t('workflow.nodeConfig.parallel.modeLabel')">
                 <el-radio-group v-model="selectedNode.data.config.mode">
-                  <el-radio value="FORK">并行分叉（Fork）</el-radio>
-                  <el-radio value="JOIN">并行汇聚（Join）</el-radio>
+                  <el-radio value="FORK">{{ t('workflow.nodeConfig.parallel.fork') }}</el-radio>
+                  <el-radio value="JOIN">{{ t('workflow.nodeConfig.parallel.join') }}</el-radio>
                 </el-radio-group>
               </el-form-item>
-              <el-form-item v-if="selectedNode.data.config.mode === 'JOIN'" label="汇聚等待策略">
+              <el-form-item v-if="selectedNode.data.config.mode === 'JOIN'" :label="t('workflow.nodeConfig.parallel.joinStrategyLabel')">
                 <el-radio-group v-model="selectedNode.data.config.joinStrategy">
-                  <el-radio value="ALL">全部上游分支到达后继续</el-radio>
-                  <el-radio value="ANY">任一上游分支到达即继续</el-radio>
+                  <el-radio value="ALL">{{ t('workflow.nodeConfig.parallel.joinAll') }}</el-radio>
+                  <el-radio value="ANY">{{ t('workflow.nodeConfig.parallel.joinAny') }}</el-radio>
                 </el-radio-group>
               </el-form-item>
             </template>
 
             <template v-else-if="selectedNode.data.nodeType === 'HTTP'">
-              <el-form-item label="请求方法">
+              <el-form-item :label="t('workflow.nodeConfig.http.methodLabel')">
                 <BizDictSelect
                   v-model="selectedNode.data.config.method"
                   code="integration_http_method"
                   :clearable="false"
                 />
               </el-form-item>
-              <el-form-item label="请求 URL（支持变量模板）">
+              <el-form-item :label="t('workflow.nodeConfig.http.urlLabel')">
                 <el-input v-model="selectedNode.data.config.url" placeholder="https://example.com/webhook" />
               </el-form-item>
-              <el-form-item label="超时时间（秒）">
+              <el-form-item :label="t('workflow.nodeConfig.http.timeoutLabel')">
                 <el-input-number v-model="selectedNode.data.config.timeoutSeconds" :min="1" :max="120" />
               </el-form-item>
-              <el-form-item label="请求头 JSON（选填）">
+              <el-form-item :label="t('workflow.nodeConfig.http.headersLabel')">
                 <el-input
                   v-model="selectedNode.data.config.headers"
                   type="textarea"
@@ -124,7 +127,7 @@ const isAiNode = computed(() => {
                   placeholder='{"X-Token":"xxx"}'
                 />
               </el-form-item>
-              <el-form-item v-if="selectedNode.data.config.method !== 'GET'" label="请求体 JSON 模板">
+              <el-form-item v-if="selectedNode.data.config.method !== 'GET'" :label="t('workflow.nodeConfig.http.bodyLabel')">
                 <el-input v-model="selectedNode.data.config.bodyTemplate" type="textarea" :rows="4" />
               </el-form-item>
             </template>
@@ -151,10 +154,10 @@ const isAiNode = computed(() => {
             :node-type="selectedNode.data.nodeType"
           />
         </div>
-        <el-empty v-else description="点击画布中的节点以配置属性" :image-size="68" />
+        <el-empty v-else :description="t('workflow.definitions.inspector.emptyTip')" :image-size="68" />
       </el-tab-pane>
 
-      <el-tab-pane label="表单权限" name="perm">
+      <el-tab-pane :label="t('workflow.definitions.inspector.permTab')" name="perm">
         <NodeFieldPermTab
           :selected-node="selectedNode"
           :all-form-fields="allFormFields"

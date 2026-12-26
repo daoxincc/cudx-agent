@@ -20,6 +20,8 @@ import KbRagDebugPanel from './KbRagDebugPanel.vue'
 
 defineOptions({ name: 'KnowledgeBaseView' })
 
+const { t } = useI18n()
+
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const kbsLoading = shallowRef(false)
 const activeKbId = shallowRef<string | null>(null)
@@ -136,9 +138,9 @@ async function handleSaveKbChunkConfig() {
       }
     })
     await refreshKbs()
-    ElMessage.success('知识库解析、切块与检索默认配置已保存')
+    ElMessage.success(t('knowledge.base.configSaved'))
   } catch (err: unknown) {
-    showApiError(err, '保存配置失败')
+    showApiError(err, t('knowledge.base.saveConfigFailed'))
   } finally {
     savingConfig.value = false
   }
@@ -147,11 +149,15 @@ async function handleSaveKbChunkConfig() {
 async function handleDeleteKb(id: string) {
   const target = knowledgeBases.value.find((k) => k.id === id)
   try {
-    await ElMessageBox.confirm(`确认删除知识库「${target?.name || id}」及其全部文档和切片吗？`, '删除确认', {
-      type: 'warning',
-      confirmButtonText: '确定删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      t('knowledge.base.deleteKbConfirm', { name: target?.name || id }),
+      t('knowledge.base.deleteConfirmTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('knowledge.base.confirmDelete'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
     await kbApi.deleteKb(id)
     if (activeKbId.value === id) {
       activeKbId.value = null
@@ -160,10 +166,10 @@ async function handleDeleteKb(id: string) {
     if (!activeKbId.value && knowledgeBases.value.length > 0) {
       selectKb(knowledgeBases.value[0].id)
     }
-    ElMessage.success('知识库已删除')
+    ElMessage.success(t('knowledge.base.kbDeleted'))
   } catch (err: unknown) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除知识库失败')
+      showApiError(err, t('knowledge.base.deleteKbFailed'))
     }
   }
 }
@@ -174,7 +180,7 @@ function handleViewChunks(doc: DocumentFile) {
 
 function handlePreviewDoc(doc: DocumentFile) {
   if (!doc.file_object_id) {
-    ElMessage.info('该文档为早期导入记录，暂未关联原文件')
+    ElMessage.info(t('knowledge.base.legacyDocNoSourceFile'))
     return
   }
   filePreviewRef.value?.open({
@@ -192,7 +198,7 @@ async function handleRefreshAll() {
       await docPanelRef.value?.reload(false)
     }
   } catch (err: unknown) {
-    showApiError(err, '刷新知识库失败')
+    showApiError(err, t('knowledge.base.refreshKbFailed'))
   }
 }
 
@@ -207,10 +213,9 @@ onMounted(async () => {
       selectKb(knowledgeBases.value[0].id)
     }
   } catch (e: unknown) {
-    showApiError(e, '加载知识库失败')
+    showApiError(e, t('knowledge.base.loadKbFailed'))
   }
 })
-const { t } = useI18n()
 </script>
 
 <template>
@@ -218,7 +223,7 @@ const { t } = useI18n()
     <template #actions>
       <el-button :icon="Refresh" @click="handleRefreshAll">{{ t('common.refresh') }}</el-button>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
-        <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">{{ t('common.create') }}</el-button>
+        <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">{{ t('knowledge.base.createKb') }}</el-button>
       </AuthPermission>
     </template>
 
@@ -244,22 +249,22 @@ const { t } = useI18n()
                 effect="plain"
               />
               <el-tag v-if="activeKb.embedding_dim" size="small" effect="plain" type="info">
-                {{ activeKb.embedding_dim }} 维向量
+                {{ t('knowledge.base.embeddingDimTag', { dim: activeKb.embedding_dim }) }}
               </el-tag>
             </div>
             <p v-if="activeKb.description" class="kb-summary-desc">{{ activeKb.description }}</p>
           </div>
           <div class="kb-summary-metrics">
             <div class="kb-metric-pill">
-              <span class="kb-metric-label">文档总数</span>
+              <span class="kb-metric-label">{{ t('knowledge.base.totalDocs') }}</span>
               <strong class="kb-metric-val">{{ activeKb.doc_count }}</strong>
             </div>
             <div class="kb-metric-pill">
-              <span class="kb-metric-label">切片总数</span>
+              <span class="kb-metric-label">{{ t('knowledge.base.totalChunks') }}</span>
               <strong class="kb-metric-val">{{ activeKb.total_chunks }}</strong>
             </div>
             <div class="kb-metric-pill">
-              <span class="kb-metric-label">切块规格</span>
+              <span class="kb-metric-label">{{ t('knowledge.base.chunkSpec') }}</span>
               <strong class="kb-metric-val">{{ chunkConfig.chunkSize }} / {{ chunkConfig.chunkOverlap }}</strong>
             </div>
           </div>
@@ -270,7 +275,7 @@ const { t } = useI18n()
             <template #label>
               <span class="kb-tab-label">
                 <el-icon><Document /></el-icon>
-                <span>文档管理</span>
+                <span>{{ t('knowledge.base.tabDocs') }}</span>
               </span>
             </template>
             <KbDocumentPanel
@@ -287,7 +292,7 @@ const { t } = useI18n()
             <template #label>
               <span class="kb-tab-label">
                 <el-icon><Search /></el-icon>
-                <span>检索调试</span>
+                <span>{{ t('knowledge.base.tabDebug') }}</span>
               </span>
             </template>
             <KbRagDebugPanel
@@ -303,7 +308,7 @@ const { t } = useI18n()
             <template #label>
               <span class="kb-tab-label">
                 <el-icon><Setting /></el-icon>
-                <span>策略与模型配置</span>
+                <span>{{ t('knowledge.base.tabConfig') }}</span>
               </span>
             </template>
             <KbStrategyConfigPanel
@@ -317,7 +322,7 @@ const { t } = useI18n()
         </el-tabs>
       </template>
 
-      <el-empty v-else description="请从左侧选择一个知识库，或点击右上角「新建知识库」开始使用" :image-size="80" />
+      <el-empty v-else :description="t('knowledge.base.emptySelectKb')" :image-size="80" />
     </CudxSplitLayout>
 
     <ChunkDrawer ref="chunkDrawerRef" />

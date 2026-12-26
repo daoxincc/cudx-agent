@@ -51,7 +51,7 @@ async function loadMetrics() {
       agentCode: query.agentCode || undefined
     })
   } catch (err) {
-    showApiError(err, '加载运行监控指标失败')
+    showApiError(err, t('trace.loadMetricsFailed'))
   } finally {
     metricsLoading.value = false
   }
@@ -220,47 +220,47 @@ onMounted(() => {
             />
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="96" align="center">
+        <el-table-column :label="t('trace.colStatus')" width="96" align="center">
           <template #default="{ row }">
             <BizDictTag code="agent_trace_status" :value="row.status" />
           </template>
         </el-table-column>
-        <el-table-column label="场景" width="106" align="center">
+        <el-table-column :label="t('trace.colScene')" width="106" align="center">
           <template #default="{ row }">
             <BizDictTag code="agent_trace_source_scene" :value="row.sourceScene" />
           </template>
         </el-table-column>
-        <el-table-column label="Agent / 模型" min-width="180" show-overflow-tooltip>
+        <el-table-column :label="t('trace.colAgentModel')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="cell-primary">{{ row.agentCode || '-' }}</div>
             <div class="cell-sub">{{ row.modelName || '-' }} {{ row.agentVersion || '' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="输入摘要" min-width="220" show-overflow-tooltip>
+        <el-table-column :label="t('trace.colInputPreview')" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.inputPreview || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="TTFT / 总耗时" width="140" align="right">
+        <el-table-column :label="t('trace.colTtftDuration')" width="140" align="right">
           <template #default="{ row }">
             <div>{{ formatMs(row.ttftMs) }}</div>
             <div class="cell-sub">{{ formatMs(row.totalDurationMs) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="Span / 工具 / RAG" width="145" align="center">
+        <el-table-column :label="t('trace.colSpanToolRag')" width="145" align="center">
           <template #default="{ row }">
             <span>{{ row.spanCount }} / {{ row.toolCallCount }} / {{ row.ragCallCount }}</span>
             <el-tag v-if="row.hasHitl" size="small" type="danger" style="margin-left: 4px">HITL</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="Token / 费用" width="130" align="right">
+        <el-table-column :label="t('trace.colTokenCost')" width="130" align="right">
           <template #default="{ row }">
             <div>{{ Number(row.totalTokens || 0).toLocaleString() }}</div>
             <div class="cell-sub">¥{{ Number(row.estimatedCost || 0).toFixed(4) }}</div>
           </template>
         </el-table-column>
-        <el-table-column prop="username" label="触发用户" width="110" show-overflow-tooltip />
-        <el-table-column label="开始时间" width="165">
+        <el-table-column prop="username" :label="t('trace.colUser')" width="110" show-overflow-tooltip />
+        <el-table-column :label="t('trace.colStartedAt')" width="165">
           <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="110" fixed="right" align="center">

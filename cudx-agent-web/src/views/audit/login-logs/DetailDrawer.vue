@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { formatDateTime } from '@/utils/date'
 import type { LoginLogAuditItem } from '@/api/audit'
+
+const { t } = useI18n()
 
 const visible = ref(false)
 const currentRow = ref<LoginLogAuditItem | null>(null)
@@ -18,52 +21,52 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" title="登录日志详情" size="680px">
+  <CudxDrawer v-model="visible" :title="t('ops.audit.loginLogs.detailTitle')" size="680px">
     <template v-if="currentRow">
       <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="用户名">{{ currentRow.username }}</el-descriptions-item>
-        <el-descriptions-item label="发生时间">
+        <el-descriptions-item :label="t('auth.username')">{{ currentRow.username }}</el-descriptions-item>
+        <el-descriptions-item :label="t('ops.audit.loginLogs.occurredAt')">
           {{ formatDateTime(currentRow.createdAt) }}
         </el-descriptions-item>
 
-        <el-descriptions-item label="事件类型">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.eventType')">
           <BizDictTag code="audit_login_event_type" :value="currentRow.eventType" />
         </el-descriptions-item>
-        <el-descriptions-item label="认证结果">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.authResult')">
           <BizDictTag code="audit_login_status" :value="currentRow.status" />
         </el-descriptions-item>
 
-        <el-descriptions-item label="认证方式">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.loginMethod')">
           <BizDictTag code="audit_login_method" :value="currentRow.loginMethod" />
         </el-descriptions-item>
-        <el-descriptions-item label="客户端应用">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.clientApp')">
           <code>{{ currentRow.clientId || '-' }}</code>
         </el-descriptions-item>
 
-        <el-descriptions-item label="客户端 IP">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.colClientIp')">
           <code>{{ currentRow.clientIp || '-' }}</code>
         </el-descriptions-item>
-        <el-descriptions-item label="终端环境">
-          {{ currentRow.os || '未知' }} / {{ currentRow.browser || '未知' }}
+        <el-descriptions-item :label="t('ops.audit.loginLogs.colDevice')">
+          {{ currentRow.os || t('ops.audit.unknown') }} / {{ currentRow.browser || t('ops.audit.unknown') }}
         </el-descriptions-item>
 
-        <el-descriptions-item label="用户 ID">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.userId')">
           <code class="mono">{{ currentRow.userId || '-' }}</code>
         </el-descriptions-item>
-        <el-descriptions-item label="组织 ID">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.orgId')">
           <code class="mono">{{ currentRow.orgId || '-' }}</code>
         </el-descriptions-item>
 
-        <el-descriptions-item label="归档状态">
+        <el-descriptions-item :label="t('ops.audit.loginLogs.archiveStatus')">
           <el-tag size="small" :type="currentRow.archived ? 'info' : 'success'" effect="plain">
-            {{ currentRow.archived ? '已归档' : '热数据' }}
+            {{ currentRow.archived ? t('ops.audit.loginLogs.archived') : t('ops.audit.loginLogs.hotData') }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="TraceId">
           <CudxCopyText :text="currentRow.traceId" label="TraceId" />
         </el-descriptions-item>
 
-        <el-descriptions-item v-if="currentRow.failureReason" label="失败原因" :span="2">
+        <el-descriptions-item v-if="currentRow.failureReason" :label="t('ops.audit.loginLogs.colFailureReason')" :span="2">
           <span class="failure-text">{{ currentRow.failureReason }}</span>
         </el-descriptions-item>
 

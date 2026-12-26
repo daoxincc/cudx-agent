@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
 import { kbApi, type RagDebugHit, type RagDebugResponse } from '@/api/kb'
 import { showApiError } from '@/utils/http'
@@ -11,6 +12,8 @@ const props = defineProps<{
   defaultAdjacentWindow: number
   defaultEnableRerank: boolean
 }>()
+
+const { t } = useI18n()
 
 const query = shallowRef('')
 const topK = shallowRef(5)
@@ -61,7 +64,7 @@ async function handleTest() {
     results.value = res.items || []
     metrics.value = res.metrics || null
   } catch (err: unknown) {
-    showApiError(err, '检索失败')
+    showApiError(err, t('knowledge.base.debugSearchFailed'))
   } finally {
     testing.value = false
   }
@@ -79,19 +82,26 @@ function formatPercent(v?: number | null): string {
       <div class="rag-search-row">
         <el-input
           v-model="query"
-          placeholder="输入测试问题验证多语言词法 + 语义向量 + 精排召回效果..."
+          :placeholder="t('knowledge.base.debugQueryPlaceholder')"
           clearable
           @keyup.enter="handleTest"
         />
-        <el-button type="primary" :icon="Search" :loading="testing" @click="handleTest">检索测试</el-button>
+        <el-button type="primary" :icon="Search" :loading="testing" @click="handleTest">
+          {{ t('knowledge.base.debugSearchBtn') }}
+        </el-button>
       </div>
 
       <div class="rag-test-controls">
         <span class="chunk-config-unit">
-          语义 {{ Math.round(vectorWeight * 100) }}% / 词法 {{ Math.round((1 - vectorWeight) * 100) }}%
+          {{
+            t('knowledge.base.weightRatioText', {
+              semantic: Math.round(vectorWeight * 100),
+              lexical: Math.round((1 - vectorWeight) * 100)
+            })
+          }}
         </span>
         <el-slider v-model="vectorWeight" :min="0" :max="1" :step="0.05" style="width: 110px" />
-        <span class="chunk-config-unit">阈值</span>
+        <span class="chunk-config-unit">{{ t('knowledge.base.thresholdShort') }}</span>
         <el-input-number
           v-model="minScoreThreshold"
           size="small"
@@ -102,16 +112,16 @@ function formatPercent(v?: number | null): string {
           style="width: 92px"
         />
         <el-select v-model="adjacentWindow" size="small" style="width: 102px">
-          <el-option :value="0" label="窗口: 关" />
-          <el-option :value="1" label="邻接 ±1" />
-          <el-option :value="2" label="邻接 ±2" />
+          <el-option :value="0" :label="t('knowledge.base.debugWindowOff')" />
+          <el-option :value="1" :label="t('knowledge.base.debugWindow1')" />
+          <el-option :value="2" :label="t('knowledge.base.debugWindow2')" />
         </el-select>
-        <el-switch v-model="enableRerank" active-text="精排" />
+        <el-switch v-model="enableRerank" :active-text="t('knowledge.base.rerankShort')" />
         <el-input
           v-if="enableRerank"
           v-model="rerankUrl"
           size="small"
-          placeholder="可选：留空优先使用知识库精排模型"
+          :placeholder="t('knowledge.base.rerankUrlPlaceholder')"
           style="width: 225px"
         />
         <el-select v-model="topK" size="small" style="width: 86px">
@@ -124,18 +134,18 @@ function formatPercent(v?: number | null): string {
     </div>
 
     <div v-if="metrics" class="rag-metrics-bar">
-      <span>总耗时 <strong>{{ metrics.totalMs }}ms</strong></span>
-      <span>向量化 {{ metrics.embedMs }}ms</span>
+      <span>{{ t('knowledge.base.metricTotalMs') }} <strong>{{ metrics.totalMs }}ms</strong></span>
+      <span>{{ t('knowledge.base.metricEmbedMs', { ms: metrics.embedMs }) }}</span>
       <span>
-        语义召回 {{ metrics.vectorMs }}ms
-        <template v-if="metrics.vectorHits !== undefined"> ({{ metrics.vectorHits }}条)</template>
+        {{ t('knowledge.base.metricVectorMs', { ms: metrics.vectorMs }) }}
+        <template v-if="metrics.vectorHits !== undefined">{{ t('knowledge.base.metricHitsCount', { count: metrics.vectorHits }) }}</template>
       </span>
       <span>
-        多语言词法 {{ metrics.keywordMs }}ms
-        <template v-if="metrics.keywordHits !== undefined"> ({{ metrics.keywordHits }}条)</template>
+        {{ t('knowledge.base.metricKeywordMs', { ms: metrics.keywordMs }) }}
+        <template v-if="metrics.keywordHits !== undefined">{{ t('knowledge.base.metricHitsCount', { count: metrics.keywordHits }) }}</template>
       </span>
-      <span v-if="metrics.filteredByThreshold">阈值过滤 {{ metrics.filteredByThreshold }} 条</span>
-      <span v-if="enableRerank">精排 {{ metrics.rerankMs }}ms</span>
+      <span v-if="metrics.filteredByThreshold">{{ t('knowledge.base.metricFiltered', { count: metrics.filteredByThreshold }) }}</span>
+      <span v-if="enableRerank">{{ t('knowledge.base.metricRerankMs', { ms: metrics.rerankMs }) }}</span>
       <span v-if="metrics.rerankMessage" :class="metrics.rerankApplied ? 'metric-ok' : 'metric-warn'">
         {{ metrics.rerankMessage }}
       </span>
@@ -145,18 +155,18 @@ function formatPercent(v?: number | null): string {
       <div v-for="r in results" :key="r.id" class="rag-hit">
         <div class="rag-hit-head">
           <div class="rag-hit-title">
-            <strong>{{ r.title }} <span class="rag-char-count">({{ r.charCount }} 字)</span></strong>
+            <strong>{{ r.title }} <span class="rag-char-count">{{ t('knowledge.base.hitCharCount', { count: r.charCount }) }}</span></strong>
             <span v-if="r.headingPath" class="score-pill heading-tag">{{ r.headingPath }}</span>
           </div>
           <div class="rag-score-badges">
-            <span v-if="r.chunkMode === 'PARENT_CHILD'" class="score-pill parent-tag">父子回溯</span>
-            <span v-if="r.adjacentExpanded" class="score-pill window-tag">邻接扩展</span>
-            <span class="score-pill primary">综合 {{ formatPercent(r.score) }}</span>
-            <span class="score-pill">语义 {{ formatPercent(r.vectorScore) }}</span>
-            <span class="score-pill">词法 {{ r.keywordScore.toFixed(3) }}</span>
-            <span class="score-pill">融合 {{ formatPercent(r.rrfScore) }}</span>
+            <span v-if="r.chunkMode === 'PARENT_CHILD'" class="score-pill parent-tag">{{ t('knowledge.base.parentChildTag') }}</span>
+            <span v-if="r.adjacentExpanded" class="score-pill window-tag">{{ t('knowledge.base.adjacentExpandedTag') }}</span>
+            <span class="score-pill primary">{{ t('knowledge.base.scoreOverall', { score: formatPercent(r.score) }) }}</span>
+            <span class="score-pill">{{ t('knowledge.base.scoreVector', { score: formatPercent(r.vectorScore) }) }}</span>
+            <span class="score-pill">{{ t('knowledge.base.scoreKeyword', { score: r.keywordScore.toFixed(3) }) }}</span>
+            <span class="score-pill">{{ t('knowledge.base.scoreFusion', { score: formatPercent(r.rrfScore) }) }}</span>
             <span v-if="r.rerankScore !== null" class="score-pill rerank">
-              精排 {{ formatPercent(r.rerankScore) }}
+              {{ t('knowledge.base.scoreRerank', { score: formatPercent(r.rerankScore) }) }}
             </span>
             <el-button
               size="small"
@@ -165,19 +175,19 @@ function formatPercent(v?: number | null): string {
               :icon="expandedHitIds[r.id] ? ArrowUp : ArrowDown"
               @click="expandedHitIds[r.id] = !expandedHitIds[r.id]"
             >
-              {{ expandedHitIds[r.id] ? '收起全文' : '展开全文' }}
+              {{ expandedHitIds[r.id] ? t('knowledge.base.collapseFullText') : t('knowledge.base.expandFullText') }}
             </el-button>
           </div>
         </div>
         <div v-if="r.matchedChildContent" class="matched-child-box">
-          <strong>命中子块：</strong>{{ r.matchedChildContent }}
+          <strong>{{ t('knowledge.base.matchedChildLabel') }}</strong>{{ r.matchedChildContent }}
         </div>
         <div class="rag-hit-body">{{ expandedHitIds[r.id] ? r.fullContent : r.snippet }}</div>
       </div>
 
       <el-empty
         v-if="!testing && results.length === 0"
-        :description="metrics ? '未检索到满足条件的文档片段，可尝试调低阈值或调整关键词' : '输入问题并点击「检索测试」，实时评估知识库召回效果'"
+        :description="metrics ? t('knowledge.base.emptyDebugNoMatch') : t('knowledge.base.emptyDebugPrompt')"
         :image-size="68"
       />
     </div>

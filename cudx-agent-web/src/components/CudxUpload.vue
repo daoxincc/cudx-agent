@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { ref } from 'vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
@@ -45,11 +46,12 @@ const emit = defineEmits<{
   (e: 'error', err: unknown): void
 }>()
 
+const { t } = useI18n()
 const uploadingCount = ref(0)
 
 function beforeUpload(rawFile: File) {
   if (props.maxSizeMb > 0 && rawFile.size > props.maxSizeMb * 1024 * 1024) {
-    ElMessage.warning(`文件「${rawFile.name}」超过大小限制（最大 ${props.maxSizeMb} MB）`)
+    ElMessage.warning(t('common.uploadExceedSize', { name: rawFile.name, maxSize: props.maxSizeMb }))
     return false
   }
   return true
@@ -71,7 +73,7 @@ async function handleHttpRequest(options: UploadRequestOptions) {
     emit('uploaded', result)
     options.onSuccess?.(result)
   } catch (err: any) {
-    showApiError(err, `上传「${rawFile.name}」失败`)
+    showApiError(err, t('common.uploadFailed', { name: rawFile.name }))
     emit('error', err)
     options.onError?.(err)
   } finally {
@@ -97,18 +99,21 @@ defineExpose({
   >
     <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
     <div class="el-upload__text">
-      将文件拖拽到此处，或 <em>点击选择文件</em>
+      {{ t('common.uploadDragText') }} <em>{{ t('common.uploadClickText') }}</em>
     </div>
     <template #tip>
       <div class="el-upload__tip cudx-upload-tip">
         <span>
           {{
             tip ||
-            `当前模式：${mode === 'presign' ? '预签名直传（支持 SHA-256 秒传）' : '服务端中转上传'}，单文件上限 ${maxSizeMb} MB`
+            t('common.uploadModeHint', {
+              mode: mode === 'presign' ? t('common.uploadModePresign') : t('common.uploadModeProxy'),
+              maxSize: maxSizeMb
+            })
           }}
         </span>
         <span v-if="uploadingCount > 0" class="cudx-upload-status">
-          正在上传 {{ uploadingCount }} 个文件...
+          {{ t('common.uploadingCount', { count: uploadingCount }) }}
         </span>
       </div>
     </template>

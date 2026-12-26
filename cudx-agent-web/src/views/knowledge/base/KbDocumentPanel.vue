@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Document, Loading, Refresh, Upload, View } from '@element-plus/icons-vue'
 import { fileApi } from '@/api/file'
@@ -22,6 +23,8 @@ const emit = defineEmits<{
   'preview-doc': [doc: DocumentFile]
   'stats-changed': []
 }>()
+
+const { t } = useI18n()
 
 const ACCEPT_FILE_TYPES = '.pdf,.docx,.xlsx,.pptx,.md,.txt,.html,.json,.csv,.yaml,.yml,.java,.py,.ts'
 
@@ -111,7 +114,10 @@ async function handleFileChange(e: Event) {
   try {
     for (let i = 0; i < files.length; i++) {
       const file = files[i]
-      uploadProgressText.value = files.length > 1 ? `上传中 (${i + 1}/${files.length})` : '上传中...'
+      uploadProgressText.value =
+        files.length > 1
+          ? t('knowledge.base.uploadingProgress', { current: i + 1, total: files.length })
+          : t('knowledge.base.uploading')
       try {
         const uploaded = await fileApi.uploadFile(file, {
           bizType: 'KB_DOC',
@@ -129,22 +135,22 @@ async function handleFileChange(e: Event) {
       } catch (err: unknown) {
         failCount++
         if (files.length === 1) {
-          showApiError(err, `文档「${file.name}」上传失败`)
+          showApiError(err, t('knowledge.base.uploadDocFailed', { name: file.name }))
         }
       }
     }
     if (successCount > 0) {
       const msg =
         files.length === 1
-          ? `「${files[0].name}」已加入异步解析队列，系统正在后台结构化解析与建索`
+          ? t('knowledge.base.uploadSingleQueued', { name: files[0].name })
           : failCount === 0
-            ? `已批量上传 ${successCount} 个文档至解析队列`
-            : `批量上传完成：成功 ${successCount} 个，失败 ${failCount} 个`
+            ? t('knowledge.base.uploadBatchQueued', { count: successCount })
+            : t('knowledge.base.uploadBatchPartial', { success: successCount, fail: failCount })
       ElMessage.success(msg)
       emit('stats-changed')
       await tableRef.value?.reload(true)
     } else if (files.length > 1 && failCount > 0) {
-      ElMessage.error(`批量上传失败（${failCount} 个文件均未成功）`)
+      ElMessage.error(t('knowledge.base.uploadBatchFailed', { count: failCount }))
     }
   } finally {
     uploading.value = false
@@ -154,18 +160,22 @@ async function handleFileChange(e: Event) {
 
 async function handleDeleteDoc(row: DocumentFile) {
   try {
-    await ElMessageBox.confirm(`确认删除文档「${row.file_name}」及其全部切片吗？`, '删除确认', {
-      type: 'warning',
-      confirmButtonText: '确定删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      t('knowledge.base.deleteDocConfirm', { name: row.file_name }),
+      t('knowledge.base.deleteConfirmTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('knowledge.base.confirmDelete'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
     await kbApi.deleteDoc(row.id)
-    ElMessage.success('文档已删除')
+    ElMessage.success(t('knowledge.base.docDeleted'))
     emit('stats-changed')
     await tableRef.value?.removeAndReload(1)
   } catch (err: unknown) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除文档失败')
+      showApiError(err, t('knowledge.base.deleteDocFailed'))
     }
   }
 }
@@ -217,13 +227,13 @@ defineExpose({
       :default-page-size="10"
       :page-sizes="[10, 20, 50, 100]"
       row-key="id"
-      error-message="加载知识库文档失败"
+      :error-message="t('knowledge.base.loadDocsFailed')"
       @loaded="handleLoaded"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="搜索文件名"
+          :placeholder="t('knowledge.base.searchFileNamePlaceholder')"
           clearable
           style="width: 240px"
           @keyup.enter="search"
@@ -231,14 +241,14 @@ defineExpose({
         <BizDictSelect
           v-model="query.parseStatus"
           code="kb_doc_parse_status"
-          placeholder="全部解析状态"
+          :placeholder="t('knowledge.base.allParseStatusPlaceholder')"
           style="width: 150px"
           @change="search"
         />
         <BizDictSelect
           v-model="query.fileType"
           code="kb_doc_file_type"
-          placeholder="全部文件类型"
+          :placeholder="t('knowledge.base.allFileTypePlaceholder')"
           style="width: 150px"
           @change="search"
         />
@@ -248,20 +258,20 @@ defineExpose({
         <div class="kb-doc-toolbar-left">
           <div v-if="parsingCount > 0" class="parsing-banner">
             <el-icon class="is-loading"><Loading /></el-icon>
-            <span>当前页有 {{ parsingCount }} 个文档正在后台解析建索，状态将自动刷新</span>
+            <span>{{ t('knowledge.base.parsingBanner', { count: parsingCount }) }}</span>
           </div>
         </div>
         <div class="kb-doc-toolbar-right">
-          <el-button :icon="Refresh" @click="reloadTable(false)">刷新</el-button>
+          <el-button :icon="Refresh" @click="reloadTable(false)">{{ t('common.refresh') }}</el-button>
           <AuthPermission :perm="['kb:manage', 'kb:create']">
             <el-button type="primary" :icon="Upload" :loading="uploading" @click="triggerUpload">
-              {{ uploading ? uploadProgressText : '上传文档' }}
+              {{ uploading ? uploadProgressText : t('knowledge.base.uploadDocBtn') }}
             </el-button>
           </AuthPermission>
         </div>
       </template>
 
-      <el-table-column label="文档名称" min-width="260" show-overflow-tooltip>
+      <el-table-column :label="t('knowledge.base.colDocName')" min-width="260" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="doc-name-cell">
             <span class="doc-ext-badge" :class="getFileExtClass(row.file_type)">
@@ -275,7 +285,7 @@ defineExpose({
         </template>
       </el-table-column>
 
-      <el-table-column label="解析状态" width="116" align="center">
+      <el-table-column :label="t('knowledge.base.colParseStatus')" width="116" align="center">
         <template #default="{ row }">
           <el-tooltip :disabled="!row.error_message" :content="row.error_message" placement="top">
             <BizDictTag code="kb_doc_parse_status" :value="row.parse_status" effect="light" />
@@ -283,7 +293,7 @@ defineExpose({
         </template>
       </el-table-column>
 
-      <el-table-column label="切片数" width="96" align="right">
+      <el-table-column :label="t('knowledge.base.colChunkCount')" width="96" align="right">
         <template #default="{ row }">
           <span class="doc-chunk-count">
             {{ row.chunk_count > 0 ? row.chunk_count : '-' }}
@@ -291,11 +301,11 @@ defineExpose({
         </template>
       </el-table-column>
 
-      <el-table-column label="上传时间" width="170">
+      <el-table-column :label="t('knowledge.base.colUploadTime')" width="170">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
 
-      <el-table-column label="操作" width="248" fixed="right">
+      <el-table-column :label="t('common.actions')" width="248" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:file:download">
             <el-button
@@ -306,7 +316,7 @@ defineExpose({
               :disabled="!row.file_object_id"
               @click="emit('preview-doc', row)"
             >
-              预览原件
+              {{ t('knowledge.base.previewSourceBtn') }}
             </el-button>
           </AuthPermission>
           <el-button
@@ -317,18 +327,18 @@ defineExpose({
             :disabled="row.parse_status !== 'READY' && row.chunk_count <= 0"
             @click="emit('view-chunks', row)"
           >
-            查看切片
+            {{ t('knowledge.base.viewChunksBtn') }}
           </el-button>
           <AuthPermission :perm="['kb:delete', 'kb:manage']">
             <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteDoc(row)">
-              删除
+              {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </template>
       </el-table-column>
 
       <template #empty>
-        <el-empty description="当前知识库暂无匹配的文档，可点击「上传文档」导入资料" :image-size="68" />
+        <el-empty :description="t('knowledge.base.emptyDocs')" :image-size="68" />
       </template>
     </CudxTable>
   </div>

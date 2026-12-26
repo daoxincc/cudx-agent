@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MentionSender } from 'vue-element-plus-x'
 import type { KnowledgeBase } from '@/api/kb'
 import type { SkillSummary } from '@/api/skills'
@@ -33,6 +34,7 @@ const emit = defineEmits<{
 
 const chatFileInputRef = ref<HTMLInputElement | null>(null)
 const mentionSenderRef = ref<InstanceType<typeof MentionSender> | null>(null)
+const { t } = useI18n()
 let suppressNextSubmit = false
 
 const skillMentionOptions = computed(() =>
@@ -133,7 +135,7 @@ function formatTokenCount(n: number): string {
         <span class="status-text">{{ requestStatus.label }}</span>
       </div>
       <span v-if="requestStatus.runId" class="ack-badge">
-        ✓ 服务端已签收 · Run #{{ requestStatus.runId.slice(0, 8) }}
+        {{ t('agent.chat.serverAck', { runId: requestStatus.runId.slice(0, 8) }) }}
         <template v-if="requestStatus.receivedAt"> · {{ requestStatus.receivedAt }}</template>
       </span>
     </div>
@@ -145,7 +147,7 @@ function formatTokenCount(n: number): string {
         :class="{ active: enableWebSearch }"
         @click="enableWebSearch = !enableWebSearch"
       >
-        🌐 联网搜索{{ enableWebSearch ? '（已开）' : '' }}
+        🌐 {{ t('agent.chat.webSearch') }}{{ enableWebSearch ? t('agent.chat.webSearchOn') : '' }}
       </button>
 
       <el-select
@@ -155,13 +157,13 @@ function formatTokenCount(n: number): string {
         collapse-tags-tooltip
         clearable
         size="small"
-        placeholder="挂载知识库（可选）"
+        :placeholder="t('agent.chat.mountKbPlaceholder')"
         style="width: 190px"
       >
         <el-option
           v-for="kb in knowledgeBases"
           :key="kb.id"
-          :label="`${kb.name} (${kb.doc_count}文档)`"
+          :label="t('agent.chat.kbDocCount', { name: kb.name, count: kb.doc_count })"
           :value="kb.id"
         />
       </el-select>
@@ -179,7 +181,7 @@ function formatTokenCount(n: number): string {
         :disabled="uploadingAttachment"
         @click="chatFileInputRef?.click()"
       >
-        📎 {{ uploadingAttachment ? '解析中...' : '上传附件' }}
+        📎 {{ uploadingAttachment ? t('agent.chat.parsingAttachment') : t('agent.chat.uploadAttachment') }}
       </button>
 
       <el-dropdown
@@ -189,7 +191,7 @@ function formatTokenCount(n: number): string {
         @command="handleToggleSkillFromMenu"
       >
         <button type="button" class="tool-pill" :class="{ active: selectedSkills.length > 0 }">
-          ⚡ 技能{{ selectedSkills.length > 0 ? ` (${selectedSkills.length})` : '' }}
+          ⚡ {{ t('agent.chat.skillsLabel') }}{{ selectedSkills.length > 0 ? ` (${selectedSkills.length})` : '' }}
         </button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -221,13 +223,13 @@ function formatTokenCount(n: number): string {
 
       <div
         class="token-stats"
-        :title="`当前会话累计 Token：总计 ${formatTokenCount(sessionTokens.prompt + sessionTokens.completion)}`"
+        :title="t('agent.chat.sessionTokenTitle', { total: formatTokenCount(sessionTokens.prompt + sessionTokens.completion) })"
       >
-        <span class="token-item">输入 <strong>{{ formatTokenCount(sessionTokens.prompt) }}</strong></span>
+        <span class="token-item">{{ t('agent.chat.tokenInput') }} <strong>{{ formatTokenCount(sessionTokens.prompt) }}</strong></span>
         <span class="token-sep">·</span>
-        <span class="token-item">输出 <strong>{{ formatTokenCount(sessionTokens.completion) }}</strong></span>
+        <span class="token-item">{{ t('agent.chat.tokenOutput') }} <strong>{{ formatTokenCount(sessionTokens.completion) }}</strong></span>
         <span class="token-sep">·</span>
-        <span class="token-item is-cached">缓存 <strong>{{ formatTokenCount(sessionTokens.cached) }}</strong></span>
+        <span class="token-item is-cached">{{ t('agent.chat.tokenCached') }} <strong>{{ formatTokenCount(sessionTokens.cached) }}</strong></span>
       </div>
     </div>
 
@@ -240,7 +242,7 @@ function formatTokenCount(n: number): string {
       :trigger-strings="['/']"
       trigger-popover-placement="top"
       whole
-      placeholder="输入你的任务（输入 / 选择已授权技能），按 Enter 发送..."
+      :placeholder="t('agent.chat.inputPlaceholder')"
       @search="handleMentionSearch"
       @select="handleMentionSelect"
       @submit="handleSubmit"

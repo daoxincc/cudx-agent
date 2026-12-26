@@ -45,15 +45,15 @@ const { t } = useI18n()
 
     <div class="quota-shell">
       <el-tabs v-model="activeTab" class="quota-tabs" @tab-change="handleTabChange">
-        <el-tab-pane label="配额规则配置" name="policies">
+        <el-tab-pane :label="t('agent.quotas.tabPolicies')" name="policies">
           <QuotaPolicyTab ref="policyTabRef" @edit="(row) => policyFormRef?.openEdit(row)" />
         </el-tab-pane>
 
-        <el-tab-pane label="周期用量账本" name="ledger">
+        <el-tab-pane :label="t('agent.quotas.tabLedger')" name="ledger">
           <QuotaLedgerTab ref="ledgerTabRef" />
         </el-tab-pane>
 
-        <el-tab-pane label="Token 消耗流水" name="logs">
+        <el-tab-pane :label="t('agent.quotas.tabLogs')" name="logs">
           <QuotaUsageLogTab ref="logTabRef" :org-tree="orgTree" />
         </el-tab-pane>
       </el-tabs>

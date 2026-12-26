@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { formatDateTime } from '@/utils/date'
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { fetchSessionAuditTimeline, type AgentTraceAuditItem } from '@/api/audit'
 import { showApiError } from '@/utils/http'
+
+const { t } = useI18n()
 
 const visible = ref(false)
 const loading = ref(false)
@@ -19,7 +22,7 @@ async function open(targetSessionId?: string | null) {
   try {
     items.value = await fetchSessionAuditTimeline(targetSessionId)
   } catch (e: any) {
-    showApiError(e, '加载会话全链路轨迹失败')
+    showApiError(e, t('ops.audit.agentTraces.timelineLoadFailed'))
   } finally {
     loading.value = false
   }
@@ -29,7 +32,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" :title="`会话全链路审计轨迹 (${sessionId})`" size="720px">
+  <CudxDrawer v-model="visible" :title="t('ops.audit.agentTraces.timelineTitle', { sessionId })" size="720px">
     <div v-loading="loading" class="timeline-wrap">
       <el-timeline v-if="items.length > 0">
         <el-timeline-item
@@ -46,15 +49,15 @@ defineExpose({ open })
               <span v-if="item.latencyMs" class="tl-meta">{{ item.latencyMs }}ms</span>
             </div>
             <div v-if="item.guardrailDetail" class="tl-danger">{{ item.guardrailDetail }}</div>
-            <div v-if="item.inputSummary" class="tl-text"><strong>输入：</strong>{{ item.inputSummary }}</div>
-            <div v-if="item.outputSummary" class="tl-text"><strong>输出：</strong>{{ item.outputSummary }}</div>
+            <div v-if="item.inputSummary" class="tl-text"><strong>{{ t('ops.audit.agentTraces.timelineInputLabel') }}</strong>{{ item.inputSummary }}</div>
+            <div v-if="item.outputSummary" class="tl-text"><strong>{{ t('ops.audit.agentTraces.timelineOutputLabel') }}</strong>{{ item.outputSummary }}</div>
           </el-card>
         </el-timeline-item>
       </el-timeline>
-      <el-empty v-else description="暂无该会话的审计轨迹" />
+      <el-empty v-else :description="t('ops.audit.agentTraces.timelineEmpty')" />
     </div>
     <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
+      <el-button @click="visible = false">{{ t('common.close') }}</el-button>
     </template>
   </CudxDrawer>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { RefreshRight } from '@element-plus/icons-vue'
 import type { WorkflowListenerLog } from '@/api/workflow'
 import { formatDateTime } from '@/utils/date'
@@ -14,6 +15,7 @@ const emit = defineEmits<{
   retry: [logItem: WorkflowListenerLog]
 }>()
 
+const { t } = useI18n()
 const { getLabel: getDictLabel } = useDict('wf_listener_exec_mode')
 </script>
 
@@ -25,13 +27,13 @@ const { getLabel: getDictLabel } = useDict('wf_listener_exec_mode')
           <strong>{{ item.nodeName || item.nodeId }}</strong>
           <BizDictTag code="wf_listener_event" :value="item.eventType" effect="plain" />
           <el-tag size="small" :type="item.status === 'SUCCESS' ? 'success' : 'danger'">
-            {{ item.status === 'SUCCESS' ? '成功' : '失败' }}
+            {{ item.status === 'SUCCESS' ? t('workflow.tasks.listener.success') : t('workflow.tasks.listener.failed') }}
           </el-tag>
           <el-tag size="small" type="info" effect="plain">
             {{ getDictLabel('wf_listener_exec_mode', item.execMode) }} · {{ item.durationMs }}ms
           </el-tag>
           <span v-if="item.retryCount > 0" class="listener-retry-badge">
-            已重试 {{ item.retryCount }} 次
+            {{ t('workflow.tasks.listener.retriedCount', { count: item.retryCount }) }}
           </span>
         </div>
         <el-button
@@ -43,13 +45,13 @@ const { getLabel: getDictLabel } = useDict('wf_listener_exec_mode')
           :loading="retryingId === item.id"
           @click="emit('retry', item)"
         >
-          重试
+          {{ t('workflow.tasks.listener.retry') }}
         </el-button>
       </div>
       <div class="listener-log-card__target">
-        目标：
-        <span v-if="item.targetType === 'INTEGRATION'">外部接口 [{{ item.endpointCode }}]</span>
-        <span v-else>内部服务 [{{ item.targetService }} :: {{ item.handlerCode }}]</span>
+        {{ t('workflow.tasks.listener.targetPrefix') }}
+        <span v-if="item.targetType === 'INTEGRATION'">{{ t('workflow.tasks.listener.externalEndpoint', { code: item.endpointCode }) }}</span>
+        <span v-else>{{ t('workflow.tasks.listener.internalService', { service: item.targetService, handler: item.handlerCode }) }}</span>
         · {{ formatDateTime(item.createdAt) }}
       </div>
       <div v-if="item.errorMessage" class="listener-log-card__error">{{ item.errorMessage }}</div>

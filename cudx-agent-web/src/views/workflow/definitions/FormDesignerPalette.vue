@@ -1,44 +1,48 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { FormWidgetType } from '@/utils/workflowForm'
 
 const emit = defineEmits<{
   'add-widget': [widget: FormWidgetType]
 }>()
 
-const PALETTE_GROUPS: Array<{
+const { t } = useI18n()
+
+const paletteGroups = computed<Array<{
   title: string
   items: Array<{ widget: FormWidgetType; label: string }>
-}> = [
+}>>(() => [
   {
-    title: '排版布局',
+    title: t('workflow.formDesigner.palette.layoutGroup'),
     items: [
-      { widget: 'GRID', label: '栅格分栏' },
-      { widget: 'SECTION', label: '分组区块' },
-      { widget: 'DIVIDER', label: '分割线' }
+      { widget: 'GRID', label: t('workflow.formDesigner.widgets.GRID') },
+      { widget: 'SECTION', label: t('workflow.formDesigner.widgets.SECTION') },
+      { widget: 'DIVIDER', label: t('workflow.formDesigner.widgets.DIVIDER') }
     ]
   },
   {
-    title: '基础控件',
+    title: t('workflow.formDesigner.palette.basicGroup'),
     items: [
-      { widget: 'INPUT', label: '单行文本' },
-      { widget: 'TEXTAREA', label: '多行文本' },
-      { widget: 'NUMBER', label: '数字 / 金额' },
-      { widget: 'SELECT', label: '下拉选择' },
-      { widget: 'RADIO', label: '单选框组' },
-      { widget: 'CHECKBOX', label: '多选框组' },
-      { widget: 'SWITCH', label: '开关' },
-      { widget: 'DATE', label: '日期选择' },
-      { widget: 'DATERANGE', label: '日期范围' }
+      { widget: 'INPUT', label: t('workflow.formDesigner.widgets.INPUT') },
+      { widget: 'TEXTAREA', label: t('workflow.formDesigner.widgets.TEXTAREA') },
+      { widget: 'NUMBER', label: t('workflow.formDesigner.widgets.NUMBER') },
+      { widget: 'SELECT', label: t('workflow.formDesigner.widgets.SELECT') },
+      { widget: 'RADIO', label: t('workflow.formDesigner.widgets.RADIO') },
+      { widget: 'CHECKBOX', label: t('workflow.formDesigner.widgets.CHECKBOX') },
+      { widget: 'SWITCH', label: t('workflow.formDesigner.widgets.SWITCH') },
+      { widget: 'DATE', label: t('workflow.formDesigner.widgets.DATE') },
+      { widget: 'DATERANGE', label: t('workflow.formDesigner.widgets.DATERANGE') }
     ]
   },
   {
-    title: '平台业务控件',
+    title: t('workflow.formDesigner.palette.bizGroup'),
     items: [
-      { widget: 'DICT_SELECT', label: '数据字典' },
-      { widget: 'USER_SELECT', label: '人员选择' }
+      { widget: 'DICT_SELECT', label: t('workflow.formDesigner.widgets.DICT_SELECT') },
+      { widget: 'USER_SELECT', label: t('workflow.formDesigner.widgets.USER_SELECT') }
     ]
   }
-]
+])
 
 function onDragStart(event: DragEvent, widget: FormWidgetType) {
   event.dataTransfer?.setData('application/x-wf-widget', widget)
@@ -51,7 +55,7 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
 
 <template>
   <div class="wf-fd-palette">
-    <div v-for="group in PALETTE_GROUPS" :key="group.title" class="wf-fd-group">
+    <div v-for="group in paletteGroups" :key="group.title" class="wf-fd-group">
       <div class="wf-fd-group__title">{{ group.title }}</div>
       <div class="wf-fd-grid">
         <button
@@ -68,7 +72,7 @@ function onDragStart(event: DragEvent, widget: FormWidgetType) {
       </div>
     </div>
     <div class="wf-fd-tip">
-      提示：可直接拖拽控件到画布或栅格列中，或先点击选中目标栅格列/分组再点击左侧控件添加。
+      {{ t('workflow.formDesigner.palette.tip') }}
     </div>
   </div>
 </template>

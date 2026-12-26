@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+set -eu
+
+# 仅当暂存区包含前端代码或 ESLint 配置变更时执行前端 ESLint 校验
+STAGED_FRONTEND=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^cudx-agent-web/(.*\.(vue|ts|tsx|js|jsx|mjs|cjs)|eslint\.config\.js)$' || true)
+
+if [ -z "$STAGED_FRONTEND" ]; then
+  exit 0
+fi
+
+echo "[pre-commit] 检测到前端代码变更，正在执行 ESLint 校验..."
+if ! pnpm --dir cudx-agent-web run lint; then
+  echo ""
+  echo "[pre-commit] 前端 ESLint 校验未通过，已阻止本次提交。"
+  echo "[pre-commit] 请先修复报错（或运行 pnpm --dir cudx-agent-web run lint:fix）后重新提交。"
+  exit 1
+fi
+
+echo "[pre-commit] 前端 ESLint 校验通过。"

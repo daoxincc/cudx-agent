@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authApi } from '@/api/auth'
@@ -7,6 +8,7 @@ import { setAccessToken, setRefreshToken } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -15,7 +17,7 @@ const errorText = ref('')
 onMounted(async () => {
   const code = typeof route.query.code === 'string' ? route.query.code : ''
   if (!code) {
-    errorText.value = '缺少 OAuth2 授权码（code），请重新发起登录'
+    errorText.value = t('ops.authExtra.callback.missingCode')
     return
   }
   try {
@@ -28,10 +30,10 @@ onMounted(async () => {
     const profile = await authStore.fetchCurrentUser()
     const firstPath = registerDynamicRoutes(profile.menus || [])
     authStore.markRoutesLoaded(true)
-    ElMessage.success(`欢迎回来，${profile.nickname}`)
+    ElMessage.success(t('auth.welcomeBack', { name: profile.nickname }))
     await router.replace(firstPath)
   } catch (err: any) {
-    errorText.value = err?.message || 'OAuth2 回调认证失败，请重新登录'
+    errorText.value = err?.message || t('ops.authExtra.callback.authFailedDefault')
   }
 })
 </script>
@@ -40,15 +42,15 @@ onMounted(async () => {
   <div class="callback-page">
     <div class="callback-card">
       <template v-if="errorText">
-        <el-result icon="error" title="OAuth2 认证失败" :sub-title="errorText">
+        <el-result icon="error" :title="t('ops.authExtra.callback.resultTitle')" :sub-title="errorText">
           <template #extra>
-            <el-button type="primary" @click="router.replace('/login')">返回登录页</el-button>
+            <el-button type="primary" @click="router.replace('/login')">{{ t('ops.authExtra.callback.backToLogin') }}</el-button>
           </template>
         </el-result>
       </template>
       <template v-else>
         <el-skeleton :rows="3" animated />
-        <p class="callback-hint">正在完成 OAuth2 令牌交换与权限初始化...</p>
+        <p class="callback-hint">{{ t('ops.authExtra.callback.loadingHint') }}</p>
       </template>
     </div>
   </div>

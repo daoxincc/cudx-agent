@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { Component } from 'vue'
+import { computed, type Component } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   CircleCheck,
   Connection,
@@ -27,29 +28,31 @@ interface PaletteItem {
   bg: string
 }
 
-const PALETTE_GROUPS: Array<{ title: string; badge?: string; items: PaletteItem[] }> = [
+const { t } = useI18n()
+
+const paletteGroups = computed<Array<{ title: string; badge?: string; items: PaletteItem[] }>>(() => [
   {
-    title: '普通节点',
+    title: t('workflow.definitions.palette.normalGroup'),
     items: [
-      { type: 'APPROVAL', label: '人工审批', desc: '单签/会签/或签/依次/超时', icon: Stamp, color: '#d97706', bg: '#fffbeb' },
-      { type: 'CC', label: '抄送节点', desc: '站内信抄送并记录抄送单', icon: Message, color: '#0d9488', bg: '#f0fdfa' },
-      { type: 'CONDITION', label: '条件分支', desc: '按表单或 AI 输出分流', icon: Share, color: '#7c3aed', bg: '#f5f3ff' },
-      { type: 'PARALLEL', label: '并行网关', desc: '多路并行分叉与汇聚等待', icon: Operation, color: '#db2777', bg: '#fdf2f8' },
-      { type: 'HTTP', label: 'HTTP 调用', desc: '外部/内部 Webhook 接口调用', icon: Connection, color: '#ea580c', bg: '#fff7ed' },
-      { type: 'END', label: '结束节点', desc: '流程归档终点', icon: CircleCheck, color: '#475569', bg: '#f1f5f9' }
+      { type: 'APPROVAL', label: t('workflow.definitions.palette.items.APPROVAL.label'), desc: t('workflow.definitions.palette.items.APPROVAL.desc'), icon: Stamp, color: '#d97706', bg: '#fffbeb' },
+      { type: 'CC', label: t('workflow.definitions.palette.items.CC.label'), desc: t('workflow.definitions.palette.items.CC.desc'), icon: Message, color: '#0d9488', bg: '#f0fdfa' },
+      { type: 'CONDITION', label: t('workflow.definitions.palette.items.CONDITION.label'), desc: t('workflow.definitions.palette.items.CONDITION.desc'), icon: Share, color: '#7c3aed', bg: '#f5f3ff' },
+      { type: 'PARALLEL', label: t('workflow.definitions.palette.items.PARALLEL.label'), desc: t('workflow.definitions.palette.items.PARALLEL.desc'), icon: Operation, color: '#db2777', bg: '#fdf2f8' },
+      { type: 'HTTP', label: t('workflow.definitions.palette.items.HTTP.label'), desc: t('workflow.definitions.palette.items.HTTP.desc'), icon: Connection, color: '#ea580c', bg: '#fff7ed' },
+      { type: 'END', label: t('workflow.definitions.palette.items.END.label'), desc: t('workflow.definitions.palette.items.END.desc'), icon: CircleCheck, color: '#475569', bg: '#f1f5f9' }
     ]
   },
   {
-    title: 'AI 编排节点',
+    title: t('workflow.definitions.palette.aiGroup'),
     badge: 'AI',
     items: [
-      { type: 'AI_LLM', label: 'AI 大模型', desc: 'Prompt 工坊或自定义 JSON 推理', icon: Cpu, color: '#2563eb', bg: '#eff6ff' },
-      { type: 'AI_AGENT', label: 'AI 智能体', desc: '调用已发布 Agent（知识库+业务工具）', icon: Promotion, color: '#0284c7', bg: '#f0f9ff' },
-      { type: 'AI_RAG', label: 'AI 知识检索', desc: '知识库混合检索生成上下文', icon: Reading, color: '#0891b2', bg: '#ecfeff' },
-      { type: 'AI_SKILL', label: 'AI 技能执行', desc: '加载技能中心规范执行任务', icon: MagicStick, color: '#4f46e5', bg: '#eef2ff' }
+      { type: 'AI_LLM', label: t('workflow.definitions.palette.items.AI_LLM.label'), desc: t('workflow.definitions.palette.items.AI_LLM.desc'), icon: Cpu, color: '#2563eb', bg: '#eff6ff' },
+      { type: 'AI_AGENT', label: t('workflow.definitions.palette.items.AI_AGENT.label'), desc: t('workflow.definitions.palette.items.AI_AGENT.desc'), icon: Promotion, color: '#0284c7', bg: '#f0f9ff' },
+      { type: 'AI_RAG', label: t('workflow.definitions.palette.items.AI_RAG.label'), desc: t('workflow.definitions.palette.items.AI_RAG.desc'), icon: Reading, color: '#0891b2', bg: '#ecfeff' },
+      { type: 'AI_SKILL', label: t('workflow.definitions.palette.items.AI_SKILL.label'), desc: t('workflow.definitions.palette.items.AI_SKILL.desc'), icon: MagicStick, color: '#4f46e5', bg: '#eef2ff' }
     ]
   }
-]
+])
 
 function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
   event.dataTransfer?.setData('application/x-wf-node-type', type)
@@ -62,8 +65,8 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
 
 <template>
   <aside class="designer-palette">
-    <div class="palette-title">添加编排节点</div>
-    <div v-for="group in PALETTE_GROUPS" :key="group.title" class="palette-group">
+    <div class="palette-title">{{ t('workflow.definitions.palette.title') }}</div>
+    <div v-for="group in paletteGroups" :key="group.title" class="palette-group">
       <div class="palette-group__header">
         <span>{{ group.title }}</span>
         <el-tag v-if="group.badge" size="small" type="primary" effect="light">{{ group.badge }}</el-tag>
@@ -88,7 +91,7 @@ function onPaletteDragStart(event: DragEvent, type: WorkflowNodeType) {
       </div>
     </div>
     <div class="palette-tip">
-      提示：可直接将左侧节点拖拽到右侧画布（或点击快速添加）；拖拽节点右端圆点连接到下一节点即可编排，选中连线按 Delete 删除。
+      {{ t('workflow.definitions.palette.tip') }}
     </div>
   </aside>
 </template>

@@ -20,6 +20,7 @@ export default defineConfig({
   outputDir: 'test-results-fullstack',
   use: {
     baseURL,
+    locale: 'zh-CN',
     ignoreHTTPSErrors: process.env.E2E_IGNORE_HTTPS_ERRORS === 'true',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

@@ -3,11 +3,14 @@ import { computed, markRaw } from 'vue'
 import { Background, VueFlow, type Edge, type Node } from '@xyflow/vue'
 import '@xyflow/vue/dist/style.css'
 import type { WorkflowGraphData, WorkflowNodeExecution } from '@/api/workflow'
+import { i18n } from '@/locales'
 import FlowNodeCard from '@/views/workflow/definitions/FlowNodeCard.vue'
 
 defineOptions({
   name: 'WorkflowStatusGraph'
 })
+
+const t = i18n.global.t
 
 const props = defineProps<{
   graphJson: string
@@ -66,11 +69,11 @@ const flowEdges = computed<Edge[]>(() =>
 <template>
   <div class="wf-status-graph">
     <div class="wf-status-graph__legend">
-      <span class="legend-item"><i class="dot dot--done" />已完成</span>
-      <span class="legend-item"><i class="dot dot--wait" />等待审批 / 等待汇聚</span>
-      <span class="legend-item"><i class="dot dot--run" />执行中</span>
-      <span class="legend-item"><i class="dot dot--fail" />失败 / 驳回</span>
-      <span class="legend-item"><i class="dot dot--idle" />未执行</span>
+      <span class="legend-item"><i class="dot dot--done" />{{ t('components.workflow.legendDone') }}</span>
+      <span class="legend-item"><i class="dot dot--wait" />{{ t('components.workflow.legendWait') }}</span>
+      <span class="legend-item"><i class="dot dot--run" />{{ t('components.workflow.legendRun') }}</span>
+      <span class="legend-item"><i class="dot dot--fail" />{{ t('components.workflow.legendFail') }}</span>
+      <span class="legend-item"><i class="dot dot--idle" />{{ t('components.workflow.legendIdle') }}</span>
     </div>
     <div class="wf-status-graph__canvas">
       <VueFlow

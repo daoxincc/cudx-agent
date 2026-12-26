@@ -9,6 +9,7 @@
     "pnpm": ">=12"
   },
   "scripts": {
+    "prepare": "node -e \"const { execSync } = require('node:child_process'); try { execSync('git rev-parse --is-inside-work-tree', { stdio: 'ignore' }); execSync('git config core.hooksPath .githooks', { stdio: 'ignore' }); } catch {}\"",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",

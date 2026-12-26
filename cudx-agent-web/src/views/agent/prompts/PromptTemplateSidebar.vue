@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { Delete } from '@element-plus/icons-vue'
 import type { PromptTemplateItem } from '@/api/prompt'
 import { useDict } from '@/composables/useDict'
@@ -15,6 +16,7 @@ const emit = defineEmits<{
   delete: [tpl: PromptTemplateItem]
 }>()
 
+const { t } = useI18n()
 const { getLabel: getDictLabel } = useDict('ai_prompt_category')
 </script>
 
@@ -35,17 +37,17 @@ const { getLabel: getDictLabel } = useDict('ai_prompt_category')
       </div>
       <div class="prompt-meta">
         {{ tpl.code }} · {{ getDictLabel('ai_prompt_category', tpl.category, tpl.category) }} ·
-        {{ tpl.versionCount }} 版本
+        {{ t('agent.prompts.versionCount', { count: tpl.versionCount }) }}
       </div>
       <div class="prompt-actions">
         <AuthPermission perm="prompt:manage">
           <el-button size="small" type="danger" link :icon="Delete" @click.stop="emit('delete', tpl)">
-            删除
+            {{ t('common.delete') }}
           </el-button>
         </AuthPermission>
       </div>
     </div>
-    <el-empty v-if="!loading && templates.length === 0" description="暂无 Prompt 模板" :image-size="60" />
+    <el-empty v-if="!loading && templates.length === 0" :description="t('agent.prompts.emptyTemplates')" :image-size="60" />
   </div>
 </template>
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   (e: 'submitted', dictCode: string): void
 }>()
 
+const { t } = useI18n()
 const dictStore = useDictStore()
 const visible = ref(false)
 const isEdit = ref(false)
@@ -50,19 +52,19 @@ function parseI18nLabels(raw?: Record<string, string> | string | null): Record<s
   return { ...raw }
 }
 
-const rules: FormRules = {
-  itemLabel: [{ required: true, message: '请输入字典标签', trigger: 'blur' }],
-  itemValue: [{ required: true, message: '请输入字典键值', trigger: 'blur' }]
-}
+const rules = computed<FormRules>(() => ({
+  itemLabel: [{ required: true, message: t('system.dict.itemLabelRequired'), trigger: 'blur' }],
+  itemValue: [{ required: true, message: t('system.dict.itemValueRequired'), trigger: 'blur' }]
+}))
 
-const tagTypeOptions = [
-  { label: '默认（无色）', value: '' },
-  { label: '主色 (primary)', value: 'primary' },
-  { label: '成功 (success)', value: 'success' },
-  { label: '警告 (warning)', value: 'warning' },
-  { label: '危险 (danger)', value: 'danger' },
-  { label: '信息 (info)', value: 'info' }
-]
+const tagTypeOptions = computed(() => [
+  { label: t('system.dict.tagDefault'), value: '' },
+  { label: t('system.dict.tagPrimary'), value: 'primary' },
+  { label: t('system.dict.tagSuccess'), value: 'success' },
+  { label: t('system.dict.tagWarning'), value: 'warning' },
+  { label: t('system.dict.tagDanger'), value: 'danger' },
+  { label: t('system.dict.tagInfo'), value: 'info' }
+])
 
 function resolveTagType(val?: string) {
   if (val === 'primary' || val === 'success' || val === 'warning' || val === 'danger' || val === 'info') {
@@ -118,16 +120,16 @@ async function handleSubmit() {
   try {
     if (isEdit.value) {
       await dictApi.updateItem(editingId.value, { ...form })
-      ElMessage.success('字典项更新成功')
+      ElMessage.success(t('system.dict.updateItemSuccess'))
     } else {
       await dictApi.createItem(currentType.value.dictCode, { ...form })
-      ElMessage.success('字典项新增成功')
+      ElMessage.success(t('system.dict.createItemSuccess'))
     }
     dictStore.invalidate(currentType.value.dictCode)
     visible.value = false
     emit('submitted', currentType.value.dictCode)
   } catch (e: any) {
-    showApiError(e, isEdit.value ? '更新字典项失败' : '新增字典项失败')
+    showApiError(e, isEdit.value ? t('system.dict.updateItemFailed') : t('system.dict.createItemFailed'))
   } finally {
     submitting.value = false
   }
@@ -139,26 +141,26 @@ defineExpose({ openCreate, openEdit })
 <template>
   <CudxDialog
     v-model="visible"
-    :title="isEdit ? '编辑字典项' : '新增字典项'"
+    :title="isEdit ? t('system.dict.editItemTitle') : t('system.dict.createItemTitle')"
     width="520px"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="115px">
-      <el-form-item label="所属字典">
+      <el-form-item :label="t('system.dict.belongDict')">
         <el-input
           :model-value="currentType ? `${currentType.dictName} (${currentType.dictCode})` : ''"
           disabled
         />
       </el-form-item>
-      <el-form-item label="字典标签" prop="itemLabel">
-        <el-input v-model="form.itemLabel" placeholder="前端展示名称，例如：启用" />
+      <el-form-item :label="t('system.dict.itemLabel')" prop="itemLabel">
+        <el-input v-model="form.itemLabel" :placeholder="t('system.dict.itemLabelPlaceholder')" />
       </el-form-item>
       <BizI18nLabelsInput v-model="form.i18nLabels" label-width="115px" />
-      <el-form-item label="字典键值" prop="itemValue">
-        <el-input v-model="form.itemValue" placeholder="实际存储值，例如：ACTIVE" />
+      <el-form-item :label="t('system.dict.itemValue')" prop="itemValue">
+        <el-input v-model="form.itemValue" :placeholder="t('system.dict.itemValuePlaceholder')" />
       </el-form-item>
-      <el-form-item label="标签样式" prop="tagType">
+      <el-form-item :label="t('system.dict.tagStyle')" prop="tagType">
         <div class="tag-style-row">
-          <el-select v-model="form.tagType" placeholder="选择 Tag 颜色" style="flex: 1">
+          <el-select v-model="form.tagType" :placeholder="t('system.dict.tagStylePlaceholder')" style="flex: 1">
             <el-option
               v-for="opt in tagTypeOptions"
               :key="opt.value"
@@ -167,35 +169,35 @@ defineExpose({ openCreate, openEdit })
             />
           </el-select>
           <el-tag :type="resolveTagType(form.tagType)" size="small">
-            {{ form.itemLabel || '样式预览' }}
+            {{ form.itemLabel || t('system.dict.stylePreview') }}
           </el-tag>
         </div>
       </el-form-item>
-      <el-form-item label="扩展样式类" prop="cssClass">
-        <el-input v-model="form.cssClass" placeholder="可选自定义 CSS 类名" />
+      <el-form-item :label="t('system.dict.cssClass')" prop="cssClass">
+        <el-input v-model="form.cssClass" :placeholder="t('system.dict.cssClassPlaceholder')" />
       </el-form-item>
       <el-row :gutter="16">
         <el-col :span="12">
-          <el-form-item label="排序号" prop="sortOrder">
+          <el-form-item :label="t('system.dict.sortOrder')" prop="sortOrder">
             <el-input-number v-model="form.sortOrder" :min="0" :max="9999" style="width: 100%" />
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="设为默认" prop="isDefault">
+          <el-form-item :label="t('system.dict.setDefault')" prop="isDefault">
             <el-switch v-model="form.isDefault" />
           </el-form-item>
         </el-col>
       </el-row>
-      <el-form-item label="状态" prop="status">
+      <el-form-item :label="t('common.status')" prop="status">
         <BizDictRadio v-model="form.status" code="sys_common_status" />
       </el-form-item>
-      <el-form-item label="备注" prop="remark">
-        <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="可选备注信息" />
+      <el-form-item :label="t('common.remark')" prop="remark">
+        <el-input v-model="form.remark" type="textarea" :rows="2" :placeholder="t('system.dict.itemRemarkPlaceholder')" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>
 </template>

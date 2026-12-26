@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 import { ChatDotRound, Close, FullScreen, ScaleToOriginal } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
@@ -186,6 +187,7 @@ watch(
 )
 
 const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080px, 92vw)'))
+const { t } = useI18n()
 </script>
 
 <template>
@@ -194,7 +196,7 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
       <div v-show="!chatDrawerStore.visible" class="biz-chat-fab-wrap" :style="fabStyle">
         <el-tooltip
           :disabled="isDragging || chatDrawerStore.visible"
-          :content="chatDrawerStore.isStreaming ? 'AI 正在生成回复，点击查看（可拖拽移动）' : '打开 AI 对话工作台（可拖拽移动）'"
+          :content="chatDrawerStore.isStreaming ? t('common.chatFloatTipStreaming') : t('common.chatFloatTipIdle')"
           :placement="tooltipPlacement"
         >
           <el-button
@@ -205,11 +207,11 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
             :icon="ChatDotRound"
             class="biz-chat-fab"
             :class="{ 'is-streaming': chatDrawerStore.isStreaming, 'is-dragging': isDragging }"
-            aria-label="打开 AI 对话工作台"
+            :aria-label="t('common.chatWorkspace')"
             @pointerdown="handlePointerDown"
             @click="handleFabClick"
           >
-            <span>AI 助手</span>
+            <span>{{ t('common.chatAssistant') }}</span>
             <span v-if="chatDrawerStore.isStreaming" class="biz-chat-fab__pulse" />
           </el-button>
         </el-tooltip>
@@ -230,14 +232,14 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
             <span class="biz-chat-drawer__badge">
               <el-icon :size="16"><ChatDotRound /></el-icon>
             </span>
-            <span>AI 对话工作台</span>
+            <span>{{ t('common.chatWorkspace') }}</span>
             <span v-if="chatDrawerStore.isStreaming" class="biz-chat-drawer__streaming-tag">
               <span class="biz-chat-drawer__streaming-dot" />
-              生成中
+              {{ t('common.chatGenerating') }}
             </span>
           </div>
           <div class="biz-chat-drawer__actions">
-            <el-tooltip :content="chatDrawerStore.expanded ? '还原窗口大小' : '全屏展开'" placement="bottom">
+            <el-tooltip :content="chatDrawerStore.expanded ? t('common.chatRestoreSize') : t('common.chatExpandFull')" placement="bottom">
               <el-button
                 text
                 circle
@@ -245,7 +247,7 @@ const drawerSize = computed(() => (chatDrawerStore.expanded ? '100%' : 'min(1080
                 @click="chatDrawerStore.toggleExpand()"
               />
             </el-tooltip>
-            <el-tooltip content="收起工作台（保留当前对话）" placement="bottom">
+            <el-tooltip :content="t('common.chatMinimizeTip')" placement="bottom">
               <el-button text circle :icon="Close" @click="chatDrawerStore.close()" />
             </el-tooltip>
           </div>

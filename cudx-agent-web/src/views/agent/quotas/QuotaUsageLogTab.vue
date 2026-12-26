@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   quotaApi,
   type AiUsageScene,
@@ -15,6 +16,7 @@ defineProps<{
   orgTree: OrgTreeNode[]
 }>()
 
+const { t } = useI18n()
 const tableRef = ref<CudxTableInstance | null>(null)
 const query = reactive({
   usageScene: '' as AiUsageScene | '',
@@ -60,19 +62,19 @@ defineExpose({ load })
   <div class="tab-body log-tab-body">
     <div class="summary-bar">
       <div class="stat-chip">
-        <span class="stat-label">筛选调用次数</span>
+        <span class="stat-label">{{ t('agent.quotas.statFilteredRequests') }}</span>
         <span class="stat-val">{{ formatNum(summary.totalRequests) }}</span>
       </div>
       <div class="stat-chip">
-        <span class="stat-label">总消耗 Token</span>
+        <span class="stat-label">{{ t('agent.quotas.colTotalTokens') }}</span>
         <span class="stat-val primary">{{ formatNum(summary.totalTokens) }}</span>
       </div>
       <div class="stat-chip">
-        <span class="stat-label">输入 Token</span>
+        <span class="stat-label">{{ t('agent.quotas.colPromptTokens') }}</span>
         <span class="stat-val">{{ formatNum(summary.totalPromptTokens) }}</span>
       </div>
       <div class="stat-chip">
-        <span class="stat-label">输出 Token</span>
+        <span class="stat-label">{{ t('agent.quotas.colCompletionTokens') }}</span>
         <span class="stat-val">{{ formatNum(summary.totalCompletionTokens) }}</span>
       </div>
     </div>
@@ -82,13 +84,13 @@ defineExpose({ load })
       :request="fetchLogs"
       :query="query"
       :auto-load="false"
-      error-message="加载 Token 消耗流水失败"
+      :error-message="t('agent.quotas.loadLogsFailed')"
     >
       <template #search="{ search }">
         <BizDictSelect
           v-model="query.usageScene"
           code="ai_usage_scene"
-          placeholder="全部场景"
+          :placeholder="t('agent.quotas.allScenes')"
           clearable
           style="width: 135px"
           @change="search"
@@ -100,13 +102,13 @@ defineExpose({ load })
           check-strictly
           clearable
           filterable
-          placeholder="成本归属组织"
+          :placeholder="t('agent.quotas.costOrgPlaceholder')"
           style="width: 190px"
           @change="search"
         />
         <el-input
           v-model="query.username"
-          placeholder="触发用户名"
+          :placeholder="t('agent.quotas.usernamePlaceholder')"
           clearable
           style="width: 150px"
           @keyup.enter="search"
@@ -114,7 +116,7 @@ defineExpose({ load })
         />
         <el-input
           v-model="query.modelName"
-          placeholder="模型名称"
+          :placeholder="t('agent.quotas.modelNamePlaceholder')"
           clearable
           style="width: 160px"
           @keyup.enter="search"
@@ -122,29 +124,29 @@ defineExpose({ load })
         />
       </template>
 
-      <el-table-column label="时间" width="165">
+      <el-table-column :label="t('agent.quotas.colTime')" width="165">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="场景" width="110">
+      <el-table-column :label="t('agent.quotas.colScene')" width="110">
         <template #default="{ row }">
           <BizDictTag code="ai_usage_scene" :value="row.usageScene" />
         </template>
       </el-table-column>
-      <el-table-column prop="username" label="触发用户" width="120" show-overflow-tooltip />
-      <el-table-column prop="bizName" label="业务来源（会话/流程）" min-width="180" show-overflow-tooltip />
-      <el-table-column prop="modelName" label="模型" width="150" show-overflow-tooltip />
-      <el-table-column label="输入" width="95" align="right">
+      <el-table-column prop="username" :label="t('agent.quotas.colUsername')" width="120" show-overflow-tooltip />
+      <el-table-column prop="bizName" :label="t('agent.quotas.colBizName')" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="modelName" :label="t('agent.quotas.colModel')" width="150" show-overflow-tooltip />
+      <el-table-column :label="t('agent.quotas.colInput')" width="95" align="right">
         <template #default="{ row }">{{ formatNum(row.promptTokens) }}</template>
       </el-table-column>
-      <el-table-column label="输出" width="95" align="right">
+      <el-table-column :label="t('agent.quotas.colOutput')" width="95" align="right">
         <template #default="{ row }">{{ formatNum(row.completionTokens) }}</template>
       </el-table-column>
-      <el-table-column label="合计 Token" width="110" align="right">
+      <el-table-column :label="t('agent.quotas.colSumTokens')" width="110" align="right">
         <template #default="{ row }">
           <strong>{{ formatNum(row.totalTokens) }}</strong>
         </template>
       </el-table-column>
-      <el-table-column label="耗时(ms)" width="95" align="right">
+      <el-table-column :label="t('agent.quotas.colLatencyMs')" width="95" align="right">
         <template #default="{ row }">{{ formatNum(row.latencyMs) }}</template>
       </el-table-column>
     </CudxTable>

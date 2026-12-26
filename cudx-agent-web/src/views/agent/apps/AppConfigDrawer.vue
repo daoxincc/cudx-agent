@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Promotion } from '@element-plus/icons-vue'
 import { agentAppApi, type AgentAppDetail } from '@/api/agentApp'
@@ -15,6 +16,8 @@ import CudxDrawer from '@/components/CudxDrawer.vue'
 const emit = defineEmits<{
   (e: 'updated'): void
 }>()
+
+const { t } = useI18n()
 
 const visible = ref(false)
 const loading = ref(false)
@@ -77,7 +80,7 @@ async function open(appId: string) {
     draftForm.suggestedQuestionsText = (d.suggestedQuestions || []).join('\n')
     draftForm.grantedRoles = appDetail.grantedRoles || []
   } catch (err: any) {
-    showApiError(err, '加载 Agent 应用配置失败')
+    showApiError(err, t('agent.apps.loadConfigFailed'))
   } finally {
     loading.value = false
   }
@@ -108,10 +111,10 @@ async function handleSaveDraft() {
       suggestedQuestions
     })
     await agentAppApi.updateAssetGrants('AGENT', detail.value.id, draftForm.grantedRoles)
-    ElMessage.success('草稿配置与角色授权已保存')
+    ElMessage.success(t('agent.apps.draftSavedSuccess'))
     emit('updated')
   } catch (err: any) {
-    showApiError(err, '保存草稿失败')
+    showApiError(err, t('agent.apps.saveDraftFailed'))
   } finally {
     saving.value = false
   }
@@ -123,11 +126,11 @@ async function handlePublish() {
   try {
     await handleSaveDraft()
     const res = await agentAppApi.publishApp(detail.value.id)
-    ElMessage.success(`已发布正式版本 v${res.versionNo}，工作台立即可用`)
+    ElMessage.success(t('agent.apps.publishedSuccess', { version: res.versionNo }))
     detail.value = await agentAppApi.getDetail(detail.value.id)
     emit('updated')
   } catch (err: any) {
-    showApiError(err, '发布应用失败')
+    showApiError(err, t('agent.apps.publishFailed'))
   } finally {
     publishing.value = false
   }
@@ -137,17 +140,17 @@ defineExpose({ open })
 </script>
 
 <template>
-  <CudxDrawer v-model="visible" :title="`配置 Agent：${detail?.name || ''}`" size="760px">
+  <CudxDrawer v-model="visible" :title="t('agent.apps.drawerTitle', { name: detail?.name || '' })" size="760px">
     <div v-loading="loading" class="drawer-body">
       <el-form :model="draftForm" label-width="156px">
-        <el-divider content-position="left">模型与提示词</el-divider>
-        <el-form-item label="绑定对话模型">
-          <el-select v-model="draftForm.modelDefinitionId" clearable placeholder="留空自动使用租户默认模型" style="width: 100%">
+        <el-divider content-position="left">{{ t('agent.apps.sectionModelPrompt') }}</el-divider>
+        <el-form-item :label="t('agent.apps.bindChatModel')">
+          <el-select v-model="draftForm.modelDefinitionId" clearable :placeholder="t('agent.apps.bindChatModelPlaceholder')" style="width: 100%">
             <el-option v-for="m in chatModels" :key="m.id" :label="`${m.display_name} (${m.provider_name})`" :value="m.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="引用 Prompt 模板">
-          <el-select v-model="draftForm.promptVersionId" clearable placeholder="可选，绑定 Prompt 工坊已发布版本" style="width: 100%">
+        <el-form-item :label="t('agent.apps.refPromptTemplate')">
+          <el-select v-model="draftForm.promptVersionId" clearable :placeholder="t('agent.apps.refPromptTemplatePlaceholder')" style="width: 100%">
             <el-option
               v-for="p in promptTemplates"
               :key="p.id"
@@ -156,31 +159,31 @@ defineExpose({ open })
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="系统提示词覆盖">
+        <el-form-item :label="t('agent.apps.systemPromptOverride')">
           <el-input
             v-model="draftForm.systemPromptOverride"
             type="textarea"
             :rows="5"
-            placeholder="补充或覆盖该 Agent 的人设、回答规范与业务约束"
+            :placeholder="t('agent.apps.systemPromptOverridePlaceholder')"
           />
         </el-form-item>
 
-        <el-divider content-position="left">知识库、技能与记忆</el-divider>
-        <el-form-item label="绑定知识库">
-          <el-select v-model="draftForm.kbIds" multiple clearable placeholder="选择该 Agent 默认检索的知识库" style="width: 100%">
+        <el-divider content-position="left">{{ t('agent.apps.sectionKbSkillMemory') }}</el-divider>
+        <el-form-item :label="t('agent.apps.bindKb')">
+          <el-select v-model="draftForm.kbIds" multiple clearable :placeholder="t('agent.apps.bindKbPlaceholder')" style="width: 100%">
             <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="启用技能名称">
-          <el-input v-model="draftForm.skillNamesText" placeholder="多个技能名用英文逗号分隔，留空则按角色授权自动加载" />
+        <el-form-item :label="t('agent.apps.enabledSkillNames')">
+          <el-input v-model="draftForm.skillNamesText" :placeholder="t('agent.apps.enabledSkillNamesPlaceholder')" />
         </el-form-item>
-        <el-form-item label="绑定业务接口工具">
+        <el-form-item :label="t('agent.apps.bindBizTools')">
           <el-select
             v-model="draftForm.toolCodes"
             multiple
             filterable
             clearable
-            placeholder="选择允许该 Agent 调用的外部系统接口（来自外部接口集成中心）"
+            :placeholder="t('agent.apps.bindBizToolsPlaceholder')"
             style="width: 100%"
           >
             <el-option
@@ -196,58 +199,58 @@ defineExpose({ open })
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="增强能力">
-          <el-checkbox v-model="draftForm.memoryEnabled">启用三级记忆（长期语义记忆 + 滚动摘要）</el-checkbox>
-          <el-checkbox v-model="draftForm.webSearchEnabled">默认开启联网搜索</el-checkbox>
+        <el-form-item :label="t('agent.apps.enhancedCapabilities')">
+          <el-checkbox v-model="draftForm.memoryEnabled">{{ t('agent.apps.enableMemoryLabel') }}</el-checkbox>
+          <el-checkbox v-model="draftForm.webSearchEnabled">{{ t('agent.apps.enableWebSearchLabel') }}</el-checkbox>
         </el-form-item>
 
-        <el-divider content-position="left">工作台引导与访问授权</el-divider>
-        <el-form-item label="开场白">
-          <el-input v-model="draftForm.openingStatement" type="textarea" :rows="2" placeholder="用户切换到该 Agent 时的欢迎语" />
+        <el-divider content-position="left">{{ t('agent.apps.sectionGuideAuth') }}</el-divider>
+        <el-form-item :label="t('agent.apps.openingStatement')">
+          <el-input v-model="draftForm.openingStatement" type="textarea" :rows="2" :placeholder="t('agent.apps.openingStatementPlaceholder')" />
         </el-form-item>
-        <el-form-item label="推荐问题">
+        <el-form-item :label="t('agent.apps.suggestedQuestions')">
           <el-input
             v-model="draftForm.suggestedQuestionsText"
             type="textarea"
             :rows="3"
-            placeholder="每行一条推荐开场问题，用户点击即可发送"
+            :placeholder="t('agent.apps.suggestedQuestionsPlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="角色访问白名单">
-          <el-select v-model="draftForm.grantedRoles" multiple clearable placeholder="留空按应用可见范围生效；配置后仅指定角色可见" style="width: 100%">
+        <el-form-item :label="t('agent.apps.roleWhitelist')">
+          <el-select v-model="draftForm.grantedRoles" multiple clearable :placeholder="t('agent.apps.roleWhitelistPlaceholder')" style="width: 100%">
             <el-option v-for="r in allRoles" :key="r.roleCode" :label="`${r.roleName} (${r.roleCode})`" :value="r.roleCode" />
           </el-select>
         </el-form-item>
       </el-form>
 
-      <el-divider content-position="left">已发布版本历史</el-divider>
+      <el-divider content-position="left">{{ t('agent.apps.sectionVersionHistory') }}</el-divider>
       <el-table :data="detail?.versions || []" size="small" border>
-        <el-table-column label="版本" width="90">
+        <el-table-column :label="t('agent.apps.colVersion')" width="90">
           <template #default="{ row }">
             <el-tag :type="row.id === detail?.publishedVersionId ? 'success' : 'info'" size="small">
               v{{ row.versionNo }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="知识库数" width="85">
+        <el-table-column :label="t('agent.apps.colKbCount')" width="85">
           <template #default="{ row }">{{ (row.kbIds || []).length }}</template>
         </el-table-column>
-        <el-table-column label="业务工具" width="85">
+        <el-table-column :label="t('agent.apps.colBizTools')" width="85">
           <template #default="{ row }">{{ (row.toolCodes || []).length }}</template>
         </el-table-column>
-        <el-table-column label="记忆" width="75">
-          <template #default="{ row }">{{ row.memoryEnabled ? '开启' : '关闭' }}</template>
+        <el-table-column :label="t('agent.apps.colMemory')" width="75">
+          <template #default="{ row }">{{ row.memoryEnabled ? t('agent.apps.memoryOn') : t('agent.apps.memoryOff') }}</template>
         </el-table-column>
-        <el-table-column label="发布时间">
+        <el-table-column :label="t('agent.apps.colPublishedAt')">
           <template #default="{ row }">{{ formatDateTime(row.publishedAt) }}</template>
         </el-table-column>
       </el-table>
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
-      <el-button :icon="Check" :loading="saving" @click="handleSaveDraft">保存草稿</el-button>
-      <el-button type="primary" :icon="Promotion" :loading="publishing" @click="handlePublish">保存并发布新版本</el-button>
+      <el-button @click="visible = false">{{ t('common.close') }}</el-button>
+      <el-button :icon="Check" :loading="saving" @click="handleSaveDraft">{{ t('agent.apps.saveDraft') }}</el-button>
+      <el-button type="primary" :icon="Promotion" :loading="publishing" @click="handlePublish">{{ t('agent.apps.saveAndPublish') }}</el-button>
     </template>
   </CudxDrawer>
 </template>

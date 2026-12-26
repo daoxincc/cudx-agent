@@ -12,6 +12,7 @@ import BizDictTag from '@/components/BizDictTag.vue'
 import DefinitionForm from './Form.vue'
 import DesignerDrawer from './DesignerDrawer.vue'
 
+const { t } = useI18n()
 const tableRef = ref<CudxTableInstance<WorkflowDefinition> | null>(null)
 const formRef = ref<InstanceType<typeof DefinitionForm> | null>(null)
 const designerRef = ref<InstanceType<typeof DesignerDrawer> | null>(null)
@@ -33,10 +34,10 @@ async function fetchDefinitions(params: { pageNum: number; pageSize: number }) {
 async function handlePublish(row: WorkflowDefinition) {
   try {
     const res = await workflowApi.publishDefinition(row.id)
-    ElMessage.success(`流程「${row.flowName}」已发布 v${res.currentVersion}`)
+    ElMessage.success(t('workflow.definitions.publishedSuccess', { name: row.flowName, version: res.currentVersion }))
     await tableRef.value?.reload()
   } catch (err: any) {
-    showApiError(err, '发布失败')
+    showApiError(err, t('workflow.definitions.publishFailed'))
   }
 }
 
@@ -44,36 +45,39 @@ async function handleToggleStatus(row: WorkflowDefinition) {
   const target = row.status === 'PUBLISHED' ? 'DISABLED' : 'PUBLISHED'
   try {
     await workflowApi.toggleDefinitionStatus(row.id, target)
-    ElMessage.success(target === 'PUBLISHED' ? '已启用' : '已停用')
+    ElMessage.success(target === 'PUBLISHED' ? t('workflow.definitions.enabledSuccess') : t('workflow.definitions.disabledSuccess'))
     await tableRef.value?.reload()
   } catch (err: any) {
-    showApiError(err, '切换状态失败')
+    showApiError(err, t('workflow.definitions.toggleStatusFailed'))
   }
 }
 
 async function handleDelete(row: WorkflowDefinition) {
   try {
-    await ElMessageBox.confirm(`确定删除工作流「${row.flowName} (${row.flowCode})」吗？`, '删除流程定义', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      t('workflow.definitions.deleteConfirmMessage', { name: row.flowName, code: row.flowCode }),
+      t('workflow.definitions.deleteConfirmTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
     await workflowApi.deleteDefinition(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('workflow.definitions.deletedSuccess'))
     await tableRef.value?.removeAndReload()
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除失败')
+      showApiError(err, t('workflow.definitions.deleteFailed'))
     }
   }
 }
-const { t } = useI18n()
 </script>
 
 <template>
   <CudxPage
     :title="t('pages.workflow.definitionsTitle')"
-    subtitle="基于可视化自由连线画布统一编排企业业务审批流与 AI 智能体节点，支持多版本发布与表单配置"
+    :subtitle="t('workflow.definitions.subtitle')"
   >
     <template #actions>
       <AuthPermission perm="wf:def:create">
@@ -86,51 +90,51 @@ const { t } = useI18n()
       ref="tableRef"
       :request="fetchDefinitions"
       :query="query"
-      error-message="加载工作流定义失败"
+      :error-message="t('workflow.definitions.loadFailed')"
     >
       <template #search>
-        <el-input v-model="query.keyword" placeholder="搜索流程名称或编码" clearable style="width: 220px" />
+        <el-input v-model="query.keyword" :placeholder="t('workflow.definitions.searchPlaceholder')" clearable style="width: 220px" />
         <BizDictSelect
           v-model="query.status"
           code="wf_def_status"
-          placeholder="全部状态"
+          :placeholder="t('workflow.definitions.allStatus')"
           style="width: 140px"
         />
       </template>
 
-      <el-table-column prop="flowName" label="流程名称" min-width="170" />
-      <el-table-column prop="flowCode" label="流程编码" min-width="160" />
-      <el-table-column label="分类" width="110" align="center">
+      <el-table-column prop="flowName" :label="t('workflow.definitions.flowName')" min-width="170" />
+      <el-table-column prop="flowCode" :label="t('workflow.definitions.flowCode')" min-width="160" />
+      <el-table-column :label="t('workflow.definitions.category')" width="110" align="center">
         <template #default="{ row }">
           <BizDictTag code="wf_category" :value="row.category" effect="plain" />
         </template>
       </el-table-column>
-      <el-table-column label="当前版本" width="96" align="center">
+      <el-table-column :label="t('workflow.definitions.currentVersion')" width="96" align="center">
         <template #default="{ row }">
-          <span>{{ row.currentVersion > 0 ? `v${row.currentVersion}` : '未发布' }}</span>
+          <span>{{ row.currentVersion > 0 ? `v${row.currentVersion}` : t('workflow.definitions.unpublished') }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="90" align="center">
+      <el-table-column :label="t('common.status')" width="90" align="center">
         <template #default="{ row }">
           <BizDictTag code="wf_def_status" :value="row.status" />
         </template>
       </el-table-column>
-      <el-table-column prop="description" label="说明" min-width="200" show-overflow-tooltip />
-      <el-table-column label="操作" width="350" fixed="right">
+      <el-table-column prop="description" :label="t('workflow.definitions.description')" min-width="200" show-overflow-tooltip />
+      <el-table-column :label="t('common.actions')" width="350" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="wf:def:edit">
             <el-button size="small" type="primary" link :icon="Connection" @click="designerRef?.open(row)">
-              设计画布
+              {{ t('workflow.definitions.designCanvas') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="wf:def:publish">
             <el-button size="small" type="success" link :icon="Upload" @click="handlePublish(row)">
-              发布
+              {{ t('workflow.definitions.publish') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="wf:def:edit">
             <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">
-              编辑
+              {{ t('common.edit') }}
             </el-button>
           </AuthPermission>
           <AuthPermission v-if="row.currentVersion > 0" perm="wf:def:edit">
@@ -141,12 +145,12 @@ const { t } = useI18n()
               :icon="row.status === 'PUBLISHED' ? VideoPause : VideoPlay"
               @click="handleToggleStatus(row)"
             >
-              {{ row.status === 'PUBLISHED' ? '停用' : '启用' }}
+              {{ row.status === 'PUBLISHED' ? t('workflow.definitions.disable') : t('workflow.definitions.enable') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="wf:def:delete">
             <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">
-              删除
+              {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </template>

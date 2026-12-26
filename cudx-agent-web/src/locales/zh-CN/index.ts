@@ -4,6 +4,11 @@ import auth from './auth'
 import system from './system'
 import trace from './trace'
 import pages from './pages'
+import components from './components'
+import agent from './agent'
+import knowledge from './knowledge'
+import workflow from './workflow'
+import ops from './ops'
 
 export default {
   common,
@@ -11,5 +16,10 @@ export default {
   auth,
   system,
   trace,
-  pages
+  pages,
+  components,
+  agent,
+  knowledge,
+  workflow,
+  ops
 } as const

@@ -47,25 +47,29 @@ function openDetail(row: IntegrationInvokeLog) {
 async function handleRetry(row: IntegrationInvokeLog) {
   try {
     await ElMessageBox.confirm(
-      `确定使用原始参数重新调用接口「${row.endpointName || row.endpointCode}」吗？`,
-      '重放调用',
+      t('system.integrationLogs.retryConfirm', { name: row.endpointName || row.endpointCode }),
+      t('system.integrationLogs.retryTitle'),
       {
         type: 'warning',
-        confirmButtonText: '确定重放',
-        cancelButtonText: '取消'
+        confirmButtonText: t('system.integrationLogs.confirmRetry'),
+        cancelButtonText: t('common.cancel')
       }
     )
     retryingId.value = row.id
     const res = await integrationApi.retryLog(row.id)
     if (res.success) {
-      ElMessage.success(`重放成功（HTTP ${res.statusCode}，耗时 ${res.durationMs}ms）`)
+      ElMessage.success(
+        t('system.integrationLogs.retrySuccess', { statusCode: res.statusCode, durationMs: res.durationMs })
+      )
     } else {
-      ElMessage.warning(`重放返回失败：${res.errorMessage || `HTTP ${res.statusCode}`}`)
+      ElMessage.warning(
+        t('system.integrationLogs.retryReturnFailed', { error: res.errorMessage || `HTTP ${res.statusCode}` })
+      )
     }
     await tableRef.value?.reload()
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '重放调用失败')
+      showApiError(err, t('system.integrationLogs.retryFailed'))
     }
   } finally {
     retryingId.value = null
@@ -84,35 +88,35 @@ const { t } = useI18n()
       ref="tableRef"
       :request="fetchLogs"
       :query="query"
-      error-message="加载外部接口调用日志失败"
+      :error-message="t('system.integrationLogs.loadFailed')"
     >
       <template #search>
         <el-input
           v-model="query.keyword"
-          placeholder="搜索系统编码 / 接口编码 / URL"
+          :placeholder="t('system.integrationLogs.searchPlaceholder')"
           clearable
           style="width: 240px"
         />
         <BizDictSelect
           v-model="query.protocol"
           code="integration_protocol"
-          placeholder="全部协议"
+          :placeholder="t('system.integrationLogs.allProtocols')"
           style="width: 140px"
         />
         <BizDictSelect
           v-model="query.callerModule"
           code="integration_trigger_source"
-          placeholder="调用来源"
+          :placeholder="t('system.integrationLogs.callerModule')"
           style="width: 130px"
         />
-        <el-select v-model="query.success" placeholder="执行状态" clearable style="width: 120px">
-          <el-option label="成功" :value="true" />
-          <el-option label="失败" :value="false" />
+        <el-select v-model="query.success" :placeholder="t('system.integrationLogs.execStatus')" clearable style="width: 120px">
+          <el-option :label="t('system.integrationLogs.statusSuccess')" :value="true" />
+          <el-option :label="t('system.integrationLogs.statusFailure')" :value="false" />
         </el-select>
       </template>
 
-      <el-table-column prop="systemCode" label="外部系统" width="130" show-overflow-tooltip />
-      <el-table-column label="接口名称 / 编码" min-width="200" show-overflow-tooltip>
+      <el-table-column prop="systemCode" :label="t('system.integrationLogs.externalSystem')" width="130" show-overflow-tooltip />
+      <el-table-column :label="t('system.integrationLogs.endpointNameCode')" min-width="200" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="ep-cell">
             <strong>{{ row.endpointName || row.endpointCode }}</strong>
@@ -120,33 +124,37 @@ const { t } = useI18n()
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="协议" width="115" align="center">
+      <el-table-column :label="t('system.integrationLogs.protocol')" width="115" align="center">
         <template #default="{ row }">
           <BizDictTag code="integration_protocol" :value="row.protocol" effect="plain" />
         </template>
       </el-table-column>
-      <el-table-column label="来源" width="100" align="center">
+      <el-table-column :label="t('system.integrationLogs.source')" width="100" align="center">
         <template #default="{ row }">
           <BizDictTag code="integration_trigger_source" :value="row.callerModule" effect="plain" />
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="110" align="center">
+      <el-table-column :label="t('common.status')" width="110" align="center">
         <template #default="{ row }">
           <el-tag size="small" :type="row.success ? 'success' : 'danger'">
-            {{ row.success ? `成功 (${row.statusCode})` : `失败 (${row.statusCode || 'ERR'})` }}
+            {{
+              row.success
+                ? `${t('system.integrationLogs.statusSuccess')} (${row.statusCode})`
+                : `${t('system.integrationLogs.statusFailure')} (${row.statusCode || 'ERR'})`
+            }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="耗时" width="90" align="right">
+      <el-table-column :label="t('system.integrationLogs.duration')" width="90" align="right">
         <template #default="{ row }">{{ row.durationMs }} ms</template>
       </el-table-column>
-      <el-table-column label="调用时间" width="175">
+      <el-table-column :label="t('system.integrationLogs.invokedAt')" width="175">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column :label="t('common.actions')" width="150" fixed="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" link :icon="View" @click="openDetail(row)">
-            报文详情
+            {{ t('system.integrationLogs.viewDetail') }}
           </el-button>
           <AuthPermission perm="integration:log:retry">
             <el-button
@@ -157,69 +165,69 @@ const { t } = useI18n()
               :loading="retryingId === row.id"
               @click="handleRetry(row)"
             >
-              重放
+              {{ t('system.integrationLogs.retry') }}
             </el-button>
           </AuthPermission>
         </template>
       </el-table-column>
     </CudxTable>
 
-    <CudxDrawer v-model="detailVisible" title="外部接口调用报文详情" size="880px">
+    <CudxDrawer v-model="detailVisible" :title="t('system.integrationLogs.detailDrawerTitle')" size="880px">
       <div v-if="activeLog" class="log-detail">
         <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="外部系统">{{ activeLog.systemCode }}</el-descriptions-item>
-          <el-descriptions-item label="接口编码">{{ activeLog.endpointCode }}</el-descriptions-item>
-          <el-descriptions-item label="协议 / 方法">
+          <el-descriptions-item :label="t('system.integrationLogs.externalSystem')">{{ activeLog.systemCode }}</el-descriptions-item>
+          <el-descriptions-item :label="t('system.integration.endpointCode')">{{ activeLog.endpointCode }}</el-descriptions-item>
+          <el-descriptions-item :label="t('system.integrationLogs.protocolMethod')">
             {{ getDictLabel('integration_protocol', activeLog.protocol, activeLog.protocol) }} · {{ activeLog.httpMethod }}
           </el-descriptions-item>
-          <el-descriptions-item label="状态 / 耗时">
+          <el-descriptions-item :label="t('system.integrationLogs.statusDuration')">
             <el-tag size="small" :type="activeLog.success ? 'success' : 'danger'">
-              {{ activeLog.success ? '成功' : '失败' }} (HTTP {{ activeLog.statusCode }})
+              {{ activeLog.success ? t('system.integrationLogs.statusSuccess') : t('system.integrationLogs.statusFailure') }} (HTTP {{ activeLog.statusCode }})
             </el-tag>
             <span style="margin-left: 8px">{{ activeLog.durationMs }} ms</span>
           </el-descriptions-item>
-          <el-descriptions-item label="请求地址" :span="2">
+          <el-descriptions-item :label="t('system.integrationLogs.requestUrl')" :span="2">
             <span class="mono-inline">{{ activeLog.requestUrl }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="调用来源">
+          <el-descriptions-item :label="t('system.integrationLogs.callerModule')">
             {{ getDictLabel('integration_trigger_source', activeLog.callerModule, activeLog.callerModule) }}
-            <span v-if="activeLog.callerRefId">（{{ activeLog.callerRefId }}）</span>
+            <span v-if="activeLog.callerRefId"> ({{ activeLog.callerRefId }})</span>
           </el-descriptions-item>
-          <el-descriptions-item label="调用时间">
+          <el-descriptions-item :label="t('system.integrationLogs.invokedAt')">
             {{ formatDateTime(activeLog.createdAt) }}
           </el-descriptions-item>
-          <el-descriptions-item v-if="activeLog.errorMessage" label="错误信息" :span="2">
+          <el-descriptions-item v-if="activeLog.errorMessage" :label="t('system.integrationLogs.errorMessage')" :span="2">
             <span style="color: #dc2626">{{ activeLog.errorMessage }}</span>
           </el-descriptions-item>
         </el-descriptions>
 
         <CudxCodeBlock
-          title="请求头（敏感凭证已自动脱敏）"
-          copy-label="请求头"
+          :title="t('system.integrationLogs.requestHeadersTitle')"
+          :copy-label="t('system.integrationLogs.requestHeadersCopyLabel')"
           :content="activeLog.requestHeaders"
           format-json
         />
 
         <CudxCodeBlock
-          title="调用参数"
+          :title="t('system.integrationLogs.requestParamsTitle')"
           :content="activeLog.requestParams"
           format-json
         />
 
         <CudxCodeBlock
-          title="实际请求体"
+          :title="t('system.integrationLogs.requestBodyTitle')"
           :content="activeLog.requestBody"
           format-json
         />
 
         <CudxCodeBlock
-          title="提取后的结构化结果"
+          :title="t('system.integrationLogs.extractedDataTitle')"
           :content="activeLog.extractedData"
           format-json
         />
 
         <CudxCodeBlock
-          title="原始响应报文"
+          :title="t('system.integrationLogs.rawResponseTitle')"
           :content="activeLog.responseBody"
           format-json
         />

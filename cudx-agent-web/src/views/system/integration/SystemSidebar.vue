@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Connection, Delete, Edit, Search } from '@element-plus/icons-vue'
 import type { IntegrationSystem } from '@/api/integration'
 import { useDict } from '@/composables/useDict'
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   delete: [system: IntegrationSystem]
 }>()
 
+const { t } = useI18n()
 const { getTagType } = useDict('integration_status')
 const systemKeyword = shallowRef('')
 
@@ -39,7 +41,7 @@ const filteredSystems = computed(() => {
     <div class="system-panel__header">
       <el-input
         v-model="systemKeyword"
-        placeholder="搜索外部系统名称 / 编码"
+        :placeholder="t('system.integration.searchSystemPlaceholder')"
         :prefix-icon="Search"
         clearable
         size="small"
@@ -53,10 +55,10 @@ const filteredSystems = computed(() => {
         @click="emit('select', '')"
       >
         <div class="system-item__top">
-          <strong>全部外部系统</strong>
+          <strong>{{ t('system.integration.allSystems') }}</strong>
           <el-tag size="small" effect="plain" type="info">{{ systems.length }}</el-tag>
         </div>
-        <div class="system-item__meta">查看所有已登记系统的外部接口</div>
+        <div class="system-item__meta">{{ t('system.integration.allSystemsMeta') }}</div>
       </div>
 
       <div
@@ -73,7 +75,7 @@ const filteredSystems = computed(() => {
             :type="getTagType('integration_status', sys.status) || 'info'"
             effect="plain"
           >
-            {{ sys.endpointCount }} 接口
+            {{ t('system.integration.endpointCount', { count: sys.endpointCount }) }}
           </el-tag>
         </div>
         <div class="system-item__code">{{ sys.systemCode }}</div>
@@ -91,19 +93,19 @@ const filteredSystems = computed(() => {
               :loading="testingSystemId === sys.id"
               @click="emit('test', sys)"
             >
-              测试
+              {{ t('system.integration.test') }}
             </el-button>
             <el-button size="small" type="primary" link :icon="Edit" @click="emit('edit', sys)">
-              编辑
+              {{ t('common.edit') }}
             </el-button>
             <el-button size="small" type="danger" link :icon="Delete" @click="emit('delete', sys)">
-              删除
+              {{ t('common.delete') }}
             </el-button>
           </AuthPermission>
         </div>
       </div>
 
-      <el-empty v-if="!loading && filteredSystems.length === 0" description="暂无外部系统" :image-size="56" />
+      <el-empty v-if="!loading && filteredSystems.length === 0" :description="t('system.integration.emptySystems')" :image-size="56" />
     </div>
   </aside>
 </template>

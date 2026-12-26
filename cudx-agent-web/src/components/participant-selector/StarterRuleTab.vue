@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { Avatar } from '@element-plus/icons-vue'
+import { i18n } from '@/locales'
 import type { ParticipantItem, StarterRuleType } from './types'
+
+const t = i18n.global.t
 
 const props = defineProps<{
   draftList: ParticipantItem[]
@@ -41,9 +44,9 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           @change="emit('toggle', 'SELF')"
         />
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
-        <span class="starter-card__title">发起人本人</span>
+        <span class="starter-card__title">{{ t('components.participantSelector.starterSelf') }}</span>
       </div>
-      <div class="starter-card__desc">将当前流程提交人作为参与对象，常用于确认、销假或抄送本人</div>
+      <div class="starter-card__desc">{{ t('components.participantSelector.starterSelfDesc') }}</div>
     </div>
 
     <div
@@ -58,16 +61,16 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           @change="emit('toggle', 'DEPT_LEADER')"
         />
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
-        <span class="starter-card__title">发起人所属部门负责人</span>
+        <span class="starter-card__title">{{ t('components.participantSelector.starterDeptLeader') }}</span>
       </div>
-      <div class="starter-card__desc">按发起人所在组织的负责人实时解析（优先发起组织，其次主岗组织）</div>
+      <div class="starter-card__desc">{{ t('components.participantSelector.starterDeptLeaderDesc') }}</div>
       <div class="starter-card__opts" @click.stop>
         <el-checkbox
           v-model="deptLeaderEscalate"
           size="small"
           @change="(val: string | number | boolean) => emit('sync-dept-escalate', Boolean(val))"
         >
-          负责人为发起人本人时向上顺延
+          {{ t('components.participantSelector.escalateIfStarter') }}
         </el-checkbox>
       </div>
     </div>
@@ -78,7 +81,7 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
     >
       <div class="starter-card__top">
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
-        <span class="starter-card__title">发起人上级部门负责人</span>
+        <span class="starter-card__title">{{ t('components.participantSelector.starterUpperLeaderTitle') }}</span>
         <el-button
           size="small"
           :type="isSelected('UPPER_LEADER', upperLeaderLevel) ? 'danger' : 'primary'"
@@ -88,21 +91,21 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
         >
           {{
             isSelected('UPPER_LEADER', upperLeaderLevel)
-              ? `移除第 ${upperLeaderLevel} 级`
-              : `添加第 ${upperLeaderLevel} 级`
+              ? t('components.participantSelector.removeLevel', { level: upperLeaderLevel })
+              : t('components.participantSelector.addLevel', { level: upperLeaderLevel })
           }}
         </el-button>
       </div>
-      <div class="starter-card__desc">沿组织树向上查找第 N 级父级部门负责人（可叠加添加多个层级）</div>
+      <div class="starter-card__desc">{{ t('components.participantSelector.starterUpperLeaderDesc') }}</div>
       <div class="starter-card__opts">
-        <span class="starter-opt-label">向上级数：</span>
+        <span class="starter-opt-label">{{ t('components.participantSelector.upperLevelLabel') }}</span>
         <el-input-number v-model="upperLeaderLevel" :min="1" :max="5" size="small" style="width: 96px" />
         <el-checkbox
           v-model="upperLeaderEscalate"
           size="small"
           @change="(val: string | number | boolean) => emit('sync-upper-escalate', Boolean(val))"
         >
-          负责人为发起人本人时向上顺延
+          {{ t('components.participantSelector.escalateIfStarter') }}
         </el-checkbox>
       </div>
     </div>
@@ -119,9 +122,9 @@ function isSelected(ruleType: StarterRuleType, level?: number): boolean {
           @change="emit('toggle', 'DEPT_MEMBERS')"
         />
         <el-icon class="pick-icon--starter"><Avatar /></el-icon>
-        <span class="starter-card__title">发起人同部门成员</span>
+        <span class="starter-card__title">{{ t('components.participantSelector.starterDeptMembers') }}</span>
       </div>
-      <div class="starter-card__desc">实时展开与发起人同属一个组织机构的全部在职成员</div>
+      <div class="starter-card__desc">{{ t('components.participantSelector.starterDeptMembersDesc') }}</div>
     </div>
   </div>
 </template>

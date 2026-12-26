@@ -53,7 +53,7 @@ async function loadTemplates() {
       await selectTemplate(templates.value[0].id)
     }
   } catch (err: unknown) {
-    showApiError(err, '加载 Prompt 模板失败')
+    showApiError(err, t('agent.prompts.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -68,7 +68,7 @@ async function selectTemplate(id: string) {
     const published = versions.value.find((v) => v.isPublished) || versions.value[0]
     if (published) loadVersionToEditor(published)
   } catch (err: unknown) {
-    showApiError(err, '加载版本历史失败')
+    showApiError(err, t('agent.prompts.loadVersionsFailed'))
   } finally {
     versionsLoading.value = false
   }
@@ -91,7 +91,7 @@ async function handleTemplateCreated(id: string) {
 
 async function handleDeleteTemplate(tpl: PromptTemplateItem) {
   try {
-    await ElMessageBox.confirm(`确认删除模板「${tpl.name}」及其全部版本历史吗？`, '删除确认', {
+    await ElMessageBox.confirm(t('agent.prompts.deleteConfirm', { name: tpl.name }), t('agent.prompts.deleteTitle'), {
       type: 'warning'
     })
     await promptApi.deleteTemplate(tpl.id)
@@ -99,10 +99,10 @@ async function handleDeleteTemplate(tpl: PromptTemplateItem) {
       activeTemplateId.value = null
       versions.value = []
     }
-    ElMessage.success('模板已删除')
+    ElMessage.success(t('agent.prompts.deletedSuccess'))
     await loadTemplates()
   } catch (err: unknown) {
-    if (err !== 'cancel') showApiError(err, '删除模板失败')
+    if (err !== 'cancel') showApiError(err, t('agent.prompts.deleteFailed'))
   }
 }
 
@@ -124,13 +124,13 @@ async function handleSaveNewVersion() {
       systemPrompt: editorForm.systemPrompt,
       userPromptTemplate: editorForm.userPromptTemplate,
       modelParams,
-      changeLog: editorForm.changeLog || '更新提示词内容',
+      changeLog: editorForm.changeLog || t('agent.prompts.defaultChangeLog'),
       publishImmediately: editorForm.publishImmediately
     })
-    ElMessage.success(editorForm.publishImmediately ? '新版本已保存并发布' : '新版本已保存')
+    ElMessage.success(editorForm.publishImmediately ? t('agent.prompts.versionSavedPublished') : t('agent.prompts.versionSaved'))
     await Promise.all([loadTemplates(), selectTemplate(activeTemplateId.value)])
   } catch (err: unknown) {
-    showApiError(err, '保存新版本失败')
+    showApiError(err, t('agent.prompts.saveVersionFailed'))
   } finally {
     savingVersion.value = false
   }
@@ -140,10 +140,10 @@ async function handlePublishVersion(v: PromptVersionItem) {
   if (!activeTemplateId.value) return
   try {
     await promptApi.publishVersion(activeTemplateId.value, v.id)
-    ElMessage.success(`已切换线上生效版本为 v${v.versionNo}`)
+    ElMessage.success(t('agent.prompts.switchedOnlineVersion', { version: v.versionNo }))
     await Promise.all([loadTemplates(), selectTemplate(activeTemplateId.value)])
   } catch (err: unknown) {
-    showApiError(err, '发布版本失败')
+    showApiError(err, t('agent.prompts.publishVersionFailed'))
   }
 }
 
@@ -159,7 +159,7 @@ async function handlePreview() {
       if (!(v in previewVars)) previewVars[v] = ''
     }
   } catch (err: unknown) {
-    showApiError(err, '变量渲染预览失败')
+    showApiError(err, t('agent.prompts.previewFailed'))
   }
 }
 
@@ -208,56 +208,56 @@ const { t } = useI18n()
             <span class="sub-text">{{ activeTemplate.description || activeTemplate.code }}</span>
           </div>
           <div class="editor-actions">
-            <el-button :icon="View" @click="handlePreview">变量渲染预览</el-button>
+            <el-button :icon="View" @click="handlePreview">{{ t('agent.prompts.previewRender') }}</el-button>
             <AuthPermission perm="prompt:manage">
-              <el-checkbox v-model="editorForm.publishImmediately">保存后立即发布</el-checkbox>
+              <el-checkbox v-model="editorForm.publishImmediately">{{ t('agent.prompts.publishAfterSave') }}</el-checkbox>
               <el-button type="primary" :icon="Check" :loading="savingVersion" @click="handleSaveNewVersion">
-                提交新版本
+                {{ t('agent.prompts.submitNewVersion') }}
               </el-button>
             </AuthPermission>
           </div>
         </div>
 
         <el-form label-position="top">
-          <el-form-item label="系统提示词 (System Prompt，支持 {{variable}} 变量占位符)">
+          <el-form-item :label="t('agent.prompts.systemPromptLabel')">
             <el-input
               v-model="editorForm.systemPrompt"
               type="textarea"
               :rows="7"
-              placeholder="定义智能体角色、职责、约束与输出风格..."
+              :placeholder="t('agent.prompts.systemPromptPlaceholder')"
             />
           </el-form-item>
-          <el-form-item label="用户提示词模板 (可选，支持 {{variable}} 或 {{input}} 占位符)">
+          <el-form-item :label="t('agent.prompts.userPromptLabel')">
             <el-input
               v-model="editorForm.userPromptTemplate"
               type="textarea"
               :rows="3"
-              placeholder="可选，定义结构化输入模板，例如：请针对 {{topic}} 输出分析报告"
+              :placeholder="t('agent.prompts.userPromptPlaceholder')"
             />
           </el-form-item>
-          <el-form-item label="推荐推理参数 (可选，留空继承模型默认参数)">
+          <el-form-item :label="t('agent.prompts.modelParamsLabel')">
             <div class="model-params-row">
               <div class="param-item">
                 <span class="param-label">Temperature</span>
-                <el-input-number v-model="editorForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" placeholder="默认" />
+                <el-input-number v-model="editorForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" :placeholder="t('agent.prompts.defaultPlaceholder')" />
               </div>
               <div class="param-item">
                 <span class="param-label">Top-P</span>
-                <el-input-number v-model="editorForm.topP" :min="0" :max="1" :step="0.05" :precision="2" placeholder="默认" />
+                <el-input-number v-model="editorForm.topP" :min="0" :max="1" :step="0.05" :precision="2" :placeholder="t('agent.prompts.defaultPlaceholder')" />
               </div>
               <div class="param-item">
                 <span class="param-label">Max Tokens</span>
-                <el-input-number v-model="editorForm.maxTokens" :min="64" :max="128000" :step="256" placeholder="默认" />
+                <el-input-number v-model="editorForm.maxTokens" :min="64" :max="128000" :step="256" :placeholder="t('agent.prompts.defaultPlaceholder')" />
               </div>
             </div>
           </el-form-item>
-          <el-form-item label="版本变更说明">
-            <el-input v-model="editorForm.changeLog" placeholder="简要记录本次调整动机与变更点" />
+          <el-form-item :label="t('agent.prompts.changeLogLabel')">
+            <el-input v-model="editorForm.changeLog" :placeholder="t('agent.prompts.changeLogPlaceholder')" />
           </el-form-item>
         </el-form>
 
         <div v-if="previewResult" class="preview-box">
-          <div class="preview-title">变量测试与渲染结果</div>
+          <div class="preview-title">{{ t('agent.prompts.previewBoxTitle') }}</div>
           <div v-if="previewResult.variables.length > 0" class="var-inputs">
             <el-input
               v-for="v in previewResult.variables"
@@ -271,13 +271,13 @@ const { t } = useI18n()
             </el-input>
           </div>
           <CudxCodeBlock
-            title="System Prompt 渲染结果"
+            :title="t('agent.prompts.systemPromptRendered')"
             :content="previewResult.renderedSystemPrompt"
             max-height="220px"
           />
           <CudxCodeBlock
             v-if="previewResult.renderedUserPrompt"
-            title="User Prompt 渲染结果"
+            :title="t('agent.prompts.userPromptRendered')"
             :content="previewResult.renderedUserPrompt"
             max-height="220px"
             style="margin-top: 10px"
@@ -292,7 +292,7 @@ const { t } = useI18n()
         />
       </template>
 
-      <el-empty v-else description="请选择或新建一个 Prompt 模板" />
+      <el-empty v-else :description="t('agent.prompts.emptySelection')" />
     </CudxSplitLayout>
 
     <PromptCreateDialog ref="createDialogRef" @created="handleTemplateCreated" />

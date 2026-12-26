@@ -37,21 +37,21 @@ async function handleSubmitted() {
 async function handleDelete(row: MenuTreeNode) {
   try {
     await ElMessageBox.confirm(
-      `确定删除「${row.permName} (${row.permCode})」及其所有下级菜单/按钮权限吗？`,
-      '删除菜单节点',
+      t('system.menu.deleteConfirm', { name: row.permName, code: row.permCode }),
+      t('system.menu.deleteTitle'),
       {
         type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消'
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel')
       }
     )
     await systemApi.deleteMenu(row.id)
     await tableRef.value?.reload()
     await syncCurrentUserMenus()
-    ElMessage.success('已删除，动态路由已刷新')
+    ElMessage.success(t('system.menu.deleteSuccess'))
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除失败')
+      showApiError(err, t('system.menu.deleteFailed'))
     }
   }
 }
@@ -72,7 +72,7 @@ const { t } = useI18n()
       :request="systemApi.listMenuTree"
       :pagination="false"
       tree
-      error-message="加载菜单树失败"
+      :error-message="t('system.menu.loadTreeFailed')"
       @loaded="(rows) => (menuTree = rows)"
     >
       <el-table-column prop="permName" :label="t('system.menu.permName')" min-width="200" />
@@ -94,7 +94,7 @@ const { t } = useI18n()
         </template>
       </el-table-column>
       <el-table-column prop="component" :label="t('system.menu.component')" min-width="150" />
-      <el-table-column prop="icon" label="Icon" width="150" />
+      <el-table-column prop="icon" :label="t('system.menu.icon')" width="150" />
       <el-table-column prop="sortOrder" :label="t('system.menu.sortOrder')" width="76" align="center" />
       <el-table-column :label="t('common.status')" width="84" align="center">
         <template #default="{ row }">

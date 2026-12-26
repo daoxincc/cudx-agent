@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { Check, View } from '@element-plus/icons-vue'
 import type { PromptVersionItem } from '@/api/prompt'
 import { formatDateTime } from '@/utils/date'
@@ -13,27 +14,29 @@ const emit = defineEmits<{
   load: [version: PromptVersionItem]
   publish: [version: PromptVersionItem]
 }>()
+
+const { t } = useI18n()
 </script>
 
 <template>
   <div class="versions-section">
-    <h4 class="versions-title">不可变版本历史</h4>
+    <h4 class="versions-title">{{ t('agent.prompts.versionHistoryTitle') }}</h4>
     <el-table v-loading="loading" :data="versions" size="small" border>
-      <el-table-column label="版本" width="90">
+      <el-table-column :label="t('agent.prompts.colVersion')" width="90">
         <template #default="{ row }">
           <el-tag :type="row.isPublished ? 'success' : 'info'" size="small">
-            v{{ row.versionNo }}{{ row.isPublished ? ' · 线上' : '' }}
+            v{{ row.versionNo }}{{ row.isPublished ? t('agent.prompts.onlineTag') : '' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="changeLog" label="变更说明" min-width="180" show-overflow-tooltip />
-      <el-table-column label="创建时间" width="165">
+      <el-table-column prop="changeLog" :label="t('agent.prompts.colChangeLog')" min-width="180" show-overflow-tooltip />
+      <el-table-column :label="t('common.createdAt')" width="165">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="180">
+      <el-table-column :label="t('common.actions')" width="180">
         <template #default="{ row }">
           <el-button size="small" type="primary" link :icon="View" @click="emit('load', row)">
-            载入编辑
+            {{ t('agent.prompts.loadToEditor') }}
           </el-button>
           <AuthPermission perm="prompt:manage">
             <el-button
@@ -44,7 +47,7 @@ const emit = defineEmits<{
               :icon="Check"
               @click="emit('publish', row)"
             >
-              发布/回滚
+              {{ t('agent.prompts.publishOrRollback') }}
             </el-button>
           </AuthPermission>
         </template>

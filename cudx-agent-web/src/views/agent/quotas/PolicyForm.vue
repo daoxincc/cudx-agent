@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   quotaApi,
@@ -16,6 +17,8 @@ import BizUserSelector from '@/components/BizUserSelector.vue'
 const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
+
+const { t } = useI18n()
 
 const visible = ref(false)
 const mode = ref<'create' | 'edit'>('create')
@@ -45,7 +48,7 @@ async function loadOptions() {
     orgTree.value = orgs || []
     roleList.value = roles || []
   } catch (err) {
-    showApiError(err, '加载组织与角色选项失败')
+    showApiError(err, t('agent.quotas.loadOptionsFailed'))
   }
 }
 
@@ -54,7 +57,7 @@ watch(
   (val) => {
     if (mode.value === 'create') {
       form.targetId = val === 'TENANT_DEFAULT' ? 'DEFAULT' : ''
-      form.targetName = val === 'TENANT_DEFAULT' ? '全租户默认配额' : ''
+      form.targetName = val === 'TENANT_DEFAULT' ? t('agent.quotas.tenantDefaultName') : ''
       form.exceedAction = val === 'WORKFLOW_ORG' ? 'WARN' : 'BLOCK'
     }
   }
@@ -72,7 +75,7 @@ function findOrgName(nodes: OrgTreeNode[], id: string): string {
 }
 
 function resolveTargetName(): string {
-  if (form.scopeType === 'TENANT_DEFAULT') return '全租户默认配额'
+  if (form.scopeType === 'TENANT_DEFAULT') return t('agent.quotas.tenantDefaultName')
   if (form.scopeType === 'ORG' || form.scopeType === 'WORKFLOW_ORG') {
     return findOrgName(orgTree.value, form.targetId) || form.targetName || form.targetId
   }
@@ -88,7 +91,7 @@ function openCreate() {
   form.id = ''
   form.scopeType = 'TENANT_DEFAULT'
   form.targetId = 'DEFAULT'
-  form.targetName = '全租户默认配额'
+  form.targetName = t('agent.quotas.tenantDefaultName')
   form.dailyTokenLimit = 100000
   form.monthlyTokenLimit = 2000000
   form.exceedAction = 'BLOCK'
@@ -117,7 +120,7 @@ function openEdit(row: TokenQuotaPolicy) {
 
 async function handleSubmit() {
   if (form.scopeType !== 'TENANT_DEFAULT' && !form.targetId) {
-    return ElMessage.warning('请选择配额目标对象')
+    return ElMessage.warning(t('agent.quotas.targetRequired'))
   }
   submitting.value = true
   try {
@@ -134,15 +137,15 @@ async function handleSubmit() {
     }
     if (mode.value === 'create') {
       await quotaApi.createPolicy(payload)
-      ElMessage.success('配额规则创建成功')
+      ElMessage.success(t('agent.quotas.createdSuccess'))
     } else {
       await quotaApi.updatePolicy(form.id, payload)
-      ElMessage.success('配额规则更新成功')
+      ElMessage.success(t('agent.quotas.updatedSuccess'))
     }
     visible.value = false
     emit('submitted')
   } catch (err) {
-    showApiError(err, '保存配额规则失败')
+    showApiError(err, t('agent.quotas.saveFailed'))
   } finally {
     submitting.value = false
   }
@@ -152,9 +155,9 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <CudxDialog v-model="visible" :title="mode === 'create' ? '新增配额规则' : '编辑配额规则'" width="540px">
+  <CudxDialog v-model="visible" :title="mode === 'create' ? t('agent.quotas.createPolicyTitle') : t('agent.quotas.editPolicyTitle')" width="540px">
     <el-form :model="form" label-width="160px">
-      <el-form-item label="生效维度" required>
+      <el-form-item :label="t('agent.quotas.scopeType')" required>
         <BizDictSelect
           v-model="form.scopeType"
           code="ai_quota_scope_type"
@@ -163,12 +166,12 @@ defineExpose({ openCreate, openEdit })
         />
       </el-form-item>
 
-      <el-form-item v-if="form.scopeType === 'USER'" label="目标用户" required>
-        <BizUserSelector v-model="form.targetId" placeholder="搜索并选择用户" />
+      <el-form-item v-if="form.scopeType === 'USER'" :label="t('agent.quotas.targetUser')" required>
+        <BizUserSelector v-model="form.targetId" :placeholder="t('agent.quotas.selectUserPlaceholder')" />
       </el-form-item>
 
-      <el-form-item v-else-if="form.scopeType === 'ROLE'" label="目标角色" required>
-        <el-select v-model="form.targetId" filterable placeholder="请选择角色" style="width: 100%">
+      <el-form-item v-else-if="form.scopeType === 'ROLE'" :label="t('agent.quotas.targetRole')" required>
+        <el-select v-model="form.targetId" filterable :placeholder="t('agent.quotas.selectRolePlaceholder')" style="width: 100%">
           <el-option
             v-for="r in roleList"
             :key="r.roleCode"
@@ -180,7 +183,7 @@ defineExpose({ openCreate, openEdit })
 
       <el-form-item
         v-else-if="form.scopeType === 'ORG' || form.scopeType === 'WORKFLOW_ORG'"
-        label="目标组织"
+        :label="t('agent.quotas.targetOrg')"
         required
       >
         <el-tree-select
@@ -189,32 +192,32 @@ defineExpose({ openCreate, openEdit })
           :props="{ label: 'orgName', value: 'id', children: 'children' }"
           check-strictly
           filterable
-          placeholder="请选择组织机构"
+          :placeholder="t('agent.quotas.selectOrgPlaceholder')"
           style="width: 100%"
         />
       </el-form-item>
 
-      <el-form-item label="每日 Token 上限" required>
+      <el-form-item :label="t('agent.quotas.dailyTokenLimit')" required>
         <el-input-number v-model="form.dailyTokenLimit" :min="-1" :step="10000" style="width: 220px" />
-        <span class="hint-text">-1 表示不限制，0 表示禁用</span>
+        <span class="hint-text">{{ t('agent.quotas.limitHint') }}</span>
       </el-form-item>
 
-      <el-form-item label="每月 Token 上限" required>
+      <el-form-item :label="t('agent.quotas.monthlyTokenLimit')" required>
         <el-input-number v-model="form.monthlyTokenLimit" :min="-1" :step="100000" style="width: 220px" />
-        <span class="hint-text">-1 表示不限制，0 表示禁用</span>
+        <span class="hint-text">{{ t('agent.quotas.limitHint') }}</span>
       </el-form-item>
 
-      <el-form-item label="超额处理策略" required>
+      <el-form-item :label="t('agent.quotas.exceedAction')" required>
         <BizDictSelect v-model="form.exceedAction" code="ai_quota_exceed_action" style="width: 100%" />
       </el-form-item>
 
-      <el-form-item label="备注">
-        <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="如：研发团队月度扩充额度" />
+      <el-form-item :label="t('common.remark')">
+        <el-input v-model="form.remark" type="textarea" :rows="2" :placeholder="t('agent.quotas.remarkPlaceholder')" />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
     </template>
   </CudxDialog>
 </template>

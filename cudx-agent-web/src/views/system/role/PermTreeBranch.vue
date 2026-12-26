@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
 export interface RolePermTreeNode {
   code: string
   name: string
@@ -15,6 +17,8 @@ defineProps<{
   nodes: RolePermTreeNode[]
   depth?: number
 }>()
+
+const { t } = useI18n()
 </script>
 
 <template>
@@ -25,7 +29,7 @@ defineProps<{
         <div class="dir-header">
           <span class="dir-dot" :class="{ 'is-implicit': !node.granted }" />
           <span class="dir-name" :class="{ 'is-implicit': !node.granted }">{{ node.name }}</span>
-          <span v-if="!node.granted" class="implicit-hint">上级目录</span>
+          <span v-if="!node.granted" class="implicit-hint">{{ t('system.role.parentDirHint') }}</span>
         </div>
         <div v-if="node.buttons.length > 0" class="btn-row is-indented">
           <el-tag
@@ -66,7 +70,7 @@ defineProps<{
               {{ btn.name }}
             </el-tag>
           </div>
-          <span v-else-if="node.children.length === 0" class="no-btn-hint">仅访问</span>
+          <span v-else-if="node.children.length === 0" class="no-btn-hint">{{ t('system.role.accessOnly') }}</span>
         </div>
         <PermTreeBranch v-if="node.children.length > 0" :nodes="node.children" :depth="(depth || 0) + 1" />
       </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ChatDotRound, FolderOpened } from '@element-plus/icons-vue'
 import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
@@ -11,6 +12,7 @@ const emit = defineEmits<{
   'use-in-chat': [name: string]
 }>()
 
+const { t } = useI18n()
 const visible = shallowRef(false)
 const loading = shallowRef(false)
 const currentName = shallowRef('')
@@ -24,7 +26,7 @@ async function open(name: string) {
   try {
     detail.value = await skillsApi.getSkillDetail(name)
   } catch (err: unknown) {
-    showApiError(err, '读取技能详情失败')
+    showApiError(err, t('agent.skills.loadDetailFailed'))
   } finally {
     loading.value = false
   }
@@ -43,7 +45,7 @@ defineExpose({ open })
 <template>
   <CudxDrawer
     v-model="visible"
-    :title="currentName ? `技能规范 · ${currentName}` : '技能规范'"
+    :title="currentName ? t('agent.skills.drawerTitleWithName', { name: currentName }) : t('agent.skills.drawerTitle')"
     size="54%"
   >
     <div v-if="loading" class="detail-skeleton">
@@ -53,14 +55,14 @@ defineExpose({ open })
     <div v-else-if="detail" class="skill-detail">
       <div class="detail-meta-card">
         <div class="detail-meta-row">
-          <span class="detail-meta-label">技能标识</span>
-          <CudxCopyText :text="detail.name" label="技能标识" code-badge show-button-text />
+          <span class="detail-meta-label">{{ t('agent.skills.skillIdentifier') }}</span>
+          <CudxCopyText :text="detail.name" :label="t('agent.skills.skillIdentifier')" code-badge show-button-text />
         </div>
 
         <div v-if="detail.resourceFiles.length > 0" class="detail-meta-row detail-meta-row--files">
           <span class="detail-meta-label">
             <el-icon><FolderOpened /></el-icon>
-            附带资源（{{ detail.resourceFiles.length }}）
+            {{ t('agent.skills.attachedResources', { count: detail.resourceFiles.length }) }}
           </span>
           <div class="resource-tags">
             <el-tag
@@ -77,25 +79,25 @@ defineExpose({ open })
       </div>
 
       <CudxCodeBlock
-        title="技能说明文档"
-        copy-label="技能规范全文"
+        :title="t('agent.skills.docTitle')"
+        :copy-label="t('agent.skills.docCopyLabel')"
         :content="detail.skillMdContent"
-        empty-text="暂无规范文档内容"
+        :empty-text="t('agent.skills.docEmptyText')"
         max-height="calc(100vh - 300px)"
       />
     </div>
 
-    <el-empty v-else description="未能加载技能规范内容" :image-size="68" />
+    <el-empty v-else :description="t('agent.skills.emptyDetail')" :image-size="68" />
 
     <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
+      <el-button @click="visible = false">{{ t('common.close') }}</el-button>
       <el-button
         v-if="detail"
         type="primary"
         :icon="ChatDotRound"
         @click="handleUseInChat"
       >
-        在对话中使用
+        {{ t('agent.skills.useInChat') }}
       </el-button>
     </template>
   </CudxDrawer>

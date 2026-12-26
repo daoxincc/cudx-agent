@@ -42,23 +42,23 @@ async function handleDownload(row: FileObjectItem) {
   try {
     await fileApi.downloadFile(row.id, row.originalName)
   } catch (err) {
-    showApiError(err, '下载文件失败')
+    showApiError(err, t('system.file.downloadFailed'))
   }
 }
 
 async function handleDelete(row: FileObjectItem) {
   try {
-    await ElMessageBox.confirm(`确定删除文件「${row.originalName}」吗？删除后将无法恢复。`, '删除文件', {
+    await ElMessageBox.confirm(t('system.file.deleteConfirm', { name: row.originalName }), t('system.file.deleteTitle'), {
       type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
+      confirmButtonText: t('common.delete'),
+      cancelButtonText: t('common.cancel')
     })
     await fileApi.deleteFile(row.id)
     await tableRef.value?.removeAndReload()
-    ElMessage.success('文件已删除')
+    ElMessage.success(t('system.file.deleteSuccess'))
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除文件失败')
+      showApiError(err, t('system.file.deleteFailed'))
     }
   }
 }
@@ -79,12 +79,12 @@ const { t } = useI18n()
       :request="fileApi.listFiles"
       :query="query"
       row-key="id"
-      error-message="加载文件列表失败"
+      :error-message="t('system.file.loadFailed')"
     >
       <template #search="{ search }">
         <el-input
           v-model="query.keyword"
-          placeholder="搜索文件名 / 对象路径 / 上传人"
+          :placeholder="t('system.file.searchPlaceholder')"
           clearable
           style="width: 260px"
           @keyup.enter="search"
@@ -93,20 +93,20 @@ const { t } = useI18n()
         <BizDictSelect
           v-model="query.bizType"
           code="file_biz_type"
-          placeholder="业务分类"
+          :placeholder="t('system.file.bizType')"
           style="width: 160px"
           @change="search"
         />
         <BizDictSelect
           v-model="query.accessLevel"
           code="file_access_level"
-          placeholder="访问级别"
+          :placeholder="t('system.file.accessLevel')"
           style="width: 130px"
           @change="search"
         />
       </template>
 
-      <el-table-column prop="originalName" label="文件名" min-width="220" show-overflow-tooltip>
+      <el-table-column prop="originalName" :label="t('system.file.fileName')" min-width="220" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="file-name-cell">
             <span class="file-name">{{ row.originalName }}</span>
@@ -115,41 +115,41 @@ const { t } = useI18n()
         </template>
       </el-table-column>
 
-      <el-table-column prop="bizType" label="业务分类" width="145">
+      <el-table-column prop="bizType" :label="t('system.file.bizType')" width="145">
         <template #default="{ row }">
           <BizDictTag code="file_biz_type" :value="row.bizType" effect="plain" />
         </template>
       </el-table-column>
 
-      <el-table-column prop="sizeBytes" label="大小" width="105" align="right">
+      <el-table-column prop="sizeBytes" :label="t('system.file.fileSize')" width="105" align="right">
         <template #default="{ row }">
           {{ formatBytes(row.sizeBytes) }}
         </template>
       </el-table-column>
 
-      <el-table-column prop="accessLevel" label="访问级别" width="100" align="center">
+      <el-table-column prop="accessLevel" :label="t('system.file.accessLevel')" width="100" align="center">
         <template #default="{ row }">
           <BizDictTag code="file_access_level" :value="row.accessLevel" />
         </template>
       </el-table-column>
 
-      <el-table-column prop="uploadStatus" label="状态" width="95" align="center">
+      <el-table-column prop="uploadStatus" :label="t('common.status')" width="95" align="center">
         <template #default="{ row }">
           <el-tag :type="row.uploadStatus === 'READY' ? 'success' : 'warning'" size="small">
-            {{ row.uploadStatus === 'READY' ? '就绪' : '上传中' }}
+            {{ row.uploadStatus === 'READY' ? t('system.file.statusReady') : t('system.file.statusUploading') }}
           </el-tag>
         </template>
       </el-table-column>
 
-      <el-table-column prop="uploaderName" label="上传人" width="110" show-overflow-tooltip />
+      <el-table-column prop="uploaderName" :label="t('system.file.uploader')" width="110" show-overflow-tooltip />
 
-      <el-table-column prop="createdAt" label="上传时间" width="170">
+      <el-table-column prop="createdAt" :label="t('system.file.uploadedAt')" width="170">
         <template #default="{ row }">
           {{ formatDateTime(row.createdAt) }}
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="230" fixed="right">
+      <el-table-column :label="t('common.actions')" width="230" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:file:download">
             <el-button
@@ -160,7 +160,7 @@ const { t } = useI18n()
               :disabled="row.uploadStatus !== 'READY'"
               @click="filePreviewRef?.open(row)"
             >
-              预览
+              {{ t('system.file.preview') }}
             </el-button>
             <el-button
               link
@@ -170,11 +170,11 @@ const { t } = useI18n()
               :disabled="row.uploadStatus !== 'READY'"
               @click="handleDownload(row)"
             >
-              下载
+              {{ t('common.download') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:file:delete">
-            <el-button link size="small" type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
+            <el-button link size="small" type="danger" :icon="Delete" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

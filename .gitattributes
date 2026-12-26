@@ -1,0 +1,2 @@
+# 确保 Git 钩子脚本在 Windows/macOS/Linux 上统一使用 LF 换行符
+.githooks/* text eol=lf

@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import { kbApi, type DocumentChunkItem, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
+
+const { t } = useI18n()
 
 const visible = ref(false)
 const title = ref('')
@@ -12,7 +15,9 @@ const highlightChunkId = ref<string | null>(null)
 
 async function openByDocId(docId: string, docName: string, targetChunkId?: string | null, chunkCount?: number) {
   title.value =
-    chunkCount !== undefined ? `${docName}（共 ${chunkCount} 个切片）` : `${docName} - 切片详情`
+    chunkCount !== undefined
+      ? t('knowledge.base.chunkDrawerTitleWithCount', { name: docName, count: chunkCount })
+      : t('knowledge.base.chunkDrawerTitle', { name: docName })
   highlightChunkId.value = targetChunkId || null
   visible.value = true
   loading.value = true
@@ -21,7 +26,7 @@ async function openByDocId(docId: string, docName: string, targetChunkId?: strin
     const list = await kbApi.listDocChunks(docId)
     chunks.value = list
     if (chunkCount === undefined) {
-      title.value = `${docName}（共 ${list.length} 个切片）`
+      title.value = t('knowledge.base.chunkDrawerTitleWithCount', { name: docName, count: list.length })
     }
     if (highlightChunkId.value) {
       await nextTick()
@@ -31,7 +36,7 @@ async function openByDocId(docId: string, docName: string, targetChunkId?: strin
       }
     }
   } catch (err: any) {
-    showApiError(err, '加载切片失败')
+    showApiError(err, t('knowledge.base.loadChunksFailed'))
   } finally {
     loading.value = false
   }
@@ -46,8 +51,8 @@ defineExpose({ open, openByDocId })
 
 <template>
   <CudxDrawer v-model="visible" :title="title" size="52%">
-    <div v-if="loading" style="color: #64748b">正在加载切片详情...</div>
-    <div v-else-if="chunks.length === 0" style="color: #94a3b8">该文档暂无切片</div>
+    <div v-if="loading" style="color: #64748b">{{ t('knowledge.base.loadingChunks') }}</div>
+    <div v-else-if="chunks.length === 0" style="color: #94a3b8">{{ t('knowledge.base.noChunks') }}</div>
     <div v-else class="chunk-drawer-list">
       <div
         v-for="c in chunks"
@@ -58,40 +63,46 @@ defineExpose({ open, openByDocId })
       >
         <div class="chunk-card-head">
           <div class="chunk-title-row">
-            <strong>切片 #{{ c.chunk_index + 1 }}</strong>
+            <strong>{{ t('knowledge.base.chunkIndexTitle', { index: c.chunk_index + 1 }) }}</strong>
             <el-tag v-if="highlightChunkId && c.id === highlightChunkId" size="small" type="primary" effect="dark">
-              当前命中切片
+              {{ t('knowledge.base.currentMatchedChunk') }}
             </el-tag>
             <span v-if="c.page_no" class="score-pill page-tag">P{{ c.page_no }}</span>
             <span
               v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_index !== null && c.parent_index !== undefined"
               class="score-pill parent-tag"
             >
-              所属父块 #{{ c.parent_index + 1 }}
+              {{ t('knowledge.base.parentChunkTag', { index: c.parent_index + 1 }) }}
             </span>
             <span v-if="c.heading_path" class="score-pill heading-tag">{{ c.heading_path }}</span>
           </div>
           <div class="chunk-meta-row">
-            <span class="score-pill">{{ c.char_count }} 字</span>
+            <span class="score-pill">{{ t('knowledge.base.charCountUnit', { count: c.char_count }) }}</span>
             <span v-if="c.token_count" class="score-pill">~{{ c.token_count }} tok</span>
             <span class="score-pill" :class="c.has_embedding ? 'primary' : ''">
-              {{ c.has_embedding ? (c.embedding_dim ? `已向量化 (${c.embedding_dim}d)` : '已向量化') : '仅词法索引' }}
+              {{
+                c.has_embedding
+                  ? c.embedding_dim
+                    ? t('knowledge.base.vectorizedWithDim', { dim: c.embedding_dim })
+                    : t('knowledge.base.vectorized')
+                  : t('knowledge.base.lexicalOnly')
+              }}
             </span>
           </div>
         </div>
         <div class="chunk-card-body">{{ c.content }}</div>
         <details v-if="c.index_content && c.index_content !== c.content" class="parent-preview">
-          <summary>查看上下文增强建索文本</summary>
+          <summary>{{ t('knowledge.base.viewEnhancedIndexText') }}</summary>
           <div class="parent-preview-body">{{ c.index_content }}</div>
         </details>
         <details v-if="c.chunk_mode === 'PARENT_CHILD' && c.parent_content" class="parent-preview">
-          <summary>查看所属父块全文（{{ c.parent_content.length }} 字）</summary>
+          <summary>{{ t('knowledge.base.viewParentFullText', { count: c.parent_content.length }) }}</summary>
           <div class="parent-preview-body">{{ c.parent_content }}</div>
         </details>
       </div>
     </div>
     <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
+      <el-button @click="visible = false">{{ t('common.close') }}</el-button>
     </template>
   </CudxDrawer>
 </template>

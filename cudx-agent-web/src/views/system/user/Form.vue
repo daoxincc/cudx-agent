@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   systemApi,
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   (e: 'submitted', roleUpdated: boolean): void
 }>()
 
+const { t } = useI18n()
 const authStore = useAuthStore()
 const visible = ref(false)
 const mode = ref<'create' | 'edit'>('create')
@@ -61,7 +63,7 @@ function addAssignmentRow() {
 
 function removeAssignmentRow(index: number) {
   if (mode.value === 'create' && form.assignments.length <= 1) {
-    return ElMessage.warning('新建用户时请至少配置一条组织任职关系')
+    return ElMessage.warning(t('system.user.minAssignmentOnCreate'))
   }
   const removed = form.assignments.splice(index, 1)[0]
   if (removed?.primary && form.assignments.length > 0) {
@@ -113,7 +115,7 @@ function openEdit(user: SystemUserItem) {
 function validateAssignments(): UserAssignmentCommand[] | null {
   if (form.assignments.length === 0) {
     if (mode.value === 'create') {
-      ElMessage.warning('请至少配置一条组织任职关系')
+      ElMessage.warning(t('system.user.minAssignmentRequired'))
       return null
     }
     return []
@@ -121,11 +123,11 @@ function validateAssignments(): UserAssignmentCommand[] | null {
   for (let i = 0; i < form.assignments.length; i++) {
     const row = form.assignments[i]
     if (!row.orgId) {
-      ElMessage.warning(`第 ${i + 1} 条任职请选择所属组织`)
+      ElMessage.warning(t('system.user.rowOrgRequired', { index: i + 1 }))
       return null
     }
     if (!row.roleCode) {
-      ElMessage.warning(`第 ${i + 1} 条任职请选择角色`)
+      ElMessage.warning(t('system.user.rowRoleRequired', { index: i + 1 }))
       return null
     }
   }
@@ -140,10 +142,10 @@ function validateAssignments(): UserAssignmentCommand[] | null {
 
 async function handleSubmit() {
   if (!form.nickname.trim()) {
-    return ElMessage.warning('请填写用户昵称')
+    return ElMessage.warning(t('system.user.nicknameRequired'))
   }
   if (mode.value === 'create' && (!form.username.trim() || !form.password)) {
-    return ElMessage.warning('请填写用户名与初始密码')
+    return ElMessage.warning(t('system.user.usernamePasswordRequired'))
   }
   const assignments = validateAssignments()
   if (!assignments) return
@@ -158,7 +160,7 @@ async function handleSubmit() {
         email: form.email.trim(),
         assignments
       })
-      ElMessage.success('用户创建成功')
+      ElMessage.success(t('system.user.createSuccess'))
       visible.value = false
       emit('submitted', false)
     } else {
@@ -169,12 +171,12 @@ async function handleSubmit() {
         newPassword: form.password || undefined
       })
       await systemApi.updateUserAssignments(form.id, assignments)
-      ElMessage.success('用户信息与组织任职已更新')
+      ElMessage.success(t('system.user.updateSuccess'))
       visible.value = false
       emit('submitted', true)
     }
   } catch (err: any) {
-    showApiError(err, `${mode.value === 'create' ? '创建' : '更新'}用户失败`)
+    showApiError(err, mode.value === 'create' ? t('system.user.createFailed') : t('system.user.updateFailed'))
   } finally {
     submitting.value = false
   }
@@ -186,35 +188,35 @@ defineExpose({ openCreate, openEdit })
 <template>
   <CudxDialog
     v-model="visible"
-    :title="mode === 'create' ? '新增用户' : `编辑用户：${form.username}`"
+    :title="mode === 'create' ? t('system.user.createTitle') : t('system.user.editTitle', { username: form.username })"
     width="720px"
   >
     <el-form :model="form" label-width="100px">
-      <el-form-item label="用户名" required>
+      <el-form-item :label="t('system.user.username')" required>
         <el-input
           v-model="form.username"
           :disabled="mode === 'edit'"
-          placeholder="3-64位字母、数字、点、下划线或短横线"
+          :placeholder="t('system.user.usernamePlaceholder')"
         />
       </el-form-item>
-      <el-form-item :label="mode === 'create' ? '初始密码' : '重置密码'" :required="mode === 'create'">
+      <el-form-item :label="mode === 'create' ? t('system.user.initialPassword') : t('system.user.resetPassword')" :required="mode === 'create'">
         <el-input
           v-model="form.password"
           type="password"
           show-password
-          :placeholder="mode === 'create' ? '至少 6 位' : '留空表示不修改密码'"
+          :placeholder="mode === 'create' ? t('system.user.passwordCreatePlaceholder') : t('system.user.passwordEditPlaceholder')"
         />
       </el-form-item>
-      <el-form-item label="昵称" required>
-        <el-input v-model="form.nickname" placeholder="如 张三" />
+      <el-form-item :label="t('system.user.nickname')" required>
+        <el-input v-model="form.nickname" :placeholder="t('system.user.nicknamePlaceholder')" />
       </el-form-item>
-      <el-form-item label="邮箱">
-        <el-input v-model="form.email" placeholder="可选，如 alice@company.com" />
+      <el-form-item :label="t('system.user.email')">
+        <el-input v-model="form.email" :placeholder="t('system.user.emailPlaceholder')" />
       </el-form-item>
-      <el-form-item v-if="mode === 'edit'" label="账号状态">
+      <el-form-item v-if="mode === 'edit'" :label="t('system.user.accountStatus')">
         <BizDictRadio v-model="form.status" code="sys_common_status" :disabled="form.username === 'admin'" />
       </el-form-item>
-      <el-form-item label="组织任职" required>
+      <el-form-item :label="t('system.user.orgAssignments')" required>
         <div class="assignments-box">
           <div v-for="(row, index) in form.assignments" :key="index" class="assignment-row">
             <el-tree-select
@@ -225,10 +227,10 @@ defineExpose({ openCreate, openEdit })
               check-strictly
               default-expand-all
               filterable
-              placeholder="选择组织"
+              :placeholder="t('system.user.selectOrg')"
               style="width: 190px"
             />
-            <el-select v-model="row.roleCode" filterable placeholder="选择角色" style="width: 155px">
+            <el-select v-model="row.roleCode" filterable :placeholder="t('system.user.selectRole')" style="width: 155px">
               <el-option
                 v-for="r in props.roles"
                 :key="r.roleCode"
@@ -236,17 +238,17 @@ defineExpose({ openCreate, openEdit })
                 :value="r.roleCode"
               />
             </el-select>
-            <el-input v-model="row.positionTitle" placeholder="岗位名称(可选)" style="width: 135px" />
-            <el-checkbox :model-value="row.primary" @change="markPrimaryRow(index)">主组织</el-checkbox>
-            <el-button type="danger" link size="small" @click="removeAssignmentRow(index)">移除</el-button>
+            <el-input v-model="row.positionTitle" :placeholder="t('system.user.positionPlaceholder')" style="width: 135px" />
+            <el-checkbox :model-value="row.primary" @change="markPrimaryRow(index)">{{ t('system.user.primaryOrg') }}</el-checkbox>
+            <el-button type="danger" link size="small" @click="removeAssignmentRow(index)">{{ t('system.user.removeAssignment') }}</el-button>
           </div>
-          <el-button type="primary" link size="small" @click="addAssignmentRow">+ 添加兼职组织 / 角色</el-button>
+          <el-button type="primary" link size="small" @click="addAssignmentRow">{{ t('system.user.addAssignment') }}</el-button>
         </div>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">确定</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.confirm') }}</el-button>
     </template>
   </CudxDialog>
 </template>

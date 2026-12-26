@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   workflowApi,
@@ -20,6 +21,8 @@ const emit = defineEmits<{
   (e: 'started'): void
 }>()
 
+const { t } = useI18n()
+
 const visible = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
@@ -31,7 +34,11 @@ const bizKey = ref('')
 const formData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 
-const dialogTitle = computed(() => (activeDef.value ? `发起流程：${activeDef.value.flowName}` : '发起流程'))
+const dialogTitle = computed(() =>
+  activeDef.value
+    ? t('workflow.start.dialogTitleWithName', { name: activeDef.value.flowName })
+    : t('workflow.start.dialogTitleDefault')
+)
 
 async function open(def: WorkflowDefinition) {
   activeDef.value = def
@@ -60,7 +67,7 @@ async function handleSubmit() {
   if (!activeDef.value) return
   const valid = await formRendererRef.value?.validate()
   if (valid === false) {
-    ElMessage.warning('请先修正表单中的校验错误')
+    ElMessage.warning(t('workflow.start.fixFormErrors'))
     return
   }
   submitting.value = true
@@ -71,11 +78,11 @@ async function handleSubmit() {
       bizKey: bizKey.value.trim() || undefined,
       formData: { ...formData }
     })
-    ElMessage.success(`流程「${instance.title}」已发起（当前状态：${instance.status}）`)
+    ElMessage.success(t('workflow.start.startedSuccess', { title: instance.title, status: instance.status }))
     visible.value = false
     emit('started')
   } catch (err: any) {
-    showApiError(err, '发起流程失败')
+    showApiError(err, t('workflow.start.startFailed'))
   } finally {
     submitting.value = false
   }
@@ -90,19 +97,19 @@ defineExpose({ open })
       <el-form label-width="110px">
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="流程标题">
-              <el-input v-model="title" placeholder="选填，留空自动生成默认标题" />
+            <el-form-item :label="t('workflow.start.flowTitle')">
+              <el-input v-model="title" :placeholder="t('workflow.start.flowTitlePlaceholder')" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="业务单号">
-              <el-input v-model="bizKey" placeholder="选填，可关联业务单据编号" />
+            <el-form-item :label="t('workflow.start.bizKey')">
+              <el-input v-model="bizKey" :placeholder="t('workflow.start.bizKeyPlaceholder')" />
             </el-form-item>
           </el-col>
         </el-row>
       </el-form>
 
-      <el-divider content-position="left">申请表单</el-divider>
+      <el-divider content-position="left">{{ t('workflow.start.applicationForm') }}</el-divider>
 
       <WorkflowFormRenderer
         ref="formRendererRef"
@@ -110,14 +117,14 @@ defineExpose({ open })
         :model-value="formData"
         :permissions="fieldPermissions"
         default-permission="EDIT"
-        empty-text="该流程无需填写额外表单字段，可直接提交发起"
+        :empty-text="t('workflow.start.noExtraFormTip')"
       />
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <el-button type="primary" :loading="submitting" :disabled="loading" @click="handleSubmit">
-        提交发起
+        {{ t('workflow.start.submitStart') }}
       </el-button>
     </template>
   </CudxDialog>

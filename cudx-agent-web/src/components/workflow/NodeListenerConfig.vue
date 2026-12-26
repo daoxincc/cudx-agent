@@ -14,9 +14,12 @@ import {
   type WorkflowNodeType
 } from '@/api/workflow'
 import { useDict } from '@/composables/useDict'
+import { i18n } from '@/locales'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+
+const t = i18n.global.t
 
 const props = defineProps<{
   modelValue?: WorkflowNodeListenerConfig[]
@@ -154,16 +157,16 @@ function openEdit(idx: number) {
 function saveListener() {
   if (form.targetType === 'SERVICE') {
     if (!form.targetService.trim() || !form.handlerCode.trim()) {
-      return ElMessage.warning('请选择目标微服务并填写监听器处理器编码')
+      return ElMessage.warning(t('components.workflow.serviceRequired'))
     }
   } else if (!form.endpointCode.trim()) {
-    return ElMessage.warning('请选择外部接口中心已维护的接口')
+    return ElMessage.warning(t('components.workflow.endpointRequired'))
   }
   if (form.extraParams.trim()) {
     try {
       JSON.parse(form.extraParams)
     } catch {
-      return ElMessage.warning('扩展参数必须是合法 JSON 对象')
+      return ElMessage.warning(t('components.workflow.extraParamsInvalidJson'))
     }
   }
 
@@ -203,7 +206,9 @@ function removeListener(idx: number) {
 function formatTargetSummary(item: WorkflowNodeListenerConfig): string {
   if (item.targetType === 'INTEGRATION') {
     const ep = integrationEndpoints.value.find((e) => e.endpointCode === item.endpointCode)
-    return ep ? `[${ep.protocol}] ${ep.systemName} / ${ep.endpointName}` : `外部接口：${item.endpointCode}`
+    return ep
+      ? `[${ep.protocol}] ${ep.systemName} / ${ep.endpointName}`
+      : t('components.workflow.externalEndpointPrefix', { code: item.endpointCode })
   }
   return `${item.targetService} :: ${item.handlerCode}`
 }
@@ -216,12 +221,16 @@ onMounted(() => {
 <template>
   <div class="listener-section">
     <div class="listener-section__header">
-      <span class="listener-section__title">业务监听（{{ listeners.length }}）</span>
-      <el-button type="primary" link size="small" :icon="Plus" @click="openAdd">添加监听</el-button>
+      <span class="listener-section__title">
+        {{ t('components.workflow.sectionTitle', { count: listeners.length }) }}
+      </span>
+      <el-button type="primary" link size="small" :icon="Plus" @click="openAdd">
+        {{ t('components.workflow.addListener') }}
+      </el-button>
     </div>
 
     <div v-if="listeners.length === 0" class="listener-empty">
-      未配置监听；可绑定平台内部服务或「外部接口管理」中的 REST / SOAP 接口实现业务联动
+      {{ t('components.workflow.emptyListener') }}
     </div>
 
     <div v-else class="listener-list">
@@ -243,22 +252,26 @@ onMounted(() => {
           <span>{{ formatTargetSummary(item) }}</span>
         </div>
         <div class="listener-card__actions">
-          <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(idx)">编辑</el-button>
-          <el-button size="small" type="danger" link :icon="Delete" @click="removeListener(idx)">删除</el-button>
+          <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(idx)">
+            {{ t('common.edit') }}
+          </el-button>
+          <el-button size="small" type="danger" link :icon="Delete" @click="removeListener(idx)">
+            {{ t('common.delete') }}
+          </el-button>
         </div>
       </div>
     </div>
 
     <CudxDialog
       v-model="dialogVisible"
-      :title="editingIndex >= 0 ? '编辑业务监听器' : '添加业务监听器'"
+      :title="editingIndex >= 0 ? t('components.workflow.editDialogTitle') : t('components.workflow.addDialogTitle')"
       width="560px"
     >
       <el-form label-width="130px">
-        <el-form-item label="监听名称">
-          <el-input v-model="form.name" placeholder="选填，如 同步更新订单状态" />
+        <el-form-item :label="t('components.workflow.nameLabel')">
+          <el-input v-model="form.name" :placeholder="t('components.workflow.namePlaceholder')" />
         </el-form-item>
-        <el-form-item label="触发时机" required>
+        <el-form-item :label="t('components.workflow.eventTypeLabel')" required>
           <el-select v-model="form.eventType" style="width: 100%">
             <el-option
               v-for="ev in availableEvents"
@@ -268,21 +281,21 @@ onMounted(() => {
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="联动方式" required>
+        <el-form-item :label="t('components.workflow.targetTypeLabel')" required>
           <el-radio-group v-model="form.targetType">
-            <el-radio value="INTEGRATION">外部接口中心（REST / SOAP）</el-radio>
-            <el-radio value="SERVICE">平台内部微服务（@WorkflowListener）</el-radio>
+            <el-radio value="INTEGRATION">{{ t('components.workflow.targetTypeIntegration') }}</el-radio>
+            <el-radio value="SERVICE">{{ t('components.workflow.targetTypeService') }}</el-radio>
           </el-radio-group>
         </el-form-item>
 
         <template v-if="form.targetType === 'INTEGRATION'">
-          <el-form-item label="外部接口" required>
+          <el-form-item :label="t('components.workflow.endpointLabel')" required>
             <el-select
               v-model="form.endpointCode"
               filterable
               style="width: 100%"
-              placeholder="选择在「集成中心 → 外部接口管理」中维护的接口"
-              no-data-text="暂无启用中的外部接口，请先前往「集成中心」创建"
+              :placeholder="t('components.workflow.endpointPlaceholder')"
+              :no-data-text="t('components.workflow.endpointNoData')"
             >
               <el-option
                 v-for="ep in integrationEndpoints"
@@ -295,27 +308,27 @@ onMounted(() => {
         </template>
 
         <template v-else>
-          <el-form-item label="目标微服务" required>
+          <el-form-item :label="t('components.workflow.targetServiceLabel')" required>
             <el-select
               v-model="form.targetService"
               filterable
               allow-create
               style="width: 100%"
-              placeholder="选择或输入目标微服务名"
+              :placeholder="t('components.workflow.targetServicePlaceholder')"
               @change="handleServiceChange"
             >
               <el-option v-for="svc in services" :key="svc" :label="svc" :value="svc" />
             </el-select>
           </el-form-item>
-          <el-form-item label="处理器编码" required>
+          <el-form-item :label="t('components.workflow.handlerCodeLabel')" required>
             <el-select
               v-model="form.handlerCode"
               filterable
               allow-create
               :loading="loadingHandlers"
               style="width: 100%"
-              placeholder="选择该服务已注册的 @WorkflowListener，或手动输入编码"
-              no-data-text="目标服务暂未注册 @WorkflowListener，可手动输入编码"
+              :placeholder="t('components.workflow.handlerCodePlaceholder')"
+              :no-data-text="t('components.workflow.handlerCodeNoData')"
             >
               <el-option
                 v-for="h in serviceHandlers"
@@ -327,11 +340,11 @@ onMounted(() => {
           </el-form-item>
         </template>
 
-        <el-form-item label="执行方式">
+        <el-form-item :label="t('components.workflow.execModeLabel')">
           <BizDictRadio v-model="form.execMode" code="wf_listener_exec_mode" />
         </el-form-item>
 
-        <el-form-item label="失败策略">
+        <el-form-item :label="t('components.workflow.failurePolicyLabel')">
           <BizDictRadio
             v-model="form.failurePolicy"
             code="wf_listener_failure_policy"
@@ -339,18 +352,18 @@ onMounted(() => {
           />
         </el-form-item>
 
-        <el-form-item label="扩展参数 JSON">
+        <el-form-item :label="t('components.workflow.extraParamsLabel')">
           <el-input
             v-model="form.extraParams"
             type="textarea"
             :rows="3"
-            placeholder='选填，如 {"action": "APPROVE"}'
+            :placeholder="t('components.workflow.extraParamsPlaceholder')"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveListener">确定</el-button>
+        <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="saveListener">{{ t('common.confirm') }}</el-button>
       </template>
     </CudxDialog>
   </div>

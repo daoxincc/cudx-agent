@@ -52,9 +52,9 @@ async function onExport(format: 'xlsx' | 'json') {
   exporting.value = true
   try {
     await exportDataChangesFile(format, { ...query })
-    ElMessage.success(`已导出带合规水印的 ${format.toUpperCase()} 文件`)
+    ElMessage.success(t('ops.audit.exportSuccess', { format: format.toUpperCase() }))
   } catch (e: any) {
-    showApiError(e, '导出失败')
+    showApiError(e, t('ops.audit.exportFailed'))
   } finally {
     exporting.value = false
   }
@@ -64,7 +64,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage :title="t('pages.audit.dataChangesTitle')" subtitle="记录核心业务表变更前后快照、字段级 Diff 高亮与防篡改 SHA-256 哈希校验">
+  <CudxPage :title="t('pages.audit.dataChangesTitle')" :subtitle="t('ops.audit.dataChanges.subtitle')">
     <template #actions>
       <AuthPermission perm="audit:export">
         <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">{{ t('common.export') }} Excel</el-button>
@@ -78,19 +78,19 @@ const { t } = useI18n()
       :request="loadDataChanges"
       :query="query"
       row-key="id"
-      error-message="加载数据变更审计日志失败"
+      :error-message="t('ops.audit.dataChanges.loadFailed')"
     >
       <template #search="{ search }">
         <BizDictSelect
           v-model="query.bizModule"
           code="audit_biz_module"
-          placeholder="业务模块"
+          :placeholder="t('ops.audit.dataChanges.bizModule')"
           style="width: 130px"
           @change="search"
         />
         <el-input
           v-model="query.bizTable"
-          placeholder="数据表名"
+          :placeholder="t('ops.audit.dataChanges.bizTable')"
           clearable
           style="width: 145px"
           @keyup.enter="search"
@@ -99,20 +99,20 @@ const { t } = useI18n()
         <BizDictSelect
           v-model="query.action"
           code="audit_change_action"
-          placeholder="动作类型"
+          :placeholder="t('ops.audit.dataChanges.actionType')"
           style="width: 135px"
           @change="search"
         />
         <BizDictSelect
           v-model="query.actorType"
           code="audit_operator_type"
-          placeholder="操作主体"
+          :placeholder="t('ops.audit.dataChanges.actorType')"
           style="width: 120px"
           @change="search"
         />
         <el-input
           v-model="query.actorName"
-          placeholder="操作人"
+          :placeholder="t('ops.audit.dataChanges.actorName')"
           clearable
           style="width: 130px"
           @keyup.enter="search"
@@ -120,7 +120,7 @@ const { t } = useI18n()
         />
         <el-input
           v-model="query.traceId"
-          placeholder="TraceId 精准检索"
+          :placeholder="t('ops.audit.traceIdPlaceholder')"
           clearable
           style="width: 210px"
           @keyup.enter="search"
@@ -128,21 +128,21 @@ const { t } = useI18n()
         />
       </template>
 
-      <el-table-column prop="createdAt" label="变更时间" width="170">
+      <el-table-column prop="createdAt" :label="t('ops.audit.dataChanges.colChangedAt')" width="170">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column prop="bizModule" label="模块" width="105">
+      <el-table-column prop="bizModule" :label="t('ops.audit.dataChanges.colModule')" width="105">
         <template #default="{ row }">
           <BizDictTag code="audit_biz_module" :value="row.bizModule" effect="plain" />
         </template>
       </el-table-column>
-      <el-table-column prop="bizTable" label="数据表" width="145" show-overflow-tooltip />
-      <el-table-column prop="action" label="动作" width="95">
+      <el-table-column prop="bizTable" :label="t('ops.audit.dataChanges.colTable')" width="145" show-overflow-tooltip />
+      <el-table-column prop="action" :label="t('ops.audit.dataChanges.colAction')" width="95">
         <template #default="{ row }">
           <BizDictTag code="audit_change_action" :value="row.action" />
         </template>
       </el-table-column>
-      <el-table-column label="操作主体" width="155">
+      <el-table-column :label="t('ops.audit.dataChanges.actorType')" width="155">
         <template #default="{ row }">
           <BizDictTag code="audit_operator_type" :value="row.actorType" effect="plain" style="margin-right: 4px" />
           <span>{{ row.actorName }}</span>
@@ -156,12 +156,12 @@ const { t } = useI18n()
             ellipsis
             max-width="145px"
             :clickable="isAgentTrace(row)"
-            click-tooltip="点击查看关联的 Agent 审计轨迹"
+            :click-tooltip="t('ops.audit.clickToViewAgentTrace')"
             @click="jumpToAgentTrace"
           />
         </template>
       </el-table-column>
-      <el-table-column prop="reason" label="变更原因" min-width="180" show-overflow-tooltip>
+      <el-table-column prop="reason" :label="t('ops.audit.dataChanges.colReason')" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.reason || '-' }}</span>
           <el-tag
@@ -171,14 +171,14 @@ const { t } = useI18n()
             effect="plain"
             class="diff-count-tag"
           >
-            {{ row.changedFields.length }} 项变更
+            {{ t('ops.audit.dataChanges.changedFieldsCount', { count: row.changedFields.length }) }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="详情" width="105" fixed="right">
+      <el-table-column :label="t('ops.audit.detail')" width="105" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link size="small" :icon="View" @click="detailDrawerRef?.open(row)">
-            查看详情
+            {{ t('ops.audit.viewDetail') }}
           </el-button>
         </template>
       </el-table-column>

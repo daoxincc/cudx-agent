@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { PermissionItem } from '@/api/system'
 import { useDict } from '@/composables/useDict'
 import PermTreeBranch, { type RolePermTreeNode } from './PermTreeBranch.vue'
@@ -9,6 +10,7 @@ const props = defineProps<{
   permissions: PermissionItem[]
 }>()
 
+const { t } = useI18n()
 const { getTagType: getDictTagType } = useDict('sys_perm_type')
 
 const PREVIEW_LIMIT = 3
@@ -153,23 +155,23 @@ function getTagType(type: RolePermTreeNode['type']) {
     >
       <template #reference>
         <span class="overflow-badge">
-          {{ summary.overflowCount > 0 ? `+${summary.overflowCount}` : '层级' }}
+          {{ summary.overflowCount > 0 ? `+${summary.overflowCount}` : t('system.role.hierarchyBadge') }}
         </span>
       </template>
       <div class="perm-popover">
         <div class="perm-popover-header">
-          <span class="perm-popover-title">已授权权限层级（共 {{ summary.total }} 项）</span>
+          <span class="perm-popover-title">{{ t('system.role.grantedPermsTitle', { count: summary.total }) }}</span>
           <div class="perm-popover-stats">
-            <span v-if="summary.dirCount" class="stat-pill is-dir">目录 {{ summary.dirCount }}</span>
-            <span v-if="summary.menuCount" class="stat-pill is-menu">菜单 {{ summary.menuCount }}</span>
-            <span v-if="summary.buttonCount" class="stat-pill is-btn">按钮 {{ summary.buttonCount }}</span>
+            <span v-if="summary.dirCount" class="stat-pill is-dir">{{ t('system.role.statDir', { count: summary.dirCount }) }}</span>
+            <span v-if="summary.menuCount" class="stat-pill is-menu">{{ t('system.role.statMenu', { count: summary.menuCount }) }}</span>
+            <span v-if="summary.buttonCount" class="stat-pill is-btn">{{ t('system.role.statButton', { count: summary.buttonCount }) }}</span>
           </div>
         </div>
         <el-scrollbar max-height="340px">
           <div class="perm-popover-body">
             <PermTreeBranch v-if="summary.tree.length > 0" :nodes="summary.tree" />
             <div v-if="summary.orphanButtons.length > 0" class="orphan-group">
-              <div class="orphan-label">其他权限</div>
+              <div class="orphan-label">{{ t('system.role.otherPerms') }}</div>
               <div class="orphan-tags">
                 <el-tag
                   v-for="btn in summary.orphanButtons"
@@ -187,7 +189,7 @@ function getTagType(type: RolePermTreeNode['type']) {
       </div>
     </el-popover>
   </div>
-  <span v-else class="muted-text">未配置</span>
+  <span v-else class="muted-text">{{ t('system.role.unconfigured') }}</span>
 </template>
 
 <style scoped>

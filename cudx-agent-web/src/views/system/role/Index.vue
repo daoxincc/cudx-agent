@@ -48,17 +48,21 @@ async function handleSubmitted() {
 
 async function handleDeleteRole(role: RoleItem) {
   try {
-    await ElMessageBox.confirm(`确定删除角色「${role.roleName} (${role.roleCode})」？`, '删除角色', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      t('system.role.deleteConfirm', { name: role.roleName, code: role.roleCode }),
+      t('system.role.deleteTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
     await systemApi.deleteRole(role.roleCode)
     await handleSubmitted()
-    ElMessage.success('角色已删除')
+    ElMessage.success(t('system.role.deleteSuccess'))
   } catch (err: any) {
     if (err !== 'cancel' && err !== 'close') {
-      showApiError(err, '删除角色失败')
+      showApiError(err, t('system.role.deleteFailed'))
     }
   }
 }
@@ -81,22 +85,22 @@ onMounted(loadPermissions)
       :request="systemApi.listRoles"
       :pagination="false"
       row-key="id"
-      error-message="加载角色列表失败"
+      :error-message="t('system.role.loadFailed')"
     >
-      <el-table-column prop="roleCode" label="角色编码" width="130" />
-      <el-table-column prop="roleName" label="角色名称" width="120" />
-      <el-table-column label="数据权限" width="130" align="center">
+      <el-table-column prop="roleCode" :label="t('system.role.roleCode')" width="130" />
+      <el-table-column prop="roleName" :label="t('system.role.roleName')" width="120" />
+      <el-table-column :label="t('system.role.dataScope')" width="130" align="center">
         <template #default="{ row }">
           <BizDictTag code="sys_data_scope" :value="row.dataScope || 'SELF'" effect="plain" />
         </template>
       </el-table-column>
-      <el-table-column prop="description" label="描述" min-width="160" show-overflow-tooltip />
-      <el-table-column label="菜单与按钮权限" min-width="290">
+      <el-table-column prop="description" :label="t('system.role.description')" min-width="160" show-overflow-tooltip />
+      <el-table-column :label="t('system.role.menuButtonPerms')" min-width="290">
         <template #default="{ row }">
           <RolePermPopover :perm-codes="row.permCodes" :permissions="permissions" />
         </template>
       </el-table-column>
-      <el-table-column label="Agent 技能白名单" min-width="220">
+      <el-table-column :label="t('system.role.skillAllowlist')" min-width="220">
         <template #default="{ row }">
           <template v-if="row.skillNames && row.skillNames.length > 0">
             <div class="compact-tag-row">
@@ -123,7 +127,7 @@ onMounted(loadPermissions)
                 </template>
                 <div class="perm-popover">
                   <div class="skill-popover-header">
-                    <span class="skill-popover-title">已授权技能（共 {{ row.skillNames.length }} 项）</span>
+                    <span class="skill-popover-title">{{ t('system.role.grantedSkillsTitle', { count: row.skillNames.length }) }}</span>
                   </div>
                   <el-scrollbar max-height="200px">
                     <div class="tag-list" style="padding: 2px 6px 2px 0">
@@ -136,16 +140,16 @@ onMounted(loadPermissions)
               </el-popover>
             </div>
           </template>
-          <span v-else class="muted-text">无可用技能</span>
+          <span v-else class="muted-text">{{ t('system.role.noSkills') }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="185" fixed="right">
+      <el-table-column :label="t('common.actions')" width="185" fixed="right">
         <template #default="{ row }">
           <AuthPermission :perm="['sys:role:edit', 'sys:role:auth', 'sys:role:manage', 'sys:skill:grant']">
-            <el-button size="small" type="primary" link :icon="Key" @click="authFormRef?.open(row)">编辑授权</el-button>
+            <el-button size="small" type="primary" link :icon="Key" @click="authFormRef?.open(row)">{{ t('system.role.editAuth') }}</el-button>
           </AuthPermission>
           <AuthPermission v-if="!row.isAdmin" perm="sys:role:delete">
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteRole(row)">删除</el-button>
+            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteRole(row)">{{ t('common.delete') }}</el-button>
           </AuthPermission>
         </template>
       </el-table-column>

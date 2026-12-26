@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Avatar, Document, OfficeBuilding, Plus, User, UserFilled } from '@element-plus/icons-vue'
+import { i18n } from '@/locales'
 import ParticipantPickerDialog from './participant-selector/ParticipantPickerDialog.vue'
 import {
   formatParticipantLabel,
@@ -41,11 +42,18 @@ const props = withDefaults(
     allowedTypes: () => ['USER', 'ROLE', 'ORG'],
     enableOrgLeaderMode: true,
     formUserFields: () => [],
-    title: '选择参与对象（人员 / 角色 / 组织）',
-    placeholder: '点击选择人员、角色或组织机构',
+    title: '',
+    placeholder: '',
     disabled: false,
     maxCount: 0
   }
+)
+
+const t = i18n.global.t
+
+const resolvedTitle = computed(() => props.title || t('components.participantSelector.defaultTitle'))
+const resolvedPlaceholder = computed(
+  () => props.placeholder || t('components.participantSelector.defaultPlaceholder')
 )
 
 const emit = defineEmits<{
@@ -103,19 +111,21 @@ function handleConfirm(next: ParticipantItem[]) {
           </span>
         </el-tag>
       </div>
-      <div v-else class="selector-placeholder">{{ placeholder }}</div>
+      <div v-else class="selector-placeholder">{{ resolvedPlaceholder }}</div>
 
       <div v-if="!disabled" class="selector-footer" @click.stop>
-        <span class="selector-count">已选 {{ safeValue.length }} 项</span>
+        <span class="selector-count">{{
+          t('components.participantSelector.selectedCount', { count: safeValue.length })
+        }}</span>
         <el-button type="primary" link size="small" :icon="Plus" @click="openDialog">
-          选择参与对象
+          {{ t('components.participantSelector.selectAction') }}
         </el-button>
       </div>
     </div>
 
     <ParticipantPickerDialog
       ref="pickerDialogRef"
-      :title="title"
+      :title="resolvedTitle"
       :allowed-types="allowedTypes"
       :enable-org-leader-mode="enableOrgLeaderMode"
       :form-user-fields="formUserFields"
