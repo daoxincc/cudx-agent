@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/date'
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -57,15 +58,16 @@ onMounted(() => {
     query.jobCode = route.query.jobCode
   }
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="定时任务执行日志" subtitle="追踪每次任务触发、执行实例、分片重试与执行输出详情，支持人工终止运行中任务">
+  <CudxPage :title="t('pages.jobs.logsTitle')" subtitle="追踪每次任务触发、执行实例、分片重试与执行输出详情，支持人工终止运行中任务">
     <template #actions>
       <AuthPermission perm="job:log:clean">
-        <el-button :icon="Delete" @click="cleanDialogRef?.open()">清理日志</el-button>
+        <el-button :icon="Delete" @click="cleanDialogRef?.open()">{{ t('common.delete') }}</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

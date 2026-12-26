@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Download, Refresh, Upload, View } from '@element-plus/icons-vue'
@@ -61,18 +62,16 @@ async function handleDelete(row: FileObjectItem) {
     }
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage
-    title="文件管理"
-    subtitle="统一对象存储与文件管理中心，支持服务端中转、预签名直传与文件元数据治理"
-  >
+  <CudxPage :title="t('system.file.title')" :subtitle="t('system.file.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:file:upload">
-        <el-button type="primary" :icon="Upload" @click="uploadFormRef?.open()">上传文件</el-button>
+        <el-button type="primary" :icon="Upload" @click="uploadFormRef?.open()">{{ t('system.file.upload') }}</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

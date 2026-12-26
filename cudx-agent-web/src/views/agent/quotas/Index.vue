@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { onMounted, ref, shallowRef } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode } from '@/api/system'
@@ -31,16 +32,14 @@ onMounted(async () => {
     orgTree.value = []
   }
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage
-    title="Token 配额管理"
-    subtitle="按个人、角色、组织与工作流业务池分级限制日/月 Token 消耗，并提供逐笔消耗流水统计"
-  >
+  <CudxPage :title="t('pages.agent.quotasTitle')" :subtitle="t('pages.agent.quotasSubtitle')">
     <template #actions>
       <AuthPermission perm="ai:quota:manage">
-        <el-button type="primary" :icon="Plus" @click="policyFormRef?.openCreate()">新增配额规则</el-button>
+        <el-button type="primary" :icon="Plus" @click="policyFormRef?.openCreate()">{{ t('common.create') }}</el-button>
       </AuthPermission>
     </template>
 

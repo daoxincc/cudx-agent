@@ -2281,4 +2281,247 @@ FROM system_admin.sys_permission
 WHERE perm_code IN ('menu:knowledge:eval', 'kb:eval:view', 'kb:eval:manage', 'kb:eval:run')
 ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
 
+-- =====================================================================
+-- Agent 全链路可观测性（Agent Trace Explorer：Run 汇总 + 层级化 Span 树）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS agent_runtime.agent_trace_run (
+    id                UUID           PRIMARY KEY DEFAULT uuidv7(),
+    run_id            VARCHAR(64)    NOT NULL,
+    trace_id          VARCHAR(64),
+    tenant_id         VARCHAR(64)    NOT NULL DEFAULT 'default',
+    org_id            UUID,
+    user_id           VARCHAR(64),
+    username          VARCHAR(128),
+    session_id        VARCHAR(128),
+    source_scene      VARCHAR(32)    NOT NULL DEFAULT 'CHAT',
+    agent_app_id      UUID,
+    agent_code        VARCHAR(128),
+    agent_version     VARCHAR(64),
+    prompt_version    VARCHAR(128),
+    model_name        VARCHAR(128),
+    provider_type     VARCHAR(64),
+    status            VARCHAR(32)    NOT NULL DEFAULT 'RUNNING',
+    error_message     TEXT,
+    has_error         BOOLEAN        NOT NULL DEFAULT FALSE,
+    has_hitl          BOOLEAN        NOT NULL DEFAULT FALSE,
+    input_preview     TEXT,
+    output_preview    TEXT,
+    ttft_ms           BIGINT,
+    total_duration_ms BIGINT         NOT NULL DEFAULT 0,
+    prompt_tokens     BIGINT         NOT NULL DEFAULT 0,
+    completion_tokens BIGINT         NOT NULL DEFAULT 0,
+    cached_tokens     BIGINT         NOT NULL DEFAULT 0,
+    total_tokens      BIGINT         NOT NULL DEFAULT 0,
+    estimated_cost    NUMERIC(16, 6) NOT NULL DEFAULT 0,
+    span_count        INT            NOT NULL DEFAULT 0,
+    tool_call_count   INT            NOT NULL DEFAULT 0,
+    tool_error_count  INT            NOT NULL DEFAULT 0,
+    rag_call_count    INT            NOT NULL DEFAULT 0,
+    rag_hit_count     INT            NOT NULL DEFAULT 0,
+    metadata          JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    started_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    ended_at          TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_trace_run_id
+    ON agent_runtime.agent_trace_run (run_id);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_run_tenant_started
+    ON agent_runtime.agent_trace_run (tenant_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_run_agent
+    ON agent_runtime.agent_trace_run (tenant_id, agent_code, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_run_status
+    ON agent_runtime.agent_trace_run (tenant_id, status, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_run_user
+    ON agent_runtime.agent_trace_run (tenant_id, user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_run_flags
+    ON agent_runtime.agent_trace_run (tenant_id, has_error, has_hitl, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_runtime.agent_trace_span (
+    id                UUID           PRIMARY KEY DEFAULT uuidv7(),
+    span_id           VARCHAR(64)    NOT NULL,
+    parent_span_id    VARCHAR(64),
+    run_id            VARCHAR(64)    NOT NULL,
+    trace_id          VARCHAR(64),
+    tenant_id         VARCHAR(64)    NOT NULL DEFAULT 'default',
+    org_id            UUID,
+    span_type         VARCHAR(32)    NOT NULL,
+    span_name         VARCHAR(256)   NOT NULL,
+    status            VARCHAR(32)    NOT NULL DEFAULT 'SUCCESS',
+    seq_no            INT            NOT NULL DEFAULT 0,
+    started_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    ended_at          TIMESTAMPTZ,
+    duration_ms       BIGINT         NOT NULL DEFAULT 0,
+    ttft_ms           BIGINT,
+    model_name        VARCHAR(128),
+    prompt_version    VARCHAR(128),
+    prompt_tokens     BIGINT         NOT NULL DEFAULT 0,
+    completion_tokens BIGINT         NOT NULL DEFAULT 0,
+    cached_tokens     BIGINT         NOT NULL DEFAULT 0,
+    total_tokens      BIGINT         NOT NULL DEFAULT 0,
+    estimated_cost    NUMERIC(16, 6) NOT NULL DEFAULT 0,
+    tool_name         VARCHAR(128),
+    idempotent_hit    BOOLEAN        NOT NULL DEFAULT FALSE,
+    rag_hit_count     INT,
+    error_code        VARCHAR(64),
+    error_message     TEXT,
+    input_payload     JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    output_payload    JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    metadata          JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    created_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_trace_span_id
+    ON agent_runtime.agent_trace_span (span_id);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_span_run
+    ON agent_runtime.agent_trace_span (run_id, started_at ASC, seq_no ASC);
+CREATE INDEX IF NOT EXISTS idx_agent_trace_span_tenant_type
+    ON agent_runtime.agent_trace_span (tenant_id, span_type, started_at DESC);
+
+-- Agent Trace Explorer 数据字典与菜单权限种子
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000060', 'default', 'agent_trace_status',       '链路执行状态', 'ACTIVE', TRUE, 'Agent Trace Run/Span 运行状态', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000061', 'default', 'agent_trace_span_type',    'Span 节点类型', 'ACTIVE', TRUE, 'Agent Trace 层级化 Span 类型', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000062', 'default', 'agent_trace_source_scene', '链路触发场景', 'ACTIVE', TRUE, 'Agent Trace 执行来源场景',     'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000601', 'default', 'agent_trace_status', '运行中', 'RUNNING',   'primary', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000602', 'default', 'agent_trace_status', '成功',   'SUCCESS',   'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000603', 'default', 'agent_trace_status', '失败',   'ERROR',     'danger',  FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000604', 'default', 'agent_trace_status', '已取消', 'CANCELLED', 'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000605', 'default', 'agent_trace_status', '已拦截', 'BLOCKED',   'danger',  FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000611', 'default', 'agent_trace_span_type', '用户输入',   'USER_INPUT',     'info',    FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000612', 'default', 'agent_trace_span_type', '模型调用',   'LLM_CALL',       'primary', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000613', 'default', 'agent_trace_span_type', '知识库检索', 'RAG_RETRIEVAL',  'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000614', 'default', 'agent_trace_span_type', '工具调用',   'TOOL_CALL',      'warning', FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000615', 'default', 'agent_trace_span_type', '人工审批',   'HITL_APPROVAL',  'danger',  FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000616', 'default', 'agent_trace_span_type', '记忆召回',   'MEMORY_RECALL',  'info',    FALSE, 60, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000617', 'default', 'agent_trace_span_type', '安全护栏',   'GUARDRAIL',      'danger',  FALSE, 70, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000618', 'default', 'agent_trace_span_type', '子智能体',   'SUB_AGENT',      'primary', FALSE, 80, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000619', 'default', 'agent_trace_span_type', '最终响应',   'FINAL_RESPONSE', 'success', FALSE, 90, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000621', 'default', 'agent_trace_source_scene', '对话工作台', 'CHAT',     'primary', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000622', 'default', 'agent_trace_source_scene', '工作流节点', 'WORKFLOW', 'warning', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000623', 'default', 'agent_trace_source_scene', '系统调用',   'SYSTEM',   'info',    FALSE, 30, 'ACTIVE', '', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
+VALUES
+    ('menu:ai:traces', '链路可观测',     'MENU',   'menu:ai',        '/ai/traces', 'AgentTracesView', 'Monitor', TRUE, 'ACTIVE', 27),
+    ('ai:trace:view',  '查看链路与大盘', 'BUTTON', 'menu:ai:traces', '',           '',                '',        TRUE, 'ACTIVE', 271),
+    ('ai:trace:export','导出评测用例',   'BUTTON', 'menu:ai:traces', '',           '',                '',        TRUE, 'ACTIVE', 272)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'ADMIN', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code IN ('menu:ai:traces', 'ai:trace:view', 'ai:trace:export')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT 'default', 'DEVELOPER', perm_code
+FROM system_admin.sys_permission
+WHERE perm_code IN ('menu:ai:traces', 'ai:trace:view')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+-- =====================================================================
+-- 全栈国际化（i18n）：菜单与数据字典多语言译文列及内置英文种子
+-- =====================================================================
+ALTER TABLE system_admin.sys_permission
+    ADD COLUMN IF NOT EXISTS i18n_labels JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE system_admin.sys_dict_item
+    ADD COLUMN IF NOT EXISTS i18n_labels JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- 预置内置菜单英文译文（幂等合并，不覆盖管理员手工修改）
+UPDATE system_admin.sys_permission p
+SET i18n_labels = COALESCE(p.i18n_labels, '{}'::jsonb) || jsonb_build_object('en-US', v.en_name)
+FROM (VALUES
+    ('menu:chat',                 'Chat Workspace'),
+    ('menu:ai',                   'AI Center'),
+    ('menu:knowledge',            'Knowledge Bases'),
+    ('menu:knowledge:eval',       'RAG Evaluation'),
+    ('menu:skills',               'Skills'),
+    ('menu:models',               'Models'),
+    ('menu:agents',               'Agent Apps'),
+    ('menu:prompts',              'Prompt Studio'),
+    ('menu:quotas',               'Token Quotas'),
+    ('menu:ai:traces',            'Trace Explorer'),
+    ('menu:workflow',             'Workflow'),
+    ('menu:workflow:definitions', 'Process Designer'),
+    ('menu:workflow:start',       'Start Process'),
+    ('menu:workflow:tasks',       'My Tasks'),
+    ('menu:workflow:instances',   'Process Monitor'),
+    ('menu:jobs',                 'Scheduled Jobs'),
+    ('menu:jobs:list',            'Job Management'),
+    ('menu:jobs:logs',            'Job Logs'),
+    ('menu:system',               'System'),
+    ('menu:system:users',         'Users'),
+    ('menu:system:roles',         'Roles & Access'),
+    ('menu:system:menus',         'Menus'),
+    ('menu:system:orgs',          'Organizations'),
+    ('menu:system:files',         'Files'),
+    ('menu:system:dicts',         'Dictionaries'),
+    ('menu:system:integration',   'Integrations'),
+    ('menu:system:integration-logs', 'Integration Logs'),
+    ('menu:audit',                'Audit Center'),
+    ('menu:audit:overview',       'Audit Overview'),
+    ('menu:audit:data-changes',   'Data Change Logs'),
+    ('menu:audit:agent-traces',   'Agent Audit Logs'),
+    ('menu:audit:login-logs',     'Login Logs'),
+    ('menu:audit:trace-monitor',  'Distributed Tracing')
+) AS v(perm_code, en_name)
+WHERE p.perm_code = v.perm_code
+  AND NOT (COALESCE(p.i18n_labels, '{}'::jsonb) ? 'en-US');
+
+-- 预置高频核心内置数据字典项英文译文（幂等合并）
+UPDATE system_admin.sys_dict_item d
+SET i18n_labels = COALESCE(d.i18n_labels, '{}'::jsonb) || jsonb_build_object('en-US', v.en_label)
+FROM (VALUES
+    ('sys_enable_status',        'ACTIVE',         'Active'),
+    ('sys_enable_status',        'DISABLED',       'Disabled'),
+    ('agent_trace_status',       'RUNNING',        'Running'),
+    ('agent_trace_status',       'SUCCESS',        'Success'),
+    ('agent_trace_status',       'ERROR',          'Error'),
+    ('agent_trace_status',       'CANCELLED',      'Cancelled'),
+    ('agent_trace_status',       'BLOCKED',        'Blocked'),
+    ('agent_trace_span_type',    'USER_INPUT',     'User Input'),
+    ('agent_trace_span_type',    'LLM_CALL',       'LLM Call'),
+    ('agent_trace_span_type',    'RAG_RETRIEVAL',  'RAG Retrieval'),
+    ('agent_trace_span_type',    'TOOL_CALL',      'Tool Call'),
+    ('agent_trace_span_type',    'HITL_APPROVAL',  'HITL Approval'),
+    ('agent_trace_span_type',    'MEMORY_RECALL',  'Memory Recall'),
+    ('agent_trace_span_type',    'GUARDRAIL',      'Guardrail'),
+    ('agent_trace_span_type',    'SUB_AGENT',      'Sub-Agent'),
+    ('agent_trace_span_type',    'FINAL_RESPONSE', 'Final Response'),
+    ('agent_trace_source_scene', 'CHAT',           'Chat Workspace'),
+    ('agent_trace_source_scene', 'WORKFLOW',       'Workflow Node'),
+    ('agent_trace_source_scene', 'SYSTEM',         'System Call'),
+    ('rag_eval_run_status',      'PENDING',        'Pending'),
+    ('rag_eval_run_status',      'RUNNING',        'Running'),
+    ('rag_eval_run_status',      'COMPLETED',      'Completed'),
+    ('rag_eval_run_status',      'CANCELLED',      'Cancelled'),
+    ('rag_eval_run_status',      'FAILED',         'Failed'),
+    ('ai_model_type',            'CHAT',           'Chat'),
+    ('ai_model_type',            'EMBEDDING',      'Embedding'),
+    ('ai_model_type',            'RERANK',         'Rerank'),
+    ('ai_provider_type',         'OPENAI_COMPATIBLE', 'OpenAI Compatible'),
+    ('ai_provider_type',         'OLLAMA',         'Ollama'),
+    ('ai_provider_type',         'TEI',            'TEI'),
+    ('ai_app_mode',              'REACT',          'ReAct Agent'),
+    ('ai_app_mode',              'GRAPH',          'Graph Flow'),
+    ('ai_app_mode',              'MULTI_AGENT',    'Multi-Agent')
+) AS v(dict_code, item_value, en_label)
+WHERE d.dict_code = v.dict_code
+  AND d.item_value = v.item_value
+  AND NOT (COALESCE(d.i18n_labels, '{}'::jsonb) ? 'en-US');
+
 COMMIT;

@@ -1,6 +1,7 @@
 package com.cudx.cloud.system.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -31,6 +32,7 @@ public interface SystemMenuService {
             UUID id,
             String permCode,
             String permName,
+            Map<String, String> i18nLabels,
             String permType,
             String parentCode,
             String routePath,
@@ -43,7 +45,17 @@ public interface SystemMenuService {
             int sortOrder,
             List<String> buttons,
             List<MenuTreeNode> children
-    ) {}
+    ) {
+        /** 兼容旧版十五参构造器。 */
+        public MenuTreeNode(
+                UUID id, String permCode, String permName, String permType, String parentCode,
+                String routePath, String component, String linkType, String linkUrl, String icon,
+                boolean visible, String status, int sortOrder, List<String> buttons, List<MenuTreeNode> children
+        ) {
+            this(id, permCode, permName, Map.of(), permType, parentCode, routePath, component,
+                    linkType, linkUrl, icon, visible, status, sortOrder, buttons, children);
+        }
+    }
 
     /**
      * 权限字典条目。
@@ -83,6 +95,7 @@ public interface SystemMenuService {
     record SaveMenuCommand(
             String permCode,
             String permName,
+            Map<String, String> i18nLabels,
             String permType,
             String parentCode,
             String routePath,
@@ -93,7 +106,17 @@ public interface SystemMenuService {
             boolean visible,
             String status,
             int sortOrder
-    ) {}
+    ) {
+        /** 兼容旧版十二参构造器。 */
+        public SaveMenuCommand(
+                String permCode, String permName, String permType, String parentCode,
+                String routePath, String component, String linkType, String linkUrl, String icon,
+                boolean visible, String status, int sortOrder
+        ) {
+            this(permCode, permName, Map.of(), permType, parentCode, routePath, component,
+                    linkType, linkUrl, icon, visible, status, sortOrder);
+        }
+    }
 
     /**
      * 查询系统全量权限字典条目列表。

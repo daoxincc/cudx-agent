@@ -38,6 +38,9 @@ importers:
       vue-element-plus-x:
         specifier: ^1.3.0
         version: 1.3.98(rollup@4.71.1)(vue@3.5.47(typescript@5.9.3))
+      vue-i18n:
+        specifier: ^11.6.0
+        version: 11.6.0(vue@3.5.47(typescript@5.9.3))
       vue-router:
         specifier: ^4.6.5
         version: 4.6.5(vue@3.5.47(typescript@5.9.3))
@@ -379,6 +382,22 @@ packages:
 
   '@iconify/utils@3.1.8':
     resolution: {integrity: sha512-+O6OVI44LJv3GEgH9SLfRiT0lII6WQtIaoUDj3/likUG8+Dc9DR6Q9UXs3d63wi7bYi+ogAlqZ/L2EhDeebHTA==}
+
+  '@intlify/core-base@11.6.0':
+    resolution: {integrity: sha512-5v+i88tHejLpY1ERiuqZbWzh/qbOB0KsswoynRJ/TXsWOyiWTB5UM9iis3FKcAX5LEMz+BVSeRTDhl122Sm+6g==}
+    engines: {node: '>= 22'}
+
+  '@intlify/devtools-types@11.6.0':
+    resolution: {integrity: sha512-LAAiDxPEXJaC96JYJ4Ig3zNijMjwdp0crPnoV57FybjYSzUSemgaueSw4B1IvwMKy+v6Tuuc24fFtkOYFE82IQ==}
+    engines: {node: '>= 22'}
+
+  '@intlify/message-compiler@11.6.0':
+    resolution: {integrity: sha512-5NEVUXqEmCDhg/uqp07V8POOon/98gXOYpMp4cP5yGsEufcBRRDVvosh+3wPj5vc2a0FnB8KYL7WxvdROW8hrg==}
+    engines: {node: '>= 22'}
+
+  '@intlify/shared@11.6.0':
+    resolution: {integrity: sha512-Qy11Iz3r+Ku0KmbdXUz+yRLvcoZL36mRQpMCkZRhPFSkwW8Q/wtpuHlm8Y9PpAEoYLGqLEEUDvAQG5Rn1APcZw==}
+    engines: {node: '>= 22'}
 
   '@isaacs/nonrecursive-glob-match@1.1.9':
     resolution: {integrity: sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==}
@@ -2483,6 +2502,12 @@ packages:
     peerDependencies:
       eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
 
+  vue-i18n@11.6.0:
+    resolution: {integrity: sha512-iTzg0Wzy1GNCY4uW0IgmsKGx/qzsHrFbQalo2pLGZ9b8IQLftIhiOJRfEP5Q3jSsmvwfNKoB7VHlQMZnkP6ZXg==}
+    engines: {node: '>= 22'}
+    peerDependencies:
+      vue: ^3.0.0
+
   vue-router@4.6.5:
     resolution: {integrity: sha512-HBoGqixpB2ej1kI17NotdOatUdKIsi3yfOQ5vhwAhcoHk90+JtwtIy7MEeOqdPi1+npmQVMEu5F+Hvw+3TU48w==}
     peerDependencies:
@@ -2771,6 +2796,24 @@ snapshots:
       '@antfu/install-pkg': 2.1.0
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
+
+  '@intlify/core-base@11.6.0':
+    dependencies:
+      '@intlify/devtools-types': 11.6.0
+      '@intlify/message-compiler': 11.6.0
+      '@intlify/shared': 11.6.0
+
+  '@intlify/devtools-types@11.6.0':
+    dependencies:
+      '@intlify/core-base': 11.6.0
+      '@intlify/shared': 11.6.0
+
+  '@intlify/message-compiler@11.6.0':
+    dependencies:
+      '@intlify/shared': 11.6.0
+      source-map-js: 1.3.0
+
+  '@intlify/shared@11.6.0': {}
 
   '@isaacs/nonrecursive-glob-match@1.1.9': {}
 
@@ -5270,6 +5313,14 @@ snapshots:
       semver: 7.8.6
     transitivePeerDependencies:
       - supports-color
+
+  vue-i18n@11.6.0(vue@3.5.47(typescript@5.9.3)):
+    dependencies:
+      '@intlify/core-base': 11.6.0
+      '@intlify/devtools-types': 11.6.0
+      '@intlify/shared': 11.6.0
+      '@vue/devtools-api': 6.6.4
+      vue: 3.5.47(typescript@5.9.3)
 
   vue-router@4.6.5(vue@3.5.47(typescript@5.9.3)):
     dependencies:

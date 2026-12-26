@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { Key, Refresh } from '@element-plus/icons-vue'
@@ -42,21 +43,19 @@ function handleGoGrant() {
   void router.push('/system/roles')
 }
 
+const { t } = useI18n()
 onMounted(refreshAuthorizedSkills)
 </script>
 
 <template>
-  <CudxPage title="技能中心">
-    <template v-if="currentUser" #subtitle>
-      当前账号（{{ currentUser.nickname }} · {{ currentUser.roles.join(', ') }}）仅可见并使用已获授权的技能；未授权技能在对话与工具调用中均严格隔离。
-    </template>
+  <CudxPage :title="t('pages.agent.skillsTitle')" :subtitle="t('pages.agent.skillsSubtitle')">
     <template #actions>
       <AuthPermission :perm="['menu:system:roles', 'sys:skill:grant']">
         <el-button type="primary" plain :icon="Key" @click="handleGoGrant">
-          前往角色授权
+          {{ t('system.role.title') }}
         </el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="loading" @click="refreshAuthorizedSkills">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="refreshAuthorizedSkills">{{ t('common.refresh') }}</el-button>
     </template>
 
     <SkillCatalogTab

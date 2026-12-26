@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, Search, View } from '@element-plus/icons-vue'
@@ -58,19 +59,20 @@ async function onExport(format: 'xlsx' | 'json') {
     exporting.value = false
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
   <CudxPage
-    title="登录日志"
+    :title="t('pages.audit.loginLogsTitle')"
     subtitle="记录用户登录成功/失败、主动登出与组织切换轨迹，支持防暴力破解异常告警与带水印合规导出"
   >
     <template #actions>
       <AuthPermission perm="audit:login:export">
-        <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">导出 Excel</el-button>
-        <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">{{ t('common.export') }} Excel</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('json')">{{ t('common.export') }} JSON</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

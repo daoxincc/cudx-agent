@@ -4,8 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.CudxBeanUtil;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.system.entity.SysPermissionEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
@@ -14,8 +16,12 @@ import com.cudx.cloud.system.mapper.SysPermissionMapper;
 import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
 import com.cudx.cloud.system.service.RolePermissionCacheService;
 import com.cudx.cloud.system.service.SystemMenuService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
@@ -48,22 +54,35 @@ public class SystemMenuServiceImpl implements SystemMenuService {
     private final SysPermissionMapper permissionMapper;
     private final SysRolePermissionMapper rolePermissionMapper;
     private final RolePermissionCacheService rolePermissionCacheService;
+    private final ObjectMapper objectMapper;
 
     /**
-     * 构造方法，注入权限表、角色权限关联表访问组件及权限缓存服务。
-     *
-     * @param permissionMapper           权限数据访问接口
-     * @param rolePermissionMapper       角色权限关联访问接口
-     * @param rolePermissionCacheService 角色权限缓存服务
+     * 兼容三参构造方法（便于单元测试直接实例化）。
      */
     public SystemMenuServiceImpl(
             SysPermissionMapper permissionMapper,
             SysRolePermissionMapper rolePermissionMapper,
             RolePermissionCacheService rolePermissionCacheService
     ) {
+        this(permissionMapper, rolePermissionMapper, rolePermissionCacheService, null);
+    }
+
+    /**
+     * Spring 自动装配构造方法，注入权限数据访问接口、缓存服务与 JSON 序列化器。
+     */
+    @Autowired
+    public SystemMenuServiceImpl(
+            SysPermissionMapper permissionMapper,
+            SysRolePermissionMapper rolePermissionMapper,
+            RolePermissionCacheService rolePermissionCacheService,
+            ObjectProvider<ObjectMapper> objectMapperProvider
+    ) {
         this.permissionMapper = permissionMapper;
         this.rolePermissionMapper = rolePermissionMapper;
         this.rolePermissionCacheService = rolePermissionCacheService;
+        this.objectMapper = objectMapperProvider != null && objectMapperProvider.getIfAvailable() != null
+                ? objectMapperProvider.getIfAvailable()
+                : JsonMapper.builder().build();
     }
 
     /**
@@ -93,7 +112,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
     @Override
     public List<MenuTreeNode> listFullMenuTree() {
         List<SysPermissionEntity> allRows = loadAllMenuRows();
-        return buildTree(allRows, true, Map.of());
+        return buildTree(allRows, true, Map.of(), false);
     }
 
     /**
@@ -152,7 +171,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         List<SysPermissionEntity> filtered = allRows.stream()
                 .filter(r -> visibleMenuCodes.contains(r.getPermCode()))
                 .toList();
-        return buildTree(filtered, false, buttonsByParent);
+        return buildTree(filtered, false, buttonsByParent, true);
     }
 
     /**
@@ -190,11 +209,13 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         }
 
         OffsetDateTime now = OffsetDateTime.now();
+        Map<String, String> cleanI18n = CudxLocaleSupport.sanitizeLabels(cmd.i18nLabels());
         SysPermissionEntity entity = new SysPermissionEntity();
         CudxBeanUtil.copyProperties(cmd, entity);
         entity.setId(UuidV7Util.nextId());
         entity.setPermCode(permCode);
         entity.setPermName(permName.trim());
+        entity.setI18nLabels(JsonSupport.toJson(objectMapper, cleanI18n, "{}"));
         entity.setPermType(permType);
         entity.setParentCode(pCode);
         entity.setRoutePath(resolvedLink.routePath());
@@ -228,6 +249,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
                 entity.getId(),
                 permCode,
                 entity.getPermName(),
+                cleanI18n,
                 permType,
                 pCode,
                 resolvedLink.routePath(),
@@ -270,10 +292,15 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         String iconName = cmd.icon() != null ? cmd.icon().trim() : "";
         ResolvedMenuLink resolvedLink = resolveMenuLink(permType, existing.getPermCode(), cmd);
 
+        Map<String, String> cleanI18n = cmd.i18nLabels() != null
+                ? CudxLocaleSupport.sanitizeLabels(cmd.i18nLabels())
+                : parseI18nLabels(existing.getI18nLabels());
+
         permissionMapper.update(
                 new LambdaUpdateWrapper<SysPermissionEntity>()
                         .eq(SysPermissionEntity::getId, id)
                         .set(SysPermissionEntity::getPermName, permName.trim())
+                        .set(SysPermissionEntity::getI18nLabels, JsonSupport.toJson(objectMapper, cleanI18n, "{}"))
                         .set(SysPermissionEntity::getPermType, permType)
                         .set(SysPermissionEntity::getParentCode, pCode)
                         .set(SysPermissionEntity::getRoutePath, resolvedLink.routePath())
@@ -290,6 +317,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
                 id,
                 existing.getPermCode(),
                 permName.trim(),
+                cleanI18n,
                 permType,
                 pCode,
                 resolvedLink.routePath(),
@@ -371,7 +399,8 @@ public class SystemMenuServiceImpl implements SystemMenuService {
     private List<MenuTreeNode> buildTree(
             List<SysPermissionEntity> rows,
             boolean includeButtonsAsChildren,
-            Map<String, List<String>> buttonsByParent
+            Map<String, List<String>> buttonsByParent,
+            boolean localizeLabel
     ) {
         Map<String, List<SysPermissionEntity>> childrenByParent = new LinkedHashMap<>();
         Set<String> presentCodes = new HashSet<>();
@@ -392,33 +421,34 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         }
         List<MenuTreeNode> result = new ArrayList<>();
         for (SysPermissionEntity root : roots) {
-            result.add(toTreeNode(root, childrenByParent, buttonsByParent));
+            result.add(toTreeNode(root, childrenByParent, buttonsByParent, localizeLabel));
         }
         return result;
     }
 
     /**
      * 递归将单个权限实体转换为菜单树节点。
-     *
-     * @param row              当前权限实体
-     * @param childrenByParent 按父级编码分组的子节点实体映射
-     * @param buttonsByParent  按父级编码分组的按钮权限编码映射
-     * @return 菜单树节点
      */
     private MenuTreeNode toTreeNode(
             SysPermissionEntity row,
             Map<String, List<SysPermissionEntity>> childrenByParent,
-            Map<String, List<String>> buttonsByParent
+            Map<String, List<String>> buttonsByParent,
+            boolean localizeLabel
     ) {
         List<MenuTreeNode> children = new ArrayList<>();
         for (SysPermissionEntity child : childrenByParent.getOrDefault(row.getPermCode(), List.of())) {
-            children.add(toTreeNode(child, childrenByParent, buttonsByParent));
+            children.add(toTreeNode(child, childrenByParent, buttonsByParent, localizeLabel));
         }
         List<String> buttons = buttonsByParent.getOrDefault(row.getPermCode(), List.of());
+        Map<String, String> i18nLabels = parseI18nLabels(row.getI18nLabels());
+        String displayName = localizeLabel
+                ? CudxLocaleSupport.resolveLabel(row.getPermName(), i18nLabels)
+                : row.getPermName();
         return new MenuTreeNode(
                 row.getId(),
                 row.getPermCode(),
-                row.getPermName(),
+                displayName,
+                i18nLabels,
                 row.getPermType(),
                 row.getParentCode() != null ? row.getParentCode() : "",
                 row.getRoutePath() != null ? row.getRoutePath() : "",
@@ -432,6 +462,23 @@ public class SystemMenuServiceImpl implements SystemMenuService {
                 buttons,
                 children
         );
+    }
+
+    private Map<String, String> parseI18nLabels(String rawJson) {
+        Map<String, Object> map = JsonSupport.readMap(objectMapper, rawJson);
+        if (map.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                String val = String.valueOf(entry.getValue()).trim();
+                if (!val.isEmpty()) {
+                    result.put(entry.getKey().trim(), val);
+                }
+            }
+        }
+        return result;
     }
 
     private record ResolvedMenuLink(String linkType, String linkUrl, String routePath, String component) {}

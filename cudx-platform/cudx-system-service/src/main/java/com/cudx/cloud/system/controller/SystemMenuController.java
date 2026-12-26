@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -55,6 +56,7 @@ public class SystemMenuController {
     public record SaveMenuRequest(
             String permCode,
             String permName,
+            Map<String, String> i18nLabels,
             String permType,
             String parentCode,
             String routePath,
@@ -117,7 +119,7 @@ public class SystemMenuController {
      */
     private SystemMenuService.SaveMenuCommand toSaveMenuCommand(SaveMenuRequest req) {
         return new SystemMenuService.SaveMenuCommand(
-                req.permCode(), req.permName(), req.permType(), req.parentCode(),
+                req.permCode(), req.permName(), req.i18nLabels(), req.permType(), req.parentCode(),
                 req.routePath(), req.component(), req.linkType(), req.linkUrl(), req.icon(),
                 req.visible() == null || req.visible(),
                 req.status(), req.sortOrder() != null ? req.sortOrder() : 0

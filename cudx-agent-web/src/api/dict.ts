@@ -34,6 +34,7 @@ export interface DictItemEntity {
   tenantId: string
   dictCode: string
   itemLabel: string
+  i18nLabels?: Record<string, string> | string | null
   itemValue: string
   tagType: '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' | string
   cssClass: string
@@ -49,6 +50,7 @@ export interface DictItemEntity {
 
 export interface DictItemSavePayload {
   itemLabel: string
+  i18nLabels?: Record<string, string>
   itemValue: string
   tagType: string
   cssClass: string

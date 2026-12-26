@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Key } from '@element-plus/icons-vue'
@@ -62,16 +63,17 @@ async function handleDeleteRole(role: RoleItem) {
   }
 }
 
+const { t } = useI18n()
 onMounted(loadPermissions)
 </script>
 
 <template>
-  <CudxPage title="角色授权" subtitle="维护角色及其可访问的动态菜单、按钮权限与 Agent 技能白名单">
+  <CudxPage :title="t('system.role.title')" :subtitle="t('system.role.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:role:create">
-        <el-button type="primary" @click="roleFormRef?.openCreate()">+ 新增角色</el-button>
+        <el-button type="primary" @click="roleFormRef?.openCreate()">+ {{ t('system.role.create') }}</el-button>
       </AuthPermission>
-      <el-button :loading="tableRef?.loading" @click="handleRefresh">刷新</el-button>
+      <el-button :loading="tableRef?.loading" @click="handleRefresh">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

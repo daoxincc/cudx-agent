@@ -6,6 +6,7 @@ export interface MenuTreeNode {
   id: string
   permCode: string
   permName: string
+  i18nLabels?: Record<string, string>
   permType: 'DIR' | 'MENU' | 'BUTTON'
   parentCode: string
   routePath: string

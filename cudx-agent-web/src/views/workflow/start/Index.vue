@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Promotion, Refresh } from '@element-plus/icons-vue'
@@ -28,17 +29,18 @@ function handleStarted() {
   router.push('/workflow/tasks')
 }
 
+const { t } = useI18n()
 onMounted(loadPublished)
 </script>
 
 <template>
   <CudxPage
     scrollable
-    title="发起流程"
+    :title="t('pages.workflow.startTitle')"
     subtitle="选择已发布的企业审批流或 AI 智能编排流程，填写表单后一键提交运行"
   >
     <template #actions>
-      <el-button :icon="Refresh" :loading="loading" @click="loadPublished">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadPublished">{{ t('common.refresh') }}</el-button>
     </template>
 
     <div v-loading="loading" class="flow-card-grid">

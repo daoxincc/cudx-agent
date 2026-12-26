@@ -9,8 +9,10 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.system.dto.DictItemSaveRequest;
 import com.cudx.cloud.system.dto.DictTypeQuery;
@@ -267,6 +269,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         entity.setTenantId(tenantId);
         entity.setDictCode(code);
         entity.setItemLabel(request.getItemLabel().trim());
+        entity.setI18nLabels(JsonSupport.toJson(objectMapper,
+                CudxLocaleSupport.sanitizeLabels(request.getI18nLabels()), "{}"));
         entity.setItemValue(itemValue);
         entity.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
         entity.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
@@ -313,6 +317,10 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
 
         existing.setItemLabel(request.getItemLabel().trim());
+        if (request.getI18nLabels() != null) {
+            existing.setI18nLabels(JsonSupport.toJson(objectMapper,
+                    CudxLocaleSupport.sanitizeLabels(request.getI18nLabels()), "{}"));
+        }
         existing.setItemValue(newValue);
         existing.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
         existing.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
@@ -348,12 +356,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
         String resolvedTenant = StringUtils.hasText(tenantId) ? tenantId.trim() : currentTenant();
         String code = dictCode.trim();
-        List<DictItemVO> cached = readCache(resolvedTenant, code);
+        String localeTag = CudxLocaleSupport.currentLanguageTag();
+        List<DictItemVO> cached = readCache(resolvedTenant, localeTag, code);
         if (cached != null) {
             return cached;
         }
-        List<DictItemVO> loaded = loadActiveItemsFromDb(resolvedTenant, code);
-        writeCache(resolvedTenant, code, loaded);
+        List<DictItemVO> loaded = loadActiveItemsFromDb(resolvedTenant, code, localeTag);
+        writeCache(resolvedTenant, localeTag, code, loaded);
         return loaded;
     }
 
@@ -402,14 +411,15 @@ public class SystemDictServiceImpl implements SystemDictService {
                 new LambdaQueryWrapper<SysDictTypeEntity>()
                         .eq(SysDictTypeEntity::getTenantId, tenantId)
                         .eq(SysDictTypeEntity::getStatus, EnableStatus.ACTIVE.name()));
+        String localeTag = CudxLocaleSupport.currentLanguageTag();
         for (SysDictTypeEntity type : activeTypes) {
-            List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode());
-            writeCache(tenantId, type.getDictCode(), items);
+            List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode(), localeTag);
+            writeCache(tenantId, localeTag, type.getDictCode(), items);
         }
         return activeTypes.size();
     }
 
-    private List<DictItemVO> loadActiveItemsFromDb(String tenantId, String dictCode) {
+    private List<DictItemVO> loadActiveItemsFromDb(String tenantId, String dictCode, String localeTag) {
         SysDictTypeEntity type = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
                 .eq(SysDictTypeEntity::getDictCode, dictCode));
@@ -424,15 +434,34 @@ public class SystemDictServiceImpl implements SystemDictService {
                 .orderByAsc(SysDictItemEntity::getCreatedAt));
         List<DictItemVO> result = new ArrayList<>(items.size());
         for (SysDictItemEntity item : items) {
+            String localizedLabel = CudxLocaleSupport.resolveLabel(
+                    item.getItemLabel(), parseI18nLabels(item.getI18nLabels()), localeTag);
             result.add(new DictItemVO(
                     item.getDictCode(),
-                    item.getItemLabel(),
+                    localizedLabel,
                     item.getItemValue(),
                     item.getTagType() != null ? item.getTagType() : "",
                     item.getCssClass() != null ? item.getCssClass() : "",
                     Boolean.TRUE.equals(item.getDefaultItem()),
                     item.getSortOrder() != null ? item.getSortOrder() : 0
             ));
+        }
+        return result;
+    }
+
+    private Map<String, String> parseI18nLabels(String rawJson) {
+        Map<String, Object> raw = JsonSupport.readMap(objectMapper, rawJson);
+        if (raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                String v = String.valueOf(entry.getValue()).trim();
+                if (!v.isEmpty()) {
+                    result.put(entry.getKey().trim(), v);
+                }
+            }
         }
         return result;
     }
@@ -490,13 +519,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         );
     }
 
-    private List<DictItemVO> readCache(String tenantId, String dictCode) {
+    private List<DictItemVO> readCache(String tenantId, String localeTag, String dictCode) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
             return null;
         }
         try {
-            String raw = redis.opsForValue().get(cacheKey(tenantId, dictCode));
+            String raw = redis.opsForValue().get(cacheKey(tenantId, localeTag, dictCode));
             if (raw == null) {
                 return null;
             }
@@ -507,14 +536,14 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
     }
 
-    private void writeCache(String tenantId, String dictCode, List<DictItemVO> items) {
+    private void writeCache(String tenantId, String localeTag, String dictCode, List<DictItemVO> items) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
             return;
         }
         try {
             String json = objectMapper.writeValueAsString(items != null ? items : List.of());
-            redis.opsForValue().set(cacheKey(tenantId, dictCode), json, CACHE_TTL);
+            redis.opsForValue().set(cacheKey(tenantId, localeTag, dictCode), json, CACHE_TTL);
         } catch (Exception ex) {
             log.warn("Failed to write dict cache for {}: {}", dictCode, ex.getMessage());
         }
@@ -526,14 +555,25 @@ public class SystemDictServiceImpl implements SystemDictService {
             return;
         }
         try {
-            redis.delete(cacheKey(tenantId, dictCode));
+            ScanOptions scanOptions = ScanOptions.scanOptions()
+                    .match(CACHE_KEY_PREFIX + tenantId + ":*:" + dictCode)
+                    .count(100)
+                    .build();
+            List<String> keysToDelete = new ArrayList<>();
+            keysToDelete.add(CACHE_KEY_PREFIX + tenantId + ":" + dictCode);
+            try (Cursor<String> cursor = redis.scan(scanOptions)) {
+                while (cursor.hasNext()) {
+                    keysToDelete.add(cursor.next());
+                }
+            }
+            redis.delete(keysToDelete);
         } catch (Exception ex) {
             log.warn("Failed to evict dict cache for {}: {}", dictCode, ex.getMessage());
         }
     }
 
-    private String cacheKey(String tenantId, String dictCode) {
-        return CACHE_KEY_PREFIX + tenantId + ":" + dictCode;
+    private String cacheKey(String tenantId, String localeTag, String dictCode) {
+        return CACHE_KEY_PREFIX + tenantId + ":" + localeTag + ":" + dictCode;
     }
 
     private String normalizeCode(String code) {

@@ -21,6 +21,7 @@ import {
   resolveErrorKind,
   resolveHttpErrorMessage
 } from '@/api/errorHandler'
+import { getCurrentLocale } from '@/locales'
 
 export {
   ENCRYPT_FIELDS_HEADER,
@@ -169,7 +170,9 @@ async function tryRefreshOAuth2Token(): Promise<string | null> {
 }
 
 export function buildAuthHeaders(extra?: HeadersInit): Record<string, string> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = {
+    'Accept-Language': getCurrentLocale()
+  }
   const token = getAccessToken()
   if (token) {
     headers.Authorization = `Bearer ${token}`
@@ -235,6 +238,9 @@ httpClient.interceptors.request.use(async (rawConfig) => {
   const token = getAccessToken()
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`)
+  }
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', getCurrentLocale())
   }
 
   const rawEncryptFields = headers.get(ENCRYPT_FIELDS_HEADER)

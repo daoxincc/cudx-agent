@@ -7,6 +7,7 @@ import { showApiError } from '@/utils/http'
 import { VIEW_COMPONENT_OPTIONS } from '@/router/viewComponentMap'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
+import BizI18nLabelsInput from '@/components/BizI18nLabelsInput.vue'
 
 const props = defineProps<{
   menuTree: MenuTreeNode[]
@@ -24,6 +25,7 @@ const form = reactive({
   id: '',
   permCode: '',
   permName: '',
+  i18nLabels: {} as Record<string, string>,
   permType: 'MENU' as 'DIR' | 'MENU' | 'BUTTON',
   parentCode: '',
   linkType: 'INTERNAL' as MenuLinkType,
@@ -86,6 +88,7 @@ function openCreate(parent?: MenuTreeNode) {
   form.id = ''
   form.permCode = ''
   form.permName = ''
+  form.i18nLabels = {}
   form.linkType = 'INTERNAL'
   form.linkUrl = ''
   if (!parent) {
@@ -120,6 +123,7 @@ function openEdit(row: MenuTreeNode) {
   form.id = row.id
   form.permCode = row.permCode
   form.permName = row.permName
+  form.i18nLabels = { ...(row.i18nLabels || {}) }
   form.permType = row.permType
   form.parentCode = row.parentCode || ''
   form.linkType = row.linkType || 'INTERNAL'
@@ -172,6 +176,7 @@ async function handleSubmit() {
       await systemApi.createMenu({
         permCode: form.permCode.trim(),
         permName: form.permName.trim(),
+        i18nLabels: { ...form.i18nLabels },
         permType: form.permType,
         parentCode: form.parentCode,
         routePath: effectiveRoutePath,
@@ -187,6 +192,7 @@ async function handleSubmit() {
     } else {
       await systemApi.updateMenu(form.id, {
         permName: form.permName.trim(),
+        i18nLabels: { ...form.i18nLabels },
         permType: form.permType,
         parentCode: form.parentCode,
         routePath: effectiveRoutePath,
@@ -230,6 +236,7 @@ defineExpose({ openCreate, openEdit })
       <el-form-item label="名称" required>
         <el-input v-model="form.permName" placeholder="如 审计日志 / 导出报表" />
       </el-form-item>
+      <BizI18nLabelsInput v-model="form.i18nLabels" label-width="110px" />
       <el-form-item label="权限标识" required>
         <el-input
           v-model="form.permCode"

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Check, CopyDocument } from '@element-plus/icons-vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { i18n } from '@/locales'
 
 defineOptions({ name: 'CudxCodeBlock' })
 
@@ -27,7 +28,7 @@ const props = withDefaults(
   {
     title: '',
     formatJson: false,
-    emptyText: '（空）',
+    emptyText: '',
     copyable: true,
     copyLabel: '',
     maxHeight: '240px',
@@ -36,6 +37,7 @@ const props = withDefaults(
 )
 
 const { copied, copy } = useClipboard()
+const resolvedEmptyText = computed(() => props.emptyText || i18n.global.t('common.emptyParen'))
 
 const formattedText = computed(() => {
   const val = props.content
@@ -82,7 +84,7 @@ async function handleCopy() {
         :icon="copied ? Check : CopyDocument"
         @click="handleCopy"
       >
-        {{ copied ? '已复制' : '复制' }}
+        {{ copied ? i18n.global.t('common.copied') : i18n.global.t('common.copy') }}
       </el-button>
     </div>
 
@@ -90,7 +92,7 @@ async function handleCopy() {
       class="cudx-code-block__pre"
       :class="{ 'is-wrap': wrap, 'is-empty': !hasContent }"
       :style="{ maxHeight }"
-    >{{ hasContent ? formattedText : emptyText }}</pre>
+    >{{ hasContent ? formattedText : resolvedEmptyText }}</pre>
   </div>
 </template>
 

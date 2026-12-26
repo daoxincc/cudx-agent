@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { authApi } from '@/api/auth'
 import { setAccessToken, setRefreshToken } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
+import BizLocaleSwitcher from '@/components/BizLocaleSwitcher.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const { t } = useI18n()
 
 const form = reactive({
   username: '',
@@ -20,7 +23,7 @@ const errorMsg = ref('')
 async function handleLogin() {
   errorMsg.value = ''
   if (!form.username.trim() || !form.password) {
-    errorMsg.value = '请输入用户名和密码'
+    errorMsg.value = t('auth.credentialsRequired')
     return
   }
   loading.value = true
@@ -31,10 +34,10 @@ async function handleLogin() {
     authStore.setUserSession(result.user)
     const firstPath = registerDynamicRoutes(result.user.menus || [])
     authStore.markRoutesLoaded(true)
-    ElMessage.success(`欢迎回来，${result.user.nickname}`)
+    ElMessage.success(t('auth.welcomeBack', { name: result.user.nickname }))
     await router.replace(firstPath)
   } catch (err: any) {
-    errorMsg.value = err?.message || '登录失败，请检查账号或密码'
+    errorMsg.value = err?.message || t('auth.loginFailed')
   } finally {
     loading.value = false
   }
@@ -50,51 +53,54 @@ function fillDemo(username: string, password: string) {
 <template>
   <div class="login-page">
     <div class="login-card">
+      <div class="login-lang-bar">
+        <BizLocaleSwitcher :compact="false" />
+      </div>
       <div class="login-header">
         <div class="login-logo">CUDX</div>
-        <h1 class="login-title">自主 Agent 工作台</h1>
-        <p class="login-subtitle">请使用系统账号登录，系统将按角色权限自动隔离技能与功能范围</p>
+        <h1 class="login-title">{{ t('auth.title') }}</h1>
+        <p class="login-subtitle">{{ t('auth.subtitle') }}</p>
       </div>
 
       <el-alert v-if="errorMsg" :title="errorMsg" type="error" show-icon :closable="false" style="margin-bottom: 16px" />
 
       <el-form :model="form" label-position="top" @submit.prevent="handleLogin">
-        <el-form-item label="用户名">
+        <el-form-item :label="t('auth.username')">
           <el-input
             v-model="form.username"
-            placeholder="请输入用户名（如 admin / dev / guest）"
+            :placeholder="t('auth.usernamePlaceholder')"
             size="large"
             autocomplete="username"
             @keyup.enter="handleLogin"
           />
         </el-form-item>
-        <el-form-item label="密码">
+        <el-form-item :label="t('auth.password')">
           <el-input
             v-model="form.password"
             type="password"
             show-password
-            placeholder="请输入密码"
+            :placeholder="t('auth.passwordPlaceholder')"
             size="large"
             autocomplete="current-password"
             @keyup.enter="handleLogin"
           />
         </el-form-item>
         <el-button type="primary" size="large" :loading="loading" style="width: 100%; margin-top: 8px" @click="handleLogin">
-          登录
+          {{ t('auth.loginBtn') }}
         </el-button>
       </el-form>
 
       <div class="demo-box">
-        <div class="demo-title">初始演示账号（点击快速填充）</div>
+        <div class="demo-title">{{ t('auth.demoTitle') }}</div>
         <div class="demo-accounts">
           <button type="button" class="demo-pill" @click="fillDemo('admin', 'admin123')">
-            <strong>admin</strong> / admin123 · 管理员
+            <strong>admin</strong> / admin123 · {{ t('auth.roleAdmin') }}
           </button>
           <button type="button" class="demo-pill" @click="fillDemo('dev', 'dev123')">
-            <strong>dev</strong> / dev123 · 研发
+            <strong>dev</strong> / dev123 · {{ t('auth.roleDev') }}
           </button>
           <button type="button" class="demo-pill" @click="fillDemo('guest', 'guest123')">
-            <strong>guest</strong> / guest123 · 访客
+            <strong>guest</strong> / guest123 · {{ t('auth.roleGuest') }}
           </button>
         </div>
       </div>
@@ -103,6 +109,12 @@ function fillDemo(username: string, password: string) {
 </template>
 
 <style scoped>
+.login-lang-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
 .login-page {
   flex: 1;
   width: 100%;

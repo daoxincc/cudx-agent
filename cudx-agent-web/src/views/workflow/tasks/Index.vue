@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, CircleClose, Finished, Refresh, View } from '@element-plus/icons-vue'
@@ -105,13 +106,14 @@ async function handleWithdraw(row: WorkflowInstance) {
     }
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="我的待办" subtitle="统一办理待我审批的任务、回顾已办记录并跟踪我发起的工作流进度">
+  <CudxPage :title="t('pages.workflow.tasksTitle')" subtitle="统一办理待我审批的任务、回顾已办记录并跟踪我发起的工作流进度">
     <template #actions>
       <el-button v-if="activeTab === 'CC'" :icon="Finished" @click="handleMarkAllCcRead">全部已读</el-button>
-      <el-button :icon="Refresh" @click="reloadActive">刷新</el-button>
+      <el-button :icon="Refresh" @click="reloadActive">{{ t('common.refresh') }}</el-button>
     </template>
 
     <div class="tasks-tabs-wrap">

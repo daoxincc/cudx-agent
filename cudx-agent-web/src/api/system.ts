@@ -172,6 +172,7 @@ export const systemApi = {
   createMenu: (body: {
     permCode: string
     permName: string
+    i18nLabels?: Record<string, string>
     permType: 'DIR' | 'MENU' | 'BUTTON'
     parentCode?: string
     routePath?: string
@@ -187,6 +188,7 @@ export const systemApi = {
     id: string,
     body: {
       permName: string
+      i18nLabels?: Record<string, string>
       permType: 'DIR' | 'MENU' | 'BUTTON'
       parentCode?: string
       routePath?: string

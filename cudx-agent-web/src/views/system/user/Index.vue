@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit } from '@element-plus/icons-vue'
@@ -76,15 +77,16 @@ onMounted(async () => {
   roles.value = roleList
   orgTree.value = orgs
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="用户管理" subtitle="维护平台登录账号、状态、密码重置与用户角色绑定">
+  <CudxPage :title="t('system.user.title')" :subtitle="t('system.user.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:user:create">
-        <el-button type="primary" @click="formRef?.openCreate()">+ 新增用户</el-button>
+        <el-button type="primary" @click="formRef?.openCreate()">+ {{ t('system.user.create') }}</el-button>
       </AuthPermission>
-      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

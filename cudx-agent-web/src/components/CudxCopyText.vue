@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Check, CopyDocument } from '@element-plus/icons-vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { i18n } from '@/locales'
 
 defineOptions({ name: 'CudxCopyText' })
 
@@ -120,7 +121,10 @@ function handleClick() {
       {{ text }}
     </span>
 
-    <el-tooltip :content="copied ? '已复制' : `复制${label}`" placement="top">
+    <el-tooltip
+      :content="copied ? i18n.global.t('common.copied') : i18n.global.t('common.copyWithLabel', { label })"
+      placement="top"
+    >
       <el-button
         link
         size="small"
@@ -129,7 +133,7 @@ function handleClick() {
         class="cudx-copy-text__btn"
         @click.stop="handleCopy"
       >
-        <template v-if="showButtonText">{{ copied ? '已复制' : '复制' }}</template>
+        <template v-if="showButtonText">{{ copied ? i18n.global.t('common.copied') : i18n.global.t('common.copy') }}</template>
       </el-button>
     </el-tooltip>
   </span>

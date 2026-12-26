@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -124,20 +125,23 @@ async function onRefreshCache() {
     refreshingCache.value = false
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="字典管理" subtitle="统一维护平台业务枚举字典与数据项，自动同步缓存并驱动全局字典组件">
+  <CudxPage :title="t('system.dict.title')" :subtitle="t('system.dict.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:dict:refresh">
-        <el-button :icon="Refresh" :loading="refreshingCache" @click="onRefreshCache">刷新缓存</el-button>
+        <el-button :icon="Refresh" :loading="refreshingCache" @click="onRefreshCache">
+          {{ t('system.dict.refreshCache') }}
+        </el-button>
       </AuthPermission>
       <el-button
         :icon="Refresh"
         :loading="typePaneRef?.loading || itemPaneRef?.loading"
         @click="typePaneRef?.reload()"
       >
-        刷新列表
+        {{ t('common.refresh') }}
       </el-button>
     </template>
 

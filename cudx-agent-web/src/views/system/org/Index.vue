@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
@@ -57,18 +58,16 @@ async function handleDelete(row: OrgTreeNode) {
     }
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage
-    title="组织机构"
-    subtitle="维护企业多级组织架构，自动记录并级联维护从一级根节点到父级的层级路径"
-  >
+  <CudxPage :title="t('system.org.title')" :subtitle="t('system.org.subtitle')">
     <template #actions>
       <AuthPermission perm="sys:org:create">
-        <el-button type="primary" @click="formRef?.openCreate()">+ 新增机构</el-button>
+        <el-button type="primary" @click="formRef?.openCreate()">+ {{ t('system.org.create') }}</el-button>
       </AuthPermission>
-      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

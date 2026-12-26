@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Delete, Edit, Plus, Refresh, Star } from '@element-plus/icons-vue'
@@ -126,16 +127,17 @@ function formatPrice(row: ModelDefinition) {
   return `${inP} / ${outP} ${row.currency || 'CNY'}`
 }
 
+const { t } = useI18n()
 onMounted(loadData)
 </script>
 
 <template>
-  <CudxPage scrollable title="模型与供应商治理">
+  <CudxPage scrollable :title="t('pages.model.title')" :subtitle="t('pages.model.subtitle')">
     <template #actions>
       <AuthPermission perm="model:manage">
-        <el-button type="primary" :icon="Plus" @click="providerFormRef?.openCreate()">新增供应商</el-button>
+        <el-button type="primary" :icon="Plus" @click="providerFormRef?.openCreate()">{{ t('common.create') }}</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadData">{{ t('common.refresh') }}</el-button>
     </template>
 
     <section class="model-section">

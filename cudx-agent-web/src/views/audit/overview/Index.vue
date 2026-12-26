@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/date'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -87,11 +88,12 @@ function jumpToTrace(traceId?: string | null) {
   router.push({ path: '/audit/agent-traces', query: { traceId } })
 }
 
+const { t } = useI18n()
 onMounted(loadAll)
 </script>
 
 <template>
-  <CudxPage title="审计概览与治理看板">
+  <CudxPage :title="t('pages.audit.overviewTitle')">
     <template #subtitle>
       Append-Only 不可篡改审计 · 实时异常告警 · 冷热分离归档（热数据保留 {{ stats?.hotRetentionDays ?? 90 }} 天）
     </template>

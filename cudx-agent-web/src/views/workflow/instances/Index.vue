@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleClose, Refresh, RefreshRight, View } from '@element-plus/icons-vue'
@@ -61,12 +62,13 @@ async function handleTerminate(row: WorkflowInstance) {
     }
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="流程监控" subtitle="全局监控所有运行中与历史工作流实例，查看 AI 节点执行输出与审批轨迹">
+  <CudxPage :title="t('pages.workflow.instancesTitle')" subtitle="全局监控所有运行中与历史工作流实例，查看 AI 节点执行输出与审批轨迹">
     <template #actions>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

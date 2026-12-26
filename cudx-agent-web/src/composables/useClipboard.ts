@@ -1,6 +1,7 @@
 import { readonly, toValue, type MaybeRefOrGetter } from 'vue'
 import { useClipboard as useVueUseClipboard } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
+import { i18n } from '@/locales'
 
 export interface UseClipboardOptions {
   /** 复制成功状态持续时长（毫秒），默认 1500 */
@@ -11,7 +12,7 @@ export interface UseClipboardOptions {
 
 /**
  * 基于 @vueuse/core useClipboard 的业务剪贴板封装：
- * 统一开启非 HTTPS 降级（legacy）、过滤空值/N/A，并提供一致的中文提示。
+ * 统一开启非 HTTPS 降级（legacy）、过滤空值/N/A，并提供多语言一致提示。
  */
 export function useClipboard(options: UseClipboardOptions = {}) {
   const { copiedDuration = 1500, notify = true } = options
@@ -22,14 +23,15 @@ export function useClipboard(options: UseClipboardOptions = {}) {
 
   async function copy(
     source: MaybeRefOrGetter<string | null | undefined>,
-    label = '内容'
+    label?: string
   ): Promise<boolean> {
     const raw = toValue(source)
     if (!raw || raw === 'N/A') return false
+    const effectiveLabel = label || i18n.global.t('common.content')
 
     if (!isSupported.value) {
       if (notify) {
-        ElMessage.warning('当前浏览器不支持自动复制，请手动选中复制')
+        ElMessage.warning(i18n.global.t('common.copyUnsupported'))
       }
       return false
     }
@@ -37,12 +39,12 @@ export function useClipboard(options: UseClipboardOptions = {}) {
     try {
       await rawCopy(raw)
       if (notify) {
-        ElMessage.success(`已复制${label}`)
+        ElMessage.success(i18n.global.t('common.copiedWithLabel', { label: effectiveLabel }))
       }
       return true
     } catch {
       if (notify) {
-        ElMessage.warning('当前浏览器不支持自动复制，请手动选中复制')
+        ElMessage.warning(i18n.global.t('common.copyUnsupported'))
       }
       return false
     }

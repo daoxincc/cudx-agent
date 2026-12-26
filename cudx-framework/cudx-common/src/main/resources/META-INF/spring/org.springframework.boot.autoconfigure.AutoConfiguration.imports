@@ -7,3 +7,4 @@ com.cudx.cloud.common.config.ServiceClientConfig
 com.cudx.cloud.common.config.CudxTimeZoneAutoConfiguration
 com.cudx.cloud.common.config.CudxAuditSanitizerAutoConfiguration
 com.cudx.cloud.common.config.UserContextPropagationAutoConfiguration
+com.cudx.cloud.common.i18n.CudxI18nAutoConfiguration

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, RefreshRight, View } from '@element-plus/icons-vue'
@@ -70,15 +71,13 @@ async function handleRetry(row: IntegrationInvokeLog) {
     retryingId.value = null
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage
-    title="接口调用日志"
-    subtitle="集中审计外部 REST / SOAP 接口的出站请求报文（自动脱敏）、响应耗时与异常重放"
-  >
+  <CudxPage :title="t('system.integration.logsTitle')" :subtitle="t('system.integration.subtitle')">
     <template #actions>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

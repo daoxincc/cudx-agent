@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/date'
 import { reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -62,16 +63,17 @@ async function onExport(format: 'xlsx' | 'json') {
   }
 }
 
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="Agent 审计轨迹" subtitle="按会话、轮次与步骤追踪推理过程、工具/MCP 调用、Token 成本、风险分级与安全护栏拦截">
+  <CudxPage :title="t('pages.audit.agentTracesTitle')" subtitle="按会话、轮次与步骤追踪推理过程、工具/MCP 调用、Token 成本、风险分级与安全护栏拦截">
     <template #actions>
       <AuthPermission perm="audit:export">
-        <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">导出 Excel</el-button>
-        <el-button :icon="Download" :loading="exporting" @click="onExport('json')">导出 JSON</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">{{ t('common.export') }} Excel</el-button>
+        <el-button :icon="Download" :loading="exporting" @click="onExport('json')">{{ t('common.export') }} JSON</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

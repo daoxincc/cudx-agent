@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/date'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -99,15 +100,16 @@ function jumpToLogs(row: JobInfoItem) {
 onMounted(() => {
   loadExecutors()
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="定时任务列表" subtitle="统一管理平台分布式定时任务，支持 Cron/固定频率/一次性调度、动态执行器路由与失败告警">
+  <CudxPage :title="t('pages.jobs.listTitle')" subtitle="统一管理平台分布式定时任务，支持 Cron/固定频率/一次性调度、动态执行器路由与失败告警">
     <template #actions>
       <AuthPermission perm="job:info:create">
-        <el-button type="primary" :icon="Plus" @click="formDrawerRef?.openCreate()">新增任务</el-button>
+        <el-button type="primary" :icon="Plus" @click="formDrawerRef?.openCreate()">{{ t('common.create') }}</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

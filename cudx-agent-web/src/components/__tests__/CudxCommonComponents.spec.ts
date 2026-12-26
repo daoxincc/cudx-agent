@@ -4,6 +4,7 @@ import ElementPlus from 'element-plus'
 import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
+import { i18n } from '@/locales'
 
 describe('Cudx common components', () => {
   const execCommandMock = vi.fn().mockReturnValue(true)
@@ -36,7 +37,7 @@ describe('Cudx common components', () => {
 
     await wrapper.find('button').trigger('click')
     await flushPromises()
-    expect(wrapper.find('button').text()).toContain('已复制')
+    expect(wrapper.find('button').text()).toContain(i18n.global.t('common.copied'))
   })
 
   it('CudxCodeBlock renders empty placeholder without copy button when empty', () => {

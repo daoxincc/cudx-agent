@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
@@ -155,15 +156,13 @@ function handleRefresh() {
 onMounted(() => {
   void loadSystems()
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage
-    title="外部接口管理"
-    subtitle="统一维护外部系统连接器（加密鉴权与令牌自动刷新）及多协议接口定义（REST / SOAP 1.1 / SOAP 1.2）"
-  >
+  <CudxPage :title="t('system.integration.title')" :subtitle="t('system.integration.subtitle')">
     <template #actions>
-      <el-button :icon="Refresh" @click="handleRefresh">刷新</el-button>
+      <el-button :icon="Refresh" @click="handleRefresh">{{ t('common.refresh') }}</el-button>
       <AuthPermission perm="integration:system:manage">
         <el-button :icon="Plus" @click="systemFormRef?.openCreate()">新建外部系统</el-button>
       </AuthPermission>

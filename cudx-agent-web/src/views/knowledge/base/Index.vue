@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
@@ -209,17 +210,15 @@ onMounted(async () => {
     showApiError(e, '加载知识库失败')
   }
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage
-    title="知识库管理"
-    subtitle="私有化文档结构化解析建索、分层切块策略管理与多路混合检索调试"
-  >
+  <CudxPage :title="t('pages.kb.title')" :subtitle="t('pages.kb.subtitle')">
     <template #actions>
-      <el-button :icon="Refresh" @click="handleRefreshAll">刷新</el-button>
+      <el-button :icon="Refresh" @click="handleRefreshAll">{{ t('common.refresh') }}</el-button>
       <AuthPermission :perm="['kb:create', 'kb:manage']">
-        <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">新建知识库</el-button>
+        <el-button type="primary" :icon="Plus" @click="kbFormRef?.openCreate()">{{ t('common.create') }}</el-button>
       </AuthPermission>
     </template>
 

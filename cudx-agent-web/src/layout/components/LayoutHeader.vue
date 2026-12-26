@@ -8,8 +8,10 @@ import { getRefreshToken, setAccessToken, setRefreshToken, showApiError } from '
 import { useAuthStore } from '@/stores/auth'
 import { useChatDrawerStore } from '@/stores/chatDrawer'
 import { registerDynamicRoutes, resetDynamicRoutes } from '@/router'
+import { useI18n } from 'vue-i18n'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizNotifyBell from '@/components/BizNotifyBell.vue'
+import BizLocaleSwitcher from '@/components/BizLocaleSwitcher.vue'
 
 defineProps<{
   collapsed: boolean
@@ -22,6 +24,7 @@ const emit = defineEmits<{
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const { t } = useI18n()
 
 const switchingOrg = ref(false)
 const currentUser = computed(() => authStore.currentUser)
@@ -29,7 +32,7 @@ const availableOrgs = computed<OrgIdentitySummary[]>(() => authStore.availableOr
 
 const currentBreadcrumbs = computed<string[]>(() => {
   const list = route.meta?.breadcrumbs
-  return Array.isArray(list) && list.length > 0 ? (list as string[]) : ['工作台']
+  return Array.isArray(list) && list.length > 0 ? (list as string[]) : [t('layout.workspace')]
 })
 
 const pwdDialogVisible = ref(false)
@@ -49,21 +52,21 @@ function handleUserDropdown(command: string) {
 
 async function handleChangePassword() {
   if (!pwdForm.oldPassword || !pwdForm.newPassword) {
-    return ElMessage.warning('请填写原密码与新密码')
+    return ElMessage.warning(t('layout.passwordRequired'))
   }
   if (pwdForm.newPassword.length < 6) {
-    return ElMessage.warning('新密码长度不能少于 6 位')
+    return ElMessage.warning(t('layout.passwordMinLength'))
   }
   if (pwdForm.newPassword !== pwdForm.confirmPassword) {
-    return ElMessage.warning('两次输入的新密码不一致')
+    return ElMessage.warning(t('layout.passwordMismatch'))
   }
   pwdSubmitting.value = true
   try {
     await authApi.changePassword(pwdForm.oldPassword, pwdForm.newPassword)
     pwdDialogVisible.value = false
-    ElMessage.success('密码修改成功')
+    ElMessage.success(t('layout.passwordChanged'))
   } catch (err: any) {
-    showApiError(err, '修改密码失败')
+    showApiError(err, t('layout.passwordChangeFailed'))
   } finally {
     pwdSubmitting.value = false
   }
@@ -90,9 +93,9 @@ async function handleSwitchOrg(targetOrgId: string) {
     if (!stillPermitted) {
       await router.replace(firstMenuPath)
     }
-    ElMessage.success(`已切换至「${res.user.activeOrgName}」`)
+    ElMessage.success(t('layout.switchedOrg', { org: res.user.activeOrgName }))
   } catch (err: any) {
-    showApiError(err, '切换组织身份失败')
+    showApiError(err, t('layout.switchOrgFailed'))
   } finally {
     switchingOrg.value = false
   }
@@ -108,7 +111,7 @@ async function handleLogout() {
   authStore.clearSession()
   await router.replace('/login')
   resetDynamicRoutes()
-  ElMessage.info('已退出登录')
+  ElMessage.info(t('layout.loggedOut'))
 }
 </script>
 
@@ -118,7 +121,7 @@ async function handleLogout() {
       <button
         type="button"
         class="hamburger-container"
-        :title="collapsed ? '展开侧边栏' : '收起侧边栏'"
+        :title="collapsed ? t('layout.expandSidebar') : t('layout.collapseSidebar')"
         @click="emit('toggle-collapse')"
       >
         <el-icon :size="18">
@@ -127,7 +130,7 @@ async function handleLogout() {
         </el-icon>
       </button>
       <el-breadcrumb separator="/" class="app-breadcrumb">
-        <el-breadcrumb-item>首页</el-breadcrumb-item>
+        <el-breadcrumb-item>{{ t('layout.home') }}</el-breadcrumb-item>
         <el-breadcrumb-item v-for="crumb in currentBreadcrumbs" :key="crumb">
           {{ crumb }}
         </el-breadcrumb-item>
@@ -148,7 +151,7 @@ async function handleLogout() {
         </div>
         <template #dropdown>
           <el-dropdown-menu class="org-switcher-menu">
-            <el-dropdown-item disabled class="org-switcher-header">切换激活组织 / 任职身份</el-dropdown-item>
+            <el-dropdown-item disabled class="org-switcher-header">{{ t('layout.switchOrgHeader') }}</el-dropdown-item>
             <el-dropdown-item
               v-for="org in availableOrgs"
               :key="org.orgId"
@@ -158,7 +161,9 @@ async function handleLogout() {
               <div class="org-option-row">
                 <div class="org-option-main">
                   <span class="org-option-name">{{ org.orgName }}</span>
-                  <el-tag v-if="org.primary" size="small" type="success" effect="plain">主</el-tag>
+                  <el-tag v-if="org.primary" size="small" type="success" effect="plain">
+                    {{ t('layout.primaryOrgBadge') }}
+                  </el-tag>
                   <span v-if="org.positionTitle" class="org-option-title">{{ org.positionTitle }}</span>
                 </div>
                 <div class="org-option-meta">
@@ -171,19 +176,21 @@ async function handleLogout() {
         </template>
       </el-dropdown>
 
-      <el-tag v-else type="warning" effect="plain" size="small">未分配组织</el-tag>
+      <el-tag v-else type="warning" effect="plain" size="small">{{ t('layout.unassignedOrg') }}</el-tag>
 
       <div v-if="currentUser.roles && currentUser.roles.length > 0" class="navbar-roles">
         <el-tag v-for="rc in currentUser.roles" :key="rc" size="small" effect="plain">{{ rc }}</el-tag>
       </div>
 
-      <el-tooltip content="GitHub 仓库" placement="bottom">
+      <BizLocaleSwitcher />
+
+      <el-tooltip :content="t('layout.githubRepo')" placement="bottom">
         <a
           class="navbar-icon-link"
           href="https://github.com/daoxincc/cudx-agent"
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="GitHub 仓库"
+          :aria-label="t('layout.githubRepo')"
         >
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
             <path
@@ -205,29 +212,31 @@ async function handleLogout() {
         </div>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item disabled>账号：{{ currentUser.username }}</el-dropdown-item>
-            <el-dropdown-item command="password" divided>修改密码</el-dropdown-item>
-            <el-dropdown-item command="logout" divided style="color: #ef4444">退出登录</el-dropdown-item>
+            <el-dropdown-item disabled>{{ t('layout.accountPrefix', { username: currentUser.username }) }}</el-dropdown-item>
+            <el-dropdown-item command="password" divided>{{ t('layout.changePassword') }}</el-dropdown-item>
+            <el-dropdown-item command="logout" divided style="color: #ef4444">{{ t('layout.logout') }}</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
     </div>
 
-    <CudxDialog v-model="pwdDialogVisible" title="修改密码" width="420px">
-      <el-form :model="pwdForm" label-width="100px">
-        <el-form-item label="原密码">
-          <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入原密码" />
+    <CudxDialog v-model="pwdDialogVisible" :title="t('layout.changePassword')" width="420px">
+      <el-form :model="pwdForm" label-width="115px">
+        <el-form-item :label="t('layout.oldPassword')">
+          <el-input v-model="pwdForm.oldPassword" type="password" show-password :placeholder="t('layout.oldPasswordPlaceholder')" />
         </el-form-item>
-        <el-form-item label="新密码">
-          <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="至少 6 位" />
+        <el-form-item :label="t('layout.newPassword')">
+          <el-input v-model="pwdForm.newPassword" type="password" show-password :placeholder="t('layout.newPasswordPlaceholder')" />
         </el-form-item>
-        <el-form-item label="确认密码">
-          <el-input v-model="pwdForm.confirmPassword" type="password" show-password placeholder="请再次输入新密码" />
+        <el-form-item :label="t('layout.confirmPassword')">
+          <el-input v-model="pwdForm.confirmPassword" type="password" show-password :placeholder="t('layout.confirmPasswordPlaceholder')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="pwdDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="pwdSubmitting" @click="handleChangePassword">确认修改</el-button>
+        <el-button @click="pwdDialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="pwdSubmitting" @click="handleChangePassword">
+          {{ t('layout.confirmChangePassword') }}
+        </el-button>
       </template>
     </CudxDialog>
   </header>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus, Refresh, Setting } from '@element-plus/icons-vue'
@@ -105,23 +106,24 @@ async function handleDelete(row: AgentAppItem) {
   }
 }
 
+const { t } = useI18n()
 onMounted(loadApps)
 </script>
 
 <template>
-  <CudxPage title="Agent 应用管理">
+  <CudxPage :title="t('pages.agent.appsTitle')" :subtitle="t('pages.agent.appsSubtitle')">
     <template #actions>
       <el-input
         v-model="keyword"
-        placeholder="搜索应用名称或编码"
+        :placeholder="t('common.search')"
         clearable
         style="width: 220px"
         @keyup.enter="loadApps"
         @clear="loadApps"
       />
-      <el-button :icon="Refresh" :loading="loading" @click="loadApps">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadApps">{{ t('common.refresh') }}</el-button>
       <AuthPermission perm="agent:manage">
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建应用</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">{{ t('common.create') }}</el-button>
       </AuthPermission>
     </template>
 

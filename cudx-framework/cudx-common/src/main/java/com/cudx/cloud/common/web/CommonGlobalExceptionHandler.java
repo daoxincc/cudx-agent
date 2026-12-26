@@ -2,9 +2,13 @@ package com.cudx.cloud.common.web;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.MessageSource;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -28,6 +32,18 @@ import org.springframework.web.server.ResponseStatusException;
 public class CommonGlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(CommonGlobalExceptionHandler.class);
+    private final MessageSource messageSource;
+
+    /** 无参默认构造器（供单元测试直接实例化）。 */
+    public CommonGlobalExceptionHandler() {
+        this.messageSource = null;
+    }
+
+    /** Spring 自动装配构造器，注入多语言消息源。 */
+    @Autowired
+    public CommonGlobalExceptionHandler(ObjectProvider<MessageSource> messageSourceProvider) {
+        this.messageSource = messageSourceProvider != null ? messageSourceProvider.getIfAvailable() : null;
+    }
 
     /**
      * 处理异步/SSE 长连接超时或客户端主动断开异常（如浏览器刷新、关闭标签页、SSE 超时重连），静默忽略避免刷屏。
@@ -58,9 +74,12 @@ public class CommonGlobalExceptionHandler {
             }
             return null;
         }
+        String resolvedMessage = ex.getMessageKey() != null && !ex.getMessageKey().isBlank()
+                ? resolveMessage(ex.getMessageKey(), ex.getMessageArgs(), ex.getMessage())
+                : ex.getMessage();
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(ex.getCode(), ex.getMessage()));
+                .body(R.fail(ex.getCode(), resolvedMessage));
     }
 
     /**
@@ -96,7 +115,7 @@ public class CommonGlobalExceptionHandler {
         String message = ex.getBindingResult().getFieldErrors().stream()
                 .findFirst()
                 .map(err -> err.getField() + ": " + err.getDefaultMessage())
-                .orElse("请求参数校验失败");
+                .orElseGet(() -> resolveMessage("common.error.validation_failed", null, "请求参数校验失败"));
         return ResponseEntity.badRequest()
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(R.fail(400, message));
@@ -115,7 +134,9 @@ public class CommonGlobalExceptionHandler {
             HttpMessageNotReadableException.class
     })
     public ResponseEntity<R<Void>> handleBadRequest(Exception ex) {
-        String message = ex instanceof IllegalArgumentException ? ex.getMessage() : "请求参数格式不正确";
+        String message = ex instanceof IllegalArgumentException
+                ? ex.getMessage()
+                : resolveMessage("common.error.bad_request", null, "请求参数格式不正确");
         return ResponseEntity.badRequest()
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(R.fail(400, message));
@@ -138,9 +159,17 @@ public class CommonGlobalExceptionHandler {
             return null;
         }
         log.error("Unhandled exception", ex);
+        String msg = resolveMessage("common.error.internal", null, "服务内部异常，请稍后重试");
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(R.fail(500, "服务内部异常，请稍后重试"));
+                .body(R.fail(500, msg));
+    }
+
+    private String resolveMessage(String key, Object[] args, String defaultMessage) {
+        if (messageSource == null || key == null || key.isBlank()) {
+            return defaultMessage;
+        }
+        return messageSource.getMessage(key, args, defaultMessage, CudxLocaleSupport.currentLocale());
     }
 
     /**

@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { useI18n } from 'vue-i18n'
 import { setUnauthorizedHandler } from './utils/http'
 import { useAuthStore } from './stores/auth'
+import { useLocaleStore } from './stores/locale'
 import { resetDynamicRoutes } from './router'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const localeStore = useLocaleStore()
+const { t } = useI18n()
 
 const elMessageConfig = {
   max: 3,
@@ -34,12 +37,17 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-config-provider :locale="zhCn" size="default" :message="elMessageConfig" :button="elButtonConfig">
+  <el-config-provider
+    :locale="localeStore.elementLocale"
+    size="default"
+    :message="elMessageConfig"
+    :button="elButtonConfig"
+  >
     <div
       v-if="authStore.isRestoringSession && route.path !== '/login'"
       class="auth-restoring-mask"
       v-loading="true"
-      element-loading-text="正在加载工作台..."
+      :element-loading-text="t('common.loadingWorkspace')"
       element-loading-background="#f0f2f5"
     />
     <router-view v-else />

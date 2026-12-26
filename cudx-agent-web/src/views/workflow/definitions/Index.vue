@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Delete, Edit, Plus, Refresh, Upload, VideoPause, VideoPlay } from '@element-plus/icons-vue'
@@ -66,18 +67,19 @@ async function handleDelete(row: WorkflowDefinition) {
     }
   }
 }
+const { t } = useI18n()
 </script>
 
 <template>
   <CudxPage
-    title="流程设计"
+    :title="t('pages.workflow.definitionsTitle')"
     subtitle="基于可视化自由连线画布统一编排企业业务审批流与 AI 智能体节点，支持多版本发布与表单配置"
   >
     <template #actions>
       <AuthPermission perm="wf:def:create">
-        <el-button type="primary" :icon="Plus" @click="formRef?.openCreate()">新建工作流</el-button>
+        <el-button type="primary" :icon="Plus" @click="formRef?.openCreate()">{{ t('common.create') }}</el-button>
       </AuthPermission>
-      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">刷新</el-button>
+      <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
     <CudxTable

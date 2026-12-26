@@ -3,6 +3,7 @@ import { nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
+import BizI18nLabelsInput from '@/components/BizI18nLabelsInput.vue'
 import {
   dictApi,
   type DictItemEntity,
@@ -26,6 +27,7 @@ const formRef = ref<FormInstance | null>(null)
 
 const form = reactive<DictItemSavePayload>({
   itemLabel: '',
+  i18nLabels: {},
   itemValue: '',
   tagType: '',
   cssClass: '',
@@ -34,6 +36,19 @@ const form = reactive<DictItemSavePayload>({
   status: 'ACTIVE',
   remark: ''
 })
+
+function parseI18nLabels(raw?: Record<string, string> | string | null): Record<string, string> {
+  if (!raw) return {}
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? { ...parsed } : {}
+    } catch {
+      return {}
+    }
+  }
+  return { ...raw }
+}
 
 const rules: FormRules = {
   itemLabel: [{ required: true, message: '请输入字典标签', trigger: 'blur' }],
@@ -62,6 +77,7 @@ function openCreate(dictType: DictTypeItem, nextSort = 10) {
   editingId.value = ''
   Object.assign(form, {
     itemLabel: '',
+    i18nLabels: {},
     itemValue: '',
     tagType: '',
     cssClass: '',
@@ -80,6 +96,7 @@ function openEdit(dictType: DictTypeItem, row: DictItemEntity) {
   editingId.value = row.id
   Object.assign(form, {
     itemLabel: row.itemLabel,
+    i18nLabels: parseI18nLabels(row.i18nLabels),
     itemValue: row.itemValue,
     tagType: row.tagType || '',
     cssClass: row.cssClass || '',
@@ -135,6 +152,7 @@ defineExpose({ openCreate, openEdit })
       <el-form-item label="字典标签" prop="itemLabel">
         <el-input v-model="form.itemLabel" placeholder="前端展示名称，例如：启用" />
       </el-form-item>
+      <BizI18nLabelsInput v-model="form.i18nLabels" label-width="115px" />
       <el-form-item label="字典键值" prop="itemValue">
         <el-input v-model="form.itemValue" placeholder="实际存储值，例如：ACTIVE" />
       </el-form-item>

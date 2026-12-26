@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Plus, Refresh, View } from '@element-plus/icons-vue'
@@ -165,22 +166,23 @@ async function handlePreview() {
 onMounted(() => {
   void loadTemplates()
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="Prompt 工坊">
+  <CudxPage :title="t('pages.agent.promptsTitle')" :subtitle="t('pages.agent.promptsSubtitle')">
     <template #actions>
       <el-input
         v-model="keyword"
-        placeholder="搜索模板名称或编码"
+        :placeholder="t('common.search')"
         clearable
         style="width: 220px"
         @keyup.enter="loadTemplates"
         @clear="loadTemplates"
       />
-      <el-button :icon="Refresh" :loading="loading" @click="loadTemplates">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadTemplates">{{ t('common.refresh') }}</el-button>
       <AuthPermission perm="prompt:manage">
-        <el-button type="primary" :icon="Plus" @click="createDialogRef?.open()">新建模板</el-button>
+        <el-button type="primary" :icon="Plus" @click="createDialogRef?.open()">{{ t('common.create') }}</el-button>
       </AuthPermission>
     </template>
 

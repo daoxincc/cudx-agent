@@ -4,6 +4,8 @@ import com.cudx.cloud.common.enums.EnableStatus;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
+import java.util.Map;
+
 /**
  * 新增或编辑字典数据项请求体。
  */
@@ -12,6 +14,9 @@ public class DictItemSaveRequest {
 
     @NotBlank(message = "字典标签不能为空")
     private String itemLabel;
+
+    /** 多语言标签映射（如 {"en-US": "Active", "ja-JP": "有効"}） */
+    private Map<String, String> i18nLabels;
 
     @NotBlank(message = "字典键值不能为空")
     private String itemValue;

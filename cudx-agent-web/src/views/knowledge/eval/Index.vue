@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -292,10 +293,11 @@ onMounted(() => {
   dictStore.ensureDict('rag_eval_error_type')
   loadKbsAndDatasets()
 })
+const { t } = useI18n()
 </script>
 
 <template>
-  <CudxPage title="检索评测与归因" subtitle="留存 Top-20 候选全链路打分，精准定位召回错误、融合截断、排序错误与标注问题">
+  <CudxPage :title="t('pages.kb.evalTitle')" :subtitle="t('pages.kb.evalSubtitle')">
     <template #actions>
       <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
         <el-button :icon="Plus" @click="openCreateDataset">新建评测集</el-button>
