@@ -8,6 +8,7 @@ import {
   type IntegrationInvokeResponse
 } from '@/api/integration'
 import { showApiError } from '@/utils/http'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 
@@ -52,18 +53,6 @@ async function runDebug() {
   } finally {
     running.value = false
   }
-}
-
-function formatJsonPreview(val: unknown): string {
-  if (val === undefined || val === null) return '（空）'
-  if (typeof val === 'string') {
-    try {
-      return JSON.stringify(JSON.parse(val), null, 2)
-    } catch {
-      return val
-    }
-  }
-  return JSON.stringify(val, null, 2)
 }
 
 defineExpose({ open })
@@ -114,15 +103,19 @@ defineExpose({ open })
           "
         />
 
-        <div class="debug-block">
-          <div class="debug-title">提取后的结构化结果</div>
-          <pre class="code-box">{{ formatJsonPreview(result.extractedData) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="提取后的结构化结果"
+          :content="result.extractedData"
+          format-json
+          max-height="240px"
+        />
 
-        <div class="debug-block">
-          <div class="debug-title">原始响应报文</div>
-          <pre class="code-box">{{ formatJsonPreview(result.rawBody) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="原始响应报文"
+          :content="result.rawBody"
+          format-json
+          max-height="240px"
+        />
       </template>
     </div>
   </CudxDrawer>

@@ -9,6 +9,7 @@ import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import CudxFilePreview from '@/components/CudxFilePreview.vue'
 import CudxPage from '@/components/CudxPage.vue'
+import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import KbForm from './Form.vue'
 import ChunkDrawer from './ChunkDrawer.vue'
 import KbSidebar from './KbSidebar.vue'
@@ -222,16 +223,18 @@ onMounted(async () => {
       </AuthPermission>
     </template>
 
-    <div class="kb-workspace">
-      <KbSidebar
-        :knowledge-bases="knowledgeBases"
-        :loading="kbsLoading"
-        :active-kb-id="activeKbId"
-        @select="selectKb"
-        @delete="handleDeleteKb"
-      />
+    <CudxSplitLayout main-card :main-empty="!activeKb">
+      <template #aside>
+        <KbSidebar
+          :knowledge-bases="knowledgeBases"
+          :loading="kbsLoading"
+          :active-kb-id="activeKbId"
+          @select="selectKb"
+          @delete="handleDeleteKb"
+        />
+      </template>
 
-      <section v-if="activeKb" class="kb-main">
+      <template v-if="activeKb">
         <div class="kb-summary-bar">
           <div class="kb-summary-info">
             <div class="kb-summary-title-row">
@@ -313,12 +316,10 @@ onMounted(async () => {
             />
           </el-tab-pane>
         </el-tabs>
-      </section>
+      </template>
 
-      <section v-else class="kb-main kb-main--empty">
-        <el-empty description="请从左侧选择一个知识库，或点击右上角「新建知识库」开始使用" :image-size="80" />
-      </section>
-    </div>
+      <el-empty v-else description="请从左侧选择一个知识库，或点击右上角「新建知识库」开始使用" :image-size="80" />
+    </CudxSplitLayout>
 
     <ChunkDrawer ref="chunkDrawerRef" />
     <CudxFilePreview ref="filePreviewRef" />
@@ -332,32 +333,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.kb-workspace {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 14px;
-  overflow: hidden;
-}
-
-.kb-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #ffffff;
-  padding: 14px 16px;
-  overflow: hidden;
-}
-
-.kb-main--empty {
-  align-items: center;
-  justify-content: center;
-}
-
 .kb-summary-bar {
   display: flex;
   align-items: center;

@@ -5,6 +5,7 @@ import { Refresh, RefreshRight, View } from '@element-plus/icons-vue'
 import { integrationApi, type IntegrationInvokeLog } from '@/api/integration'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
@@ -40,15 +41,6 @@ async function fetchLogs(params: { pageNum: number; pageSize: number }) {
 function openDetail(row: IntegrationInvokeLog) {
   activeLog.value = row
   detailVisible.value = true
-}
-
-function formatJsonBlock(raw?: string): string {
-  if (!raw) return '（空）'
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2)
-  } catch {
-    return raw
-  }
 }
 
 async function handleRetry(row: IntegrationInvokeLog) {
@@ -202,30 +194,36 @@ async function handleRetry(row: IntegrationInvokeLog) {
           </el-descriptions-item>
         </el-descriptions>
 
-        <div class="code-section">
-          <div class="code-title">请求头（敏感凭证已自动脱敏）</div>
-          <pre class="code-box">{{ formatJsonBlock(activeLog.requestHeaders) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="请求头（敏感凭证已自动脱敏）"
+          copy-label="请求头"
+          :content="activeLog.requestHeaders"
+          format-json
+        />
 
-        <div class="code-section">
-          <div class="code-title">调用参数</div>
-          <pre class="code-box">{{ formatJsonBlock(activeLog.requestParams) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="调用参数"
+          :content="activeLog.requestParams"
+          format-json
+        />
 
-        <div class="code-section">
-          <div class="code-title">实际请求体</div>
-          <pre class="code-box">{{ formatJsonBlock(activeLog.requestBody) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="实际请求体"
+          :content="activeLog.requestBody"
+          format-json
+        />
 
-        <div class="code-section">
-          <div class="code-title">提取后的结构化结果</div>
-          <pre class="code-box">{{ formatJsonBlock(activeLog.extractedData) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="提取后的结构化结果"
+          :content="activeLog.extractedData"
+          format-json
+        />
 
-        <div class="code-section">
-          <div class="code-title">原始响应报文</div>
-          <pre class="code-box">{{ formatJsonBlock(activeLog.responseBody) }}</pre>
-        </div>
+        <CudxCodeBlock
+          title="原始响应报文"
+          :content="activeLog.responseBody"
+          format-json
+        />
       </div>
     </CudxDrawer>
   </CudxPage>
@@ -248,33 +246,6 @@ async function handleRetry(row: IntegrationInvokeLog) {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.code-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.code-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-.code-box {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #334155;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 240px;
-  overflow: auto;
 }
 
 .mono-inline {

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import type { AgentTraceAuditItem } from '@/api/audit'
@@ -33,7 +35,9 @@ defineExpose({ open })
         <el-descriptions-item label="模型 / Prompt">{{ currentRow.modelName || '-' }} ({{ currentRow.promptVersion || 'default' }})</el-descriptions-item>
         <el-descriptions-item label="Token (入/出/总)">{{ currentRow.inputTokens }} / {{ currentRow.outputTokens }} / {{ currentRow.totalTokens }}</el-descriptions-item>
         <el-descriptions-item label="工具名称">{{ currentRow.toolName || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="TraceId">{{ currentRow.traceId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="TraceId">
+          <CudxCopyText :text="currentRow.traceId" label="TraceId" />
+        </el-descriptions-item>
         <el-descriptions-item v-if="currentRow.guardrailType" label="安全护栏" :span="2">
           [{{ currentRow.guardrailType }}] {{ currentRow.guardrailDetail }}
         </el-descriptions-item>
@@ -49,10 +53,10 @@ defineExpose({ open })
         <el-descriptions-item label="输入摘要" :span="2">{{ currentRow.inputSummary || '-' }}</el-descriptions-item>
         <el-descriptions-item label="输出摘要" :span="2">{{ currentRow.outputSummary || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="currentRow.toolArgs" label="工具入参" :span="2">
-          <pre class="json-box">{{ JSON.stringify(currentRow.toolArgs, null, 2) }}</pre>
+          <CudxCodeBlock :content="currentRow.toolArgs" format-json copy-label="工具入参" max-height="180px" />
         </el-descriptions-item>
         <el-descriptions-item label="SHA-256 哈希" :span="2">
-          <code class="hash-code">{{ currentRow.recordHash }}</code>
+          <CudxCopyText :text="currentRow.recordHash" label="SHA-256 哈希" />
         </el-descriptions-item>
       </el-descriptions>
     </template>
@@ -67,20 +71,5 @@ defineExpose({ open })
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.json-box {
-  margin: 0;
-  padding: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  font-size: 12px;
-  max-height: 180px;
-  overflow: auto;
-}
-.hash-code {
-  font-size: 11px;
-  color: #4b5563;
-  word-break: break-all;
 }
 </style>

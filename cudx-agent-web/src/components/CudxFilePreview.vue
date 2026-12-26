@@ -12,6 +12,7 @@ import {
 } from '@element-plus/icons-vue'
 import { XMarkdown } from 'vue-element-plus-x'
 import { fileApi, type FileObjectItem } from '@/api/file'
+import { useClipboard } from '@/composables/useClipboard'
 import { isAbortError, showApiError } from '@/utils/http'
 import {
   buildTabularSheet,
@@ -255,12 +256,14 @@ async function handleDownload() {
   }
 }
 
+const { copy: copyToClipboard } = useClipboard({ notify: false })
+
 async function handleCopyText() {
   if (!textContent.value) return
-  try {
-    await navigator.clipboard.writeText(textContent.value)
+  const ok = await copyToClipboard(textContent.value)
+  if (ok) {
     ElMessage.success('内容已复制到剪贴板')
-  } catch {
+  } else {
     ElMessage.warning('复制失败，请手动选中复制')
   }
 }
@@ -272,17 +275,25 @@ async function handleCopyAccessLink() {
       const fullUrl = target.value.publicUrl.startsWith('http')
         ? target.value.publicUrl
         : `${window.location.origin}${target.value.publicUrl}`
-      await navigator.clipboard.writeText(fullUrl)
-      ElMessage.success('公开访问链接已复制到剪贴板（长期有效）')
+      const ok = await copyToClipboard(fullUrl)
+      if (ok) {
+        ElMessage.success('公开访问链接已复制到剪贴板（长期有效）')
+      } else {
+        ElMessage.warning('复制失败，请手动选中复制')
+      }
       return
     }
     const res = await fileApi.createShareLink(target.value.fileId)
     const fullUrl = res.shareUrl.startsWith('http')
       ? res.shareUrl
       : `${window.location.origin}${res.shareUrl}`
-    await navigator.clipboard.writeText(fullUrl)
+    const ok = await copyToClipboard(fullUrl)
     const minutes = Math.max(1, Math.round(res.expirySeconds / 60))
-    ElMessage.success(`临时分享链接已复制到剪贴板（${minutes} 分钟内有效，无需登录）`)
+    if (ok) {
+      ElMessage.success(`临时分享链接已复制到剪贴板（${minutes} 分钟内有效，无需登录）`)
+    } else {
+      ElMessage.warning('复制失败，请手动选中复制')
+    }
   } catch (err) {
     showApiError(err, '生成分享链接失败')
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   DataAnalysis,
@@ -71,8 +72,6 @@ const diffDrawerVisible = ref(false)
 const resultDrawerVisible = ref(false)
 const activeResultId = ref<string | null>(null)
 
-let pollTimer: ReturnType<typeof setInterval> | null = null
-
 const activeDataset = computed(() => datasets.value.find((d) => d.id === activeDatasetId.value) || null)
 const activeRun = computed(() => runs.value.find((r) => r.id === activeRunId.value) || null)
 const errorTypeDict = computed(() => dictStore.getItems('rag_eval_error_type'))
@@ -89,17 +88,8 @@ const isRunInProgress = computed(
   () => activeRun.value?.status === 'PENDING' || activeRun.value?.status === 'RUNNING'
 )
 
-watch(isRunInProgress, (running) => {
-  if (running) {
-    startPolling()
-  } else {
-    stopPolling()
-  }
-})
-
-function startPolling() {
-  stopPolling()
-  pollTimer = setInterval(async () => {
+const { pause: stopPolling, resume: startPolling } = useIntervalFn(
+  async () => {
     if (!activeRunId.value) return
     try {
       const updated = await ragEvalApi.getRunDetail(activeRunId.value)
@@ -114,15 +104,18 @@ function startPolling() {
     } catch {
       stopPolling()
     }
-  }, 3000)
-}
+  },
+  3000,
+  { immediate: false }
+)
 
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
+watch(isRunInProgress, (running) => {
+  if (running) {
+    startPolling()
+  } else {
+    stopPolling()
   }
-}
+})
 
 async function loadKbsAndDatasets(selectDatasetId?: string) {
   try {
@@ -298,10 +291,6 @@ onMounted(() => {
   dictStore.ensureDict('rag_eval_run_status')
   dictStore.ensureDict('rag_eval_error_type')
   loadKbsAndDatasets()
-})
-
-onBeforeUnmount(() => {
-  stopPolling()
 })
 </script>
 

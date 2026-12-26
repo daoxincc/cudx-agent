@@ -10,6 +10,7 @@ import {
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import CudxPage from '@/components/CudxPage.vue'
+import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -171,20 +172,21 @@ onMounted(() => {
       </AuthPermission>
     </template>
 
-    <div class="integration-split">
-      <SystemSidebar
-        :systems="systems"
-        :loading="systemsLoading"
-        :selected-system-id="selectedSystemId"
-        :testing-system-id="testingSystemId"
-        @select="selectSystem"
-        @test="handleTestSystem"
-        @edit="(sys) => systemFormRef?.openEdit(sys)"
-        @delete="handleDeleteSystem"
-      />
+    <CudxSplitLayout>
+      <template #aside>
+        <SystemSidebar
+          :systems="systems"
+          :loading="systemsLoading"
+          :selected-system-id="selectedSystemId"
+          :testing-system-id="testingSystemId"
+          @select="selectSystem"
+          @test="handleTestSystem"
+          @edit="(sys) => systemFormRef?.openEdit(sys)"
+          @delete="handleDeleteSystem"
+        />
+      </template>
 
-      <section class="endpoint-panel">
-        <CudxTable
+      <CudxTable
           ref="endpointTableRef"
           :request="fetchEndpoints"
           :query="endpointQuery"
@@ -276,8 +278,7 @@ onMounted(() => {
             </template>
           </el-table-column>
         </CudxTable>
-      </section>
-    </div>
+    </CudxSplitLayout>
 
     <SystemFormDialog ref="systemFormRef" @saved="handleSystemSaved" />
     <EndpointFormDrawer ref="endpointFormRef" :systems="systems" @saved="handleEndpointSaved" />
@@ -286,20 +287,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.integration-split {
-  display: flex;
-  gap: 14px;
-  height: 100%;
-  min-height: 0;
-}
-
-.endpoint-panel {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
 .ep-cell {
   display: flex;
   flex-direction: column;

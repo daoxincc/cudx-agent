@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
 import type {
   WorkflowGraphData,
   WorkflowGraphNode,
@@ -77,17 +78,23 @@ const hasOngoingExecution = computed(() =>
   (props.executions || []).some((exec) => isOngoingStatus(exec.status) && !exec.finishedAt)
 )
 
+const { pause: pauseTicker, resume: resumeTicker } = useIntervalFn(
+  () => {
+    nowMs.value = Date.now()
+  },
+  1000,
+  { immediate: false }
+)
+
 watch(
   hasOngoingExecution,
-  (active, _prev, onCleanup) => {
-    if (!active) return
-    nowMs.value = Date.now()
-    const timer = window.setInterval(() => {
+  (active) => {
+    if (active) {
       nowMs.value = Date.now()
-    }, 1000)
-    onCleanup(() => {
-      window.clearInterval(timer)
-    })
+      resumeTicker()
+    } else {
+      pauseTicker()
+    }
   },
   { immediate: true }
 )

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
-import { ElMessage } from 'element-plus'
-import { ChatDotRound, CopyDocument, Document, FolderOpened } from '@element-plus/icons-vue'
+import { ChatDotRound, FolderOpened } from '@element-plus/icons-vue'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import { skillsApi, type SkillDetail } from '@/api/skills'
 import { showApiError } from '@/utils/http'
@@ -29,15 +30,6 @@ async function open(name: string) {
   }
 }
 
-async function copyText(text: string, label: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success(`已复制${label}`)
-  } catch {
-    ElMessage.warning('当前浏览器不支持自动复制，请手动选择复制')
-  }
-}
-
 function handleUseInChat() {
   const target = detail.value?.name || currentName.value
   if (!target) return
@@ -62,18 +54,7 @@ defineExpose({ open })
       <div class="detail-meta-card">
         <div class="detail-meta-row">
           <span class="detail-meta-label">技能标识</span>
-          <div class="detail-meta-value">
-            <code class="skill-code">{{ detail.name }}</code>
-            <el-button
-              size="small"
-              type="primary"
-              link
-              :icon="CopyDocument"
-              @click="copyText(detail.name, '技能标识')"
-            >
-              复制
-            </el-button>
-          </div>
+          <CudxCopyText :text="detail.name" label="技能标识" code-badge show-button-text />
         </div>
 
         <div v-if="detail.resourceFiles.length > 0" class="detail-meta-row detail-meta-row--files">
@@ -95,24 +76,13 @@ defineExpose({ open })
         </div>
       </div>
 
-      <div class="detail-doc-section">
-        <div class="detail-doc-header">
-          <span class="detail-doc-title">
-            <el-icon><Document /></el-icon>
-            技能说明文档
-          </span>
-          <el-button
-            size="small"
-            type="primary"
-            link
-            :icon="CopyDocument"
-            @click="copyText(detail.skillMdContent || '', '技能规范全文')"
-          >
-            复制全文
-          </el-button>
-        </div>
-        <pre class="skill-md-preview">{{ detail.skillMdContent || '暂无规范文档内容' }}</pre>
-      </div>
+      <CudxCodeBlock
+        title="技能说明文档"
+        copy-label="技能规范全文"
+        :content="detail.skillMdContent"
+        empty-text="暂无规范文档内容"
+        max-height="calc(100vh - 300px)"
+      />
     </div>
 
     <el-empty v-else description="未能加载技能规范内容" :image-size="68" />

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { CopyDocument } from '@element-plus/icons-vue'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import type { DataChangeAuditItem } from '@/api/audit'
@@ -34,16 +34,6 @@ function onClickTrace(traceId: string) {
   emit('jump-trace', traceId)
 }
 
-async function copyTraceId(traceId?: string | null) {
-  if (!traceId || traceId === 'N/A') return
-  try {
-    await navigator.clipboard.writeText(traceId)
-    ElMessage.success('已复制 TraceId')
-  } catch {
-    ElMessage.warning('复制失败，请手动选中复制')
-  }
-}
-
 defineExpose({ open })
 </script>
 
@@ -69,50 +59,40 @@ defineExpose({ open })
         </el-descriptions-item>
         <el-descriptions-item label="客户端 IP">{{ currentRow.clientIp || '-' }}</el-descriptions-item>
         <el-descriptions-item label="TraceId">
-          <div v-if="currentRow.traceId && currentRow.traceId !== 'N/A'" class="trace-inline">
-            <el-tooltip
-              v-if="currentRow.actorType === 'AGENT'"
-              content="点击查看关联的 Agent 审计轨迹"
-              placement="top"
-            >
-              <el-link type="primary" class="mono" @click="onClickTrace(currentRow.traceId)">
-                {{ currentRow.traceId }}
-              </el-link>
-            </el-tooltip>
-            <code v-else class="trace-code">{{ currentRow.traceId }}</code>
-            <el-tooltip content="复制 TraceId" placement="top">
-              <el-button
-                link
-                size="small"
-                :icon="CopyDocument"
-                class="trace-copy-btn"
-                @click="copyTraceId(currentRow.traceId)"
-              />
-            </el-tooltip>
-          </div>
-          <span v-else>-</span>
+          <CudxCopyText
+            :text="currentRow.traceId"
+            label="TraceId"
+            :clickable="currentRow.actorType === 'AGENT'"
+            click-tooltip="点击查看关联的 Agent 审计轨迹"
+            @click="onClickTrace"
+          />
         </el-descriptions-item>
         <el-descriptions-item label="请求路径" :span="2">{{ currentRow.requestUri || '-' }}</el-descriptions-item>
         <el-descriptions-item label="工单 / 原因" :span="2">{{ currentRow.ticketNo || currentRow.reason || '-' }}</el-descriptions-item>
         <el-descriptions-item label="SHA-256 哈希" :span="2">
-          <code class="hash-code">{{ currentRow.recordHash }}</code>
+          <CudxCopyText :text="currentRow.recordHash" label="SHA-256 哈希" />
         </el-descriptions-item>
       </el-descriptions>
 
-      <template v-if="currentRow.executedSql">
-        <div class="section-header">
-          <span class="section-title" style="margin: 0">执行 SQL（敏感参数已脱敏）</span>
-          <el-tag
-            v-if="currentRow.affectedRows !== null && currentRow.affectedRows !== undefined"
-            size="small"
-            type="info"
-            effect="plain"
-          >
-            影响行数：{{ currentRow.affectedRows }}
-          </el-tag>
-        </div>
-        <pre class="sql-box mono">{{ currentRow.executedSql }}</pre>
-      </template>
+      <div v-if="currentRow.executedSql" class="sql-block-wrap">
+        <CudxCodeBlock
+          title="执行 SQL（敏感参数已脱敏）"
+          copy-label="执行 SQL"
+          :content="currentRow.executedSql"
+          max-height="180px"
+        >
+          <template #header-extra>
+            <el-tag
+              v-if="currentRow.affectedRows !== null && currentRow.affectedRows !== undefined"
+              size="small"
+              type="info"
+              effect="plain"
+            >
+              影响行数：{{ currentRow.affectedRows }}
+            </el-tag>
+          </template>
+        </CudxCodeBlock>
+      </div>
 
       <template v-if="currentRow.beforeData || currentRow.afterData || (currentRow.changedFields && currentRow.changedFields.length > 0)">
         <div class="section-title">字段级变更高亮 Diff</div>
@@ -145,14 +125,22 @@ defineExpose({ open })
         </div>
 
         <div class="snapshot-grid">
-          <div>
-            <div class="section-title">操作前完整快照 (before_data)</div>
-            <pre class="json-box">{{ currentRow.beforeData ? JSON.stringify(currentRow.beforeData, null, 2) : 'null' }}</pre>
-          </div>
-          <div>
-            <div class="section-title">操作后完整快照 (after_data)</div>
-            <pre class="json-box">{{ currentRow.afterData ? JSON.stringify(currentRow.afterData, null, 2) : 'null' }}</pre>
-          </div>
+          <CudxCodeBlock
+            title="操作前完整快照 (before_data)"
+            copy-label="操作前快照"
+            :content="currentRow.beforeData"
+            format-json
+            empty-text="null"
+            max-height="200px"
+          />
+          <CudxCodeBlock
+            title="操作后完整快照 (after_data)"
+            copy-label="操作后快照"
+            :content="currentRow.afterData"
+            format-json
+            empty-text="null"
+            max-height="200px"
+          />
         </div>
       </template>
       <div v-else-if="currentRow.executedSql" class="sql-only-hint">
@@ -177,28 +165,8 @@ defineExpose({ open })
   color: #374151;
   margin: 12px 0 6px;
 }
-.hash-code {
-  font-size: 11px;
-  color: #4b5563;
-  word-break: break-all;
-}
-.trace-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.trace-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  color: #334155;
-  word-break: break-all;
-}
-.trace-copy-btn {
-  color: #94a3b8;
-  padding: 0 2px;
-}
-.trace-copy-btn:hover {
-  color: #409eff;
+.sql-block-wrap {
+  margin-top: 12px;
 }
 .diff-table-wrap {
   max-height: 220px;
@@ -241,35 +209,7 @@ defineExpose({ open })
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-}
-.json-box {
-  margin: 0;
-  padding: 10px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  font-size: 12px;
-  max-height: 200px;
-  overflow: auto;
-}
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 12px 0 6px;
-}
-.sql-box {
-  margin: 0;
-  padding: 10px 12px;
-  background: #0f172a;
-  color: #e2e8f0;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 180px;
-  overflow: auto;
+  margin-top: 12px;
 }
 .sql-only-hint {
   margin-top: 12px;

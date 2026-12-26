@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { CopyDocument } from '@element-plus/icons-vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { formatDateTime } from '@/utils/date'
@@ -13,16 +12,6 @@ const currentRow = ref<LoginLogAuditItem | null>(null)
 function open(row: LoginLogAuditItem) {
   currentRow.value = row
   visible.value = true
-}
-
-async function copyText(val?: string | null, label = '内容') {
-  if (!val || val === 'N/A') return
-  try {
-    await navigator.clipboard.writeText(val)
-    ElMessage.success(`已复制 ${label}`)
-  } catch {
-    ElMessage.warning('复制失败，请手动选中复制')
-  }
 }
 
 defineExpose({ open })
@@ -71,18 +60,7 @@ defineExpose({ open })
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="TraceId">
-          <div v-if="currentRow.traceId && currentRow.traceId !== 'N/A'" class="trace-inline">
-            <code class="mono">{{ currentRow.traceId }}</code>
-            <el-tooltip content="复制 TraceId" placement="top">
-              <el-button
-                link
-                size="small"
-                :icon="CopyDocument"
-                @click="copyText(currentRow.traceId, 'TraceId')"
-              />
-            </el-tooltip>
-          </div>
-          <span v-else>-</span>
+          <CudxCopyText :text="currentRow.traceId" label="TraceId" />
         </el-descriptions-item>
 
         <el-descriptions-item v-if="currentRow.failureReason" label="失败原因" :span="2">
@@ -102,12 +80,6 @@ defineExpose({ open })
   font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
   font-size: 12px;
   word-break: break-all;
-}
-
-.trace-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .failure-text {

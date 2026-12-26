@@ -5,7 +5,9 @@ import { Check, Plus, Refresh, View } from '@element-plus/icons-vue'
 import { promptApi, type PromptTemplateItem, type PromptVersionItem } from '@/api/prompt'
 import { showApiError } from '@/utils/http'
 import AuthPermission from '@/components/AuthPermission.vue'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxPage from '@/components/CudxPage.vue'
+import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import PromptTemplateSidebar from './PromptTemplateSidebar.vue'
 import PromptCreateDialog from './PromptCreateDialog.vue'
 import PromptVersionTable from './PromptVersionTable.vue'
@@ -182,16 +184,22 @@ onMounted(() => {
       </AuthPermission>
     </template>
 
-    <div class="prompt-layout">
-      <PromptTemplateSidebar
-        :templates="templates"
-        :active-template-id="activeTemplateId"
-        :loading="loading"
-        @select="selectTemplate"
-        @delete="handleDeleteTemplate"
-      />
+    <CudxSplitLayout
+      gap="16px"
+      :main-scrollable="Boolean(activeTemplate)"
+      :main-empty="!activeTemplate"
+    >
+      <template #aside>
+        <PromptTemplateSidebar
+          :templates="templates"
+          :active-template-id="activeTemplateId"
+          :loading="loading"
+          @select="selectTemplate"
+          @delete="handleDeleteTemplate"
+        />
+      </template>
 
-      <div v-if="activeTemplate" class="prompt-editor-pane">
+      <template v-if="activeTemplate">
         <div class="editor-header">
           <div>
             <h3 class="editor-title">{{ activeTemplate.name }}</h3>
@@ -260,12 +268,18 @@ onMounted(() => {
               <template #prepend>{{ v }}</template>
             </el-input>
           </div>
-          <div class="preview-sub-label">System Prompt 渲染结果</div>
-          <pre class="preview-code">{{ previewResult.renderedSystemPrompt }}</pre>
-          <template v-if="previewResult.renderedUserPrompt">
-            <div class="preview-sub-label" style="margin-top: 8px">User Prompt 渲染结果</div>
-            <pre class="preview-code">{{ previewResult.renderedUserPrompt }}</pre>
-          </template>
+          <CudxCodeBlock
+            title="System Prompt 渲染结果"
+            :content="previewResult.renderedSystemPrompt"
+            max-height="220px"
+          />
+          <CudxCodeBlock
+            v-if="previewResult.renderedUserPrompt"
+            title="User Prompt 渲染结果"
+            :content="previewResult.renderedUserPrompt"
+            max-height="220px"
+            style="margin-top: 10px"
+          />
         </div>
 
         <PromptVersionTable
@@ -274,33 +288,16 @@ onMounted(() => {
           @load="loadVersionToEditor"
           @publish="handlePublishVersion"
         />
-      </div>
+      </template>
 
-      <div v-else class="prompt-empty">
-        <el-empty description="请选择或新建一个 Prompt 模板" />
-      </div>
-    </div>
+      <el-empty v-else description="请选择或新建一个 Prompt 模板" />
+    </CudxSplitLayout>
 
     <PromptCreateDialog ref="createDialogRef" @created="handleTemplateCreated" />
   </CudxPage>
 </template>
 
 <style scoped>
-.prompt-layout {
-  display: flex;
-  gap: 16px;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.prompt-editor-pane {
-  flex: 1;
-  min-width: 0;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
 .editor-header {
   display: flex;
   justify-content: space-between;
@@ -342,18 +339,6 @@ onMounted(() => {
   margin-bottom: 8px;
 }
 
-.preview-code {
-  margin: 0;
-  white-space: pre-wrap;
-  font-size: 13px;
-}
-
-.preview-sub-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-bottom: 4px;
-}
-
 .model-params-row {
   display: flex;
   flex-wrap: wrap;
@@ -370,12 +355,5 @@ onMounted(() => {
 .param-label {
   font-size: 12px;
   color: var(--el-text-color-secondary);
-}
-
-.prompt-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 </style>

@@ -3,7 +3,8 @@ import { formatDateTime } from '@/utils/date'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, Download, Refresh, View } from '@element-plus/icons-vue'
+import { Download, Refresh, View } from '@element-plus/icons-vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
@@ -44,16 +45,6 @@ function isAgentTrace(row: DataChangeAuditItem): boolean {
 function jumpToAgentTrace(traceId?: string | null) {
   if (!traceId || traceId === 'N/A') return
   router.push({ path: '/audit/agent-traces', query: { traceId } })
-}
-
-async function copyTraceId(traceId?: string | null) {
-  if (!traceId || traceId === 'N/A') return
-  try {
-    await navigator.clipboard.writeText(traceId)
-    ElMessage.success('已复制 TraceId')
-  } catch {
-    ElMessage.warning('复制失败，请手动选中复制')
-  }
 }
 
 async function onExport(format: 'xlsx' | 'json') {
@@ -157,24 +148,15 @@ async function onExport(format: 'xlsx' | 'json') {
       </el-table-column>
       <el-table-column prop="traceId" label="TraceId" width="195">
         <template #default="{ row }">
-          <div v-if="row.traceId && row.traceId !== 'N/A'" class="trace-cell">
-            <el-tooltip v-if="isAgentTrace(row)" content="点击查看关联的 Agent 审计轨迹" placement="top">
-              <el-link type="primary" class="trace-link" @click="jumpToAgentTrace(row.traceId)">
-                {{ row.traceId }}
-              </el-link>
-            </el-tooltip>
-            <span v-else class="trace-text" :title="row.traceId">{{ row.traceId }}</span>
-            <el-tooltip content="复制 TraceId" placement="top">
-              <el-button
-                link
-                size="small"
-                :icon="CopyDocument"
-                class="trace-copy-btn"
-                @click="copyTraceId(row.traceId)"
-              />
-            </el-tooltip>
-          </div>
-          <span v-else>-</span>
+          <CudxCopyText
+            :text="row.traceId"
+            label="TraceId"
+            ellipsis
+            max-width="145px"
+            :clickable="isAgentTrace(row)"
+            click-tooltip="点击查看关联的 Agent 审计轨迹"
+            @click="jumpToAgentTrace"
+          />
         </template>
       </el-table-column>
       <el-table-column prop="reason" label="变更原因" min-width="180" show-overflow-tooltip>

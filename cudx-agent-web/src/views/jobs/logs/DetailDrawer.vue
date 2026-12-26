@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { formatDateTime } from '@/utils/date'
 import { ref } from 'vue'
+import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import type { JobLogItem } from '@/api/job'
@@ -41,7 +43,7 @@ defineExpose({ open })
           <code>{{ currentLog.handlerName || '-' }}</code>
         </el-descriptions-item>
         <el-descriptions-item label="TraceId" :span="2">
-          <code>{{ currentLog.traceId || '-' }}</code>
+          <CudxCopyText :text="currentLog.traceId" label="TraceId" />
         </el-descriptions-item>
         <el-descriptions-item label="触发时间">{{ formatDateTime(currentLog.triggerTime) }}</el-descriptions-item>
         <el-descriptions-item label="耗时">
@@ -52,18 +54,15 @@ defineExpose({ open })
       </el-descriptions>
 
       <div class="log-section">
-        <div class="section-title">执行参数</div>
-        <pre class="log-pre">{{ currentLog.jobParam || '(无)' }}</pre>
+        <CudxCodeBlock title="执行参数" :content="currentLog.jobParam" empty-text="(无)" max-height="260px" />
       </div>
 
       <div class="log-section">
-        <div class="section-title">调度信息</div>
-        <pre class="log-pre">{{ currentLog.triggerMsg || '(无)' }}</pre>
+        <CudxCodeBlock title="调度信息" :content="currentLog.triggerMsg" empty-text="(无)" max-height="260px" />
       </div>
 
       <div class="log-section">
-        <div class="section-title">执行输出 / 异常日志</div>
-        <pre class="log-pre">{{ currentLog.handleMsg || '(暂无执行输出)' }}</pre>
+        <CudxCodeBlock title="执行输出 / 异常日志" :content="currentLog.handleMsg" empty-text="(暂无执行输出)" max-height="260px" />
       </div>
     </template>
   </CudxDrawer>
@@ -72,26 +71,5 @@ defineExpose({ open })
 <style scoped>
 .log-section {
   margin-top: 16px;
-}
-
-.section-title {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 6px;
-  color: var(--el-text-color-primary);
-}
-
-.log-pre {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  font-family: monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 260px;
-  overflow-y: auto;
 }
 </style>

@@ -3,6 +3,7 @@ import { ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
+import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import TypeForm from './TypeForm.vue'
 import ItemForm from './ItemForm.vue'
@@ -140,16 +141,18 @@ async function onRefreshCache() {
       </el-button>
     </template>
 
-    <div class="dict-split-container">
-      <DictTypePane
-        ref="typePaneRef"
-        :selected-type-id="selectedType?.id"
-        @loaded="handleTypesLoaded"
-        @select="onSelectType"
-        @create="typeFormRef?.openCreate()"
-        @edit="(row) => typeFormRef?.openEdit(row)"
-        @delete="onDeleteType"
-      />
+    <CudxSplitLayout gap="16px">
+      <template #aside>
+        <DictTypePane
+          ref="typePaneRef"
+          :selected-type-id="selectedType?.id"
+          @loaded="handleTypesLoaded"
+          @select="onSelectType"
+          @create="typeFormRef?.openCreate()"
+          @edit="(row) => typeFormRef?.openEdit(row)"
+          @delete="onDeleteType"
+        />
+      </template>
 
       <DictItemPane
         ref="itemPaneRef"
@@ -158,25 +161,9 @@ async function onRefreshCache() {
         @edit="openEditItem"
         @delete="onDeleteItem"
       />
-    </div>
+    </CudxSplitLayout>
 
     <TypeForm ref="typeFormRef" @submitted="onSubmitted" />
     <ItemForm ref="itemFormRef" @submitted="onSubmitted" />
   </CudxPage>
 </template>
-
-<style scoped>
-.dict-split-container {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 16px;
-  overflow: hidden;
-}
-
-@media (max-width: 1024px) {
-  .dict-split-container {
-    flex-direction: column;
-  }
-}
-</style>
