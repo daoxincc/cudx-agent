@@ -120,7 +120,7 @@ class AgentTraceRecorderAndQueryTest {
                     TraceStatus.SUCCESS, null, "订单已支付",
                     120L, 520L, 100L, 50L, 10L, new BigDecimal("0.001200"), start.plusSeconds(1)
             ));
-            recorder.flushNow();
+            recorder.shutdown();
 
             verify(runMapper).insert(any(AgentTraceRunEntity.class));
             ArgumentCaptor<AgentTraceSpanEntity> spanCaptor = ArgumentCaptor.forClass(AgentTraceSpanEntity.class);
@@ -252,7 +252,7 @@ class AgentTraceRecorderAndQueryTest {
                     null, false, null, null, null,
                     Map.of(), Map.of(), Map.of()
             ));
-            recorder.flushNow();
+            recorder.shutdown();
 
             ArgumentCaptor<AgentTraceSpanEntity> spanCaptor = ArgumentCaptor.forClass(AgentTraceSpanEntity.class);
             verify(spanMapper, atLeast(4)).insert(spanCaptor.capture());

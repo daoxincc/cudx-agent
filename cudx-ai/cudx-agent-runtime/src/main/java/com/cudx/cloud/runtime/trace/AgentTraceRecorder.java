@@ -45,6 +45,7 @@ public class AgentTraceRecorder {
     private final AgentTraceSpanMapper spanMapper;
     private final ObjectMapper objectMapper;
     private final BlockingQueue<TraceWriteEvent> queue = new LinkedBlockingQueue<>(TraceConstants.ASYNC_QUEUE_CAPACITY);
+    private final Object persistLock = new Object();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Map<String, RunAccumulator> activeRuns = new ConcurrentHashMap<>();
     private Thread flushWorker;
@@ -357,10 +358,12 @@ public class AgentTraceRecorder {
                 if (first == null) {
                     continue;
                 }
-                batch.add(first);
-                queue.drainTo(batch, TraceConstants.FLUSH_BATCH_SIZE - 1);
-                persistBatch(batch);
-                batch.clear();
+                synchronized (persistLock) {
+                    batch.add(first);
+                    queue.drainTo(batch, TraceConstants.FLUSH_BATCH_SIZE - 1);
+                    persistBatch(batch);
+                    batch.clear();
+                }
             } catch (InterruptedException ex) {
                 if (!running.get()) {
                     break;
@@ -376,10 +379,12 @@ public class AgentTraceRecorder {
         if (runMapper == null || spanMapper == null) {
             return;
         }
-        List<TraceWriteEvent> remaining = new ArrayList<>();
-        queue.drainTo(remaining);
-        if (!remaining.isEmpty()) {
-            persistBatch(remaining);
+        synchronized (persistLock) {
+            List<TraceWriteEvent> remaining = new ArrayList<>();
+            queue.drainTo(remaining);
+            if (!remaining.isEmpty()) {
+                persistBatch(remaining);
+            }
         }
     }
 
