@@ -345,8 +345,12 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
     private List<AgentTraceDtos.TraceSpanNode> buildSpanTree(List<AgentTraceSpanEntity> rawSpans, long runStartEpoch) {
         Map<String, List<AgentTraceSpanEntity>> childrenMap = new LinkedHashMap<>();
         Set<String> allIds = new LinkedHashSet<>();
+        List<AgentTraceSpanEntity> llmSpans = new ArrayList<>();
         for (AgentTraceSpanEntity s : rawSpans) {
             allIds.add(s.getSpanId());
+            if (TraceSpanType.LLM_CALL.name().equals(s.getSpanType())) {
+                llmSpans.add(s);
+            }
         }
         List<AgentTraceSpanEntity> roots = new ArrayList<>();
         for (AgentTraceSpanEntity s : rawSpans) {
@@ -354,7 +358,8 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
             if (pid == null || pid.isBlank() || !allIds.contains(pid) || Objects.equals(pid, s.getSpanId())) {
                 roots.add(s);
             } else {
-                childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(s);
+                String effectivePid = inferEnclosingLlmParent(s, pid, llmSpans);
+                childrenMap.computeIfAbsent(effectivePid, k -> new ArrayList<>()).add(s);
             }
         }
         List<AgentTraceDtos.TraceSpanNode> result = new ArrayList<>(roots.size());
@@ -362,6 +367,49 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
             result.add(toSpanNode(root, childrenMap, runStartEpoch, 0));
         }
         return result;
+    }
+
+    /**
+     * 兼容历史已落库的平级轨迹数据：若工具/检索/审批 Span 与某条 {@code LLM_CALL} 共享同一父节点，
+     * 且其执行时间窗口完整落在该 {@code LLM_CALL} 内部，则将其归属为该 {@code LLM_CALL} 的子节点。
+     */
+    private String inferEnclosingLlmParent(
+            AgentTraceSpanEntity span,
+            String currentParentId,
+            List<AgentTraceSpanEntity> llmSpans
+    ) {
+        if (llmSpans.isEmpty() || !isNestableUnderLlm(span.getSpanType()) || span.getStartedAt() == null) {
+            return currentParentId;
+        }
+        long spanStart = span.getStartedAt().toInstant().toEpochMilli();
+        long spanEnd = span.getEndedAt() != null ? span.getEndedAt().toInstant().toEpochMilli() : spanStart;
+
+        AgentTraceSpanEntity bestMatch = null;
+        long bestDuration = Long.MAX_VALUE;
+        for (AgentTraceSpanEntity llm : llmSpans) {
+            if (!Objects.equals(currentParentId, llm.getParentSpanId())
+                    || Objects.equals(span.getSpanId(), llm.getSpanId())
+                    || llm.getStartedAt() == null
+                    || llm.getEndedAt() == null) {
+                continue;
+            }
+            long llmStart = llm.getStartedAt().toInstant().toEpochMilli();
+            long llmEnd = llm.getEndedAt().toInstant().toEpochMilli();
+            if (spanStart >= llmStart && spanEnd <= llmEnd) {
+                long llmDur = llmEnd - llmStart;
+                if (llmDur < bestDuration) {
+                    bestDuration = llmDur;
+                    bestMatch = llm;
+                }
+            }
+        }
+        return bestMatch != null ? bestMatch.getSpanId() : currentParentId;
+    }
+
+    private boolean isNestableUnderLlm(String spanType) {
+        return TraceSpanType.RAG_RETRIEVAL.name().equals(spanType)
+                || TraceSpanType.TOOL_CALL.name().equals(spanType)
+                || TraceSpanType.HITL_APPROVAL.name().equals(spanType);
     }
 
     private AgentTraceDtos.TraceSpanNode toSpanNode(

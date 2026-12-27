@@ -509,9 +509,10 @@ public class AgentChatServiceImpl implements AgentChatService {
             }
 
             String agentVerLabel = appConfig != null && appConfig.versionNo() > 0 ? "v" + appConfig.versionNo() : null;
+            String llmSpanId = traceRecorder.beginLlmCall(ctx.runId());
             StreamSubscribeContext subCtx = new StreamSubscribeContext(
                     ctx, cfg, effectiveAgentCode, agentVerLabel, memoryEnabled, promptCfg.promptVersion(),
-                    systemPrompt, userPrompt, OffsetDateTime.now(),
+                    systemPrompt, userPrompt, llmSpanId, OffsetDateTime.now(),
                     fullText, fullThinking, finalized
             );
             subscribeChatStream(promptSpec, subCtx);
@@ -553,6 +554,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             String auditPromptVersion,
             String systemPrompt,
             String userPrompt,
+            String llmSpanId,
             OffsetDateTime llmStartedAt,
             StringBuilder fullText,
             StringBuilder fullThinking,
@@ -817,7 +819,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                 llmOutput.put("thinking", subCtx.fullThinking().toString());
             }
             traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
-                    null, null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
+                    subCtx.llmSpanId(), null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
                     TraceSpanType.LLM_CALL,
                     "模型推理: " + subCtx.cfg().displayName(),
                     traceStatus,

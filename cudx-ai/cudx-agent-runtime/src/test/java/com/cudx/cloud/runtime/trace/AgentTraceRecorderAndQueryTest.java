@@ -206,4 +206,162 @@ class AgentTraceRecorderAndQueryTest {
         assertEquals(List.of("order_query"), exported.invokedTools());
         assertTrue(exported.jsonlLine().contains("\"sourceRunId\":\"run-100\""));
     }
+
+    @Test
+    void recorderShouldAttachToolAndRagUnderActiveLlmCall() {
+        @SuppressWarnings("unchecked")
+        ObjectProvider<AgentTraceRunMapper> runProvider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<AgentTraceSpanMapper> spanProvider = mock(ObjectProvider.class);
+        when(runProvider.getIfAvailable()).thenReturn(runMapper);
+        when(spanProvider.getIfAvailable()).thenReturn(spanMapper);
+
+        AgentTraceRecorder recorder = new AgentTraceRecorder(runProvider, spanProvider, objectMapper);
+        try {
+            OffsetDateTime start = OffsetDateTime.now();
+            String rootSpanId = recorder.startRun(new AgentTraceRecorder.StartRunCommand(
+                    "run-002", "trace-002", "default", null,
+                    "u1", "admin", "sess-002", TraceSourceScene.CHAT,
+                    null, "cudx-agent", "v1", "p:v1", "gemini", "OPENAI",
+                    "查知识库", Map.of(), start
+            ));
+            String llmSpanId = recorder.beginLlmCall("run-002");
+            assertNotNull(llmSpanId);
+
+            recorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, "run-002", "trace-002", "default", null,
+                    TraceSpanType.RAG_RETRIEVAL, "知识库混合检索", TraceStatus.SUCCESS,
+                    start.plusSeconds(5), start.plusSeconds(7), 2000L, null,
+                    null, null, 0L, 0L, 0L, BigDecimal.ZERO,
+                    "search_docs", false, 3, null, null,
+                    Map.of("query", "test"), Map.of("hitCount", 3), Map.of()
+            ));
+            recorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    llmSpanId, null, "run-002", "trace-002", "default", null,
+                    TraceSpanType.LLM_CALL, "模型推理", TraceStatus.SUCCESS,
+                    start.plusSeconds(1), start.plusSeconds(18), 17000L, 1200L,
+                    "gemini", "p:v1", 100L, 200L, 0L, BigDecimal.ZERO,
+                    null, false, null, null, null,
+                    Map.of(), Map.of(), Map.of()
+            ));
+            recorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
+                    null, null, "run-002", "trace-002", "default", null,
+                    TraceSpanType.FINAL_RESPONSE, "最终响应交付", TraceStatus.SUCCESS,
+                    start.plusSeconds(18), start.plusSeconds(18), 0L, 1200L,
+                    "gemini", "p:v1", 0L, 0L, 0L, BigDecimal.ZERO,
+                    null, false, null, null, null,
+                    Map.of(), Map.of(), Map.of()
+            ));
+            recorder.flushNow();
+
+            ArgumentCaptor<AgentTraceSpanEntity> spanCaptor = ArgumentCaptor.forClass(AgentTraceSpanEntity.class);
+            verify(spanMapper, atLeast(4)).insert(spanCaptor.capture());
+            List<AgentTraceSpanEntity> spans = spanCaptor.getAllValues();
+            AgentTraceSpanEntity rag = spans.stream()
+                    .filter(s -> TraceSpanType.RAG_RETRIEVAL.name().equals(s.getSpanType())).findFirst().orElseThrow();
+            AgentTraceSpanEntity llm = spans.stream()
+                    .filter(s -> TraceSpanType.LLM_CALL.name().equals(s.getSpanType())).findFirst().orElseThrow();
+            AgentTraceSpanEntity fin = spans.stream()
+                    .filter(s -> TraceSpanType.FINAL_RESPONSE.name().equals(s.getSpanType())).findFirst().orElseThrow();
+
+            assertEquals(llmSpanId, rag.getParentSpanId());
+            assertEquals(llmSpanId, llm.getSpanId());
+            assertEquals(rootSpanId, llm.getParentSpanId());
+            assertEquals(rootSpanId, fin.getParentSpanId());
+        } finally {
+            recorder.shutdown();
+        }
+    }
+
+    @Test
+    void queryServiceShouldNestLegacyFlatRagUnderEnclosingLlmCall() {
+        UserContextHolder.set(new UserContext(
+                "u1", "admin", "default", Set.of("ADMIN"), Set.of("ai:trace:view"), true,
+                UUID.randomUUID().toString(), "HQ", DataScopeType.ALL, Set.of()
+        ));
+
+        OffsetDateTime t0 = OffsetDateTime.now();
+        AgentTraceRunEntity run = new AgentTraceRunEntity();
+        run.setRunId("run-legacy");
+        run.setTenantId("default");
+        run.setUserId("u1");
+        run.setStatus(TraceStatus.SUCCESS.name());
+        run.setTotalDurationMs(18600L);
+        run.setStartedAt(t0);
+
+        AgentTraceSpanEntity root = new AgentTraceSpanEntity();
+        root.setSpanId("s-root");
+        root.setRunId("run-legacy");
+        root.setSpanType(TraceSpanType.USER_INPUT.name());
+        root.setSpanName("用户输入受理");
+        root.setStatus(TraceStatus.SUCCESS.name());
+        root.setSeqNo(1);
+        root.setStartedAt(t0);
+        root.setEndedAt(t0);
+        root.setDurationMs(0L);
+
+        AgentTraceSpanEntity memory = new AgentTraceSpanEntity();
+        memory.setSpanId("s-mem");
+        memory.setParentSpanId("s-root");
+        memory.setRunId("run-legacy");
+        memory.setSpanType(TraceSpanType.MEMORY_RECALL.name());
+        memory.setSpanName("长期记忆摘要召回");
+        memory.setStatus(TraceStatus.SUCCESS.name());
+        memory.setSeqNo(2);
+        memory.setStartedAt(t0.plusNanos(600_000_000L));
+        memory.setEndedAt(t0.plusNanos(620_000_000L));
+        memory.setDurationMs(20L);
+
+        AgentTraceSpanEntity llm = new AgentTraceSpanEntity();
+        llm.setSpanId("s-llm");
+        llm.setParentSpanId("s-root");
+        llm.setRunId("run-legacy");
+        llm.setSpanType(TraceSpanType.LLM_CALL.name());
+        llm.setSpanName("模型推理");
+        llm.setStatus(TraceStatus.SUCCESS.name());
+        llm.setSeqNo(4);
+        llm.setStartedAt(t0.plusNanos(800_000_000L));
+        llm.setEndedAt(t0.plusSeconds(18));
+        llm.setDurationMs(17200L);
+
+        AgentTraceSpanEntity rag = new AgentTraceSpanEntity();
+        rag.setSpanId("s-rag");
+        rag.setParentSpanId("s-root");
+        rag.setRunId("run-legacy");
+        rag.setSpanType(TraceSpanType.RAG_RETRIEVAL.name());
+        rag.setSpanName("知识库混合检索");
+        rag.setStatus(TraceStatus.SUCCESS.name());
+        rag.setSeqNo(3);
+        rag.setStartedAt(t0.plusSeconds(6));
+        rag.setEndedAt(t0.plusSeconds(8));
+        rag.setDurationMs(2000L);
+
+        AgentTraceSpanEntity fin = new AgentTraceSpanEntity();
+        fin.setSpanId("s-fin");
+        fin.setParentSpanId("s-root");
+        fin.setRunId("run-legacy");
+        fin.setSpanType(TraceSpanType.FINAL_RESPONSE.name());
+        fin.setSpanName("最终响应交付");
+        fin.setStatus(TraceStatus.SUCCESS.name());
+        fin.setSeqNo(5);
+        fin.setStartedAt(t0.plusSeconds(18));
+        fin.setEndedAt(t0.plusSeconds(18));
+        fin.setDurationMs(0L);
+
+        when(runMapper.selectOne(any())).thenReturn(run);
+        when(spanMapper.selectList(any())).thenReturn(List.of(root, memory, llm, rag, fin));
+
+        AgentTraceQueryServiceImpl service = new AgentTraceQueryServiceImpl(runMapper, spanMapper, objectMapper);
+        AgentTraceDtos.TraceRunDetail detail = service.getRunDetail("run-legacy");
+
+        assertEquals(5, detail.spans().size());
+        assertEquals(0, detail.spans().get(0).depth());
+        assertEquals(1, detail.spans().get(1).depth());
+        assertEquals(TraceSpanType.LLM_CALL.name(), detail.spans().get(2).spanType());
+        assertEquals(1, detail.spans().get(2).depth());
+        assertEquals(TraceSpanType.RAG_RETRIEVAL.name(), detail.spans().get(3).spanType());
+        assertEquals(2, detail.spans().get(3).depth());
+        assertEquals(TraceSpanType.FINAL_RESPONSE.name(), detail.spans().get(4).spanType());
+        assertEquals(1, detail.spans().get(4).depth());
+    }
 }

@@ -29,6 +29,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Agent 全链路可观测性异步批量采集器。
@@ -199,6 +200,26 @@ public class AgentTraceRecorder {
     }
 
     /**
+     * 标记一次模型推理周期开始并预分配 {@code LLM_CALL} Span ID。
+     * <p>
+     * 推理期间由模型通过 Function Calling 触发的 {@code RAG_RETRIEVAL}、{@code TOOL_CALL}、
+     * {@code HITL_APPROVAL} 若未显式指定父节点，将自动挂载到该 {@code LLM_CALL} 下，
+     * 避免瀑布图中出现“模型调用与内部工具平级”导致的视觉顺序错乱。
+     *
+     * @param runId 运行 ID
+     * @return 预分配的 LLM Span ID（若 Run 未注册则返回 null）
+     */
+    public String beginLlmCall(String runId) {
+        RunAccumulator acc = runId != null ? activeRuns.get(runId) : null;
+        if (acc == null) {
+            return null;
+        }
+        String llmSpanId = UuidV7Util.nextIdString();
+        acc.activeLlmSpanId.set(llmSpanId);
+        return llmSpanId;
+    }
+
+    /**
      * 记录一个已完成的层级化 Span 节点。
      *
      * @param cmd Span 记录命令
@@ -210,17 +231,16 @@ public class AgentTraceRecorder {
         }
         RunAccumulator acc = activeRuns.get(cmd.runId());
         int seqNo = acc != null ? acc.nextSeq() : 0;
-        String effectiveParent = cmd.parentSpanId();
-        if (effectiveParent == null && cmd.spanType() != TraceSpanType.USER_INPUT && acc != null) {
-            effectiveParent = acc.rootSpanId;
-        }
+        String effectiveParent = resolveEffectiveParent(cmd, acc);
 
         if (acc != null) {
             acc.onSpanRecorded(cmd.spanType(), cmd.status(), cmd.ragHitCount());
         }
 
-        String spanId = (cmd.spanId() != null && !cmd.spanId().isBlank())
-                ? cmd.spanId() : UuidV7Util.nextIdString();
+        String spanId = resolveSpanId(cmd, acc);
+        if (acc != null && cmd.spanType() == TraceSpanType.LLM_CALL) {
+            acc.activeLlmSpanId.compareAndSet(spanId, null);
+        }
         OffsetDateTime startedAt = cmd.startedAt() != null ? cmd.startedAt() : OffsetDateTime.now();
         OffsetDateTime endedAt = cmd.endedAt() != null ? cmd.endedAt() : startedAt;
         long durationMs = cmd.durationMs() != null
@@ -420,9 +440,48 @@ public class AgentTraceRecorder {
         runMapper.update(uw);
     }
 
+    /** 解析 Span 有效父节点：模型推理期内触发的检索/工具/审批自动挂载至当前活跃 LLM_CALL。 */
+    private static String resolveEffectiveParent(RecordSpanCommand cmd, RunAccumulator acc) {
+        if (cmd.parentSpanId() != null && !cmd.parentSpanId().isBlank()) {
+            return cmd.parentSpanId();
+        }
+        if (acc == null || cmd.spanType() == TraceSpanType.USER_INPUT) {
+            return null;
+        }
+        if (isLlmNestedSpanType(cmd.spanType())) {
+            String activeLlm = acc.activeLlmSpanId.get();
+            if (activeLlm != null && !activeLlm.isBlank()) {
+                return activeLlm;
+            }
+        }
+        return acc.rootSpanId;
+    }
+
+    /** 解析 Span ID：LLM_CALL 若未显式传入且存在预分配 ID，则自动复用以保持父子关联一致。 */
+    private static String resolveSpanId(RecordSpanCommand cmd, RunAccumulator acc) {
+        if (cmd.spanId() != null && !cmd.spanId().isBlank()) {
+            return cmd.spanId();
+        }
+        if (acc != null && cmd.spanType() == TraceSpanType.LLM_CALL) {
+            String activeLlm = acc.activeLlmSpanId.get();
+            if (activeLlm != null && !activeLlm.isBlank()) {
+                return activeLlm;
+            }
+        }
+        return UuidV7Util.nextIdString();
+    }
+
+    /** 判断该 Span 类型是否可能在模型推理过程中通过工具调用嵌套触发。 */
+    private static boolean isLlmNestedSpanType(TraceSpanType type) {
+        return type == TraceSpanType.RAG_RETRIEVAL
+                || type == TraceSpanType.TOOL_CALL
+                || type == TraceSpanType.HITL_APPROVAL;
+    }
+
     /** 活跃 Run 的内存聚合计数器（无锁原子计数）。 */
     private static final class RunAccumulator {
         private final String rootSpanId;
+        private final AtomicReference<String> activeLlmSpanId = new AtomicReference<>();
         private final AtomicInteger seqCounter = new AtomicInteger(0);
         private final AtomicInteger spanCount = new AtomicInteger(0);
         private final AtomicInteger toolCallCount = new AtomicInteger(0);

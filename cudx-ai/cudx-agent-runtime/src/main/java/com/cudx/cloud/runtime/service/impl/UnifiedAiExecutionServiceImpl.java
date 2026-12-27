@@ -237,6 +237,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                 spec = spec.toolCallbacks(bizTools.callbacks());
             }
             ChatClient.ChatClientRequestSpec finalSpec = spec;
+            String llmSpanId = traceRecorder.beginLlmCall(runId);
             OffsetDateTime llmStartedAt = OffsetDateTime.now();
             ChatResponse response = executeWithTimeout(finalSpec, 120L);
             OffsetDateTime endedAt = OffsetDateTime.now();
@@ -287,7 +288,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
             ));
 
             traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
-                    null, null, runId, traceId, tenantId, effectiveCostOrgId,
+                    llmSpanId, null, runId, traceId, tenantId, effectiveCostOrgId,
                     TraceSpanType.LLM_CALL,
                     "同步模型推理: " + modelCfg.displayName(),
                     TraceStatus.SUCCESS,
