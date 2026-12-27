@@ -206,8 +206,10 @@ class RagEvalServiceImplTest {
         UUID runId = (UUID) started.get("id");
         assertNotNull(runId);
 
-        // 等待异步虚拟线程落库结果
+        // 等待异步虚拟线程完成采样落库与最终状态收敛（4 次 update：RUNNING -> 进度 -> 汇总 -> COMPLETED），
+        // 避免后台线程仍在调用 runMapper 时主线程并发 stubbing 触发 Mockito 竞态
         verify(resultMapper, timeout(3000).times(1)).insert(any(RagEvalResultEntity.class));
+        verify(runMapper, timeout(3000).times(4)).update(any());
 
         // 分页实验、详情、取消、删除
         RagEvalRunEntity runEntity = buildRun(runId, dsId, kbId, "exp-1", EvalRunStatus.RUNNING.name());
