@@ -7,6 +7,8 @@ import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.text.TextPosition;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -21,7 +23,8 @@ import java.util.regex.Pattern;
 /**
  * PDF 文档格式解析器。
  * <p>
- * 支持基于坐标的自适应单/双栏版面重排、全页及奇偶页交替页眉/页脚模板识别清洗与孤立页码过滤。
+ * 支持矢量框线/合并单元格/三线表结构化提取（按真实阅读顺序与正文交错输出 {@link BlockType#TABLE}）、
+ * 基于坐标的自适应单/双栏版面重排、全页及奇偶页交替页眉/页脚模板识别清洗与孤立页码过滤。
  */
 @Component
 public class PdfFormatParser implements FormatDocumentParser {
@@ -32,6 +35,24 @@ public class PdfFormatParser implements FormatDocumentParser {
     /** 用于归一化页眉/页脚中动态变化数字（如递增页码）的正则 */
     private static final Pattern DIGIT_RUN_PATTERN = Pattern.compile("\\d+");
 
+    /** 单页中间提取快照（供本地全页解析与多模态混合解析器共享）。 */
+    public record RawPageSnapshot(
+            int pageNo,
+            List<PageBand> bands,
+            List<String> nonTableLines,
+            boolean twoColumnDetected,
+            int tableCount,
+            int rawTextLength,
+            PdfPageLayoutAnalyzer.PageVisualAnalysis visualAnalysis
+    ) {}
+
+    /** 页面按自上而下阅读顺序排列的局部带（普通正文区间或结构化表格区间）。 */
+    public record PageBand(
+            boolean isTable,
+            List<String> textLines,
+            StructuredParserSupport.TableExtraction tableExtraction
+    ) {}
+
     @Override
     public Set<String> supportedFileTypes() {
         return Set.of("pdf");
@@ -40,49 +61,184 @@ public class PdfFormatParser implements FormatDocumentParser {
     @Override
     public ParsedDocument parse(FormatParseContext ctx) throws IOException {
         KbIngestionConfig cfg = ctx.ingestionConfig();
-        List<List<String>> pageLinesList = new ArrayList<>();
+        List<RawPageSnapshot> snapshots = new ArrayList<>();
         int totalPages;
         int twoColumnPages = 0;
+        int tablesExtracted = 0;
 
         try (PDDocument doc = Loader.loadPDF(ctx.bytes())) {
             totalPages = doc.getNumberOfPages();
             for (int page = 1; page <= totalPages; page++) {
-                ColumnAwarePdfTextExtractor.PageExtraction extraction = ColumnAwarePdfTextExtractor.extractPage(doc, page);
-                if (extraction.twoColumnDetected()) {
+                RawPageSnapshot snapshot = extractRawPage(doc, page);
+                snapshots.add(snapshot);
+                if (snapshot.twoColumnDetected()) {
                     twoColumnPages++;
                 }
-                String pageText = StructuredParserSupport.normalizeLineBreaks(extraction.text());
-                List<String> lines = new ArrayList<>();
-                for (String line : pageText.split("\n", -1)) {
-                    lines.add(line.stripTrailing());
-                }
-                pageLinesList.add(lines);
+                tablesExtracted += snapshot.tableCount();
             }
         }
 
-        Set<String> noiseLines = (cfg.pdfHeaderFooterStripped() && totalPages >= RagConstants.PDF_HEADER_FOOTER_MIN_PAGES)
-                ? detectRepeatedHeaderFooterLines(pageLinesList, totalPages)
-                : Set.of();
-
+        Set<String> noiseLines = detectNoiseLines(snapshots, cfg.pdfHeaderFooterStripped());
         List<DocumentBlock> blocks = new ArrayList<>();
         int order = 0;
-        for (int idx = 0; idx < pageLinesList.size(); idx++) {
-            int pageNo = idx + 1;
-            String cleanedPage = cleanPdfPageLines(pageLinesList.get(idx), noiseLines, cfg.pdfHeaderFooterStripped());
-            if (cleanedPage.isBlank()) {
+        for (RawPageSnapshot snapshot : snapshots) {
+            List<DocumentBlock> pageBlocks = materializePageBlocks(snapshot, noiseLines, cfg.pdfHeaderFooterStripped(), order);
+            blocks.addAll(pageBlocks);
+            order += pageBlocks.size();
+        }
+        return new ParsedDocument(ctx.fileName(), ctx.fileType(), ctx.parserCode(), totalPages,
+                Map.of(
+                        "strippedNoisePatterns", noiseLines.size(),
+                        "twoColumnPages", twoColumnPages,
+                        "tablesExtracted", tablesExtracted
+                ), blocks);
+    }
+
+    /**
+     * 对已打开 PDF 文档的指定页执行矢量框线扫描、结构化表格提取与正文分栏重排。
+     *
+     * @param doc    已加载的 PDF 文档
+     * @param pageNo 目标页码（1-based）
+     * @return 单页中间提取快照
+     * @throws IOException PDF 页面解析异常
+     */
+    public RawPageSnapshot extractRawPage(PDDocument doc, int pageNo) throws IOException {
+        PDPage pdPage = doc.getPage(pageNo - 1);
+        PdfPageLayoutAnalyzer.PageVisualAnalysis visualAnalysis = PdfPageLayoutAnalyzer.analyze(pdPage);
+        ColumnAwarePdfTextExtractor.PageCharCollection charCollection = ColumnAwarePdfTextExtractor.collectPagePositions(doc, pageNo);
+
+        List<TextPosition> allPositions = charCollection.positions();
+        float pageWidth = charCollection.pageWidth();
+        List<PdfTableExtractor.TableRegion> tables = PdfTableExtractor.extractTables(allPositions, visualAnalysis);
+
+        List<PageBand> bands = new ArrayList<>();
+        List<String> allNonTableLines = new ArrayList<>();
+        boolean twoColumnDetected = false;
+
+        if (tables.isEmpty()) {
+            ColumnAwarePdfTextExtractor.PageExtraction extraction =
+                    ColumnAwarePdfTextExtractor.extractFromPositions(allPositions, pageWidth, charCollection.defaultText());
+            twoColumnDetected = extraction.twoColumnDetected();
+            List<String> lines = splitNormalizedLines(extraction.text());
+            allNonTableLines.addAll(lines);
+            bands.add(new PageBand(false, lines, null));
+        } else {
+            List<PdfTableExtractor.RectBox> tableBoxes = tables.stream()
+                    .map(PdfTableExtractor.TableRegion::bounds)
+                    .toList();
+            List<TextPosition> bodyPositions = PdfTableExtractor.filterOutsideRegions(allPositions, tableBoxes);
+
+            float prevY = -Float.MAX_VALUE;
+            for (PdfTableExtractor.TableRegion table : tables) {
+                float bandBottom = table.bounds().y1();
+                List<TextPosition> segChars = filterPositionsByYBand(bodyPositions, prevY, bandBottom);
+                if (!segChars.isEmpty()) {
+                    ColumnAwarePdfTextExtractor.PageExtraction segExt =
+                            ColumnAwarePdfTextExtractor.extractFromPositions(segChars, pageWidth, null);
+                    twoColumnDetected = twoColumnDetected || segExt.twoColumnDetected();
+                    List<String> lines = splitNormalizedLines(segExt.text());
+                    allNonTableLines.addAll(lines);
+                    bands.add(new PageBand(false, lines, null));
+                }
+                bands.add(new PageBand(true, List.of(), table.extraction()));
+                prevY = table.bounds().y2();
+            }
+            List<TextPosition> tailChars = filterPositionsByYBand(bodyPositions, prevY, Float.MAX_VALUE);
+            if (!tailChars.isEmpty()) {
+                ColumnAwarePdfTextExtractor.PageExtraction tailExt =
+                        ColumnAwarePdfTextExtractor.extractFromPositions(tailChars, pageWidth, null);
+                twoColumnDetected = twoColumnDetected || tailExt.twoColumnDetected();
+                List<String> lines = splitNormalizedLines(tailExt.text());
+                allNonTableLines.addAll(lines);
+                bands.add(new PageBand(false, lines, null));
+            }
+        }
+
+        int rawTextLen = charCollection.defaultText() != null ? charCollection.defaultText().trim().length() : 0;
+        return new RawPageSnapshot(pageNo, bands, allNonTableLines, twoColumnDetected, tables.size(), rawTextLen, visualAnalysis);
+    }
+
+    /**
+     * 统计全文档各页首尾重复页眉/页脚模板。
+     *
+     * @param snapshots   各页原始提取快照
+     * @param stripNoise  是否开启页眉页脚去噪
+     * @return 待清洗的归一化页眉/页脚模板集合
+     */
+    public Set<String> detectNoiseLines(List<RawPageSnapshot> snapshots, boolean stripNoise) {
+        if (!stripNoise || snapshots.size() < RagConstants.PDF_HEADER_FOOTER_MIN_PAGES) {
+            return Set.of();
+        }
+        List<List<String>> pageLines = snapshots.stream().map(RawPageSnapshot::nonTableLines).toList();
+        return detectRepeatedHeaderFooterLines(pageLines, snapshots.size());
+    }
+
+    /**
+     * 将单页原始快照物化为按阅读顺序排列的 {@link DocumentBlock} 列表（含正文段落与结构化表格）。
+     *
+     * @param snapshot   单页快照
+     * @param noiseLines 待过滤的页眉/页脚模板集合
+     * @param stripNoise 是否开启去噪
+     * @param startOrder 起始块序号
+     * @return 物化后的语义块列表
+     */
+    public List<DocumentBlock> materializePageBlocks(RawPageSnapshot snapshot,
+                                                     Set<String> noiseLines,
+                                                     boolean stripNoise,
+                                                     int startOrder) {
+        List<DocumentBlock> out = new ArrayList<>();
+        int order = startOrder;
+        for (PageBand band : snapshot.bands()) {
+            if (band.isTable() && band.tableExtraction() != null) {
+                StructuredParserSupport.TableExtraction te = band.tableExtraction();
+                if (!te.markdown().isBlank()) {
+                    Map<String, Object> meta = te.hasMergedCells()
+                            ? Map.of("hasMergedCells", true, "source", "pdf_table")
+                            : Map.of("source", "pdf_table");
+                    out.add(new DocumentBlock(
+                            order++, BlockType.TABLE, 0, List.of(), snapshot.pageNo(),
+                            te.markdown(), te.headers(), meta
+                    ));
+                }
                 continue;
             }
-            for (String para : cleanedPage.split("\n\n")) {
+            String cleaned = cleanPdfPageLines(band.textLines(), noiseLines, stripNoise);
+            if (cleaned.isBlank()) {
+                continue;
+            }
+            for (String para : cleaned.split("\n\n")) {
                 String trimmed = para.trim();
                 if (!trimmed.isEmpty()) {
-                    blocks.add(new DocumentBlock(
-                            order++, BlockType.PARAGRAPH, 0, List.of(), pageNo, trimmed, List.of(), Map.of()
+                    out.add(new DocumentBlock(
+                            order++, BlockType.PARAGRAPH, 0, List.of(), snapshot.pageNo(),
+                            trimmed, List.of(), Map.of()
                     ));
                 }
             }
         }
-        return new ParsedDocument(ctx.fileName(), ctx.fileType(), ctx.parserCode(), totalPages,
-                Map.of("strippedNoisePatterns", noiseLines.size(), "twoColumnPages", twoColumnPages), blocks);
+        return out;
+    }
+
+    /** 过滤落在指定垂直区间 (topY, bottomY] 内的字符位置列表。 */
+    private List<TextPosition> filterPositionsByYBand(List<TextPosition> positions, float topY, float bottomY) {
+        List<TextPosition> out = new ArrayList<>();
+        for (TextPosition p : positions) {
+            float cy = p.getYDirAdj() - p.getHeightDir() * 0.35f;
+            if (cy > topY && cy <= bottomY) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    /** 归一化换行符并按行切分（保留空行以维持段落边界）。 */
+    private List<String> splitNormalizedLines(String rawText) {
+        String normalized = StructuredParserSupport.normalizeLineBreaks(rawText);
+        List<String> lines = new ArrayList<>();
+        for (String line : normalized.split("\n", -1)) {
+            lines.add(line.stripTrailing());
+        }
+        return lines;
     }
 
     /** 统计 PDF 每页首尾短行出现频次，识别全页高频及奇偶页交替重复页眉与页脚。 */

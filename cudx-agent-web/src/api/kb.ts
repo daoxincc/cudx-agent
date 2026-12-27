@@ -5,6 +5,7 @@ export interface KbIngestionConfig {
   enableContextPrefix?: boolean
   preserveTableHeader?: boolean
   stripPdfHeaderFooter?: boolean
+  visionModelId?: string | null
 }
 
 export interface KbRetrievalConfig {

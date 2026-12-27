@@ -29,9 +29,14 @@ final class ColumnAwarePdfTextExtractor {
     private static final float GUTTER_SCAN_STEP_RATIO = 0.01f;
     private static final float SPLIT_TOLERANCE_PT = 2.0f;
     private static final float PARAGRAPH_GAP_MULTIPLIER = 1.65f;
+    /** 双栏正文单段平均最小字符数（低于此值多为紧凑键值表，不触发双栏重排） */
+    private static final double MIN_TWO_COLUMN_AVG_SEGMENT_CHARS = 14.0;
 
     /** 单页提取结果（含是否检测到双栏版面标记）。 */
     record PageExtraction(String text, boolean twoColumnDetected) {}
+
+    /** 单页原始字符采集结果。 */
+    record PageCharCollection(List<TextPosition> positions, String defaultText, float pageWidth) {}
 
     /** 单个视觉水平文本段（包含左右边界、基线 Y 坐标与文本）。 */
     private record TextSegment(float x, float endX, float y, float height, String text) {}
@@ -46,6 +51,28 @@ final class ColumnAwarePdfTextExtractor {
     }
 
     /**
+     * 采集指定页码（1-based）的全部字符位置坐标、默认顺序文本与页面宽度。
+     *
+     * @param doc    已加载的 PDF 文档
+     * @param pageNo 目标页码（从 1 开始）
+     * @return 单页字符采集结果
+     * @throws IOException PDF 页面解析异常
+     */
+    static PageCharCollection collectPagePositions(PDDocument doc, int pageNo) throws IOException {
+        PositionCollectorStripper collector = new PositionCollectorStripper();
+        collector.setSortByPosition(true);
+        collector.setStartPage(pageNo);
+        collector.setEndPage(pageNo);
+        StringWriter fallbackWriter = new StringWriter();
+        collector.writeText(doc, fallbackWriter);
+
+        PDPage page = doc.getPage(pageNo - 1);
+        PDRectangle box = page.getCropBox() != null ? page.getCropBox() : page.getMediaBox();
+        float pageWidth = box != null ? box.getWidth() : 0f;
+        return new PageCharCollection(List.copyOf(collector.positions), fallbackWriter.toString(), pageWidth);
+    }
+
+    /**
      * 提取指定页码（1-based）的文本内容，自动识别双栏并按栏重排。
      *
      * @param doc    已加载的 PDF 文档
@@ -54,28 +81,70 @@ final class ColumnAwarePdfTextExtractor {
      * @throws IOException PDF 页面解析异常
      */
     static PageExtraction extractPage(PDDocument doc, int pageNo) throws IOException {
-        PositionCollectorStripper collector = new PositionCollectorStripper();
-        collector.setSortByPosition(true);
-        collector.setStartPage(pageNo);
-        collector.setEndPage(pageNo);
-        StringWriter fallbackWriter = new StringWriter();
-        collector.writeText(doc, fallbackWriter);
-        String defaultText = fallbackWriter.toString();
-
-        PDPage page = doc.getPage(pageNo - 1);
-        PDRectangle box = page.getCropBox() != null ? page.getCropBox() : page.getMediaBox();
-        float pageWidth = box != null ? box.getWidth() : 0f;
-        if (pageWidth <= 0f || collector.positions.isEmpty()) {
-            return new PageExtraction(defaultText, false);
+        PageCharCollection collection = collectPagePositions(doc, pageNo);
+        if (collection.pageWidth() <= 0f || collection.positions().isEmpty()) {
+            return new PageExtraction(collection.defaultText(), false);
         }
+        return extractFromPositions(collection.positions(), collection.pageWidth(), collection.defaultText());
+    }
 
-        List<TextSegment> segments = buildHorizontalSegments(collector.positions, pageWidth);
+    /**
+     * 基于给定的字符位置子集（如已排除表格区域后的正文字符）执行自适应单/双栏提取。
+     *
+     * @param positions    目标字符位置列表
+     * @param pageWidth    页面宽度（pt）
+     * @param fallbackText 可选的默认顺序回退文本（为空时按视觉行重建单栏正文）
+     * @return 提取后的文本与双栏检测标记
+     */
+    static PageExtraction extractFromPositions(List<TextPosition> positions, float pageWidth, String fallbackText) {
+        if (positions == null || positions.isEmpty()) {
+            return new PageExtraction("", false);
+        }
+        if (pageWidth <= 0f) {
+            return new PageExtraction(fallbackText != null ? fallbackText : "", false);
+        }
+        List<TextSegment> segments = buildHorizontalSegments(positions, pageWidth);
         GutterCandidate bestGutter = detectTwoColumnGutter(segments, pageWidth);
         if (bestGutter == null) {
-            return new PageExtraction(defaultText, false);
+            if (fallbackText != null) {
+                return new PageExtraction(fallbackText, false);
+            }
+            return new PageExtraction(renderSingleColumnSegments(segments), false);
         }
         String reordered = reorderTwoColumnSegments(segments, bestGutter.splitX());
         return new PageExtraction(reordered, true);
+    }
+
+    /** 将文本段按单栏自上而下阅读顺序拼接（用于局部正文区间回退渲染）。 */
+    private static String renderSingleColumnSegments(List<TextSegment> segments) {
+        if (segments.isEmpty()) {
+            return "";
+        }
+        List<TextSegment> sorted = new ArrayList<>(segments);
+        sorted.sort(Comparator.comparingDouble(TextSegment::y).thenComparingDouble(TextSegment::x));
+        StringBuilder out = new StringBuilder();
+        float prevY = -1f;
+        float prevHeight = 10f;
+        for (TextSegment seg : sorted) {
+            if (prevY >= 0f) {
+                float dy = seg.y() - prevY;
+                float sameLineTol = Math.max(MIN_LINE_Y_TOLERANCE, prevHeight * LINE_Y_HEIGHT_RATIO);
+                if (dy <= sameLineTol) {
+                    if (!out.isEmpty() && out.charAt(out.length() - 1) == '\n') {
+                        out.setCharAt(out.length() - 1, ' ');
+                    }
+                    out.append(seg.text().trim()).append('\n');
+                    continue;
+                }
+                if (dy > prevHeight * PARAGRAPH_GAP_MULTIPLIER) {
+                    out.append('\n');
+                }
+            }
+            appendLine(out, seg.text());
+            prevY = seg.y();
+            prevHeight = seg.height();
+        }
+        return out.toString().trim();
     }
 
     /** 将字符坐标按视觉行聚类，并在明显水平空白处拆分为独立文本段。 */
@@ -199,7 +268,28 @@ final class ColumnAwarePdfTextExtractor {
                 best = candidate;
             }
         }
+        if (best != null && isLikelyCompactTable(segments, best.splitX())) {
+            return null;
+        }
         return best;
+    }
+
+    /**
+     * 防误判守卫：当左右两侧文本段均非常短小（多为两列键值/参数表）时，拒绝将其当作双栏正文重排。
+     */
+    private static boolean isLikelyCompactTable(List<TextSegment> segments, float splitX) {
+        int colSegCount = 0;
+        int totalChars = 0;
+        for (TextSegment seg : segments) {
+            if (seg.endX() <= splitX + SPLIT_TOLERANCE_PT || seg.x() >= splitX - SPLIT_TOLERANCE_PT) {
+                colSegCount++;
+                totalChars += seg.text().length();
+            }
+        }
+        if (colSegCount == 0) {
+            return false;
+        }
+        return (totalChars / (double) colSegCount) < MIN_TWO_COLUMN_AVG_SEGMENT_CHARS;
     }
 
     /** 评估指定 X 坐标作为双栏分割线的左右段数、跨栏段数与实际沟宽。 */

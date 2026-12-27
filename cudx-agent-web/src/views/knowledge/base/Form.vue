@@ -11,6 +11,7 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 const props = defineProps<{
   embeddingModels: ModelDefinition[]
   rerankModels: ModelDefinition[]
+  chatModels: ModelDefinition[]
 }>()
 
 const emit = defineEmits<{
@@ -27,6 +28,8 @@ const form = reactive({
   description: '',
   embeddingModelId: '',
   rerankModelId: '',
+  parseMode: 'STANDARD',
+  visionModelId: '',
   chunkStrategy: 'RECURSIVE',
   chunkDelimiter: '',
   chunkSize: 800,
@@ -45,6 +48,8 @@ function openCreate() {
   form.description = ''
   form.embeddingModelId = ''
   form.rerankModelId = ''
+  form.parseMode = 'STANDARD'
+  form.visionModelId = ''
   form.chunkStrategy = 'RECURSIVE'
   form.chunkDelimiter = ''
   form.chunkSize = 800
@@ -78,10 +83,11 @@ async function handleSubmit() {
       chunkSize: form.chunkSize,
       chunkOverlap: form.chunkOverlap,
       ingestionConfig: {
-        parseMode: 'STANDARD',
+        parseMode: form.parseMode,
         enableContextPrefix: form.enableContextPrefix,
         preserveTableHeader: form.preserveTableHeader,
-        stripPdfHeaderFooter: form.stripPdfHeaderFooter
+        stripPdfHeaderFooter: form.stripPdfHeaderFooter,
+        visionModelId: form.parseMode !== 'STANDARD' ? form.visionModelId || null : null
       },
       retrievalConfig: {
         vectorWeight,
@@ -164,6 +170,22 @@ defineExpose({ openCreate })
       </el-form-item>
       <!-- 解析与召回增强 -->
       <el-divider content-position="left">{{ t('knowledge.base.parseAndRecallDivider') }}</el-divider>
+      <!-- 文档解析模式 -->
+      <el-form-item :label="t('knowledge.base.parseModeLabel')">
+        <BizDictSelect v-model="form.parseMode" code="kb_parse_mode" :clearable="false" style="width: 100%" />
+      </el-form-item>
+      <!-- 视觉解析模型 -->
+      <el-form-item v-if="form.parseMode !== 'STANDARD'" :label="t('knowledge.base.visionModelLabel')">
+        <!-- 默认使用租户默认多模态对话模型 -->
+        <el-select
+          v-model="form.visionModelId"
+          clearable
+          :placeholder="t('knowledge.base.visionModelPlaceholder')"
+          style="width: 100%"
+        >
+          <el-option v-for="m in props.chatModels" :key="m.id" :label="m.display_name" :value="m.id" />
+        </el-select>
+      </el-form-item>
       <!-- 文档解析增强 -->
       <el-form-item :label="t('knowledge.base.docParseEnhanceLabel')">
         <div style="display: flex; flex-wrap: wrap; gap: 14px">

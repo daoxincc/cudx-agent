@@ -25,13 +25,22 @@ public interface DocumentParser {
      * @param fileType        标准化文件扩展名（小写）
      * @param bytes           文件字节内容
      * @param ingestionConfig 知识库摄取配置
+     * @param tenantId        租户标识（用于多模态/外部解析器按租户解析模型配置，可为空）
      */
     record ParseInput(
             String fileName,
             String fileType,
             byte[] bytes,
-            KbIngestionConfig ingestionConfig
+            KbIngestionConfig ingestionConfig,
+            String tenantId
     ) {
+        /**
+         * 兼容历史四参构造器（不携带租户上下文）。
+         */
+        public ParseInput(String fileName, String fileType, byte[] bytes, KbIngestionConfig ingestionConfig) {
+            this(fileName, fileType, bytes, ingestionConfig, null);
+        }
+
         @Override
         public boolean equals(Object obj) {
             if (this == obj) {
@@ -43,12 +52,13 @@ public interface DocumentParser {
             return Objects.equals(fileName, other.fileName)
                     && Objects.equals(fileType, other.fileType)
                     && Arrays.equals(bytes, other.bytes)
-                    && Objects.equals(ingestionConfig, other.ingestionConfig);
+                    && Objects.equals(ingestionConfig, other.ingestionConfig)
+                    && Objects.equals(tenantId, other.tenantId);
         }
 
         @Override
         public int hashCode() {
-            int result = Objects.hash(fileName, fileType, ingestionConfig);
+            int result = Objects.hash(fileName, fileType, ingestionConfig, tenantId);
             return 31 * result + Arrays.hashCode(bytes);
         }
 
@@ -57,6 +67,7 @@ public interface DocumentParser {
             return "ParseInput[fileName=" + fileName
                     + ", fileType=" + fileType
                     + ", bytesLength=" + (bytes != null ? bytes.length : 0)
+                    + ", tenantId=" + tenantId
                     + ", ingestionConfig=" + ingestionConfig + "]";
         }
     }

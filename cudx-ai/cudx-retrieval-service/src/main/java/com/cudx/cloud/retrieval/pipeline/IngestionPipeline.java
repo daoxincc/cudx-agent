@@ -177,7 +177,7 @@ public class IngestionPipeline {
         // 1. 路由解析器生成结构化 Document IR
         DocumentParser parser = resolveParser(cmd.fileType(), ingCfg.resolvedParseMode());
         ParsedDocument document = parser.parse(new DocumentParser.ParseInput(
-                cmd.fileName(), cmd.fileType(), cmd.bytes(), ingCfg
+                cmd.fileName(), cmd.fileType(), cmd.bytes(), ingCfg, cmd.tenantId()
         ));
 
         // 2. 路由切片策略产出切片草稿

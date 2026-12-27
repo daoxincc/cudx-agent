@@ -108,9 +108,9 @@ defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <CudxDialog v-model="visible" :title="dialogTitle" width="600px">
-    <el-form :model="form" label-width="120px">
-      <el-row :gutter="12">
+  <CudxDialog v-model="visible" :title="dialogTitle" width="660px">
+    <el-form :model="form" label-width="116px">
+      <el-row :gutter="16">
         <el-col :span="12">
           <!-- 供应商 -->
           <el-form-item :label="t('agent.model.colProvider')" required>
@@ -126,7 +126,7 @@ defineExpose({ openCreate, openEdit })
           </el-form-item>
         </el-col>
       </el-row>
-      <el-row :gutter="12">
+      <el-row :gutter="16">
         <el-col :span="12">
           <el-form-item label="Model ID" required>
             <!-- 如 gpt-4o / qwen2.5:7b -->
@@ -141,11 +141,18 @@ defineExpose({ openCreate, openEdit })
           </el-form-item>
         </el-col>
       </el-row>
-      <el-row :gutter="12">
+      <el-row :gutter="16">
         <el-col :span="12">
           <!-- 上下文窗口 -->
           <el-form-item :label="t('agent.model.contextWindow')">
-            <el-input-number v-model="form.contextWindow" :min="1024" :max="2000000" :step="4096" style="width: 100%" />
+            <el-input-number
+              v-model="form.contextWindow"
+              :min="1024"
+              :max="2000000"
+              :step="4096"
+              controls-position="right"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
         <el-col :span="12">
@@ -155,37 +162,72 @@ defineExpose({ openCreate, openEdit })
           </el-form-item>
         </el-col>
       </el-row>
-      <el-row :gutter="12">
-        <el-col :span="8">
+      <el-row :gutter="16">
+        <el-col :span="12">
           <!-- 输入单价/1K -->
           <el-form-item :label="t('agent.model.inputPricePer1k')">
-            <el-input-number v-model="form.inputPricePer1k" :min="0" :precision="6" :step="0.001" style="width: 100%" />
+            <el-input-number
+              v-model="form.inputPricePer1k"
+              :min="0"
+              :precision="6"
+              :step="0.001"
+              controls-position="right"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
-        <el-col :span="8">
+        <el-col :span="12">
           <!-- 输出单价/1K -->
           <el-form-item :label="t('agent.model.outputPricePer1k')">
-            <el-input-number v-model="form.outputPricePer1k" :min="0" :precision="6" :step="0.001" style="width: 100%" />
-          </el-form-item>
-        </el-col>
-        <el-col :span="8">
-          <!-- 缓存单价/1K -->
-          <el-form-item :label="t('agent.model.cachedPricePer1k')">
-            <el-input-number v-model="form.cachedPricePer1k" :min="0" :precision="6" :step="0.001" style="width: 100%" />
+            <el-input-number
+              v-model="form.outputPricePer1k"
+              :min="0"
+              :precision="6"
+              :step="0.001"
+              controls-position="right"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
       </el-row>
-      <el-row :gutter="12">
+      <el-row :gutter="16">
+        <el-col :span="12">
+          <!-- 缓存单价/1K -->
+          <el-form-item :label="t('agent.model.cachedPricePer1k')">
+            <el-input-number
+              v-model="form.cachedPricePer1k"
+              :min="0"
+              :precision="6"
+              :step="0.001"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </el-form-item>
+        </el-col>
+      </el-row>
+      <el-row :gutter="16">
         <el-col :span="12">
           <!-- RPM 限流 -->
           <el-form-item :label="t('agent.model.rpmLimit')">
-            <el-input-number v-model="form.rateLimitRpm" :min="0" :step="10" style="width: 100%" />
+            <el-input-number
+              v-model="form.rateLimitRpm"
+              :min="0"
+              :step="10"
+              controls-position="right"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
         <el-col :span="12">
           <!-- TPM 限流 -->
           <el-form-item :label="t('agent.model.tpmLimit')">
-            <el-input-number v-model="form.rateLimitTpm" :min="0" :step="1000" style="width: 100%" />
+            <el-input-number
+              v-model="form.rateLimitTpm"
+              :min="0"
+              :step="1000"
+              controls-position="right"
+              style="width: 100%"
+            />
           </el-form-item>
         </el-col>
       </el-row>

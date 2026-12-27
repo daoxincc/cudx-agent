@@ -127,6 +127,14 @@ public final class RagConstants {
     public static final String CHANNEL_LEXICAL = "LEXICAL";
     /** 默认解析器扩展点编码：本地结构化解析 */
     public static final String PARSER_LOCAL_STRUCTURED = "LOCAL_STRUCTURED";
+    /** 多模态视觉 PDF 解析器扩展点编码 */
+    public static final String PARSER_VISION_PDF = "VISION_PDF";
+    /** PDF 视觉解析页面渲染默认 DPI（兼顾图表文字清晰度与传输体积） */
+    public static final float PDF_VISION_RENDER_DPI = 150f;
+    /** 单份 PDF 触发多模态视觉解析的默认最大页数上限（防超大文档失控消耗 Token） */
+    public static final int PDF_VISION_MAX_PAGES_DEFAULT = 30;
+    /** 视觉大模型单页解析最大输出 Token 数 */
+    public static final int PDF_VISION_MAX_TOKENS = 4096;
     /** 默认分词器编码：Unicode ICU 多语言分词 */
     public static final String TOKENIZER_ICU_MULTILINGUAL = "ICU_MULTILINGUAL";
     /** 默认融合策略编码：加权 RRF */

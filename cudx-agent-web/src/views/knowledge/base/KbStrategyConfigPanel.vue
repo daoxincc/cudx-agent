@@ -8,6 +8,8 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 export interface KbChunkConfigState {
   embeddingModelId: string
   rerankModelId: string
+  parseMode: string
+  visionModelId: string
   chunkStrategy: string
   chunkDelimiter: string
   chunkSize: number
@@ -28,6 +30,7 @@ defineProps<{
   config: KbChunkConfigState
   embeddingModels: ModelDefinition[]
   rerankModels: ModelDefinition[]
+  chatModels: ModelDefinition[]
   saving?: boolean
 }>()
 
@@ -87,6 +90,30 @@ const { t } = useI18n()
             {{ t('knowledge.base.sectionParseChunkHint') }}
           </span>
         </div>
+        <div class="strategy-grid">
+          <div class="strategy-field">
+            <!-- 文档解析模式 -->
+            <label class="strategy-label">{{ t('knowledge.base.parseModeLabel') }}</label>
+            <BizDictSelect v-model="config.parseMode" code="kb_parse_mode" :clearable="false" />
+            <!-- 标准模式零额外成本；智能多模态仅对含图表/扫描件的复杂 PDF 页调用视觉模型 -->
+            <span class="strategy-field__tip">{{ t('knowledge.base.parseModeTip') }}</span>
+          </div>
+          <div v-if="config.parseMode !== 'STANDARD'" class="strategy-field">
+            <!-- 视觉解析模型 -->
+            <label class="strategy-label">{{ t('knowledge.base.visionModelLabel') }}</label>
+            <!-- 默认使用租户默认多模态对话模型 -->
+            <el-select
+              v-model="config.visionModelId"
+              clearable
+              :placeholder="t('knowledge.base.visionModelPlaceholder')"
+            >
+              <el-option v-for="m in chatModels" :key="m.id" :label="m.display_name" :value="m.id" />
+            </el-select>
+            <!-- 请选择支持图像输入的多模态模型（如 Qwen-VL / GPT-4o / Gemini），不可用时自动降级本地解析 -->
+            <span class="strategy-field__tip">{{ t('knowledge.base.visionModelTip') }}</span>
+          </div>
+        </div>
+
         <div class="strategy-grid strategy-grid--3">
           <div class="strategy-field">
             <!-- 切块方案 -->

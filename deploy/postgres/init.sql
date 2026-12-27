@@ -2244,12 +2244,17 @@ INSERT INTO system_admin.sys_dict_type
     (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
 VALUES
     ('60000000-0000-0000-0000-000000000058', 'default', 'rag_eval_run_status', '评测实验状态', 'ACTIVE', TRUE, 'RAG 检索评测实验异步运行状态', 'system', 'system'),
-    ('60000000-0000-0000-0000-000000000059', 'default', 'rag_eval_error_type', '检索归因类型', 'ACTIVE', TRUE, 'RAG 单条 Query 检索错误分析归因分类', 'system', 'system')
+    ('60000000-0000-0000-0000-000000000059', 'default', 'rag_eval_error_type', '检索归因类型', 'ACTIVE', TRUE, 'RAG 单条 Query 检索错误分析归因分类', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000063', 'default', 'kb_parse_mode',       '文档解析模式', 'ACTIVE', TRUE, '知识库 PDF/复杂文档结构化与多模态视觉解析模式', 'system', 'system')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO system_admin.sys_dict_item
     (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
 VALUES
+    ('61000000-0000-0000-0000-000000000631', 'default', 'kb_parse_mode', '标准本地解析',         'STANDARD',       'info',    TRUE,  10, 'ACTIVE', '纯本地结构化解析，支持表格提取与分栏重排，零模型调用成本', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000632', 'default', 'kb_parse_mode', '智能多模态增强（推荐）', 'AUTO',           'primary', FALSE, 20, 'ACTIVE', '常规页本地解析，含图表/位图/扫描件的复杂页自动调用视觉大模型还原', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000633', 'default', 'kb_parse_mode', '全页视觉高精度解析',   'HIGH_PRECISION', 'success', FALSE, 30, 'ACTIVE', '全页启用视觉大模型深度版面解析（受单文档页数上限保护，不可用时自动降级本地）', 'system', 'system'),
+
     ('61000000-0000-0000-0000-000000000581', 'default', 'rag_eval_run_status', '排队中', 'PENDING',   'info',    FALSE, 10, 'ACTIVE', '等待评测执行器调度', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000582', 'default', 'rag_eval_run_status', '评测中', 'RUNNING',   'primary', FALSE, 20, 'ACTIVE', '正在批量执行检索采样与指标计算', 'system', 'system'),
     ('61000000-0000-0000-0000-000000000583', 'default', 'rag_eval_run_status', '已完成', 'COMPLETED', 'success', FALSE, 30, 'ACTIVE', '全部 Query 评测完成', 'system', 'system'),
@@ -2730,6 +2735,9 @@ FROM (VALUES
     ('kb_chunk_strategy',         'MARKDOWN',          'Markdown Headings'),
     ('kb_chunk_strategy',         'PARAGRAPH',         'Paragraph / Custom'),
     ('kb_chunk_strategy',         'FIXED',             'Fixed Window'),
+    ('kb_parse_mode',             'STANDARD',          'Standard Local'),
+    ('kb_parse_mode',             'AUTO',              'Smart Multimodal (Recommended)'),
+    ('kb_parse_mode',             'HIGH_PRECISION',    'Full-Page Vision Precision'),
     ('kb_doc_file_type',          'pdf',               'PDF'),
     ('kb_doc_file_type',          'docx',              'Word (docx)'),
     ('kb_doc_file_type',          'xlsx',              'Excel (xlsx)'),

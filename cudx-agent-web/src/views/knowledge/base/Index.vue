@@ -31,6 +31,7 @@ const allModels = ref<ModelDefinition[]>([])
 
 const embeddingModels = computed(() => allModels.value.filter((m) => m.model_type === 'EMBEDDING' && m.enabled))
 const rerankModels = computed(() => allModels.value.filter((m) => m.model_type === 'RERANK' && m.enabled))
+const chatModels = computed(() => allModels.value.filter((m) => m.model_type === 'CHAT' && m.enabled))
 const activeKb = computed(() => knowledgeBases.value.find((k) => k.id === activeKbId.value) || null)
 
 const kbFormRef = ref<InstanceType<typeof KbForm> | null>(null)
@@ -41,6 +42,8 @@ const docPanelRef = ref<InstanceType<typeof KbDocumentPanel> | null>(null)
 const chunkConfig = reactive<KbChunkConfigState>({
   embeddingModelId: '',
   rerankModelId: '',
+  parseMode: 'STANDARD',
+  visionModelId: '',
   chunkStrategy: 'RECURSIVE',
   chunkDelimiter: '',
   chunkSize: 800,
@@ -62,6 +65,8 @@ function syncConfigFromKb(target: KnowledgeBase) {
   const ret = target.retrieval_config || {}
   chunkConfig.embeddingModelId = target.embedding_model_id || ''
   chunkConfig.rerankModelId = target.rerank_model_id || ''
+  chunkConfig.parseMode = ing.parseMode || 'STANDARD'
+  chunkConfig.visionModelId = ing.visionModelId || ''
   chunkConfig.chunkStrategy = target.chunk_strategy || 'RECURSIVE'
   chunkConfig.chunkDelimiter = target.chunk_delimiter || ''
   chunkConfig.chunkSize = target.chunk_size || 800
@@ -121,10 +126,11 @@ async function handleSaveKbChunkConfig() {
       chunkSize: chunkConfig.chunkSize,
       chunkOverlap: chunkConfig.chunkOverlap,
       ingestionConfig: {
-        parseMode: 'STANDARD',
+        parseMode: chunkConfig.parseMode || 'STANDARD',
         enableContextPrefix: chunkConfig.enableContextPrefix,
         preserveTableHeader: chunkConfig.preserveTableHeader,
-        stripPdfHeaderFooter: chunkConfig.stripPdfHeaderFooter
+        stripPdfHeaderFooter: chunkConfig.stripPdfHeaderFooter,
+        visionModelId: chunkConfig.parseMode !== 'STANDARD' ? chunkConfig.visionModelId || null : null
       },
       retrievalConfig: {
         vectorWeight,
@@ -336,6 +342,7 @@ onMounted(async () => {
               :config="chunkConfig"
               :embedding-models="embeddingModels"
               :rerank-models="rerankModels"
+              :chat-models="chatModels"
               :saving="savingConfig"
               @save="handleSaveKbChunkConfig"
             />
@@ -353,6 +360,7 @@ onMounted(async () => {
       ref="kbFormRef"
       :embedding-models="embeddingModels"
       :rerank-models="rerankModels"
+      :chat-models="chatModels"
       @created="handleKbCreated"
     />
   </CudxPage>
