@@ -1,6 +1,10 @@
 package com.cudx.cloud.retrieval.parser;
 
+import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.admin.enums.ModelProviderType;
+import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.retrieval.client.VisionModelClient;
+import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.enums.BlockType;
 import com.cudx.cloud.retrieval.enums.ParseMode;
 import com.cudx.cloud.retrieval.model.DocumentBlock;
@@ -23,6 +27,7 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -201,6 +206,75 @@ class PdfTableAndVisionParserTest {
     }
 
     @Test
+    void shouldExtractHtmlPrintedFilledHeaderAndMultiLineCellPdfTableAsSingleTable() throws Exception {
+        byte[] pdfBytes;
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                writeText(cs, font, 40f, 770f, "1.1 Security Benchmark Comparison");
+
+                // 模拟 Chrome / WeasyPrint 导出：深蓝填充表头带 + 批量细长填充矩形网格线（同一 path 一次 fill）
+                float[] xs = {40f, 160f, 300f, 430f, 550f};
+                float[] ys = {750f, 720f, 670f, 640f};
+
+                // 深蓝表头背景矩形（无描边）
+                cs.setNonStrokingColor(new Color(15, 23, 42));
+                cs.addRect(xs[0], ys[1], xs[4] - xs[0], ys[0] - ys[1]);
+                cs.fill();
+
+                // 批量绘制所有细长灰色横线与竖线（模拟一次 fill 批量画 >2 条细边框线）
+                cs.setNonStrokingColor(new Color(203, 213, 225));
+                for (float y : ys) {
+                    cs.addRect(xs[0], y - 0.5f, xs[4] - xs[0], 1.0f);
+                }
+                for (float x : xs) {
+                    cs.addRect(x - 0.5f, ys[3], 1.0f, ys[0] - ys[3]);
+                }
+                cs.fill();
+
+                cs.setNonStrokingColor(Color.WHITE);
+                writeText(cs, font, 48f, 732f, "Dimension");
+                writeText(cs, font, 168f, 732f, "GPT-6.2 Cyber");
+                writeText(cs, font, 308f, 732f, "GPT-6.3 Astra");
+                writeText(cs, font, 438f, 732f, "Claude Opus 5.6");
+
+                cs.setNonStrokingColor(Color.BLACK);
+                // 第 1 数据行含 3 行换行单元格
+                writeText(cs, font, 48f, 704f, "API Price (In/Out)");
+                writeText(cs, font, 168f, 704f, "$40 / $200");
+                writeText(cs, font, 168f, 691f, "(<=272K)");
+                writeText(cs, font, 168f, 678f, "$80 / $300 (>272K)");
+                writeText(cs, font, 308f, 704f, "$8 / $40");
+                writeText(cs, font, 438f, 704f, "$4 / $20");
+
+                // 第 2 数据行
+                writeText(cs, font, 48f, 652f, "ExploitBench Plus");
+                writeText(cs, font, 168f, 652f, "82.7% (43/52)");
+                writeText(cs, font, 308f, 652f, "71.2% (37/52)");
+                writeText(cs, font, 438f, 652f, "-");
+            }
+            doc.save(out);
+            pdfBytes = out.toByteArray();
+        }
+
+        ParsedDocument parsed = localParser.parse(new DocumentParser.ParseInput(
+                "html_printed_report.pdf", "pdf", pdfBytes, KbIngestionConfig.defaults()
+        ));
+
+        List<DocumentBlock> tables = parsed.blocks().stream()
+                .filter(b -> b.type() == BlockType.TABLE)
+                .toList();
+        assertThat(tables).hasSize(1);
+        assertThat(tables.getFirst().tableHeaders())
+                .containsExactly("Dimension", "GPT-6.2 Cyber", "GPT-6.3 Astra", "Claude Opus 5.6");
+        assertThat(tables.getFirst().content())
+                .contains("| API Price (In/Out) | $40 / $200 (<=272K) $80 / $300 (>272K) | $8 / $40 | $4 / $20 |")
+                .contains("| ExploitBench Plus | 82.7% (43/52) | 71.2% (37/52) | - |");
+    }
+
+    @Test
     void shouldInvokeVisionOnlyOnChartPageInAutoModeAndParseChartAndTableBlocks() throws Exception {
         byte[] pdfBytes = createTwoPagePdfWithChartOnPage2();
         VisionModelClient mockVisionClient = Mockito.mock(VisionModelClient.class);
@@ -258,6 +332,71 @@ class PdfTableAndVisionParserTest {
         assertThat(parsed.toPlainText())
                 .contains("Plain text introduction page")
                 .contains("Figure 1: Quarterly Bar Chart Caption");
+    }
+
+    @Test
+    void shouldPreserveFencedCodeBlockAndAvoidPollutingHeadingPathInVisionMarkdown() {
+        String visionMd = """
+                ## 2.2 分层路由与 272K 悬崖防护示例
+
+                ```python
+                # 分层安全审查伪代码：防止越过 272K 计费悬崖
+                def route_security_review(diff_text: str) -> dict:
+                    # 仅在高危工单路由至 gpt-6.2-cyber
+                    return {"model": "gpt-6.2-cyber"}
+                ```
+
+                ## 2.3 关键风险提示与行动清单
+
+                - [维持不变] 常规开发继续使用主力模型栈。
+                """;
+
+        List<DocumentBlock> blocks = VisionPdfDocumentParser.convertVisionMarkdownToBlocks(visionMd, 3, 0);
+
+        List<DocumentBlock> codeBlocks = blocks.stream()
+                .filter(b -> b.type() == BlockType.CODE)
+                .toList();
+        assertThat(codeBlocks).hasSize(1);
+        assertThat(codeBlocks.getFirst().content())
+                .contains("# 分层安全审查伪代码")
+                .contains("def route_security_review")
+                .contains("# 仅在高危工单路由至 gpt-6.2-cyber");
+        assertThat(codeBlocks.getFirst().headingPath())
+                .containsExactly("2.2 分层路由与 272K 悬崖防护示例");
+
+        DocumentBlock riskPara = blocks.stream()
+                .filter(b -> b.type() == BlockType.PARAGRAPH && b.content().contains("维持不变"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(riskPara.headingPath())
+                .containsExactly("2.3 关键风险提示与行动清单");
+    }
+
+    @Test
+    void shouldDetectTruncationReasonAndSafelyStripOnlyOuterMarkdownFence() {
+        assertThat(VisionModelClient.isTruncatedFinishReason("length")).isTrue();
+        assertThat(VisionModelClient.isTruncatedFinishReason("MAX_TOKENS")).isTrue();
+        assertThat(VisionModelClient.isTruncatedFinishReason("stop")).isFalse();
+        assertThat(VisionModelClient.isTruncatedFinishReason(null)).isFalse();
+
+        assertThat(VisionModelClient.stripOuterMarkdownFence("```markdown\n# Title\nBody\n```"))
+                .isEqualTo("# Title\nBody");
+        String pythonCode = "```python\n# comment\nprint(1)\n```";
+        assertThat(VisionModelClient.stripOuterMarkdownFence(pythonCode))
+                .isEqualTo(pythonCode);
+
+        ModelRuntimeConfig withCustomMax = new ModelRuntimeConfig(
+                null, null, "p", ModelProviderType.OPENAI_COMPATIBLE,
+                "https://example.com", "k", "gemini-pro", "Gemini Pro",
+                ModelType.CHAT, true, true, 128000, Map.of(), 32768
+        );
+        ModelRuntimeConfig withoutCustomMax = new ModelRuntimeConfig(
+                null, null, "p", ModelProviderType.OPENAI_COMPATIBLE,
+                "https://example.com", "k", "gpt-4o", "GPT-4o",
+                ModelType.CHAT, true, false, 128000, Map.of()
+        );
+        assertThat(VisionModelClient.resolveMaxTokens(withCustomMax)).isEqualTo(32768);
+        assertThat(VisionModelClient.resolveMaxTokens(withoutCustomMax)).isEqualTo(RagConstants.PDF_VISION_MAX_TOKENS);
     }
 
     /** 构造 2 页 PDF：第 1 页纯文本，第 2 页包含显著尺寸的内嵌柱状图位图与图注。 */

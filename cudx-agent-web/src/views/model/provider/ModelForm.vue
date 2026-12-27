@@ -28,6 +28,7 @@ const form = reactive({
   supportsToolCalling: true,
   supportsThinking: false,
   contextWindow: 32768,
+  maxOutputTokens: undefined as number | undefined,
   inputPricePer1k: 0,
   outputPricePer1k: 0,
   cachedPricePer1k: 0,
@@ -49,6 +50,7 @@ function openCreate() {
   form.supportsToolCalling = true
   form.supportsThinking = false
   form.contextWindow = 32768
+  form.maxOutputTokens = undefined
   form.inputPricePer1k = 0
   form.outputPricePer1k = 0
   form.cachedPricePer1k = 0
@@ -68,6 +70,7 @@ function openEdit(row: ModelDefinition) {
   form.supportsToolCalling = Boolean(row.supports_tool_calling)
   form.supportsThinking = Boolean(row.supports_thinking)
   form.contextWindow = row.context_window || 32768
+  form.maxOutputTokens = row.max_output_tokens && row.max_output_tokens > 0 ? row.max_output_tokens : undefined
   form.inputPricePer1k = Number(row.input_price_per_1k || 0)
   form.outputPricePer1k = Number(row.output_price_per_1k || 0)
   form.cachedPricePer1k = Number(row.cached_price_per_1k || 0)
@@ -85,12 +88,16 @@ async function handleSubmit() {
   }
   submitting.value = true
   try {
+    const payload = {
+      ...form,
+      maxOutputTokens: form.maxOutputTokens && form.maxOutputTokens > 0 ? form.maxOutputTokens : null
+    }
     if (editingId.value) {
-      await modelApi.updateModel(editingId.value, { ...form })
+      await modelApi.updateModel(editingId.value, payload)
       // 模型配置已更新
       ElMessage.success(t('agent.model.modelUpdated'))
     } else {
-      await modelApi.createModel({ ...form })
+      await modelApi.createModel(payload)
       // 模型配置已添加
       ElMessage.success(t('agent.model.modelCreated'))
     }
@@ -156,13 +163,28 @@ defineExpose({ openCreate, openEdit })
           </el-form-item>
         </el-col>
         <el-col :span="12">
+          <!-- 最大输出 Token / 留空跟随默认（如 16384） -->
+          <el-form-item :label="t('agent.model.maxOutputTokens')">
+            <el-input-number
+              v-model="form.maxOutputTokens"
+              :min="256"
+              :max="500000"
+              :step="1024"
+              :value-on-clear="null"
+              :placeholder="t('agent.model.maxOutputTokensPlaceholder')"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </el-form-item>
+        </el-col>
+      </el-row>
+      <el-row :gutter="16">
+        <el-col :span="12">
           <!-- 计费币种 -->
           <el-form-item :label="t('agent.model.currency')">
             <BizDictSelect v-model="form.currency" code="ai_currency" :clearable="false" />
           </el-form-item>
         </el-col>
-      </el-row>
-      <el-row :gutter="16">
         <el-col :span="12">
           <!-- 输入单价/1K -->
           <el-form-item :label="t('agent.model.inputPricePer1k')">
@@ -176,6 +198,8 @@ defineExpose({ openCreate, openEdit })
             />
           </el-form-item>
         </el-col>
+      </el-row>
+      <el-row :gutter="16">
         <el-col :span="12">
           <!-- 输出单价/1K -->
           <el-form-item :label="t('agent.model.outputPricePer1k')">
@@ -189,8 +213,6 @@ defineExpose({ openCreate, openEdit })
             />
           </el-form-item>
         </el-col>
-      </el-row>
-      <el-row :gutter="16">
         <el-col :span="12">
           <!-- 缓存单价/1K -->
           <el-form-item :label="t('agent.model.cachedPricePer1k')">

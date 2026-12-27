@@ -229,7 +229,9 @@ final class PdfTableExtractor {
                 markConsumed(consumed, new CellSpan(r, c, rowSpan, colSpan));
 
                 RectBox cellBox = new RectBox(xs.get(c), ys.get(r), xs.get(c + colSpan), ys.get(r + rowSpan));
-                String cellText = extractTextInBox(tableChars, cellBox);
+                boolean isLastCol = (c + colSpan >= numCols);
+                boolean isLastRow = (r + rowSpan >= numRows);
+                String cellText = extractTextInCell(tableChars, cellBox, isLastCol, isLastRow);
                 if (!cellText.isEmpty()) {
                     nonEmptyCells++;
                 }
@@ -324,13 +326,20 @@ final class PdfTableExtractor {
         return (covered / targetLen) >= EDGE_COVERAGE_THRESHOLD;
     }
 
-    /** 提取单个单元格边界盒内的全部文本，按视觉行重排并保留词间空格。 */
-    private static String extractTextInBox(List<TextPosition> chars, RectBox box) {
+    /**
+     * 提取单个网格单元格内的全部文本（采用半开区间严格唯一归属，杜绝靠近边框的字符被相邻两列重复拾取）。
+     */
+    private static String extractTextInCell(List<TextPosition> chars, RectBox box,
+                                            boolean isLastCol, boolean isLastRow) {
         List<TextPosition> inside = new ArrayList<>();
+        float rightEdge = isLastCol ? box.x2() + CELL_TEXT_PADDING : box.x2();
+        float bottomEdge = isLastRow ? box.y2() + CELL_TEXT_PADDING : box.y2();
         for (TextPosition p : chars) {
             float cx = p.getXDirAdj() + p.getWidthDirAdj() / 2f;
             float cy = p.getYDirAdj() - p.getHeightDir() * 0.35f;
-            if (box.contains(cx, cy, CELL_TEXT_PADDING)) {
+            boolean inX = cx >= box.x1() && (isLastCol ? cx <= rightEdge : cx < rightEdge);
+            boolean inY = cy >= box.y1() && (isLastRow ? cy <= bottomEdge : cy < bottomEdge);
+            if (inX && inY) {
                 inside.add(p);
             }
         }
@@ -351,7 +360,7 @@ final class PdfTableExtractor {
         return sb.toString().trim();
     }
 
-    /** 探测无竖线 / 三线表区域：基于连续多行稳定列对齐聚类提取 Markdown 表格。 */
+    /** 探测无竖线 / 三线表区域：支持单元格内多行换行续行合并，避免表格被换行单元格截断。 */
     private static List<TableRegion> extractStreamTables(List<TextPosition> positions, float pageWidth) {
         if (positions.isEmpty() || pageWidth <= 0f) {
             return List.of();
@@ -369,18 +378,31 @@ final class PdfTableExtractor {
                 continue;
             }
             int end = idx + 1;
+            int multiSegRows = 1;
             while (end < rows.size()) {
                 VisualRow prev = rows.get(end - 1);
                 VisualRow curr = rows.get(end);
                 float gap = curr.y() - prev.y();
                 float maxGap = Math.max(prev.height(), curr.height()) * STREAM_MAX_ROW_GAP_MULTIPLIER;
-                if (curr.segments().size() < 2 || gap > maxGap) {
+                if (gap > maxGap) {
+                    break;
+                }
+                if (curr.segments().size() >= 2) {
+                    multiSegRows++;
+                    end++;
+                    continue;
+                }
+                // 单段行若紧贴上一行且短于页宽一半，极可能是某单元格的换行续行（如“公开 / Red 低拒”下一行的“答”）
+                RowSeg sole = curr.segments().getFirst();
+                float wrapGapLimit = Math.max(prev.height(), curr.height()) * 2.1f;
+                boolean likelyWrappedCell = gap <= wrapGapLimit
+                        && (sole.x2() - sole.x1()) < pageWidth * 0.45f;
+                if (!likelyWrappedCell) {
                     break;
                 }
                 end++;
             }
-            int count = end - idx;
-            if (count >= STREAM_MIN_ROWS) {
+            if (multiSegRows >= STREAM_MIN_ROWS) {
                 TableRegion region = tryBuildStreamTable(rows.subList(idx, end));
                 if (region != null) {
                     tables.add(region);
@@ -391,9 +413,10 @@ final class PdfTableExtractor {
         return tables;
     }
 
-    /** 尝试将连续多段行聚类为列对齐的无线表格，过滤掉双栏正文等误匹配。 */
+    /** 尝试将连续多段行（含夹杂的单元格续行）聚类为列对齐的无线表格，过滤掉双栏正文等误匹配。 */
     private static TableRegion tryBuildStreamTable(List<VisualRow> candidateRows) {
-        List<float[]> colBands = clusterColumnBands(candidateRows);
+        List<VisualRow> multiRows = candidateRows.stream().filter(r -> r.segments().size() >= 2).toList();
+        List<float[]> colBands = clusterColumnBands(multiRows);
         int colCount = colBands.size();
         if (colCount < 2 || colCount > 12) {
             return null;
@@ -402,13 +425,32 @@ final class PdfTableExtractor {
         int totalCells = 0;
         int totalChars = 0;
         int alignedRows = 0;
-        List<List<String>> tableRows = new ArrayList<>(candidateRows.size());
+        List<List<String>> tableRows = new ArrayList<>();
         float minX = Float.MAX_VALUE;
         float maxX = 0f;
         float minY = Float.MAX_VALUE;
         float maxY = 0f;
 
         for (VisualRow row : candidateRows) {
+            // 单段续行直接并入上一逻辑行对应列，避免多出空单元格碎片行
+            if (row.segments().size() == 1 && !tableRows.isEmpty()) {
+                RowSeg sole = row.segments().getFirst();
+                int colIdx = findBestColumn(colBands, sole.x1(), sole.x2());
+                if (colIdx >= 0) {
+                    List<String> prevRow = tableRows.getLast();
+                    String clean = StructuredParserSupport.sanitizeTableCell(sole.text());
+                    if (!clean.isEmpty()) {
+                        String existing = prevRow.get(colIdx);
+                        prevRow.set(colIdx, existing.isEmpty() ? clean : existing + " " + clean);
+                        totalChars += clean.length();
+                    }
+                    minX = Math.min(minX, row.minX());
+                    maxX = Math.max(maxX, row.maxX());
+                    maxY = Math.max(maxY, row.y() + 2f);
+                    continue;
+                }
+            }
+
             String[] cells = new String[colCount];
             for (int c = 0; c < colCount; c++) {
                 cells[c] = "";

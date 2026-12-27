@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
     supports_tool_calling BOOLEAN      NOT NULL DEFAULT TRUE,
     supports_thinking     BOOLEAN      NOT NULL DEFAULT FALSE,
     context_window        INT          NOT NULL DEFAULT 32768,
+    max_output_tokens     INT,
     default_params        JSONB          NOT NULL DEFAULT '{}'::jsonb,
     input_price_per_1k    NUMERIC(12,6)  NOT NULL DEFAULT 0,
     output_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
@@ -82,6 +83,7 @@ ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS cached_pric
 ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS currency VARCHAR(16) NOT NULL DEFAULT 'CNY';
 ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS rate_limit_rpm INT NOT NULL DEFAULT 0;
 ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS rate_limit_tpm INT NOT NULL DEFAULT 0;
+ALTER TABLE platform_admin.model_definition ADD COLUMN IF NOT EXISTS max_output_tokens INT;
 
 CREATE INDEX IF NOT EXISTS idx_model_def_provider
     ON platform_admin.model_definition(provider_id);

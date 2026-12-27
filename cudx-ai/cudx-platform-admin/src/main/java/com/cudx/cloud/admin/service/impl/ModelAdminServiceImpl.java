@@ -248,6 +248,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setSupportsToolCalling(cmd.supportsToolCalling());
         existing.setSupportsThinking(cmd.supportsThinking());
         existing.setContextWindow(normalizePositive(cmd.contextWindow(), DEFAULT_CONTEXT_WINDOW));
+        existing.setMaxOutputTokens(normalizeOptionalPositive(cmd.maxOutputTokens()));
         existing.setInputPricePer1k(normalizePrice(cmd.inputPricePer1k()));
         existing.setOutputPricePer1k(normalizePrice(cmd.outputPricePer1k()));
         existing.setCachedPricePer1k(normalizePrice(cmd.cachedPricePer1k()));
@@ -539,6 +540,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setSupportsToolCalling(cmd.supportsToolCalling());
         entity.setSupportsThinking(cmd.supportsThinking());
         entity.setContextWindow(normalizePositive(cmd.contextWindow(), DEFAULT_CONTEXT_WINDOW));
+        entity.setMaxOutputTokens(normalizeOptionalPositive(cmd.maxOutputTokens()));
         entity.setInputPricePer1k(normalizePrice(cmd.inputPricePer1k()));
         entity.setOutputPricePer1k(normalizePrice(cmd.outputPricePer1k()));
         entity.setCachedPricePer1k(normalizePrice(cmd.cachedPricePer1k()));
@@ -791,6 +793,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         UUID id = toUuid(row.get("id"));
         UUID providerId = toUuid(row.get("provider_id"));
         int contextWindow = row.get("context_window") instanceof Number n ? n.intValue() : DEFAULT_CONTEXT_WINDOW;
+        Integer maxOutputTokens = row.get("max_output_tokens") instanceof Number m && m.intValue() > 0
+                ? m.intValue() : null;
         String storedApiKey = row.get("api_key") != null ? String.valueOf(row.get("api_key")) : null;
         String plainApiKey = SecretCryptoUtil.decrypt(storedApiKey, secretMasterKey);
         Map<String, Object> extra = new HashMap<>();
@@ -825,8 +829,14 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 Boolean.TRUE.equals(row.get("supports_tool_calling")),
                 Boolean.TRUE.equals(row.get("supports_thinking")),
                 contextWindow,
-                extra
+                extra,
+                maxOutputTokens
         );
+    }
+
+    /** 规范化可选正整数配置（空或非正数统一置为 null，表示沿用调用场景默认值）。 */
+    private Integer normalizeOptionalPositive(Integer val) {
+        return (val != null && val > 0) ? val : null;
     }
 
     /** 规范化正整数配置。 */

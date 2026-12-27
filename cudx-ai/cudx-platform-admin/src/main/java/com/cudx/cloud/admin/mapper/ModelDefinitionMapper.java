@@ -23,7 +23,7 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
     @Select("""
             SELECT d.id, d.provider_id, p.name AS provider_name, p.provider_type, p.base_url,
                    d.model_name, d.display_name, d.model_type, d.supports_tool_calling,
-                   d.supports_thinking, d.context_window, d.input_price_per_1k, d.output_price_per_1k,
+                   d.supports_thinking, d.context_window, d.max_output_tokens, d.input_price_per_1k, d.output_price_per_1k,
                    d.cached_price_per_1k, d.currency, d.rate_limit_rpm, d.rate_limit_tpm,
                    d.is_default, d.enabled
             FROM platform_admin.model_definition d
@@ -44,7 +44,7 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
             SELECT d.id, p.id AS provider_id, p.name AS provider_name, p.provider_type, p.base_url, p.api_key,
                    p.timeout_ms, p.max_retries,
                    d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking,
-                   d.context_window, d.input_price_per_1k, d.output_price_per_1k, d.cached_price_per_1k, d.currency
+                   d.context_window, d.max_output_tokens, d.input_price_per_1k, d.output_price_per_1k, d.cached_price_per_1k, d.currency
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
             WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}
@@ -64,7 +64,7 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinitionEntity>
             SELECT d.id, p.id AS provider_id, p.name AS provider_name, p.provider_type, p.base_url, p.api_key,
                    p.timeout_ms, p.max_retries,
                    d.model_name, d.display_name, d.model_type, d.supports_tool_calling, d.supports_thinking,
-                   d.context_window, d.input_price_per_1k, d.output_price_per_1k, d.cached_price_per_1k, d.currency
+                   d.context_window, d.max_output_tokens, d.input_price_per_1k, d.output_price_per_1k, d.cached_price_per_1k, d.currency
             FROM platform_admin.model_definition d
             JOIN platform_admin.model_provider p ON d.provider_id = p.id
             WHERE d.tenant_id = #{tenantId} AND p.tenant_id = #{tenantId}

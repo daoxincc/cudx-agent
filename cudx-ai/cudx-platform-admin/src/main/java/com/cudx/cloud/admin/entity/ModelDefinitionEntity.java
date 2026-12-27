@@ -36,6 +36,8 @@ public class ModelDefinitionEntity {
     private Boolean supportsThinking;
     /** 上下文窗口大小 */
     private Integer contextWindow;
+    /** 最大输出 Token 上限（为空表示跟随调用场景默认值） */
+    private Integer maxOutputTokens;
     /** 输入单价（每千 Token） */
     @TableField("input_price_per_1k")
     private BigDecimal inputPricePer1k;

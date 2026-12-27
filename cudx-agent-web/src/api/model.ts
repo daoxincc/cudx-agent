@@ -12,6 +12,7 @@ export interface ModelDefinition {
   supports_tool_calling: boolean
   supports_thinking: boolean
   context_window: number
+  max_output_tokens?: number | null
   input_price_per_1k: number
   output_price_per_1k: number
   cached_price_per_1k: number
@@ -54,6 +55,7 @@ export interface SaveModelPayload {
   supportsToolCalling: boolean
   supportsThinking: boolean
   contextWindow?: number
+  maxOutputTokens?: number | null
   inputPricePer1k?: number
   outputPricePer1k?: number
   cachedPricePer1k?: number

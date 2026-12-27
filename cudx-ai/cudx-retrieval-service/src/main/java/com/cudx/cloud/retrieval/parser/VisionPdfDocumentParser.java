@@ -217,6 +217,31 @@ public class VisionPdfDocumentParser implements DocumentParser {
                 continue;
             }
 
+            // 0. 围栏代码块（``` 或 ~~~），整体作为原子 CODE 块，防止内部 # 注释被误判为 Markdown 标题
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                flushParagraphState(paraBuf, state);
+                String fencePrefix = trimmed.startsWith("```") ? "```" : "~~~";
+                StringBuilder codeBuf = new StringBuilder();
+                codeBuf.append(lines[idx].stripTrailing()).append('\n');
+                idx++;
+                while (idx < lines.length) {
+                    String codeLine = lines[idx];
+                    codeBuf.append(codeLine.stripTrailing()).append('\n');
+                    idx++;
+                    if (codeLine.trim().startsWith(fencePrefix)) {
+                        break;
+                    }
+                }
+                String codeText = codeBuf.toString().trim();
+                if (!codeText.isEmpty()) {
+                    out.add(new DocumentBlock(
+                            state.orderRef()[0]++, BlockType.CODE, 0, StructuredParserSupport.snapshotPath(headingStack),
+                            pageNo, codeText, List.of(), Map.of("source", "vision_pdf")
+                    ));
+                }
+                continue;
+            }
+
             // 1. HTML <table> 合并单元格表格块
             if (trimmed.toLowerCase(Locale.ROOT).startsWith("<table")) {
                 flushParagraphState(paraBuf, state);

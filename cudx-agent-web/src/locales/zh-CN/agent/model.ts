@@ -51,6 +51,8 @@ export default {
   modelIdPlaceholder: '如 gpt-4o / qwen2.5:7b',
   displayNamePlaceholder: '前端展示名称',
   contextWindow: '上下文窗口',
+  maxOutputTokens: '最大输出 Token',
+  maxOutputTokensPlaceholder: '留空跟随默认（如 16384）',
   currency: '计费币种',
   inputPricePer1k: '输入单价/1K',
   outputPricePer1k: '输出单价/1K',

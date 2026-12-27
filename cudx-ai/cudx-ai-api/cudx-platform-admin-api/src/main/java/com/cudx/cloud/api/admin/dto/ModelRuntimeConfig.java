@@ -22,6 +22,7 @@ import java.util.UUID;
  * @param supportsThinking    是否支持推理思考输出（Thinking）
  * @param contextWindow       上下文窗口大小（Token 数）
  * @param defaultParams       默认推理参数（如 temperature 等）
+ * @param maxOutputTokens     最大输出 Token 上限（可为空，为空时由调用方使用场景默认值）
  */
 public record ModelRuntimeConfig(
         UUID modelDefinitionId,
@@ -36,6 +37,29 @@ public record ModelRuntimeConfig(
         boolean supportsToolCalling,
         boolean supportsThinking,
         int contextWindow,
-        Map<String, Object> defaultParams
+        Map<String, Object> defaultParams,
+        Integer maxOutputTokens
 ) {
+    /**
+     * 兼容构造器：未显式指定 {@code maxOutputTokens} 时置为 {@code null}。
+     */
+    public ModelRuntimeConfig(
+            UUID modelDefinitionId,
+            UUID providerId,
+            String providerName,
+            ModelProviderType providerType,
+            String baseUrl,
+            String apiKey,
+            String modelName,
+            String displayName,
+            ModelType modelType,
+            boolean supportsToolCalling,
+            boolean supportsThinking,
+            int contextWindow,
+            Map<String, Object> defaultParams
+    ) {
+        this(modelDefinitionId, providerId, providerName, providerType, baseUrl, apiKey,
+                modelName, displayName, modelType, supportsToolCalling, supportsThinking,
+                contextWindow, defaultParams, null);
+    }
 }

@@ -14,9 +14,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,7 +43,17 @@ public class VisionModelClient {
             4. 严禁编造图像中不存在的内容，不要输出任何开场白、解释语或 Markdown 代码围栏包裹整页结果，直接输出结构化内容。
             """;
 
+    private static final String CONTINUATION_PROMPT =
+            "你刚才的输出因长度限制在末尾中断了。请严格紧接上文最后一个字符继续输出剩余未完成的内容，严禁重复已输出的部分，也不要添加任何解释性开场白或 Markdown 围栏。";
+
     private record CachedModelConfig(ModelRuntimeConfig config, long expiresAt) {}
+
+    /** 单次视觉模型调用返回结果（含是否因输出长度上限被截断）。 */
+    record VisionCallResult(String content, boolean truncated) {}
+
+    /** 视觉请求调用上下文（收紧方法参数，满足单方法参数上限约束）。 */
+    private record VisionInvokeContext(ModelRuntimeConfig cfg, String normalizedBaseUrl,
+                                       String userPrompt, String base64Png) {}
 
     private final RestClient restClient;
     private final PlatformAdminClient platformAdminClient;
@@ -104,13 +116,9 @@ public class VisionModelClient {
             String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().trim() : "";
             UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
             String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-            String content = (cfg.providerType() == ModelProviderType.OLLAMA)
-                    ? invokeOllamaVision(normalized, cfg.modelName(), userPrompt, base64)
-                    : invokeOpenAiVision(cfg, normalized, userPrompt, base64);
-            if (content == null || content.isBlank()) {
-                return Optional.empty();
-            }
-            return Optional.of(stripOuterMarkdownFence(content.trim()));
+            VisionInvokeContext ctx = new VisionInvokeContext(cfg, normalized, userPrompt, base64);
+            Optional<String> fullContent = invokeWithContinuation(ctx, pageNo);
+            return fullContent.map(s -> stripOuterMarkdownFence(s.trim()));
         } catch (Exception ex) {
             log.warn("视觉模型解析 PDF 第 {} 页失败，将自动降级为本地解析: model={}, reason={}",
                     pageNo, cfg.modelName(), ex.getMessage());
@@ -157,31 +165,83 @@ public class VisionModelClient {
         );
     }
 
+    /**
+     * 执行视觉模型解析；若检测到模型因 {@code max_tokens} 截断（{@code finish_reason=length}），
+     * 自动触发最多 {@link RagConstants#PDF_VISION_MAX_CONTINUATIONS} 轮无缝续写，
+     * 若续写后仍不完整则返回空触发单页降级到本地无损结构化解析，防止后半页数据静默丢失。
+     */
+    private Optional<String> invokeWithContinuation(VisionInvokeContext ctx, int pageNo) {
+        VisionCallResult first = invokeOnce(ctx, null);
+        if (first == null || first.content() == null || first.content().isBlank()) {
+            return Optional.empty();
+        }
+        StringBuilder accumulated = new StringBuilder(first.content());
+        boolean truncated = first.truncated();
+        int round = 0;
+
+        while (truncated && round < RagConstants.PDF_VISION_MAX_CONTINUATIONS) {
+            round++;
+            log.info("视觉模型解析 PDF 第 {} 页触发输出长度截断，开始第 {} 轮自动续写: model={}, currentLen={}",
+                    pageNo, round, ctx.cfg().modelName(), accumulated.length());
+            VisionCallResult next = invokeOnce(ctx, accumulated.toString());
+            if (next == null || next.content() == null || next.content().isBlank()) {
+                log.warn("视觉模型解析 PDF 第 {} 页第 {} 轮续写返回空，将降级本地结构化解析防丢数据: model={}",
+                        pageNo, round, ctx.cfg().modelName());
+                return Optional.empty();
+            }
+            accumulated.append(next.content());
+            truncated = next.truncated();
+        }
+
+        if (truncated) {
+            log.warn("视觉模型解析 PDF 第 {} 页经 {} 轮续写后仍处于截断状态，将降级本地结构化解析防丢数据: model={}, totalLen={}",
+                    pageNo, round, ctx.cfg().modelName(), accumulated.length());
+            return Optional.empty();
+        }
+        return Optional.of(accumulated.toString());
+    }
+
+    /** 按提供方类型执行单次视觉调用（{@code previousOutput} 非空时为续写轮次）。 */
+    private VisionCallResult invokeOnce(VisionInvokeContext ctx, String previousOutput) {
+        return (ctx.cfg().providerType() == ModelProviderType.OLLAMA)
+                ? invokeOllamaVision(ctx, previousOutput)
+                : invokeOpenAiVision(ctx, previousOutput);
+    }
+
     /** 调用 OpenAI 兼容多模态 {@code /v1/chat/completions} 接口。 */
     @SuppressWarnings("unchecked")
-    private String invokeOpenAiVision(ModelRuntimeConfig cfg, String baseUrl, String userPrompt, String base64Png) {
+    private VisionCallResult invokeOpenAiVision(VisionInvokeContext ctx, String previousOutput) {
+        String baseUrl = ctx.normalizedBaseUrl();
         String endpoint = baseUrl.endsWith("/v1") ? baseUrl + "/chat/completions" : baseUrl + "/v1/chat/completions";
         RestClient.RequestBodySpec req = restClient.post().uri(endpoint);
-        if (cfg.apiKey() != null && !cfg.apiKey().isBlank()) {
-            req = req.header(HttpHeaders.AUTHORIZATION, "Bearer " + cfg.apiKey());
+        if (ctx.cfg().apiKey() != null && !ctx.cfg().apiKey().isBlank()) {
+            req = req.header(HttpHeaders.AUTHORIZATION, "Bearer " + ctx.cfg().apiKey());
         }
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT));
+        messages.add(Map.of("role", "user", "content", List.of(
+                Map.of("type", "text", "text", ctx.userPrompt()),
+                Map.of("type", "image_url", "image_url", Map.of("url", "data:image/png;base64," + ctx.base64Png()))
+        )));
+        if (previousOutput != null && !previousOutput.isEmpty()) {
+            messages.add(Map.of("role", "assistant", "content", previousOutput));
+            messages.add(Map.of("role", "user", "content", CONTINUATION_PROMPT));
+        }
+
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", cfg.modelName());
+        body.put("model", ctx.cfg().modelName());
         body.put("temperature", 0.0);
-        body.put("max_tokens", RagConstants.PDF_VISION_MAX_TOKENS);
-        body.put("messages", List.of(
-                Map.of("role", "system", "content", SYSTEM_PROMPT),
-                Map.of("role", "user", "content", List.of(
-                        Map.of("type", "text", "text", userPrompt),
-                        Map.of("type", "image_url", "image_url", Map.of("url", "data:image/png;base64," + base64Png))
-                ))
-        ));
+        body.put("max_tokens", resolveMaxTokens(ctx.cfg()));
+        body.put("messages", messages);
+
         Map<String, Object> resp = req.body(body).retrieve().body(Map.class);
         if (resp != null && resp.get("choices") instanceof List<?> choices && !choices.isEmpty()) {
             Object first = choices.getFirst();
             if (first instanceof Map<?, ?> choice && choice.get("message") instanceof Map<?, ?> message) {
                 Object content = message.get("content");
-                return content != null ? String.valueOf(content) : null;
+                String text = content != null ? String.valueOf(content) : null;
+                boolean truncated = isTruncatedFinishReason(choice.get("finish_reason"));
+                return new VisionCallResult(text, truncated);
             }
         }
         return null;
@@ -189,36 +249,72 @@ public class VisionModelClient {
 
     /** 调用本地 Ollama 多模态 {@code /api/chat} 接口。 */
     @SuppressWarnings("unchecked")
-    private String invokeOllamaVision(String baseUrl, String modelName, String userPrompt, String base64Png) {
+    private VisionCallResult invokeOllamaVision(VisionInvokeContext ctx, String previousOutput) {
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT));
+        messages.add(Map.of("role", "user", "content", ctx.userPrompt(), "images", List.of(ctx.base64Png())));
+        if (previousOutput != null && !previousOutput.isEmpty()) {
+            messages.add(Map.of("role", "assistant", "content", previousOutput));
+            messages.add(Map.of("role", "user", "content", CONTINUATION_PROMPT));
+        }
+
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", modelName);
+        body.put("model", ctx.cfg().modelName());
         body.put("stream", false);
-        body.put("options", Map.of("temperature", 0.0));
-        body.put("messages", List.of(
-                Map.of("role", "system", "content", SYSTEM_PROMPT),
-                Map.of("role", "user", "content", userPrompt, "images", List.of(base64Png))
+        body.put("options", Map.of(
+                "temperature", 0.0,
+                "num_predict", resolveMaxTokens(ctx.cfg())
         ));
+        body.put("messages", messages);
+
         Map<String, Object> resp = restClient.post()
-                .uri(baseUrl + "/api/chat")
+                .uri(ctx.normalizedBaseUrl() + "/api/chat")
                 .body(body)
                 .retrieve()
                 .body(Map.class);
         if (resp != null && resp.get("message") instanceof Map<?, ?> message) {
             Object content = message.get("content");
-            return content != null ? String.valueOf(content) : null;
+            String text = content != null ? String.valueOf(content) : null;
+            boolean truncated = isTruncatedFinishReason(resp.get("done_reason"));
+            return new VisionCallResult(text, truncated);
         }
         return null;
     }
 
-    /** 剥离模型偶发输出的最外层 markdown 代码围栏。 */
-    private String stripOuterMarkdownFence(String raw) {
-        if (raw.startsWith("```markdown") || raw.startsWith("```md") || raw.startsWith("```")) {
-            int firstNewline = raw.indexOf('\n');
-            int lastFence = raw.lastIndexOf("```");
-            if (firstNewline > 0 && lastFence > firstNewline) {
-                return raw.substring(firstNewline + 1, lastFence).trim();
+    /** 解析生效的最大输出 Token 上限（优先采用模型配置页的 {@code maxOutputTokens}，未配置时回退系统默认值）。 */
+    public static int resolveMaxTokens(ModelRuntimeConfig cfg) {
+        if (cfg != null && cfg.maxOutputTokens() != null && cfg.maxOutputTokens() > 0) {
+            return cfg.maxOutputTokens();
+        }
+        return RagConstants.PDF_VISION_MAX_TOKENS;
+    }
+
+    /** 判断模型结束原因是否表示因输出 Token 上限被截断。 */
+    public static boolean isTruncatedFinishReason(Object finishReason) {
+        if (finishReason == null) {
+            return false;
+        }
+        String reason = String.valueOf(finishReason).trim().toLowerCase(Locale.ROOT);
+        return "length".equals(reason) || "max_tokens".equals(reason) || "max_output_tokens".equals(reason);
+    }
+
+    /** 剥离模型偶发输出的最外层 markdown 代码围栏（避免误剥离正文内嵌的代码块）。 */
+    public static String stripOuterMarkdownFence(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        String trimmed = raw.trim();
+        int firstNewline = trimmed.indexOf('\n');
+        if (firstNewline <= 0 || !trimmed.endsWith("```")) {
+            return trimmed;
+        }
+        String openingFence = trimmed.substring(0, firstNewline).trim().toLowerCase(Locale.ROOT);
+        if ("```".equals(openingFence) || "```markdown".equals(openingFence) || "```md".equals(openingFence)) {
+            int lastFence = trimmed.lastIndexOf("```");
+            if (lastFence > firstNewline) {
+                return trimmed.substring(firstNewline + 1, lastFence).trim();
             }
         }
-        return raw;
+        return trimmed;
     }
 }

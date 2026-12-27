@@ -27,9 +27,15 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
     /** 判定线段为水平或垂直的坐标误差容差（pt） */
     private static final float AXIS_TOLERANCE = 1.5f;
     /** 纳入表格框线候选的最小线段长度（pt） */
-    private static final float MIN_LINE_LENGTH = 12.0f;
+    private static final float MIN_LINE_LENGTH = 8.0f;
     /** 细长填充矩形被视作表格框线的最大厚度（pt） */
     private static final float MAX_RULE_THICKNESS = 4.0f;
+    /** 填充色带（如深色表头/斑马纹行）最小宽度占页宽比例 */
+    private static final float HEADER_BAND_MIN_WIDTH_RATIO = 0.35f;
+    /** 填充色带（如深色表头/斑马纹行）最小高度（pt） */
+    private static final float HEADER_BAND_MIN_HEIGHT = 12.0f;
+    /** 填充色带（如深色表头/斑马纹行）最大高度（pt） */
+    private static final float HEADER_BAND_MAX_HEIGHT = 72.0f;
     /** 判定为有效内嵌图片的最小单边尺寸（pt，过滤小 Logo/装饰图标） */
     private static final float MIN_SIGNIFICANT_IMAGE_PT = 48.0f;
     /** 判定为有效内嵌图片的最小页面面积占比 */
@@ -89,7 +95,12 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
     private final List<AxisLine> horizontalLines = new ArrayList<>();
     private final List<AxisLine> verticalLines = new ArrayList<>();
     private final List<Point2D.Float> currentSubpath = new ArrayList<>();
-    private final List<AxisLine> pendingAxisLines = new ArrayList<>();
+    /** 当前路径中由细长矩形或纯轴对齐线段构成的明确框线（描边与填充均无条件采纳） */
+    private final List<AxisLine> pendingThinRules = new ArrayList<>();
+    /** 当前路径中由常规矩形四边构成的候选框线（仅描边时采纳） */
+    private final List<AxisLine> pendingRectOutlines = new ArrayList<>();
+    /** 当前路径中由表格表头/斑马纹色带矩形上下边构成的候选水平线（填充时采纳） */
+    private final List<AxisLine> pendingBandEdges = new ArrayList<>();
     private int pendingNonAxisPrimitives = 0;
     private int significantImageCount = 0;
     private double totalSignificantImageArea = 0.0;
@@ -145,17 +156,21 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
 
         if (h <= MAX_RULE_THICKNESS && w >= MIN_LINE_LENGTH) {
             float midY = (minY + maxY) / 2f;
-            pendingAxisLines.add(new AxisLine(minX, midY, maxX, midY));
+            pendingThinRules.add(new AxisLine(minX, midY, maxX, midY));
         } else if (w <= MAX_RULE_THICKNESS && h >= MIN_LINE_LENGTH) {
             float midX = (minX + maxX) / 2f;
-            pendingAxisLines.add(new AxisLine(midX, minY, midX, maxY));
+            pendingThinRules.add(new AxisLine(midX, minY, midX, maxY));
         } else if (w >= MIN_LINE_LENGTH && h >= MIN_LINE_LENGTH) {
-            // 常规矩形：描边时可视为四条表格框线，填充大色块时可能为柱状图/流程图节点
-            pendingAxisLines.add(new AxisLine(minX, minY, maxX, minY));
-            pendingAxisLines.add(new AxisLine(minX, maxY, maxX, maxY));
-            pendingAxisLines.add(new AxisLine(minX, minY, minX, maxY));
-            pendingAxisLines.add(new AxisLine(maxX, minY, maxX, maxY));
-            if (w < pageWidth * 0.85f && h < pageHeight * 0.85f) {
+            // 常规矩形：描边时可视为四条表格框线；填充时若为横贯表头/行色带则取其上下边界
+            pendingRectOutlines.add(new AxisLine(minX, minY, maxX, minY));
+            pendingRectOutlines.add(new AxisLine(minX, maxY, maxX, maxY));
+            pendingRectOutlines.add(new AxisLine(minX, minY, minX, maxY));
+            pendingRectOutlines.add(new AxisLine(maxX, minY, maxX, maxY));
+            if (w >= pageWidth * HEADER_BAND_MIN_WIDTH_RATIO
+                    && h >= HEADER_BAND_MIN_HEIGHT && h <= HEADER_BAND_MAX_HEIGHT) {
+                pendingBandEdges.add(new AxisLine(minX, minY, maxX, minY));
+                pendingBandEdges.add(new AxisLine(minX, maxY, maxX, maxY));
+            } else if (w < pageWidth * 0.85f && h < pageHeight * 0.85f) {
                 pendingNonAxisPrimitives++;
             }
         }
@@ -258,10 +273,10 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         float dy = Math.abs(end.y - start.y);
         if (dy <= AXIS_TOLERANCE && dx >= MIN_LINE_LENGTH) {
             float midY = (start.y + end.y) / 2f;
-            pendingAxisLines.add(new AxisLine(Math.min(start.x, end.x), midY, Math.max(start.x, end.x), midY));
+            pendingThinRules.add(new AxisLine(Math.min(start.x, end.x), midY, Math.max(start.x, end.x), midY));
         } else if (dx <= AXIS_TOLERANCE && dy >= MIN_LINE_LENGTH) {
             float midX = (start.x + end.x) / 2f;
-            pendingAxisLines.add(new AxisLine(midX, Math.min(start.y, end.y), midX, Math.max(start.y, end.y)));
+            pendingThinRules.add(new AxisLine(midX, Math.min(start.y, end.y), midX, Math.max(start.y, end.y)));
         } else if (dx > AXIS_TOLERANCE && dy > AXIS_TOLERANCE && Math.hypot(dx, dy) >= 6.0) {
             pendingNonAxisPrimitives++;
         }
@@ -269,17 +284,20 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
 
     /** 提交当前绘制路径上的有效线段与矢量统计。 */
     private void commitPendingLines(boolean includeStrokeRects) {
+        for (AxisLine rule : pendingThinRules) {
+            addAxisLine(rule);
+        }
         if (includeStrokeRects) {
-            for (AxisLine line : pendingAxisLines) {
+            for (AxisLine line : pendingRectOutlines) {
                 addAxisLine(line);
             }
-        } else if (pendingAxisLines.size() <= 2 && pendingNonAxisPrimitives == 0) {
-            // 仅细长填充线（1~2 条线）视作表格边框线，避免把柱状图/色块矩形四边误收为表格线
-            for (AxisLine line : pendingAxisLines) {
-                addAxisLine(line);
+        } else {
+            for (AxisLine edge : pendingBandEdges) {
+                addAxisLine(edge);
             }
-        } else if (pendingNonAxisPrimitives > 0) {
-            nonTableVectorOpCount += pendingNonAxisPrimitives;
+            if (pendingNonAxisPrimitives > 0) {
+                nonTableVectorOpCount += pendingNonAxisPrimitives;
+            }
         }
     }
 
@@ -293,7 +311,9 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
 
     private void clearPendingPath() {
         currentSubpath.clear();
-        pendingAxisLines.clear();
+        pendingThinRules.clear();
+        pendingRectOutlines.clear();
+        pendingBandEdges.clear();
         pendingNonAxisPrimitives = 0;
         currentPoint = null;
     }

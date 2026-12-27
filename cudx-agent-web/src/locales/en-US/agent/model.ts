@@ -51,6 +51,8 @@ export default {
   modelIdPlaceholder: 'e.g., gpt-4o / qwen2.5:7b',
   displayNamePlaceholder: 'Display name in UI',
   contextWindow: 'Context Window',
+  maxOutputTokens: 'Max Output Tokens',
+  maxOutputTokensPlaceholder: 'Default if empty (e.g. 16384)',
   currency: 'Currency',
   inputPricePer1k: 'Input / 1K',
   outputPricePer1k: 'Output / 1K',

@@ -44,6 +44,7 @@ public interface ModelAdminService {
      * @param supportsToolCalling 是否支持工具调用
      * @param supportsThinking    是否支持深度思考
      * @param contextWindow       上下文窗口大小
+     * @param maxOutputTokens     最大输出 Token 上限（可为空，为空或 ≤0 表示跟随调用场景默认值）
      * @param inputPricePer1k     输入单价（每千 Token）
      * @param outputPricePer1k    输出单价（每千 Token）
      * @param cachedPricePer1k    缓存命中单价（每千 Token）
@@ -60,6 +61,7 @@ public interface ModelAdminService {
             boolean supportsToolCalling,
             boolean supportsThinking,
             Integer contextWindow,
+            Integer maxOutputTokens,
             BigDecimal inputPricePer1k,
             BigDecimal outputPricePer1k,
             BigDecimal cachedPricePer1k,
@@ -67,7 +69,29 @@ public interface ModelAdminService {
             Integer rateLimitRpm,
             Integer rateLimitTpm,
             boolean isDefault
-    ) {}
+    ) {
+        /** 兼容构造器：未显式指定 {@code maxOutputTokens} 时置为 {@code null}。 */
+        public SaveModelCommand(
+                UUID providerId,
+                String modelName,
+                String displayName,
+                String modelType,
+                boolean supportsToolCalling,
+                boolean supportsThinking,
+                Integer contextWindow,
+                BigDecimal inputPricePer1k,
+                BigDecimal outputPricePer1k,
+                BigDecimal cachedPricePer1k,
+                String currency,
+                Integer rateLimitRpm,
+                Integer rateLimitTpm,
+                boolean isDefault
+        ) {
+            this(providerId, modelName, displayName, modelType, supportsToolCalling, supportsThinking,
+                    contextWindow, null, inputPricePer1k, outputPricePer1k, cachedPricePer1k,
+                    currency, rateLimitRpm, rateLimitTpm, isDefault);
+        }
+    }
 
     /**
      * 供应商连通性检测结果。
