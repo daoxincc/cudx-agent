@@ -2,13 +2,14 @@
 import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, Refresh, Search, View } from '@element-plus/icons-vue'
+import { Download, Refresh, Search, Setting, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import DetailDrawer from './DetailDrawer.vue'
+import SessionPolicyDialog from './SessionPolicyDialog.vue'
 import {
   exportLoginLogsFile,
   fetchLoginLogAudits,
@@ -21,6 +22,7 @@ defineOptions({ name: 'AuditLoginLogsView' })
 
 const tableRef = ref<CudxTableInstance<LoginLogAuditItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
+const sessionPolicyDialogRef = ref<InstanceType<typeof SessionPolicyDialog> | null>(null)
 const exporting = ref(false)
 const timeRange = ref<[string, string] | null>(null)
 
@@ -71,6 +73,10 @@ const { t } = useI18n()
     :subtitle="t('ops.audit.loginLogs.subtitle')"
   >
     <template #actions>
+      <AuthPermission perm="sys:user:edit">
+        <!-- 会话有效期策略 -->
+        <el-button plain :icon="Setting" @click="sessionPolicyDialogRef?.open()">{{ t('ops.audit.sessionPolicy.openBtn') }}</el-button>
+      </AuthPermission>
       <AuthPermission perm="audit:login:export">
         <!-- 导出 -->
         <el-button :icon="Download" :loading="exporting" @click="onExport('xlsx')">{{ t('common.export') }} Excel</el-button>
@@ -208,6 +214,7 @@ const { t } = useI18n()
     </CudxTable>
 
     <DetailDrawer ref="detailDrawerRef" />
+    <SessionPolicyDialog ref="sessionPolicyDialogRef" />
   </CudxPage>
 </template>
 

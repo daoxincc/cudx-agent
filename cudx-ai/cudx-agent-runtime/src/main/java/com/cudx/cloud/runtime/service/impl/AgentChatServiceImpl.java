@@ -490,7 +490,12 @@ public class AgentChatServiceImpl implements AgentChatService {
                     + tools.preRetrievedContext()
                     + "\n用户问题：" + effectiveUserInput;
 
-            List<Message> historyMessages = contextBuilder.loadHistoryMessages(ctx.sessionId(), ctx.userMsgId());
+            List<Message> historyMessages = (appConfig != null
+                    && (appConfig.contextMaxMessages() != null || appConfig.contextMaxChars() != null))
+                    ? contextBuilder.loadHistoryMessages(
+                            ctx.sessionId(), ctx.userMsgId(),
+                            appConfig.contextMaxMessages(), appConfig.contextMaxChars())
+                    : contextBuilder.loadHistoryMessages(ctx.sessionId(), ctx.userMsgId());
             ChatClient.ChatClientRequestSpec promptSpec = chatClient.prompt().system(systemPrompt);
             if (!historyMessages.isEmpty()) {
                 promptSpec = promptSpec.messages(historyMessages);

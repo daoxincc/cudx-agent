@@ -62,5 +62,14 @@ export default {
   memoryOff: 'Off',
   colPublishedAt: 'Published At',
   saveDraft: 'Save Draft',
-  saveAndPublish: 'Save & Publish'
+  saveAndPublish: 'Save & Publish',
+  sectionInferenceContext: 'Inference & Context Window',
+  temperatureLabel: 'Temperature',
+  temperaturePlaceholder: 'Default if empty (0–2)',
+  topPLabel: 'Top-P',
+  topPPlaceholder: 'Default if empty (0–1)',
+  contextMaxMessagesLabel: 'Max History Messages',
+  contextMaxMessagesPlaceholder: 'Default 20 if empty',
+  contextMaxCharsLabel: 'Max Context Chars',
+  contextMaxCharsPlaceholder: 'Default 24000 if empty'
 } as const

@@ -244,6 +244,14 @@ final class PdfTableExtractor {
         if (rows.size() < 2 || nonEmptyCells < 2) {
             return null;
         }
+        // 防图表矢量网格误判守卫：若大量空行或极低填充率（典型为柱状图/折线图坐标网格），放弃该伪网格避免吞并正文
+        long nonEmptyRowCount = rows.stream()
+                .filter(row -> row.stream().anyMatch(cell -> cell.text() != null && !cell.text().isBlank()))
+                .count();
+        int totalCells = rows.stream().mapToInt(List::size).sum();
+        if (nonEmptyRowCount * 2 < rows.size() || (totalCells > 0 && (double) nonEmptyCells / totalCells < 0.25)) {
+            return null;
+        }
         StructuredParserSupport.TableExtraction extraction = StructuredParserSupport.buildStructuredTable(rows);
         if (extraction.markdown().isBlank()) {
             return null;

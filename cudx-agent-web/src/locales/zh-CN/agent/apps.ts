@@ -62,5 +62,14 @@ export default {
   memoryOff: '关闭',
   colPublishedAt: '发布时间',
   saveDraft: '保存草稿',
-  saveAndPublish: '保存并发布新版本'
+  saveAndPublish: '保存并发布新版本',
+  sectionInferenceContext: '推理与上下文参数',
+  temperatureLabel: '采样温度 (Temperature)',
+  temperaturePlaceholder: '留空跟随默认（0~2）',
+  topPLabel: '核采样 (Top-P)',
+  topPPlaceholder: '留空跟随默认（0~1）',
+  contextMaxMessagesLabel: '历史保留消息数',
+  contextMaxMessagesPlaceholder: '留空默认 20 条',
+  contextMaxCharsLabel: '历史上下文字符上限',
+  contextMaxCharsPlaceholder: '留空默认 24000 字符'
 } as const

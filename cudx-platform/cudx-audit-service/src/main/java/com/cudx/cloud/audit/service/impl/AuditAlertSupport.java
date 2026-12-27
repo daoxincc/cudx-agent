@@ -10,6 +10,7 @@ import com.cudx.cloud.audit.enums.AuditAlertStatus;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
+import com.cudx.cloud.audit.service.AuditPolicyService;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
@@ -20,6 +21,7 @@ import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +41,7 @@ public class AuditAlertSupport {
     private final AuditAgentTraceMapper agentTraceMapper;
     private final AuditAlertMapper alertMapper;
     private final AuditLoginLogMapper loginLogMapper;
+    private AuditPolicyService policyService;
 
     @Value("${cudx.audit.alert.session-token-spike-threshold:50000}")
     private long sessionTokenSpikeThreshold;
@@ -76,6 +79,16 @@ public class AuditAlertSupport {
         this.agentTraceMapper = agentTraceMapper;
         this.alertMapper = alertMapper;
         this.loginLogMapper = loginLogMapper;
+    }
+
+    /**
+     * 可选注入动态审计策略服务（单元测试未装配时自动回退注解默认值）。
+     *
+     * @param policyService 审计策略服务
+     */
+    @Autowired(required = false)
+    public void setPolicyService(AuditPolicyService policyService) {
+        this.policyService = policyService;
     }
 
     /**
@@ -146,11 +159,18 @@ public class AuditAlertSupport {
      */
     public void evaluateRealtimeAlerts(AuditAgentTraceEntity event) {
         try {
+            AuditPolicyService.PolicySnapshot policy = resolvePolicy(event.getTenantId());
+            int toolWin = policy != null ? policy.toolFailureWindowMinutes() : toolFailureWindowMinutes;
+            long toolThreshold = policy != null ? policy.toolFailureThreshold() : toolFailureThreshold;
+            long tokenSpikeThreshold = policy != null ? policy.sessionTokenSpikeThreshold() : sessionTokenSpikeThreshold;
+            int guardWin = policy != null ? policy.guardrailWindowMinutes() : guardrailWindowMinutes;
+            long guardThreshold = policy != null ? policy.guardrailThreshold() : guardrailThreshold;
+
             // 1. 高频工具调用失败告警
             if ((AgentAuditEventType.TOOL_CALL.matches(event.getStepType())
                     || AgentAuditEventType.MCP_CALL.matches(event.getStepType()))
                     && !AuditStatus.SUCCESS.name().equalsIgnoreCase(event.getStatus())) {
-                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(toolFailureWindowMinutes);
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(toolWin);
                 long failCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
                                 .in(AuditAgentTraceEntity::getStepType,
@@ -158,11 +178,11 @@ public class AuditAlertSupport {
                                 .ne(AuditAgentTraceEntity::getStatus, AuditStatus.SUCCESS.name())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
-                if (failCount >= toolFailureThreshold) {
+                if (failCount >= toolThreshold) {
                     createAlertIfAbsent(new AlertCommand("TOOL_FAILURE_SPIKE", AuditRiskLevel.HIGH.name(),
                             "高频工具调用失败告警",
                             String.format("近 %d 分钟内工具/MCP 调用累计失败 %d 次（最新工具：%s，错误：%s）",
-                                    toolFailureWindowMinutes, failCount, event.getToolName(), event.getErrorMessage()),
+                                    toolWin, failCount, event.getToolName(), event.getErrorMessage()),
                             event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
                 }
             }
@@ -170,31 +190,31 @@ public class AuditAlertSupport {
             // 2. 单次会话 Token 异常飙升告警
             if (hasText(event.getSessionId()) && event.getTotalTokens() != null && event.getTotalTokens() > 0) {
                 Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getSessionId());
-                if (sessionTokens != null && sessionTokens >= sessionTokenSpikeThreshold) {
+                if (sessionTokens != null && sessionTokens >= tokenSpikeThreshold) {
                     OffsetDateTime recent = OffsetDateTime.now().minusHours(1);
                     createAlertIfAbsent(new AlertCommand("TOKEN_SPIKE", AuditRiskLevel.MEDIUM.name(),
                             "单次会话 Token 消耗异常飙升",
                             String.format("会话 %s 累计 Token 消耗已达 %d（超过告警阈值 %d）",
-                                    event.getSessionId(), sessionTokens, sessionTokenSpikeThreshold),
+                                    event.getSessionId(), sessionTokens, tokenSpikeThreshold),
                             event.getTraceId(), event.getSessionId(), event.getActorName(), recent));
                 }
             }
 
             // 3. 安全护栏 / 连续越权拦截告警
             if (Boolean.TRUE.equals(event.getBlocked()) || AgentAuditEventType.GUARDRAIL.matches(event.getStepType())) {
-                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardWin);
                 long blockedCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
                                 .eq(AuditAgentTraceEntity::getBlocked, true)
                                 .eq(hasText(event.getActorName()), AuditAgentTraceEntity::getActorName, event.getActorName())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
-                if (blockedCount >= guardrailThreshold
+                if (blockedCount >= guardThreshold
                         || AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
                     createAlertIfAbsent(new AlertCommand("GUARDRAIL_VIOLATION", AuditRiskLevel.CRITICAL.name(),
                             "安全护栏 / 越权访问拦截告警",
                             String.format("操作人 %s 近 %d 分钟内触发安全拦截 %d 次（类型：%s，详情：%s）",
-                                    event.getActorName(), guardrailWindowMinutes, blockedCount,
+                                    event.getActorName(), guardWin, blockedCount,
                                     event.getGuardrailType(), event.getGuardrailDetail()),
                             event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
                 }
@@ -205,7 +225,7 @@ public class AuditAlertSupport {
                     || AgentAuditEventType.TOOL_CALL.matches(event.getStepType())
                     || AgentAuditEventType.MCP_CALL.matches(event.getStepType()))
                     && AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
-                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardrailWindowMinutes);
+                OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardWin);
                 boolean isTool = !AgentAuditEventType.USER_INPUT.matches(event.getStepType());
                 createAlertIfAbsent(new AlertCommand("HIGH_RISK_INTENT", AuditRiskLevel.CRITICAL.name(),
                         isTool ? "Agent 极高危工具调用告警" : "Agent 极高危操作意图告警",
@@ -237,8 +257,11 @@ public class AuditAlertSupport {
             return;
         }
         try {
-            int windowMin = loginFailureWindowMinutes > 0 ? loginFailureWindowMinutes : 5;
-            long threshold = loginFailureThreshold > 0 ? loginFailureThreshold : 5;
+            AuditPolicyService.PolicySnapshot policy = resolvePolicy(event.getTenantId());
+            int cfgWindow = policy != null ? policy.loginFailureWindowMinutes() : loginFailureWindowMinutes;
+            long cfgThreshold = policy != null ? policy.loginFailureThreshold() : loginFailureThreshold;
+            int windowMin = cfgWindow > 0 ? cfgWindow : 5;
+            long threshold = cfgThreshold > 0 ? cfgThreshold : 5;
             OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(windowMin);
             String tenantId = defaultIfBlank(event.getTenantId(), TenantConstants.DEFAULT_TENANT);
 
@@ -318,6 +341,10 @@ public class AuditAlertSupport {
         alert.setStatus(AuditAlertStatus.OPEN.name());
         alert.setCreatedAt(OffsetDateTime.now());
         alertMapper.insert(alert);
+    }
+
+    private AuditPolicyService.PolicySnapshot resolvePolicy(String tenantId) {
+        return policyService != null ? policyService.getEffectivePolicy(tenantId) : null;
     }
 
     private static boolean hasText(String val) {

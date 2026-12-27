@@ -94,6 +94,9 @@ public class DynamicChatModelFactory {
         Double temperature = toDouble(mergedParams.get("temperature"));
         Double topP = toDouble(mergedParams.get("topP"));
         Integer maxTokens = toPositiveInt(mergedParams.get("maxTokens"));
+        if (maxTokens == null && cfg.maxOutputTokens() != null && cfg.maxOutputTokens() > 0) {
+            maxTokens = cfg.maxOutputTokens();
+        }
 
         // 1. 本地 Ollama 协议分支
         if (ModelProviderType.OLLAMA == cfg.providerType()) {

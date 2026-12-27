@@ -30,6 +30,8 @@ import java.util.UUID;
  * @param webSearchEnabled   是否默认开启联网搜索
  * @param openingStatement   开场白文案
  * @param suggestedQuestions 推荐开场问题列表
+ * @param contextMaxMessages 历史上下文最大保留消息条数（可为空，为空时跟随运行时默认值）
+ * @param contextMaxChars    历史上下文最大保留字符数（可为空，为空时跟随运行时默认值）
  */
 public record AgentAppRuntimeConfig(
         UUID appId,
@@ -52,8 +54,42 @@ public record AgentAppRuntimeConfig(
         boolean memoryEnabled,
         boolean webSearchEnabled,
         String openingStatement,
-        List<String> suggestedQuestions
+        List<String> suggestedQuestions,
+        Integer contextMaxMessages,
+        Integer contextMaxChars
 ) {
+    /**
+     * 兼容 21 参构造器：未显式指定上下文窗口覆盖参数时置为 {@code null}。
+     */
+    public AgentAppRuntimeConfig(
+            UUID appId,
+            String appCode,
+            String appName,
+            UUID versionId,
+            int versionNo,
+            AgentMode mode,
+            UUID modelDefinitionId,
+            String promptCode,
+            int promptVersionNo,
+            String systemPrompt,
+            String userPromptTemplate,
+            List<String> promptVariables,
+            Map<String, Object> modelParams,
+            List<UUID> kbIds,
+            List<String> skillNames,
+            List<String> toolCodes,
+            List<String> mcpServerIds,
+            boolean memoryEnabled,
+            boolean webSearchEnabled,
+            String openingStatement,
+            List<String> suggestedQuestions
+    ) {
+        this(appId, appCode, appName, versionId, versionNo, mode, modelDefinitionId,
+                promptCode, promptVersionNo, systemPrompt, userPromptTemplate, promptVariables,
+                modelParams, kbIds, skillNames, toolCodes, mcpServerIds, memoryEnabled,
+                webSearchEnabled, openingStatement, suggestedQuestions, null, null);
+    }
+
     /**
      * 规范化紧凑构造，保证集合与文本字段非 null。
      */

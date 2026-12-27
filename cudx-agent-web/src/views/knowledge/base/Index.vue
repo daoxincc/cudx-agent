@@ -44,6 +44,9 @@ const chunkConfig = reactive<KbChunkConfigState>({
   rerankModelId: '',
   parseMode: 'STANDARD',
   visionModelId: '',
+  visionMaxPages: undefined,
+  visionRenderDpi: undefined,
+  maxTableRowsPerChunk: undefined,
   chunkStrategy: 'RECURSIVE',
   chunkDelimiter: '',
   chunkSize: 800,
@@ -67,6 +70,10 @@ function syncConfigFromKb(target: KnowledgeBase) {
   chunkConfig.rerankModelId = target.rerank_model_id || ''
   chunkConfig.parseMode = ing.parseMode || 'STANDARD'
   chunkConfig.visionModelId = ing.visionModelId || ''
+  chunkConfig.visionMaxPages = ing.visionMaxPages && ing.visionMaxPages > 0 ? ing.visionMaxPages : undefined
+  chunkConfig.visionRenderDpi = ing.visionRenderDpi && ing.visionRenderDpi >= 72 ? ing.visionRenderDpi : undefined
+  chunkConfig.maxTableRowsPerChunk =
+    ing.maxTableRowsPerChunk && ing.maxTableRowsPerChunk > 0 ? ing.maxTableRowsPerChunk : undefined
   chunkConfig.chunkStrategy = target.chunk_strategy || 'RECURSIVE'
   chunkConfig.chunkDelimiter = target.chunk_delimiter || ''
   chunkConfig.chunkSize = target.chunk_size || 800
@@ -130,7 +137,10 @@ async function handleSaveKbChunkConfig() {
         enableContextPrefix: chunkConfig.enableContextPrefix,
         preserveTableHeader: chunkConfig.preserveTableHeader,
         stripPdfHeaderFooter: chunkConfig.stripPdfHeaderFooter,
-        visionModelId: chunkConfig.parseMode !== 'STANDARD' ? chunkConfig.visionModelId || null : null
+        visionModelId: chunkConfig.parseMode !== 'STANDARD' ? chunkConfig.visionModelId || null : null,
+        visionMaxPages: chunkConfig.parseMode !== 'STANDARD' ? chunkConfig.visionMaxPages ?? null : null,
+        visionRenderDpi: chunkConfig.parseMode !== 'STANDARD' ? chunkConfig.visionRenderDpi ?? null : null,
+        maxTableRowsPerChunk: chunkConfig.maxTableRowsPerChunk ?? null
       },
       retrievalConfig: {
         vectorWeight,

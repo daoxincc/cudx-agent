@@ -68,7 +68,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     public RedisOAuth2AuthorizationService(
             StringRedisTemplate redisTemplate,
             OAuth2SessionService sessionService,
-            @Value("${cudx.oauth2.authorization-ttl-seconds:604800}") long defaultTtlSeconds
+            @Value("${cudx.oauth2.authorization-ttl-seconds:43200}") long defaultTtlSeconds
     ) {
         this.redisTemplate = redisTemplate;
         this.sessionService = sessionService;

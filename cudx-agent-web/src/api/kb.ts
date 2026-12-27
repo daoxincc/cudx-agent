@@ -6,6 +6,9 @@ export interface KbIngestionConfig {
   preserveTableHeader?: boolean
   stripPdfHeaderFooter?: boolean
   visionModelId?: string | null
+  visionMaxPages?: number | null
+  visionRenderDpi?: number | null
+  maxTableRowsPerChunk?: number | null
 }
 
 export interface KbRetrievalConfig {

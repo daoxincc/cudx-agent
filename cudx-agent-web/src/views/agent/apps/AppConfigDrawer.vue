@@ -40,6 +40,10 @@ const draftForm = reactive({
   toolCodes: [] as string[],
   memoryEnabled: true,
   webSearchEnabled: false,
+  temperature: undefined as number | undefined,
+  topP: undefined as number | undefined,
+  contextMaxMessages: undefined as number | undefined,
+  contextMaxChars: undefined as number | undefined,
   openingStatement: '',
   suggestedQuestionsText: '',
   grantedRoles: [] as string[]
@@ -76,6 +80,12 @@ async function open(appId: string) {
     draftForm.toolCodes = d.toolCodes || []
     draftForm.memoryEnabled = d.memoryEnabled !== false
     draftForm.webSearchEnabled = Boolean(d.webSearchEnabled)
+    draftForm.temperature = d.temperature !== null && d.temperature !== undefined ? Number(d.temperature) : undefined
+    draftForm.topP = d.topP !== null && d.topP !== undefined ? Number(d.topP) : undefined
+    draftForm.contextMaxMessages =
+      d.contextMaxMessages !== null && d.contextMaxMessages !== undefined ? Number(d.contextMaxMessages) : undefined
+    draftForm.contextMaxChars =
+      d.contextMaxChars !== null && d.contextMaxChars !== undefined ? Number(d.contextMaxChars) : undefined
     draftForm.openingStatement = d.openingStatement || ''
     draftForm.suggestedQuestionsText = (d.suggestedQuestions || []).join('\n')
     draftForm.grantedRoles = appDetail.grantedRoles || []
@@ -108,6 +118,10 @@ async function handleSaveDraft() {
       toolCodes: draftForm.toolCodes,
       memoryEnabled: draftForm.memoryEnabled,
       webSearchEnabled: draftForm.webSearchEnabled,
+      temperature: draftForm.temperature ?? null,
+      topP: draftForm.topP ?? null,
+      contextMaxMessages: draftForm.contextMaxMessages ?? null,
+      contextMaxChars: draftForm.contextMaxChars ?? null,
       openingStatement: draftForm.openingStatement,
       suggestedQuestions
     })
@@ -180,6 +194,75 @@ defineExpose({ open })
             :placeholder="t('agent.apps.systemPromptOverridePlaceholder')"
           />
         </el-form-item>
+
+        <!-- 推理与上下文参数 -->
+        <el-divider content-position="left">{{ t('agent.apps.sectionInferenceContext') }}</el-divider>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <!-- 采样温度 (Temperature) / 留空跟随默认（0~2） -->
+            <el-form-item :label="t('agent.apps.temperatureLabel')">
+              <el-input-number
+                v-model="draftForm.temperature"
+                :min="0"
+                :max="2"
+                :step="0.1"
+                :precision="2"
+                :value-on-clear="null"
+                :placeholder="t('agent.apps.temperaturePlaceholder')"
+                controls-position="right"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <!-- 核采样 (Top-P) / 留空跟随默认（0~1） -->
+            <el-form-item :label="t('agent.apps.topPLabel')">
+              <el-input-number
+                v-model="draftForm.topP"
+                :min="0.05"
+                :max="1"
+                :step="0.05"
+                :precision="2"
+                :value-on-clear="null"
+                :placeholder="t('agent.apps.topPPlaceholder')"
+                controls-position="right"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <!-- 历史保留消息数 / 留空默认 20 条 -->
+            <el-form-item :label="t('agent.apps.contextMaxMessagesLabel')">
+              <el-input-number
+                v-model="draftForm.contextMaxMessages"
+                :min="0"
+                :max="200"
+                :step="2"
+                :value-on-clear="null"
+                :placeholder="t('agent.apps.contextMaxMessagesPlaceholder')"
+                controls-position="right"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <!-- 历史上下文字符上限 / 留空默认 24000 字符 -->
+            <el-form-item :label="t('agent.apps.contextMaxCharsLabel')">
+              <el-input-number
+                v-model="draftForm.contextMaxChars"
+                :min="1000"
+                :max="200000"
+                :step="2000"
+                :value-on-clear="null"
+                :placeholder="t('agent.apps.contextMaxCharsPlaceholder')"
+                controls-position="right"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
 
         <!-- 知识库、技能与记忆 -->
         <el-divider content-position="left">{{ t('agent.apps.sectionKbSkillMemory') }}</el-divider>

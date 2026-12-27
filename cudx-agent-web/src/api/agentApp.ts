@@ -41,6 +41,10 @@ export interface AgentAppVersion {
   mcpServerIds?: string[]
   memoryEnabled: boolean
   webSearchEnabled: boolean
+  temperature?: number | null
+  topP?: number | null
+  contextMaxMessages?: number | null
+  contextMaxChars?: number | null
   openingStatement: string
   suggestedQuestions: string[]
   publishedAt?: string | null
@@ -92,6 +96,10 @@ export const agentAppApi = {
       mcpServerIds?: string[]
       memoryEnabled: boolean
       webSearchEnabled: boolean
+      temperature?: number | null
+      topP?: number | null
+      contextMaxMessages?: number | null
+      contextMaxChars?: number | null
       openingStatement: string
       suggestedQuestions: string[]
     }

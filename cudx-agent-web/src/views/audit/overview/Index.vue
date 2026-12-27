@@ -4,12 +4,13 @@ import { formatDateTime } from '@/utils/date'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { CircleCheck, Edit, FolderOpened, Refresh, Warning } from '@element-plus/icons-vue'
+import { CircleCheck, Edit, FolderOpened, Refresh, Setting, Warning } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import AlertHandleDialog from './AlertHandleDialog.vue'
+import AuditPolicyDialog from './AuditPolicyDialog.vue'
 import {
   fetchAuditAlerts,
   fetchAuditArchives,
@@ -27,6 +28,7 @@ defineOptions({ name: 'AuditOverviewView' })
 
 const router = useRouter()
 const alertHandleDialogRef = ref<InstanceType<typeof AlertHandleDialog> | null>(null)
+const auditPolicyDialogRef = ref<InstanceType<typeof AuditPolicyDialog> | null>(null)
 const loading = ref(false)
 const verifying = ref(false)
 const archiving = ref(false)
@@ -106,6 +108,12 @@ onMounted(loadAll)
       {{ t('ops.audit.overview.subtitle', { days: stats?.hotRetentionDays ?? 90 }) }}
     </template>
     <template #actions>
+      <AuthPermission perm="audit:alert:handle">
+        <el-button plain :icon="Setting" @click="auditPolicyDialogRef?.open()">
+          <!-- 告警与保留策略 -->
+          {{ t('ops.audit.policy.openBtn') }}
+        </el-button>
+      </AuthPermission>
       <AuthPermission perm="audit:integrity:verify">
         <el-button type="primary" plain :icon="CircleCheck" :loading="verifying" @click="onVerifyIntegrity">
           <!-- 防篡改哈希链校验 -->
@@ -287,6 +295,7 @@ onMounted(loadAll)
     </div>
 
     <AlertHandleDialog ref="alertHandleDialogRef" @submitted="loadAll" />
+    <AuditPolicyDialog ref="auditPolicyDialogRef" @saved="loadAll" />
   </CudxPage>
 </template>
 

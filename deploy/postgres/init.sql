@@ -906,6 +906,21 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
     created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS audit_center.audit_policy_config (
+    id                            UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id                     VARCHAR(64)  NOT NULL UNIQUE,
+    session_token_spike_threshold BIGINT       NOT NULL DEFAULT 50000,
+    tool_failure_window_minutes   INT          NOT NULL DEFAULT 10,
+    tool_failure_threshold        BIGINT       NOT NULL DEFAULT 5,
+    guardrail_window_minutes      INT          NOT NULL DEFAULT 10,
+    guardrail_threshold           BIGINT       NOT NULL DEFAULT 3,
+    login_failure_window_minutes  INT          NOT NULL DEFAULT 5,
+    login_failure_threshold       BIGINT       NOT NULL DEFAULT 5,
+    hot_retention_days            INT          NOT NULL DEFAULT 90,
+    updated_by                    VARCHAR(128) NOT NULL DEFAULT 'system',
+    updated_at                    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
 -- =====================================================================
 -- 5.5 file_storage（统一对象存储文件元数据，底层对接 MinIO）
 -- =====================================================================
@@ -1126,7 +1141,7 @@ CREATE TABLE IF NOT EXISTS auth_center.oauth2_registered_client (
     post_logout_redirect_uris     VARCHAR(2000),
     scopes                        VARCHAR(1000) NOT NULL,
     access_token_ttl_seconds      INTEGER       NOT NULL DEFAULT 7200,
-    refresh_token_ttl_seconds     INTEGER       NOT NULL DEFAULT 604800,
+    refresh_token_ttl_seconds     INTEGER       NOT NULL DEFAULT 43200,
     require_proof_key             BOOLEAN       NOT NULL DEFAULT FALSE,
     require_authorization_consent BOOLEAN       NOT NULL DEFAULT FALSE,
     enabled                       BOOLEAN       NOT NULL DEFAULT TRUE,
@@ -1164,7 +1179,7 @@ VALUES
      'http://localhost:5173/login',
      'openid,profile,cudx.all',
      7200,
-     604800,
+     43200,
      FALSE,
      FALSE,
      TRUE),
@@ -1178,7 +1193,7 @@ VALUES
      '',
      'cudx.internal,cudx.all',
      7200,
-     604800,
+     43200,
      FALSE,
      FALSE,
      TRUE)

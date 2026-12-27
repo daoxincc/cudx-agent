@@ -256,3 +256,49 @@ export async function exportLoginLogsFile(
     `login-logs.${format}`
   )
 }
+
+export interface AuditPolicyConfig {
+  sessionTokenSpikeThreshold: number
+  toolFailureWindowMinutes: number
+  toolFailureThreshold: number
+  guardrailWindowMinutes: number
+  guardrailThreshold: number
+  loginFailureWindowMinutes: number
+  loginFailureThreshold: number
+  hotRetentionDays: number
+  updatedBy?: string | null
+  updatedAt?: string | null
+}
+
+export async function fetchAuditPolicy(): Promise<AuditPolicyConfig> {
+  return request<AuditPolicyConfig>('/api/v1/audit/policy')
+}
+
+export async function updateAuditPolicy(
+  payload: Omit<AuditPolicyConfig, 'updatedBy' | 'updatedAt'>
+): Promise<AuditPolicyConfig> {
+  return request<AuditPolicyConfig>('/api/v1/audit/policy', {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  })
+}
+
+export interface SessionPolicyConfig {
+  clientId: string
+  accessTokenTtlSeconds: number
+  refreshTokenTtlSeconds: number
+}
+
+export async function fetchSessionPolicy(): Promise<SessionPolicyConfig> {
+  return request<SessionPolicyConfig>('/api/v1/auth/sessions/policy')
+}
+
+export async function updateSessionPolicy(payload: {
+  accessTokenTtlSeconds: number
+  refreshTokenTtlSeconds: number
+}): Promise<SessionPolicyConfig> {
+  return request<SessionPolicyConfig>('/api/v1/auth/sessions/policy', {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  })
+}

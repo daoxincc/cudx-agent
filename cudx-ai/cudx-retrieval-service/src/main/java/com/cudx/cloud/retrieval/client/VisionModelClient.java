@@ -14,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -75,7 +76,11 @@ public class VisionModelClient {
             @Value("${cudx.retrieval.vision.base-url:}") String fallbackBaseUrl,
             @Value("${cudx.retrieval.vision.api-key:}") String fallbackApiKey,
             @Value("${cudx.retrieval.vision.model:}") String fallbackModel) {
-        this.restClient = SafeRestClientFactory.create(false);
+        this.restClient = SafeRestClientFactory.create(
+                false,
+                Duration.ofSeconds(RagConstants.PDF_VISION_CONNECT_TIMEOUT_SECONDS),
+                Duration.ofSeconds(RagConstants.PDF_VISION_READ_TIMEOUT_SECONDS)
+        );
         this.platformAdminClient = platformAdminClient;
         this.fallbackBaseUrl = fallbackBaseUrl != null ? fallbackBaseUrl.trim() : "";
         this.fallbackApiKey = fallbackApiKey != null ? fallbackApiKey.trim() : "";

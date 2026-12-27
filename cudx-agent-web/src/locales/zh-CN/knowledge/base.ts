@@ -167,5 +167,11 @@ export default {
   rerankTopNTip: '0 表示按 Top-K 自动计算，最大 50',
   maxChunksPerDocLabel: '单文档主切片配额',
   maxChunksPerDocTip: '0 表示不限；多文档库建议设 1 提升多样性',
+  visionMaxPagesLabel: '单文档最大视觉页数',
+  visionMaxPagesTip: '留空默认 30 页（范围 1~200），防超大 PDF 失控消耗',
+  visionRenderDpiLabel: '视觉渲染清晰度 (DPI)',
+  visionRenderDpiTip: '留空默认 150 DPI（范围 72~300），小字/密集图表可调高至 200',
+  maxTableRowsPerChunkLabel: '单切片最大表格行数',
+  maxTableRowsPerChunkTip: '留空默认 25 行（范围 5~200），按行数拆分长表格并自动复写表头',
   saveDefaultConfigBtn: '保存默认配置'
 } as const

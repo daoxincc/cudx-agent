@@ -167,5 +167,11 @@ export default {
   rerankTopNTip: '0 = auto-calculated from Top-K, max 50',
   maxChunksPerDocLabel: 'Max Primary Chunks per Document',
   maxChunksPerDocTip: '0 = unlimited; set to 1 in multi-doc bases to improve diversity',
+  visionMaxPagesLabel: 'Max Vision Pages per Doc',
+  visionMaxPagesTip: 'Default 30 if empty (1–200), caps token cost on huge PDFs',
+  visionRenderDpiLabel: 'Vision Render DPI',
+  visionRenderDpiTip: 'Default 150 DPI if empty (72–300); raise to 200 for dense charts',
+  maxTableRowsPerChunkLabel: 'Max Table Rows per Chunk',
+  maxTableRowsPerChunkTip: 'Default 25 rows if empty (5–200); splits long tables with header repeat',
   saveDefaultConfigBtn: 'Save Default Settings'
 } as const

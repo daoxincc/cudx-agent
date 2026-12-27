@@ -96,7 +96,7 @@ public class XlsxFormatParser implements FormatDocumentParser {
             return order;
         }
 
-        int groupSize = RagConstants.MAX_TABLE_ROWS_PER_CHUNK;
+        int groupSize = cfg.resolvedMaxTableRowsPerChunk();
         for (int start = 0; start < dataRows.size(); start += groupSize) {
             int end = Math.min(dataRows.size(), start + groupSize);
             List<List<String>> slice = new ArrayList<>();

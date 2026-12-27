@@ -158,7 +158,7 @@ public class MyBatisRegisteredClientRepository implements RegisteredClientReposi
         int accessTtl = entity.getAccessTokenTtlSeconds() != null && entity.getAccessTokenTtlSeconds() > 0
                 ? entity.getAccessTokenTtlSeconds() : 7200;
         int refreshTtl = entity.getRefreshTokenTtlSeconds() != null && entity.getRefreshTokenTtlSeconds() > 0
-                ? entity.getRefreshTokenTtlSeconds() : 604800;
+                ? entity.getRefreshTokenTtlSeconds() : 43200;
 
         builder.clientSettings(ClientSettings.builder()
                 .requireProofKey(Boolean.TRUE.equals(entity.getRequireProofKey()))

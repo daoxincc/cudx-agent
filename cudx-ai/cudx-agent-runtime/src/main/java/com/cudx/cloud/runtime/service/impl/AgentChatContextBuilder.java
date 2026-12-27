@@ -249,11 +249,33 @@ public class AgentChatContextBuilder {
      * @return 按时间正序排列的历史消息列表
      */
     public List<Message> loadHistoryMessages(UUID sessionId, UUID currentUserMsgId) {
-        if (contextMaxMessages <= 0) {
+        return loadHistoryMessages(sessionId, currentUserMsgId, null, null);
+    }
+
+    /**
+     * 加载当前会话的近期已完成历史消息，支持按 Agent 应用配置覆盖最大条数与字符预算。
+     *
+     * @param sessionId           会话 ID
+     * @param currentUserMsgId    当前用户消息 ID（用于排除本轮刚落库的消息）
+     * @param maxMessagesOverride 可选历史消息条数上限覆盖（为空时使用全局默认值）
+     * @param maxCharsOverride    可选历史消息字符上限覆盖（为空时使用全局默认值）
+     * @return 按时间正序排列的历史消息列表
+     */
+    public List<Message> loadHistoryMessages(
+            UUID sessionId,
+            UUID currentUserMsgId,
+            Integer maxMessagesOverride,
+            Integer maxCharsOverride
+    ) {
+        int effectiveMaxMessages = maxMessagesOverride != null && maxMessagesOverride >= 0
+                ? maxMessagesOverride : contextMaxMessages;
+        int effectiveMaxChars = maxCharsOverride != null && maxCharsOverride >= MIN_CONTEXT_CHARS
+                ? maxCharsOverride : contextMaxChars;
+        if (effectiveMaxMessages <= 0) {
             return List.of();
         }
         List<ChatMessageEntity> recent = sessionService.listRecentContextMessages(
-                sessionId, currentUserMsgId, contextMaxMessages
+                sessionId, currentUserMsgId, effectiveMaxMessages
         );
         if (recent.isEmpty()) {
             return List.of();
@@ -266,7 +288,7 @@ public class AgentChatContextBuilder {
             if (content == null || content.isBlank()) {
                 continue;
             }
-            if (totalChars + content.length() > contextMaxChars && !selectedReverse.isEmpty()) {
+            if (totalChars + content.length() > effectiveMaxChars && !selectedReverse.isEmpty()) {
                 break;
             }
             if ("USER".equalsIgnoreCase(msg.getRole())) {

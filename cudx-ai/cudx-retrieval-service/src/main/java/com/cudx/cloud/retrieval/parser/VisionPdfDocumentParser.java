@@ -123,9 +123,10 @@ public class VisionPdfDocumentParser implements DocumentParser {
             boolean visionReady = hasAnyCandidate && visionModelClient.isAvailable(cfg.visionModelId(), input.tenantId());
             PDFRenderer renderer = visionReady ? new PDFRenderer(doc) : null;
 
+            int effectiveMaxVisionPages = cfg.resolvedVisionMaxPages(maxVisionPages);
             int order = 0;
             for (PdfFormatParser.RawPageSnapshot snapshot : snapshots) {
-                boolean wantVision = shouldUseVision(snapshot, mode) && visionBudgetUsed < maxVisionPages;
+                boolean wantVision = shouldUseVision(snapshot, mode) && visionBudgetUsed < effectiveMaxVisionPages;
                 if (wantVision && visionReady && renderer != null) {
                     visionBudgetUsed++;
                     Optional<String> visionMarkdown = renderAndInvokeVision(renderer, snapshot.pageNo(), cfg, input.tenantId());
@@ -185,7 +186,8 @@ public class VisionPdfDocumentParser implements DocumentParser {
     private Optional<String> renderAndInvokeVision(PDFRenderer renderer, int pageNo,
                                                    KbIngestionConfig cfg, String tenantId) {
         try {
-            BufferedImage image = renderer.renderImageWithDPI(pageNo - 1, renderDpi, ImageType.RGB);
+            float effectiveDpi = cfg.resolvedVisionRenderDpi(renderDpi);
+            BufferedImage image = renderer.renderImageWithDPI(pageNo - 1, effectiveDpi, ImageType.RGB);
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(image, "png", baos);
             return visionModelClient.parsePdfPageImage(baos.toByteArray(), pageNo, cfg.visionModelId(), tenantId);

@@ -230,11 +230,23 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setSkillNames(toJson(cmd.skillNames() != null ? cmd.skillNames() : List.of(), "[]"));
         draft.setToolIds(toJson(cmd.toolCodes() != null ? cmd.toolCodes() : List.of(), "[]"));
         draft.setMcpServerIds(toJson(cmd.mcpServerIds() != null ? cmd.mcpServerIds() : List.of(), "[]"));
-        draft.setMemoryConfig(toJson(Map.of(
-                "enabled", cmd.memoryEnabled(),
-                "rollingSummary", cmd.memoryEnabled(),
-                "longTermMemory", cmd.memoryEnabled()
-        ), "{}"));
+        Map<String, Object> memoryCfg = new LinkedHashMap<>();
+        memoryCfg.put("enabled", cmd.memoryEnabled());
+        memoryCfg.put("rollingSummary", cmd.memoryEnabled());
+        memoryCfg.put("longTermMemory", cmd.memoryEnabled());
+        if (cmd.temperature() != null && cmd.temperature() >= 0.0 && cmd.temperature() <= 2.0) {
+            memoryCfg.put("temperature", cmd.temperature());
+        }
+        if (cmd.topP() != null && cmd.topP() > 0.0 && cmd.topP() <= 1.0) {
+            memoryCfg.put("topP", cmd.topP());
+        }
+        if (cmd.contextMaxMessages() != null && cmd.contextMaxMessages() >= 0) {
+            memoryCfg.put("contextMaxMessages", cmd.contextMaxMessages());
+        }
+        if (cmd.contextMaxChars() != null && cmd.contextMaxChars() >= 1000) {
+            memoryCfg.put("contextMaxChars", cmd.contextMaxChars());
+        }
+        draft.setMemoryConfig(toJson(memoryCfg, "{}"));
         draft.setGuardrailConfig(toJson(Map.of(
                 "webSearchEnabled", cmd.webSearchEnabled()
         ), "{}"));
@@ -504,6 +516,17 @@ public class AgentAppServiceImpl implements AgentAppService {
             }
             promptBuilder.append(v.getSystemPromptOverride().trim());
         }
+        Map<String, Object> mergedModelParams = new LinkedHashMap<>(modelParams);
+        Double appTemperature = extractOptionalDouble(v.getMemoryConfig(), "temperature");
+        Double appTopP = extractOptionalDouble(v.getMemoryConfig(), "topP");
+        if (appTemperature != null) {
+            mergedModelParams.put("temperature", appTemperature);
+        }
+        if (appTopP != null) {
+            mergedModelParams.put("topP", appTopP);
+        }
+        Integer contextMaxMessages = extractOptionalInt(v.getMemoryConfig(), "contextMaxMessages");
+        Integer contextMaxChars = extractOptionalInt(v.getMemoryConfig(), "contextMaxChars");
         return new AgentAppRuntimeConfig(
                 app.getId(),
                 app.getAppCode(),
@@ -517,7 +540,7 @@ public class AgentAppServiceImpl implements AgentAppService {
                 promptBuilder.toString(),
                 userPromptTemplate,
                 promptVariables,
-                modelParams,
+                mergedModelParams,
                 parseUuidList(v.getKbIds()),
                 parseStringList(v.getSkillNames()),
                 parseStringList(v.getToolIds()),
@@ -525,7 +548,9 @@ public class AgentAppServiceImpl implements AgentAppService {
                 extractBool(v.getMemoryConfig(), "enabled", true),
                 extractBool(v.getGuardrailConfig(), "webSearchEnabled", false),
                 v.getOpeningStatement() != null ? v.getOpeningStatement() : "",
-                parseStringList(v.getSuggestedQuestions())
+                parseStringList(v.getSuggestedQuestions()),
+                contextMaxMessages,
+                contextMaxChars
         );
     }
 
@@ -625,6 +650,10 @@ public class AgentAppServiceImpl implements AgentAppService {
         item.put("mcpServerIds", parseStringList(v.getMcpServerIds()));
         item.put("memoryEnabled", extractBool(v.getMemoryConfig(), "enabled", true));
         item.put("webSearchEnabled", extractBool(v.getGuardrailConfig(), "webSearchEnabled", false));
+        item.put("temperature", extractOptionalDouble(v.getMemoryConfig(), "temperature"));
+        item.put("topP", extractOptionalDouble(v.getMemoryConfig(), "topP"));
+        item.put("contextMaxMessages", extractOptionalInt(v.getMemoryConfig(), "contextMaxMessages"));
+        item.put("contextMaxChars", extractOptionalInt(v.getMemoryConfig(), "contextMaxChars"));
         item.put("openingStatement", v.getOpeningStatement());
         item.put("suggestedQuestions", parseStringList(v.getSuggestedQuestions()));
         item.put("publishedAt", v.getPublishedAt());
@@ -708,6 +737,44 @@ public class AgentAppServiceImpl implements AgentAppService {
         } catch (Exception ex) {
             log.debug("解析配置布尔值失败: key={}, reason={}", key, ex.getMessage());
             return fallback;
+        }
+    }
+
+    /** 从 JSON 对象字符串提取可选浮点配置值。 */
+    @SuppressWarnings("unchecked")
+    private Double extractOptionalDouble(String json, String key) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> map = objectMapper.readValue(json, Map.class);
+            Object val = map.get(key);
+            if (val instanceof Number n) {
+                return n.doubleValue();
+            }
+            return val != null ? Double.parseDouble(String.valueOf(val).trim()) : null;
+        } catch (Exception ex) {
+            log.debug("解析配置浮点值失败: key={}, reason={}", key, ex.getMessage());
+            return null;
+        }
+    }
+
+    /** 从 JSON 对象字符串提取可选整数配置值。 */
+    @SuppressWarnings("unchecked")
+    private Integer extractOptionalInt(String json, String key) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> map = objectMapper.readValue(json, Map.class);
+            Object val = map.get(key);
+            if (val instanceof Number n) {
+                return n.intValue();
+            }
+            return val != null ? Integer.parseInt(String.valueOf(val).trim()) : null;
+        } catch (Exception ex) {
+            log.debug("解析配置整数值失败: key={}, reason={}", key, ex.getMessage());
+            return null;
         }
     }
 }

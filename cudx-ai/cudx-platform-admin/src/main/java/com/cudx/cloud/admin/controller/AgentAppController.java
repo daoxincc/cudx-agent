@@ -61,7 +61,11 @@ public class AgentAppController {
             Boolean memoryEnabled,
             Boolean webSearchEnabled,
             String openingStatement,
-            List<String> suggestedQuestions
+            List<String> suggestedQuestions,
+            Double temperature,
+            Double topP,
+            Integer contextMaxMessages,
+            Integer contextMaxChars
     ) {}
 
     /** 查询 Agent 应用管理列表 */
@@ -121,7 +125,11 @@ public class AgentAppController {
                 !Boolean.FALSE.equals(req.memoryEnabled()),
                 Boolean.TRUE.equals(req.webSearchEnabled()),
                 req.openingStatement(),
-                req.suggestedQuestions()
+                req.suggestedQuestions(),
+                req.temperature(),
+                req.topP(),
+                req.contextMaxMessages(),
+                req.contextMaxChars()
         ));
         return R.ok();
     }

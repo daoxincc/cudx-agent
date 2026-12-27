@@ -148,5 +148,37 @@ export default {
     archiveStatus: 'Archive Status',
     archived: 'Archived',
     hotData: 'Hot Data'
+  },
+  policy: {
+    openBtn: 'Alert & Retention Policy',
+    dialogTitle: 'Audit Alert Rules & Hot Retention Policy',
+    loadFailed: 'Failed to load audit policy',
+    saveSuccess: 'Audit policy saved and applied',
+    saveFailed: 'Failed to save audit policy',
+    sectionToken: 'Session Token Spike Alert',
+    sessionTokenSpikeThreshold: 'Token Threshold / Session',
+    sectionToolFailure: 'Tool Failure Spike Alert',
+    toolFailureWindowMinutes: 'Window (min)',
+    toolFailureThreshold: 'Failure Threshold',
+    sectionGuardrail: 'Guardrail Violation Alert',
+    guardrailWindowMinutes: 'Window (min)',
+    guardrailThreshold: 'Violation Threshold',
+    sectionLoginFailure: 'Login Brute-Force Alert',
+    loginFailureWindowMinutes: 'Window (min)',
+    loginFailureThreshold: 'Failure Threshold',
+    sectionRetention: 'Hot-Cold Archive Retention',
+    hotRetentionDays: 'Hot Retention (Days)',
+    hotRetentionTip: 'Records older than this threshold are moved to cold archive (7–3650 days)'
+  },
+  sessionPolicy: {
+    openBtn: 'Session TTL Policy',
+    dialogTitle: 'Login Session & Token TTL Settings',
+    loadFailed: 'Failed to load session TTL policy',
+    saveSuccess: 'Session TTL policy saved (applies to newly issued/refreshed tokens)',
+    saveFailed: 'Failed to save session TTL policy',
+    accessTokenTtlSeconds: 'Access Token TTL (sec)',
+    accessTokenTtlTip: 'Range 300–86400s (default 7200s = 2h)',
+    refreshTokenTtlSeconds: 'Refresh Token / Session TTL (sec)',
+    refreshTokenTtlTip: 'Range 3600–2592000s (default 43200s = 12h, must be >= access TTL)'
   }
 } as const

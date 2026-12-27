@@ -135,6 +135,10 @@ public final class RagConstants {
     public static final int PDF_VISION_MAX_PAGES_DEFAULT = 30;
     /** 视觉大模型单页解析最大输出 Token 数（兼容思考型多模态模型的思维链与密集表格/图文页完整输出） */
     public static final int PDF_VISION_MAX_TOKENS = 16384;
+    /** 视觉大模型单页解析 HTTP 建连超时（秒） */
+    public static final int PDF_VISION_CONNECT_TIMEOUT_SECONDS = 15;
+    /** 视觉大模型单页解析 HTTP 读取超时（秒，兼容思考型多模态模型长页解析耗时） */
+    public static final int PDF_VISION_READ_TIMEOUT_SECONDS = 180;
     /** 视觉大模型单页输出触发长度截断时的最大自动续写次数 */
     public static final int PDF_VISION_MAX_CONTINUATIONS = 2;
     /** 默认分词器编码：Unicode ICU 多语言分词 */

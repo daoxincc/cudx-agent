@@ -46,6 +46,10 @@ public interface AgentAppService {
      * @param webSearchEnabled     是否默认开启联网搜索
      * @param openingStatement     开场白文案
      * @param suggestedQuestions   推荐开场问题列表
+     * @param temperature          可选模型采样温度覆盖（0.0~2.0，为空跟随默认）
+     * @param topP                 可选核采样概率覆盖（0.0~1.0，为空跟随默认）
+     * @param contextMaxMessages   可选历史上下文最大消息条数（为空跟随默认）
+     * @param contextMaxChars      可选历史上下文最大字符数（为空跟随默认）
      */
     record SaveDraftCommand(
             UUID modelDefinitionId,
@@ -58,8 +62,31 @@ public interface AgentAppService {
             boolean memoryEnabled,
             boolean webSearchEnabled,
             String openingStatement,
-            List<String> suggestedQuestions
-    ) {}
+            List<String> suggestedQuestions,
+            Double temperature,
+            Double topP,
+            Integer contextMaxMessages,
+            Integer contextMaxChars
+    ) {
+        /** 兼容 11 参构造器：未显式指定推理与上下文覆盖参数时置为 {@code null}。 */
+        public SaveDraftCommand(
+                UUID modelDefinitionId,
+                UUID promptVersionId,
+                String systemPromptOverride,
+                List<UUID> kbIds,
+                List<String> skillNames,
+                List<String> toolCodes,
+                List<String> mcpServerIds,
+                boolean memoryEnabled,
+                boolean webSearchEnabled,
+                String openingStatement,
+                List<String> suggestedQuestions
+        ) {
+            this(modelDefinitionId, promptVersionId, systemPromptOverride, kbIds, skillNames,
+                    toolCodes, mcpServerIds, memoryEnabled, webSearchEnabled, openingStatement,
+                    suggestedQuestions, null, null, null, null);
+        }
+    }
 
     /** 查询当前租户下的全部 Agent 应用列表（管理视图）。 */
     List<Map<String, Object>> listApps(String keyword);

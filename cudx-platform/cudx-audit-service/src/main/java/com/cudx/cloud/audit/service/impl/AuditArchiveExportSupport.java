@@ -10,6 +10,7 @@ import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
 import com.cudx.cloud.audit.mapper.AuditDataChangeMapper;
 import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
+import com.cudx.cloud.audit.service.AuditPolicyService;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
 import com.cudx.cloud.common.audit.AuditStatus;
@@ -52,6 +53,7 @@ public class AuditArchiveExportSupport {
     private final AuditArchiveLogMapper archiveLogMapper;
     private final ObjectMapper objectMapper;
     private ExcelExporter excelExporter;
+    private AuditPolicyService policyService;
 
     @Value("${cudx.audit.hot-retention-days:90}")
     private int hotRetentionDays;
@@ -90,6 +92,16 @@ public class AuditArchiveExportSupport {
     @Autowired
     public void setExcelExporter(ExcelExporter excelExporter) {
         this.excelExporter = excelExporter;
+    }
+
+    /**
+     * 可选注入动态审计策略服务，实时读取热数据保留天数。
+     *
+     * @param policyService 审计策略服务
+     */
+    @Autowired(required = false)
+    public void setPolicyService(AuditPolicyService policyService) {
+        this.policyService = policyService;
     }
 
     /**
@@ -138,6 +150,9 @@ public class AuditArchiveExportSupport {
      * @return 热数据保留天数
      */
     public int getHotRetentionDays() {
+        if (policyService != null) {
+            return policyService.getEffectivePolicy(null).hotRetentionDays();
+        }
         return hotRetentionDays;
     }
 
@@ -161,7 +176,7 @@ public class AuditArchiveExportSupport {
      */
     @Transactional(rollbackFor = Exception.class)
     public List<AuditArchiveLogEntity> runArchive(Integer retentionDays, String triggeredBy) {
-        int days = (retentionDays != null && retentionDays > 0) ? retentionDays : hotRetentionDays;
+        int days = (retentionDays != null && retentionDays > 0) ? retentionDays : getHotRetentionDays();
         OffsetDateTime cutoff = OffsetDateTime.now().minusDays(days);
         String operator = (triggeredBy != null && !triggeredBy.isBlank()) ? triggeredBy.trim() : "system";
         List<AuditArchiveLogEntity> logs = new ArrayList<>();

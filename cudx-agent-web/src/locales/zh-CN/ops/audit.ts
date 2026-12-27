@@ -148,5 +148,37 @@ export default {
     archiveStatus: '归档状态',
     archived: '已归档',
     hotData: '热数据'
+  },
+  policy: {
+    openBtn: '告警与保留策略',
+    dialogTitle: '审计告警规则与热数据保留策略',
+    loadFailed: '加载审计治理策略失败',
+    saveSuccess: '审计治理策略已保存并生效',
+    saveFailed: '保存审计治理策略失败',
+    sectionToken: '会话 Token 突增告警',
+    sessionTokenSpikeThreshold: '单会话 Token 阈值',
+    sectionToolFailure: '工具连续失败告警',
+    toolFailureWindowMinutes: '统计窗口（分钟）',
+    toolFailureThreshold: '触发次数阈值',
+    sectionGuardrail: '安全护栏拦截告警',
+    guardrailWindowMinutes: '统计窗口（分钟）',
+    guardrailThreshold: '触发次数阈值',
+    sectionLoginFailure: '登录防暴力破解告警',
+    loginFailureWindowMinutes: '统计窗口（分钟）',
+    loginFailureThreshold: '触发次数阈值',
+    sectionRetention: '冷热分离归档保留期',
+    hotRetentionDays: '热数据保留天数',
+    hotRetentionTip: '超过保留天数的审计记录将在冷热归档时转存为只读冷归档（7~3650 天）'
+  },
+  sessionPolicy: {
+    openBtn: '会话有效期策略',
+    dialogTitle: '登录会话与令牌有效期配置',
+    loadFailed: '加载会话有效期策略失败',
+    saveSuccess: '会话令牌有效期策略已保存（新签发与刷新令牌即时生效）',
+    saveFailed: '保存会话有效期策略失败',
+    accessTokenTtlSeconds: '访问令牌有效期（秒）',
+    accessTokenTtlTip: '范围 300~86400 秒（默认 7200 秒即 2 小时）',
+    refreshTokenTtlSeconds: '刷新令牌 / 会话有效期（秒）',
+    refreshTokenTtlTip: '范围 3600~2592000 秒（默认 43200 秒即 12 小时，且不小于访问令牌有效期）'
   }
 } as const

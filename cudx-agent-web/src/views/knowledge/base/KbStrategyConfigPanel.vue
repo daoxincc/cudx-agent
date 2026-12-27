@@ -10,6 +10,9 @@ export interface KbChunkConfigState {
   rerankModelId: string
   parseMode: string
   visionModelId: string
+  visionMaxPages?: number
+  visionRenderDpi?: number
+  maxTableRowsPerChunk?: number
   chunkStrategy: string
   chunkDelimiter: string
   chunkSize: number
@@ -114,6 +117,41 @@ const { t } = useI18n()
           </div>
         </div>
 
+        <div v-if="config.parseMode !== 'STANDARD'" class="strategy-grid">
+          <div class="strategy-field">
+            <!-- 单文档最大视觉页数 -->
+            <label class="strategy-label">{{ t('knowledge.base.visionMaxPagesLabel') }}</label>
+            <el-input-number
+              v-model="config.visionMaxPages"
+              :min="1"
+              :max="200"
+              :step="5"
+              :value-on-clear="null"
+              placeholder="30"
+              controls-position="right"
+              style="width: 100%"
+            />
+            <!-- 留空默认 30 页（范围 1~200），防超大 PDF 失控消耗 -->
+            <span class="strategy-field__tip">{{ t('knowledge.base.visionMaxPagesTip') }}</span>
+          </div>
+          <div class="strategy-field">
+            <!-- 视觉渲染清晰度 (DPI) -->
+            <label class="strategy-label">{{ t('knowledge.base.visionRenderDpiLabel') }}</label>
+            <el-input-number
+              v-model="config.visionRenderDpi"
+              :min="72"
+              :max="300"
+              :step="10"
+              :value-on-clear="null"
+              placeholder="150"
+              controls-position="right"
+              style="width: 100%"
+            />
+            <!-- 留空默认 150 DPI（范围 72~300），小字/密集图表可调高至 200 -->
+            <span class="strategy-field__tip">{{ t('knowledge.base.visionRenderDpiTip') }}</span>
+          </div>
+        </div>
+
         <div class="strategy-grid strategy-grid--3">
           <div class="strategy-field">
             <!-- 切块方案 -->
@@ -146,14 +184,32 @@ const { t } = useI18n()
           </div>
         </div>
 
-        <div v-if="config.chunkStrategy === 'PARAGRAPH'" class="strategy-field strategy-field--narrow">
-          <!-- 自定义分段分隔符 -->
-          <label class="strategy-label">{{ t('knowledge.base.customParagraphDelimiterLabel') }}</label>
-          <!-- 留空默认按空行分段 -->
-          <el-input
-            v-model="config.chunkDelimiter"
-            :placeholder="t('knowledge.base.customParagraphDelimiterPlaceholder')"
-          />
+        <div class="strategy-grid">
+          <div v-if="config.chunkStrategy === 'PARAGRAPH'" class="strategy-field">
+            <!-- 自定义分段分隔符 -->
+            <label class="strategy-label">{{ t('knowledge.base.customParagraphDelimiterLabel') }}</label>
+            <!-- 留空默认按空行分段 -->
+            <el-input
+              v-model="config.chunkDelimiter"
+              :placeholder="t('knowledge.base.customParagraphDelimiterPlaceholder')"
+            />
+          </div>
+          <div class="strategy-field">
+            <!-- 单切片最大表格行数 -->
+            <label class="strategy-label">{{ t('knowledge.base.maxTableRowsPerChunkLabel') }}</label>
+            <el-input-number
+              v-model="config.maxTableRowsPerChunk"
+              :min="5"
+              :max="200"
+              :step="5"
+              :value-on-clear="null"
+              placeholder="25"
+              controls-position="right"
+              style="width: 100%"
+            />
+            <!-- 留空默认 25 行（范围 5~200），按行数拆分长表格并自动复写表头 -->
+            <span class="strategy-field__tip">{{ t('knowledge.base.maxTableRowsPerChunkTip') }}</span>
+          </div>
         </div>
 
         <div class="strategy-switches">
