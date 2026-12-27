@@ -14,6 +14,8 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { useDict } from '@/composables/useDict'
 
+defineOptions({ name: 'IntegrationLogsView' })
+
 const tableRef = ref<CudxTableInstance<IntegrationInvokeLog> | null>(null)
 const detailVisible = ref(false)
 const activeLog = ref<IntegrationInvokeLog | null>(null)
@@ -288,7 +290,7 @@ const { t } = useI18n()
 .ep-code {
   font-size: 12px;
   color: var(--cudx-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
 }
 
 .log-detail {
@@ -298,7 +300,7 @@ const { t } = useI18n()
 }
 
 .mono-inline {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   word-break: break-all;
 }

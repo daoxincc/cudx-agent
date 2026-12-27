@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { Link, Refresh } from '@element-plus/icons-vue'
 
+defineOptions({ name: 'IframeView' })
+
 const { t } = useI18n()
 const route = useRoute()
 

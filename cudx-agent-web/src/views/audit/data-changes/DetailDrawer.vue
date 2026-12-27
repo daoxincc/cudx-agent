@@ -226,7 +226,7 @@ defineExpose({ open })
   background: var(--cudx-danger-bg);
 }
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
 }
 .break-all {
   word-break: break-all;

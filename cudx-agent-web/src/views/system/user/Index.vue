@@ -13,6 +13,8 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import UserForm from './Form.vue'
 
+defineOptions({ name: 'SystemUsersView' })
+
 const authStore = useAuthStore()
 
 const roles = ref<RoleItem[]>([])

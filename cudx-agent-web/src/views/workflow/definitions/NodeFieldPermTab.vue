@@ -166,6 +166,6 @@ function setAllPermissions(perm: FieldPermission) {
 .perm-row__code {
   font-size: 11px;
   color: var(--cudx-text-muted);
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--cudx-font-mono);
 }
 </style>

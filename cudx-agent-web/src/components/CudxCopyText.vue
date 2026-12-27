@@ -158,7 +158,7 @@ function handleClick() {
 }
 
 .cudx-copy-text__value.is-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
 }
 

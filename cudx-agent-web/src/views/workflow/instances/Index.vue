@@ -12,6 +12,8 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import InstanceDetailDrawer from '@/views/workflow/tasks/InstanceDetailDrawer.vue'
 
+defineOptions({ name: 'WorkflowInstancesView' })
+
 const { t } = useI18n()
 const tableRef = ref<CudxTableInstance<WorkflowInstance> | null>(null)
 const detailRef = ref<InstanceType<typeof InstanceDetailDrawer> | null>(null)

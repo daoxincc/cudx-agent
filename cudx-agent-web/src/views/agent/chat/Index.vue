@@ -23,6 +23,8 @@ import type {
   ThinkingUiStatus
 } from './types'
 
+defineOptions({ name: 'ChatView' })
+
 const props = withDefaults(
   defineProps<{
     /** 是否以全局浮窗抽屉嵌入模式运行 */

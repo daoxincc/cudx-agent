@@ -30,5 +30,14 @@ export default {
   theme: '外观主题',
   themeLight: '浅色模式',
   themeDark: '暗色模式',
-  themeAuto: '跟随系统'
+  themeAuto: '跟随系统',
+  tabs: {
+    refreshCurrent: '刷新当前页',
+    closeCurrent: '关闭当前',
+    closeOthers: '关闭其他',
+    closeLeft: '关闭左侧',
+    closeRight: '关闭右侧',
+    closeAll: '关闭全部',
+    moreActions: '页签操作'
+  }
 } as const

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import LayoutSidebar from './components/LayoutSidebar.vue'
 import LayoutHeader from './components/LayoutHeader.vue'
+import LayoutTabsBar from './components/LayoutTabsBar.vue'
 import LayoutMain from './components/LayoutMain.vue'
 import BizChatFloat from '@/components/BizChatFloat.vue'
 
@@ -17,6 +18,7 @@ const sidebarCollapsed = ref(false)
 
     <div class="main-container">
       <LayoutHeader :collapsed="sidebarCollapsed" @toggle-collapse="sidebarCollapsed = !sidebarCollapsed" />
+      <LayoutTabsBar />
       <LayoutMain />
     </div>
 

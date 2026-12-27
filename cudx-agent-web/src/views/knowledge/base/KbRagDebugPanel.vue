@@ -269,7 +269,7 @@ function formatPercent(v?: number | null): string {
   padding: 8px 12px;
   border-radius: 6px;
   background: var(--cudx-accent-bg);
-  border: 1px solid #dbeafe;
+  border: 1px solid var(--cudx-accent-border);
   font-size: 12px;
   color: var(--cudx-text-regular);
   flex-shrink: 0;
@@ -283,12 +283,12 @@ function formatPercent(v?: number | null): string {
 }
 
 .metric-ok {
-  color: #15803d;
+  color: var(--cudx-success-text);
   font-weight: 500;
 }
 
 .metric-warn {
-  color: #b45309;
+  color: var(--cudx-warning-text);
   font-weight: 500;
 }
 
@@ -340,32 +340,32 @@ function formatPercent(v?: number | null): string {
 }
 
 .score-pill.primary {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--cudx-success-bg);
+  color: var(--cudx-success-text);
   font-weight: 600;
 }
 
 .score-pill.rerank {
-  background: #ede9fe;
-  color: #6d28d9;
+  background: var(--cudx-purple-bg);
+  color: var(--cudx-purple-text);
   font-weight: 600;
 }
 
 .score-pill.parent-tag {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--cudx-warning-bg);
+  color: var(--cudx-warning-text);
   font-weight: 600;
 }
 
 .score-pill.window-tag {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--cudx-accent-bg);
+  color: var(--cudx-accent-text);
   font-weight: 600;
 }
 
 .score-pill.heading-tag {
-  background: #f3e8ff;
-  color: #6b21a8;
+  background: var(--cudx-indigo-bg);
+  color: var(--cudx-indigo-text);
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -377,9 +377,9 @@ function formatPercent(v?: number | null): string {
   padding: 6px 10px;
   border-radius: 6px;
   background: var(--cudx-warning-bg);
-  border-left: 3px solid #f59e0b;
+  border-left: 3px solid var(--cudx-warning-border);
   font-size: 12px;
-  color: #78350f;
+  color: var(--cudx-warning-text);
   line-height: 1.5;
 }
 

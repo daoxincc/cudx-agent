@@ -231,17 +231,17 @@ function getTagType(type: RolePermTreeNode['type']) {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  color: #409eff;
-  background-color: var(--cudx-accent-bg-hover);
-  border: 1px solid #d9ecff;
+  color: var(--cudx-accent-text);
+  background-color: var(--cudx-accent-bg);
+  border: 1px solid var(--cudx-accent-border);
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 
 .overflow-badge:hover {
-  background-color: #d9ecff;
-  border-color: #a0cfff;
+  background-color: var(--cudx-accent-bg-hover);
+  border-color: var(--el-color-primary);
 }
 
 .perm-popover-header {
@@ -251,7 +251,7 @@ function getTagType(type: RolePermTreeNode['type']) {
   gap: 8px;
   padding-bottom: 8px;
   margin-bottom: 10px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--cudx-border-lighter);
 }
 
 .perm-popover-title {
@@ -273,12 +273,12 @@ function getTagType(type: RolePermTreeNode['type']) {
 }
 
 .stat-pill.is-menu {
-  color: #409eff;
-  background: var(--cudx-accent-bg-hover);
+  color: var(--cudx-accent-text);
+  background: var(--cudx-accent-bg);
 }
 
 .stat-pill.is-dir {
-  color: #e6a23c;
+  color: var(--cudx-warning-text);
   background: var(--cudx-warning-bg);
 }
 

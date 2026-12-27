@@ -132,7 +132,7 @@ const filteredSystems = computed(() => {
 
 .system-panel__header {
   padding: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--cudx-border-lighter);
 }
 
 .system-list {
@@ -181,7 +181,7 @@ const filteredSystems = computed(() => {
 .system-item__code {
   font-size: 12px;
   color: var(--cudx-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   margin-top: 2px;
 }
 

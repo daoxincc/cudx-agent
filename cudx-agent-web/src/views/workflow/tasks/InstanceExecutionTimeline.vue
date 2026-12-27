@@ -483,9 +483,9 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 }
 
 .branch-tag {
-  --el-tag-bg-color: #eef2ff;
-  --el-tag-border-color: #c7d2fe;
-  --el-tag-text-color: #4338ca;
+  --el-tag-bg-color: var(--cudx-indigo-bg);
+  --el-tag-border-color: var(--cudx-indigo-border);
+  --el-tag-text-color: var(--cudx-indigo-text);
 }
 
 .exec-card__meta {
@@ -534,7 +534,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 .change-audit-box__title {
   font-size: 12px;
   font-weight: 600;
-  color: #92400e;
+  color: var(--cudx-warning-text);
   margin-bottom: 4px;
 }
 
@@ -562,7 +562,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 }
 
 .change-new {
-  color: #059669;
+  color: var(--cudx-success-text);
   font-weight: 600;
 }
 
@@ -570,8 +570,10 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
   margin: 8px 0 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #0f172a;
-  color: #e2e8f0;
+  background: var(--cudx-bg-code);
+  border: 1px solid var(--cudx-border-color);
+  color: var(--cudx-text-regular);
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   overflow-x: auto;
   line-height: 1.5;
@@ -579,7 +581,7 @@ function branchAccentClass(branchInfo: ParallelBranchInfo | null): string {
 
 .exec-error {
   margin-top: 6px;
-  color: #dc2626;
+  color: var(--cudx-danger-text);
   font-size: 12.5px;
 }
 </style>

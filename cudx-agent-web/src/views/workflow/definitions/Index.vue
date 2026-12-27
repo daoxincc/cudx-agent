@@ -12,6 +12,8 @@ import BizDictTag from '@/components/BizDictTag.vue'
 import DefinitionForm from './Form.vue'
 import DesignerDrawer from './DesignerDrawer.vue'
 
+defineOptions({ name: 'WorkflowDefinitionsView' })
+
 const { t } = useI18n()
 const tableRef = ref<CudxTableInstance<WorkflowDefinition> | null>(null)
 const formRef = ref<InstanceType<typeof DefinitionForm> | null>(null)

@@ -301,13 +301,13 @@ function formatTokenCount(n: number): string {
 
 .tool-pill:hover {
   border-color: var(--cudx-accent-border);
-  color: #1d4ed8;
+  color: var(--cudx-accent-text);
 }
 
 .tool-pill.active {
   background: var(--cudx-accent-bg);
-  border-color: #3b82f6;
-  color: #1d4ed8;
+  border-color: var(--el-color-primary);
+  color: var(--cudx-accent-text);
   font-weight: 500;
 }
 
@@ -330,9 +330,9 @@ function formatTokenCount(n: number): string {
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  background: var(--cudx-accent-bg);
-  border: 1px solid #c7d2fe;
-  color: #4338ca;
+  background: var(--cudx-indigo-bg);
+  border: 1px solid var(--cudx-indigo-border);
+  color: var(--cudx-indigo-text);
   font-size: 12px;
   font-weight: 500;
 }
@@ -344,7 +344,7 @@ function formatTokenCount(n: number): string {
 }
 
 .chip-close:hover {
-  color: #ef4444;
+  color: var(--cudx-danger-text);
 }
 
 .token-stats {
@@ -367,11 +367,11 @@ function formatTokenCount(n: number): string {
 }
 
 .token-item.is-cached strong {
-  color: #059669;
+  color: var(--cudx-success-text);
 }
 
 .token-sep {
-  color: #cbd5e1;
+  color: var(--cudx-border-strong);
 }
 
 .status-bar {
@@ -406,17 +406,17 @@ function formatTokenCount(n: number): string {
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #9ca3af;
+  background: var(--cudx-text-placeholder);
 }
 
 .status-sending {
   background: var(--cudx-warning-bg);
   border-color: var(--cudx-warning-border);
-  color: #92400e;
+  color: var(--cudx-warning-text);
 }
 
 .status-sending .status-dot {
-  background: #f59e0b;
+  background: var(--el-color-warning);
   animation: pulse 1.2s infinite;
 }
 
@@ -424,33 +424,33 @@ function formatTokenCount(n: number): string {
 .status-streaming {
   background: var(--cudx-accent-bg);
   border-color: var(--cudx-accent-border);
-  color: #1d4ed8;
+  color: var(--cudx-accent-text);
 }
 
 .status-received .status-dot,
 .status-streaming .status-dot {
-  background: #3b82f6;
+  background: var(--el-color-primary);
   animation: pulse 1.2s infinite;
 }
 
 .status-done {
   background: var(--cudx-success-bg);
   border-color: var(--cudx-success-border);
-  color: #15803d;
+  color: var(--cudx-success-text);
 }
 
 .status-done .status-dot {
-  background: #22c55e;
+  background: var(--el-color-success);
 }
 
 .status-error {
   background: var(--cudx-danger-bg);
   border-color: var(--cudx-danger-border);
-  color: #b91c1c;
+  color: var(--cudx-danger-text);
 }
 
 .status-error .status-dot {
-  background: #ef4444;
+  background: var(--el-color-danger);
 }
 
 .ack-badge {
@@ -459,8 +459,8 @@ function formatTokenCount(n: number): string {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  background: #dcfce7;
-  color: #166534;
+  background: var(--cudx-success-bg);
+  color: var(--cudx-success-text);
 }
 
 @keyframes pulse {

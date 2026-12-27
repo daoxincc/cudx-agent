@@ -402,7 +402,7 @@ function formatSkillTime(ts?: number | null): string {
   justify-content: flex-end;
   gap: 12px;
   padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--cudx-border-lighter);
 }
 
 .skill-empty-wrap {
@@ -430,6 +430,6 @@ function formatSkillTime(ts?: number | null): string {
 .skill-name-mono {
   font-weight: 600;
   color: var(--cudx-text-primary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
 }
 </style>

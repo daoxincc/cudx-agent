@@ -468,7 +468,7 @@ onMounted(() => {
 .listener-card__actions {
   margin-top: 6px;
   padding-top: 4px;
-  border-top: 1px dashed #f1f5f9;
+  border-top: 1px dashed var(--cudx-border-lighter);
   display: flex;
   gap: 8px;
 }

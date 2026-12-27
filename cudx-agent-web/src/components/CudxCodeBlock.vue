@@ -132,7 +132,7 @@ async function handleCopy() {
   border-radius: 6px;
   border: 1px solid var(--el-border-color-lighter, var(--cudx-border-color));
   background: var(--el-fill-color-light, var(--cudx-bg-subtle));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   line-height: 1.55;
   color: var(--el-text-color-regular, var(--cudx-text-regular));

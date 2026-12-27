@@ -13,6 +13,8 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import MenuForm from './Form.vue'
 
+defineOptions({ name: 'SystemMenusView' })
+
 const authStore = useAuthStore()
 
 const menuTree = ref<MenuTreeNode[]>([])

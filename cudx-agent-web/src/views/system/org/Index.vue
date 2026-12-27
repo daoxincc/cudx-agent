@@ -11,6 +11,8 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import OrgForm from './Form.vue'
 
+defineOptions({ name: 'SystemOrgsView' })
+
 const orgTree = ref<OrgTreeNode[]>([])
 const fullOrgTree = ref<OrgTreeNode[]>([])
 const tableRef = ref<CudxTableInstance<OrgTreeNode> | null>(null)

@@ -224,7 +224,7 @@ const { t } = useI18n()
 }
 
 .trace-link {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -233,7 +233,7 @@ const { t } = useI18n()
 }
 
 .trace-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   color: var(--cudx-text-secondary);
   overflow: hidden;

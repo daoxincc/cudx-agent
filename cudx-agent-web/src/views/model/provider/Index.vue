@@ -15,7 +15,7 @@ import ProviderForm from './ProviderForm.vue'
 import ModelForm from './ModelForm.vue'
 import SyncModelsDialog from './SyncModelsDialog.vue'
 
-defineOptions({ name: 'ModelProviderView' })
+defineOptions({ name: 'ModelsView' })
 
 const authStore = useAuthStore()
 const loading = ref(false)

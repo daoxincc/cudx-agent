@@ -7,6 +7,9 @@
 :root {
   color-scheme: light;
 
+  /* 字体栈 */
+  --cudx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+
   /* 表面层级 */
   --cudx-bg-canvas: #f0f2f5;
   --cudx-bg-surface: #ffffff;
@@ -53,6 +56,15 @@
   --cudx-danger-bg: #fef2f2;
   --cudx-danger-border: #fca5a5;
   --cudx-danger-text: #dc2626;
+  --cudx-purple-bg: #f5f3ff;
+  --cudx-purple-border: #c4b5fd;
+  --cudx-purple-text: #6d28d9;
+  --cudx-indigo-bg: #eef2ff;
+  --cudx-indigo-border: #a5b4fc;
+  --cudx-indigo-text: #4338ca;
+  --cudx-info-bg: #f1f5f9;
+  --cudx-info-border: #cbd5e1;
+  --cudx-info-text: #475569;
 
   /* 阴影与登录页渐变 */
   --cudx-shadow-sm: 0 1px 4px rgba(0, 21, 41, 0.06);
@@ -110,6 +122,15 @@ html.dark {
   --cudx-danger-bg: rgba(239, 68, 68, 0.14);
   --cudx-danger-border: rgba(248, 113, 113, 0.36);
   --cudx-danger-text: #fca5a5;
+  --cudx-purple-bg: rgba(139, 92, 246, 0.16);
+  --cudx-purple-border: rgba(167, 139, 250, 0.38);
+  --cudx-purple-text: #c4b5fd;
+  --cudx-indigo-bg: rgba(99, 102, 241, 0.16);
+  --cudx-indigo-border: rgba(129, 140, 248, 0.38);
+  --cudx-indigo-text: #a5b4fc;
+  --cudx-info-bg: rgba(148, 163, 184, 0.14);
+  --cudx-info-border: rgba(148, 163, 184, 0.32);
+  --cudx-info-text: #cbd5e1;
 
   /* 阴影与登录页渐变 */
   --cudx-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.35);

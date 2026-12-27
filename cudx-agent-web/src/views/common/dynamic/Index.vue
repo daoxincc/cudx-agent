@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import CudxPage from '@/components/CudxPage.vue'
 
+defineOptions({ name: 'CustomDynamicView' })
+
 const { t } = useI18n()
 const route = useRoute()
 const currentComponentKey = computed(() => String(route.meta?.componentKey || 'CustomDynamicView'))

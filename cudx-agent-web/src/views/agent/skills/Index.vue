@@ -11,7 +11,7 @@ import CudxPage from '@/components/CudxPage.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import SkillCatalogTab from './SkillCatalogTab.vue'
 
-defineOptions({ name: 'AgentSkillsView' })
+defineOptions({ name: 'SkillsView' })
 
 const router = useRouter()
 const chatDrawerStore = useChatDrawerStore()

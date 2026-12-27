@@ -10,6 +10,8 @@ import QuotaPolicyTab from './QuotaPolicyTab.vue'
 import QuotaLedgerTab from './QuotaLedgerTab.vue'
 import QuotaUsageLogTab from './QuotaUsageLogTab.vue'
 
+defineOptions({ name: 'TokenQuotasView' })
+
 const activeTab = shallowRef<'policies' | 'ledger' | 'logs'>('policies')
 const policyFormRef = ref<InstanceType<typeof PolicyForm> | null>(null)
 const policyTabRef = ref<InstanceType<typeof QuotaPolicyTab> | null>(null)

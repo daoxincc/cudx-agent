@@ -14,6 +14,8 @@ import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
 import RolePermPopover from './RolePermPopover.vue'
 
+defineOptions({ name: 'SystemRolesView' })
+
 const authStore = useAuthStore()
 
 const permissions = ref<PermissionItem[]>([])
@@ -213,34 +215,34 @@ onMounted(loadPermissions)
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  color: #409eff;
-  background-color: var(--cudx-accent-bg-hover);
-  border: 1px solid #d9ecff;
+  color: var(--cudx-accent-text);
+  background-color: var(--cudx-accent-bg);
+  border: 1px solid var(--cudx-accent-border);
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 
 .overflow-badge:hover {
-  background-color: #d9ecff;
-  border-color: #a0cfff;
+  background-color: var(--cudx-accent-bg-hover);
+  border-color: var(--el-color-primary);
 }
 
 .overflow-badge.is-skill {
-  color: #67c23a;
+  color: var(--cudx-success-text);
   background-color: var(--cudx-success-bg);
-  border-color: #e1f3d8;
+  border-color: var(--cudx-success-border);
 }
 
 .overflow-badge.is-skill:hover {
   background-color: var(--cudx-success-bg);
-  border-color: #b3e19d;
+  border-color: var(--el-color-success);
 }
 
 .skill-popover-header {
   padding-bottom: 8px;
   margin-bottom: 10px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--cudx-border-lighter);
 }
 
 .skill-popover-title {

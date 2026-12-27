@@ -129,7 +129,7 @@ const filteredKbs = computed(() => {
 
 .kb-sidebar__header {
   padding: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--cudx-border-lighter);
   display: flex;
   flex-direction: column;
   gap: 8px;

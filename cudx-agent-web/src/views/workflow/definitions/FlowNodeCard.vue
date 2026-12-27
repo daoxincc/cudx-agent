@@ -260,7 +260,7 @@ const summaryText = computed(() => {
 .wf-node-card__id {
   font-size: 11px;
   color: var(--cudx-text-placeholder);
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--cudx-font-mono);
 }
 
 .wf-node-card__title {

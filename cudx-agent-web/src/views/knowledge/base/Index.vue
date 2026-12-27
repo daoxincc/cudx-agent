@@ -18,7 +18,7 @@ import KbDocumentPanel from './KbDocumentPanel.vue'
 import KbStrategyConfigPanel, { type KbChunkConfigState } from './KbStrategyConfigPanel.vue'
 import KbRagDebugPanel from './KbRagDebugPanel.vue'
 
-defineOptions({ name: 'KnowledgeBaseView' })
+defineOptions({ name: 'KbView' })
 
 const { t } = useI18n()
 
@@ -365,7 +365,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 16px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--cudx-border-lighter);
   flex-shrink: 0;
   flex-wrap: wrap;
 }

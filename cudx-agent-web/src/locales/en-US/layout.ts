@@ -30,5 +30,14 @@ export default {
   theme: 'Appearance',
   themeLight: 'Light',
   themeDark: 'Dark',
-  themeAuto: 'System'
+  themeAuto: 'System',
+  tabs: {
+    refreshCurrent: 'Refresh Current',
+    closeCurrent: 'Close Current',
+    closeOthers: 'Close Others',
+    closeLeft: 'Close Left',
+    closeRight: 'Close Right',
+    closeAll: 'Close All',
+    moreActions: 'Tab Actions'
+  }
 } as const

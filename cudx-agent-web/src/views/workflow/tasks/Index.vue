@@ -17,6 +17,8 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
+defineOptions({ name: 'WorkflowTasksView' })
+
 const { t } = useI18n()
 const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')
 const taskTableRef = ref<CudxTableInstance<WorkflowTask> | null>(null)

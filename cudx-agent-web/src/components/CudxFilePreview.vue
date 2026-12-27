@@ -658,7 +658,7 @@ defineExpose({ open })
 }
 
 .mono-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   word-break: break-all;
 }
@@ -779,7 +779,7 @@ defineExpose({ open })
 
 .preview-code-block {
   margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;

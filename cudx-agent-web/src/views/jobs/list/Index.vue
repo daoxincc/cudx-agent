@@ -299,7 +299,7 @@ const { t } = useI18n()
 .job-code {
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  font-family: monospace;
+  font-family: var(--cudx-font-mono);
 }
 
 .target-cell {

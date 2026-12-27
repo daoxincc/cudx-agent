@@ -378,7 +378,7 @@ defineExpose({ openCreate, openEdit })
 }
 
 .preview-item {
-  font-family: monospace;
+  font-family: var(--cudx-font-mono);
   color: var(--el-text-color-regular);
 }
 </style>

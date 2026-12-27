@@ -113,7 +113,7 @@ async function handleLogout() {
   width: 72px;
   height: 72px;
   border-radius: 50%;
-  background: #fef3c7;
+  background: var(--cudx-warning-bg);
   display: inline-flex;
   align-items: center;
   justify-content: center;

@@ -9,6 +9,8 @@ import CudxPage from '@/components/CudxPage.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import StartDialog from './StartDialog.vue'
 
+defineOptions({ name: 'WorkflowStartView' })
+
 const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)

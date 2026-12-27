@@ -168,7 +168,7 @@ defineExpose({ open })
   background: var(--cudx-accent-bg);
   color: #1d4ed8;
   font-size: 13px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
 }
 
 .resource-tags {
@@ -209,6 +209,6 @@ defineExpose({ open })
   font-size: 13px;
   line-height: 1.7;
   color: var(--cudx-text-heading);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
 }
 </style>

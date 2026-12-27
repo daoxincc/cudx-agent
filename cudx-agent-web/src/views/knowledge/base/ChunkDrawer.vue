@@ -177,26 +177,26 @@ defineExpose({ open, openByDocId })
 }
 
 .score-pill.primary {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--cudx-success-bg);
+  color: var(--cudx-success-text);
   font-weight: 600;
 }
 
 .score-pill.parent-tag {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--cudx-warning-bg);
+  color: var(--cudx-warning-text);
   font-weight: 600;
 }
 
 .score-pill.page-tag {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--cudx-accent-bg);
+  color: var(--cudx-accent-text);
   font-weight: 600;
 }
 
 .score-pill.heading-tag {
-  background: #f3e8ff;
-  color: #6b21a8;
+  background: var(--cudx-purple-bg);
+  color: var(--cudx-purple-text);
   max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -211,7 +211,7 @@ defineExpose({ open, openByDocId })
 
 .parent-preview summary {
   cursor: pointer;
-  color: #2563eb;
+  color: var(--cudx-accent-text);
   font-weight: 500;
   user-select: none;
 }

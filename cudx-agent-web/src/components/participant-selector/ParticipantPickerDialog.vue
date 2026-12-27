@@ -613,7 +613,7 @@ defineExpose({ open })
 
 .tab-search {
   padding: 10px 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--cudx-border-lighter);
   flex-shrink: 0;
 }
 
@@ -684,7 +684,7 @@ defineExpose({ open })
 .pick-row__sub {
   font-size: 11.5px;
   color: var(--cudx-text-placeholder);
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--cudx-font-mono);
 }
 
 .org-tree-row {

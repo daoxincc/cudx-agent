@@ -213,7 +213,7 @@ const { t } = useI18n()
 
 <style scoped>
 .mono {
-  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
 }
 

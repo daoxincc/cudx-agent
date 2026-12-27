@@ -255,13 +255,13 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 }
 
 .citation-tag.is-web {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--cudx-accent-bg);
+  color: var(--cudx-accent-text);
 }
 
 .citation-tag.is-doc {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--cudx-success-bg);
+  color: var(--cudx-success-text);
 }
 
 .citation-name {

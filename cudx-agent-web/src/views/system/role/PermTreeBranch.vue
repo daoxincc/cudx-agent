@@ -180,9 +180,9 @@ const { t } = useI18n()
 }
 
 .btn-tag {
-  --el-tag-bg-color: #ffffff;
-  --el-tag-border-color: #e2e8f0;
-  --el-tag-text-color: #475569;
+  --el-tag-bg-color: var(--cudx-bg-surface);
+  --el-tag-border-color: var(--cudx-border-color);
+  --el-tag-text-color: var(--cudx-text-secondary);
 }
 
 .no-btn-hint {

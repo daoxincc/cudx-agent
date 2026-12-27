@@ -95,8 +95,9 @@
   overflow: hidden;
 }
 
-/* ---- 3. 通用分栏面板与区块标题 ---- */
+/* ---- 3. 通用分栏面板、卡片、KPI 与区块标题 ---- */
 .cudx-pane-card {
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -105,6 +106,47 @@
   border-radius: 8px;
   padding: 12px;
   overflow: hidden;
+}
+
+.cudx-card {
+  background: var(--cudx-bg-surface);
+  border: 1px solid var(--cudx-border-lighter);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.cudx-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cudx-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.cudx-kpi-card {
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-lighter);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cudx-kpi-label {
+  font-size: 12px;
+  color: var(--cudx-text-muted);
+}
+
+.cudx-kpi-value {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--cudx-text-primary);
+  line-height: 1.2;
 }
 
 .cudx-pane-header {
@@ -147,6 +189,37 @@
 }
 
 .cudx-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
+}
+
+/* ---- 5. 文本截断与表格双行单元格 ---- */
+.cudx-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cudx-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.cudx-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cudx-cell-title {
+  font-weight: 500;
+  color: var(--cudx-text-primary);
+}
+
+.cudx-cell-sub {
+  font-size: 12px;
+  color: var(--cudx-text-muted);
 }

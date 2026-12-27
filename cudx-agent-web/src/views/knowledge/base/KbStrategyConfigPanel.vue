@@ -376,7 +376,7 @@ const { t } = useI18n()
   display: flex;
   justify-content: flex-end;
   padding-top: 12px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--cudx-border-lighter);
   flex-shrink: 0;
 }
 

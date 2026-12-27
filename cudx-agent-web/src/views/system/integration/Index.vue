@@ -20,6 +20,8 @@ import SystemFormDialog from './SystemFormDialog.vue'
 import EndpointFormDrawer from './EndpointFormDrawer.vue'
 import EndpointDebugDrawer from './EndpointDebugDrawer.vue'
 
+defineOptions({ name: 'IntegrationManageView' })
+
 const systems = ref<IntegrationSystem[]>([])
 const systemsLoading = shallowRef(false)
 const selectedSystemId = shallowRef('')
@@ -326,6 +328,6 @@ const { t } = useI18n()
 .ep-code {
   font-size: 12px;
   color: var(--cudx-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cudx-font-mono);
 }
 </style>

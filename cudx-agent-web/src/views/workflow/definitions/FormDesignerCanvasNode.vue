@@ -310,7 +310,7 @@ function onDropInto(event: DragEvent, targetContainerId: string, targetIndex?: n
 .designer-item__field {
   font-size: 11px;
   color: var(--cudx-text-muted);
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--cudx-font-mono);
 }
 
 .designer-item__actions {

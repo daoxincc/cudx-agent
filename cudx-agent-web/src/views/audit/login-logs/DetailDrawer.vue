@@ -95,7 +95,7 @@ defineExpose({ open })
 
 <style scoped>
 .mono {
-  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   word-break: break-all;
 }
@@ -106,7 +106,7 @@ defineExpose({ open })
 }
 
 .ua-box {
-  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-family: var(--cudx-font-mono);
   font-size: 12px;
   line-height: 1.5;
   color: var(--cudx-text-secondary);

@@ -403,7 +403,7 @@ defineExpose({
   border-radius: 6px;
   background: var(--cudx-warning-bg);
   border: 1px solid var(--cudx-warning-border);
-  color: #b45309;
+  color: var(--cudx-warning-text);
   font-size: 12.5px;
 }
 
@@ -429,28 +429,28 @@ defineExpose({
 }
 
 .ext-pdf {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--cudx-danger-bg);
+  color: var(--cudx-danger-text);
 }
 
 .ext-word {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--cudx-accent-bg);
+  color: var(--cudx-accent-text);
 }
 
 .ext-excel {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--cudx-success-bg);
+  color: var(--cudx-success-text);
 }
 
 .ext-ppt {
-  background: #ffedd5;
-  color: #c2410c;
+  background: var(--cudx-warning-bg);
+  color: var(--cudx-warning-text);
 }
 
 .ext-md {
-  background: #f3e8ff;
-  color: #7e22ce;
+  background: var(--cudx-purple-bg);
+  color: var(--cudx-purple-text);
 }
 
 .ext-default {
