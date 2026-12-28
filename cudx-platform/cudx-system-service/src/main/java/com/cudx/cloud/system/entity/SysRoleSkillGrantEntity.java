@@ -1,6 +1,8 @@
 package com.cudx.cloud.system.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -20,6 +22,8 @@ public class SysRoleSkillGrantEntity {
     private String tenantId;
     private String roleCode;
     private String skillName;
-    private String grantedBy;
+    @TableField(fill = FieldFill.INSERT)
+    private String createdBy;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

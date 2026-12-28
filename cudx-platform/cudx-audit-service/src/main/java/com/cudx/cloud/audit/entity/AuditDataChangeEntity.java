@@ -1,9 +1,14 @@
 package com.cudx.cloud.audit.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -45,5 +50,6 @@ public class AuditDataChangeEntity {
     private String prevHash;
     private String recordHash;
     private Boolean archived;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

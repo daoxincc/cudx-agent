@@ -209,7 +209,7 @@ class PlatformAdminPostgresIntegrationTest {
                     role_code  VARCHAR(64)  NOT NULL,
                     asset_type VARCHAR(32)  NOT NULL,
                     asset_id   VARCHAR(128) NOT NULL,
-                    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_by VARCHAR(64)  NOT NULL DEFAULT 'system',
                     created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
                     UNIQUE (tenant_id, role_code, asset_type, asset_id)
                 );

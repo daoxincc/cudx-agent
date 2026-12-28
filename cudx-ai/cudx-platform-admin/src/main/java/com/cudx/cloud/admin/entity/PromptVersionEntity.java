@@ -1,8 +1,12 @@
 package com.cudx.cloud.admin.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.cudx.cloud.common.mybatis.handler.PostgresJsonbTypeHandler;
 import lombok.Data;
@@ -41,7 +45,9 @@ public class PromptVersionEntity {
     /** 发布时间（未发布为空） */
     private OffsetDateTime publishedAt;
     /** 创建人用户 ID */
+    @TableField(fill = FieldFill.INSERT)
     private String createdBy;
     /** 创建时间 */
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

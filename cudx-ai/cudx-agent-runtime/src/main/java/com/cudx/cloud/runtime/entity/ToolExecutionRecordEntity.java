@@ -1,8 +1,12 @@
 package com.cudx.cloud.runtime.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.cudx.cloud.common.mybatis.handler.PostgresJsonbTypeHandler;
 import lombok.Data;
@@ -47,7 +51,9 @@ public class ToolExecutionRecordEntity {
 
     private String rejectReason;
 
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 }

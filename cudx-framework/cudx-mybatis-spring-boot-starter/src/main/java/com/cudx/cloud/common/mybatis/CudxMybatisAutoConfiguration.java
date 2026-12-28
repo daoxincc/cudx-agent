@@ -2,8 +2,10 @@ package com.cudx.cloud.common.mybatis;
 
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
+import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.cudx.cloud.common.mybatis.handler.CudxAuditMetaObjectHandler;
 import com.cudx.cloud.common.mybatis.handler.PostgresOffsetDateTimeTypeHandler;
 import com.cudx.cloud.common.mybatis.handler.PostgresUuidTypeHandler;
 import com.cudx.cloud.common.mybatis.interceptor.AuditSqlCaptureInterceptor;
@@ -61,6 +63,17 @@ public class CudxMybatisAutoConfiguration {
     @ConditionalOnMissingBean
     public AuditSqlCaptureInterceptor auditSqlCaptureInterceptor() {
         return new AuditSqlCaptureInterceptor();
+    }
+
+    /**
+     * 注册统一通用审计字段（{@code createdAt}/{@code updatedAt}/{@code createdBy}/{@code updatedBy}）自动填充处理器。
+     *
+     * @return MyBatis-Plus 元对象自动填充处理器
+     */
+    @Bean
+    @ConditionalOnMissingBean(MetaObjectHandler.class)
+    public MetaObjectHandler cudxAuditMetaObjectHandler() {
+        return new CudxAuditMetaObjectHandler();
     }
 
     /**

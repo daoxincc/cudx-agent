@@ -403,7 +403,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
                 }
             }
         }
-        String grantedBy = (operator != null && !operator.isBlank())
+        String createdBy = (operator != null && !operator.isBlank())
                 ? operator.trim() : BuiltInRoleConstants.USERNAME_ADMIN;
         OffsetDateTime now = OffsetDateTime.now();
         for (String skill : normalized) {
@@ -412,7 +412,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             grant.setTenantId(tenantId);
             grant.setRoleCode(roleCode);
             grant.setSkillName(skill);
-            grant.setGrantedBy(grantedBy);
+            grant.setCreatedBy(createdBy);
             grant.setCreatedAt(now);
             roleSkillGrantMapper.insert(grant);
         }

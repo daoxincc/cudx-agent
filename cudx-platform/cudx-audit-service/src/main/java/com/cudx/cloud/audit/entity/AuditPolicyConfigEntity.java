@@ -1,7 +1,12 @@
 package com.cudx.cloud.audit.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -37,7 +42,9 @@ public class AuditPolicyConfigEntity {
     /** 审计热数据保留天数 */
     private Integer hotRetentionDays;
     /** 最近更新操作人 */
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private String updatedBy;
     /** 最近更新时间 */
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 }

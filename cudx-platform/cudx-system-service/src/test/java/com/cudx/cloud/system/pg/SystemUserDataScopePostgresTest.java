@@ -251,7 +251,7 @@ class SystemUserDataScopePostgresTest {
                     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
                     role_code  VARCHAR(64)  NOT NULL,
                     skill_name VARCHAR(128) NOT NULL,
-                    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_by VARCHAR(64)  NOT NULL DEFAULT 'system',
                     created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
                     UNIQUE (tenant_id, role_code, skill_name)
                 );

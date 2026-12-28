@@ -239,7 +239,7 @@ CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
     role_code  VARCHAR(64)  NOT NULL,
     asset_type VARCHAR(32)  NOT NULL,
     asset_id   VARCHAR(128) NOT NULL,
-    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_by VARCHAR(64)  NOT NULL DEFAULT 'system',
     created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, role_code, asset_type, asset_id)
 );
@@ -425,7 +425,7 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
     role_code  VARCHAR(64)  NOT NULL,
     skill_name VARCHAR(128) NOT NULL,
-    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+    created_by VARCHAR(64)  NOT NULL DEFAULT 'system',
     created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, role_code, skill_name)
 );

@@ -93,6 +93,10 @@ com.cudx.cloud.<module>
      - 实体类映射 `JSONB` 列必须使用 `PostgresJsonbTypeHandler` 并在 `@TableName(..., autoResultMap = true)` 中声明；
      - 若通过 `@Select` 返回 `Map<String, Object>` 包含 `JSONB` 列，SQL 中**必须**显式转文本（`col::text AS col`），**严禁**直接返回裸 `org.postgresql.util.PGobject` 导致 Jackson 序列化为 `{"type":"jsonb","value":"..."}` 破坏前端解析；
      - 禁止在建表语句中保留长期无人读写的僵尸 JSONB 列，废弃列须及时清理并同步 `deploy/postgres/init.sql`。
+7. **通用审计列统一命名与 MyBatis-Plus 自动填充**：
+   - 表结构中表示记录创建/更新审计的列**必须**统一命名为 `created_at`、`updated_at`（`TIMESTAMPTZ`）与 `created_by`、`updated_by`（`VARCHAR(64)`，统一存 `userId`），严禁为通用创建人另造 `granted_by` 等同义别名；仅当业务角色与记录创建人语义不同（如流程发起人 `starter_id`、工具审批人 `approved_by`、通知发送人 `sender_id`、文件上传人 `uploader_id`、版本发布人 `published_by`）时才设独立业务列；
+   - 所有包含上述通用审计字段的 Entity 必须标注 `@TableField(fill = FieldFill.INSERT)`（`createdAt` / `createdBy`）与 `@TableField(fill = FieldFill.INSERT_UPDATE)`（`updatedAt` / `updatedBy`），由 `cudx-mybatis-spring-boot-starter` 自动装配的 `CudxAuditMetaObjectHandler` 统一填充（`INSERT` 仅在字段为 `null` 时填充，避免覆盖显式传入值；无登录上下文时操作人兜底 `"system"`）；
+   - 注意无实体的 `mapper.update(LambdaUpdateWrapper)` 定向局部更新不会触发 `MetaObjectHandler.updateFill`，此类场景仍须在 Wrapper 中显式 `.set(Entity::getUpdatedAt, OffsetDateTime.now())`。
 7. **开发环境 SQL 日志（P6Spy）**：
    - `cudx-mybatis-spring-boot-starter` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；
    - 开发环境可通过 `cudx.mybatis.p6spy.enabled=false` 按需关闭；`prod` 环境不装配 P6Spy 代理，零性能开销。

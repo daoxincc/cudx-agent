@@ -1,8 +1,12 @@
 package com.cudx.cloud.workflow.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import lombok.Data;
@@ -36,9 +40,13 @@ public class WfDefinitionEntity {
     private String draftForm;
 
     private String status;
+    @TableField(fill = FieldFill.INSERT)
     private String createdBy;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private String updatedBy;
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
     private Boolean deleted;
 }

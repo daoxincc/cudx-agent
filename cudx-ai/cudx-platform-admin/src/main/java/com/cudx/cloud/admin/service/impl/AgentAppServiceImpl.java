@@ -405,7 +405,7 @@ public class AgentAppServiceImpl implements AgentAppService {
             entity.setRoleCode(role);
             entity.setAssetType(normalizedType);
             entity.setAssetId(assetId);
-            entity.setGrantedBy(ctx.userId());
+            entity.setCreatedBy(ctx.userId());
             entity.setCreatedAt(now);
             grantMapper.insert(entity);
         }

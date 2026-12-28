@@ -1,6 +1,8 @@
 package com.cudx.cloud.admin.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -26,8 +28,10 @@ public class RoleAssetGrantEntity {
     private String assetType;
     /** 资产标识（ID 或名称） */
     private String assetId;
-    /** 授权人用户 ID */
-    private String grantedBy;
-    /** 授权时间 */
+    /** 授权创建人用户 ID */
+    @TableField(fill = FieldFill.INSERT)
+    private String createdBy;
+    /** 授权创建时间 */
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

@@ -1,7 +1,12 @@
 package com.cudx.cloud.audit.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -25,5 +30,6 @@ public class AuditArchiveLogEntity {
     private String fileSha256;
     private String triggeredBy;
     private String status;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

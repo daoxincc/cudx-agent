@@ -1,7 +1,12 @@
 package com.cudx.cloud.runtime.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -35,5 +40,6 @@ public class ChatMessageEntity {
     /** 消息状态（STREAMING / DONE / CANCELLED / ERROR） */
     private String status;
     /** 创建时间 */
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

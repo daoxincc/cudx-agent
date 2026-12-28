@@ -1,8 +1,12 @@
 package com.cudx.cloud.admin.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -59,7 +63,9 @@ public class ModelDefinitionEntity {
     /** 是否启用 */
     private Boolean enabled;
     /** 创建时间 */
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
     /** 更新时间 */
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 }
