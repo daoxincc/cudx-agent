@@ -22,7 +22,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -74,31 +79,86 @@ class AuthCenterPostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_auth_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_auth_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS auth_center;
+
+                CREATE TABLE IF NOT EXISTS auth_center.oauth2_registered_client (
+                    id                            UUID          PRIMARY KEY DEFAULT uuidv7(),
+                    client_id                     VARCHAR(100)  NOT NULL,
+                    client_id_issued_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+                    client_secret                 VARCHAR(200),
+                    client_secret_expires_at      TIMESTAMPTZ,
+                    client_name                   VARCHAR(200)  NOT NULL,
+                    client_authentication_methods VARCHAR(1000) NOT NULL,
+                    authorization_grant_types     VARCHAR(1000) NOT NULL,
+                    redirect_uris                 VARCHAR(2000),
+                    post_logout_redirect_uris     VARCHAR(2000),
+                    scopes                        VARCHAR(1000) NOT NULL,
+                    access_token_ttl_seconds      INTEGER       NOT NULL DEFAULT 7200,
+                    refresh_token_ttl_seconds     INTEGER       NOT NULL DEFAULT 43200,
+                    require_proof_key             BOOLEAN       NOT NULL DEFAULT FALSE,
+                    require_authorization_consent BOOLEAN       NOT NULL DEFAULT FALSE,
+                    enabled                       BOOLEAN       NOT NULL DEFAULT TRUE,
+                    created_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+                    updated_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_registered_client_id
+                    ON auth_center.oauth2_registered_client (client_id);
+
+                CREATE TABLE IF NOT EXISTS auth_center.oauth2_authorization_consent (
+                    id                   UUID          PRIMARY KEY DEFAULT uuidv7(),
+                    registered_client_id VARCHAR(100)  NOT NULL,
+                    principal_name       VARCHAR(200)  NOT NULL,
+                    authorities          VARCHAR(1000) NOT NULL,
+                    created_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_consent_client_principal
+                    ON auth_center.oauth2_authorization_consent (registered_client_id, principal_name);
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化认证中心测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

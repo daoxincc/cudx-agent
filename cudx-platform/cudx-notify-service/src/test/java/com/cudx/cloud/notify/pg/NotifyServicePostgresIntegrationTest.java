@@ -24,8 +24,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -75,31 +80,88 @@ class NotifyServicePostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_notify_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_notify_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS notify_center;
+
+                CREATE TABLE IF NOT EXISTS notify_center.notify_message (
+                    id           UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id    VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id       UUID,
+                    biz_event_id VARCHAR(128),
+                    category     VARCHAR(32)  NOT NULL DEFAULT 'SYSTEM',
+                    level        VARCHAR(16)  NOT NULL DEFAULT 'INFO',
+                    channel      VARCHAR(32)  NOT NULL DEFAULT 'INBOX',
+                    title        VARCHAR(200) NOT NULL,
+                    content      TEXT         NOT NULL DEFAULT '',
+                    biz_type     VARCHAR(64),
+                    biz_id       VARCHAR(128),
+                    link_url     VARCHAR(512),
+                    sender_id    VARCHAR(64),
+                    sender_name  VARCHAR(128) NOT NULL DEFAULT '系统通知',
+                    extra_json   TEXT         NOT NULL DEFAULT '{}',
+                    created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_notify_message_event
+                    ON notify_center.notify_message (tenant_id, biz_event_id)
+                    WHERE biz_event_id IS NOT NULL;
+
+                CREATE TABLE IF NOT EXISTS notify_center.notify_recipient (
+                    id           UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id    VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    message_id   UUID         NOT NULL,
+                    recipient_id VARCHAR(64)  NOT NULL,
+                    is_read      BOOLEAN      NOT NULL DEFAULT FALSE,
+                    read_at      TIMESTAMPTZ,
+                    deleted      BOOLEAN      NOT NULL DEFAULT FALSE,
+                    created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_notify_recipient_msg_user
+                    ON notify_center.notify_recipient (tenant_id, message_id, recipient_id);
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化通知中心测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

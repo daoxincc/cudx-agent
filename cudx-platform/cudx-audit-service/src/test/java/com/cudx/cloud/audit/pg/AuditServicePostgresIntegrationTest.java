@@ -28,9 +28,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
@@ -87,31 +92,97 @@ class AuditServicePostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_audit_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_audit_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS audit_center;
+
+                CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
+                    id               UUID           PRIMARY KEY DEFAULT uuidv7(),
+                    seq_no           BIGSERIAL      UNIQUE NOT NULL,
+                    tenant_id        VARCHAR(64)    NOT NULL DEFAULT 'default',
+                    org_id           UUID,
+                    session_id       VARCHAR(128),
+                    turn_id          VARCHAR(128),
+                    step_id          VARCHAR(128),
+                    step_type        VARCHAR(64)    NOT NULL,
+                    trace_id         VARCHAR(128),
+                    actor_id         VARCHAR(128),
+                    actor_name       VARCHAR(128),
+                    agent_name       VARCHAR(128),
+                    source_agent     VARCHAR(128),
+                    target_agent     VARCHAR(128),
+                    handoff_summary  TEXT,
+                    handoff_status   VARCHAR(32),
+                    tool_name        VARCHAR(128),
+                    tool_args        TEXT,
+                    tool_result      TEXT,
+                    risk_level       VARCHAR(32)    NOT NULL DEFAULT 'LOW',
+                    model_name       VARCHAR(128),
+                    prompt_version   VARCHAR(64),
+                    model_params     TEXT,
+                    input_tokens     INTEGER        DEFAULT 0,
+                    output_tokens    INTEGER        DEFAULT 0,
+                    total_tokens     INTEGER        DEFAULT 0,
+                    estimated_cost   NUMERIC(12, 6) DEFAULT 0,
+                    latency_ms       BIGINT         DEFAULT 0,
+                    status           VARCHAR(32)    NOT NULL DEFAULT 'SUCCESS',
+                    error_message    TEXT,
+                    approval_status  VARCHAR(32),
+                    approver_id      VARCHAR(128),
+                    approver_name    VARCHAR(128),
+                    approval_comment TEXT,
+                    guardrail_type   VARCHAR(64),
+                    blocked          BOOLEAN        NOT NULL DEFAULT FALSE,
+                    guardrail_detail TEXT,
+                    input_summary    TEXT,
+                    output_summary   TEXT,
+                    prev_hash        VARCHAR(64)    NOT NULL,
+                    record_hash      VARCHAR(64)    NOT NULL,
+                    archived         BOOLEAN        NOT NULL DEFAULT FALSE,
+                    created_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化审计中心测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

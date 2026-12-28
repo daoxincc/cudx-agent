@@ -19,7 +19,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -68,31 +73,91 @@ class AgentRuntimePostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_rt_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_rt_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS agent_runtime;
+
+                CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
+                    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id               UUID,
+                    user_id              VARCHAR(64)  NOT NULL DEFAULT 'default_user',
+                    title                VARCHAR(256) NOT NULL DEFAULT '新对话',
+                    agent_app_id         UUID,
+                    agent_version_id     UUID,
+                    model_definition_id  UUID,
+                    web_search_enabled   BOOLEAN      NOT NULL DEFAULT FALSE,
+                    rolling_summary      TEXT,
+                    summary_until_msg_id UUID,
+                    is_pinned            BOOLEAN      NOT NULL DEFAULT FALSE,
+                    pinned_at            TIMESTAMPTZ,
+                    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS agent_runtime.tool_execution_record (
+                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    idempotency_key   VARCHAR(128) NOT NULL,
+                    run_id            VARCHAR(64)  NOT NULL,
+                    session_id        UUID,
+                    user_id           VARCHAR(64)  NOT NULL,
+                    endpoint_code     VARCHAR(100) NOT NULL,
+                    http_method       VARCHAR(16)  NOT NULL DEFAULT 'POST',
+                    params_json       JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    status            VARCHAR(32)  NOT NULL DEFAULT 'RUNNING',
+                    result_payload    TEXT,
+                    approved_by       VARCHAR(64),
+                    approved_at       TIMESTAMPTZ,
+                    reject_reason     VARCHAR(512),
+                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_tool_exec_tenant_idem
+                    ON agent_runtime.tool_execution_record (tenant_id, idempotency_key);
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化 Agent 运行时测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

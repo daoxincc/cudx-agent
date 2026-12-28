@@ -19,7 +19,12 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -77,31 +82,92 @@ class JobSchedulerPostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_job_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_job_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS job_center;
+
+                CREATE TABLE IF NOT EXISTS job_center.job_info (
+                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id            UUID,
+                    owner_user_id     UUID,
+                    job_code          VARCHAR(100) NOT NULL,
+                    job_name          VARCHAR(128) NOT NULL,
+                    job_group         VARCHAR(64)  NOT NULL DEFAULT 'platform',
+                    executor_type     VARCHAR(20)  NOT NULL DEFAULT 'BEAN',
+                    service_name      VARCHAR(100),
+                    handler_name      VARCHAR(256) NOT NULL,
+                    job_param         TEXT         NOT NULL DEFAULT '',
+                    schedule_type     VARCHAR(20)  NOT NULL DEFAULT 'CRON',
+                    schedule_conf     VARCHAR(128) NOT NULL,
+                    route_strategy    VARCHAR(32)  NOT NULL DEFAULT 'ROUND_ROBIN',
+                    block_strategy    VARCHAR(32)  NOT NULL DEFAULT 'DISCARD_LATER',
+                    misfire_strategy  VARCHAR(32)  NOT NULL DEFAULT 'IGNORE',
+                    timeout_seconds   INTEGER      NOT NULL DEFAULT 60,
+                    retry_count       INTEGER      NOT NULL DEFAULT 0,
+                    alarm_user_ids    TEXT         NOT NULL DEFAULT '',
+                    status            SMALLINT     NOT NULL DEFAULT 0,
+                    last_trigger_time TIMESTAMPTZ,
+                    next_trigger_time TIMESTAMPTZ,
+                    remark            VARCHAR(500) NOT NULL DEFAULT '',
+                    created_by        VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_by        VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    deleted           BOOLEAN      NOT NULL DEFAULT FALSE
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_job_info_code
+                    ON job_center.job_info (tenant_id, job_code)
+                    WHERE deleted = FALSE;
+
+                CREATE TABLE IF NOT EXISTS job_center.job_scheduler_lock (
+                    lock_name    VARCHAR(64) PRIMARY KEY,
+                    locked_until TIMESTAMPTZ NOT NULL,
+                    locked_by    VARCHAR(128) NOT NULL
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化定时任务测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

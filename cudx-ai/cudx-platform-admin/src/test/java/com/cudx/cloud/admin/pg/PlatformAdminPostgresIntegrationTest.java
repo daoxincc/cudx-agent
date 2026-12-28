@@ -32,9 +32,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -105,31 +110,178 @@ class PlatformAdminPostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_admin_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_admin_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS platform_admin;
+
+                CREATE TABLE IF NOT EXISTS platform_admin.agent_app (
+                    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id               UUID,
+                    app_code             VARCHAR(128) NOT NULL,
+                    name                 VARCHAR(128) NOT NULL,
+                    icon                 VARCHAR(64)  NOT NULL DEFAULT 'Cpu',
+                    description          TEXT         NOT NULL DEFAULT '',
+                    mode                 VARCHAR(32)  NOT NULL DEFAULT 'REACT',
+                    visibility           VARCHAR(32)  NOT NULL DEFAULT 'TENANT',
+                    published_version_id UUID,
+                    status               VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
+                    created_by           VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, app_code)
+                );
+
+                CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
+                    id                     UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id              VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    app_id                 UUID         NOT NULL,
+                    version_no             INT          NOT NULL DEFAULT 0,
+                    is_draft               BOOLEAN      NOT NULL DEFAULT TRUE,
+                    model_definition_id    UUID,
+                    prompt_version_id      UUID,
+                    system_prompt_override TEXT         NOT NULL DEFAULT '',
+                    tool_ids               JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    mcp_server_ids         JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    skill_names            JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    kb_ids                 JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    memory_config          JSONB        NOT NULL DEFAULT '{"enabled":true,"rollingSummary":true,"longTermMemory":true}'::jsonb,
+                    guardrail_config       JSONB        NOT NULL DEFAULT '{"webSearchEnabled":false}'::jsonb,
+                    graph_dsl              JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    opening_statement      TEXT         NOT NULL DEFAULT '',
+                    suggested_questions    JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    published_at           TIMESTAMPTZ,
+                    created_by             VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_asset (
+                    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    app_id     UUID         NOT NULL,
+                    version_id UUID         NOT NULL,
+                    asset_type VARCHAR(32)  NOT NULL,
+                    asset_id   VARCHAR(128) NOT NULL,
+                    sort_order INT          NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    CONSTRAINT uk_agent_app_version_asset UNIQUE (version_id, asset_type, asset_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
+                    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    role_code  VARCHAR(64)  NOT NULL,
+                    asset_type VARCHAR(32)  NOT NULL,
+                    asset_id   VARCHAR(128) NOT NULL,
+                    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, role_code, asset_type, asset_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
+                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    name              VARCHAR(128) NOT NULL,
+                    provider_type     VARCHAR(32)  NOT NULL,
+                    base_url          VARCHAR(512) NOT NULL,
+                    health_check_path VARCHAR(256),
+                    api_key           VARCHAR(512),
+                    extra_headers     JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    timeout_ms        INT          NOT NULL DEFAULT 30000,
+                    max_retries       INT          NOT NULL DEFAULT 2,
+                    enabled           BOOLEAN      NOT NULL DEFAULT TRUE,
+                    health_status     VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
+                    last_checked_at   TIMESTAMPTZ,
+                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
+                    id                    UUID           PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id             VARCHAR(64)    NOT NULL DEFAULT 'default',
+                    provider_id           UUID           NOT NULL,
+                    model_name            VARCHAR(128)   NOT NULL,
+                    display_name          VARCHAR(128)   NOT NULL,
+                    model_type            VARCHAR(32)    NOT NULL DEFAULT 'CHAT',
+                    supports_tool_calling BOOLEAN        NOT NULL DEFAULT TRUE,
+                    supports_thinking     BOOLEAN        NOT NULL DEFAULT FALSE,
+                    context_window        INT            NOT NULL DEFAULT 32768,
+                    max_output_tokens     INT,
+                    default_params        JSONB          NOT NULL DEFAULT '{}'::jsonb,
+                    input_price_per_1k    NUMERIC(12,6)  NOT NULL DEFAULT 0,
+                    output_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
+                    cached_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
+                    currency              VARCHAR(16)    NOT NULL DEFAULT 'CNY',
+                    rate_limit_rpm        INT            NOT NULL DEFAULT 0,
+                    rate_limit_tpm        INT            NOT NULL DEFAULT 0,
+                    is_default            BOOLEAN        NOT NULL DEFAULT FALSE,
+                    enabled               BOOLEAN        NOT NULL DEFAULT TRUE,
+                    created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+                    updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_ledger (
+                    id                UUID           PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id         VARCHAR(64)    NOT NULL DEFAULT 'default',
+                    usage_scene       VARCHAR(16)    NOT NULL,
+                    owner_type        VARCHAR(16)    NOT NULL,
+                    owner_id          VARCHAR(128)   NOT NULL,
+                    owner_name        VARCHAR(128)   NOT NULL DEFAULT '',
+                    period_type       VARCHAR(16)    NOT NULL,
+                    period_key        VARCHAR(16)    NOT NULL,
+                    prompt_tokens     BIGINT         NOT NULL DEFAULT 0,
+                    completion_tokens BIGINT         NOT NULL DEFAULT 0,
+                    cached_tokens     BIGINT         NOT NULL DEFAULT 0,
+                    total_tokens      BIGINT         NOT NULL DEFAULT 0,
+                    estimated_cost    NUMERIC(12, 6) NOT NULL DEFAULT 0,
+                    request_count     INTEGER        NOT NULL DEFAULT 0,
+                    warned            BOOLEAN        NOT NULL DEFAULT FALSE,
+                    updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, usage_scene, owner_type, owner_id, period_type, period_key)
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化 AI 平台治理测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

@@ -27,8 +27,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
@@ -82,31 +87,133 @@ class IntegrationServicePostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_int_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_int_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS integration_center;
+
+                CREATE TABLE IF NOT EXISTS integration_center.int_system (
+                    id UUID PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    org_id UUID,
+                    system_code VARCHAR(64) NOT NULL,
+                    system_name VARCHAR(128) NOT NULL,
+                    base_url VARCHAR(512) NOT NULL,
+                    default_protocol VARCHAR(32) NOT NULL DEFAULT 'REST',
+                    auth_type VARCHAR(32) NOT NULL DEFAULT 'NONE',
+                    auth_config_enc TEXT NOT NULL DEFAULT '',
+                    timeout_ms INT NOT NULL DEFAULT 15000,
+                    description VARCHAR(512) NOT NULL DEFAULT '',
+                    status VARCHAR(16) NOT NULL DEFAULT 'ENABLED',
+                    created_by VARCHAR(64) NOT NULL DEFAULT 'system',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_by VARCHAR(64) NOT NULL DEFAULT 'system',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    deleted BOOLEAN NOT NULL DEFAULT FALSE
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_int_system_tenant_code
+                    ON integration_center.int_system (tenant_id, system_code)
+                    WHERE deleted = FALSE;
+
+                CREATE TABLE IF NOT EXISTS integration_center.int_endpoint (
+                    id UUID PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    org_id UUID,
+                    system_id UUID NOT NULL,
+                    endpoint_code VARCHAR(100) NOT NULL,
+                    endpoint_name VARCHAR(128) NOT NULL,
+                    protocol VARCHAR(32) NOT NULL DEFAULT 'REST',
+                    http_method VARCHAR(16) NOT NULL DEFAULT 'POST',
+                    path VARCHAR(512) NOT NULL DEFAULT '',
+                    soap_action VARCHAR(256) NOT NULL DEFAULT '',
+                    content_type VARCHAR(128) NOT NULL DEFAULT '',
+                    headers_template TEXT NOT NULL DEFAULT '{}',
+                    query_template TEXT NOT NULL DEFAULT '{}',
+                    body_template TEXT NOT NULL DEFAULT '',
+                    success_rule TEXT NOT NULL DEFAULT '{}',
+                    extract_rules TEXT NOT NULL DEFAULT '{}',
+                    timeout_ms INT NOT NULL DEFAULT 0,
+                    description VARCHAR(512) NOT NULL DEFAULT '',
+                    status VARCHAR(16) NOT NULL DEFAULT 'ENABLED',
+                    created_by VARCHAR(64) NOT NULL DEFAULT 'system',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_by VARCHAR(64) NOT NULL DEFAULT 'system',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    deleted BOOLEAN NOT NULL DEFAULT FALSE
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_int_endpoint_tenant_code
+                    ON integration_center.int_endpoint (tenant_id, endpoint_code)
+                    WHERE deleted = FALSE;
+
+                CREATE TABLE IF NOT EXISTS integration_center.int_invoke_log (
+                    id UUID PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    org_id UUID,
+                    system_id UUID,
+                    system_code VARCHAR(64) NOT NULL DEFAULT '',
+                    endpoint_id UUID,
+                    endpoint_code VARCHAR(100) NOT NULL DEFAULT '',
+                    endpoint_name VARCHAR(128) NOT NULL DEFAULT '',
+                    protocol VARCHAR(32) NOT NULL DEFAULT 'REST',
+                    caller_module VARCHAR(32) NOT NULL DEFAULT 'DEBUG',
+                    caller_ref_id VARCHAR(128) NOT NULL DEFAULT '',
+                    request_url VARCHAR(1024) NOT NULL DEFAULT '',
+                    http_method VARCHAR(16) NOT NULL DEFAULT 'POST',
+                    request_headers TEXT NOT NULL DEFAULT '{}',
+                    request_body TEXT NOT NULL DEFAULT '',
+                    request_params TEXT NOT NULL DEFAULT '{}',
+                    status_code INT NOT NULL DEFAULT 0,
+                    response_body TEXT NOT NULL DEFAULT '',
+                    extracted_data TEXT NOT NULL DEFAULT '{}',
+                    success BOOLEAN NOT NULL DEFAULT FALSE,
+                    error_message TEXT NOT NULL DEFAULT '',
+                    duration_ms BIGINT NOT NULL DEFAULT 0,
+                    created_by VARCHAR(64) NOT NULL DEFAULT 'system',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化外部集成中心测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

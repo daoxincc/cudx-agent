@@ -29,7 +29,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
@@ -88,31 +93,129 @@ class WorkflowPostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_wf_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_wf_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS workflow_center;
+
+                CREATE TABLE IF NOT EXISTS workflow_center.wf_definition (
+                    id              UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id          UUID,
+                    cost_org_id     UUID,
+                    flow_code       VARCHAR(100) NOT NULL,
+                    flow_name       VARCHAR(128) NOT NULL,
+                    category        VARCHAR(64)  NOT NULL DEFAULT 'APPROVAL',
+                    icon            VARCHAR(64)  NOT NULL DEFAULT 'Share',
+                    description     VARCHAR(500) NOT NULL DEFAULT '',
+                    current_version INTEGER      NOT NULL DEFAULT 1,
+                    draft_graph     JSONB        NOT NULL DEFAULT '{"nodes":[],"edges":[]}'::jsonb,
+                    draft_form      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    status          VARCHAR(20)  NOT NULL DEFAULT 'DRAFT',
+                    created_by      VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_by      VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    deleted         BOOLEAN      NOT NULL DEFAULT FALSE
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_definition_code
+                    ON workflow_center.wf_definition (tenant_id, flow_code)
+                    WHERE deleted = FALSE;
+
+                CREATE TABLE IF NOT EXISTS workflow_center.wf_definition_version (
+                    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    definition_id UUID         NOT NULL,
+                    version       INTEGER      NOT NULL,
+                    graph_json    JSONB        NOT NULL DEFAULT '{"nodes":[],"edges":[]}'::jsonb,
+                    form_schema   JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    published_by  VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    published_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_def_version
+                    ON workflow_center.wf_definition_version (definition_id, version);
+
+                CREATE TABLE IF NOT EXISTS workflow_center.wf_instance (
+                    id               UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id        VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id           UUID,
+                    definition_id    UUID         NOT NULL,
+                    version          INTEGER      NOT NULL,
+                    flow_code        VARCHAR(100) NOT NULL,
+                    flow_name        VARCHAR(128) NOT NULL,
+                    title            VARCHAR(256) NOT NULL,
+                    biz_key          VARCHAR(128) NOT NULL DEFAULT '',
+                    starter_id       VARCHAR(64)  NOT NULL,
+                    starter_name     VARCHAR(128) NOT NULL DEFAULT '',
+                    status           VARCHAR(32)  NOT NULL DEFAULT 'RUNNING',
+                    current_node_ids JSONB        NOT NULL DEFAULT '[]'::jsonb,
+                    form_data        JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    variables        JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    error_message    TEXT,
+                    started_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    finished_at      TIMESTAMPTZ,
+                    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS workflow_center.wf_node_execution (
+                    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    instance_id   UUID         NOT NULL,
+                    node_id       VARCHAR(100) NOT NULL,
+                    node_name     VARCHAR(128) NOT NULL DEFAULT '',
+                    node_type     VARCHAR(32)  NOT NULL,
+                    status        VARCHAR(32)  NOT NULL DEFAULT 'RUNNING',
+                    input_data    JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    output_data   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    token_usage   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    duration_ms   BIGINT       NOT NULL DEFAULT 0,
+                    error_message TEXT,
+                    started_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    finished_at   TIMESTAMPTZ
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化工作流中心测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

@@ -15,7 +15,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -63,31 +68,111 @@ class RetrievalPostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_ret_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_ret_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS retrieval;
+
+                CREATE TABLE IF NOT EXISTS retrieval.knowledge_base (
+                    id                 UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id          VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id             UUID,
+                    user_id            VARCHAR(64)  NOT NULL DEFAULT 'default_user',
+                    name               VARCHAR(128) NOT NULL,
+                    description        TEXT         NOT NULL DEFAULT '',
+                    embedding_model_id UUID,
+                    rerank_model_id    UUID,
+                    embedding_dim      INT,
+                    visibility_scope   VARCHAR(32)  NOT NULL DEFAULT 'ORG',
+                    chunk_strategy     VARCHAR(32)  NOT NULL DEFAULT 'RECURSIVE',
+                    chunk_delimiter    VARCHAR(64)  NOT NULL DEFAULT '',
+                    chunk_size         INT          NOT NULL DEFAULT 800,
+                    chunk_overlap      INT          NOT NULL DEFAULT 120,
+                    ingestion_config   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    retrieval_config   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS retrieval.document_file (
+                    id             UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id         UUID,
+                    user_id        VARCHAR(64)  NOT NULL DEFAULT 'default_user',
+                    kb_id          UUID,
+                    session_id     UUID,
+                    file_name      VARCHAR(256) NOT NULL,
+                    file_type      VARCHAR(64)  NOT NULL DEFAULT 'txt',
+                    file_size      BIGINT       NOT NULL DEFAULT 0,
+                    file_object_id UUID,
+                    storage_path   VARCHAR(512) NOT NULL DEFAULT '',
+                    content_hash   VARCHAR(128) NOT NULL DEFAULT '',
+                    parse_status   VARCHAR(32)  NOT NULL DEFAULT 'PENDING',
+                    chunk_count    INT          NOT NULL DEFAULT 0,
+                    error_message  TEXT,
+                    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
+                    id              UUID        PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id       VARCHAR(64) NOT NULL DEFAULT 'default',
+                    org_id          UUID,
+                    kb_id           UUID,
+                    doc_id          UUID        NOT NULL,
+                    session_id      UUID,
+                    parent_chunk_id UUID,
+                    chunk_type      VARCHAR(16) NOT NULL DEFAULT 'STANDARD',
+                    chunk_index     INT         NOT NULL,
+                    content         TEXT        NOT NULL,
+                    index_content   TEXT,
+                    metadata        JSONB       NOT NULL DEFAULT '{}'::jsonb,
+                    embedding_dim   INT,
+                    token_count     INT         NOT NULL DEFAULT 0,
+                    content_tsv     TSVECTOR,
+                    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化知识检索测试表结构失败", ex);
+        }
     }
 
     @BeforeEach

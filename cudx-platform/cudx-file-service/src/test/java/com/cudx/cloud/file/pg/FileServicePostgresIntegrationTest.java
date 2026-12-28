@@ -26,7 +26,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.Set;
 import java.util.UUID;
@@ -77,31 +82,89 @@ class FileServicePostgresIntegrationTest {
         }
         try {
             return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return false;
         }
     }
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        String url;
+        String username;
+        String password;
         if (!EXTERNAL_URL.isBlank()) {
-            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
-            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
-            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
-            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-            return;
+            url = EXTERNAL_URL;
+            username = EXTERNAL_USER;
+            password = EXTERNAL_PASS;
+        } else {
+            if (pgContainer == null) {
+                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
+                        .asCompatibleSubstituteFor("postgres");
+                pgContainer = new PostgreSQLContainer(image)
+                        .withDatabaseName("cudx_file_pg_it")
+                        .withUsername("cudx")
+                        .withPassword("cudx123456");
+                pgContainer.start();
+            }
+            url = pgContainer.getJdbcUrl();
+            username = pgContainer.getUsername();
+            password = pgContainer.getPassword();
         }
-        if (pgContainer == null) {
-            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
-                    .withDatabaseName("cudx_file_pg_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
+        ensureTablesInitialized(url, username, password);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    private static void ensureTablesInitialized(String url, String username, String password) {
+        String ddl = """
+                CREATE SCHEMA IF NOT EXISTS file_storage;
+
+                CREATE TABLE IF NOT EXISTS file_storage.file_object (
+                    id             UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id         UUID,
+                    bucket_name    VARCHAR(128) NOT NULL,
+                    object_key     VARCHAR(512) NOT NULL,
+                    original_name  VARCHAR(255) NOT NULL,
+                    extension      VARCHAR(32)  NOT NULL DEFAULT '',
+                    content_type   VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+                    size_bytes     BIGINT       NOT NULL DEFAULT 0,
+                    sha256         VARCHAR(64),
+                    biz_type       VARCHAR(64)  NOT NULL DEFAULT 'GENERAL',
+                    access_level   VARCHAR(16)  NOT NULL DEFAULT 'PRIVATE',
+                    upload_status  VARCHAR(16)  NOT NULL DEFAULT 'READY',
+                    uploader_id    VARCHAR(64),
+                    uploader_name  VARCHAR(128),
+                    remark         TEXT,
+                    deleted        BOOLEAN      NOT NULL DEFAULT FALSE,
+                    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_file_object_bucket_key
+                    ON file_storage.file_object (bucket_name, object_key);
+
+                CREATE TABLE IF NOT EXISTS file_storage.file_biz_relation (
+                    id          UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    file_id     UUID         NOT NULL,
+                    biz_type    VARCHAR(64)  NOT NULL,
+                    biz_id      VARCHAR(128) NOT NULL,
+                    biz_field   VARCHAR(64)  NOT NULL DEFAULT 'DEFAULT',
+                    sort_order  INT          NOT NULL DEFAULT 0,
+                    created_by  VARCHAR(64),
+                    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, biz_type, biz_id, biz_field, file_id)
+                );
+                """;
+        try (Connection conn = DriverManager.getConnection(url, username, password);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute(ddl);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("初始化文件存储测试表结构失败", ex);
+        }
     }
 
     @BeforeEach
