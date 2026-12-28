@@ -12,7 +12,7 @@ const props = withDefaults(
   }>(),
   {
     modelValue: () => ({}),
-    labelWidth: '115px'
+    labelWidth: '140px'
   }
 )
 
@@ -65,6 +65,10 @@ function updateLocaleValue(code: string, val: string) {
   border-radius: 6px;
   background: var(--el-fill-color-lighter);
   border: 1px dashed var(--el-border-color);
+}
+
+.i18n-labels-section :deep(.el-form-item__label) {
+  white-space: nowrap;
 }
 
 .i18n-section-header {

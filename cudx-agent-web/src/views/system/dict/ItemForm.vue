@@ -171,7 +171,7 @@ defineExpose({ openCreate, openEdit })
         <!-- 前端展示名称，例如：启用 -->
         <el-input v-model="form.itemLabel" :placeholder="t('system.dict.itemLabelPlaceholder')" />
       </el-form-item>
-      <BizI18nLabelsInput v-model="form.i18nLabels" label-width="115px" />
+      <BizI18nLabelsInput v-model="form.i18nLabels" />
       <!-- 字典键值 -->
       <el-form-item :label="t('system.dict.itemValue')" prop="itemValue">
         <!-- 实际存储值，例如：ACTIVE -->

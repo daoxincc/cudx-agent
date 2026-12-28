@@ -252,7 +252,7 @@ defineExpose({ openCreate, openEdit })
         <!-- 如 审计日志 / 导出报表 -->
         <el-input v-model="form.permName" :placeholder="t('system.menu.namePlaceholder')" />
       </el-form-item>
-      <BizI18nLabelsInput v-model="form.i18nLabels" label-width="110px" />
+      <BizI18nLabelsInput v-model="form.i18nLabels" />
       <!-- 权限标识 -->
       <el-form-item :label="t('system.menu.permCode')" required>
         <!-- 如 menu:audit 或 audit:export -->
