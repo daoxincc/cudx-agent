@@ -19,6 +19,8 @@ export default {
   thoughtDone: 'Deeply reasoned',
   execSteps: 'Execution trace · {count} steps',
   citationsHeader: 'References ({count})',
+  citationsExpand: 'Details',
+  citationsCollapse: 'Collapse',
   memoryDrawerTitle: 'My Long-Term Memory',
   memoryLoadFailed: 'Failed to load long-term memories',
   memoryContentRequired: 'Please enter memory content',

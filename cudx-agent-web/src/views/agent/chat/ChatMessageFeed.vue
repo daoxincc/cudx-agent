@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Check, Close, Loading } from '@element-plus/icons-vue'
 import { BubbleList, ThoughtChain } from 'vue-element-plus-x'
 import type { ChatMessageItem } from './types'
 
@@ -12,6 +14,13 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+/** 记录各消息参考来源是否展开明细卡片（默认紧凑胶囊态） */
+const expandedCitationsMap = reactive<Record<string, boolean>>({})
+
+function toggleCitationsExpand(messageKey: string) {
+  expandedCitationsMap[messageKey] = !expandedCitationsMap[messageKey]
+}
 
 function getThinkingTriggerLabel(item: ChatMessageItem): string {
   const hasThinking = Boolean(item.thinkingContent && item.thinkingContent.trim())
@@ -70,9 +79,18 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
           <div v-if="item.thinkingExpanded" class="thinking-drawer">
             <ThoughtChain
               v-if="item.thoughtSteps && item.thoughtSteps.length > 0"
+              class="compact-thought-chain"
               :thinking-items="item.thoughtSteps"
               dot-size="small"
-            />
+            >
+              <template #icon="{ item: step }">
+                <span class="thought-step-dot" :class="`is-${step.status || 'success'}`">
+                  <el-icon v-if="step.status === 'loading'" class="is-spin"><Loading /></el-icon>
+                  <el-icon v-else-if="step.status === 'error'"><Close /></el-icon>
+                  <el-icon v-else><Check /></el-icon>
+                </span>
+              </template>
+            </ThoughtChain>
             <div
               v-if="
                 item.thoughtSteps &&
@@ -94,16 +112,72 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
           v-if="item.role === 'assistant' && item.citations && item.citations.length > 0"
           class="citation-list"
         >
-          <!-- 参考来源（{count}） -->
-          <div class="citation-header">{{ t('agent.chat.citationsHeader', { count: item.citations.length }) }}</div>
-          <div class="citation-grid">
-            <a
+          <div class="citation-bar">
+            <!-- 参考来源（{count}） -->
+            <span class="citation-header">{{
+              t('agent.chat.citationsHeader', { count: item.citations.length })
+            }}</span>
+
+            <div class="citation-pills">
+              <el-popover
+                v-for="(c, idx) in item.citations"
+                :key="`${c.id}-${idx}`"
+                trigger="hover"
+                placement="top"
+                :width="320"
+                :show-after="160"
+                :disabled="Boolean(expandedCitationsMap[item.key])"
+              >
+                <template #reference>
+                  <component
+                    :is="c.sourceType === 'WEB' ? 'a' : 'span'"
+                    class="citation-pill"
+                    :class="{ 'is-link': c.sourceType === 'WEB' }"
+                    :href="c.sourceType === 'WEB' ? c.urlOrFileName : undefined"
+                    :target="c.sourceType === 'WEB' ? '_blank' : undefined"
+                    :rel="c.sourceType === 'WEB' ? 'noopener noreferrer' : undefined"
+                  >
+                    <span class="citation-tag" :class="c.sourceType === 'WEB' ? 'is-web' : 'is-doc'">
+                      {{ c.sourceType === 'WEB' ? 'WEB' : 'DOC' }}
+                    </span>
+                    <span class="citation-pill-name">{{ c.title }}</span>
+                  </component>
+                </template>
+                <div class="citation-popover">
+                  <div class="citation-popover-title">
+                    <span class="citation-tag" :class="c.sourceType === 'WEB' ? 'is-web' : 'is-doc'">
+                      {{ c.sourceType === 'WEB' ? 'WEB' : 'DOC' }}
+                    </span>
+                    <span>{{ c.title }}</span>
+                  </div>
+                  <div v-if="c.snippet" class="citation-popover-snippet">{{ c.snippet }}</div>
+                </div>
+              </el-popover>
+            </div>
+
+            <!-- 收起 / 展开详情 -->
+            <button
+              type="button"
+              class="citation-toggle-btn"
+              @click="toggleCitationsExpand(item.key)"
+            >
+              {{
+                expandedCitationsMap[item.key]
+                  ? t('agent.chat.citationsCollapse')
+                  : t('agent.chat.citationsExpand')
+              }}
+            </button>
+          </div>
+
+          <div v-if="expandedCitationsMap[item.key]" class="citation-detail-list">
+            <component
+              :is="c.sourceType === 'WEB' ? 'a' : 'div'"
               v-for="(c, idx) in item.citations"
-              :key="`${c.id}-${idx}`"
-              class="citation-card"
+              :key="`detail-${c.id}-${idx}`"
+              class="citation-detail-row"
               :href="c.sourceType === 'WEB' ? c.urlOrFileName : undefined"
               :target="c.sourceType === 'WEB' ? '_blank' : undefined"
-              rel="noopener noreferrer"
+              :rel="c.sourceType === 'WEB' ? 'noopener noreferrer' : undefined"
             >
               <div class="citation-title">
                 <span class="citation-tag" :class="c.sourceType === 'WEB' ? 'is-web' : 'is-doc'">
@@ -111,8 +185,8 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
                 </span>
                 <span class="citation-name" :title="c.title">{{ c.title }}</span>
               </div>
-              <div class="citation-snippet">{{ c.snippet }}</div>
-            </a>
+              <div v-if="c.snippet" class="citation-snippet">{{ c.snippet }}</div>
+            </component>
           </div>
         </div>
       </template>
@@ -129,19 +203,19 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 }
 
 .thinking-wrapper {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .thinking-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 11px;
+  gap: 6px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--cudx-border-color);
   background: var(--cudx-bg-subtle);
   color: var(--cudx-text-secondary);
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -167,8 +241,8 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 }
 
 .thinking-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
   background: #94a3b8;
@@ -183,50 +257,218 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 }
 
 .thinking-drawer {
-  margin-top: 8px;
-  padding: 12px 14px;
-  border-radius: 10px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
   background: var(--cudx-bg-subtle);
   border: 1px solid var(--cudx-border-color);
+}
+
+.compact-thought-chain :deep(.el-timeline) {
+  padding: 2px 0 0 2px;
+  margin: 0;
+}
+
+.compact-thought-chain :deep(.el-timeline-item) {
+  padding-bottom: 8px;
+}
+
+.compact-thought-chain :deep(.el-timeline-item:last-child) {
+  padding-bottom: 0;
+}
+
+.compact-thought-chain :deep(.el-timeline-item__tail) {
+  left: 6px;
+  top: 16px;
+  height: calc(100% - 14px);
+  border-left: 1.5px solid var(--cudx-border-strong);
+}
+
+.compact-thought-chain :deep(.el-timeline-item__dot) {
+  left: 0;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.compact-thought-chain :deep(.el-timeline-item__dot > div) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.compact-thought-chain :deep(.el-timeline-item__wrapper) {
+  padding-left: 22px;
+  top: 0;
+}
+
+.compact-thought-chain :deep(.el-timeline-item__timestamp.is-top) {
+  margin-bottom: 0;
+  padding-top: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--cudx-text-secondary);
+}
+
+.compact-thought-chain :deep(.el-timeline-item__content) {
+  display: none;
+}
+
+.thought-step-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 9px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.thought-step-dot.is-success {
+  background: #10b981;
+}
+
+.thought-step-dot.is-error {
+  background: #ef4444;
+}
+
+.thought-step-dot.is-loading {
+  background: #3b82f6;
+}
+
+.thought-step-dot .is-spin {
+  animation: spin 1.2s linear infinite;
 }
 
 .thinking-divider {
   height: 1px;
   background: var(--cudx-border-color);
-  margin: 10px 0;
+  margin: 8px 0;
 }
 
 .thinking-text {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--cudx-text-muted);
   white-space: pre-wrap;
   word-break: break-word;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .citation-list {
-  margin-top: 12px;
-  padding-top: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px dashed var(--cudx-border-color);
 }
 
+.citation-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .citation-header {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--cudx-text-muted);
-  margin-bottom: 8px;
+  flex-shrink: 0;
 }
 
-.citation-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
+.citation-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
 }
 
-.citation-card {
+.citation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 190px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cudx-border-color);
+  background: var(--cudx-bg-subtle);
+  color: var(--cudx-text-secondary);
+  font-size: 11.5px;
+  text-decoration: none;
+  cursor: default;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.citation-pill.is-link {
+  cursor: pointer;
+}
+
+.citation-pill:hover {
+  border-color: var(--cudx-accent-border);
+  background: var(--cudx-accent-bg);
+  color: var(--cudx-text-heading);
+}
+
+.citation-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.citation-toggle-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 11.5px;
+  color: var(--cudx-accent-text);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.citation-toggle-btn:hover {
+  text-decoration: underline;
+}
+
+.citation-popover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cudx-text-heading);
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+
+.citation-popover-snippet {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cudx-text-secondary);
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.citation-detail-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.citation-detail-row {
   display: block;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
   border: 1px solid var(--cudx-border-color);
   background: var(--cudx-bg-subtle);
   text-decoration: none;
@@ -234,7 +476,7 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
   transition: border-color 0.15s;
 }
 
-.citation-card:hover {
+.citation-detail-row:hover {
   border-color: var(--cudx-accent-border);
   background: var(--cudx-accent-bg);
 }
@@ -242,15 +484,16 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 .citation-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
+  gap: 5px;
+  margin-bottom: 2px;
 }
 
 .citation-tag {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 15px;
+  border-radius: 3px;
   flex-shrink: 0;
 }
 
@@ -265,7 +508,7 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 }
 
 .citation-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--cudx-text-heading);
   white-space: nowrap;
@@ -274,13 +517,13 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 }
 
 .citation-snippet {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--cudx-text-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 @keyframes pulse {
@@ -292,6 +535,15 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
   50% {
     opacity: 0.4;
     transform: scale(0.85);
+  }
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
   }
 }
 </style>

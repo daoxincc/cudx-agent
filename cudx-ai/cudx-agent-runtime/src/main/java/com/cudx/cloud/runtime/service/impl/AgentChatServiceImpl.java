@@ -295,7 +295,15 @@ public class AgentChatServiceImpl implements AgentChatService {
         };
         Consumer<CitationItem> emitCitation = citation -> {
             if (citation != null) {
-                collectedCitations.add(citation);
+                synchronized (collectedCitations) {
+                    boolean duplicated = collectedCitations.stream().anyMatch(existing ->
+                            existing instanceof CitationItem item
+                                    && Objects.equals(item.id(), citation.id())
+                                    && Objects.equals(item.urlOrFileName(), citation.urlOrFileName()));
+                    if (!duplicated) {
+                        collectedCitations.add(citation);
+                    }
+                }
             }
             runCoordinator.publishEvent(runId, "citation", citation);
         };
@@ -526,12 +534,13 @@ public class AgentChatServiceImpl implements AgentChatService {
             }
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             sessionService.updateMessage(ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), "ERROR");
-            runCoordinator.publishEvent(ctx.runId(), "thought_step", Map.of(
+            ctx.emitThoughtStep().accept(Map.of(
                     "stepId", "model-route",
                     "type", "MODEL",
                     "title", "处理失败: " + errMsg,
                     "status", "ERROR"
             ));
+            persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
             runCoordinator.publishEvent(ctx.runId(), "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
             runCoordinator.completeRun(ctx.runId(), AgentRunStatus.ERROR, errMsg);
             long elapsed = Math.max(0L, Instant.now().toEpochMilli() - ctx.receivedAt().toEpochMilli());

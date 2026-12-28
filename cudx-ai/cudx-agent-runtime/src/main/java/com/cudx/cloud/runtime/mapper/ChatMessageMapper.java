@@ -37,7 +37,10 @@ public interface ChatMessageMapper extends BaseMapper<ChatMessageEntity> {
      * @return 历史消息列表
      */
     @Select("""
-            SELECT id, session_id, role, content, thinking_content, thought_steps, citations, status, created_at
+            SELECT id, session_id, role, content, thinking_content,
+                   thought_steps::text AS thought_steps,
+                   citations::text AS citations,
+                   status, created_at
             FROM agent_runtime.chat_message
             WHERE session_id = #{sessionId}
             ORDER BY created_at ASC

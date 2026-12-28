@@ -19,6 +19,8 @@ export default {
   thoughtDone: '已深度思考',
   execSteps: '执行过程 · {count} 步',
   citationsHeader: '参考来源（{count}）',
+  citationsExpand: '展开详情',
+  citationsCollapse: '收起',
   memoryDrawerTitle: '我的长期记忆（透明可控）',
   memoryLoadFailed: '加载长期记忆失败',
   memoryContentRequired: '请输入记忆内容',

@@ -95,9 +95,15 @@ function resetRequestStatus() {
 
 function safeParseJsonArray(raw: unknown): unknown[] {
   if (Array.isArray(raw)) return raw
-  if (typeof raw === 'string' && raw.trim()) {
+  let text: string | null = null
+  if (typeof raw === 'string') {
+    text = raw
+  } else if (raw && typeof raw === 'object' && 'value' in raw && typeof (raw as { value: unknown }).value === 'string') {
+    text = (raw as { value: string }).value
+  }
+  if (text && text.trim()) {
     try {
-      const parsed = JSON.parse(raw)
+      const parsed = JSON.parse(text)
       return Array.isArray(parsed) ? parsed : []
     } catch (err: unknown) {
       logWarn('AgentChat', '解析消息附加 JSON 数组失败，已降级为空数组', err)
@@ -254,14 +260,25 @@ async function selectSession(id: string) {
     const thoughtSteps = rawSteps.map((s, idx) => ({
       id: s.stepId || String(idx),
       title: s.title || '',
-      status: (s.status === 'RUNNING' ? 'loading' : s.status === 'ERROR' ? 'error' : 'success') as
-        | 'loading'
-        | 'success'
-        | 'error',
+      status: (s.status === 'RUNNING'
+        ? 'loading'
+        : s.status === 'ERROR' || s.status === 'CANCELLED'
+          ? 'error'
+          : 'success') as 'loading' | 'success' | 'error',
       isCanExpand: false,
       thinkContent: ''
     }))
-    const citations = safeParseJsonArray(m.citations) as CitationItem[]
+    const rawCitations = safeParseJsonArray(m.citations) as CitationItem[]
+    const citations: CitationItem[] = []
+    for (const item of rawCitations) {
+      if (
+        item &&
+        !citations.some((c) => c.id === item.id && c.urlOrFileName === item.urlOrFileName)
+      ) {
+        citations.push(item)
+      }
+    }
+    const hasError = m.status === 'ERROR'
     return {
       key: m.id,
       role: m.role === 'USER' ? 'user' : 'assistant',
@@ -269,7 +286,7 @@ async function selectSession(id: string) {
       content: m.content || '',
       isMarkdown: m.role !== 'USER',
       thinkingContent: m.thinking_content || '',
-      thinkingStatus: 'end' as ThinkingUiStatus,
+      thinkingStatus: (hasError ? 'error' : 'end') as ThinkingUiStatus,
       thinkingExpanded: false,
       thoughtSteps,
       citations
