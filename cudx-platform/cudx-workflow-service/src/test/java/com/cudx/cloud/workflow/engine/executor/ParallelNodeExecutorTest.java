@@ -1,0 +1,254 @@
+package com.cudx.cloud.workflow.engine.executor;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.mybatis.handler.PostgresOffsetDateTimeTypeHandler;
+import com.cudx.cloud.common.mybatis.handler.PostgresUuidTypeHandler;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.engine.NodeExecutionContext;
+import com.cudx.cloud.workflow.engine.NodeExecutionResult;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link ParallelNodeExecutor} 并行分叉与汇聚网关单元测试，重点验证驳回重跑跨轮次隔离、防抢跑与防误判 ALREADY_JOINED。
+ */
+@ExtendWith(MockitoExtension.class)
+class ParallelNodeExecutorTest {
+
+    @Mock
+    private WfNodeExecutionMapper nodeExecutionMapper;
+
+    private ParallelNodeExecutor executor;
+
+    @BeforeAll
+    static void initMybatisMeta() {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.getTypeHandlerRegistry().register(UUID.class, new PostgresUuidTypeHandler());
+        configuration.getTypeHandlerRegistry().register(OffsetDateTime.class, new PostgresOffsetDateTimeTypeHandler());
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
+        TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        executor = new ParallelNodeExecutor(nodeExecutionMapper);
+    }
+
+    @Test
+    @DisplayName("FORK 模式统计下游分支数并继续推进")
+    void fork_returnsBranchCountAndContinues() {
+        WorkflowGraph graph = forkJoinGraph("ALL");
+        WfInstanceEntity instance = sampleInstance();
+        WfNodeExecutionEntity current = exec(instance.getId(), "fork_1", "RUNNING", OffsetDateTime.now());
+
+        NodeExecutionResult res = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("fork_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.CONTINUE, res.action());
+        assertEquals("FORK", res.output().get("mode"));
+        assertEquals(2, res.output().get("branchCount"));
+    }
+
+    @Test
+    @DisplayName("驳回重跑场景：第1轮分支A已完成、第2轮仅分支B完成时，JOIN(ALL)不得跨轮串数抢跑")
+    void joinAll_afterRejectAndRefork_doesNotCountStaleFirstRoundBranch() {
+        WorkflowGraph graph = forkJoinGraph("ALL");
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(5);
+
+        // 按 started_at DESC 排列（模拟 SQL ORDER BY started_at DESC, id DESC）
+        List<WfNodeExecutionEntity> history = List.of(
+                exec(instance.getId(), "branch_b", "COMPLETED", t0.plusSeconds(120)),
+                exec(instance.getId(), "branch_a", "WAITING", t0.plusSeconds(110)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(100)),
+                exec(instance.getId(), "branch_b", "RETURNED", t0.plusSeconds(60)),
+                exec(instance.getId(), "join_1", "CANCELLED", t0.plusSeconds(40)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(20)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(history);
+
+        WfNodeExecutionEntity current = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(121));
+        NodeExecutionResult res = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("join_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.WAIT_JOIN, res.action());
+        assertEquals(1, res.output().get("arrivedBranches"));
+        assertEquals(2, res.output().get("requiredBranches"));
+
+        // 即使第2轮分支A尚未插入 WAITING 记录（如自动节点竞态），第1轮 branch_a 早于第2轮 fork_1，也绝不能被计入
+        List<WfNodeExecutionEntity> raceHistory = List.of(
+                exec(instance.getId(), "branch_b", "COMPLETED", t0.plusSeconds(120)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(100)),
+                exec(instance.getId(), "branch_b", "RETURNED", t0.plusSeconds(60)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(20)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(raceHistory);
+
+        NodeExecutionResult raceRes = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("join_1"), current, new LinkedHashMap<>()));
+        assertEquals(NodeExecutionResult.Action.WAIT_JOIN, raceRes.action());
+        assertEquals(1, raceRes.output().get("arrivedBranches"));
+
+        // 当第2轮分支A也完成后，两条分支均满足本轮条件，正常汇聚放行
+        List<WfNodeExecutionEntity> bothDoneHistory = List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(130)),
+                exec(instance.getId(), "branch_b", "COMPLETED", t0.plusSeconds(120)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(100)),
+                exec(instance.getId(), "branch_b", "RETURNED", t0.plusSeconds(60)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(20)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(bothDoneHistory);
+
+        NodeExecutionResult doneRes = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("join_1"), current, new LinkedHashMap<>()));
+        assertEquals(NodeExecutionResult.Action.CONTINUE, doneRes.action());
+        assertEquals(2, doneRes.output().get("arrivedBranches"));
+    }
+
+    @Test
+    @DisplayName("第1轮 JOIN 已完成后下游驳回重跑，第2轮进入 JOIN 不应误判 ALREADY_JOINED 卡死")
+    void joinAll_afterPreviousJoinCompletedAndDownstreamReturned_allowsSecondRound() {
+        WorkflowGraph graph = forkJoinGraph("ALL");
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(5);
+
+        List<WfNodeExecutionEntity> history = List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(120)),
+                exec(instance.getId(), "branch_b", "WAITING", t0.plusSeconds(110)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(100)),
+                exec(instance.getId(), "after_join", "RETURNED", t0.plusSeconds(80)),
+                exec(instance.getId(), "join_1", "COMPLETED", t0.plusSeconds(50)),
+                exec(instance.getId(), "branch_b", "COMPLETED", t0.plusSeconds(40)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(30)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(history);
+
+        WfNodeExecutionEntity current = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(121));
+        NodeExecutionResult res = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("join_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.WAIT_JOIN, res.action());
+        assertEquals(1, res.output().get("arrivedBranches"));
+        assertEquals(2, res.output().get("requiredBranches"));
+    }
+
+    @Test
+    @DisplayName("JOIN(ANY) 同一轮次已有分支汇聚放行后，迟到分支仍返回 ALREADY_JOINED 静默忽略")
+    void joinAny_sameRoundLateBranch_returnsAlreadyJoined() {
+        WorkflowGraph graph = forkJoinGraph("ANY");
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(2);
+
+        List<WfNodeExecutionEntity> history = List.of(
+                exec(instance.getId(), "branch_b", "COMPLETED", t0.plusSeconds(40)),
+                exec(instance.getId(), "join_1", "COMPLETED", t0.plusSeconds(30)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(20)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(history);
+
+        WfNodeExecutionEntity current = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(41));
+        NodeExecutionResult res = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("join_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.WAIT_JOIN, res.action());
+        assertEquals("ALREADY_JOINED", res.output().get("status"));
+    }
+
+    @Test
+    @DisplayName("下游直接驳回至单条并行分支（未重新经过 FORK）时，该分支重新完成后可正常汇聚放行")
+    void joinAll_downstreamReturnedToSingleBranch_continuesWhenBranchCompletes() {
+        WorkflowGraph graph = forkJoinGraph("ALL");
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(3);
+
+        List<WfNodeExecutionEntity> history = List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(100)),
+                exec(instance.getId(), "after_join", "RETURNED", t0.plusSeconds(80)),
+                exec(instance.getId(), "join_1", "COMPLETED", t0.plusSeconds(50)),
+                exec(instance.getId(), "branch_b", "COMPLETED", t0.plusSeconds(40)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(30)),
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(history);
+
+        WfNodeExecutionEntity current = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(101));
+        NodeExecutionResult res = executor.execute(new NodeExecutionContext(
+                instance, graph, graph.findNode("join_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.CONTINUE, res.action());
+        assertEquals(2, res.output().get("arrivedBranches"));
+    }
+
+    private WorkflowGraph forkJoinGraph(String joinStrategy) {
+        return new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", WorkflowNodeType.PARALLEL.name(), "分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", WorkflowNodeType.APPROVAL.name(), "分支A",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("branch_b", WorkflowNodeType.APPROVAL.name(), "分支B",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_1", WorkflowNodeType.PARALLEL.name(), "汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", joinStrategy)),
+                        new WorkflowGraph.WorkflowNode("after_join", WorkflowNodeType.APPROVAL.name(), "汇总审批",
+                                Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "branch_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "branch_a", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "branch_b", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "join_1", "after_join", null, "")
+                )
+        );
+    }
+
+    private WfInstanceEntity sampleInstance() {
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UuidV7Util.nextId());
+        inst.setTenantId("default");
+        return inst;
+    }
+
+    private WfNodeExecutionEntity exec(UUID instanceId, String nodeId, String status, OffsetDateTime startedAt) {
+        WfNodeExecutionEntity entity = new WfNodeExecutionEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setInstanceId(instanceId);
+        entity.setNodeId(nodeId);
+        entity.setStatus(status);
+        entity.setStartedAt(startedAt);
+        if ("COMPLETED".equals(status) || "RETURNED".equals(status) || "CANCELLED".equals(status)) {
+            entity.setFinishedAt(startedAt.plusSeconds(1));
+        }
+        return entity;
+    }
+}

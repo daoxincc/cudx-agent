@@ -166,8 +166,8 @@ class SystemAuthServiceImplTest {
     }
 
     @Test
-    @DisplayName("CUSTOM 角色勾选的组织全部停用或为空时，应按最小权限降级为 SELF 而非升格为本组织全量")
-    void login_customScopeWithNoActiveOrgDegradesToSelf() {
+    @DisplayName("CUSTOM 角色勾选的组织全部停用或为空时，应保留 CUSTOM 空集合（不升格为本组织，也不降级为 SELF 放行组织管理）")
+    void login_customScopeWithNoActiveOrgPreservesEmptyCustomScope() {
         SysUserEntity user = buildUser("auditor", "Pass@2026", EnableStatus.ACTIVE.name());
         UUID activeOrgId = UUID.randomUUID();
         UUID disabledCustomOrgId = UUID.randomUUID();
@@ -199,7 +199,7 @@ class SystemAuthServiceImplTest {
 
         SystemAuthService.LoginResult result = authService.login("auditor", "Pass@2026");
 
-        assertEquals(DataScopeType.SELF.name(), result.user().dataScope());
+        assertEquals(DataScopeType.CUSTOM.name(), result.user().dataScope());
         assertTrue(result.user().allowedOrgIds().isEmpty());
     }
 

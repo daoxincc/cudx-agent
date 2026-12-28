@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.executor.ParallelNodeExecutor;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -22,6 +23,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -238,11 +240,6 @@ class WorkflowConcurrencyTest {
             execStore.add(e);
             return 1;
         });
-        when(nodeExecutionMapper.selectCount(any())).thenAnswer(inv ->
-                execStore.stream()
-                        .filter(e -> joinNodeId.equals(e.getNodeId()) && "COMPLETED".equals(e.getStatus()))
-                        .count()
-        );
         lenient().when(nodeExecutionMapper.selectPage(any(Page.class), any())).thenAnswer(inv -> {
             Page<WfNodeExecutionEntity> page = new Page<>(1, 1, false);
             List<WfNodeExecutionEntity> waitingJoins = execStore.stream()
@@ -252,12 +249,22 @@ class WorkflowConcurrencyTest {
             return page;
         });
         lenient().when(nodeExecutionMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
-        lenient().when(nodeExecutionMapper.selectList(any())).thenAnswer(inv -> {
-            Set<String> sources = Set.of("approve-a", "approve-b");
-            return execStore.stream()
-                    .filter(e -> sources.contains(e.getNodeId()) && "COMPLETED".equals(e.getStatus()))
-                    .collect(Collectors.toList());
-        });
+        lenient().when(nodeExecutionMapper.selectList(any())).thenAnswer(inv ->
+                execStore.stream()
+                        .sorted((a, b) -> {
+                            if (a.getStartedAt() != null && b.getStartedAt() != null) {
+                                int cmp = b.getStartedAt().compareTo(a.getStartedAt());
+                                if (cmp != 0) {
+                                    return cmp;
+                                }
+                            }
+                            if (a.getId() != null && b.getId() != null) {
+                                return b.getId().compareTo(a.getId());
+                            }
+                            return 0;
+                        })
+                        .collect(Collectors.toList())
+        );
     }
 
     private WorkflowEngine buildEngine(AtomicInteger endExecCount, boolean includeParallel) {
@@ -321,10 +328,12 @@ class WorkflowConcurrencyTest {
 
     private static WfNodeExecutionEntity completedExec(UUID instanceId, String nodeId) {
         WfNodeExecutionEntity e = new WfNodeExecutionEntity();
-        e.setId(UUID.randomUUID());
+        e.setId(UuidV7Util.nextId());
         e.setInstanceId(instanceId);
         e.setNodeId(nodeId);
         e.setStatus("COMPLETED");
+        e.setStartedAt(OffsetDateTime.now().plusNanos(1_000_000));
+        e.setFinishedAt(OffsetDateTime.now().plusNanos(2_000_000));
         return e;
     }
 

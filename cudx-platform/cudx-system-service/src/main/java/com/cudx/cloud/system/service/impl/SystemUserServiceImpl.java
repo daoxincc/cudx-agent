@@ -161,11 +161,25 @@ public class SystemUserServiceImpl implements SystemUserService {
             return PageResult.empty(safePageNum, safePageSize);
         }
         String tenantId = resolveCurrentTenantId();
+        UUID selfOnlyUserId = null;
+        Set<UUID> effectiveOrgIds = null;
+
+        String normalizedRole = (roleCode != null && !roleCode.isBlank())
+                ? roleCode.trim().toUpperCase(Locale.ROOT)
+                : null;
+
         if (!ctx.canAccessAllOrgs()) {
             if (ctx.effectiveDataScope() == DataScopeType.SELF) {
                 try {
-                    allowedUserIds = Set.of(UUID.fromString(ctx.userId()));
+                    selfOnlyUserId = UUID.fromString(ctx.userId());
                 } catch (IllegalArgumentException ex) {
+                    return PageResult.empty(safePageNum, safePageSize);
+                }
+                UUID activeOrg = ctx.activeOrgUuid();
+                if (activeOrg != null) {
+                    effectiveOrgIds = new LinkedHashSet<>(Set.of(activeOrg));
+                } else if (filterOrgId != null || normalizedRole != null) {
+                    // SELF 无激活组织时没有任何可见任职，按组织或角色筛选必须返回空页
                     return PageResult.empty(safePageNum, safePageSize);
                 }
             } else {
@@ -173,53 +187,49 @@ public class SystemUserServiceImpl implements SystemUserService {
                 if (allowedOrgs.isEmpty()) {
                     return PageResult.empty(safePageNum, safePageSize);
                 }
-                Set<UUID> scopeUserIds = userAssignmentMapper.selectList(
-                                new LambdaQueryWrapper<SysUserAssignmentEntity>()
-                                        .select(SysUserAssignmentEntity::getUserId)
-                                        .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                                        .in(SysUserAssignmentEntity::getOrgId, allowedOrgs)
-                        ).stream()
-                        .map(SysUserAssignmentEntity::getUserId)
-                        .collect(Collectors.toSet());
-                if (scopeUserIds.isEmpty()) {
-                    return PageResult.empty(safePageNum, safePageSize);
-                }
-                allowedUserIds = scopeUserIds;
+                effectiveOrgIds = new LinkedHashSet<>(allowedOrgs);
             }
         }
 
-        // 2. 按筛选组织（含子组织）缩小范围
+        // 2. 将筛选组织（含子组织）与可见组织集合求交集，确保仅在可见组织内筛选
         if (filterOrgId != null) {
             List<UUID> subtree = orgService.resolveOrgSubtreeIds(tenantId, filterOrgId);
-            Set<UUID> orgUserIds = userAssignmentMapper.selectList(
-                            new LambdaQueryWrapper<SysUserAssignmentEntity>()
-                                    .select(SysUserAssignmentEntity::getUserId)
-                                    .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                                    .in(SysUserAssignmentEntity::getOrgId, subtree)
-                    ).stream()
-                    .map(SysUserAssignmentEntity::getUserId)
-                    .collect(Collectors.toSet());
-            allowedUserIds = intersectUserIds(allowedUserIds, orgUserIds);
-            if (allowedUserIds.isEmpty()) {
+            if (subtree == null || subtree.isEmpty()) {
                 return PageResult.empty(safePageNum, safePageSize);
+            }
+            if (effectiveOrgIds == null) {
+                effectiveOrgIds = new LinkedHashSet<>(subtree);
+            } else {
+                effectiveOrgIds.retainAll(subtree);
+                if (effectiveOrgIds.isEmpty()) {
+                    return PageResult.empty(safePageNum, safePageSize);
+                }
             }
         }
 
-        // 3. 按筛选角色缩小范围
-        if (roleCode != null && !roleCode.isBlank()) {
-            String normalizedRole = roleCode.trim().toUpperCase(Locale.ROOT);
-            Set<UUID> roleUserIds = userAssignmentMapper.selectList(
-                            new LambdaQueryWrapper<SysUserAssignmentEntity>()
-                                    .select(SysUserAssignmentEntity::getUserId)
-                                    .eq(SysUserAssignmentEntity::getTenantId, tenantId)
-                                    .eq(SysUserAssignmentEntity::getRoleCode, normalizedRole)
-                    ).stream()
+        // 3. 按单条可见任职同时匹配组织范围与角色条件，避免跨任职按 userId 求交集导致角色侧信道泄漏
+        if (effectiveOrgIds != null || normalizedRole != null) {
+            LambdaQueryWrapper<SysUserAssignmentEntity> assignWrapper = new LambdaQueryWrapper<SysUserAssignmentEntity>()
+                    .select(SysUserAssignmentEntity::getUserId)
+                    .eq(SysUserAssignmentEntity::getTenantId, tenantId);
+            if (selfOnlyUserId != null) {
+                assignWrapper.eq(SysUserAssignmentEntity::getUserId, selfOnlyUserId);
+            }
+            if (effectiveOrgIds != null) {
+                assignWrapper.in(SysUserAssignmentEntity::getOrgId, effectiveOrgIds);
+            }
+            if (normalizedRole != null) {
+                assignWrapper.eq(SysUserAssignmentEntity::getRoleCode, normalizedRole);
+            }
+            Set<UUID> matchedUserIds = userAssignmentMapper.selectList(assignWrapper).stream()
                     .map(SysUserAssignmentEntity::getUserId)
                     .collect(Collectors.toSet());
-            allowedUserIds = intersectUserIds(allowedUserIds, roleUserIds);
-            if (allowedUserIds.isEmpty()) {
+            if (matchedUserIds.isEmpty()) {
                 return PageResult.empty(safePageNum, safePageSize);
             }
+            allowedUserIds = matchedUserIds;
+        } else if (selfOnlyUserId != null) {
+            allowedUserIds = Set.of(selfOnlyUserId);
         }
 
         LambdaQueryWrapper<SysUserEntity> wrapper = new LambdaQueryWrapper<SysUserEntity>()
@@ -788,22 +798,6 @@ public class SystemUserServiceImpl implements SystemUserService {
             ));
         }
         return map;
-    }
-
-    /**
-     * 对已有用户 ID 集合与新筛选集合求交集。
-     *
-     * @param existing 已有候选集（为空表示尚未收缩）
-     * @param incoming 新增筛选集
-     * @return 交集结果
-     */
-    private Set<UUID> intersectUserIds(Set<UUID> existing, Set<UUID> incoming) {
-        if (existing == null) {
-            return incoming;
-        }
-        Set<UUID> result = new HashSet<>(existing);
-        result.retainAll(incoming);
-        return result;
     }
 
     /**

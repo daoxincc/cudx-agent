@@ -7,6 +7,7 @@ import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.common.i18n.CudxLocaleSupport;
+import com.cudx.cloud.common.mybatis.handler.PostgresJsonbTypeHandler;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -52,6 +53,8 @@ public class SystemMenuServiceImpl implements SystemMenuService {
     private static final String IFRAME_COMPONENT = "IframeView";
     private static final String CORE_SYSTEM_MENU_CODE = "menu:system";
     private static final String CORE_MENUS_MENU_CODE = "menu:system:menus";
+    private static final String JSONB_TYPE_HANDLER_MAPPING =
+            "typeHandler=" + PostgresJsonbTypeHandler.class.getName();
 
     private final SysPermissionMapper permissionMapper;
     private final SysRolePermissionMapper rolePermissionMapper;
@@ -309,7 +312,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
                 new LambdaUpdateWrapper<SysPermissionEntity>()
                         .eq(SysPermissionEntity::getId, id)
                         .set(SysPermissionEntity::getPermName, permName.trim())
-                        .set(SysPermissionEntity::getI18nLabels, JsonSupport.toJson(objectMapper, cleanI18n, "{}"))
+                        .set(SysPermissionEntity::getI18nLabels, JsonSupport.toJson(objectMapper, cleanI18n, "{}"), JSONB_TYPE_HANDLER_MAPPING)
                         .set(SysPermissionEntity::getPermType, permType)
                         .set(SysPermissionEntity::getParentCode, pCode)
                         .set(SysPermissionEntity::getRoutePath, resolvedLink.routePath())

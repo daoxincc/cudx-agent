@@ -399,6 +399,9 @@ public class WorkflowTaskActionSupport {
                         .set(WfTaskEntity::getHandledAt, now)
         );
         finishNodeExecution(task.getNodeExecutionId(), "RETURNED", now);
+        // 关闭同实例下其它尚未完结的并行审批或汇聚网关执行记录，避免跨轮次残留 WAITING / WAITING_JOIN
+        cancelOtherActiveExecutions(instance.getId(), task.getNodeExecutionId(), now);
+        clearJoinVariables(instance, graph, now);
 
         if (WorkflowNodeType.START.name().equalsIgnoreCase(targetNode.type())) {
             createStarterResubmitTask(instance, targetNode, user, comment);
@@ -530,6 +533,44 @@ public class WorkflowTaskActionSupport {
                 exec.setDurationMs(Math.max(0L, now.toInstant().toEpochMilli() - exec.getStartedAt().toInstant().toEpochMilli()));
             }
             nodeExecutionMapper.updateById(exec);
+        }
+    }
+
+    private void cancelOtherActiveExecutions(UUID instanceId, UUID excludeExecutionId, OffsetDateTime now) {
+        LambdaUpdateWrapper<WfNodeExecutionEntity> wrapper = new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN"))
+                .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                .set(WfNodeExecutionEntity::getFinishedAt, now);
+        if (excludeExecutionId != null) {
+            wrapper.ne(WfNodeExecutionEntity::getId, excludeExecutionId);
+        }
+        nodeExecutionMapper.update(wrapper);
+    }
+
+    private void clearJoinVariables(WfInstanceEntity instance, WorkflowGraph graph, OffsetDateTime now) {
+        if (instance == null || graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
+            return;
+        }
+        Map<String, Object> variables = readJsonMap(instance.getVariables());
+        if (variables.isEmpty()) {
+            return;
+        }
+        boolean removed = false;
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
+                continue;
+            }
+            Object rawMode = node.safeConfig().get("mode");
+            if (rawMode != null && "JOIN".equalsIgnoreCase(String.valueOf(rawMode).trim())
+                    && variables.remove(node.id()) != null) {
+                removed = true;
+            }
+        }
+        if (removed) {
+            instance.setVariables(writeJsonSafe(variables));
+            instance.setUpdatedAt(now);
+            instanceMapper.updateById(instance);
         }
     }
 

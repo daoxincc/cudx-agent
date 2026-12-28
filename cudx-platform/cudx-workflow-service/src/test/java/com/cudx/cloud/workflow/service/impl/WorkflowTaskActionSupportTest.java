@@ -241,11 +241,58 @@ class WorkflowTaskActionSupportTest {
 
         assertEquals(WorkflowTaskStatus.REJECTED.name(), task.getStatus());
         verify(taskMapper).update(any());
+        verify(nodeExecutionMapper).update(any());
         verify(workflowEngine).pauseAtStartNode(eq(instance), any());
         ArgumentCaptor<WfTaskEntity> resubmitCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
         verify(taskMapper).insert(resubmitCaptor.capture());
         assertEquals(instance.getStarterId(), resubmitCaptor.getValue().getAssigneeId());
         assertEquals("start", resubmitCaptor.getValue().getNodeId());
+    }
+
+    @Test
+    @DisplayName("并行分支驳回至上游审批节点：关闭同实例残留 WAITING/WAITING_JOIN 执行记录并清理 JOIN 脏变量")
+    void returnTask_inParallelBranch_cancelsOtherActiveExecutionsAndClearsJoinVariables() {
+        UserContext approver = user("u-3", "wangwu", false);
+        WfTaskEntity task = buildTask("u-3", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        task.setNodeId("branch_b");
+        WfInstanceEntity instance = buildWaitingInstance(task.getInstanceId());
+        instance.setVariables(
+                "{\"start\":{\"amount\":\"50000\"},\"join_1\":{\"mode\":\"JOIN\",\"arrivedBranches\":1,\"requiredBranches\":2}}");
+
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("approve_head", WorkflowNodeType.APPROVAL.name(), "部门审批", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", WorkflowNodeType.PARALLEL.name(), "分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", WorkflowNodeType.APPROVAL.name(), "分支A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("branch_b", WorkflowNodeType.APPROVAL.name(), "分支B",
+                                Map.of(), Map.of("rejectStrategy", "USER_SELECT")),
+                        new WorkflowGraph.WorkflowNode("join_1", WorkflowNodeType.PARALLEL.name(), "汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "approve_head", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "approve_head", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "fork_1", "branch_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "branch_a", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "branch_b", "join_1", null, "")
+                )
+        );
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{}");
+
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        when(instanceMapper.selectById(instance.getId())).thenReturn(instance);
+        when(versionMapper.selectOne(any())).thenReturn(ver);
+        when(workflowEngine.parseGraph(any())).thenReturn(graph);
+
+        taskSupport.returnTask(approver, task.getId(), new ReturnTaskRequest("approve_head", "退回重审"));
+
+        verify(nodeExecutionMapper).update(any());
+        verify(workflowEngine).jumpToNode(eq(instance), eq(graph), eq("approve_head"));
+        assertEquals("{\"start\":{\"amount\":\"50000\"}}", instance.getVariables());
     }
 
     private void stubApprovalEnvironment(

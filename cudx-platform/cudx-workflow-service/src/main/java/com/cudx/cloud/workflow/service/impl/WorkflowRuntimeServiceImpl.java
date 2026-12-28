@@ -297,6 +297,13 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
                         .set(WfTaskEntity::getHandledAt, now)
         );
+        nodeExecutionMapper.update(
+                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN"))
+                        .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                        .set(WfNodeExecutionEntity::getFinishedAt, now)
+        );
 
         instance.setStatus(WorkflowInstanceStatus.CANCELLED.name());
         instance.setCurrentNodeIds("[]");

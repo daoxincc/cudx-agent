@@ -1,6 +1,7 @@
 package com.cudx.cloud.common.security;
 
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * 角色数据权限范围枚举（基于当前激活组织生效）。
@@ -38,19 +39,31 @@ public enum DataScopeType {
     }
 
     /**
-     * 安全解析字符串为 {@link DataScopeType}，非法或为空时默认降级为 {@link #SELF}（最小权限原则）。
+     * 安全解析字符串为 {@link DataScopeType}，非法或为空时默认降级为 {@link #SELF}（仅用于读取存量数据，遵循最小权限原则）。
      *
      * @param value 数据范围字符串
      * @return 解析后的枚举值
      */
     public static DataScopeType fromString(String value) {
+        return parseStrict(value).orElse(SELF);
+    }
+
+    /**
+     * 严格解析字符串为 {@link DataScopeType}（支持首尾空白裁剪与大小写不敏感），用于配置写入接口输入校验。
+     * <p>
+     * 缺失、空白或未知值均返回 {@link Optional#empty()}，不静默降级为 {@link #SELF}。
+     *
+     * @param value 数据范围字符串
+     * @return 合法枚举值，非法时返回空
+     */
+    public static Optional<DataScopeType> parseStrict(String value) {
         if (value == null || value.isBlank()) {
-            return SELF;
+            return Optional.empty();
         }
         try {
-            return DataScopeType.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            return Optional.of(DataScopeType.valueOf(value.trim().toUpperCase(Locale.ROOT)));
         } catch (IllegalArgumentException ex) {
-            return SELF;
+            return Optional.empty();
         }
     }
 }

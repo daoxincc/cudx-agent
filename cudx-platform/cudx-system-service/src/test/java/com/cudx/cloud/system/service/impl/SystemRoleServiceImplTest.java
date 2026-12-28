@@ -6,11 +6,14 @@ import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
 import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
 import com.cudx.cloud.system.entity.SysRoleSkillGrantEntity;
+import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.mapper.SysRoleMapper;
@@ -19,9 +22,11 @@ import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
 import com.cudx.cloud.system.mapper.SysRoleSkillGrantMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.service.RolePermissionCacheService;
+import com.cudx.cloud.system.service.SystemOrgService;
 import com.cudx.cloud.system.service.SystemRoleService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +36,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,6 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +69,8 @@ class SystemRoleServiceImplTest {
     private SysOrgMapper orgMapper;
     @Mock
     private RolePermissionCacheService cacheService;
+    @Mock
+    private SystemOrgService orgService;
 
     private SystemRoleServiceImpl service;
 
@@ -72,6 +82,7 @@ class SystemRoleServiceImplTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), SysRolePermissionEntity.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), SysRoleSkillGrantEntity.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), SysRoleOrgScopeEntity.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), SysUserAssignmentEntity.class);
     }
 
     @BeforeEach
@@ -79,6 +90,17 @@ class SystemRoleServiceImplTest {
         service = new SystemRoleServiceImpl(
                 roleMapper, userAssignmentMapper, rolePermissionMapper,
                 roleSkillGrantMapper, roleOrgScopeMapper, orgMapper, cacheService);
+        service.setOrgService(orgService);
+        UserContextHolder.set(new UserContext(
+                UUID.randomUUID().toString(), "admin", "default",
+                Set.of("ADMIN"), Set.of("sys:role:create", "sys:role:edit", "sys:role:auth"), true,
+                UUID.randomUUID().toString(), "HQ", DataScopeType.ALL, Set.of()
+        ));
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
     }
 
     @Test
@@ -192,6 +214,134 @@ class SystemRoleServiceImplTest {
         SystemRoleService.AllowedSkillsResult res = service.resolveAllowedSkills(List.of("admin,ops"));
         assertTrue(res.isAdmin());
         assertEquals(List.of("rag_search"), res.skillNames());
+    }
+
+    @Test
+    @DisplayName("角色范围配置严格校验输入：null/空白/未知值拒绝且不改动原配置，合法小写 SELF 与创建省略默认值均生效")
+    void roleDataScope_strictInputValidationPreservesExistingState() {
+        SysRoleEntity existingCustom = buildRole(UUID.randomUUID(), "CUSTOM_ROLE", false, "CUSTOM");
+        when(roleMapper.selectOne(any())).thenReturn(existingCustom);
+
+        for (String invalid : new String[]{null, "", "   ", "INVALID_SCOPE"}) {
+            clearInvocations(roleMapper, roleOrgScopeMapper);
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.updateRoleDataScope("CUSTOM_ROLE", invalid, List.of()));
+            assertEquals(400, ex.getCode());
+            assertEquals(SystemErrorCode.ROLE_DATA_SCOPE_INVALID.messageCode(), ex.getMessageCode());
+            verify(roleMapper, never()).update(any());
+            verify(roleOrgScopeMapper, never()).delete(any());
+            verify(roleOrgScopeMapper, never()).insert(any(SysRoleOrgScopeEntity.class));
+        }
+
+        // 显式提交合法小写带空白的 " self " 应成功更新为 SELF
+        when(cacheService.getPermissionsForRoles("default", List.of("CUSTOM_ROLE"))).thenReturn(List.of("menu:chat"));
+        when(roleSkillGrantMapper.selectList(any())).thenReturn(List.of());
+        SystemRoleService.RoleItem updatedToSelf = service.updateRoleDataScope("CUSTOM_ROLE", " self ", List.of());
+        assertEquals(DataScopeType.SELF.name(), updatedToSelf.dataScope());
+
+        // createRole 省略 dataScope(null) 保留默认 ORG_AND_CHILD，显式传入空白或未知值严格拒绝
+        when(roleMapper.selectCount(any())).thenReturn(0L);
+        SystemRoleService.RoleItem defaultCreated = service.createRole(
+                new SystemRoleService.CreateRoleCommand("NEW_DEF", "默认角色", "", null, null));
+        assertEquals(DataScopeType.ORG_AND_CHILD.name(), defaultCreated.dataScope());
+
+        for (String invalid : new String[]{"", "   ", "UNKNOWN"}) {
+            BusinessException ex = assertThrows(BusinessException.class, () -> service.createRole(
+                    new SystemRoleService.CreateRoleCommand("BAD_ROLE", "非法范围", "", invalid, null)));
+            assertEquals(400, ex.getCode());
+            assertEquals(SystemErrorCode.ROLE_DATA_SCOPE_INVALID.messageCode(), ex.getMessageCode());
+        }
+    }
+
+    @Test
+    @DisplayName("受限操作者配置角色数据权限须遵守与分配任职一致的授权上限，共享角色与超界组织变更均被拒绝且不写库")
+    void roleDataScope_enforcesOperatorScopeCeilingAndSharedRoleHolders() {
+        UUID orgA = UUID.randomUUID();
+        UUID orgA1 = UUID.randomUUID();
+        UUID orgB = UUID.randomUUID();
+        UUID orgB1 = UUID.randomUUID();
+        UUID operatorId = UUID.randomUUID();
+
+        // 操作者仅拥有 ORG_AND_CHILD(orgA -> [orgA, orgA1])
+        UserContextHolder.set(new UserContext(
+                operatorId.toString(), "dept_mgr", "default",
+                Set.of("DEPT_MGR"), Set.of("sys:role:create", "sys:role:edit"), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG_AND_CHILD, Set.of(orgA.toString(), orgA1.toString())
+        ));
+
+        SysRoleEntity sharedRole = buildRole(UUID.randomUUID(), "SHARED_ROLE", false, "ORG");
+        when(roleMapper.selectOne(any())).thenReturn(sharedRole);
+
+        // 1. 共享角色有持有人位于范围外组织 orgB -> 即使尝试改为 SELF 或 ORG 也拒绝且不写库
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(
+                assignment(orgA, "SHARED_ROLE"),
+                assignment(orgB, "SHARED_ROLE")
+        ));
+        clearInvocations(roleMapper, roleOrgScopeMapper);
+        BusinessException sharedEx = assertThrows(BusinessException.class,
+                () -> service.updateRoleDataScope("SHARED_ROLE", "ORG", List.of()));
+        assertEquals(403, sharedEx.getCode());
+        assertEquals(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN.messageCode(), sharedEx.getMessageCode());
+        verify(roleMapper, never()).update(any());
+        verify(roleOrgScopeMapper, never()).delete(any());
+
+        // 2. 持有人分属 orgA 与 orgA1，但 orgA1 子树包含未授权组织 orgB1 -> 设为 ORG_AND_CHILD 被拒绝且不写库
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(
+                assignment(orgA, "SHARED_ROLE"),
+                assignment(orgA1, "SHARED_ROLE")
+        ));
+        when(orgService.resolveOrgSubtreeIds("default", orgA)).thenReturn(List.of(orgA, orgA1));
+        when(orgService.resolveOrgSubtreeIds("default", orgA1)).thenReturn(List.of(orgA1, orgB1));
+        clearInvocations(roleMapper, roleOrgScopeMapper);
+        BusinessException subtreeEx = assertThrows(BusinessException.class,
+                () -> service.updateRoleDataScope("SHARED_ROLE", "ORG_AND_CHILD", List.of()));
+        assertEquals(403, subtreeEx.getCode());
+        assertEquals(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN.messageCode(), subtreeEx.getMessageCode());
+        verify(roleMapper, never()).update(any());
+
+        // 3. CUSTOM 集合部分超界 {orgA, orgB} -> 拒绝且不写库
+        SysOrgEntity activeA = activeOrg(orgA);
+        SysOrgEntity activeB = activeOrg(orgB);
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(activeA, activeB));
+        clearInvocations(roleMapper, roleOrgScopeMapper);
+        BusinessException customOverlapEx = assertThrows(BusinessException.class,
+                () -> service.updateRoleDataScope("SHARED_ROLE", "CUSTOM", List.of(orgA, orgB)));
+        assertEquals(403, customOverlapEx.getCode());
+        assertEquals(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN.messageCode(), customOverlapEx.getMessageCode());
+        verify(roleMapper, never()).update(any());
+        verify(roleOrgScopeMapper, never()).delete(any());
+
+        // 4. 合法授权范围内修改：CUSTOM({orgA1}) 属于 [orgA, orgA1] 子集且持有人均在范围内 -> 允许
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(activeOrg(orgA1)));
+        when(cacheService.getPermissionsForRoles("default", List.of("SHARED_ROLE"))).thenReturn(List.of("menu:chat"));
+        when(roleSkillGrantMapper.selectList(any())).thenReturn(List.of());
+        SystemRoleService.RoleItem ok = service.updateRoleDataScope("SHARED_ROLE", "CUSTOM", List.of(orgA1));
+        assertEquals(DataScopeType.CUSTOM.name(), ok.dataScope());
+        assertEquals(List.of(orgA1), ok.customOrgIds());
+
+        // 5. 创建角色同样不得超出操作者上限（尝试创建 ALL 拒绝）
+        when(roleMapper.selectCount(any())).thenReturn(0L);
+        BusinessException createAllEx = assertThrows(BusinessException.class, () -> service.createRole(
+                new SystemRoleService.CreateRoleCommand("OVER_ALL", "越权全局", "", "ALL", null)));
+        assertEquals(403, createAllEx.getCode());
+        assertEquals(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN.messageCode(), createAllEx.getMessageCode());
+    }
+
+    private SysUserAssignmentEntity assignment(UUID orgId, String roleCode) {
+        SysUserAssignmentEntity a = new SysUserAssignmentEntity();
+        a.setTenantId("default");
+        a.setOrgId(orgId);
+        a.setRoleCode(roleCode);
+        a.setStatus(EnableStatus.ACTIVE.name());
+        return a;
+    }
+
+    private SysOrgEntity activeOrg(UUID id) {
+        SysOrgEntity org = new SysOrgEntity();
+        org.setId(id);
+        org.setTenantId("default");
+        org.setStatus(EnableStatus.ACTIVE.name());
+        return org;
     }
 
     private SysRoleEntity buildRole(UUID id, String code, boolean admin, String dataScope) {

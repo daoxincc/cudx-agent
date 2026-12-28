@@ -731,7 +731,15 @@ public class SystemAuthServiceImpl implements SystemAuthService {
                 }
             }
         }
-        if (bestScope == DataScopeType.SELF || allowedOrgs.isEmpty()) {
+        if (bestScope == DataScopeType.SELF) {
+            return new ResolvedDataScope(DataScopeType.SELF, List.of());
+        }
+        if (allowedOrgs.isEmpty()) {
+            // 纯 CUSTOM 角色的所有自定义组织均停用时保留 CUSTOM + 空集合（不降级为 SELF），
+            // 确保列表/单条访问仍允许既有规则下的本人记录，同时拒绝依赖该空集合的组织管理
+            if (bestScope == DataScopeType.CUSTOM) {
+                return new ResolvedDataScope(DataScopeType.CUSTOM, List.of());
+            }
             return new ResolvedDataScope(DataScopeType.SELF, List.of());
         }
         return new ResolvedDataScope(bestScope, new ArrayList<>(allowedOrgs));

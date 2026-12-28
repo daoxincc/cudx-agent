@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -25,6 +26,7 @@ import com.cudx.cloud.system.mapper.SysRoleSkillGrantMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.service.AuthScopeCacheService;
 import com.cudx.cloud.system.service.RolePermissionCacheService;
+import com.cudx.cloud.system.service.SystemOrgService;
 import com.cudx.cloud.system.service.SystemRoleService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -58,6 +60,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     private final SysOrgMapper orgMapper;
     private final RolePermissionCacheService rolePermissionCacheService;
     private AuthScopeCacheService authScopeCacheService;
+    private SystemOrgService orgService;
 
     /**
      * 构造方法，注入角色、组织机构、角色授权关联访问组件与权限缓存服务。
@@ -112,6 +115,16 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     @Autowired(required = false)
     public void setAuthScopeCacheService(AuthScopeCacheService authScopeCacheService) {
         this.authScopeCacheService = authScopeCacheService;
+    }
+
+    /**
+     * 可选注入组织机构服务，用于在校验 {@code ORG_AND_CHILD} 角色配置上限时展开组织子树。
+     *
+     * @param orgService 组织机构服务
+     */
+    @Autowired(required = false)
+    public void setOrgService(SystemOrgService orgService) {
+        this.orgService = orgService;
     }
 
     /**
@@ -213,9 +226,12 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             throw BusinessException.of(SystemErrorCode.ROLE_CODE_EXISTS, roleCode);
         }
 
-        DataScopeType scope = (cmd.dataScope() != null && !cmd.dataScope().isBlank())
-                ? DataScopeType.fromString(cmd.dataScope())
-                : DataScopeType.ORG_AND_CHILD;
+        UserContext ctx = requireAuthenticatedUser();
+        DataScopeType scope = (cmd.dataScope() == null)
+                ? DataScopeType.ORG_AND_CHILD
+                : parseDataScopeStrict(cmd.dataScope());
+        Set<UUID> validatedCustomOrgs = validateAndDeduplicateCustomOrgs(tenantId, scope, cmd.customOrgIds());
+        assertCanConfigureRoleDataScope(new RoleScopeConfigCheck(ctx, tenantId, null, scope, validatedCustomOrgs));
 
         OffsetDateTime now = OffsetDateTime.now();
         SysRoleEntity entity = new SysRoleEntity();
@@ -230,7 +246,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         entity.setUpdatedAt(now);
         roleMapper.insert(entity);
 
-        List<UUID> savedCustomOrgs = saveRoleCustomOrgs(roleCode, scope, cmd.customOrgIds(), now);
+        List<UUID> savedCustomOrgs = persistRoleCustomOrgs(roleCode, scope, validatedCustomOrgs, now);
 
         // 新建角色默认授予基础对话菜单权限，避免登录后空白
         SysRolePermissionEntity defaultPerm = new SysRolePermissionEntity();
@@ -266,6 +282,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RoleItem updateRoleDataScope(String rawRoleCode, String dataScope, List<UUID> customOrgIds) {
+        UserContext ctx = requireAuthenticatedUser();
         String tenantId = resolveCurrentTenantId();
         String roleCode = normalizeRoleCode(rawRoleCode);
         SysRoleEntity role = roleMapper.selectOne(
@@ -277,11 +294,14 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             // 角色不存在: {0}
             throw BusinessException.of(SystemErrorCode.ROLE_NOT_FOUND, roleCode);
         }
-        DataScopeType scope = DataScopeType.fromString(dataScope);
+        DataScopeType scope = parseDataScopeStrict(dataScope);
         if (Boolean.TRUE.equals(role.getAdmin()) && scope != DataScopeType.ALL) {
             // 内置系统管理员角色的数据权限必须保持为 ALL
             throw BusinessException.of(SystemErrorCode.ROLE_BUILTIN_ADMIN_SCOPE_LOCKED);
         }
+        Set<UUID> validatedCustomOrgs = validateAndDeduplicateCustomOrgs(tenantId, scope, customOrgIds);
+        assertCanConfigureRoleDataScope(new RoleScopeConfigCheck(ctx, tenantId, role, scope, validatedCustomOrgs));
+
         OffsetDateTime now = OffsetDateTime.now();
         roleMapper.update(
                 new LambdaUpdateWrapper<SysRoleEntity>()
@@ -289,7 +309,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
                         .set(SysRoleEntity::getDataScope, scope.name())
                         .set(SysRoleEntity::getUpdatedAt, now)
         );
-        List<UUID> savedCustomOrgs = saveRoleCustomOrgs(roleCode, scope, customOrgIds, now);
+        List<UUID> savedCustomOrgs = persistRoleCustomOrgs(roleCode, scope, validatedCustomOrgs, now);
         invalidateTenantAuthScope(tenantId);
         List<String> perms = resolvePermissionsForRoles(List.of(roleCode));
         List<String> skills = resolveAllowedSkills(List.of(roleCode)).skillNames();
@@ -568,38 +588,190 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         return new ArrayList<>(set);
     }
 
+    private record RoleScopeConfigCheck(
+            UserContext operator,
+            String tenantId,
+            SysRoleEntity existingRole,
+            DataScopeType targetScope,
+            Set<UUID> validatedCustomOrgs
+    ) {}
+
     /**
-     * 保存角色自定义数据权限组织列表（先清后插，仅 {@code CUSTOM} 范围保留记录并校验所选组织非空且处于启用状态）。
+     * 获取当前已认证操作人上下文，未认证时按 Fail-Closed 策略拒绝。
      *
-     * @param roleCode     角色编码
-     * @param scope        数据权限范围
-     * @param customOrgIds 自定义组织 ID 列表
-     * @param now          当前时间
+     * @return 当前用户上下文
+     */
+    private UserContext requireAuthenticatedUser() {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated()) {
+            // 未登录或身份凭证无效，请重新登录
+            throw BusinessException.of(CommonErrorCode.AUTH_UNAUTHENTICATED);
+        }
+        return ctx;
+    }
+
+    /**
+     * 严格解析角色数据权限配置输入，拒绝缺失、空白或未知值，避免静默降级覆盖原配置。
+     *
+     * @param rawDataScope 请求传入的数据权限字符串
+     * @return 合法的数据权限枚举
+     */
+    private DataScopeType parseDataScopeStrict(String rawDataScope) {
+        return DataScopeType.parseStrict(rawDataScope)
+                .orElseThrow(() -> {
+                    // 无效的数据权限范围，仅支持 ALL、ORG_AND_CHILD、CUSTOM、ORG、SELF
+                    return BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_INVALID);
+                });
+    }
+
+    /**
+     * 校验当前操作者是否有权配置目标角色的数据权限范围（与人员任职分配保持同一授权上限，
+     * 防止受限管理员借修改共享角色或超界自定义组织实现横向/垂直提权）。
+     *
+     * @param check 角色数据权限配置校验参数
+     */
+    private void assertCanConfigureRoleDataScope(RoleScopeConfigCheck check) {
+        UserContext ctx = check.operator();
+        SysRoleEntity existingRole = check.existingRole();
+        DataScopeType targetScope = check.targetScope();
+
+        if (existingRole != null && Boolean.TRUE.equals(existingRole.getAdmin()) && !ctx.admin()) {
+            // 无权配置超出自身数据权限范围或影响范围外组织的角色
+            throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+        }
+        if (ctx.canAccessAllOrgs()) {
+            return;
+        }
+        if (targetScope == DataScopeType.ALL) {
+            // 无权配置超出自身数据权限范围或影响范围外组织的角色
+            throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+        }
+
+        DataScopeType operatorScope = ctx.effectiveDataScope();
+        Set<UUID> operatorAllowedOrgs = ctx.allowedOrgUuids();
+        Set<UUID> holderOrgIds = existingRole != null
+                ? resolveActiveRoleHolderOrgIds(check.tenantId(), existingRole.getRoleCode())
+                : Set.of();
+
+        // 修改已有共享角色时，该角色所有现存有效持有人均须处于操作者可管组织集合内
+        if (!holderOrgIds.isEmpty() && !operatorAllowedOrgs.containsAll(holderOrgIds)) {
+            // 无权配置超出自身数据权限范围或影响范围外组织的角色
+            throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+        }
+
+        if (targetScope == DataScopeType.SELF) {
+            return;
+        }
+        if (operatorScope == DataScopeType.SELF || operatorAllowedOrgs.isEmpty()) {
+            // 无权配置超出自身数据权限范围或影响范围外组织的角色
+            throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+        }
+        if (targetScope == DataScopeType.CUSTOM) {
+            if (check.validatedCustomOrgs().isEmpty()
+                    || !operatorAllowedOrgs.containsAll(check.validatedCustomOrgs())) {
+                // 无权配置超出自身数据权限范围或影响范围外组织的角色
+                throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+            }
+            return;
+        }
+        if (targetScope == DataScopeType.ORG_AND_CHILD) {
+            if (orgService == null) {
+                // 无权配置超出自身数据权限范围或影响范围外组织的角色
+                throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+            }
+            Set<UUID> orgsToCheck = new LinkedHashSet<>(holderOrgIds);
+            if (orgsToCheck.isEmpty() && ctx.activeOrgUuid() != null) {
+                orgsToCheck.add(ctx.activeOrgUuid());
+            }
+            if (orgsToCheck.isEmpty()) {
+                // 无权配置超出自身数据权限范围或影响范围外组织的角色
+                throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+            }
+            for (UUID targetOrgId : orgsToCheck) {
+                List<UUID> subtree = orgService.resolveOrgSubtreeIds(check.tenantId(), targetOrgId);
+                if (subtree == null || subtree.isEmpty() || !operatorAllowedOrgs.containsAll(subtree)) {
+                    // 无权配置超出自身数据权限范围或影响范围外组织的角色
+                    throw BusinessException.of(SystemErrorCode.ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN);
+                }
+            }
+        }
+    }
+
+    /**
+     * 查询指定角色在当前租户下所有有效任职涉及的去重组织 ID 集合。
+     *
+     * @param tenantId 当前租户 ID
+     * @param roleCode 角色编码
+     * @return 受影响的任职组织 ID 集合
+     */
+    private Set<UUID> resolveActiveRoleHolderOrgIds(String tenantId, String roleCode) {
+        List<SysUserAssignmentEntity> assignments = userAssignmentMapper.selectList(
+                new LambdaQueryWrapper<SysUserAssignmentEntity>()
+                        .select(SysUserAssignmentEntity::getOrgId)
+                        .eq(SysUserAssignmentEntity::getTenantId, tenantId)
+                        .eq(SysUserAssignmentEntity::getRoleCode, roleCode)
+                        .eq(SysUserAssignmentEntity::getStatus, EnableStatus.ACTIVE.name())
+        );
+        if (assignments == null || assignments.isEmpty()) {
+            return Set.of();
+        }
+        Set<UUID> orgIds = new LinkedHashSet<>();
+        for (SysUserAssignmentEntity a : assignments) {
+            if (a != null && a.getOrgId() != null) {
+                orgIds.add(a.getOrgId());
+            }
+        }
+        return orgIds;
+    }
+
+    /**
+     * 校验并去重自定义数据权限组织集合（仅 {@code CUSTOM} 范围要求非空且所有组织在当前租户下启用）。
+     *
+     * @param tenantId     当前租户 ID
+     * @param scope        目标数据权限范围
+     * @param customOrgIds 原始自定义组织 ID 列表
+     * @return 去重校验后的组织 ID 集合
+     */
+    private Set<UUID> validateAndDeduplicateCustomOrgs(
+            String tenantId,
+            DataScopeType scope,
+            List<UUID> customOrgIds
+    ) {
+        if (scope != DataScopeType.CUSTOM) {
+            return Set.of();
+        }
+        LinkedHashSet<UUID> dedup = new LinkedHashSet<>();
+        if (customOrgIds != null) {
+            for (UUID orgId : customOrgIds) {
+                if (orgId != null) {
+                    dedup.add(orgId);
+                }
+            }
+        }
+        if (dedup.isEmpty()) {
+            // 自定义数据权限至少需要选择一个组织机构
+            throw BusinessException.of(SystemErrorCode.ROLE_CUSTOM_ORGS_REQUIRED);
+        }
+        validateActiveCustomOrgs(tenantId, dedup);
+        return dedup;
+    }
+
+    /**
+     * 持久化角色自定义数据权限组织列表（先清后插，仅 {@code CUSTOM} 范围写入明细）。
+     *
+     * @param roleCode            角色编码
+     * @param scope               数据权限范围
+     * @param validatedCustomOrgs 已校验的去重组织 ID 集合
+     * @param now                 当前时间
      * @return 实际保存的去重组织 ID 列表
      */
-    private List<UUID> saveRoleCustomOrgs(
+    private List<UUID> persistRoleCustomOrgs(
             String roleCode,
             DataScopeType scope,
-            List<UUID> customOrgIds,
+            Set<UUID> validatedCustomOrgs,
             OffsetDateTime now
     ) {
         String tenantId = resolveCurrentTenantId();
-        LinkedHashSet<UUID> dedup = new LinkedHashSet<>();
-        if (scope == DataScopeType.CUSTOM) {
-            if (customOrgIds != null) {
-                for (UUID orgId : customOrgIds) {
-                    if (orgId != null) {
-                        dedup.add(orgId);
-                    }
-                }
-            }
-            if (dedup.isEmpty()) {
-                // 自定义数据权限至少需要选择一个组织机构
-                throw BusinessException.of(SystemErrorCode.ROLE_CUSTOM_ORGS_REQUIRED);
-            }
-            validateActiveCustomOrgs(tenantId, dedup);
-        }
-
         roleOrgScopeMapper.delete(
                 new LambdaQueryWrapper<SysRoleOrgScopeEntity>()
                         .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
@@ -608,7 +780,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         if (scope != DataScopeType.CUSTOM) {
             return List.of();
         }
-        for (UUID orgId : dedup) {
+        for (UUID orgId : validatedCustomOrgs) {
             SysRoleOrgScopeEntity sc = new SysRoleOrgScopeEntity();
             sc.setId(UuidV7Util.nextId());
             sc.setTenantId(tenantId);
@@ -617,7 +789,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             sc.setCreatedAt(now);
             roleOrgScopeMapper.insert(sc);
         }
-        return new ArrayList<>(dedup);
+        return new ArrayList<>(validatedCustomOrgs);
     }
 
     /**

@@ -49,6 +49,8 @@ public enum SystemErrorCode implements ErrorCode {
     ROLE_BUILTIN_ADMIN_DELETE_FORBIDDEN(400, "system.role.builtin_admin_delete_forbidden", "内置系统管理员角色不可删除"),
     ROLE_CUSTOM_ORGS_REQUIRED(400, "system.role.custom_orgs_required", "自定义数据权限至少需要选择一个组织机构"),
     ROLE_CUSTOM_ORG_INVALID(400, "system.role.custom_org_invalid", "所选自定义组织不存在或已停用"),
+    ROLE_DATA_SCOPE_INVALID(400, "system.role.data_scope_invalid", "无效的数据权限范围，仅支持 ALL、ORG_AND_CHILD、CUSTOM、ORG、SELF"),
+    ROLE_DATA_SCOPE_ESCALATION_FORBIDDEN(403, "system.role.data_scope_escalation_forbidden", "无权配置超出自身数据权限范围或影响范围外组织的角色"),
 
     // ===== 菜单与权限管理 =====
     MENU_PERM_TYPE_INVALID(400, "system.menu.perm_type_invalid", "仅支持 DIR（目录）、MENU（菜单）、BUTTON（按钮）类型"),

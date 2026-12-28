@@ -8,6 +8,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
@@ -44,6 +45,8 @@ public class WorkflowEngine {
     private static final String STATUS_RUNNING = "RUNNING";
     private static final String STATUS_WAITING = "WAITING";
     private static final String STATUS_WAITING_JOIN = "WAITING_JOIN";
+    private static final String JSONB_TYPE_HANDLER_MAPPING =
+            "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
     private static final String STATUS_COMPLETED = "COMPLETED";
     private static final String STATUS_FAILED = "FAILED";
     private static final String PARALLEL_MODE_JOIN = "JOIN";
@@ -153,7 +156,7 @@ public class WorkflowEngine {
         nodeExecutionMapper.insert(execution);
 
         instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
-        instance.setErrorMessage("");
+        instance.setErrorMessage(null);
         instance.setFinishedAt(null);
         instance.setCurrentNodeIds(writeJsonSafe(List.of(startNode.id())));
         instance.setUpdatedAt(now);
@@ -169,8 +172,9 @@ public class WorkflowEngine {
      * @param targetNodeId 目标节点 ID
      */
     public void jumpToNode(WfInstanceEntity instance, WorkflowGraph graph, String targetNodeId) {
+        clearJoinVariables(instance, graph);
         instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
-        instance.setErrorMessage("");
+        instance.setErrorMessage(null);
         instance.setFinishedAt(null);
         instance.setCurrentNodeIds("[]");
         instance.setUpdatedAt(OffsetDateTime.now());
@@ -179,6 +183,37 @@ public class WorkflowEngine {
         Deque<String> queue = new ArrayDeque<>();
         queue.add(targetNodeId);
         advance(instance, graph, queue, new LinkedHashSet<>());
+    }
+
+    private void clearJoinVariables(WfInstanceEntity instance, WorkflowGraph graph) {
+        if (instance == null || graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
+            return;
+        }
+        Map<String, Object> variables = readVariables(instance.getVariables());
+        if (variables.isEmpty()) {
+            return;
+        }
+        boolean removed = false;
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (isParallelJoinNode(node, parseNodeTypeOrNull(node != null ? node.type() : null))
+                    && variables.remove(node.id()) != null) {
+                removed = true;
+            }
+        }
+        if (removed) {
+            instance.setVariables(writeJsonSafe(variables));
+        }
+    }
+
+    private WorkflowNodeType parseNodeTypeOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return WorkflowNodeType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     private void advance(WfInstanceEntity instance, WorkflowGraph graph, Deque<String> queue) {
@@ -370,8 +405,8 @@ public class WorkflowEngine {
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, execution.getId())
                         .set(WfNodeExecutionEntity::getStatus, execution.getStatus())
-                        .set(WfNodeExecutionEntity::getOutputData, execution.getOutputData())
-                        .set(WfNodeExecutionEntity::getTokenUsage, execution.getTokenUsage())
+                        .set(WfNodeExecutionEntity::getOutputData, execution.getOutputData(), JSONB_TYPE_HANDLER_MAPPING)
+                        .set(WfNodeExecutionEntity::getTokenUsage, execution.getTokenUsage(), JSONB_TYPE_HANDLER_MAPPING)
                         .set(WfNodeExecutionEntity::getDurationMs, execution.getDurationMs())
                         .set(WfNodeExecutionEntity::getErrorMessage, execution.getErrorMessage())
                         .set(WfNodeExecutionEntity::getFinishedAt, execution.getFinishedAt())
