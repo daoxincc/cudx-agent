@@ -46,6 +46,12 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
   - 资源文件分层自治：公共/框架/网关词条放 `cudx-common/src/main/resources/i18n/cudx-common-messages_{zh_CN,en_US}.properties`（`common.*`），各微服务业务词条放各自 `src/main/resources/i18n/messages_{zh_CN,en_US}.properties`（`<module>.*`），**严禁**把业务词条堆入 `cudx-common`；跨服务 `@HttpExchange` 自动透传 `Accept-Language`；每个 `*ErrorCode` 枚举须配套单测校验中英文译文完整非空；
   - **可读性注释**：调用 `BusinessException.of(...)` / `*Key(...)` 或在校验注解中使用 `{<module>.<domain>.<reason>}` 等国际化消息键时，必须在调用行上方添加一行 `// <中文文案>` 注释，方便开发人员直接阅读含义。
 - **内部跨服务调用与能力发现**：抽离至域内 `cudx-*-api`（`com.cudx.cloud.api.<service>.client` + `@HttpExchange`），由 `cudx-common` 自动扫描注入，禁止手写内部服务的 `RestClient` 样板代码（调用外部动态地址服务除外）；调度/编排服务严禁向全量微服务盲目发探测请求，必须通过 `EnvironmentPostProcessor` 注入服务元数据并在调用前过滤。
-- **多租户、数据权限与缓存**：业务读写必须强制绑定 `UserContextHolder.get().tenantId()` 与 `DataScopeType` 过滤，严禁信任前端传入的身份参数；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设置合理 TTL，禁止生产使用 `KEYS *`。
-- **鉴权、安全与审计**：受控接口标注 `@RequirePermission`；内部回调路径须配置到网关 `blocked-internal-paths`；有状态表单登录必须保留 CSRF 防护（禁止全局 `csrf().disable()`）；正则防 ReDoS 且 Unicode 场景加 `Pattern.UNICODE_CASE`；动态表名/列名须白名单校验；关键数据变更接入 `AuditReporter.recordDataChange`（或 `@DataChangeAudit`）；Controller 标注 `@Tag`、`@Operation`；核心逻辑补齐无外部依赖的 JUnit 5 单元测试。
+- **多租户、数据权限与缓存**：业务读写必须强制绑定 `UserContextHolder.get().tenantId()` 与 `DataScopeType` 过滤，严禁信任前端传入的身份参数；配置写入口（新建/修改角色或权限范围）必须做严格输入校验（如 `DataScopeType.parseStrict`）与操作者授权上限校验（覆盖 `ALL`/`ORG_AND_CHILD`/`CUSTOM` 及共享角色多组织持有人），严禁把读路径宽松降级复用到写路径，也严禁在自定义组织全部失效时反向降级扩大权限（如把空 `CUSTOM` 降级为 `SELF`）；Redis Key 统一 `cudx:<module>:<domain>:<tenantId>:<id>` 且设置合理 TTL，禁止生产使用 `KEYS *`。
+- **鉴权、安全与审计**：受控接口标注 `@RequirePermission`；内部回调路径须配置到网关 `blocked-internal-paths`；有状态表单登录必须保留 CSRF 防护（禁止全局 `csrf().disable()`）；正则防 ReDoS 且 Unicode 场景加 `Pattern.UNICODE_CASE`；动态表名/列名须白名单校验；关键数据变更接入 `AuditReporter.recordDataChange`（或 `@DataChangeAudit`）；Controller 标注 `@Tag`、`@Operation`。
 - **日志配置**：每个微服务独立维护 `logback-spring.xml`（禁止 `scan="true"`），`%tid` 使用 `CudxTraceIdConverter`。
+
+## 5. 测试质量、配置绑定与安全对抗验证
+- **禁止“自证式”宽松 Mock**：涉及权限过滤、数据范围校验、状态机流转、并发控制的单元测试，严禁仅靠 `any(LambdaQueryWrapper.class)` + 顺序 `thenReturn(...)` 凑绿灯；Mock 必须按实际入参断言或分派，并在异常分支显式验证 `messageCode` 及关键写操作 `never()` 未被触发。
+- **高风险逻辑必须补充对抗性反例**：围绕核心安全不变量构造负面/边界用例，重点覆盖：同用户多组织多角色（校验筛选条件与返回明细使用同一组织边界）、跨租户/越权提权（新建与更新等价入口、共享角色多组织持有人）、非法/空白配置输入、`CUSTOM` 组织全部停用等空集合边界、并发回退与重跑状态隔离。
+- **真实配置绑定测试**：凡涉及 `application.yml` 默认值、环境变量占位符（注意 `${ENV:}` 与 `${ENV:true}` 对包装类型 `Boolean == null` 回退逻辑的差异）与 `@ConfigurationProperties` 回退链的开关，必须加载真实 `classpath:application.yml` 做 Spring 属性绑定测试，禁止仅靠 `new Properties()` 替代。
+- **真实 PostgreSQL 集成测试**：凡涉及 MyBatis-Plus 租户/数据权限拦截器、多表组合查询、`JSONB` 读写或事务回滚的关键链路，必须配套真实 PostgreSQL 集成测试（支持通过 `-Dcudx.pg.test.url` 或 Testcontainers 运行，并在独立 Schema/专属测试租户内自清理，零污染开发库）。
