@@ -164,5 +164,20 @@ class DataScopeValidatorTest {
         BusinessException scopeForbidden = assertThrows(BusinessException.class,
                 () -> DataScopeValidator.resolveWritableOrgId(foreignOrg));
         assertEquals(403, scopeForbidden.getCode());
+
+        // CUSTOM 未包含当前激活组织：业务创建（null 与显式 activeOrg）保持一致放行，组织管理 assertManageableOrg 严格拒绝
+        UserContextHolder.set(new UserContext(
+                "u-custom", "carol", "tenant-1",
+                Set.of("CUSTOM_ROLE"), Set.of(), false,
+                activeOrg.toString(), "DEPT_A", DataScopeType.CUSTOM,
+                Set.of(childOrg.toString())
+        ));
+        assertEquals(activeOrg, DataScopeValidator.resolveWritableOrgId(null));
+        assertEquals(activeOrg, DataScopeValidator.resolveWritableOrgId(activeOrg));
+        assertEquals(childOrg, DataScopeValidator.resolveWritableOrgId(childOrg));
+        assertDoesNotThrow(() -> DataScopeValidator.assertManageableOrg(childOrg));
+        BusinessException manageActiveDenied = assertThrows(BusinessException.class,
+                () -> DataScopeValidator.assertManageableOrg(activeOrg));
+        assertEquals(403, manageActiveDenied.getCode());
     }
 }

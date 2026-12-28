@@ -8,8 +8,10 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
-import org.apache.ibatis.type.ObjectTypeHandler;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import org.apache.ibatis.type.ObjectTypeHandler;
+import org.junit.jupiter.api.AfterEach;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
@@ -67,6 +69,12 @@ class WorkflowDefinitionServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new WorkflowDefinitionServiceImpl(definitionMapper, versionMapper, workflowEngine);
+        UserContextHolder.set(sampleUser());
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
     }
 
     @Test
@@ -99,7 +107,30 @@ class WorkflowDefinitionServiceImplTest {
         assertNotNull(created.getId());
         assertEquals("HYBRID", created.getCategory());
         assertEquals("DRAFT", created.getStatus());
+        assertEquals(user.userId(), created.getCreatedBy());
         verify(definitionMapper).insert(created);
+    }
+
+    @Test
+    void pageDefinitionsAndGetById_failClosedWithoutAuthenticatedContext() {
+        UserContextHolder.clear();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity entity = new WfDefinitionEntity();
+        entity.setId(id);
+        entity.setTenantId("tenant-1");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(entity);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.getById("tenant-1", id));
+        assertEquals(401, ex.getCode());
+
+        Page<WfDefinitionEntity> emptyPage = new Page<>(1, 10);
+        emptyPage.setRecords(List.of());
+        when(definitionMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<?> wrapper = inv.getArgument(1);
+            org.junit.jupiter.api.Assertions.assertTrue(wrapper.getSqlSegment().contains("1 = 0"));
+            return emptyPage;
+        });
+        assertEquals(0, service.pageDefinitions("tenant-1", new WorkflowPageQuery(null, null, 1, 10)).records().size());
     }
 
     @Test

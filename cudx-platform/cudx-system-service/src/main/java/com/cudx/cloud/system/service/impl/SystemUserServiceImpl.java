@@ -19,10 +19,12 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.system.dto.UserPageQuery;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
+import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
 import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.entity.SysUserEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.mapper.SysRoleMapper;
+import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.mapper.SysUserMapper;
 import com.cudx.cloud.system.security.PasswordHashUtil;
@@ -37,9 +39,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -66,6 +70,7 @@ public class SystemUserServiceImpl implements SystemUserService {
     private final SystemRoleService roleService;
     private final SystemOrgService orgService;
     private AuthScopeCacheService authScopeCacheService;
+    private SysRoleOrgScopeMapper roleOrgScopeMapper;
 
     /**
      * 构造方法，注入用户、任职、组织、角色数据访问组件与关联领域服务。
@@ -104,6 +109,16 @@ public class SystemUserServiceImpl implements SystemUserService {
     @Autowired(required = false)
     public void setAuthScopeCacheService(AuthScopeCacheService authScopeCacheService) {
         this.authScopeCacheService = authScopeCacheService;
+    }
+
+    /**
+     * 可选注入角色自定义组织范围数据访问接口，用于在委派 CUSTOM 角色时校验实际生效组织集合包含关系。
+     *
+     * @param roleOrgScopeMapper 角色自定义组织范围 Mapper
+     */
+    @Autowired(required = false)
+    public void setRoleOrgScopeMapper(SysRoleOrgScopeMapper roleOrgScopeMapper) {
+        this.roleOrgScopeMapper = roleOrgScopeMapper;
     }
 
     /**
@@ -544,12 +559,11 @@ public class SystemUserServiceImpl implements SystemUserService {
             if (!newlyCreated) {
                 invalidateUserAuthScope(tenantId, userId);
             }
-            return buildAssignmentItemMap(preservedOutOfScope).getOrDefault(userId, List.of());
+            return List.of();
         }
 
-        // 规范化与去重 (orgId, roleCode)，同时强制校验可写组织边界与防垂直提权
+        // 规范化与去重 (orgId, roleCode)，同时强制校验可写组织边界与防越权委派
         Map<String, UserAssignmentCommand> dedup = new LinkedHashMap<>();
-        Set<String> targetRoleCodes = new HashSet<>();
         UUID primaryOrgId = null;
         boolean hasAdminRole = preservedOutOfScope.stream()
                 .anyMatch(r -> BuiltInRoleConstants.ROLE_ADMIN.equalsIgnoreCase(r.getRoleCode()));
@@ -561,8 +575,7 @@ public class SystemUserServiceImpl implements SystemUserService {
             String roleCode = roleService.normalizeRoleCode(item.roleCode());
             roleService.ensureRoleExists(roleCode);
             ensureOrgExists(item.orgId());
-            DataScopeValidator.resolveWritableOrgId(item.orgId());
-            targetRoleCodes.add(roleCode);
+            DataScopeValidator.assertManageableOrg(item.orgId());
             if (BuiltInRoleConstants.ROLE_ADMIN.equals(roleCode)) {
                 hasAdminRole = true;
             }
@@ -577,7 +590,7 @@ public class SystemUserServiceImpl implements SystemUserService {
                     item.primary()
             ));
         }
-        assertCanAssignRoles(targetRoleCodes, ctx);
+        assertCanAssignRoles(dedup.values(), ctx);
         if (BuiltInRoleConstants.USERNAME_ADMIN.equalsIgnoreCase(existing.getUsername()) && !hasAdminRole) {
             // 内置系统管理员账号必须至少保留一条 ADMIN 角色任职
             throw BusinessException.of(SystemErrorCode.USER_BUILTIN_ADMIN_ROLE_REQUIRED);
@@ -635,7 +648,7 @@ public class SystemUserServiceImpl implements SystemUserService {
         if (!newlyCreated) {
             invalidateUserAuthScope(tenantId, userId);
         }
-        return buildAssignmentItemMap(effectiveAll).getOrDefault(userId, List.of());
+        return buildAssignmentItemMap(inserted).getOrDefault(userId, List.of());
     }
 
     /**
@@ -700,6 +713,12 @@ public class SystemUserServiceImpl implements SystemUserService {
                         .orderByDesc(SysUserAssignmentEntity::getPrimary)
                         .orderByAsc(SysUserAssignmentEntity::getCreatedAt)
         );
+        UserContext ctx = UserContextHolder.get();
+        if (ctx != null && ctx.isAuthenticated() && !ctx.canAccessAllOrgs()) {
+            assignmentRows = assignmentRows.stream()
+                    .filter(row -> canWriteOrg(row.getOrgId(), ctx))
+                    .toList();
+        }
         Map<UUID, List<UserAssignmentItem>> assignmentMap = buildAssignmentItemMap(assignmentRows);
 
         List<UserItem> result = new ArrayList<>(userEntities.size());
@@ -942,15 +961,19 @@ public class SystemUserServiceImpl implements SystemUserService {
     }
 
     /**
-     * 校验当前操作人是否有权授予目标角色集合（防非管理员垂直提权至管理员或更宽数据权限角色）。
+     * 校验当前操作人是否有权授予目标任职中的角色集合（基于目标组织与角色的实际生效组织集合校验子集包含关系，防横向/垂直提权）。
      *
-     * @param targetRoleCodes 目标角色编码集合
-     * @param ctx             当前操作人上下文
+     * @param targetAssignments 目标任职命令集合
+     * @param ctx               当前操作人上下文
      */
-    private void assertCanAssignRoles(Set<String> targetRoleCodes, UserContext ctx) {
-        if (ctx.admin() || targetRoleCodes == null || targetRoleCodes.isEmpty()) {
+    private void assertCanAssignRoles(Collection<UserAssignmentCommand> targetAssignments, UserContext ctx) {
+        if (ctx.admin() || targetAssignments == null || targetAssignments.isEmpty()) {
             return;
         }
+        Set<String> targetRoleCodes = targetAssignments.stream()
+                .map(UserAssignmentCommand::roleCode)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
         if (targetRoleCodes.stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase)) {
             // 无权授予管理员角色或超出自身数据权限范围的角色
             throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
@@ -961,18 +984,110 @@ public class SystemUserServiceImpl implements SystemUserService {
                         .eq(SysRoleEntity::getTenantId, tenantId)
                         .in(SysRoleEntity::getRoleCode, targetRoleCodes)
         );
-        int operatorPriority = ctx.effectiveDataScope().getPriority();
+        Map<String, SysRoleEntity> roleMap = new HashMap<>();
+        Set<String> customRoleCodes = new LinkedHashSet<>();
         for (SysRoleEntity role : roleEntities) {
             if (Boolean.TRUE.equals(role.getAdmin())) {
                 // 无权授予管理员角色或超出自身数据权限范围的角色
                 throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
             }
+            roleMap.put(role.getRoleCode(), role);
+            if (DataScopeType.fromString(role.getDataScope()) == DataScopeType.CUSTOM) {
+                customRoleCodes.add(role.getRoleCode());
+            }
+        }
+        if (ctx.canAccessAllOrgs()) {
+            return;
+        }
+
+        DataScopeType operatorScope = ctx.effectiveDataScope();
+        Set<UUID> operatorAllowedOrgs = ctx.allowedOrgUuids();
+        Map<String, Set<UUID>> customRoleOrgMap = resolveActiveCustomRoleOrgs(tenantId, customRoleCodes);
+        Map<UUID, List<UUID>> subtreeCache = new HashMap<>();
+
+        for (UserAssignmentCommand cmd : targetAssignments) {
+            SysRoleEntity role = roleMap.get(cmd.roleCode());
+            if (role == null) {
+                continue;
+            }
             DataScopeType roleScope = DataScopeType.fromString(role.getDataScope());
-            if (roleScope.getPriority() < operatorPriority) {
+            if (roleScope == DataScopeType.ALL) {
                 // 无权授予管理员角色或超出自身数据权限范围的角色
                 throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
             }
+            if (roleScope == DataScopeType.SELF) {
+                continue;
+            }
+            if (operatorScope == DataScopeType.SELF) {
+                // 无权授予管理员角色或超出自身数据权限范围的角色
+                throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
+            }
+            if (roleScope == DataScopeType.ORG) {
+                if (!operatorAllowedOrgs.contains(cmd.orgId())) {
+                    // 无权授予管理员角色或超出自身数据权限范围的角色
+                    throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
+                }
+            } else if (roleScope == DataScopeType.ORG_AND_CHILD) {
+                List<UUID> subtree = subtreeCache.computeIfAbsent(
+                        cmd.orgId(), oid -> orgService.resolveOrgSubtreeIds(tenantId, oid));
+                if (subtree == null || subtree.isEmpty() || !operatorAllowedOrgs.containsAll(subtree)) {
+                    // 无权授予管理员角色或超出自身数据权限范围的角色
+                    throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
+                }
+            } else if (roleScope == DataScopeType.CUSTOM) {
+                Set<UUID> customOrgs = customRoleOrgMap.getOrDefault(role.getRoleCode(), Set.of());
+                if (customOrgs.isEmpty() || !operatorAllowedOrgs.containsAll(customOrgs)) {
+                    // 无权授予管理员角色或超出自身数据权限范围的角色
+                    throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
+                }
+            }
         }
+    }
+
+    /**
+     * 批量解析自定义数据权限角色在当前租户下实际生效的启用组织 ID 集合。
+     *
+     * @param tenantId        租户 ID
+     * @param customRoleCodes 自定义范围角色编码集合
+     * @return 角色编码到有效启用组织 ID 集合的映射
+     */
+    private Map<String, Set<UUID>> resolveActiveCustomRoleOrgs(String tenantId, Set<String> customRoleCodes) {
+        if (customRoleCodes == null || customRoleCodes.isEmpty()) {
+            return Map.of();
+        }
+        if (roleOrgScopeMapper == null) {
+            // 无权授予管理员角色或超出自身数据权限范围的角色
+            throw BusinessException.of(SystemErrorCode.USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN);
+        }
+        List<SysRoleOrgScopeEntity> scopes = roleOrgScopeMapper.selectList(
+                new LambdaQueryWrapper<SysRoleOrgScopeEntity>()
+                        .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
+                        .in(SysRoleOrgScopeEntity::getRoleCode, customRoleCodes)
+        );
+        if (scopes == null || scopes.isEmpty()) {
+            return Map.of();
+        }
+        Set<UUID> rawOrgIds = scopes.stream()
+                .map(SysRoleOrgScopeEntity::getOrgId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<UUID> activeOrgIds = new HashSet<>();
+        if (!rawOrgIds.isEmpty()) {
+            for (SysOrgEntity org : orgMapper.selectBatchIds(rawOrgIds)) {
+                if (org != null
+                        && Objects.equals(tenantId, org.getTenantId())
+                        && EnableStatus.isActive(org.getStatus())) {
+                    activeOrgIds.add(org.getId());
+                }
+            }
+        }
+        Map<String, Set<UUID>> result = new HashMap<>();
+        for (SysRoleOrgScopeEntity sc : scopes) {
+            if (sc.getOrgId() != null && activeOrgIds.contains(sc.getOrgId())) {
+                result.computeIfAbsent(sc.getRoleCode(), k -> new LinkedHashSet<>()).add(sc.getOrgId());
+            }
+        }
+        return result;
     }
 
     /**

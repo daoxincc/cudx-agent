@@ -254,15 +254,16 @@ class GatewayAuthScopeResolverTest {
         assertNotNull(fallback);
         assertEquals(DataScopeType.ORG.name(), fallback.dataScope());
 
-        // 严格模式 failOpen=false 拒绝访问
+        // 严格模式 scopeRefreshFailOpen=false 独立生效（即使 sessionRedisFailOpen=true 也拒绝访问）
         OAuth2JwtProperties strictProps = new OAuth2JwtProperties();
         strictProps.setSystemScopeUri(scopeUri);
         strictProps.setDynamicScopeEnabled(true);
-        strictProps.setSessionRedisFailOpen(false);
+        strictProps.setSessionRedisFailOpen(true);
+        strictProps.setScopeRefreshFailOpen(false);
         GatewayAuthScopeResolver strictResolver = new GatewayAuthScopeResolver(
                 passthroughLb, redisTemplate, strictProps, objectMapper);
         assertNull(strictResolver.resolveLatestClaims(jwtClaims).block());
-        assertFalse(strictProps.isSessionRedisFailOpen());
+        assertFalse(strictProps.resolveScopeRefreshFailOpen());
     }
 
     private JwtTokenUtil.JwtClaims buildClaims(

@@ -15,10 +15,12 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.system.dto.UserPageQuery;
 import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
+import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
 import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.entity.SysUserEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.mapper.SysRoleMapper;
+import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.mapper.SysUserMapper;
 import com.cudx.cloud.system.service.SystemOrgService;
@@ -62,6 +64,8 @@ class SystemUserServiceImplTest {
     @Mock
     private SysRoleMapper roleMapper;
     @Mock
+    private SysRoleOrgScopeMapper roleOrgScopeMapper;
+    @Mock
     private UserNameCacheService userNameCacheService;
     @Mock
     private SystemRoleService roleService;
@@ -79,6 +83,7 @@ class SystemUserServiceImplTest {
         TableInfoHelper.initTableInfo(assistant, SysUserAssignmentEntity.class);
         TableInfoHelper.initTableInfo(assistant, SysOrgEntity.class);
         TableInfoHelper.initTableInfo(assistant, SysRoleEntity.class);
+        TableInfoHelper.initTableInfo(assistant, SysRoleOrgScopeEntity.class);
     }
 
     @BeforeEach
@@ -86,6 +91,7 @@ class SystemUserServiceImplTest {
         service = new SystemUserServiceImpl(
                 userMapper, userAssignmentMapper, orgMapper, roleMapper,
                 userNameCacheService, roleService, orgService);
+        service.setRoleOrgScopeMapper(roleOrgScopeMapper);
         orgId = UUID.randomUUID();
         userId = UUID.randomUUID();
         UserContextHolder.set(new UserContext(
@@ -352,6 +358,162 @@ class SystemUserServiceImplTest {
         assertEquals(403, deleteShared.getCode());
     }
 
+    @Test
+    @DisplayName("角色委派按实际生效组织集合校验子集包含关系，阻断 CUSTOM/ORG_AND_CHILD 横向越权")
+    void roleDelegation_validatesEffectiveOrgSubset() {
+        UUID orgA = UUID.randomUUID();
+        UUID orgA1 = UUID.randomUUID();
+        UUID orgB = UUID.randomUUID();
+        UUID mgrId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        SysUserEntity targetUser = buildUser(targetId, "alice_a", "员工", "", EnableStatus.ACTIVE.name());
+
+        when(userMapper.selectOne(any())).thenReturn(targetUser);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(buildAssignment(targetId, orgA, "USER", true)));
+        when(orgMapper.selectById(orgA)).thenReturn(buildOrg(orgA, "ORG_A", "部门A"));
+
+        // 1. 操作人持有 CUSTOM(orgA)，尝试授予 CUSTOM(orgB)（同优先级但不相交）-> 拒绝 403
+        UserContextHolder.set(new UserContext(
+                mgrId.toString(), "custom_mgr", "default",
+                Set.of("CUSTOM_A"), Set.of("sys:user:edit"), false,
+                orgA.toString(), "ORG_A", DataScopeType.CUSTOM, Set.of(orgA.toString())
+        ));
+        SysRoleEntity customRoleB = buildRole("CUSTOM_B", DataScopeType.CUSTOM, false);
+        when(roleService.normalizeRoleCode("CUSTOM_B")).thenReturn("CUSTOM_B");
+        when(roleMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of(customRoleB));
+        when(roleOrgScopeMapper.selectList(any())).thenReturn(List.of(buildRoleOrgScope("CUSTOM_B", orgB)));
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(buildOrg(orgB, "ORG_B", "部门B")));
+
+        BusinessException disjointCustom = assertThrows(BusinessException.class,
+                () -> service.updateUserAssignments(targetId,
+                        List.of(new SystemUserService.UserAssignmentCommand(orgA, "CUSTOM_B", "", true))));
+        assertEquals(403, disjointCustom.getCode());
+
+        // 2. 操作人持有 ORG_AND_CHILD(orgA -> [orgA, orgA1])，授予 CUSTOM(orgA, orgB)（部分相交）-> 拒绝 403
+        UserContextHolder.set(new UserContext(
+                mgrId.toString(), "tree_mgr", "default",
+                Set.of("TREE_MGR"), Set.of("sys:user:edit"), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG_AND_CHILD, Set.of(orgA.toString(), orgA1.toString())
+        ));
+        SysRoleEntity customRoleAB = buildRole("CUSTOM_AB", DataScopeType.CUSTOM, false);
+        when(roleService.normalizeRoleCode("CUSTOM_AB")).thenReturn("CUSTOM_AB");
+        when(roleMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of(customRoleAB));
+        when(roleOrgScopeMapper.selectList(any())).thenReturn(List.of(
+                buildRoleOrgScope("CUSTOM_AB", orgA),
+                buildRoleOrgScope("CUSTOM_AB", orgB)
+        ));
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(
+                buildOrg(orgA, "ORG_A", "部门A"),
+                buildOrg(orgB, "ORG_B", "部门B")
+        ));
+        BusinessException partialOverlap = assertThrows(BusinessException.class,
+                () -> service.updateUserAssignments(targetId,
+                        List.of(new SystemUserService.UserAssignmentCommand(orgA, "CUSTOM_AB", "", true))));
+        assertEquals(403, partialOverlap.getCode());
+
+        // 3. 操作人持有 ORG_AND_CHILD(orgA -> [orgA, orgA1])，授予 CUSTOM(orgA1)（真子集）-> 允许
+        SysRoleEntity customRoleA1 = buildRole("CUSTOM_A1", DataScopeType.CUSTOM, false);
+        when(roleService.normalizeRoleCode("CUSTOM_A1")).thenReturn("CUSTOM_A1");
+        when(roleMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of(customRoleA1)).thenReturn(List.of(customRoleA1));
+        when(roleOrgScopeMapper.selectList(any())).thenReturn(List.of(buildRoleOrgScope("CUSTOM_A1", orgA1)));
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(buildOrg(orgA1, "ORG_A1", "子部门A1")))
+                .thenReturn(List.of(buildOrg(orgA, "ORG_A", "部门A")));
+
+        List<SystemUserService.UserAssignmentItem> granted = service.updateUserAssignments(targetId,
+                List.of(new SystemUserService.UserAssignmentCommand(orgA, "CUSTOM_A1", "", true)));
+        assertEquals(1, granted.size());
+        assertEquals("CUSTOM_A1", granted.getFirst().roleCode());
+
+        // 4. 操作人持有 CUSTOM(orgA)，尝试授予 ORG_AND_CHILD（但 orgA 存在未授权子组织 orgA1）-> 拒绝 403
+        UserContextHolder.set(new UserContext(
+                mgrId.toString(), "custom_mgr", "default",
+                Set.of("CUSTOM_A"), Set.of("sys:user:edit"), false,
+                orgA.toString(), "ORG_A", DataScopeType.CUSTOM, Set.of(orgA.toString())
+        ));
+        SysRoleEntity subtreeRole = buildRole("DEPT_TREE", DataScopeType.ORG_AND_CHILD, false);
+        when(roleService.normalizeRoleCode("DEPT_TREE")).thenReturn("DEPT_TREE");
+        when(roleMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of(subtreeRole));
+        when(orgService.resolveOrgSubtreeIds("default", orgA)).thenReturn(List.of(orgA, orgA1));
+        BusinessException subtreeExceed = assertThrows(BusinessException.class,
+                () -> service.updateUserAssignments(targetId,
+                        List.of(new SystemUserService.UserAssignmentCommand(orgA, "DEPT_TREE", "", true))));
+        assertEquals(403, subtreeExceed.getCode());
+    }
+
+    @Test
+    @DisplayName("跨组织兼职人员在分页与任职保存响应中屏蔽范围外任职与角色，同时写入层保留范围外任职")
+    void crossOrgAssignments_filteredInReadAndSaveResponsesWhilePreservedInDb() {
+        UUID orgA = UUID.randomUUID();
+        UUID orgB = UUID.randomUUID();
+        UUID mgrId = UUID.randomUUID();
+        UUID sharedUserId = UUID.randomUUID();
+        SysUserEntity sharedUser = buildUser(sharedUserId, "dual_user", "跨部门成员", "", EnableStatus.ACTIVE.name());
+        SysUserAssignmentEntity assignA = buildAssignment(sharedUserId, orgA, "ROLE_A", true);
+        SysUserAssignmentEntity assignB = buildAssignment(sharedUserId, orgB, "SECRET_ROLE_B", false);
+
+        UserContextHolder.set(new UserContext(
+                mgrId.toString(), "mgr_a", "default",
+                Set.of("MGR_A"), Set.of("menu:system:users", "sys:user:edit"), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
+        ));
+
+        // 1. pageUsers：候选用户命中 sharedUser，但响应仅包含 orgA 任职和 ROLE_A，不泄露 orgB 与 SECRET_ROLE_B
+        when(userAssignmentMapper.selectList(any()))
+                .thenReturn(List.of(assignA))
+                .thenReturn(List.of(assignA, assignB));
+        Page<SysUserEntity> page = new Page<>(1, 10);
+        page.setRecords(List.of(sharedUser));
+        page.setTotal(1);
+        when(userMapper.selectPage(any(), any())).thenReturn(page);
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(buildOrg(orgA, "ORG_A", "部门A")));
+        when(roleMapper.selectList(any())).thenReturn(List.of(buildRole("ROLE_A", DataScopeType.ORG, false)));
+
+        PageResult<SystemUserService.UserItem> result = service.pageUsers(new UserPageQuery());
+        assertEquals(1, result.records().size());
+        assertEquals(List.of("ROLE_A"), result.records().getFirst().roleCodes());
+        assertEquals(1, result.records().getFirst().assignments().size());
+        assertEquals(orgA, result.records().getFirst().assignments().getFirst().orgId());
+
+        // 2. updateUserAssignments 清空可管任职：返回空列表，不把范围外 orgB 任职泄露给响应
+        when(userMapper.selectOne(any())).thenReturn(sharedUser);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(assignA, assignB));
+        when(roleMapper.selectList(any())).thenReturn(List.of());
+        List<SystemUserService.UserAssignmentItem> afterClear = service.updateUserAssignments(sharedUserId, List.of());
+        assertTrue(afterClear.isEmpty());
+
+        // 3. updateUserAssignments 更新 orgA 任职：仅返回新保存的 orgA 任职，不回显范围外 orgB 任职
+        SysRoleEntity roleA2 = buildRole("ROLE_A2", DataScopeType.SELF, false);
+        when(roleService.normalizeRoleCode("ROLE_A2")).thenReturn("ROLE_A2");
+        when(orgMapper.selectById(orgA)).thenReturn(buildOrg(orgA, "ORG_A", "部门A"));
+        when(roleMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of(roleA2)).thenReturn(List.of(roleA2));
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(buildOrg(orgA, "ORG_A", "部门A")));
+
+        List<SystemUserService.UserAssignmentItem> afterUpdate = service.updateUserAssignments(sharedUserId,
+                List.of(new SystemUserService.UserAssignmentCommand(orgA, "ROLE_A2", "专员", true)));
+        assertEquals(1, afterUpdate.size());
+        assertEquals(orgA, afterUpdate.getFirst().orgId());
+        assertEquals("ROLE_A2", afterUpdate.getFirst().roleCode());
+        assertFalse(afterUpdate.stream().anyMatch(a -> orgB.equals(a.orgId())));
+    }
+
+    private SysRoleEntity buildRole(String code, DataScopeType scope, boolean admin) {
+        SysRoleEntity r = new SysRoleEntity();
+        r.setTenantId("default");
+        r.setRoleCode(code);
+        r.setRoleName(code);
+        r.setDataScope(scope.name());
+        r.setAdmin(admin);
+        return r;
+    }
+
+    private SysRoleOrgScopeEntity buildRoleOrgScope(String roleCode, UUID oid) {
+        SysRoleOrgScopeEntity s = new SysRoleOrgScopeEntity();
+        s.setTenantId("default");
+        s.setRoleCode(roleCode);
+        s.setOrgId(oid);
+        return s;
+    }
+
     private SysUserEntity buildUser(UUID id, String username, String nickname, String email, String status) {
         SysUserEntity u = new SysUserEntity();
         u.setId(id);
@@ -379,6 +541,7 @@ class SystemUserServiceImplTest {
     private SysOrgEntity buildOrg(UUID id, String code, String name) {
         SysOrgEntity o = new SysOrgEntity();
         o.setId(id);
+        o.setTenantId("default");
         o.setOrgCode(code);
         o.setOrgName(name);
         o.setStatus(EnableStatus.ACTIVE.name());

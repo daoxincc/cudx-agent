@@ -68,23 +68,31 @@ public final class DataScopeHelper {
             return;
         }
         if (orgColumn != null) {
-            if (activeOrg != null && !allowedOrgs.contains(activeOrg) && userColumn != null) {
+            if (userColumn != null) {
+                boolean includeActiveOwn = activeOrg != null && !allowedOrgs.contains(activeOrg);
                 wrapper.and(w -> w.in(orgColumn, allowedOrgs)
-                        .or(own -> own.eq(userColumn, ctx.userId()).eq(orgColumn, activeOrg)));
+                        .or(own -> {
+                            applyCreatorCondition(own, userColumn, ctx);
+                            if (includeActiveOwn) {
+                                own.and(ow -> ow.eq(orgColumn, activeOrg).or().isNull(orgColumn));
+                            } else {
+                                own.isNull(orgColumn);
+                            }
+                        }));
             } else {
                 wrapper.in(orgColumn, allowedOrgs);
             }
             return;
         }
         if (userColumn != null) {
-            wrapper.eq(userColumn, ctx.userId());
+            applyCreatorCondition(wrapper, userColumn, ctx);
         } else {
             wrapper.apply("1 = 0");
         }
     }
 
     /**
-     * 注入仅本人数据权限条件（匹配当前用户 ID 且限定在当前激活组织或空组织历史记录内）。
+     * 注入仅本人数据权限条件（兼容 {@code userId}/{@code username} 创建人标识，并严格限定在当前激活组织或空组织历史记录内）。
      *
      * @param wrapper    查询包装器
      * @param orgColumn  组织列引用
@@ -100,13 +108,38 @@ public final class DataScopeHelper {
         UUID activeOrg = ctx.activeOrgUuid();
         wrapper.and(w -> {
             if (userColumn != null) {
-                w.eq(userColumn, ctx.userId());
+                applyCreatorCondition(w, userColumn, ctx);
             } else {
                 w.apply("1 = 0");
             }
-            if (activeOrg != null && orgColumn != null) {
-                w.and(ow -> ow.eq(orgColumn, activeOrg).or().isNull(orgColumn));
+            if (orgColumn != null) {
+                if (activeOrg != null) {
+                    w.and(ow -> ow.eq(orgColumn, activeOrg).or().isNull(orgColumn));
+                } else {
+                    w.isNull(orgColumn);
+                }
             }
         });
+    }
+
+    /**
+     * 注入创建人匹配条件（与 {@link UserContext#matchesCreator(String)} 对齐，兼容存量存储 {@code username} 的历史记录）。
+     *
+     * @param wrapper    查询包装器
+     * @param userColumn 创建人列引用
+     * @param ctx        当前用户上下文
+     * @param <T>        实体类型
+     */
+    private static <T> void applyCreatorCondition(
+            LambdaQueryWrapper<T> wrapper,
+            SFunction<T, String> userColumn,
+            UserContext ctx) {
+        String userId = ctx.userId() != null ? ctx.userId().trim() : "";
+        String username = ctx.username() != null ? ctx.username().trim() : "";
+        if (!username.isEmpty() && !username.equals(userId)) {
+            wrapper.and(cw -> cw.eq(userColumn, userId).or().eq(userColumn, username));
+        } else {
+            wrapper.eq(userColumn, userId);
+        }
     }
 }

@@ -190,6 +190,9 @@ springdoc:
         url: /cudx-integration-service/v3/api-docs
 
 cudx:
+  oauth2:
+    # 动态权限快照刷新失败时的独立降级策略（生产高安全场景建议设为 false 启用 Fail-Closed）
+    scope-refresh-fail-open: ${CUDX_OAUTH2_SCOPE_REFRESH_FAIL_OPEN:true}
   auth:
     jwt-secret: ${CUDX_JWT_SECRET:cudx-agent-platform-jwt-secret-key-2026-please-override-in-prod}
     # 禁止从外部网关直接访问的内部微服务接口路径（支持 Ant 通配符）

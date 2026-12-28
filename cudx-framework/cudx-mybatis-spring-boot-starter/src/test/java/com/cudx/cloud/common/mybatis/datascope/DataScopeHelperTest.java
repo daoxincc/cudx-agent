@@ -88,7 +88,26 @@ class DataScopeHelperTest {
         assertTrue(sql.contains("created_by ="), "应包含创建人过滤: " + sql);
         assertTrue(sql.contains("org_id =") && sql.contains("org_id IS NULL"), "应包含激活组织隔离: " + sql);
         assertTrue(wrapper.getParamNameValuePairs().containsValue("u-self"));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue("bob"));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(activeOrg));
+    }
+
+    @Test
+    @DisplayName("SELF 范围缺少有效激活组织时，严格限定 org_id IS NULL，防止越权看到历史其他组织记录")
+    void apply_restrictsSelfWithoutActiveOrgToNullOrgOnly() {
+        UserContextHolder.set(new UserContext(
+                "u-no-org", "charlie", "default",
+                Set.of("USER"), Set.of(), false,
+                null, null, DataScopeType.SELF, Set.of()
+        ));
+
+        LambdaQueryWrapper<DemoEntity> wrapper = new LambdaQueryWrapper<>();
+        DataScopeHelper.apply(wrapper, DemoEntity::getOrgId, DemoEntity::getCreatedBy);
+
+        String sql = wrapper.getSqlSegment();
+        assertTrue(sql.contains("created_by ="), "应包含创建人过滤: " + sql);
+        assertTrue(sql.contains("org_id IS NULL"), "无激活组织时必须限定 org_id IS NULL: " + sql);
+        assertFalse(sql.contains("org_id ="), "无激活组织时不应拼接 org_id =: " + sql);
     }
 
     @Test
@@ -107,7 +126,7 @@ class DataScopeHelperTest {
     }
 
     @Test
-    @DisplayName("ORG_AND_CHILD 范围注入组织集合 IN 过滤条件")
+    @DisplayName("ORG_AND_CHILD 范围注入组织集合 IN 过滤，并与详情校验对齐纳入本人空组织历史记录")
     void apply_injectsAllowedOrgIdsInClause() {
         UUID orgA = UUID.randomUUID();
         UUID orgB = UUID.randomUUID();
@@ -123,9 +142,15 @@ class DataScopeHelperTest {
 
         String sql = wrapper.getSqlSegment();
         assertTrue(sql.contains("org_id IN"), "应包含组织 IN 过滤: " + sql);
-        assertFalse(sql.contains("created_by"), "部门范围不应退化为仅本人过滤: " + sql);
+        assertTrue(sql.contains("org_id IS NULL"), "应兼容本人空组织历史记录: " + sql);
         assertTrue(wrapper.getParamNameValuePairs().containsValue(orgA));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(orgB));
+
+        // 无创建人列时仅注入 org_id IN
+        LambdaQueryWrapper<DemoEntity> orgOnlyWrapper = new LambdaQueryWrapper<>();
+        DataScopeHelper.apply(orgOnlyWrapper, DemoEntity::getOrgId, null);
+        assertTrue(orgOnlyWrapper.getSqlSegment().contains("org_id IN"));
+        assertFalse(orgOnlyWrapper.getSqlSegment().contains("created_by"));
     }
 
     @Test

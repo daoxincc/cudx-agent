@@ -94,9 +94,11 @@ public final class DataScopeValidator {
     }
 
     /**
-     * 校验并返回写入数据时应落库的归属组织 ID：未指定时默认取当前激活组织，显式指定时校验是否在允许范围内。
+     * 校验并返回创建业务数据时应落库的归属组织 ID：未指定时默认取当前激活组织；
+     * 显式指定时允许落库到当前激活组织（保证本人创建记录行为一致）或当前权限允许的组织集合内。
      * <p>
-     * 当请求上下文缺失或未认证时按 Fail-Closed 策略拒绝写入。
+     * 注意：管理指定组织（如分配人员任职、修改组织配置）请使用 {@link #assertManageableOrg(UUID)}，
+     * 以避免 {@code CUSTOM} 角色在未纳入自定义集合的当前激活组织下执行组织管理操作。
      *
      * @param requestedOrgId 请求中显式指定的组织 ID（可为 {@code null}）
      * @return 最终允许写入的组织 UUID
@@ -113,17 +115,47 @@ public final class DataScopeValidator {
         if (ctx.canAccessAllOrgs()) {
             return requestedOrgId;
         }
-        if (ctx.effectiveDataScope() == DataScopeType.SELF) {
-            if (!Objects.equals(requestedOrgId, ctx.activeOrgUuid())) {
-                // 仅允许在当前激活组织下创建数据
-                throw BusinessException.of(CommonErrorCode.DATA_SCOPE_CREATE_SELF_ONLY);
-            }
+        if (Objects.equals(requestedOrgId, ctx.activeOrgUuid())) {
             return requestedOrgId;
+        }
+        if (ctx.effectiveDataScope() == DataScopeType.SELF) {
+            // 仅允许在当前激活组织下创建数据
+            throw BusinessException.of(CommonErrorCode.DATA_SCOPE_CREATE_SELF_ONLY);
         }
         if (!ctx.allowedOrgUuids().contains(requestedOrgId)) {
             // 所选组织超出当前激活组织的数据权限范围
             throw BusinessException.of(CommonErrorCode.DATA_SCOPE_CREATE_ORG_DENIED);
         }
         return requestedOrgId;
+    }
+
+    /**
+     * 严格校验当前操作人是否具备管理指定目标组织的权限（用于人员任职分配等组织管理操作）。
+     * <p>
+     * 与 {@link #resolveWritableOrgId(UUID)} 不同，{@code CUSTOM} 角色必须目标组织位于 {@code allowedOrgUuids} 内，
+     * 即使目标组织恰为当前激活组织也不会放行。
+     *
+     * @param targetOrgId 目标组织 UUID
+     */
+    public static void assertManageableOrg(UUID targetOrgId) {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx == null || !ctx.isAuthenticated()) {
+            // 未登录或身份凭证无效，请重新登录
+            throw BusinessException.of(CommonErrorCode.AUTH_UNAUTHENTICATED);
+        }
+        if (ctx.canAccessAllOrgs()) {
+            return;
+        }
+        if (ctx.effectiveDataScope() == DataScopeType.SELF) {
+            if (targetOrgId == null || !Objects.equals(targetOrgId, ctx.activeOrgUuid())) {
+                // 仅允许在当前激活组织下创建数据
+                throw BusinessException.of(CommonErrorCode.DATA_SCOPE_CREATE_SELF_ONLY);
+            }
+            return;
+        }
+        if (targetOrgId == null || !ctx.allowedOrgUuids().contains(targetOrgId)) {
+            // 所选组织超出当前激活组织的数据权限范围
+            throw BusinessException.of(CommonErrorCode.DATA_SCOPE_CREATE_ORG_DENIED);
+        }
     }
 }

@@ -76,9 +76,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 .eq(WfDefinitionEntity::getDeleted, false)
                 .orderByDesc(WfDefinitionEntity::getUpdatedAt);
         UserContext currentUser = UserContextHolder.get();
-        if (currentUser != null && currentUser.isAuthenticated()) {
-            DataScopeHelper.apply(wrapper, currentUser, WfDefinitionEntity::getOrgId, WfDefinitionEntity::getCreatedBy);
-        }
+        DataScopeHelper.apply(wrapper, currentUser, WfDefinitionEntity::getOrgId, WfDefinitionEntity::getCreatedBy);
 
         if (query.keyword() != null && !query.keyword().isBlank()) {
             String kw = query.keyword().trim();
@@ -108,6 +106,10 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
 
     @Override
     public WfDefinitionEntity getById(String tenantId, UUID id) {
+        return getByIdInternal(tenantId, id, UserContextHolder.get());
+    }
+
+    private WfDefinitionEntity getByIdInternal(String tenantId, UUID id, UserContext currentUser) {
         WfDefinitionEntity entity = definitionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getTenantId, normalizeTenant(tenantId))
@@ -117,10 +119,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         if (entity == null) {
             throw new BusinessException(404, "流程定义不存在");
         }
-        UserContext currentUser = UserContextHolder.get();
-        if (currentUser != null && currentUser.isAuthenticated()) {
-            DataScopeValidator.assertCanAccess(currentUser, entity.getOrgId(), entity.getCreatedBy());
-        }
+        DataScopeValidator.assertCanAccess(currentUser, entity.getOrgId(), entity.getCreatedBy());
         return entity;
     }
 
@@ -165,7 +164,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         entity.setDraftGraph(DEFAULT_GRAPH_JSON);
         entity.setDraftForm(DEFAULT_FORM_JSON);
         entity.setStatus("DRAFT");
-        entity.setCreatedBy(user.username());
+        entity.setCreatedBy(user.userId() != null && !user.userId().isBlank() ? user.userId() : user.username());
         entity.setCreatedAt(now);
         entity.setUpdatedBy(user.username());
         entity.setUpdatedAt(now);
@@ -277,9 +276,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     }
 
     private WfDefinitionEntity requireManageableDefinition(UserContext user, UUID id) {
-        WfDefinitionEntity existing = getById(user != null ? user.tenantId() : null, id);
-        DataScopeValidator.assertCanAccess(user, existing.getOrgId(), existing.getCreatedBy());
-        return existing;
+        return getByIdInternal(user != null ? user.tenantId() : null, id, user);
     }
 
     private void validateGraph(String graphJson) {

@@ -82,7 +82,7 @@ public class GatewayAuthScopeResolver {
         this.dynamicScopeEnabled = effective.isDynamicScopeEnabled();
         this.redisTimeout = Duration.ofMillis(clampTimeout(effective.getSessionRedisTimeoutMs()));
         this.refreshTimeout = Duration.ofMillis(clampTimeout(effective.getScopeRefreshTimeoutMs()));
-        this.failOpen = effective.isSessionRedisFailOpen();
+        this.failOpen = effective.resolveScopeRefreshFailOpen();
     }
 
     /**
