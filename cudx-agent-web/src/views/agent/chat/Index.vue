@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatApi, streamChat, type ChatSession } from '@/api/chat'
 import { fileApi } from '@/api/file'
 import { isAbortError, showApiError } from '@/utils/http'
+import { isUserCancelError, logWarn, withFallback } from '@/utils/errorLog'
 import { kbApi, type CitationItem, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
 import { skillsApi, type SkillSummary } from '@/api/skills'
@@ -96,7 +97,8 @@ function safeParseJsonArray(raw: unknown): unknown[] {
     try {
       const parsed = JSON.parse(raw)
       return Array.isArray(parsed) ? parsed : []
-    } catch {
+    } catch (err: unknown) {
+      logWarn('AgentChat', '解析消息附加 JSON 数组失败，已降级为空数组', err)
       return []
     }
   }
@@ -137,7 +139,9 @@ async function handleModelChange(modelId: string | null) {
   if (currentSessionId.value) {
     const target = sessions.value.find((s) => s.id === currentSessionId.value)
     if (target) target.model_definition_id = modelId
-    await chatApi.updateSessionModel(currentSessionId.value, modelId).catch(() => {})
+    await chatApi.updateSessionModel(currentSessionId.value, modelId).catch((err: unknown) => {
+      logWarn('AgentChat', '同步会话默认模型到后端失败', err)
+    })
   }
 }
 
@@ -244,8 +248,10 @@ async function handleSessionAction(command: 'pin' | 'rename' | 'delete', session
       await chatApi.updateSession(session.id, { title: value.trim() })
       await refreshSessions()
       ElMessage.success('会话已重命名')
-    } catch {
-      // 用户取消重命名
+    } catch (err: unknown) {
+      if (!isUserCancelError(err)) {
+        showApiError(err, '重命名会话失败')
+      }
     }
   } else if (command === 'delete') {
     try {
@@ -260,8 +266,10 @@ async function handleSessionAction(command: 'pin' | 'rename' | 'delete', session
       }
       await refreshSessions()
       ElMessage.success('会话已删除')
-    } catch {
-      // 用户取消删除
+    } catch (err: unknown) {
+      if (!isUserCancelError(err)) {
+        showApiError(err, '删除会话失败')
+      }
     }
   }
 }
@@ -490,14 +498,20 @@ async function handleSend() {
 
 async function handleStop() {
   if (currentRunId.value) {
-    await chatApi.cancelRun(currentRunId.value).catch(() => {})
+    await chatApi.cancelRun(currentRunId.value).catch((err: unknown) => {
+      logWarn('AgentChat', '通知后端取消当前推理运行失败', err)
+    })
   }
   abortController?.abort()
   isStreaming.value = false
 }
 
 async function refreshAuthorizedSkills() {
-  authorizedSkills.value = await skillsApi.listAuthorizedSkills().catch(() => [])
+  authorizedSkills.value = await withFallback(
+    skillsApi.listAuthorizedSkills(),
+    [],
+    'AgentChat.listAuthorizedSkills'
+  )
 }
 
 function applyPendingSkill(skillName?: string | null) {
@@ -548,9 +562,9 @@ onMounted(async () => {
         showApiError(e, '加载会话列表失败')
         return []
       }),
-      kbApi.listKbs().catch(() => []),
-      skillsApi.listAuthorizedSkills().catch(() => []),
-      agentAppApi.listWorkspaceApps().catch(() => [] as AgentAppItem[])
+      withFallback(kbApi.listKbs(), [], 'AgentChat.listKbs'),
+      withFallback(skillsApi.listAuthorizedSkills(), [], 'AgentChat.listAuthorizedSkills'),
+      withFallback(agentAppApi.listWorkspaceApps(), [] as AgentAppItem[], 'AgentChat.listWorkspaceApps')
     ])
     models.value = mList
     sessions.value = sList

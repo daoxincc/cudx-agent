@@ -6,6 +6,7 @@ import type { MenuTreeNode } from '@/api/auth'
 import { skillsApi, type SkillSummary } from '@/api/skills'
 import { systemApi, type DataScopeType, type OrgTreeNode, type RoleItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { withFallback } from '@/utils/errorLog'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -57,9 +58,11 @@ async function open(role: RoleItem) {
   permTreeRef.value?.setCheckedKeys([], false)
   orgTreeRef.value?.setCheckedKeys([], false)
 
-  const loadMenuTree = systemApi
-    .listMenuTree()
-    .catch(() => [] as MenuTreeNode[])
+  const loadMenuTree = withFallback(
+    systemApi.listMenuTree(),
+    [] as MenuTreeNode[],
+    'RoleAuthForm.listMenuTree'
+  )
     .then(async (mTree) => {
       if (seq !== loadSeq) return
       menuTree.value = mTree
@@ -73,9 +76,11 @@ async function open(role: RoleItem) {
       }
     })
 
-  const loadOrgTree = systemApi
-    .listOrgTree()
-    .catch(() => [] as OrgTreeNode[])
+  const loadOrgTree = withFallback(
+    systemApi.listOrgTree(),
+    [] as OrgTreeNode[],
+    'RoleAuthForm.listOrgTree'
+  )
     .then(async (oTree) => {
       if (seq !== loadSeq) return
       orgTree.value = oTree
@@ -91,9 +96,11 @@ async function open(role: RoleItem) {
       }
     })
 
-  const loadSkills = skillsApi
-    .listAdminAllSkills()
-    .catch(() => [] as SkillSummary[])
+  const loadSkills = withFallback(
+    skillsApi.listAdminAllSkills(),
+    [] as SkillSummary[],
+    'RoleAuthForm.listAdminAllSkills'
+  )
     .then((sList) => {
       if (seq !== loadSeq) return
       allSkills.value = sList

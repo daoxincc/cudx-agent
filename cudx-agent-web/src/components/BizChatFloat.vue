@@ -4,6 +4,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch,
 import { ChatDotRound, Close, FullScreen, ScaleToOriginal } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useChatDrawerStore } from '@/stores/chatDrawer'
+import { logWarn } from '@/utils/errorLog'
 import CudxDrawer from './CudxDrawer.vue'
 
 defineOptions({ name: 'BizChatFloat' })
@@ -57,7 +58,8 @@ function loadSavedPos() {
       }
       fabPos.value = clampPos(parsed.x, parsed.y)
     }
-  } catch {
+  } catch (err: unknown) {
+    logWarn('BizChatFloat', '读取悬浮按钮位置缓存失败，已清理损坏缓存', err)
     localStorage.removeItem(FAB_POS_STORAGE_KEY)
   }
 }
@@ -65,8 +67,8 @@ function loadSavedPos() {
 function savePos(pos: { x: number; y: number }) {
   try {
     localStorage.setItem(FAB_POS_STORAGE_KEY, JSON.stringify(pos))
-  } catch {
-    // 忽略本地存储空间不足或禁用场景
+  } catch (err: unknown) {
+    logWarn('BizChatFloat', '保存悬浮按钮位置到 localStorage 失败', err)
   }
 }
 

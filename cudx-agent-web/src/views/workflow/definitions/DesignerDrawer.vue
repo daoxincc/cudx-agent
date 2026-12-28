@@ -25,6 +25,7 @@ import { modelApi, type ModelDefinition } from '@/api/model'
 import { promptApi, type PromptTemplateItem } from '@/api/prompt'
 import { agentAppApi, type AgentAppItem } from '@/api/agentApp'
 import { showApiError } from '@/utils/http'
+import { logWarn, withFallback } from '@/utils/errorLog'
 import {
   createEmptyFormSchema,
   flattenFormFields,
@@ -123,9 +124,9 @@ async function open(def: WorkflowDefinition) {
   try {
     const [latest, models, prompts, apps] = await Promise.all([
       workflowApi.getDefinition(def.id),
-      modelApi.listModels().catch(() => [] as ModelDefinition[]),
-      promptApi.listTemplates().catch(() => [] as PromptTemplateItem[]),
-      agentAppApi.listApps().catch(() => [] as AgentAppItem[])
+      withFallback(modelApi.listModels(), [] as ModelDefinition[], 'WorkflowDesigner.listModels'),
+      withFallback(promptApi.listTemplates(), [] as PromptTemplateItem[], 'WorkflowDesigner.listTemplates'),
+      withFallback(agentAppApi.listApps(), [] as AgentAppItem[], 'WorkflowDesigner.listApps')
     ])
     activeDef.value = latest
     chatModels.value = models.filter((m) => m.enabled !== false && (!m.model_type || m.model_type === 'CHAT'))
@@ -142,7 +143,8 @@ function loadGraphAndForm(graphJson: string, formJson: string) {
   let parsedGraph: WorkflowGraphData
   try {
     parsedGraph = JSON.parse(graphJson || '{"nodes":[],"edges":[]}')
-  } catch {
+  } catch (err: unknown) {
+    logWarn('WorkflowDesigner', '解析流程图草稿 JSON 失败，已回退为空画布', err)
     parsedGraph = { nodes: [], edges: [] }
   }
   nodes.value = (parsedGraph.nodes || []).map((n) => {

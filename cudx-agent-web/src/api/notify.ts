@@ -1,4 +1,5 @@
 import { buildAuthHeaders, executeFetch, request, type PageResult } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 
 export interface NoticeInboxItem {
   recipientRecordId: string
@@ -131,8 +132,8 @@ export async function subscribeNotifyStream(
         } else if (eventName === 'notice') {
           handlers.onNotice?.(parsed as NoticePushEvent)
         }
-      } catch {
-        // ignore malformed sse payload
+      } catch (err: unknown) {
+        logWarn('NotifySSE', '解析通知 SSE 消息体失败，已跳过该帧', err)
       }
     }
   }

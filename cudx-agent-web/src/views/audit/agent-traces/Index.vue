@@ -20,6 +20,7 @@ import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import DetailDrawer from './DetailDrawer.vue'
 import TimelineDrawer from './TimelineDrawer.vue'
+import { logWarn } from '@/utils/errorLog'
 import {
   exportAgentTracesFile,
   fetchAgentTraceAudits,
@@ -122,8 +123,8 @@ async function loadStats() {
   statsLoading.value = true
   try {
     stats.value = await fetchAuditDashboard()
-  } catch {
-    // 概览统计为辅助信息，失败时静默降级不阻断主列表
+  } catch (err: unknown) {
+    logWarn('AgentAuditTraces', '加载审计概览统计失败，已降级不阻断主列表', err)
   } finally {
     statsLoading.value = false
   }

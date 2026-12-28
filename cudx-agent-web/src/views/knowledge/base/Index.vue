@@ -6,6 +6,7 @@ import { Document, Plus, Refresh, Search, Setting } from '@element-plus/icons-vu
 import { kbApi, type DocumentFile, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
 import { showApiError } from '@/utils/http'
+import { withFallback } from '@/utils/errorLog'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import CudxFilePreview from '@/components/CudxFilePreview.vue'
@@ -232,7 +233,7 @@ onMounted(async () => {
   try {
     const [, mList] = await Promise.all([
       refreshKbs(),
-      modelApi.listModels().catch(() => [] as ModelDefinition[])
+      withFallback(modelApi.listModels(), [] as ModelDefinition[], 'KbView.listModels')
     ])
     allModels.value = mList
     if (knowledgeBases.value.length > 0) {

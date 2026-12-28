@@ -8,6 +8,7 @@ import {
   type AppLocaleCode
 } from './registry'
 import type { AppMessageSchema } from './schema'
+import { logWarn } from '@/utils/errorLog'
 
 export {
   DEFAULT_LOCALE,
@@ -31,8 +32,8 @@ function detectInitialLocale(): AppLocaleCode {
     if (typeof navigator !== 'undefined' && navigator.language) {
       return normalizeLocaleCode(navigator.language)
     }
-  } catch {
-    // 非浏览器或隐私模式回退默认语种
+  } catch (err: unknown) {
+    logWarn('Locale', '读取初始语言偏好失败，已回退默认语种', err)
   }
   return DEFAULT_LOCALE
 }

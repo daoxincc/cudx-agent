@@ -11,6 +11,7 @@ import {
   type WorkflowTask
 } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import { formatDateTime } from '@/utils/date'
 import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
 import {
@@ -66,7 +67,8 @@ const parsedGraphNodes = computed<
   try {
     const parsed = JSON.parse(detail.value?.graphJson || '{}')
     return Array.isArray(parsed.nodes) ? parsed.nodes : []
-  } catch {
+  } catch (err: unknown) {
+    logWarn('InstanceDetailDrawer', '解析流程实例图节点 JSON 失败，已降级为空数组', err)
     return []
   }
 })
@@ -156,7 +158,8 @@ const hasEditableFields = computed(() => {
 const parsedRawFormData = computed<Record<string, unknown>>(() => {
   try {
     return JSON.parse(detail.value?.instance?.formData || '{}')
-  } catch {
+  } catch (err: unknown) {
+    logWarn('InstanceDetailDrawer', '解析流程实例表单数据 JSON 失败，已降级为空对象', err)
     return {}
   }
 })
@@ -210,7 +213,8 @@ async function open(instanceId: string, task?: WorkflowTask) {
         .then((logs) => {
           listenerLogs.value = logs || []
         })
-        .catch(() => {
+        .catch((err: unknown) => {
+          logWarn('InstanceDetailDrawer', '加载流程实例监听器日志失败，已降级为空列表', err)
           listenerLogs.value = []
         })
     }
@@ -219,7 +223,8 @@ async function open(instanceId: string, task?: WorkflowTask) {
     let rawData: Record<string, unknown> = {}
     try {
       rawData = JSON.parse(res.instance.formData || '{}')
-    } catch {
+    } catch (err: unknown) {
+      logWarn('InstanceDetailDrawer', '初始化可编辑表单数据 JSON 解析失败，已降级为空对象', err)
       rawData = {}
     }
     Object.assign(editableFormData, buildInitialFormData(formSchema.value, rawData))

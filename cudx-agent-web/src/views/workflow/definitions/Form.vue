@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { workflowApi, type WorkflowCategory, type WorkflowDefinition } from '@/api/workflow'
 import { systemApi, type OrgTreeNode } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
 
@@ -31,7 +32,8 @@ const form = reactive({
 async function loadOrgTree() {
   try {
     orgTree.value = (await systemApi.listOrgTree({ status: 'ACTIVE' })) || []
-  } catch {
+  } catch (err: unknown) {
+    logWarn('WorkflowDefForm', '加载组织机构树失败，已降级为空列表', err)
     orgTree.value = []
   }
 }

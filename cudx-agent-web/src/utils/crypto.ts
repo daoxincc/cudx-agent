@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { logWarn } from './errorLog'
 
 /** 前端声明待加密 JSON 字段路径列表的请求头（逗号分隔，支持点号嵌套路径）。 */
 export const ENCRYPT_FIELDS_HEADER = 'X-Encrypt-Fields'
@@ -200,7 +201,8 @@ export async function encryptJsonPayloadFields(
   if (isStringPayload) {
     try {
       cloned = JSON.parse(payload)
-    } catch {
+    } catch (err: unknown) {
+      logWarn('Crypto', '解析待加密 JSON 字符串失败，已跳过字段加密', err)
       return { data: payload, encryptedCount: 0 }
     }
   } else if (typeof payload === 'object' && !(payload instanceof FormData) && !(payload instanceof Blob)) {

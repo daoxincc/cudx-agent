@@ -1,4 +1,5 @@
 import type { WorkflowGraphData, WorkflowGraphEdge, WorkflowGraphNode } from '@/api/workflow'
+import { logWarn } from './errorLog'
 
 /**
  * 工作流实例、节点轨迹、状态画布与审批任务的统一状态文案映射。
@@ -153,7 +154,8 @@ export function resolveParallelBranchMap(graphJson?: string): Record<string, Par
   let parsed: WorkflowGraphData
   try {
     parsed = JSON.parse(graphJson)
-  } catch {
+  } catch (err: unknown) {
+    logWarn('WorkflowStatus', '解析流程图 DAG JSON 失败，已回退为空分支映射', err)
     return {}
   }
   const nodes: WorkflowGraphNode[] = Array.isArray(parsed?.nodes) ? parsed.nodes : []

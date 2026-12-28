@@ -6,6 +6,7 @@ import {
   type FileBlobResult,
   type PageResult
 } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 
 export type FileAccessLevel = 'PRIVATE' | 'PUBLIC'
 export type FileUploadStatus = 'UPLOADING' | 'READY'
@@ -93,7 +94,8 @@ async function computeFileSha256(file: File): Promise<string | undefined> {
     return Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('')
-  } catch {
+  } catch (err: unknown) {
+    logWarn('FileApi', '计算文件 SHA-256 摘要失败，将跳过秒传校验', err)
     return undefined
   }
 }

@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowDown, Check, Expand, Fold, OfficeBuilding } from '@element-plus/icons-vue'
 import { authApi, type OrgIdentitySummary } from '@/api/auth'
 import { getRefreshToken, setAccessToken, setRefreshToken, showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
 import { useChatDrawerStore } from '@/stores/chatDrawer'
 import { registerDynamicRoutes, resetDynamicRoutes } from '@/router'
@@ -113,8 +114,8 @@ async function handleSwitchOrg(targetOrgId: string) {
 async function handleLogout() {
   try {
     await authApi.logout(getRefreshToken())
-  } catch {
-    // 即使网络异常也继续清理本地会话
+  } catch (err: unknown) {
+    logWarn('LayoutHeader', '调用后端登出接口失败，仍将继续清理本地会话', err)
   }
   useChatDrawerStore().reset()
   authStore.clearSession()

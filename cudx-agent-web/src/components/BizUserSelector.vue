@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { systemApi, type UserOptionItem } from '@/api/system'
+import { logWarn } from '@/utils/errorLog'
 
 defineOptions({
   name: 'BizUserSelector'
@@ -93,8 +94,8 @@ async function fetchOptions(keyword = '') {
     })
     if (seq !== requestSeq) return
     mergeOptions(list || [])
-  } catch {
-    // ignore dropdown transient error
+  } catch (err: unknown) {
+    logWarn('BizUserSelector', '远程检索用户选项失败', err)
   } finally {
     if (seq === requestSeq) {
       loading.value = false
@@ -133,8 +134,8 @@ async function ensureSelectedLoaded() {
       }
       options.value = Array.from(map.values())
     }
-  } catch {
-    // keep fallback label if any
+  } catch (err: unknown) {
+    logWarn('BizUserSelector', '按 ID 回显已选用户信息失败，暂保留占位标签', err)
   }
 }
 

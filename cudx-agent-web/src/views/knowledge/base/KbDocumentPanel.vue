@@ -6,6 +6,7 @@ import { Delete, Document, Loading, Refresh, Upload, View } from '@element-plus/
 import { fileApi } from '@/api/file'
 import { kbApi, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
@@ -67,7 +68,8 @@ function syncPollState(docs: DocumentFile[]) {
   pollTimer = setInterval(async () => {
     try {
       await tableRef.value?.reload(false)
-    } catch {
+    } catch (err: unknown) {
+      logWarn('KbDocumentPanel', '轮询文档解析状态失败，已暂停自动轮询', err)
       stopPoll()
     }
   }, 3000)

@@ -10,6 +10,7 @@ import { promptApi, type PromptTemplateItem } from '@/api/prompt'
 import { integrationApi, type IntegrationEndpointSummary } from '@/api/integration'
 import { systemApi } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { withFallback } from '@/utils/errorLog'
 import { formatDateTime } from '@/utils/date'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 
@@ -55,11 +56,15 @@ async function open(appId: string) {
   try {
     const [appDetail, mList, kbList, pList, endpointList, roleList] = await Promise.all([
       agentAppApi.getDetail(appId),
-      modelApi.listModels().catch(() => [] as ModelDefinition[]),
-      kbApi.listKbs().catch(() => [] as KnowledgeBase[]),
-      promptApi.listTemplates().catch(() => [] as PromptTemplateItem[]),
-      integrationApi.listEnabledEndpoints().catch(() => [] as IntegrationEndpointSummary[]),
-      systemApi.listRoles().catch(() => [] as any[])
+      withFallback(modelApi.listModels(), [] as ModelDefinition[], 'AppConfigDrawer.listModels'),
+      withFallback(kbApi.listKbs(), [] as KnowledgeBase[], 'AppConfigDrawer.listKbs'),
+      withFallback(promptApi.listTemplates(), [] as PromptTemplateItem[], 'AppConfigDrawer.listTemplates'),
+      withFallback(
+        integrationApi.listEnabledEndpoints(),
+        [] as IntegrationEndpointSummary[],
+        'AppConfigDrawer.listEnabledEndpoints'
+      ),
+      withFallback(systemApi.listRoles(), [] as any[], 'AppConfigDrawer.listRoles')
     ])
     detail.value = appDetail
     chatModels.value = mList.filter((m) => m.model_type === 'CHAT' && m.enabled)

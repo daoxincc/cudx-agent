@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { withFallback } from '@/utils/errorLog'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
@@ -29,14 +30,18 @@ async function handleLoaded(rows: OrgTreeNode[]) {
   if (!query.keyword.trim() && !query.status) {
     fullOrgTree.value = rows
   } else if (fullOrgTree.value.length === 0) {
-    fullOrgTree.value = await systemApi.listOrgTree().catch(() => rows)
+    fullOrgTree.value = await withFallback(systemApi.listOrgTree(), rows, 'SystemOrgs.listFullOrgTree')
   }
 }
 
 async function handleSubmitted() {
   await tableRef.value?.reload()
   if (query.keyword.trim() || query.status) {
-    fullOrgTree.value = await systemApi.listOrgTree().catch(() => fullOrgTree.value)
+    fullOrgTree.value = await withFallback(
+      systemApi.listOrgTree(),
+      fullOrgTree.value,
+      'SystemOrgs.refreshFullOrgTree'
+    )
   }
 }
 

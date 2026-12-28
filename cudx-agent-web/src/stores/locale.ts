@@ -15,6 +15,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useDictStore } from '@/stores/dict'
 import { registerDynamicRoutes } from '@/router'
+import { logWarn } from '@/utils/errorLog'
 
 /**
  * 平台全局语言状态管理仓库。
@@ -58,7 +59,11 @@ export const useLocaleStore = defineStore('locale', () => {
     dictStore.invalidate()
     const refreshTasks: Promise<unknown>[] = []
     if (cachedDictCodes.length > 0) {
-      refreshTasks.push(dictStore.ensureDicts(cachedDictCodes, true).catch(() => {}))
+      refreshTasks.push(
+        dictStore.ensureDicts(cachedDictCodes, true).catch((err: unknown) => {
+          logWarn('LocaleStore', '切换语言后刷新数据字典缓存失败', err)
+        })
+      )
     }
 
     const authStore = useAuthStore()
@@ -71,7 +76,9 @@ export const useLocaleStore = defineStore('locale', () => {
               registerDynamicRoutes(profile.menus)
             }
           })
-          .catch(() => {})
+          .catch((err: unknown) => {
+            logWarn('LocaleStore', '切换语言后刷新用户菜单失败', err)
+          })
       )
     }
 

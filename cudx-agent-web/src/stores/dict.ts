@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { reactive } from 'vue'
 import { dictApi, type DictOptionVO } from '@/api/dict'
+import { logWarn } from '@/utils/errorLog'
 
 /**
  * 平台级数据字典 Pinia 缓存仓库。
@@ -61,7 +62,14 @@ export const useDictStore = defineStore('dict', () => {
 
     // 等待其他并发中的单个字典
     await Promise.all(
-      unique.filter((c) => inflight.has(c)).map((c) => inflight.get(c)!.catch(() => []))
+      unique
+        .filter((c) => inflight.has(c))
+        .map((c) =>
+          inflight.get(c)!.catch((err: unknown) => {
+            logWarn('DictStore', `加载字典 [${c}] 失败，已降级为空列表`, err)
+            return []
+          })
+        )
     )
 
     const out: Record<string, DictOptionVO[]> = {}

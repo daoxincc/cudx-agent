@@ -5,6 +5,7 @@ import axios, {
   type AxiosResponse,
   type InternalAxiosRequestConfig
 } from 'axios'
+import { logWarn } from './errorLog'
 import {
   CRYPTO_KEY_INVALID_HEADER,
   ENCRYPT_ALG_HEADER,
@@ -160,7 +161,8 @@ async function tryRefreshOAuth2Token(): Promise<string | null> {
           setRefreshToken(json.data.refreshToken)
         }
         return json.data.accessToken
-      } catch {
+      } catch (err: unknown) {
+        logWarn('Http', '刷新访问令牌失败', err)
         return null
       } finally {
         activeRefreshPromise = null

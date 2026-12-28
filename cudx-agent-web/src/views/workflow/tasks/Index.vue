@@ -10,6 +10,7 @@ import {
   type WorkflowTask
 } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import { formatDateTime } from '@/utils/date'
 import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
 import CudxPage from '@/components/CudxPage.vue'
@@ -76,8 +77,8 @@ async function handleOpenCcDetail(row: WorkflowCcRecord) {
     try {
       await workflowApi.markCcRead(row.id)
       row.isRead = true
-    } catch {
-      // 忽略已读标记异常，继续打开详情
+    } catch (err: unknown) {
+      logWarn('WorkflowTasks', '标记抄送记录已读失败，仍将继续打开详情', err)
     }
   }
   detailRef.value?.open(row.instanceId)

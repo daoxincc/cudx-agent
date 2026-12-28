@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode, type RoleItem, type SystemUserItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { logWarn, withFallback } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
@@ -42,8 +43,8 @@ async function syncCurrentUserSession() {
     const profile = await authStore.fetchCurrentUser()
     registerDynamicRoutes(profile.menus || [])
     authStore.markRoutesLoaded(true)
-  } catch {
-    // ignore
+  } catch (err: unknown) {
+    logWarn('SystemUsers', '同步当前用户权限与动态菜单失败', err)
   }
 }
 
@@ -83,8 +84,8 @@ async function handleDeleteUser(user: SystemUserItem) {
 
 onMounted(async () => {
   const [roleList, orgs] = await Promise.all([
-    systemApi.listRoles().catch(() => []),
-    systemApi.listOrgTree().catch(() => [])
+    withFallback(systemApi.listRoles(), [], 'SystemUsers.listRoles'),
+    withFallback(systemApi.listOrgTree(), [], 'SystemUsers.listOrgTree')
   ])
   roles.value = roleList
   orgTree.value = orgs

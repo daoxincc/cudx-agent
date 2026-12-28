@@ -21,6 +21,7 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import { kbApi, type KnowledgeBase } from '@/api/kb'
+import { logWarn } from '@/utils/errorLog'
 import {
   ragEvalApi,
   type RagEvalDataset,
@@ -103,7 +104,8 @@ const { pause: stopPolling, resume: startPolling } = useIntervalFn(
         stopPolling()
         resultTableRef.value?.reload(true)
       }
-    } catch {
+    } catch (err: unknown) {
+      logWarn('RagEval', '轮询评测任务进度失败，已暂停自动轮询', err)
       stopPolling()
     }
   },

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import type { MenuTreeNode } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
+import { logError } from '@/utils/errorLog'
 import { resolveViewComponent } from './viewComponentMap'
 
 const AdminLayout = () => import('@/layout/AdminLayout.vue')
@@ -165,7 +166,8 @@ router.beforeEach(async (to) => {
       registerDynamicRoutes(profile.menus || [])
       authStore.markRoutesLoaded(true)
       return { path: to.fullPath, replace: true }
-    } catch {
+    } catch (err: unknown) {
+      logError('Router', '初始化用户信息与动态菜单失败，已重置会话并跳转登录页', err)
       resetDynamicRoutes()
       authStore.clearSession()
       return '/login'

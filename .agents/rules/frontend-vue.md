@@ -48,7 +48,10 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 
 ## 4. 权限、接口异常与文案红线
 - **按钮级权限**：所有新增、编辑、删除、授权、导出、执行、重试、归档等操作按钮必须用 `<AuthPermission code="...">` 包裹，严禁按角色名硬编码显隐。
-- **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/api/http.ts`；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
+- **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/utils/http.ts`（及对应 `src/api/*`）；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
+- **严禁空 `catch` 或无日志静默吞异常**：
+  - 用户主动操作（如 `ElMessageBox.confirm` / `prompt` 后的写接口）必须通过 `isUserCancelError(err)` 区分用户取消与真实异常，真实异常必须提示或记录；
+  - 辅助请求、路由初始化、Token 刷新、JSON/SSE 解析、本地存储等可降级场景，**严禁**裸 `catch {}` 或 `.catch(() => [])`，必须使用 `src/utils/errorLog.ts` 提供的 `logWarn` / `logError` / `withFallback` 输出带模块标签的控制台日志（仅表单 `validate().catch(() => false)` 与纯文本/JSON 格式探测等预期控制流除外）。
 - **按需请求**：页面仅在挂载时请求自身所需数据，禁止在全局布局预加载无关模块数据。
 - **国际化配置与可读性注释**：
   - 语言包位于 `src/locales/<locale>/`，大型模块按子域目录拆分为小文件；非默认语种须通过 `as const satisfies AppMessageSchema` 实现编译期防漏翻，并在 `src/locales/registry.ts` 中通过 `loadMessages` 按需懒加载；

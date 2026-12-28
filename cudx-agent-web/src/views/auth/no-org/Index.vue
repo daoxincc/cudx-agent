@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 import { OfficeBuilding, Refresh, SwitchButton } from '@element-plus/icons-vue'
 import { authApi } from '@/api/auth'
 import { getRefreshToken, showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes, resetDynamicRoutes } from '@/router'
 
@@ -43,8 +44,8 @@ async function handleRecheck() {
 async function handleLogout() {
   try {
     await authApi.logout(getRefreshToken())
-  } catch {
-    // 忽略登出异常，直接清理本地态
+  } catch (err: unknown) {
+    logWarn('NoOrgView', '调用后端登出接口失败，仍将继续清理本地会话', err)
   }
   authStore.clearSession()
   await router.replace('/login')

@@ -4,6 +4,7 @@ import { Background, VueFlow, type Edge, type Node } from '@xyflow/vue'
 import '@xyflow/vue/dist/style.css'
 import type { WorkflowGraphData, WorkflowNodeExecution } from '@/api/workflow'
 import { i18n } from '@/locales'
+import { logWarn } from '@/utils/errorLog'
 import FlowNodeCard from '@/views/workflow/definitions/FlowNodeCard.vue'
 
 defineOptions({
@@ -32,7 +33,8 @@ const latestExecStatusMap = computed<Record<string, string>>(() => {
 const parsedGraph = computed<WorkflowGraphData>(() => {
   try {
     return JSON.parse(props.graphJson || '{"nodes":[],"edges":[]}')
-  } catch {
+  } catch (err: unknown) {
+    logWarn('WorkflowStatusGraph', '解析流程状态图 JSON 失败，已回退为空画布', err)
     return { nodes: [], edges: [] }
   }
 })

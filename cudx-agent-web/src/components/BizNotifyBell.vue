@@ -11,6 +11,7 @@ import {
   type NoticePushEvent
 } from '@/api/notify'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import NotifyInboxDrawer from './notify/NotifyInboxDrawer.vue'
 import NotifySendDialog from './notify/NotifySendDialog.vue'
 
@@ -36,8 +37,8 @@ async function fetchUnreadCount() {
   try {
     const res = await notifyApi.countUnread()
     unreadCount.value = res?.unreadCount ?? 0
-  } catch {
-    // 通知服务未启动时静默降级，不影响主工作台使用
+  } catch (err: unknown) {
+    logWarn('BizNotifyBell', '获取未读站内信数量失败，已降级保持当前计数', err)
   }
 }
 
@@ -80,8 +81,8 @@ async function handleItemClick(item: NoticeInboxItem) {
       await notifyApi.markRead(item.recipientRecordId)
       item.read = true
       unreadCount.value = Math.max(0, unreadCount.value - 1)
-    } catch {
-      // ignore
+    } catch (err: unknown) {
+      logWarn('BizNotifyBell', '标记站内信已读失败', err)
     }
   }
   if (item.linkUrl) {
@@ -158,8 +159,10 @@ async function startStream() {
       },
       streamAbort.signal
     )
-  } catch {
-    // 连接中断后自动退避重连
+  } catch (err: unknown) {
+    if (!unmounted) {
+      logWarn('BizNotifyBell', '站内信 SSE 连接中断，8 秒后自动重连', err)
+    }
   }
   if (!unmounted) {
     reconnectTimer = window.setTimeout(() => {

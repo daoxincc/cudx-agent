@@ -8,6 +8,7 @@ import {
   type WorkflowDefinition
 } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
@@ -56,7 +57,8 @@ async function open(def: WorkflowDefinition) {
     const meta = await workflowApi.getStartMeta(def.id)
     formSchema.value = parseFormSchema(meta.formSchema)
     fieldPermissions.value = meta.fieldPermissions || {}
-  } catch {
+  } catch (err: unknown) {
+    logWarn('WorkflowStartDialog', '加载流程发起元数据失败，已降级使用草稿表单定义', err)
     formSchema.value = parseFormSchema(def.draftForm)
     fieldPermissions.value = {}
   } finally {

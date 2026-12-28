@@ -6,6 +6,7 @@ import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import type { MenuTreeNode } from '@/api/auth'
 import { systemApi } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
@@ -26,8 +27,8 @@ async function syncCurrentUserMenus() {
     const profile = await authStore.fetchCurrentUser()
     registerDynamicRoutes(profile.menus || [])
     authStore.markRoutesLoaded(true)
-  } catch {
-    // ignore
+  } catch (err: unknown) {
+    logWarn('SystemMenus', '同步当前用户动态菜单失败', err)
   }
 }
 

@@ -21,6 +21,7 @@ export default [
     },
     rules: {
       'no-debugger': 'error',
+      'no-empty': ['error', { allowEmptyCatch: false }],
       'no-var': 'error',
       'prefer-const': 'error',
       '@typescript-eslint/no-explicit-any': 'warn',

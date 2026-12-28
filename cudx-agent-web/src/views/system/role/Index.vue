@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Key } from '@element-plus/icons-vue'
 import { systemApi, type PermissionItem, type RoleItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
+import { logWarn, withFallback } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
@@ -30,13 +31,13 @@ async function syncCurrentUserSession() {
     const profile = await authStore.fetchCurrentUser()
     registerDynamicRoutes(profile.menus || [])
     authStore.markRoutesLoaded(true)
-  } catch {
-    // ignore
+  } catch (err: unknown) {
+    logWarn('SystemRoles', '同步当前用户权限与动态菜单失败', err)
   }
 }
 
 async function loadPermissions() {
-  permissions.value = await systemApi.listPermissions().catch(() => [])
+  permissions.value = await withFallback(systemApi.listPermissions(), [], 'SystemRoles.listPermissions')
 }
 
 async function handleRefresh() {

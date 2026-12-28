@@ -1,5 +1,6 @@
 import type { FormItemRule, FormRules } from 'element-plus'
 import type { FieldPermission, WorkflowFormField } from '@/api/workflow'
+import { logWarn } from './errorLog'
 
 export type FormLayoutWidget = 'GRID' | 'SECTION' | 'DIVIDER'
 export type FormFieldWidget =
@@ -312,7 +313,8 @@ export function parseFormSchema(raw?: string | null): FormSchemaV2 {
         items: parsed.items
       }
     }
-  } catch {
+  } catch (err: unknown) {
+    logWarn('WorkflowForm', '解析表单 Schema JSON 失败，已回退为空表单定义', err)
     return createEmptyFormSchema()
   }
   return createEmptyFormSchema()
@@ -483,8 +485,8 @@ export function compileFormRules(
               if (!regex.test(String(value).trim())) {
                 return callback(new Error(cfg.patternMessage?.trim() || `「${f.label}」格式不正确`))
               }
-            } catch {
-              // 忽略非法正则
+            } catch (err: unknown) {
+              logWarn('WorkflowForm', `表单字段「${f.label}」正则配置无效: ${rawPattern}`, err)
             }
             callback()
           },

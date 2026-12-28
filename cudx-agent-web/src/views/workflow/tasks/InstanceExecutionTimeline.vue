@@ -2,6 +2,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useIntervalFn } from '@vueuse/core'
+import { logWarn } from '@/utils/errorLog'
 import type {
   WorkflowGraphData,
   WorkflowGraphNode,
@@ -112,7 +113,8 @@ const graphNodeMap = computed<Map<string, WorkflowGraphNode>>(() => {
         map.set(n.id, n)
       }
     }
-  } catch {
+  } catch (err: unknown) {
+    logWarn('InstanceExecutionTimeline', '解析流程执行时间线节点图 JSON 失败，已降级为空映射', err)
     return map
   }
   return map
@@ -136,7 +138,8 @@ function parseOutputObject(raw?: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw)
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
-  } catch {
+  } catch (err: unknown) {
+    logWarn('InstanceExecutionTimeline', '解析节点输出 JSON 失败，已降级为空对象', err)
     return {}
   }
 }

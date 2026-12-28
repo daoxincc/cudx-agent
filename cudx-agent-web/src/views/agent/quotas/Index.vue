@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { onMounted, ref, shallowRef } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode } from '@/api/system'
+import { logWarn } from '@/utils/errorLog'
 import CudxPage from '@/components/CudxPage.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import PolicyForm from './PolicyForm.vue'
@@ -30,7 +31,8 @@ function handleTabChange(name: string | number) {
 onMounted(async () => {
   try {
     orgTree.value = (await systemApi.listOrgTree({ status: 'ACTIVE' })) || []
-  } catch {
+  } catch (err: unknown) {
+    logWarn('TokenQuotas', '加载组织机构树失败，已降级为空列表', err)
     orgTree.value = []
   }
 })

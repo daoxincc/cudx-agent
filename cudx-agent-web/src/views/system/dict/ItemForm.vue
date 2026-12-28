@@ -13,6 +13,7 @@ import {
 } from '@/api/dict'
 import { useDictStore } from '@/stores/dict'
 import { showApiError } from '@/utils/http'
+import { logWarn } from '@/utils/errorLog'
 
 const emit = defineEmits<{
   (e: 'submitted', dictCode: string): void
@@ -45,7 +46,8 @@ function parseI18nLabels(raw?: Record<string, string> | string | null): Record<s
     try {
       const parsed = JSON.parse(raw)
       return parsed && typeof parsed === 'object' ? { ...parsed } : {}
-    } catch {
+    } catch (err: unknown) {
+      logWarn('DictItemForm', '解析字典项多语言标签 JSON 失败，已降级为空对象', err)
       return {}
     }
   }

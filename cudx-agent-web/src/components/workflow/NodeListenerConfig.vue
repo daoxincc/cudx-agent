@@ -15,6 +15,7 @@ import {
 } from '@/api/workflow'
 import { useDict } from '@/composables/useDict'
 import { i18n } from '@/locales'
+import { logWarn, withFallback } from '@/utils/errorLog'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -72,13 +73,17 @@ const availableEvents = computed<Array<{ value: WorkflowListenerEventType; label
 async function loadMetadata() {
   try {
     const [svcs, eps] = await Promise.all([
-      workflowApi.listListenerServices().catch(() => []),
-      workflowApi.listListenerIntegrationEndpoints().catch(() => [])
+      withFallback(workflowApi.listListenerServices(), [], 'NodeListenerConfig.listListenerServices'),
+      withFallback(
+        workflowApi.listListenerIntegrationEndpoints(),
+        [],
+        'NodeListenerConfig.listListenerIntegrationEndpoints'
+      )
     ])
     services.value = svcs || []
     integrationEndpoints.value = eps || []
-  } catch {
-    // 静默兜底，避免阻塞设计器打开
+  } catch (err: unknown) {
+    logWarn('NodeListenerConfig', '加载节点监听器元数据失败，已降级为空选项', err)
   }
 }
 
@@ -88,7 +93,8 @@ async function handleServiceChange(serviceName: string) {
   loadingHandlers.value = true
   try {
     serviceHandlers.value = await workflowApi.listListenerHandlers(serviceName)
-  } catch {
+  } catch (err: unknown) {
+    logWarn('NodeListenerConfig', `加载服务 [${serviceName}] 处理器列表失败`, err)
     serviceHandlers.value = []
   } finally {
     loadingHandlers.value = false

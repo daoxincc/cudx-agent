@@ -1,6 +1,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
+import { logWarn } from '@/utils/errorLog'
 
 export interface TabItem {
   /** 路由路径（唯一标识） */
@@ -45,8 +46,8 @@ export const useTabsStore = defineStore('tabs', () => {
     if (!scopeKey.value) return
     try {
       sessionStorage.setItem(`${STORAGE_PREFIX}${scopeKey.value}`, JSON.stringify(tabs.value))
-    } catch {
-      // sessionStorage 不可用时静默降级
+    } catch (err: unknown) {
+      logWarn('TabsStore', '写入页签缓存到 sessionStorage 失败，已降级仅内存保留', err)
     }
   }
 
@@ -76,7 +77,8 @@ export const useTabsStore = defineStore('tabs', () => {
           !IGNORED_PATHS.has(item.path) &&
           (!allowedPaths || allowedPaths.has(item.path))
       )
-    } catch {
+    } catch (err: unknown) {
+      logWarn('TabsStore', '恢复页签缓存失败，已重置为空页签列表', err)
       tabs.value = []
     }
   }
@@ -179,8 +181,8 @@ export const useTabsStore = defineStore('tabs', () => {
     if (scopeKey.value) {
       try {
         sessionStorage.removeItem(`${STORAGE_PREFIX}${scopeKey.value}`)
-      } catch {
-        // 忽略存储异常
+      } catch (err: unknown) {
+        logWarn('TabsStore', '清理 sessionStorage 页签缓存失败', err)
       }
     }
     tabs.value = []
