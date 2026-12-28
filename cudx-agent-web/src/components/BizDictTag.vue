@@ -43,11 +43,22 @@ watch(
 )
 
 interface ResolvedTag {
-  key: string
   label: string
   tagType?: 'primary' | 'success' | 'warning' | 'danger' | 'info'
   cssClass?: string
 }
+
+const VALID_TAG_TYPES = new Set(['primary', 'success', 'warning', 'danger', 'info'] as const)
+
+type ValidTagType = 'primary' | 'success' | 'warning' | 'danger' | 'info'
+
+const dictItemMap = computed(() => {
+  const map = new Map<string, DictOptionVO>()
+  for (const item of dictStore.getItems(props.code)) {
+    map.set(item.value, item)
+  }
+  return map
+})
 
 const resolvedTags = computed<ResolvedTag[]>(() => {
   if (props.value === null || props.value === undefined || props.value === '') {
@@ -56,26 +67,24 @@ const resolvedTags = computed<ResolvedTag[]>(() => {
   const rawValues: string[] = Array.isArray(props.value)
     ? props.value.map((v) => String(v))
     : typeof props.value === 'string' && props.separator && props.value.includes(props.separator)
-      ? props.value.split(props.separator).map((s) => s.trim()).filter(Boolean)
+      ? props.value
+          .split(props.separator)
+          .map((s) => s.trim())
+          .filter(Boolean)
       : [String(props.value)]
 
-  const dictItems: DictOptionVO[] = dictStore.getItems(props.code)
-  return rawValues.map((val, idx) => {
-    const matched = dictItems.find((item) => item.value === val)
+  const itemMap = dictItemMap.value
+  return rawValues.map((val) => {
+    const matched = itemMap.get(val)
     const rawType = matched?.tagType
     const tagType =
-      rawType === 'primary' ||
-      rawType === 'success' ||
-      rawType === 'warning' ||
-      rawType === 'danger' ||
-      rawType === 'info'
-        ? rawType
+      rawType && VALID_TAG_TYPES.has(rawType as ValidTagType)
+        ? (rawType as ValidTagType)
         : undefined
     return {
-      key: `${val}-${idx}`,
       label: matched ? matched.label : val,
       tagType,
-      cssClass: matched?.cssClass || ''
+      cssClass: matched?.cssClass || undefined
     }
   })
 })
@@ -85,12 +94,14 @@ const resolvedTags = computed<ResolvedTag[]>(() => {
   <span v-if="resolvedTags.length === 0" class="biz-dict-empty">{{ emptyText }}</span>
   <span v-else class="biz-dict-tags">
     <el-tag
-      v-for="tag in resolvedTags"
-      :key="tag.key"
+      v-for="(tag, idx) in resolvedTags"
+      :key="idx"
+      v-memo="[tag.label, tag.tagType, tag.cssClass, size, effect]"
       :type="tag.tagType"
       :size="size"
       :effect="effect"
       :class="tag.cssClass"
+      disable-transitions
     >
       {{ tag.label }}
     </el-tag>
