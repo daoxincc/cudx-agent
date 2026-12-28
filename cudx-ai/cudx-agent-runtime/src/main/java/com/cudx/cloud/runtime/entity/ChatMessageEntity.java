@@ -26,6 +26,12 @@ public class ChatMessageEntity {
     private String content;
     /** 深度思考过程 */
     private String thinkingContent;
+    /** 本条消息输入 Token 数 */
+    private Long promptTokens;
+    /** 本条消息输出 Token 数 */
+    private Long completionTokens;
+    /** 本条消息缓存命中 Token 数 */
+    private Long cachedTokens;
     /** 消息状态（STREAMING / DONE / CANCELLED / ERROR） */
     private String status;
     /** 创建时间 */

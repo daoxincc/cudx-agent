@@ -29,6 +29,12 @@ public final class AuthHeaderConstants {
     /** 当前激活组织下允许访问的组织 UUID 列表（逗号分隔，供下游数据权限零网络延迟过滤）。 */
     public static final String HEADER_ALLOWED_ORG_IDS = "X-Allowed-Org-Ids";
 
+    /** 大组织集合外置引用 ID（当允许访问组织数超过内联阈值时透传该短摘要，防 HTTP 431 溢出）。 */
+    public static final String HEADER_ALLOWED_ORG_REF = "X-Allowed-Org-Ref";
+
+    /** JWT 与 HTTP Header 允许直接内联的最大组织 UUID 数量（32 个约 1.2KB，超过即自动切换为外置引用）。 */
+    public static final int MAX_INLINE_ALLOWED_ORG_IDS = 32;
+
     /** 内部服务间可信身份签名时间戳（Unix Epoch 秒）。 */
     public static final String HEADER_INTERNAL_TS = "X-Internal-Ts";
 

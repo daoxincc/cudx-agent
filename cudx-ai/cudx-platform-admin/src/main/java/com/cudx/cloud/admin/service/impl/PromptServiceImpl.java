@@ -13,6 +13,8 @@ import com.cudx.cloud.api.admin.dto.PromptRuntimeConfig;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -70,6 +72,7 @@ public class PromptServiceImpl implements PromptService {
         LambdaQueryWrapper<PromptTemplateEntity> qw = new LambdaQueryWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
                 .orderByDesc(PromptTemplateEntity::getUpdatedAt);
+        DataScopeHelper.apply(qw, ctx, PromptTemplateEntity::getOrgId, PromptTemplateEntity::getCreatedBy);
         if (keyword != null && !keyword.isBlank()) {
             String kw = keyword.trim();
             qw.and(w -> w.like(PromptTemplateEntity::getName, kw)
@@ -122,7 +125,7 @@ public class PromptServiceImpl implements PromptService {
         PromptTemplateEntity entity = new PromptTemplateEntity();
         entity.setId(id);
         entity.setTenantId(ctx.tenantId());
-        entity.setOrgId(ctx.activeOrgUuid());
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setCode(code);
         entity.setName(cmd.name().trim());
         entity.setCategory(normalizeCategory(cmd.category()));
@@ -472,7 +475,7 @@ public class PromptServiceImpl implements PromptService {
         }
     }
 
-    /** 按租户查询并校验 Prompt 模板存在性。 */
+    /** 按租户查询并校验 Prompt 模板存在性及当前用户数据权限范围。 */
     private PromptTemplateEntity requireTemplate(UUID templateId, String tenantId) {
         PromptTemplateEntity entity = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, templateId)
@@ -480,6 +483,7 @@ public class PromptServiceImpl implements PromptService {
         if (entity == null) {
             throw BusinessException.notFound("Prompt 模板不存在或无权操作");
         }
+        DataScopeValidator.assertCanAccess(entity.getOrgId(), entity.getCreatedBy());
         return entity;
     }
 

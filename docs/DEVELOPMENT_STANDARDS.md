@@ -80,7 +80,20 @@ com.cudx.cloud.<module>
    - 凡涉及异步回调、状态机流转、定时任务调度与执行回写、工作流节点推进、人工终止/重试等**同一行记录可能被多个线程或服务并发更新不同字段组**的场景，**严禁**使用 `selectById` + `updateById(entity)` 全实体回写——MyBatis-Plus 会把实体上所有非空旧值一并拼入 `UPDATE ... SET ...`，极易引发隐蔽的并发失写（Lost Update，例如执行回调将调度器刚写入的 `trigger_status = 'SUCCESS'` 覆盖回旧值 `'PENDING'`）；
    - 必须统一采用 MyBatis-Plus 3.5+ 单参重载 `mapper.update(new LambdaUpdateWrapper<Entity>().eq(Entity::getId, id).set(...))`（**禁止冗余传 `null` 写成 `mapper.update(null, wrapper)`**）仅更新当前职责所属字段，严格做到“**谁负责哪些列，就只 `SET` 哪些列**”；涉及状态跃迁时应同时在 `WHERE` 中附加前置状态条件（如 `.eq(Entity::getStatus, expected)` 或 `.notIn(...)`）实现数据库层 CAS 保护；
    - `updateById(entity)` 仅允许用于无并发写源冲突的管理端表单全量编辑场景。
-6. **开发环境 SQL 日志（P6Spy）**：
+6. **JSONB 与三范式（3NF）混合建模边界规范**：
+   - 工程坚持 **「核心关系三范式（3NF）+ 半结构化配置/快照 JSONB」** 的混合建模原则，**严禁将 JSONB 当作“万能垃圾桶”规避建表设计**：
+     - **必须使用标准关系列 / 中间关联表（3NF）的场景**：
+       1. 固定且高频参与 `WHERE`、`JOIN`、`GROUP BY`、`ORDER BY`、`SUM/COUNT` 聚合计算的字段（如 `chat_message.prompt_tokens / completion_tokens / cached_tokens`），**严禁**塞入 JSONB 后在 SQL 中通过 `(col->>'key')::bigint` 强转聚合；
+       2. 需要反向引用查询、引用计数或删除前依赖校验的多对多实体关联（如 Agent 应用版本与知识库/工具/MCP/技能的绑定 `agent_app_version_asset`、角色资产授权 `role_asset_grant`），**严禁**将关联 ID 数组塞入 JSONB 列；
+       3. 核心权限、组织归属、计费账本、状态机主字段。
+     - **推荐使用 `JSONB` 的场景**：
+       1. 结构随厂商、版本或业务动态变化的异构配置与 DSL（如 `model_definition.default_params`、`knowledge_base.ingestion_config / retrieval_config`、`wf_definition.draft_graph / draft_form`、`i18n_labels`）；
+       2. 总是跟随主记录整存整取、无需跨行明细关联的只读快照与执行载荷（如 `chat_message.thought_steps / citations`、`agent_trace_span.input_payload / output_payload`、`rag_eval_run.config_snapshot`）。
+   - **PostgreSQL `JSONB` 读写与序列化强约束**：
+     - 实体类映射 `JSONB` 列必须使用 `PostgresJsonbTypeHandler` 并在 `@TableName(..., autoResultMap = true)` 中声明；
+     - 若通过 `@Select` 返回 `Map<String, Object>` 包含 `JSONB` 列，SQL 中**必须**显式转文本（`col::text AS col`），**严禁**直接返回裸 `org.postgresql.util.PGobject` 导致 Jackson 序列化为 `{"type":"jsonb","value":"..."}` 破坏前端解析；
+     - 禁止在建表语句中保留长期无人读写的僵尸 JSONB 列，废弃列须及时清理并同步 `deploy/postgres/init.sql`。
+7. **开发环境 SQL 日志（P6Spy）**：
    - `cudx-mybatis-spring-boot-starter` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；
    - 开发环境可通过 `cudx.mybatis.p6spy.enabled=false` 按需关闭；`prod` 环境不装配 P6Spy 代理，零性能开销。
 
@@ -141,7 +154,8 @@ com.cudx.cloud.<module>
    - 能力提供方 SDK 统一通过 `EnvironmentPostProcessor` 自动向服务发现元数据写入能力标识（如 `cudx-job-executor=true`、`cudx-workflow-listener=true`），同时配套 `enabled=false` 开关（与自动装配条件对称）；调度端发起请求前必须先基于实例元数据过滤。
 4. **多租户与数据权限（DataScope）隔离规范**：
    - 业务数据表均须维护 `tenant_id` 字段，所有查询、更新、删除必须强制绑定当前租户上下文；
-   - 涉及组织数据归属的查询须通过 `UserContextHolder.get()` 落实 5 级 `DataScopeType`（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）过滤；
+   - 涉及组织数据归属的查询与写前校验须统一通过 `DataScopeHelper` / `DataScopeValidator` 落实 5 级 `DataScopeType`（`ALL` / `ORG_AND_CHILD` / `CUSTOM` / `ORG` / `SELF`）隔离，且默认 **Fail-Closed**（无有效认证上下文或空组织集绝不放行全表数据，非 `ALL` 范围允许本人访问其在当前激活组织新建的记录）；
+   - **动态权限秒级生效与防 431 外置引用**：权限/角色/数据范围/组织树/用户任职或状态变更提交后，系统服务通过租户级/单用户级版本号（`cudx:system:authver:<tenantId>:{tenant|<userId>}`）推进版本，网关单次 Redis `MGET` 校验版本号并按需 Single-Flight 回源实时刷新权威权限快照（账号禁用或当前组织任职撤除立即返回 401）；当允许访问组织数超过 `AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS`（32）时，JWT 与网关/内部调用统一切换为 24 位内容寻址引用 `X-Allowed-Org-Ref`（纳入 `InternalAuthSigner` HMAC 签名），下游微服务通过 `AllowedOrgRefResolver` 透明展开（优先 Redis，无 Redis 微服务自动 HTTP 回源并享不可变本地缓存），彻底杜绝集团大组织树引发的 HTTP 431 溢出；
    - **严禁信任客户端直传的 `userId` / `tenantId` / `roles` 参数**，操作人身份与权限一律以网关验签透传后解析的 `UserContext` 为准。
 5. **Redis 缓存与 Key 命名规范**：
    - 缓存 Key 统一采用冒号分层格式：`cudx:<module>:<domain>:<tenantId>:<id>`；

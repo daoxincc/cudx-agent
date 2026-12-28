@@ -394,21 +394,19 @@ public class SessionServiceImpl implements SessionService {
     @Override
     public void updateMessage(MessageUpdateCommand cmd) {
         String normalizedThinking = (cmd.thinkingContent() == null || cmd.thinkingContent().isBlank()) ? null : cmd.thinkingContent();
-        messageMapper.update(new LambdaUpdateWrapper<ChatMessageEntity>()
+        LambdaUpdateWrapper<ChatMessageEntity> updateWrapper = new LambdaUpdateWrapper<ChatMessageEntity>()
                 .eq(ChatMessageEntity::getId, cmd.messageId())
                 .set(ChatMessageEntity::getContent, cmd.content())
                 .set(ChatMessageEntity::getThinkingContent, normalizedThinking)
-                .set(ChatMessageEntity::getStatus, cmd.status()));
+                .set(ChatMessageEntity::getStatus, cmd.status());
 
         Map<String, Long> tokenUsage = cmd.tokenUsage();
         if (tokenUsage != null && !tokenUsage.isEmpty()) {
-            long prompt = tokenUsage.getOrDefault("promptTokens", 0L);
-            long completion = tokenUsage.getOrDefault("completionTokens", 0L);
-            long cached = tokenUsage.getOrDefault("cachedTokens", 0L);
-            String json = String.format(
-                    "{\"promptTokens\":%d,\"completionTokens\":%d,\"cachedTokens\":%d,\"totalTokens\":%d}",
-                    prompt, completion, cached, prompt + completion);
-            messageMapper.updateTokenUsageJson(cmd.messageId(), json);
+            updateWrapper
+                    .set(ChatMessageEntity::getPromptTokens, tokenUsage.getOrDefault("promptTokens", 0L))
+                    .set(ChatMessageEntity::getCompletionTokens, tokenUsage.getOrDefault("completionTokens", 0L))
+                    .set(ChatMessageEntity::getCachedTokens, tokenUsage.getOrDefault("cachedTokens", 0L));
         }
+        messageMapper.update(updateWrapper);
     }
 }

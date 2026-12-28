@@ -7,7 +7,11 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.system.entity.SysOrgEntity;
+import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
+import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
+import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
+import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.service.SystemOrgService;
 import com.cudx.cloud.system.service.UserNameCacheService;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,17 +45,24 @@ class SystemOrgServiceImplTest {
     private SysOrgMapper orgMapper;
     @Mock
     private UserNameCacheService userNameCacheService;
+    @Mock
+    private SysRoleOrgScopeMapper roleOrgScopeMapper;
+    @Mock
+    private SysUserAssignmentMapper userAssignmentMapper;
 
     private SystemOrgServiceImpl service;
 
     @BeforeAll
     static void initMybatisLambdaCache() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), SysOrgEntity.class);
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, SysOrgEntity.class);
+        TableInfoHelper.initTableInfo(assistant, SysRoleOrgScopeEntity.class);
+        TableInfoHelper.initTableInfo(assistant, SysUserAssignmentEntity.class);
     }
 
     @BeforeEach
     void setUp() {
-        service = new SystemOrgServiceImpl(orgMapper, userNameCacheService);
+        service = new SystemOrgServiceImpl(orgMapper, userNameCacheService, roleOrgScopeMapper, userAssignmentMapper);
     }
 
     @Test
@@ -171,6 +182,8 @@ class SystemOrgServiceImplTest {
         when(orgMapper.selectList(any())).thenReturn(List.of(child));
         service.deleteOrg(rootId);
         verify(orgMapper).delete(any());
+        verify(roleOrgScopeMapper).delete(any());
+        verify(userAssignmentMapper).delete(any());
 
         // resolveOrgSubtreeIds
         assertTrue(service.resolveOrgSubtreeIds("default", null).isEmpty());

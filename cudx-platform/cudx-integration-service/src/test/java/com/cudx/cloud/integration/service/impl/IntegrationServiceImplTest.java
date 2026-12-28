@@ -146,6 +146,24 @@ class IntegrationServiceImplTest {
         List<IntegrationSystemVO> orgList = service.listSystems(orgUser, " ");
         assertEquals(1, orgList.size());
         assertEquals("erp", orgList.get(0).systemCode());
+
+        // SELF 用户应能编辑和删除自己（按 username 写入 createdBy）创建的系统，且不能操作他人系统
+        UserContextHolder.set(selfUser);
+        when(systemMapper.selectOne(any())).thenReturn(s1);
+        when(systemMapper.selectCount(any())).thenReturn(0L);
+        when(endpointMapper.selectCount(any())).thenReturn(0L);
+        IntegrationSystemSaveRequest selfUpdateReq = new IntegrationSystemSaveRequest(
+                "erp", "ERP Self Updated", "http://127.0.0.1:8080/api", "REST", "API_KEY",
+                Map.of("keyName", "X-API-Key", "apiKey", SecretCryptoService.MASK_PLACEHOLDER),
+                10_000, "desc", "ENABLED");
+        IntegrationSystemVO selfUpdated = service.updateSystem(selfUser, s1.getId(), selfUpdateReq);
+        assertEquals("ERP Self Updated", selfUpdated.systemName());
+
+        IntSystemEntity otherInSameOrg = buildSystem(UUID.randomUUID(), "oa", orgA, "bob");
+        when(systemMapper.selectOne(any())).thenReturn(otherInSameOrg);
+        BusinessException selfDenied = assertThrows(BusinessException.class,
+                () -> service.deleteSystem(selfUser, otherInSameOrg.getId()));
+        assertEquals(403, selfDenied.getCode());
     }
 
     @Test

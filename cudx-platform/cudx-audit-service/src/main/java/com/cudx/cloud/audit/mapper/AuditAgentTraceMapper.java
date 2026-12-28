@@ -24,36 +24,51 @@ public interface AuditAgentTraceMapper extends BaseMapper<AuditAgentTraceEntity>
     record CountBucket(String bucketKey, Long cnt) {}
 
     /**
-     * 统计全量 Agent 轨迹累计 Token 消耗总量。
+     * 统计指定租户 Agent 轨迹累计 Token 消耗总量。
      *
+     * @param tenantId 租户 ID
      * @return Token 消耗总量
      */
-    @Select("SELECT COALESCE(SUM(total_tokens), 0) FROM audit_center.audit_agent_trace")
-    Long sumTotalTokens();
+    @Select("SELECT COALESCE(SUM(total_tokens), 0) FROM audit_center.audit_agent_trace WHERE tenant_id = #{tenantId}")
+    Long sumTotalTokens(@Param("tenantId") String tenantId);
 
     /**
-     * 统计全量 Agent 轨迹累计估算费用。
+     * 统计指定租户 Agent 轨迹累计估算费用。
      *
+     * @param tenantId 租户 ID
      * @return 累计估算费用
      */
-    @Select("SELECT COALESCE(SUM(estimated_cost), 0) FROM audit_center.audit_agent_trace")
-    BigDecimal sumEstimatedCost();
+    @Select("SELECT COALESCE(SUM(estimated_cost), 0) FROM audit_center.audit_agent_trace WHERE tenant_id = #{tenantId}")
+    BigDecimal sumEstimatedCost(@Param("tenantId") String tenantId);
 
     /**
-     * 按步骤类型统计 Agent 轨迹分布（按数量降序）。
+     * 按步骤类型统计指定租户 Agent 轨迹分布（按数量降序）。
      *
+     * @param tenantId 租户 ID
      * @return 步骤类型分布列表
      */
-    @Select("SELECT step_type AS bucket_key, COUNT(*) AS cnt FROM audit_center.audit_agent_trace GROUP BY step_type ORDER BY cnt DESC")
-    List<CountBucket> countGroupByStepType();
+    @Select("""
+            SELECT step_type AS bucket_key, COUNT(*) AS cnt
+            FROM audit_center.audit_agent_trace
+            WHERE tenant_id = #{tenantId}
+            GROUP BY step_type
+            ORDER BY cnt DESC
+            """)
+    List<CountBucket> countGroupByStepType(@Param("tenantId") String tenantId);
 
     /**
-     * 按风险等级统计 Agent 轨迹分布。
+     * 按风险等级统计指定租户 Agent 轨迹分布。
      *
+     * @param tenantId 租户 ID
      * @return 风险等级分布列表
      */
-    @Select("SELECT risk_level AS bucket_key, COUNT(*) AS cnt FROM audit_center.audit_agent_trace GROUP BY risk_level")
-    List<CountBucket> countGroupByRiskLevel();
+    @Select("""
+            SELECT risk_level AS bucket_key, COUNT(*) AS cnt
+            FROM audit_center.audit_agent_trace
+            WHERE tenant_id = #{tenantId}
+            GROUP BY risk_level
+            """)
+    List<CountBucket> countGroupByRiskLevel(@Param("tenantId") String tenantId);
 
     /**
      * 统计指定会话累计 Token 消耗总量。

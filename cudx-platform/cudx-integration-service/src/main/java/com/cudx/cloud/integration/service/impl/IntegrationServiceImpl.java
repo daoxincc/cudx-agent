@@ -674,57 +674,103 @@ public class IntegrationServiceImpl implements IntegrationService {
     }
 
     private boolean isVisibleToUser(UserContext user, UUID recordOrgId, String recordCreator) {
-        if (user == null || user.canAccessAllOrgs()) {
+        if (user == null || !user.isAuthenticated()) {
+            return false;
+        }
+        if (user.canAccessAllOrgs()) {
             return true;
         }
+        boolean isCreator = user.matchesCreator(recordCreator);
+        UUID activeOrg = user.activeOrgUuid();
         if (user.effectiveDataScope() == DataScopeType.SELF) {
-            boolean sameUser = Objects.equals(recordCreator, operatorName(user))
-                    || Objects.equals(recordCreator, user.userId());
-            boolean sameOrg = recordOrgId == null || Objects.equals(recordOrgId, user.activeOrgUuid());
-            return sameUser && sameOrg;
+            boolean sameOrg = recordOrgId == null || Objects.equals(recordOrgId, activeOrg);
+            return isCreator && sameOrg;
         }
-        return recordOrgId == null || user.allowedOrgUuids().contains(recordOrgId);
+        Set<UUID> allowed = user.allowedOrgUuids();
+        if (recordOrgId != null) {
+            return allowed.contains(recordOrgId)
+                    || (isCreator && activeOrg != null && Objects.equals(recordOrgId, activeOrg));
+        }
+        return isCreator;
     }
 
     private void applyEndpointDataScope(UserContext user, LambdaQueryWrapper<IntEndpointEntity> wrapper) {
-        if (user == null || user.canAccessAllOrgs()) {
+        if (user == null || !user.isAuthenticated()) {
+            wrapper.apply("1 = 0");
             return;
         }
+        if (user.canAccessAllOrgs()) {
+            return;
+        }
+        UUID activeOrg = user.activeOrgUuid();
         if (user.effectiveDataScope() == DataScopeType.SELF) {
-            wrapper.and(w -> w.eq(IntEndpointEntity::getCreatedBy, operatorName(user))
-                    .or().eq(IntEndpointEntity::getCreatedBy, user.userId()));
-            UUID activeOrg = user.activeOrgUuid();
-            if (activeOrg != null) {
-                wrapper.and(w -> w.isNull(IntEndpointEntity::getOrgId).or().eq(IntEndpointEntity::getOrgId, activeOrg));
-            }
+            applyEndpointSelfFilter(user, wrapper, activeOrg);
             return;
         }
         Set<UUID> allowed = user.allowedOrgUuids();
         if (allowed.isEmpty()) {
-            wrapper.isNull(IntEndpointEntity::getOrgId);
-        } else {
-            wrapper.and(w -> w.isNull(IntEndpointEntity::getOrgId).or().in(IntEndpointEntity::getOrgId, allowed));
+            applyEndpointSelfFilter(user, wrapper, activeOrg);
+            return;
+        }
+        wrapper.and(w -> {
+            w.in(IntEndpointEntity::getOrgId, allowed)
+                    .or(own -> {
+                        own.and(c -> c.eq(IntEndpointEntity::getCreatedBy, operatorName(user))
+                                .or().eq(IntEndpointEntity::getCreatedBy, user.userId()));
+                        if (activeOrg != null) {
+                            own.and(o -> o.isNull(IntEndpointEntity::getOrgId).or().eq(IntEndpointEntity::getOrgId, activeOrg));
+                        } else {
+                            own.isNull(IntEndpointEntity::getOrgId);
+                        }
+                    });
+        });
+    }
+
+    private void applyEndpointSelfFilter(UserContext user, LambdaQueryWrapper<IntEndpointEntity> wrapper, UUID activeOrg) {
+        wrapper.and(w -> w.eq(IntEndpointEntity::getCreatedBy, operatorName(user))
+                .or().eq(IntEndpointEntity::getCreatedBy, user.userId()));
+        if (activeOrg != null) {
+            wrapper.and(w -> w.isNull(IntEndpointEntity::getOrgId).or().eq(IntEndpointEntity::getOrgId, activeOrg));
         }
     }
 
     private void applyLogDataScope(UserContext user, LambdaQueryWrapper<IntInvokeLogEntity> wrapper) {
-        if (user == null || user.canAccessAllOrgs()) {
+        if (user == null || !user.isAuthenticated()) {
+            wrapper.apply("1 = 0");
             return;
         }
+        if (user.canAccessAllOrgs()) {
+            return;
+        }
+        UUID activeOrg = user.activeOrgUuid();
         if (user.effectiveDataScope() == DataScopeType.SELF) {
-            wrapper.and(w -> w.eq(IntInvokeLogEntity::getCreatedBy, operatorName(user))
-                    .or().eq(IntInvokeLogEntity::getCreatedBy, user.userId()));
-            UUID activeOrg = user.activeOrgUuid();
-            if (activeOrg != null) {
-                wrapper.and(w -> w.isNull(IntInvokeLogEntity::getOrgId).or().eq(IntInvokeLogEntity::getOrgId, activeOrg));
-            }
+            applyLogSelfFilter(user, wrapper, activeOrg);
             return;
         }
         Set<UUID> allowed = user.allowedOrgUuids();
         if (allowed.isEmpty()) {
-            wrapper.isNull(IntInvokeLogEntity::getOrgId);
-        } else {
-            wrapper.and(w -> w.isNull(IntInvokeLogEntity::getOrgId).or().in(IntInvokeLogEntity::getOrgId, allowed));
+            applyLogSelfFilter(user, wrapper, activeOrg);
+            return;
+        }
+        wrapper.and(w -> {
+            w.in(IntInvokeLogEntity::getOrgId, allowed)
+                    .or(own -> {
+                        own.and(c -> c.eq(IntInvokeLogEntity::getCreatedBy, operatorName(user))
+                                .or().eq(IntInvokeLogEntity::getCreatedBy, user.userId()));
+                        if (activeOrg != null) {
+                            own.and(o -> o.isNull(IntInvokeLogEntity::getOrgId).or().eq(IntInvokeLogEntity::getOrgId, activeOrg));
+                        } else {
+                            own.isNull(IntInvokeLogEntity::getOrgId);
+                        }
+                    });
+        });
+    }
+
+    private void applyLogSelfFilter(UserContext user, LambdaQueryWrapper<IntInvokeLogEntity> wrapper, UUID activeOrg) {
+        wrapper.and(w -> w.eq(IntInvokeLogEntity::getCreatedBy, operatorName(user))
+                .or().eq(IntInvokeLogEntity::getCreatedBy, user.userId()));
+        if (activeOrg != null) {
+            wrapper.and(w -> w.isNull(IntInvokeLogEntity::getOrgId).or().eq(IntInvokeLogEntity::getOrgId, activeOrg));
         }
     }
 

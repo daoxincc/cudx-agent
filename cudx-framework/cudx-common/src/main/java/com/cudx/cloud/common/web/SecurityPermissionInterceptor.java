@@ -7,6 +7,7 @@ import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
+import com.cudx.cloud.common.security.AllowedOrgRefResolver;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.InternalAuthSigner;
@@ -31,21 +32,35 @@ import java.util.Set;
 public class SecurityPermissionInterceptor implements HandlerInterceptor {
 
     private final InternalAuthSigner internalAuthSigner;
+    private final AllowedOrgRefResolver allowedOrgRefResolver;
 
     /**
      * 无参构造方法（不启用内部签名校验，供轻量单元测试使用）。
      */
     public SecurityPermissionInterceptor() {
-        this(null);
+        this(null, null);
     }
 
     /**
-     * 带内部签名校验器的构造方法（供生产与微服务自动装配使用）。
+     * 带内部签名校验器的构造方法（兼容既有单元测试）。
      *
      * @param internalAuthSigner 内部服务间 HMAC 签名校验器（可为 {@code null}）
      */
     public SecurityPermissionInterceptor(InternalAuthSigner internalAuthSigner) {
+        this(internalAuthSigner, null);
+    }
+
+    /**
+     * 完整构造方法（供生产与微服务自动装配使用，支持大组织集合外置引用透明展开）。
+     *
+     * @param internalAuthSigner    内部服务间 HMAC 签名校验器（可为 {@code null}）
+     * @param allowedOrgRefResolver 大组织集合外置引用解析器（可为 {@code null}）
+     */
+    public SecurityPermissionInterceptor(
+            InternalAuthSigner internalAuthSigner,
+            AllowedOrgRefResolver allowedOrgRefResolver) {
         this.internalAuthSigner = internalAuthSigner;
+        this.allowedOrgRefResolver = allowedOrgRefResolver;
     }
 
     /**
@@ -176,9 +191,16 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
                 ? (admin ? DataScopeType.ALL : DataScopeType.SELF)
                 : DataScopeType.fromString(rawDataScope);
         Set<String> allowedOrgIds = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS), false);
+        String allowedOrgRef = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF));
+        if (allowedOrgIds.isEmpty() && allowedOrgRef != null && allowedOrgRefResolver != null) {
+            Set<String> expanded = allowedOrgRefResolver.resolve(tenantId, allowedOrgRef);
+            if (expanded != null && !expanded.isEmpty()) {
+                allowedOrgIds = Set.copyOf(expanded);
+            }
+        }
         return new UserContext(
                 userId, username, tenantId, roles, permissions, admin,
-                activeOrgId, activeOrgCode, dataScope, allowedOrgIds);
+                activeOrgId, activeOrgCode, dataScope, allowedOrgIds, allowedOrgRef);
     }
 
     private String trimToNull(String value) {

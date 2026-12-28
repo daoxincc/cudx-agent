@@ -1,5 +1,7 @@
 package com.cudx.cloud.system.service;
 
+import com.cudx.cloud.common.security.AuthScopeSnapshot;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -167,6 +169,16 @@ public interface SystemAuthService {
      * @return 包含最新令牌与用户画像的登录结果
      */
     LoginResult refreshSession(String userIdStr);
+
+    /**
+     * 按租户、用户 ID 与目标激活组织实时计算并缓存最新权威权限快照（供网关秒级同步权限变更与拦截失效会话）。
+     *
+     * @param tenantId    租户标识
+     * @param userId      用户主键 ID
+     * @param activeOrgId 当前会话绑定的激活组织 ID（可为空）
+     * @return 最新动态权限快照
+     */
+    AuthScopeSnapshot resolveAuthScopeSnapshot(String tenantId, UUID userId, UUID activeOrgId);
 
     /**
      * 校验原密码后更新当前用户密码。

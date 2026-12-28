@@ -1,5 +1,6 @@
 package com.cudx.cloud.common.web;
 
+import com.cudx.cloud.common.security.AllowedOrgRefResolver;
 import com.cudx.cloud.common.security.InternalAuthSigner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +30,7 @@ public class CommonWebAutoConfiguration implements WebMvcConfigurer {
 
     private final CudxApiPrefixProperties apiPrefixProperties;
     private final ObjectProvider<InternalAuthSigner> internalAuthSignerProvider;
+    private final ObjectProvider<AllowedOrgRefResolver> allowedOrgRefResolverProvider;
 
     /**
      * 构造共享 Web 自动装配（无内部签名器提供者，供单元测试使用）。
@@ -36,21 +38,36 @@ public class CommonWebAutoConfiguration implements WebMvcConfigurer {
      * @param apiPrefixProperties 统一 API 路径前缀配置属性
      */
     public CommonWebAutoConfiguration(CudxApiPrefixProperties apiPrefixProperties) {
-        this(apiPrefixProperties, null);
+        this(apiPrefixProperties, null, null);
     }
 
     /**
-     * 构造共享 Web 自动装配。
+     * 构造共享 Web 自动装配（兼容 2 参构造器）。
      *
      * @param apiPrefixProperties        统一 API 路径前缀配置属性
      * @param internalAuthSignerProvider 内部服务间签名校验器提供者
      */
-    @Autowired
     public CommonWebAutoConfiguration(
             CudxApiPrefixProperties apiPrefixProperties,
             ObjectProvider<InternalAuthSigner> internalAuthSignerProvider) {
+        this(apiPrefixProperties, internalAuthSignerProvider, null);
+    }
+
+    /**
+     * 构造共享 Web 自动装配（Spring 自动装配入口）。
+     *
+     * @param apiPrefixProperties           统一 API 路径前缀配置属性
+     * @param internalAuthSignerProvider    内部服务间签名校验器提供者
+     * @param allowedOrgRefResolverProvider 大组织集合外置引用解析器提供者
+     */
+    @Autowired
+    public CommonWebAutoConfiguration(
+            CudxApiPrefixProperties apiPrefixProperties,
+            ObjectProvider<InternalAuthSigner> internalAuthSignerProvider,
+            ObjectProvider<AllowedOrgRefResolver> allowedOrgRefResolverProvider) {
         this.apiPrefixProperties = apiPrefixProperties;
         this.internalAuthSignerProvider = internalAuthSignerProvider;
+        this.allowedOrgRefResolverProvider = allowedOrgRefResolverProvider;
     }
 
     /**
@@ -64,7 +81,10 @@ public class CommonWebAutoConfiguration implements WebMvcConfigurer {
         InternalAuthSigner signer = internalAuthSignerProvider != null
                 ? internalAuthSignerProvider.getIfAvailable()
                 : null;
-        return new SecurityPermissionInterceptor(signer);
+        AllowedOrgRefResolver refResolver = allowedOrgRefResolverProvider != null
+                ? allowedOrgRefResolverProvider.getIfAvailable()
+                : null;
+        return new SecurityPermissionInterceptor(signer, refResolver);
     }
 
     /**

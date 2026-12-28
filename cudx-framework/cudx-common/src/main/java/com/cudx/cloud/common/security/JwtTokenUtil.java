@@ -44,8 +44,32 @@ public final class JwtTokenUtil {
             String activeOrgId,
             String activeOrgCode,
             String dataScope,
-            List<String> allowedOrgIds
+            List<String> allowedOrgIds,
+            String allowedOrgRef
     ) {
+        /**
+         * 向后兼容 13 参构造器（未包含大组织外置引用 ID）。
+         */
+        public JwtClaims(
+                String userId,
+                String username,
+                String nickname,
+                String tenantId,
+                List<String> roles,
+                List<String> permissions,
+                boolean isAdmin,
+                long issuedAtEpochSec,
+                long expiresAtEpochSec,
+                String activeOrgId,
+                String activeOrgCode,
+                String dataScope,
+                List<String> allowedOrgIds
+        ) {
+            this(userId, username, nickname, tenantId, roles, permissions, isAdmin,
+                    issuedAtEpochSec, expiresAtEpochSec, activeOrgId, activeOrgCode,
+                    dataScope, allowedOrgIds, "");
+        }
+
         /**
          * 向后兼容 9 参构造器（未包含组织上下文声明）。
          */
@@ -62,7 +86,7 @@ public final class JwtTokenUtil {
         ) {
             this(userId, username, nickname, tenantId, roles, permissions, isAdmin,
                     issuedAtEpochSec, expiresAtEpochSec, "", "",
-                    isAdmin ? DataScopeType.ALL.name() : DataScopeType.SELF.name(), List.of());
+                    isAdmin ? DataScopeType.ALL.name() : DataScopeType.SELF.name(), List.of(), "");
         }
 
         /**
@@ -94,7 +118,7 @@ public final class JwtTokenUtil {
     }
 
     /**
-     * JWT 签发参数对象。
+     * JWT 签发参数对象（含激活组织与数据权限声明）。
      */
     public record JwtIssueRequest(
             String secret,
@@ -105,24 +129,59 @@ public final class JwtTokenUtil {
             List<String> roles,
             List<String> permissions,
             boolean admin,
-            long ttlSeconds
+            long ttlSeconds,
+            String activeOrgId,
+            String activeOrgCode,
+            String dataScope,
+            List<String> allowedOrgIds
     ) {
+        /**
+         * 向后兼容 9 参构造器（未携带组织与数据权限信息时默认最小权限）。
+         */
+        public JwtIssueRequest(
+                String secret,
+                String userId,
+                String username,
+                String nickname,
+                String tenantId,
+                List<String> roles,
+                List<String> permissions,
+                boolean admin,
+                long ttlSeconds
+        ) {
+            this(secret, userId, username, nickname, tenantId, roles, permissions, admin, ttlSeconds,
+                    "", "", admin ? DataScopeType.ALL.name() : DataScopeType.SELF.name(), List.of());
+        }
     }
 
     /**
-     * 签发 HS256 JWT（含角色与权限码声明）。
+     * 签发 HS256 JWT（含角色、权限码、激活组织与数据权限声明）。
      */
     public static String generateToken(JwtIssueRequest req) {
         long now = Instant.now().getEpochSecond();
         long exp = now + Math.max(60, req.ttlSeconds());
         String rolesCsv = req.roles() == null ? "" : String.join(",", req.roles());
         String permsCsv = req.permissions() == null ? "" : String.join(",", req.permissions());
+        List<String> rawAllowedOrgs = req.allowedOrgIds() == null ? List.of() : req.allowedOrgIds();
+        boolean exceedsInline = rawAllowedOrgs.size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS;
+        String allowedOrgsCsv = exceedsInline ? "" : String.join(",", rawAllowedOrgs);
+        String allowedOrgRef = exceedsInline ? AuthScopeCacheConstants.computeOrgSetRef(rawAllowedOrgs) : "";
+        String orgId = req.activeOrgId() != null ? req.activeOrgId() : "";
+        String orgCode = req.activeOrgCode() != null ? req.activeOrgCode() : "";
+        String dataScope = (req.dataScope() != null && !req.dataScope().isBlank())
+                ? req.dataScope()
+                : (req.admin() ? DataScopeType.ALL.name() : DataScopeType.SELF.name());
 
         String payloadJson = "{"
                 + "\"sub\":\"" + escapeJson(req.userId()) + "\","
                 + "\"username\":\"" + escapeJson(req.username()) + "\","
                 + "\"nickname\":\"" + escapeJson(req.nickname()) + "\","
                 + "\"tenantId\":\"" + escapeJson(req.tenantId()) + "\","
+                + "\"orgId\":\"" + escapeJson(orgId) + "\","
+                + "\"orgCode\":\"" + escapeJson(orgCode) + "\","
+                + "\"dataScope\":\"" + escapeJson(dataScope) + "\","
+                + "\"allowedOrgIds\":\"" + escapeJson(allowedOrgsCsv) + "\","
+                + "\"allowedOrgRef\":\"" + escapeJson(allowedOrgRef) + "\","
                 + "\"roles\":\"" + escapeJson(rolesCsv) + "\","
                 + "\"perms\":\"" + escapeJson(permsCsv) + "\","
                 + "\"admin\":" + req.admin() + ","
@@ -171,6 +230,14 @@ public final class JwtTokenUtil {
             List<String> roles = splitCsv(fields.getOrDefault("roles", ""), true);
             List<String> perms = splitCsv(fields.getOrDefault("perms", ""), false);
             boolean isAdmin = "true".equalsIgnoreCase(fields.getOrDefault("admin", "false"));
+            String orgId = fields.getOrDefault("orgId", "");
+            String orgCode = fields.getOrDefault("orgCode", "");
+            String dataScope = fields.getOrDefault("dataScope", "");
+            if (dataScope.isBlank()) {
+                dataScope = isAdmin ? DataScopeType.ALL.name() : DataScopeType.SELF.name();
+            }
+            List<String> allowedOrgIds = splitCsv(fields.getOrDefault("allowedOrgIds", ""), false);
+            String allowedOrgRef = fields.getOrDefault("allowedOrgRef", "");
             return Optional.of(new JwtClaims(
                     sub,
                     fields.getOrDefault("username", ""),
@@ -180,7 +247,12 @@ public final class JwtTokenUtil {
                     List.copyOf(perms),
                     isAdmin,
                     iat,
-                    exp
+                    exp,
+                    orgId,
+                    orgCode,
+                    dataScope,
+                    List.copyOf(allowedOrgIds),
+                    allowedOrgRef
             ));
         } catch (Exception ex) {
             return Optional.empty();

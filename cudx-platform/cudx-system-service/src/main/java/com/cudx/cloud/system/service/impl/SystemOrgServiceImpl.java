@@ -10,13 +10,21 @@ import com.cudx.cloud.api.audit.context.DataChangeAuditContext;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.system.entity.SysOrgEntity;
+import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
+import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
 import com.cudx.cloud.system.mapper.SysOrgMapper;
+import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
+import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
+import com.cudx.cloud.system.service.AuthScopeCacheService;
 import com.cudx.cloud.system.service.SystemOrgService;
 import com.cudx.cloud.system.service.UserNameCacheService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -45,9 +53,33 @@ public class SystemOrgServiceImpl implements SystemOrgService {
 
     private final SysOrgMapper orgMapper;
     private final UserNameCacheService userNameCacheService;
+    private final SysRoleOrgScopeMapper roleOrgScopeMapper;
+    private final SysUserAssignmentMapper userAssignmentMapper;
+    private AuthScopeCacheService authScopeCacheService;
 
     /**
-     * 构造方法，注入组织机构 Mapper 与用户名称缓存服务。
+     * 构造方法，注入组织机构 Mapper、名称缓存服务及关联清理 Mapper。
+     *
+     * @param orgMapper            组织机构 Mapper
+     * @param userNameCacheService 用户名称缓存服务
+     * @param roleOrgScopeMapper   角色自定义组织范围 Mapper
+     * @param userAssignmentMapper 用户多组织任职 Mapper
+     */
+    @Autowired
+    public SystemOrgServiceImpl(
+            SysOrgMapper orgMapper,
+            UserNameCacheService userNameCacheService,
+            SysRoleOrgScopeMapper roleOrgScopeMapper,
+            SysUserAssignmentMapper userAssignmentMapper
+    ) {
+        this.orgMapper = orgMapper;
+        this.userNameCacheService = userNameCacheService;
+        this.roleOrgScopeMapper = roleOrgScopeMapper;
+        this.userAssignmentMapper = userAssignmentMapper;
+    }
+
+    /**
+     * 兼容构造方法（供不涉及关联清理的轻量单元测试使用）。
      *
      * @param orgMapper            组织机构 Mapper
      * @param userNameCacheService 用户名称缓存服务
@@ -56,8 +88,17 @@ public class SystemOrgServiceImpl implements SystemOrgService {
             SysOrgMapper orgMapper,
             UserNameCacheService userNameCacheService
     ) {
-        this.orgMapper = orgMapper;
-        this.userNameCacheService = userNameCacheService;
+        this(orgMapper, userNameCacheService, null, null);
+    }
+
+    /**
+     * 可选注入动态权限快照缓存服务，用于在组织树层级或状态变更后推进租户权限版本号。
+     *
+     * @param authScopeCacheService 动态权限快照缓存服务
+     */
+    @Autowired(required = false)
+    public void setAuthScopeCacheService(AuthScopeCacheService authScopeCacheService) {
+        this.authScopeCacheService = authScopeCacheService;
     }
 
     /**
@@ -69,8 +110,9 @@ public class SystemOrgServiceImpl implements SystemOrgService {
      */
     @Override
     public List<OrgTreeNode> listOrgTree(String keyword, String status) {
+        String tenantId = resolveCurrentTenantId();
         List<SysOrgEntity> all = orgMapper.selectList(new LambdaQueryWrapper<SysOrgEntity>()
-                .eq(SysOrgEntity::getTenantId, DEFAULT_TENANT)
+                .eq(SysOrgEntity::getTenantId, tenantId)
                 .orderByAsc(SysOrgEntity::getSortOrder)
                 .orderByAsc(SysOrgEntity::getCreatedAt));
 
@@ -140,8 +182,10 @@ public class SystemOrgServiceImpl implements SystemOrgService {
             // 机构名称不能为空
             throw BusinessException.of(SystemErrorCode.ORG_NAME_REQUIRED);
         }
+        String tenantId = resolveCurrentTenantId();
         String code = cmd.orgCode().trim();
         Long dup = orgMapper.selectCount(new LambdaQueryWrapper<SysOrgEntity>()
+                .eq(SysOrgEntity::getTenantId, tenantId)
                 .eq(SysOrgEntity::getOrgCode, code));
         if (dup != null && dup > 0) {
             // 机构编码已存在: {0}
@@ -152,7 +196,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         UUID parentId = cmd.parentId();
         if (parentId != null) {
             SysOrgEntity parent = orgMapper.selectById(parentId);
-            if (parent == null) {
+            if (parent == null || (parent.getTenantId() != null && !tenantId.equals(parent.getTenantId()))) {
                 // 上级机构不存在
                 throw BusinessException.of(SystemErrorCode.ORG_PARENT_NOT_FOUND);
             }
@@ -163,7 +207,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         SysOrgEntity entity = new SysOrgEntity();
         CudxBeanUtil.copyProperties(cmd, entity);
         entity.setId(UuidV7Util.nextId());
-        entity.setTenantId(DEFAULT_TENANT);
+        entity.setTenantId(tenantId);
         entity.setOrgCode(code);
         entity.setOrgName(cmd.orgName().trim());
         entity.setParentIds(parentIds);
@@ -175,6 +219,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         orgMapper.insert(entity);
+        invalidateTenantAuthScope(tenantId);
 
         Map<UUID, String> leaderNameMap = entity.getLeaderId() != null
                 ? userNameCacheService.batchGetUserNames(List.of(entity.getLeaderId()))
@@ -193,8 +238,9 @@ public class SystemOrgServiceImpl implements SystemOrgService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("编辑组织机构")
     public OrgTreeNode updateOrg(UUID id, SaveOrgCommand cmd) {
+        String tenantId = resolveCurrentTenantId();
         SysOrgEntity existing = orgMapper.selectById(id);
-        if (existing == null) {
+        if (existing == null || (existing.getTenantId() != null && !tenantId.equals(existing.getTenantId()))) {
             // 组织机构不存在
             throw BusinessException.of(SystemErrorCode.ORG_NOT_FOUND);
         }
@@ -211,7 +257,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 throw BusinessException.of(SystemErrorCode.ORG_PARENT_SELF_FORBIDDEN);
             }
             SysOrgEntity newParent = orgMapper.selectById(newParentId);
-            if (newParent == null) {
+            if (newParent == null || (newParent.getTenantId() != null && !tenantId.equals(newParent.getTenantId()))) {
                 // 上级机构不存在
                 throw BusinessException.of(SystemErrorCode.ORG_PARENT_NOT_FOUND);
             }
@@ -226,6 +272,8 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         boolean pathChanged = !Objects.equals(existing.getParentId(), newParentId)
                 || !Objects.equals(oldParentIds, newParentIds);
 
+        String normalizedStatus = normalizeStatus(cmd.status());
+        boolean statusChanged = !Objects.equals(existing.getStatus(), normalizedStatus);
         OffsetDateTime now = OffsetDateTime.now();
         orgMapper.update(new LambdaUpdateWrapper<SysOrgEntity>()
                 .eq(SysOrgEntity::getId, id)
@@ -236,7 +284,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 .set(SysOrgEntity::getPhone, safeTrim(cmd.phone()))
                 .set(SysOrgEntity::getEmail, safeTrim(cmd.email()))
                 .set(SysOrgEntity::getSortOrder, cmd.sortOrder() != null ? cmd.sortOrder() : existing.getSortOrder())
-                .set(SysOrgEntity::getStatus, normalizeStatus(cmd.status()))
+                .set(SysOrgEntity::getStatus, normalizedStatus)
                 .set(SysOrgEntity::getRemark, safeTrim(cmd.remark()))
                 .set(SysOrgEntity::getUpdatedAt, now));
 
@@ -261,6 +309,9 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                         .set(SysOrgEntity::getUpdatedAt, now));
             }
         }
+        if (pathChanged || statusChanged) {
+            invalidateTenantAuthScope(tenantId);
+        }
 
         SysOrgEntity updated = orgMapper.selectById(id);
         Map<UUID, String> leaderNameMap = updated.getLeaderId() != null
@@ -278,8 +329,9 @@ public class SystemOrgServiceImpl implements SystemOrgService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit(value = "删除组织机构", snapshot = true)
     public void deleteOrg(UUID id) {
+        String tenantId = resolveCurrentTenantId();
         SysOrgEntity existing = orgMapper.selectById(id);
-        if (existing == null) {
+        if (existing == null || (existing.getTenantId() != null && !tenantId.equals(existing.getTenantId()))) {
             DataChangeAuditContext.skip();
             return;
         }
@@ -291,8 +343,26 @@ public class SystemOrgServiceImpl implements SystemOrgService {
             idsToDelete.add(child.getId());
         }
         orgMapper.delete(new LambdaQueryWrapper<SysOrgEntity>()
+                .eq(SysOrgEntity::getTenantId, tenantId)
                 .in(SysOrgEntity::getId, idsToDelete));
+        if (roleOrgScopeMapper != null) {
+            roleOrgScopeMapper.delete(new LambdaQueryWrapper<SysRoleOrgScopeEntity>()
+                    .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
+                    .in(SysRoleOrgScopeEntity::getOrgId, idsToDelete));
+        }
+        if (userAssignmentMapper != null) {
+            userAssignmentMapper.delete(new LambdaQueryWrapper<SysUserAssignmentEntity>()
+                    .eq(SysUserAssignmentEntity::getTenantId, tenantId)
+                    .in(SysUserAssignmentEntity::getOrgId, idsToDelete));
+        }
+        invalidateTenantAuthScope(tenantId);
         DataChangeAuditContext.putReason("删除组织机构（含 " + descendants.size() + " 个子机构）");
+    }
+
+    private void invalidateTenantAuthScope(String tenantId) {
+        if (authScopeCacheService != null) {
+            authScopeCacheService.invalidateTenant(tenantId);
+        }
     }
 
     /**
@@ -303,10 +373,23 @@ public class SystemOrgServiceImpl implements SystemOrgService {
      */
     private List<SysOrgEntity> findDescendants(String selfPath) {
         return orgMapper.selectList(new LambdaQueryWrapper<SysOrgEntity>()
-                .eq(SysOrgEntity::getTenantId, DEFAULT_TENANT)
+                .eq(SysOrgEntity::getTenantId, resolveCurrentTenantId())
                 .and(w -> w.eq(SysOrgEntity::getParentIds, selfPath)
                         .or()
                         .likeRight(SysOrgEntity::getParentIds, selfPath + ",")));
+    }
+
+    /**
+     * 解析当前请求上下文中的租户标识（未透传时回退默认租户）。
+     *
+     * @return 生效的租户标识
+     */
+    private String resolveCurrentTenantId() {
+        UserContext ctx = UserContextHolder.get();
+        if (ctx != null && ctx.tenantId() != null && !ctx.tenantId().isBlank()) {
+            return ctx.tenantId().trim();
+        }
+        return DEFAULT_TENANT;
     }
 
     /**

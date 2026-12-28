@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -102,6 +104,7 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
 
     @Override
     public AgentTraceDtos.TraceMetricsOverview getMetricsOverview(Integer hours, String agentCode) {
+        UserContext user = UserContextHolder.requireUser();
         String tenantId = UserContextHolder.requireTenantId();
         int rangeHours = (hours != null && hours > 0)
                 ? Math.min(MAX_METRICS_HOURS, hours)
@@ -111,8 +114,16 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         String bucket = rangeHours <= TraceConstants.HOURLY_BUCKET_MAX_HOURS ? "hour" : "day";
 
         String trimmedAgent = (agentCode != null && !agentCode.isBlank()) ? agentCode.trim() : null;
-        Map<String, Object> summary = runMapper.selectMetricsSummary(tenantId, startTime, endTime, trimmedAgent);
-        List<Map<String, Object>> trendRows = runMapper.selectMetricsTrend(tenantId, startTime, endTime, bucket);
+        boolean dataScopeAll = user.canAccessAllOrgs();
+        Set<UUID> allowedOrgs = (!dataScopeAll && user.effectiveDataScope() != DataScopeType.SELF)
+                ? user.allowedOrgUuids()
+                : Set.of();
+        AgentTraceRunMapper.MetricsQueryParam queryParam = new AgentTraceRunMapper.MetricsQueryParam(
+                tenantId, startTime, endTime, trimmedAgent, bucket,
+                dataScopeAll, allowedOrgs, user.userId(), user.activeOrgUuid()
+        );
+        Map<String, Object> summary = runMapper.selectMetricsSummary(queryParam);
+        List<Map<String, Object>> trendRows = runMapper.selectMetricsTrend(queryParam);
 
         long totalRuns = toLong(summary, "total_runs");
         long successRuns = toLong(summary, "success_runs");
@@ -268,30 +279,11 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
     }
 
     private boolean isRunAuthorized(AgentTraceRunEntity run, UserContext user) {
-        if (user.admin() || user.dataScope() == DataScopeType.ALL) {
-            return true;
-        }
-        if (Objects.equals(user.userId(), run.getUserId())) {
-            return true;
-        }
-        if (run.getOrgId() != null && user.allowedOrgUuids().contains(run.getOrgId())) {
-            return true;
-        }
-        return false;
+        return DataScopeValidator.canAccess(user, run.getOrgId(), run.getUserId());
     }
 
     private void applyDataScope(LambdaQueryWrapper<AgentTraceRunEntity> qw, UserContext user) {
-        if (user.admin() || user.dataScope() == DataScopeType.ALL) {
-            return;
-        }
-        Set<UUID> orgUuids = user.allowedOrgUuids();
-        if (user.dataScope() == DataScopeType.SELF || orgUuids.isEmpty()) {
-            qw.eq(AgentTraceRunEntity::getUserId, user.userId());
-            return;
-        }
-        qw.and(w -> w.in(AgentTraceRunEntity::getOrgId, orgUuids)
-                .or()
-                .eq(AgentTraceRunEntity::getUserId, user.userId()));
+        DataScopeHelper.apply(qw, user, AgentTraceRunEntity::getOrgId, AgentTraceRunEntity::getUserId);
     }
 
     private void applyFilterConditions(LambdaQueryWrapper<AgentTraceRunEntity> qw, AgentTraceRunQuery q) {

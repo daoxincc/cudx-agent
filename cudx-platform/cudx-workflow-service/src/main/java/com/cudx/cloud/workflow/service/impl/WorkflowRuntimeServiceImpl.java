@@ -9,8 +9,11 @@ import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
@@ -189,6 +192,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         LambdaQueryWrapper<WfInstanceEntity> wrapper = new LambdaQueryWrapper<WfInstanceEntity>()
                 .eq(WfInstanceEntity::getTenantId, normalizeTenant(tenantId))
                 .orderByDesc(WfInstanceEntity::getStartedAt);
+        UserContext currentUser = UserContextHolder.get();
+        if (currentUser != null && currentUser.isAuthenticated()) {
+            DataScopeHelper.apply(wrapper, currentUser, WfInstanceEntity::getOrgId, WfInstanceEntity::getStarterId);
+        }
         applyInstanceFilter(wrapper, query);
         Page<WfInstanceEntity> page = instanceMapper.selectPage(
                 new Page<>(query.safePageNum(), query.safePageSize()), wrapper);
@@ -233,6 +240,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .orderByAsc(WfTaskEntity::getCreatedAt)
                         .orderByAsc(WfTaskEntity::getSequenceOrder)
         );
+        assertCanViewInstance(user, instance, tasks);
         String graphJson = version != null ? version.getGraphJson() : "{\"nodes\":[],\"edges\":[]}";
         String formSchema = version != null ? version.getFormSchema() : "[]";
         WorkflowGraph graph = workflowEngine.parseGraph(graphJson);
@@ -343,6 +351,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         if (instance == null) {
             throw new BusinessException(404, "流程实例不存在");
         }
+        boolean isStarter = user != null && user.userId() != null && user.userId().equals(instance.getStarterId());
+        if (!isStarter && !isAdmin(user)) {
+            DataScopeValidator.assertCanAccess(user, instance.getOrgId(), instance.getStarterId());
+        }
         if (!WorkflowInstanceStatus.FAILED.name().equals(instance.getStatus())) {
             throw new BusinessException(400, "仅执行失败（FAILED）状态的流程实例支持重试");
         }
@@ -424,8 +436,36 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     }
 
     private boolean isAdmin(UserContext user) {
-        return user != null && user.roles() != null
-                && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase);
+        return user != null && (user.admin()
+                || (user.roles() != null
+                && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase)));
+    }
+
+    /**
+     * 校验当前用户是否有权查看指定流程实例详情（放行发起人、管理员、任务经办人、抄送人及数据权限覆盖范围内的成员）。
+     */
+    private void assertCanViewInstance(UserContext user, WfInstanceEntity instance, List<WfTaskEntity> tasks) {
+        if (user == null || !user.isAuthenticated()) {
+            throw BusinessException.unauthorized("未登录或身份凭证无效");
+        }
+        if (isAdmin(user) || user.canAccessAllOrgs()) {
+            return;
+        }
+        if (user.userId() != null && user.userId().equals(instance.getStarterId())) {
+            return;
+        }
+        boolean isTaskParticipant = tasks != null && tasks.stream()
+                .anyMatch(t -> user.userId() != null && user.userId().equals(t.getAssigneeId()));
+        if (isTaskParticipant) {
+            return;
+        }
+        if (DataScopeValidator.canAccess(user, instance.getOrgId(), instance.getStarterId())) {
+            return;
+        }
+        if (ccSupport != null && ccSupport.hasCcRecord(user.tenantId(), instance.getId(), user.userId())) {
+            return;
+        }
+        throw BusinessException.forbidden("无权查看该流程实例详情");
     }
 
     private String normalizeTenant(String tenantId) {

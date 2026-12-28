@@ -3,6 +3,7 @@ package com.cudx.cloud.system.service.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.security.AuthScopeSnapshot;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.system.entity.SysOrgEntity;
@@ -16,6 +17,7 @@ import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.mapper.SysUserMapper;
 import com.cudx.cloud.system.security.PasswordHashUtil;
+import com.cudx.cloud.system.service.AuthScopeCacheService;
 import com.cudx.cloud.system.service.SystemAuthService;
 import com.cudx.cloud.system.service.SystemMenuService;
 import com.cudx.cloud.system.service.SystemOrgService;
@@ -38,11 +40,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -138,7 +142,8 @@ class SystemAuthServiceImplTest {
 
         when(userMapper.selectOne(any())).thenReturn(user);
         when(userAssignmentMapper.selectList(any())).thenReturn(List.of(a1, a2));
-        when(orgMapper.selectBatchIds(anyCollection())).thenReturn(List.of(rootOrg));
+        SysOrgEntity customOrg = buildOrg(orgCustom, "DEPT_CUSTOM", "审计协作部");
+        when(orgMapper.selectBatchIds(anyCollection())).thenReturn(List.of(rootOrg, customOrg));
         when(roleService.resolveAllowedSkills(List.of("DEPT_LEAD", "CROSS_AUDITOR")))
                 .thenReturn(new SystemRoleService.AllowedSkillsResult(
                         List.of("DEPT_LEAD", "CROSS_AUDITOR"), false, List.of("sql-helper")));
@@ -158,6 +163,44 @@ class SystemAuthServiceImplTest {
         assertTrue(parsed.isPresent());
         assertEquals(user.getId().toString(), parsed.get().userId());
         assertEquals("manager", parsed.get().username());
+    }
+
+    @Test
+    @DisplayName("CUSTOM 角色勾选的组织全部停用或为空时，应按最小权限降级为 SELF 而非升格为本组织全量")
+    void login_customScopeWithNoActiveOrgDegradesToSelf() {
+        SysUserEntity user = buildUser("auditor", "Pass@2026", EnableStatus.ACTIVE.name());
+        UUID activeOrgId = UUID.randomUUID();
+        UUID disabledCustomOrgId = UUID.randomUUID();
+
+        SysUserAssignmentEntity assignment = buildAssignment(user.getId(), activeOrgId, "CUSTOM_ONLY", true);
+        SysOrgEntity activeOrg = buildOrg(activeOrgId, "DEPT_A", "研发部");
+        SysOrgEntity disabledCustomOrg = buildOrg(disabledCustomOrgId, "DEPT_OLD", "已撤销部门");
+        disabledCustomOrg.setStatus(EnableStatus.DISABLED.name());
+
+        SysRoleEntity customRole = new SysRoleEntity();
+        customRole.setRoleCode("CUSTOM_ONLY");
+        customRole.setDataScope(DataScopeType.CUSTOM.name());
+
+        SysRoleOrgScopeEntity scopeRow = new SysRoleOrgScopeEntity();
+        scopeRow.setRoleCode("CUSTOM_ONLY");
+        scopeRow.setOrgId(disabledCustomOrgId);
+
+        when(userMapper.selectOne(any())).thenReturn(user);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(assignment));
+        when(orgMapper.selectBatchIds(anyCollection()))
+                .thenReturn(List.of(activeOrg))
+                .thenReturn(List.of(disabledCustomOrg));
+        when(roleService.resolveAllowedSkills(List.of("CUSTOM_ONLY")))
+                .thenReturn(new SystemRoleService.AllowedSkillsResult(List.of("CUSTOM_ONLY"), false, List.of()));
+        when(roleService.resolvePermissionsForRoles(List.of("CUSTOM_ONLY"))).thenReturn(List.of());
+        when(menuService.resolveAuthorizedMenuTree(List.of(), false)).thenReturn(List.of());
+        when(roleMapper.selectList(any())).thenReturn(List.of(customRole));
+        when(roleOrgScopeMapper.selectList(any())).thenReturn(List.of(scopeRow));
+
+        SystemAuthService.LoginResult result = authService.login("auditor", "Pass@2026");
+
+        assertEquals(DataScopeType.SELF.name(), result.user().dataScope());
+        assertTrue(result.user().allowedOrgIds().isEmpty());
     }
 
     @Test
@@ -245,6 +288,52 @@ class SystemAuthServiceImplTest {
         BusinessException loadEx = assertThrows(BusinessException.class,
                 () -> authService.loadUserAuthByUsername("admin"));
         assertEquals(403, loadEx.getHttpStatus());
+    }
+
+    @Test
+    @DisplayName("动态权限快照实时解析：禁用账号或当前组织任职被撤除返回失效快照，正常用户返回最新范围并落盘缓存")
+    void resolveAuthScopeSnapshot_handlesRevokedDisabledAndActiveUser() {
+        AuthScopeCacheService cacheService = mock(AuthScopeCacheService.class);
+        authService.setAuthScopeCacheService(cacheService);
+
+        UUID orgId = UUID.randomUUID();
+        SysUserEntity disabledUser = buildUser("locked", "Pass@2026", EnableStatus.DISABLED.name());
+        when(cacheService.currentVersion("default", disabledUser.getId())).thenReturn("4:2");
+        when(userMapper.selectById(disabledUser.getId())).thenReturn(disabledUser);
+
+        AuthScopeSnapshot disabledSnap = authService.resolveAuthScopeSnapshot("default", disabledUser.getId(), orgId);
+        assertFalse(disabledSnap.active());
+        assertEquals("4:2", disabledSnap.version());
+        verify(cacheService).cacheSnapshot("default", disabledUser.getId(), orgId, disabledSnap);
+
+        // 账号启用但当前激活组织任职已被撤除 -> 返回 active=false 失效快照
+        SysUserEntity activeUser = buildUser("bob", "Pass@2026", EnableStatus.ACTIVE.name());
+        when(cacheService.currentVersion("default", activeUser.getId())).thenReturn("5:3");
+        when(userMapper.selectById(activeUser.getId())).thenReturn(activeUser);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of());
+
+        AuthScopeSnapshot revokedOrgSnap = authService.resolveAuthScopeSnapshot("default", activeUser.getId(), orgId);
+        assertFalse(revokedOrgSnap.active());
+        assertEquals("5:3", revokedOrgSnap.version());
+
+        // 有效任职 -> 返回最新权限与数据范围并写入快照缓存
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(buildAssignment(activeUser.getId(), orgId, "STAFF", true)));
+        when(orgMapper.selectBatchIds(anyCollection())).thenReturn(List.of(buildOrg(orgId, "FIN", "财务部")));
+        when(roleService.resolveAllowedSkills(List.of("STAFF")))
+                .thenReturn(new SystemRoleService.AllowedSkillsResult(List.of("STAFF"), false, List.of()));
+        when(roleService.resolvePermissionsForRoles(List.of("STAFF"))).thenReturn(List.of("menu:chat"));
+        when(menuService.resolveAuthorizedMenuTree(List.of("menu:chat"), false)).thenReturn(List.of());
+        SysRoleEntity roleEntity = new SysRoleEntity();
+        roleEntity.setRoleCode("STAFF");
+        roleEntity.setDataScope(DataScopeType.ORG.name());
+        when(roleMapper.selectList(any())).thenReturn(List.of(roleEntity));
+
+        AuthScopeSnapshot validSnap = authService.resolveAuthScopeSnapshot("default", activeUser.getId(), orgId);
+        assertTrue(validSnap.active());
+        assertEquals(DataScopeType.ORG.name(), validSnap.dataScope());
+        assertEquals(List.of(orgId.toString()), validSnap.allowedOrgIds());
+        assertEquals(List.of("STAFF"), validSnap.roles());
+        verify(cacheService).cacheSnapshot("default", activeUser.getId(), orgId, validSnap);
     }
 
     private SysUserEntity buildUser(String username, String rawPassword, String status) {

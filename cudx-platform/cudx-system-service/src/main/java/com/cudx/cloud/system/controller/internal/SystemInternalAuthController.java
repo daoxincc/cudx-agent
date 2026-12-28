@@ -1,10 +1,13 @@
 package com.cudx.cloud.system.controller.internal;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.security.AuthScopeSnapshot;
+import com.cudx.cloud.system.service.AuthScopeCacheService;
 import com.cudx.cloud.system.service.SystemAuthService;
 import com.cudx.cloud.system.service.SystemRoleService;
 import com.cudx.cloud.system.service.SystemUserService;
 import io.swagger.v3.oas.annotations.Hidden;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,6 +28,7 @@ public class SystemInternalAuthController {
     private final SystemAuthService authService;
     private final SystemUserService userService;
     private final SystemRoleService roleService;
+    private AuthScopeCacheService authScopeCacheService;
 
     /**
      * 构造方法，注入认证服务、用户管理服务与角色授权服务。
@@ -40,6 +44,16 @@ public class SystemInternalAuthController {
         this.authService = authService;
         this.userService = userService;
         this.roleService = roleService;
+    }
+
+    /**
+     * 可选注入动态权限快照缓存服务，用于向无 Redis 微服务提供大组织集合回源查询。
+     *
+     * @param authScopeCacheService 动态权限快照缓存服务
+     */
+    @Autowired(required = false)
+    public void setAuthScopeCacheService(AuthScopeCacheService authScopeCacheService) {
+        this.authScopeCacheService = authScopeCacheService;
     }
 
     /**
@@ -93,6 +107,39 @@ public class SystemInternalAuthController {
     public R<List<String>> listActiveUserIds(
             @RequestParam(value = "tenantId", required = false) String tenantId) {
         return R.ok(userService.listActiveUserIds(tenantId));
+    }
+
+    /**
+     * 供网关在权限版本号变化或缓存未命中时实时回源计算用户激活组织最新权威权限快照。
+     *
+     * @param tenantId 租户标识
+     * @param userId   用户主键 ID
+     * @param orgId    会话绑定的激活组织 ID（可为空）
+     * @return 最新动态权限快照
+     */
+    @GetMapping("/scope-snapshot")
+    public R<AuthScopeSnapshot> resolveAuthScopeSnapshot(
+            @RequestParam(value = "tenantId", required = false) String tenantId,
+            @RequestParam("userId") UUID userId,
+            @RequestParam(value = "orgId", required = false) UUID orgId) {
+        return R.ok(authService.resolveAuthScopeSnapshot(tenantId, userId, orgId));
+    }
+
+    /**
+     * 供未引入 Redis 依赖的下游微服务按内容寻址引用 ID 回源展开大组织集合。
+     *
+     * @param tenantId 租户标识
+     * @param refId    内容寻址引用 ID
+     * @return 允许访问的组织 UUID 字符串列表
+     */
+    @GetMapping("/org-set/{tenantId}/{refId}")
+    public R<List<String>> resolveOrgSet(
+            @PathVariable("tenantId") String tenantId,
+            @PathVariable("refId") String refId) {
+        if (authScopeCacheService == null) {
+            return R.ok(List.of());
+        }
+        return R.ok(authScopeCacheService.getOrgSet(tenantId, refId));
     }
 
     /**

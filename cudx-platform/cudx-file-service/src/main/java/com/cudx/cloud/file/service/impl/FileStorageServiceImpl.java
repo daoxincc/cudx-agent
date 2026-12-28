@@ -241,7 +241,7 @@ public class FileStorageServiceImpl implements FileStorageService {
                 : DEFAULT_CONTENT_TYPE;
         String sha256 = StrUtil.trimToNull(request.sha256());
 
-        // 同租户 + 同访问级别命中 SHA-256 秒传复用，避免重复占用对象存储空间
+        // 同租户 + 同访问级别命中 SHA-256 秒传复用底层对象键，但为当前组织与上传人独立新建元数据行以防跨组织越权泄露
         if (sha256 != null) {
             List<FileObjectEntity> existedList = fileObjectMapper.selectPage(
                     new Page<>(1, 1, false),
@@ -254,15 +254,40 @@ public class FileStorageServiceImpl implements FileStorageService {
             ).getRecords();
             FileObjectEntity existed = existedList.isEmpty() ? null : existedList.get(0);
             if (existed != null) {
-                FileObjectVO existedVO = toVO(existed);
+                UserContext user = UserContextHolder.get();
+                OffsetDateTime now = OffsetDateTime.now();
+                UUID clonedId = UuidV7Util.nextId();
+                FileObjectEntity cloned = new FileObjectEntity();
+                cloned.setId(clonedId);
+                cloned.setTenantId(tenantId);
+                cloned.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
+                cloned.setBucketName(existed.getBucketName());
+                cloned.setObjectKey(existed.getObjectKey());
+                cloned.setOriginalName(originalName);
+                cloned.setExtension(extension);
+                cloned.setContentType(StrUtil.isNotBlank(existed.getContentType()) ? existed.getContentType() : contentType);
+                cloned.setSizeBytes(existed.getSizeBytes() != null ? existed.getSizeBytes() : Math.max(declaredSize, 0L));
+                cloned.setSha256(existed.getSha256());
+                cloned.setBizType(bizType);
+                cloned.setAccessLevel(accessLevel);
+                cloned.setUploadStatus(STATUS_READY);
+                cloned.setUploaderId(user != null ? user.userId() : null);
+                cloned.setUploaderName(user != null ? user.username() : "system");
+                cloned.setRemark(StrUtil.trimToNull(request.remark()));
+                cloned.setDeleted(false);
+                cloned.setCreatedAt(now);
+                cloned.setUpdatedAt(now);
+                fileObjectMapper.insert(cloned);
+
+                FileObjectVO clonedVO = toVO(cloned);
                 return new PresignUploadResponse(
-                        existed.getId(),
-                        existed.getBucketName(),
-                        existed.getObjectKey(),
+                        cloned.getId(),
+                        cloned.getBucketName(),
+                        cloned.getObjectKey(),
                         null,
                         0,
                         true,
-                        existedVO
+                        clonedVO
                 );
             }
         }

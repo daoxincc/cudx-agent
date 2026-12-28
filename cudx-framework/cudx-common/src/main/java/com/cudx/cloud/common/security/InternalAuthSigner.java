@@ -132,7 +132,8 @@ public class InternalAuthSigner {
                 || hasText(headerLookup.apply(AuthHeaderConstants.HEADER_ORG_ID))
                 || hasText(headerLookup.apply(AuthHeaderConstants.HEADER_ORG_CODE))
                 || hasText(headerLookup.apply(AuthHeaderConstants.HEADER_DATA_SCOPE))
-                || hasText(headerLookup.apply(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS));
+                || hasText(headerLookup.apply(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS))
+                || hasText(headerLookup.apply(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF));
     }
 
     /**
@@ -209,6 +210,7 @@ public class InternalAuthSigner {
         appendNormalized(sb, headerLookup.apply(AuthHeaderConstants.HEADER_ORG_CODE));
         appendNormalized(sb, headerLookup.apply(AuthHeaderConstants.HEADER_DATA_SCOPE));
         appendNormalized(sb, headerLookup.apply(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS));
+        appendNormalized(sb, headerLookup.apply(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF));
         return sb.toString();
     }
 

@@ -27,6 +27,7 @@ export default {
   editAuthTitle: 'Edit Role Permissions: {name} ({code})',
   dataScopeLabel: 'Data Scope',
   customOrgs: 'Custom Visible Organizations',
+  customOrgsRequired: 'Custom data scope requires selecting at least one organization',
   loadingOrgs: 'Loading organizations...',
   emptyOrgs: 'No organizations',
   loadingPerms: 'Loading menus & permissions...',

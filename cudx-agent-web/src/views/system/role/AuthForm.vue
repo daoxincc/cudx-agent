@@ -122,18 +122,21 @@ async function handleScopeChange() {
 }
 
 async function handleSubmit() {
+  const checkedKeys = (permTreeRef.value?.getCheckedKeys(false) as string[]) || form.permCodes
+  const customOrgIds =
+    form.dataScope === 'CUSTOM'
+      ? ((orgTreeRef.value?.getCheckedKeys(false) as string[]) || form.customOrgIds)
+      : []
+  if (form.dataScope === 'CUSTOM' && customOrgIds.length === 0) {
+    // 自定义数据权限至少需要选择一个组织机构
+    ElMessage.warning(t('system.role.customOrgsRequired'))
+    return
+  }
   submitting.value = true
   try {
-    const checkedKeys = (permTreeRef.value?.getCheckedKeys(false) as string[]) || form.permCodes
-    const customOrgIds =
-      form.dataScope === 'CUSTOM'
-        ? ((orgTreeRef.value?.getCheckedKeys(false) as string[]) || form.customOrgIds)
-        : []
-    await Promise.all([
-      systemApi.updateRolePermissions(form.roleCode, checkedKeys),
-      systemApi.updateRoleSkills(form.roleCode, form.skillNames),
-      systemApi.updateRoleDataScope(form.roleCode, form.dataScope, customOrgIds)
-    ])
+    await systemApi.updateRoleDataScope(form.roleCode, form.dataScope, customOrgIds)
+    await systemApi.updateRolePermissions(form.roleCode, checkedKeys)
+    await systemApi.updateRoleSkills(form.roleCode, form.skillNames)
     visible.value = false
     // 已保存角色「{name}」的功能权限、数据权限与技能白名单
     ElMessage.success(t('system.role.saveAuthSuccess', { name: form.roleName }))
@@ -164,7 +167,7 @@ defineExpose({ open })
         />
       </el-form-item>
       <!-- 自定义可见组织 -->
-      <el-form-item v-if="form.dataScope === 'CUSTOM'" :label="t('system.role.customOrgs')">
+      <el-form-item v-if="form.dataScope === 'CUSTOM'" :label="t('system.role.customOrgs')" required>
         <!-- 加载组织架构... -->
         <div
           v-loading="orgLoading"

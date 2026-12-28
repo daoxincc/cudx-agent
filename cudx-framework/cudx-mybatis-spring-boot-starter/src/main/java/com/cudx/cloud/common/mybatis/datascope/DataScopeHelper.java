@@ -19,6 +19,9 @@ public final class DataScopeHelper {
 
     /**
      * 向 {@link LambdaQueryWrapper} 注入基于当前激活组织的数据权限过滤条件。
+     * <p>
+     * 遵循 Fail-Closed 原则：无有效认证上下文时注入 {@code 1 = 0} 阻断查询；
+     * 自定义范围（{@code CUSTOM}）未包含当前激活组织时，仍允许查看本人在当前激活组织创建的记录，避免“新建即不可见”死锁。
      *
      * @param wrapper    MyBatis-Plus Lambda 查询包装器
      * @param orgColumn  组织 ID 字段方法引用（{@link UUID} 类型）
@@ -29,36 +32,81 @@ public final class DataScopeHelper {
             LambdaQueryWrapper<T> wrapper,
             SFunction<T, UUID> orgColumn,
             SFunction<T, String> userColumn) {
-        UserContext ctx = UserContextHolder.get();
-        if (ctx == null || !ctx.isAuthenticated() || ctx.canAccessAllOrgs()) {
+        apply(wrapper, UserContextHolder.get(), orgColumn, userColumn);
+    }
+
+    /**
+     * 向 {@link LambdaQueryWrapper} 注入基于指定用户上下文的数据权限过滤条件。
+     *
+     * @param wrapper    MyBatis-Plus Lambda 查询包装器
+     * @param ctx        指定用户上下文（未认证或为空时注入 {@code 1 = 0} 阻断查询）
+     * @param orgColumn  组织 ID 字段方法引用（{@link UUID} 类型，可为 {@code null}）
+     * @param userColumn 创建人/归属用户 ID 字段方法引用（{@link String} 类型，可为 {@code null}）
+     * @param <T>        实体类型
+     */
+    public static <T> void apply(
+            LambdaQueryWrapper<T> wrapper,
+            UserContext ctx,
+            SFunction<T, UUID> orgColumn,
+            SFunction<T, String> userColumn) {
+        if (ctx == null || !ctx.isAuthenticated()) {
+            wrapper.apply("1 = 0");
+            return;
+        }
+        if (ctx.canAccessAllOrgs()) {
             return;
         }
         DataScopeType scope = ctx.effectiveDataScope();
+        UUID activeOrg = ctx.activeOrgUuid();
         if (scope == DataScopeType.SELF) {
-            UUID activeOrg = ctx.activeOrgUuid();
-            wrapper.and(w -> {
-                if (userColumn != null) {
-                    w.eq(userColumn, ctx.userId());
-                } else {
-                    w.apply("1 = 0");
-                }
-                if (activeOrg != null && orgColumn != null) {
-                    w.and(ow -> ow.eq(orgColumn, activeOrg).or().isNull(orgColumn));
-                }
-            });
+            applySelfFilter(wrapper, orgColumn, userColumn, ctx);
             return;
         }
         Set<UUID> allowedOrgs = ctx.allowedOrgUuids();
         if (allowedOrgs.isEmpty()) {
-            if (userColumn != null) {
-                wrapper.eq(userColumn, ctx.userId());
-            } else {
-                wrapper.apply("1 = 0");
-            }
+            applySelfFilter(wrapper, orgColumn, userColumn, ctx);
             return;
         }
         if (orgColumn != null) {
-            wrapper.in(orgColumn, allowedOrgs);
+            if (activeOrg != null && !allowedOrgs.contains(activeOrg) && userColumn != null) {
+                wrapper.and(w -> w.in(orgColumn, allowedOrgs)
+                        .or(own -> own.eq(userColumn, ctx.userId()).eq(orgColumn, activeOrg)));
+            } else {
+                wrapper.in(orgColumn, allowedOrgs);
+            }
+            return;
         }
+        if (userColumn != null) {
+            wrapper.eq(userColumn, ctx.userId());
+        } else {
+            wrapper.apply("1 = 0");
+        }
+    }
+
+    /**
+     * 注入仅本人数据权限条件（匹配当前用户 ID 且限定在当前激活组织或空组织历史记录内）。
+     *
+     * @param wrapper    查询包装器
+     * @param orgColumn  组织列引用
+     * @param userColumn 创建人列引用
+     * @param ctx        当前用户上下文
+     * @param <T>        实体类型
+     */
+    private static <T> void applySelfFilter(
+            LambdaQueryWrapper<T> wrapper,
+            SFunction<T, UUID> orgColumn,
+            SFunction<T, String> userColumn,
+            UserContext ctx) {
+        UUID activeOrg = ctx.activeOrgUuid();
+        wrapper.and(w -> {
+            if (userColumn != null) {
+                w.eq(userColumn, ctx.userId());
+            } else {
+                w.apply("1 = 0");
+            }
+            if (activeOrg != null && orgColumn != null) {
+                w.and(ow -> ow.eq(orgColumn, activeOrg).or().isNull(orgColumn));
+            }
+        });
     }
 }

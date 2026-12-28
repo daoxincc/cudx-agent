@@ -20,6 +20,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.util.UuidV7Util;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -519,7 +520,7 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
     }
 
     private LambdaQueryWrapper<AiTokenUsageLogEntity> buildUsageLogQuery(String tenantId, UsageLogQuery query) {
-        return new LambdaQueryWrapper<AiTokenUsageLogEntity>()
+        LambdaQueryWrapper<AiTokenUsageLogEntity> wrapper = new LambdaQueryWrapper<AiTokenUsageLogEntity>()
                 .eq(AiTokenUsageLogEntity::getTenantId, tenantId)
                 .eq(query.usageScene() != null, AiTokenUsageLogEntity::getUsageScene,
                         query.usageScene() != null ? query.usageScene().name() : null)
@@ -531,6 +532,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                 .ge(query.startTime() != null, AiTokenUsageLogEntity::getCreatedAt, query.startTime())
                 .le(query.endTime() != null, AiTokenUsageLogEntity::getCreatedAt, query.endTime())
                 .orderByDesc(AiTokenUsageLogEntity::getCreatedAt);
+        DataScopeHelper.apply(wrapper, AiTokenUsageLogEntity::getCostOrgId, AiTokenUsageLogEntity::getUserId);
+        return wrapper;
     }
 
     private EffectiveTokenQuota mergeRelaxedRolePolicies(

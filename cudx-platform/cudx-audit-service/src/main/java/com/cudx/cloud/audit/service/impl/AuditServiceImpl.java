@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -252,7 +253,7 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
-     * 按会话 ID 查询 Agent 全链路时间轴。
+     * 按会话 ID 查询 Agent 全链路时间轴（强制绑定当前用户租户与数据权限范围）。
      *
      * @param sessionId 会话 ID
      * @return 按序列号升序排列的轨迹视图列表
@@ -262,50 +263,64 @@ public class AuditServiceImpl implements AuditService {
         if (!hasText(sessionId)) {
             throw BusinessException.badRequest("sessionId 不能为空");
         }
-        List<AuditAgentTraceEntity> list = agentTraceMapper.selectList(
-                new LambdaQueryWrapper<AuditAgentTraceEntity>()
-                        .eq(AuditAgentTraceEntity::getSessionId, sessionId.trim())
-                        .orderByAsc(AuditAgentTraceEntity::getSeqNo)
-        );
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = resolveTenantId(user);
+        LambdaQueryWrapper<AuditAgentTraceEntity> wrapper = new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                .eq(AuditAgentTraceEntity::getTenantId, tenantId)
+                .eq(AuditAgentTraceEntity::getSessionId, sessionId.trim())
+                .orderByAsc(AuditAgentTraceEntity::getSeqNo);
+        applyAgentTraceDataScope(wrapper, user);
+        List<AuditAgentTraceEntity> list = agentTraceMapper.selectList(wrapper);
         return list.stream().map(this::toAgentTraceView).toList();
     }
 
     /**
-     * 汇总查询审计中心统计看板指标。
+     * 汇总查询当前租户的审计中心统计看板指标。
      *
      * @return 看板统计概览
      */
     @Override
     public DashboardStats getDashboardStats() {
-        long totalDataChanges = dataChangeMapper.selectCount(null);
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = resolveTenantId(user);
+        long totalDataChanges = dataChangeMapper.selectCount(
+                new LambdaQueryWrapper<AuditDataChangeEntity>().eq(AuditDataChangeEntity::getTenantId, tenantId)
+        );
         OffsetDateTime todayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toOffsetDateTime();
         long todayDataChanges = dataChangeMapper.selectCount(
-                new LambdaQueryWrapper<AuditDataChangeEntity>().ge(AuditDataChangeEntity::getCreatedAt, todayStart)
+                new LambdaQueryWrapper<AuditDataChangeEntity>()
+                        .eq(AuditDataChangeEntity::getTenantId, tenantId)
+                        .ge(AuditDataChangeEntity::getCreatedAt, todayStart)
         );
-        long totalAgentSteps = agentTraceMapper.selectCount(null);
+        long totalAgentSteps = agentTraceMapper.selectCount(
+                new LambdaQueryWrapper<AuditAgentTraceEntity>().eq(AuditAgentTraceEntity::getTenantId, tenantId)
+        );
 
-        Long tokenSum = agentTraceMapper.sumTotalTokens();
-        BigDecimal costSum = agentTraceMapper.sumEstimatedCost();
+        Long tokenSum = agentTraceMapper.sumTotalTokens(tenantId);
+        BigDecimal costSum = agentTraceMapper.sumEstimatedCost(tenantId);
 
         long highRiskOrBlocked = agentTraceMapper.selectCount(
                 new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                        .eq(AuditAgentTraceEntity::getTenantId, tenantId)
                         .and(w -> w.eq(AuditAgentTraceEntity::getBlocked, true)
                                 .or().in(AuditAgentTraceEntity::getRiskLevel,
                                         List.of(AuditRiskLevel.HIGH.name(), AuditRiskLevel.CRITICAL.name())))
         );
         long openAlerts = alertMapper.selectCount(
-                new LambdaQueryWrapper<AuditAlertEntity>().eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
+                new LambdaQueryWrapper<AuditAlertEntity>()
+                        .eq(AuditAlertEntity::getTenantId, tenantId)
+                        .eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
         );
 
         Map<String, Long> stepDist = new LinkedHashMap<>();
-        for (AuditAgentTraceMapper.CountBucket bucket : agentTraceMapper.countGroupByStepType()) {
+        for (AuditAgentTraceMapper.CountBucket bucket : agentTraceMapper.countGroupByStepType(tenantId)) {
             if (bucket.bucketKey() != null) {
                 stepDist.put(bucket.bucketKey(), bucket.cnt() != null ? bucket.cnt() : 0L);
             }
         }
 
         Map<String, Long> riskDist = new LinkedHashMap<>();
-        for (AuditAgentTraceMapper.CountBucket bucket : agentTraceMapper.countGroupByRiskLevel()) {
+        for (AuditAgentTraceMapper.CountBucket bucket : agentTraceMapper.countGroupByRiskLevel(tenantId)) {
             if (bucket.bucketKey() != null) {
                 riskDist.put(bucket.bucketKey(), bucket.cnt() != null ? bucket.cnt() : 0L);
             }
@@ -499,10 +514,13 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
-     * 构建数据变更审计查询条件包装器。
+     * 构建数据变更审计查询条件包装器（强制落实租户隔离与 SELF 数据权限过滤）。
      */
     private LambdaQueryWrapper<AuditDataChangeEntity> buildDataChangeQuery(DataChangeQuery q) {
-        return new LambdaQueryWrapper<AuditDataChangeEntity>()
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = resolveTenantId(user);
+        LambdaQueryWrapper<AuditDataChangeEntity> wrapper = new LambdaQueryWrapper<AuditDataChangeEntity>()
+                .eq(AuditDataChangeEntity::getTenantId, tenantId)
                 .eq(hasText(q.getBizModule()), AuditDataChangeEntity::getBizModule, q.getBizModule())
                 .like(hasText(q.getBizTable()), AuditDataChangeEntity::getBizTable, q.getBizTable())
                 .like(hasText(q.getBizId()), AuditDataChangeEntity::getBizId, q.getBizId())
@@ -513,13 +531,21 @@ public class AuditServiceImpl implements AuditService {
                 .ge(q.getStartTime() != null, AuditDataChangeEntity::getCreatedAt, q.getStartTime())
                 .le(q.getEndTime() != null, AuditDataChangeEntity::getCreatedAt, q.getEndTime())
                 .orderByDesc(AuditDataChangeEntity::getSeqNo);
+        if (!user.canAccessAllOrgs() && user.effectiveDataScope() == DataScopeType.SELF) {
+            wrapper.and(w -> w.eq(hasText(user.userId()), AuditDataChangeEntity::getActorId, user.userId())
+                    .or().eq(hasText(user.username()), AuditDataChangeEntity::getActorName, user.username()));
+        }
+        return wrapper;
     }
 
     /**
-     * 构建 Agent 审计轨迹查询条件包装器。
+     * 构建 Agent 审计轨迹查询条件包装器（强制落实租户隔离与 SELF 数据权限过滤）。
      */
     private LambdaQueryWrapper<AuditAgentTraceEntity> buildAgentTraceQuery(AgentTraceQuery q) {
-        return new LambdaQueryWrapper<AuditAgentTraceEntity>()
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = resolveTenantId(user);
+        LambdaQueryWrapper<AuditAgentTraceEntity> wrapper = new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                .eq(AuditAgentTraceEntity::getTenantId, tenantId)
                 .eq(hasText(q.getSessionId()), AuditAgentTraceEntity::getSessionId, q.getSessionId())
                 .eq(hasText(q.getTraceId()), AuditAgentTraceEntity::getTraceId, q.getTraceId())
                 .eq(hasText(q.getStepType()), AuditAgentTraceEntity::getStepType, q.getStepType())
@@ -530,16 +556,26 @@ public class AuditServiceImpl implements AuditService {
                 .ge(q.getStartTime() != null, AuditAgentTraceEntity::getCreatedAt, q.getStartTime())
                 .le(q.getEndTime() != null, AuditAgentTraceEntity::getCreatedAt, q.getEndTime())
                 .orderByDesc(AuditAgentTraceEntity::getSeqNo);
+        applyAgentTraceDataScope(wrapper, user);
+        return wrapper;
+    }
+
+    /**
+     * 对 Agent 审计轨迹施加 SELF 范围约束。
+     */
+    private void applyAgentTraceDataScope(LambdaQueryWrapper<AuditAgentTraceEntity> wrapper, UserContext user) {
+        if (!user.canAccessAllOrgs() && user.effectiveDataScope() == DataScopeType.SELF) {
+            wrapper.and(w -> w.eq(hasText(user.userId()), AuditAgentTraceEntity::getActorId, user.userId())
+                    .or().eq(hasText(user.username()), AuditAgentTraceEntity::getActorName, user.username()));
+        }
     }
 
     /**
      * 构建登录审计日志查询条件包装器（强制落实租户隔离与数据权限过滤）。
      */
     private LambdaQueryWrapper<AuditLoginLogEntity> buildLoginLogQuery(LoginLogQuery q) {
-        UserContext user = UserContextHolder.get();
-        String tenantId = (user != null && hasText(user.tenantId()))
-                ? user.tenantId()
-                : TenantConstants.DEFAULT_TENANT;
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = resolveTenantId(user);
 
         LambdaQueryWrapper<AuditLoginLogEntity> wrapper = new LambdaQueryWrapper<AuditLoginLogEntity>()
                 .eq(AuditLoginLogEntity::getTenantId, tenantId)
@@ -562,26 +598,52 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
-     * 按当前用户数据权限范围约束登录审计日志可见范围。
+     * 按当前用户数据权限范围约束登录审计日志可见范围（遵循 Fail-Closed 原则）。
      */
     private void applyLoginDataScope(LambdaQueryWrapper<AuditLoginLogEntity> wrapper, UserContext user) {
-        if (user == null || user.admin() || user.dataScope() == DataScopeType.ALL) {
+        if (user == null || !user.isAuthenticated()) {
+            wrapper.apply("1 = 0");
             return;
         }
-        if (user.dataScope() == DataScopeType.SELF) {
-            wrapper.and(w -> w.eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId())
-                    .or().eq(hasText(user.username()), AuditLoginLogEntity::getUsername, user.username()));
+        if (user.canAccessAllOrgs()) {
             return;
         }
-        List<UUID> orgIds = user.allowedOrgIds() != null
-                ? user.allowedOrgIds().stream().map(this::parseUuidOrNull).filter(Objects::nonNull).toList()
-                : List.of();
+        UUID activeOrg = user.activeOrgUuid();
+        if (user.effectiveDataScope() == DataScopeType.SELF) {
+            applyLoginSelfFilter(wrapper, user, activeOrg);
+            return;
+        }
+        Set<UUID> orgIds = user.allowedOrgUuids();
         if (!orgIds.isEmpty()) {
-            wrapper.and(w -> w.in(AuditLoginLogEntity::getOrgId, orgIds)
-                    .or().eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId()));
+            wrapper.and(w -> {
+                w.in(AuditLoginLogEntity::getOrgId, orgIds)
+                        .or(own -> {
+                            own.and(u -> u.eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId())
+                                    .or().eq(hasText(user.username()), AuditLoginLogEntity::getUsername, user.username()));
+                            if (activeOrg != null) {
+                                own.and(o -> o.isNull(AuditLoginLogEntity::getOrgId).or().eq(AuditLoginLogEntity::getOrgId, activeOrg));
+                            } else {
+                                own.isNull(AuditLoginLogEntity::getOrgId);
+                            }
+                        });
+            });
         } else {
-            wrapper.eq(AuditLoginLogEntity::getUserId, StrUtil.blankToDefault(user.userId(), ""));
+            applyLoginSelfFilter(wrapper, user, activeOrg);
         }
+    }
+
+    private void applyLoginSelfFilter(LambdaQueryWrapper<AuditLoginLogEntity> wrapper, UserContext user, UUID activeOrg) {
+        wrapper.and(w -> w.eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId())
+                .or().eq(hasText(user.username()), AuditLoginLogEntity::getUsername, user.username()));
+        if (activeOrg != null) {
+            wrapper.and(w -> w.isNull(AuditLoginLogEntity::getOrgId).or().eq(AuditLoginLogEntity::getOrgId, activeOrg));
+        }
+    }
+
+    private String resolveTenantId(UserContext user) {
+        return (user != null && hasText(user.tenantId()))
+                ? user.tenantId().trim()
+                : TenantConstants.DEFAULT_TENANT;
     }
 
     /**

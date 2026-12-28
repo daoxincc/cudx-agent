@@ -201,45 +201,32 @@ defineExpose({ openCreate, openEdit })
       </el-row>
       <el-row :gutter="16">
         <el-col :span="12">
-          <!-- 输出单价/1K -->
-          <el-form-item :label="t('agent.model.outputPricePer1k')">
+          <!-- RPM 限流 -->
+          <el-form-item :label="t('agent.model.rpmLimit')">
             <el-input-number
-              v-model="form.outputPricePer1k"
-              :min="0"
-              :precision="6"
-              :step="0.001"
-              controls-position="right"
-              style="width: 100%"
+                v-model="form.rateLimitRpm"
+                :min="0"
+                :step="10"
+                controls-position="right"
+                style="width: 100%"
             />
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <!-- 缓存单价/1K -->
-          <el-form-item :label="t('agent.model.cachedPricePer1k')">
+          <!-- 输出单价/1K -->
+          <el-form-item :label="t('agent.model.outputPricePer1k')">
             <el-input-number
-              v-model="form.cachedPricePer1k"
-              :min="0"
-              :precision="6"
-              :step="0.001"
-              controls-position="right"
-              style="width: 100%"
+                v-model="form.outputPricePer1k"
+                :min="0"
+                :precision="6"
+                :step="0.001"
+                controls-position="right"
+                style="width: 100%"
             />
           </el-form-item>
         </el-col>
       </el-row>
       <el-row :gutter="16">
-        <el-col :span="12">
-          <!-- RPM 限流 -->
-          <el-form-item :label="t('agent.model.rpmLimit')">
-            <el-input-number
-              v-model="form.rateLimitRpm"
-              :min="0"
-              :step="10"
-              controls-position="right"
-              style="width: 100%"
-            />
-          </el-form-item>
-        </el-col>
         <el-col :span="12">
           <!-- TPM 限流 -->
           <el-form-item :label="t('agent.model.tpmLimit')">
@@ -249,6 +236,19 @@ defineExpose({ openCreate, openEdit })
               :step="1000"
               controls-position="right"
               style="width: 100%"
+            />
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
+          <!-- 缓存单价/1K -->
+          <el-form-item :label="t('agent.model.cachedPricePer1k')">
+            <el-input-number
+                v-model="form.cachedPricePer1k"
+                :min="0"
+                :precision="6"
+                :step="0.001"
+                controls-position="right"
+                style="width: 100%"
             />
           </el-form-item>
         </el-col>

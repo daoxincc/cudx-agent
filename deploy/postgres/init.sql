@@ -177,6 +177,61 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
 CREATE INDEX IF NOT EXISTS idx_agent_app_ver_app
     ON platform_admin.agent_app_version(app_id, is_draft DESC, version_no DESC);
 
+-- Agent 应用版本多对多资产绑定表（3NF，支持按资产反向查询引用关系与有序读取）
+CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_asset (
+    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+    app_id     UUID         NOT NULL,
+    version_id UUID         NOT NULL,
+    asset_type VARCHAR(32)  NOT NULL, -- KB / TOOL / MCP / SKILL
+    asset_id   VARCHAR(128) NOT NULL,
+    sort_order INT          NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT uk_agent_app_version_asset UNIQUE (version_id, asset_type, asset_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_app_ver_asset_ver
+    ON platform_admin.agent_app_version_asset(version_id, asset_type, sort_order);
+CREATE INDEX IF NOT EXISTS idx_agent_app_ver_asset_lookup
+    ON platform_admin.agent_app_version_asset(tenant_id, asset_type, asset_id);
+
+-- 幂等回填历史 agent_app_version JSONB 数组中的多对多资产绑定至关联表
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'platform_admin' AND table_name = 'agent_app_version' AND column_name = 'kb_ids'
+    ) THEN
+        INSERT INTO platform_admin.agent_app_version_asset (id, tenant_id, app_id, version_id, asset_type, asset_id, sort_order, created_at)
+        SELECT uuidv7(), v.tenant_id, v.app_id, v.id, 'KB', elem.val, (elem.ord - 1)::int, v.created_at
+        FROM platform_admin.agent_app_version v
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(v.kb_ids, '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord)
+        WHERE elem.val IS NOT NULL AND btrim(elem.val) <> ''
+        ON CONFLICT (version_id, asset_type, asset_id) DO NOTHING;
+
+        INSERT INTO platform_admin.agent_app_version_asset (id, tenant_id, app_id, version_id, asset_type, asset_id, sort_order, created_at)
+        SELECT uuidv7(), v.tenant_id, v.app_id, v.id, 'TOOL', elem.val, (elem.ord - 1)::int, v.created_at
+        FROM platform_admin.agent_app_version v
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(v.tool_ids, '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord)
+        WHERE elem.val IS NOT NULL AND btrim(elem.val) <> ''
+        ON CONFLICT (version_id, asset_type, asset_id) DO NOTHING;
+
+        INSERT INTO platform_admin.agent_app_version_asset (id, tenant_id, app_id, version_id, asset_type, asset_id, sort_order, created_at)
+        SELECT uuidv7(), v.tenant_id, v.app_id, v.id, 'MCP', elem.val, (elem.ord - 1)::int, v.created_at
+        FROM platform_admin.agent_app_version v
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(v.mcp_server_ids, '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord)
+        WHERE elem.val IS NOT NULL AND btrim(elem.val) <> ''
+        ON CONFLICT (version_id, asset_type, asset_id) DO NOTHING;
+
+        INSERT INTO platform_admin.agent_app_version_asset (id, tenant_id, app_id, version_id, asset_type, asset_id, sort_order, created_at)
+        SELECT uuidv7(), v.tenant_id, v.app_id, v.id, 'SKILL', elem.val, (elem.ord - 1)::int, v.created_at
+        FROM platform_admin.agent_app_version v
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(v.skill_names, '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord)
+        WHERE elem.val IS NOT NULL AND btrim(elem.val) <> ''
+        ON CONFLICT (version_id, asset_type, asset_id) DO NOTHING;
+    END IF;
+END $$;
+
 -- 统一角色资产白名单授权表（AGENT / TOOL / MCP / KB / SKILL）
 CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
     id         UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -414,10 +469,7 @@ CREATE TABLE IF NOT EXISTS agent_runtime.chat_session (
     agent_app_id         UUID,
     agent_version_id     UUID,
     model_definition_id  UUID,
-    enabled_mcp_ids      JSONB        NOT NULL DEFAULT '[]'::jsonb,
-    enabled_skill_names  JSONB        NOT NULL DEFAULT '[]'::jsonb,
     web_search_enabled   BOOLEAN      NOT NULL DEFAULT FALSE,
-    knowledge_base_ids   JSONB        NOT NULL DEFAULT '[]'::jsonb,
     rolling_summary      TEXT,
     summary_until_msg_id UUID,
     is_pinned            BOOLEAN      NOT NULL DEFAULT FALSE,
@@ -435,21 +487,46 @@ ALTER TABLE agent_runtime.chat_session ADD COLUMN IF NOT EXISTS agent_app_id UUI
 ALTER TABLE agent_runtime.chat_session ADD COLUMN IF NOT EXISTS agent_version_id UUID;
 
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
-    id               UUID        PRIMARY KEY DEFAULT uuidv7(),
-    session_id       UUID        NOT NULL,
-    role             VARCHAR(32) NOT NULL, -- USER / ASSISTANT / TOOL / SYSTEM
-    content          TEXT        NOT NULL DEFAULT '',
-    thinking_content TEXT,
-    thought_steps    JSONB       NOT NULL DEFAULT '[]'::jsonb,
-    citations        JSONB       NOT NULL DEFAULT '[]'::jsonb,
-    attachments      JSONB       NOT NULL DEFAULT '[]'::jsonb,
-    token_usage      JSONB       NOT NULL DEFAULT '{}'::jsonb,
-    status           VARCHAR(32) NOT NULL DEFAULT 'DONE', -- STREAMING / DONE / CANCELLED / ERROR
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    id                UUID        PRIMARY KEY DEFAULT uuidv7(),
+    session_id        UUID        NOT NULL,
+    role              VARCHAR(32) NOT NULL, -- USER / ASSISTANT / TOOL / SYSTEM
+    content           TEXT        NOT NULL DEFAULT '',
+    thinking_content  TEXT,
+    thought_steps     JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    citations         JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    attachments       JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    prompt_tokens     BIGINT      NOT NULL DEFAULT 0,
+    completion_tokens BIGINT      NOT NULL DEFAULT 0,
+    cached_tokens     BIGINT      NOT NULL DEFAULT 0,
+    status            VARCHAR(32) NOT NULL DEFAULT 'DONE', -- STREAMING / DONE / CANCELLED / ERROR
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_message_session
     ON agent_runtime.chat_message(session_id, created_at ASC);
+
+ALTER TABLE agent_runtime.chat_message ADD COLUMN IF NOT EXISTS prompt_tokens BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE agent_runtime.chat_message ADD COLUMN IF NOT EXISTS completion_tokens BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE agent_runtime.chat_message ADD COLUMN IF NOT EXISTS cached_tokens BIGINT NOT NULL DEFAULT 0;
+
+-- 幂等回填历史 chat_message.token_usage JSONB 中的 Token 数值至标准 BIGINT 列
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'agent_runtime' AND table_name = 'chat_message' AND column_name = 'token_usage'
+    ) THEN
+        UPDATE agent_runtime.chat_message
+        SET prompt_tokens     = COALESCE((token_usage->>'promptTokens')::bigint, 0),
+            completion_tokens = COALESCE((token_usage->>'completionTokens')::bigint, 0),
+            cached_tokens     = COALESCE((token_usage->>'cachedTokens')::bigint, 0)
+        WHERE prompt_tokens = 0
+          AND completion_tokens = 0
+          AND cached_tokens = 0
+          AND token_usage IS NOT NULL
+          AND token_usage <> '{}'::jsonb;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS agent_runtime.agent_run (
     run_id           VARCHAR(64) PRIMARY KEY,

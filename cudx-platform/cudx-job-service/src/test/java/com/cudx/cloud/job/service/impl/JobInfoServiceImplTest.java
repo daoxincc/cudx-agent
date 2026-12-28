@@ -71,6 +71,12 @@ class JobInfoServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new JobInfoServiceImpl(jobInfoMapper, timeCalculator, dispatcher, schedulerEngine);
+        UUID defaultOrg = UUID.randomUUID();
+        UserContextHolder.set(new UserContext(
+                UUID.randomUUID().toString(), "admin", "default",
+                Set.of("ADMIN"), Set.of("*"), true,
+                defaultOrg.toString(), "ORG_ROOT", DataScopeType.ALL, Set.of(defaultOrg.toString())
+        ));
     }
 
     @AfterEach
@@ -148,7 +154,7 @@ class JobInfoServiceImplTest {
         existing.setTenantId("default");
         existing.setJobCode("old-code");
         existing.setStatus(JobStatusConstants.STATUS_RUNNING);
-        when(jobInfoMapper.selectById(id)).thenReturn(existing);
+        when(jobInfoMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
         when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
 
         JobInfoSaveRequest req = validBeanRequest("new-code", JobStatusConstants.STATUS_STOPPED);
@@ -169,7 +175,7 @@ class JobInfoServiceImplTest {
         existing.setId(id);
         existing.setTenantId("default");
         existing.setJobCode("old-code");
-        when(jobInfoMapper.selectById(id)).thenReturn(existing);
+        when(jobInfoMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
         when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
 
         assertThrows(BusinessException.class, () -> service.update(id, validBeanRequest("taken-code", 1)));
@@ -183,7 +189,7 @@ class JobInfoServiceImplTest {
         job.setScheduleType("FIX_RATE");
         job.setScheduleConf("30");
         job.setStatus(JobStatusConstants.STATUS_STOPPED);
-        when(jobInfoMapper.selectById(id)).thenReturn(job);
+        when(jobInfoMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(job);
 
         JobInfoEntity started = service.start(id);
         assertEquals(JobStatusConstants.STATUS_RUNNING, started.getStatus());
@@ -218,6 +224,19 @@ class JobInfoServiceImplTest {
         // 删除
         service.delete(id);
         verify(jobInfoMapper).deleteById(id);
+
+        // 跨组织越权访问/启停任务被拒绝
+        UUID orgA = UUID.randomUUID();
+        UUID orgB = UUID.randomUUID();
+        job.setOrgId(orgB);
+        job.setCreatedBy("other");
+        UserContextHolder.set(new UserContext(
+                UUID.randomUUID().toString(), "dept_user", "default",
+                Set.of("USER"), Set.of("job:info:manage"), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
+        ));
+        BusinessException denied = assertThrows(BusinessException.class, () -> service.getById(id));
+        assertEquals(403, denied.getCode());
     }
 
     private JobInfoSaveRequest validBeanRequest(String code, int status) {

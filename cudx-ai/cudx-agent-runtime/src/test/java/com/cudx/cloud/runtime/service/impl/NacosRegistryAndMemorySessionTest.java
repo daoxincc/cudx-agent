@@ -297,7 +297,7 @@ class NacosRegistryAndMemorySessionTest {
         service.updateMessage(new SessionService.MessageUpdateCommand(
                 msgId, "done", "thinking", Map.of("promptTokens", 10L, "completionTokens", 5L, "cachedTokens", 2L), "DONE"));
         service.saveMessageRichMetadata(msgId, "[{\"step\":1}]", "[]");
-        verify(messageMapper).updateTokenUsageJson(eq(msgId), any());
+        verify(messageMapper, org.mockito.Mockito.times(2)).update(any(LambdaUpdateWrapper.class));
         verify(messageMapper).updateRichMetadataJson(msgId, "[{\"step\":1}]", "[]");
 
         service.deleteSession(sessionId);

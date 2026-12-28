@@ -35,6 +35,9 @@ public enum SystemErrorCode implements ErrorCode {
     USER_BUILTIN_ADMIN_DELETE_FORBIDDEN(400, "system.user.builtin_admin_delete_forbidden", "内置系统管理员账号不可删除"),
     USER_ORG_NOT_INITIALIZED(400, "system.user.org_not_initialized", "系统尚未初始化组织机构，请先创建组织"),
     USER_ORG_NOT_FOUND(404, "system.user.org_not_found", "组织机构不存在: {0}"),
+    USER_MANAGE_SCOPE_DENIED(403, "system.user.manage_scope_denied", "无权操作当前数据权限范围之外的用户"),
+    USER_ADMIN_MANAGE_FORBIDDEN(403, "system.user.admin_manage_forbidden", "非管理员无权修改或删除管理员账号"),
+    USER_ASSIGN_ROLE_ESCALATION_FORBIDDEN(403, "system.user.assign_role_escalation_forbidden", "无权授予管理员角色或超出自身数据权限范围的角色"),
 
     // ===== 角色管理 =====
     ROLE_CODE_REQUIRED(400, "system.role.code_required", "角色编码不能为空"),
@@ -44,6 +47,8 @@ public enum SystemErrorCode implements ErrorCode {
     ROLE_NOT_FOUND(404, "system.role.not_found", "角色不存在: {0}"),
     ROLE_BUILTIN_ADMIN_SCOPE_LOCKED(400, "system.role.builtin_admin_scope_locked", "内置系统管理员角色的数据权限必须保持为 ALL"),
     ROLE_BUILTIN_ADMIN_DELETE_FORBIDDEN(400, "system.role.builtin_admin_delete_forbidden", "内置系统管理员角色不可删除"),
+    ROLE_CUSTOM_ORGS_REQUIRED(400, "system.role.custom_orgs_required", "自定义数据权限至少需要选择一个组织机构"),
+    ROLE_CUSTOM_ORG_INVALID(400, "system.role.custom_org_invalid", "所选自定义组织不存在或已停用"),
 
     // ===== 菜单与权限管理 =====
     MENU_PERM_TYPE_INVALID(400, "system.menu.perm_type_invalid", "仅支持 DIR（目录）、MENU（菜单）、BUTTON（按钮）类型"),

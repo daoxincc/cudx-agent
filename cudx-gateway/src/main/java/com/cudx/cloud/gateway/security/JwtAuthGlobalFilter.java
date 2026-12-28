@@ -3,7 +3,9 @@ package com.cudx.cloud.gateway.security;
 import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.AuthScopeCacheConstants;
 import com.cudx.cloud.common.security.InternalAuthSigner;
+import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import com.cudx.cloud.gateway.handler.GatewayErrorResponseHelper;
@@ -15,6 +17,7 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.context.MessageSource;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -44,6 +47,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     private final MessageSource messageSource;
     private final ObjectMapper objectMapper;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
+    private GatewayAuthScopeResolver authScopeResolver;
 
     /**
      * 构造网关全局 JWT 鉴权过滤器（使用默认内部签名器，便于单元测试）。
@@ -99,6 +103,16 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
     }
 
     /**
+     * 可选注入动态权威权限解析器（实现权限/组织/任职变更秒级生效与大组织集合防 431 裁剪）。
+     *
+     * @param authScopeResolver 网关动态权限解析器
+     */
+    @Autowired(required = false)
+    public void setAuthScopeResolver(GatewayAuthScopeResolver authScopeResolver) {
+        this.authScopeResolver = authScopeResolver;
+    }
+
+    /**
      * 执行网关全局鉴权：剥离外部伪造身份头、拦截内部审计路径、放行白名单并校验 JWT 透传可信身份头。
      *
      * @param exchange 当前请求交换上下文
@@ -125,6 +139,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                     headers.remove(AuthHeaderConstants.HEADER_ORG_CODE);
                     headers.remove(AuthHeaderConstants.HEADER_DATA_SCOPE);
                     headers.remove(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS);
+                    headers.remove(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF);
                     headers.remove(AuthHeaderConstants.HEADER_INTERNAL_TS);
                     headers.remove(AuthHeaderConstants.HEADER_INTERNAL_SIG);
                 })
@@ -142,6 +157,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
 
         String token = extractToken(sanitizedRequest);
         return jwtVerifier.verify(token)
+                .flatMap(this::resolveEffectiveClaims)
                 .map(Optional::of)
                 .defaultIfEmpty(Optional.empty())
                 .flatMap(claimsOpt -> {
@@ -166,13 +182,49 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                                         claims.activeOrgCode() != null ? claims.activeOrgCode() : "");
                                 headers.set(AuthHeaderConstants.HEADER_DATA_SCOPE,
                                         claims.dataScope() != null ? claims.dataScope() : "");
-                                headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS,
-                                        claims.allowedOrgIdsHeaderValue());
+                                applyAllowedOrgHeaders(headers, claims);
                                 internalAuthSigner.signHeaders(headers);
                             })
                             .build();
                     return chain.filter(exchange.mutate().request(authedRequest).build());
                 });
+    }
+
+    /**
+     * 若装配了动态权限解析器，则同步最新权威权限并自动处理大组织集合外置引用。
+     *
+     * @param claims JWT 验签得到的初始声明
+     * @return 最新生效的权限声明
+     */
+    private Mono<JwtTokenUtil.JwtClaims> resolveEffectiveClaims(JwtTokenUtil.JwtClaims claims) {
+        if (authScopeResolver == null) {
+            return Mono.just(claims);
+        }
+        return authScopeResolver.resolveLatestClaims(claims);
+    }
+
+    /**
+     * 向透传请求头写入组织数据权限范围：小集合直接内联 {@code X-Allowed-Org-Ids}，
+     * 超阈值大组织树切换为极短 {@code X-Allowed-Org-Ref} 引用，彻底杜绝 HTTP 431 溢出。
+     *
+     * @param headers 下游转发请求头容器
+     * @param claims  最新生效的权限声明
+     */
+    private void applyAllowedOrgHeaders(HttpHeaders headers, JwtTokenUtil.JwtClaims claims) {
+        String ref = claims.allowedOrgRef();
+        List<String> allowedOrgs = claims.allowedOrgIds() != null ? claims.allowedOrgIds() : List.of();
+        if (ref != null && !ref.isBlank()) {
+            headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, "");
+            headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF, ref.trim());
+            return;
+        }
+        if (allowedOrgs.size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS) {
+            headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, "");
+            headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF,
+                    AuthScopeCacheConstants.computeOrgSetRef(allowedOrgs));
+            return;
+        }
+        headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, claims.allowedOrgIdsHeaderValue());
     }
 
     /**

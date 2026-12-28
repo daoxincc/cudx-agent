@@ -143,8 +143,13 @@ class FileStorageServiceImplTest {
     void presignedUpload_instantUploadNormalAndConfirm() throws Exception {
         assertThrows(BusinessException.class, () -> service.createPresignedUpload(null));
 
-        // 秒传命中
+        // 秒传命中：复用底层 objectKey，但为当前用户与当前组织独立新建元数据记录（不泄露原记录元数据）
+        UUID foreignOrgId = UUID.randomUUID();
         FileObjectEntity existed = buildEntity(UUID.randomUUID(), "READY", "PRIVATE");
+        existed.setOrgId(foreignOrgId);
+        existed.setUploaderId("u-other");
+        existed.setUploaderName("secret-owner");
+        existed.setOriginalName("confidential-salary.pdf");
         Page<FileObjectEntity> hitPage = new Page<>(1, 1);
         hitPage.setRecords(List.of(existed));
         when(fileObjectMapper.selectPage(any(), any())).thenReturn(hitPage);
@@ -152,8 +157,12 @@ class FileStorageServiceImplTest {
         PresignUploadResponse instantRes = service.createPresignedUpload(
                 new PresignUploadRequest("doc.pdf", "application/pdf", 1024L, "KB_DOC", "PRIVATE", "ABC123", "memo"));
         assertTrue(instantRes.instantHit());
-        assertEquals(existed.getId(), instantRes.fileId());
+        assertNotNull(instantRes.fileId());
+        assertFalse(existed.getId().equals(instantRes.fileId()), "秒传必须生成独立文件元数据 ID");
+        assertEquals(existed.getObjectKey(), instantRes.objectKey(), "秒传应复用已有对象键避免存储重复");
         assertNotNull(instantRes.file());
+        assertEquals("doc.pdf", instantRes.file().originalName(), "不应泄露原上传者的文件名");
+        assertEquals("alice", instantRes.file().uploaderName(), "应记录当前上传人而非原上传人");
 
         // 未命中秒传 -> 生成 PUT 预签名地址
         Page<FileObjectEntity> emptyPage = new Page<>(1, 1);
@@ -167,7 +176,7 @@ class FileStorageServiceImplTest {
                 new PresignUploadRequest("report.pdf", null, 2048L, null, null, "DEF456", null));
         assertFalse(normalRes.instantHit());
         assertEquals("https://minio.local/presign-put", normalRes.uploadUrl());
-        verify(fileObjectMapper).insert(any(FileObjectEntity.class));
+        verify(fileObjectMapper, org.mockito.Mockito.times(2)).insert(any(FileObjectEntity.class));
 
         // confirm: 已 READY 幂等返回
         when(fileObjectMapper.selectOne(any())).thenReturn(existed);

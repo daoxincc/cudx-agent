@@ -7,6 +7,7 @@ import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.InternalAuthSigner;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cloud.client.loadbalancer.LoadBalancerInterceptor;
 import org.springframework.context.annotation.Bean;
@@ -25,6 +26,7 @@ import java.util.Set;
  * 通过 {@link RestClientHttpServiceGroupConfigurer} 按 Nacos 服务名分组，自动挂载客户端负载均衡拦截器与
  * 当前用户上下文透传拦截器（保证跨微服务内部调用时租户、激活组织与五级数据权限不丢失）。
  */
+@Slf4j
 @Configuration
 @ImportHttpServices(group = "internal-services", basePackages = "com.cudx.cloud.**.client")
 public class ServiceClientConfig {
@@ -96,7 +98,16 @@ public class ServiceClientConfig {
         if (ctx.dataScope() != null) {
             putIfAbsent(headers, AuthHeaderConstants.HEADER_DATA_SCOPE, ctx.dataScope().name());
         }
-        putIfAbsent(headers, AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, joinSet(ctx.allowedOrgIds()));
+        if (ctx.allowedOrgRef() != null && !ctx.allowedOrgRef().isBlank()) {
+            putIfAbsent(headers, AuthHeaderConstants.HEADER_ALLOWED_ORG_REF, ctx.allowedOrgRef().trim());
+        } else if (ctx.allowedOrgIds() != null
+                && ctx.allowedOrgIds().size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS) {
+            log.warn("Skipped inlining oversized allowedOrgIds (size={}) in internal call without refId to prevent HTTP 431; activeOrgId={}",
+                    ctx.allowedOrgIds().size(), ctx.activeOrgId());
+            putIfAbsent(headers, AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, ctx.activeOrgId());
+        } else {
+            putIfAbsent(headers, AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, joinSet(ctx.allowedOrgIds()));
+        }
     }
 
     /**

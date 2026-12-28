@@ -20,6 +20,7 @@ import java.util.UUID;
  * @param activeOrgCode 当前激活组织编码
  * @param dataScope     当前激活组织下生效的数据权限范围
  * @param allowedOrgIds 当前激活组织下允许访问的组织 UUID 字符串集合
+ * @param allowedOrgRef 大组织集合外置引用 ID（超阈值时保留用于下游内部调用透传，防 HTTP 431 溢出）
  */
 public record UserContext(
         String userId,
@@ -31,12 +32,31 @@ public record UserContext(
         String activeOrgId,
         String activeOrgCode,
         DataScopeType dataScope,
-        Set<String> allowedOrgIds
+        Set<String> allowedOrgIds,
+        String allowedOrgRef
 ) {
     private static final Logger log = LoggerFactory.getLogger(UserContext.class);
 
     /**
-     * 向后兼容构造器（未携带组织与数据权限信息时默认最小权限 {@link DataScopeType#SELF}）。
+     * 向后兼容 10 参构造器（未携带大组织外置引用 ID）。
+     */
+    public UserContext(
+            String userId,
+            String username,
+            String tenantId,
+            Set<String> roles,
+            Set<String> permissions,
+            boolean admin,
+            String activeOrgId,
+            String activeOrgCode,
+            DataScopeType dataScope,
+            Set<String> allowedOrgIds) {
+        this(userId, username, tenantId, roles, permissions, admin,
+                activeOrgId, activeOrgCode, dataScope, allowedOrgIds, null);
+    }
+
+    /**
+     * 向后兼容 6 参构造器（未携带组织与数据权限信息时默认最小权限 {@link DataScopeType#SELF}）。
      */
     public UserContext(
             String userId,
@@ -46,7 +66,7 @@ public record UserContext(
             Set<String> permissions,
             boolean admin) {
         this(userId, username, tenantId, roles, permissions, admin,
-                null, null, admin ? DataScopeType.ALL : DataScopeType.SELF, Set.of());
+                null, null, admin ? DataScopeType.ALL : DataScopeType.SELF, Set.of(), null);
     }
 
     /**
@@ -94,10 +114,29 @@ public record UserContext(
             }
         }
         UUID active = activeOrgUuid();
-        if (result.isEmpty() && active != null && effectiveDataScope() != DataScopeType.SELF) {
+        DataScopeType scope = effectiveDataScope();
+        if (result.isEmpty() && active != null
+                && (scope == DataScopeType.ORG || scope == DataScopeType.ORG_AND_CHILD)) {
             result.add(active);
         }
         return Set.copyOf(result);
+    }
+
+    /**
+     * 判断目标记录的创建人或归属用户标识是否匹配当前登录用户（兼容存储 {@code userId} 或 {@code username} 的业务表）。
+     *
+     * @param creatorId 记录创建人或归属用户标识
+     * @return 匹配返回 {@code true}
+     */
+    public boolean matchesCreator(String creatorId) {
+        if (creatorId == null || creatorId.isBlank()) {
+            return false;
+        }
+        String trimmed = creatorId.trim();
+        if (userId != null && !userId.isBlank() && trimmed.equals(userId.trim())) {
+            return true;
+        }
+        return username != null && !username.isBlank() && trimmed.equals(username.trim());
     }
 
     /**

@@ -50,6 +50,11 @@ class InternalAuthSignerTest {
         headers.set(AuthHeaderConstants.HEADER_USER_ADMIN, "false");
         headers.set(AuthHeaderConstants.HEADER_TENANT_ID, "victim-tenant");
         assertFalse(signer.verify(headers::getFirst));
+
+        // 恢复租户 ID 但篡改大组织外置引用 ID
+        headers.set(AuthHeaderConstants.HEADER_TENANT_ID, "tenant-a");
+        headers.set(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF, "forged-ref-0123456789abcd");
+        assertFalse(signer.verify(headers::getFirst));
     }
 
     @Test

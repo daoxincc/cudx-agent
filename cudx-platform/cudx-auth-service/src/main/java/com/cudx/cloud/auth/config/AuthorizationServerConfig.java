@@ -6,16 +6,21 @@ import com.cudx.cloud.auth.security.PasswordGrantAuthenticationConverter;
 import com.cudx.cloud.auth.security.PasswordGrantAuthenticationProvider;
 import com.cudx.cloud.auth.security.RsaKeyManager;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.AuthScopeCacheConstants;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -48,6 +53,7 @@ import java.util.List;
  * client_credentials / 自定义 password）、{@code /oauth2/revoke}、{@code /oauth2/introspect}、{@code /oauth2/jwks}
  * 以及 {@code /.well-known/openid-configuration} 端点。
  */
+@Slf4j
 @Configuration
 public class AuthorizationServerConfig {
 
@@ -154,11 +160,18 @@ public class AuthorizationServerConfig {
 
     /**
      * 自定义 JWT 声明：注入唯一 {@code jti}（供 Redis 实时撤销）与 CUDX 用户身份/租户/角色/权限声明。
+     * <p>
+     * 当用户允许访问的组织数超过内联阈值（{@link AuthHeaderConstants#MAX_INLINE_ALLOWED_ORG_IDS}）时，
+     * 不再将全量 UUID 写入 JWT 载荷，而是仅写入 24 位内容寻址引用 {@code allowedOrgRef} 并将完整集合存入 Redis，
+     * 彻底避免集团大组织树导致客户端 {@code Authorization} 请求头触发 HTTP 431。
      *
+     * @param redisTemplateProvider 可选 Redis 模板提供者（用于兜底落盘大组织集合引用）
      * @return JWT 声明定制器
      */
     @Bean
-    public OAuth2TokenCustomizer<JwtEncodingContext> jwtTokenCustomizer() {
+    public OAuth2TokenCustomizer<JwtEncodingContext> jwtTokenCustomizer(
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider
+    ) {
         return context -> {
             if (!OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())) {
                 return;
@@ -168,6 +181,17 @@ public class AuthorizationServerConfig {
 
             Authentication principal = context.getPrincipal();
             if (principal != null && principal.getPrincipal() instanceof CudxUserDetails user) {
+                List<String> allowedOrgs = user.getAllowedOrgIds() != null ? user.getAllowedOrgIds() : List.of();
+                String allowedOrgIdsClaim;
+                String allowedOrgRefClaim;
+                if (allowedOrgs.size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS) {
+                    allowedOrgIdsClaim = "";
+                    allowedOrgRefClaim = storeLargeOrgSetFallback(
+                            redisTemplateProvider.getIfAvailable(), user.getTenantId(), allowedOrgs);
+                } else {
+                    allowedOrgIdsClaim = String.join(",", allowedOrgs);
+                    allowedOrgRefClaim = "";
+                }
                 context.getClaims()
                         .subject(user.getUserId())
                         .claim("username", user.getUsername())
@@ -176,7 +200,8 @@ public class AuthorizationServerConfig {
                         .claim("orgId", user.getActiveOrgId())
                         .claim("orgCode", user.getActiveOrgCode())
                         .claim("dataScope", user.getDataScope())
-                        .claim("allowedOrgIds", String.join(",", user.getAllowedOrgIds()))
+                        .claim("allowedOrgIds", allowedOrgIdsClaim)
+                        .claim("allowedOrgRef", allowedOrgRefClaim)
                         .claim("roles", String.join(",", user.getRoles()))
                         .claim("perms", String.join(",", user.getPermissions()))
                         .claim("admin", user.isAdmin());
@@ -194,6 +219,38 @@ public class AuthorizationServerConfig {
                         .claim("admin", false);
             }
         };
+    }
+
+    /**
+     * 计算大组织集合内容寻址引用并兜底写入 Redis，保障令牌签发后网关与下游微服务均可立即展开。
+     *
+     * @param redisTemplate Redis 模板（可为空）
+     * @param tenantId      租户标识
+     * @param allowedOrgs   允许访问的组织 ID 列表
+     * @return 24 位内容寻址引用 ID
+     */
+    private String storeLargeOrgSetFallback(
+            StringRedisTemplate redisTemplate,
+            String tenantId,
+            List<String> allowedOrgs
+    ) {
+        List<String> normalized = allowedOrgs.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(String::trim)
+                .distinct()
+                .sorted()
+                .toList();
+        String refId = AuthScopeCacheConstants.computeOrgSetRef(normalized);
+        if (redisTemplate != null && !refId.isBlank()) {
+            String key = AuthScopeCacheConstants.orgSetKey(tenantId, refId);
+            try {
+                redisTemplate.opsForValue().set(key, String.join(",", normalized), AuthScopeCacheConstants.ORG_SET_TTL);
+            } catch (Exception ex) {
+                log.warn("Failed to backfill large allowed org set in Redis during token issue (key={}): {}",
+                        key, ex.getMessage());
+            }
+        }
+        return refId;
     }
 
     /**

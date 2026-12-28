@@ -15,6 +15,15 @@ public class OAuth2JwtProperties {
     /** OAuth2 JWKS 公钥端点地址。 */
     private String jwksUri = "http://cudx-auth-service/oauth2/jwks";
 
+    /** 系统服务动态权限快照内部回源端点地址。 */
+    private String systemScopeUri = "http://cudx-system-service/api/v1/system/internal/auth/scope-snapshot";
+
+    /** 是否启用网关动态权限快照同步（开启后角色/数据权限/组织树/任职变更秒级生效）。 */
+    private boolean dynamicScopeEnabled = true;
+
+    /** 系统服务动态权限快照回源超时时间（毫秒），默认 2000ms。 */
+    private long scopeRefreshTimeoutMs = 2000L;
+
     /** 活跃会话 Redis 校验超时时间（毫秒），默认 1500ms，防止 Redis 挂起拖垮网关。 */
     private long sessionRedisTimeoutMs = 1500L;
 

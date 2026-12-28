@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.security.AuthScopeCacheConstants;
+import com.cudx.cloud.common.security.AuthScopeSnapshot;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.JwtTokenUtil;
 import com.cudx.cloud.common.security.SecurityBaselineValidator;
@@ -18,6 +21,7 @@ import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
 import com.cudx.cloud.system.mapper.SysUserMapper;
 import com.cudx.cloud.system.security.PasswordHashUtil;
+import com.cudx.cloud.system.service.AuthScopeCacheService;
 import com.cudx.cloud.system.service.SystemAuthService;
 import com.cudx.cloud.system.service.SystemMenuService;
 import com.cudx.cloud.system.service.SystemOrgService;
@@ -61,6 +65,7 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     private final String jwtSecret;
     private final long tokenTtlSeconds;
     private Environment environment;
+    private AuthScopeCacheService authScopeCacheService;
 
     /**
      * 构造方法，注入用户、组织、角色数据访问组件、关联领域服务与 JWT 配置。
@@ -111,6 +116,16 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     }
 
     /**
+     * 可选注入动态权限快照缓存服务，用于登录/切换组织预热与网关回源实时计算。
+     *
+     * @param authScopeCacheService 动态权限快照缓存服务
+     */
+    @Autowired(required = false)
+    public void setAuthScopeCacheService(AuthScopeCacheService authScopeCacheService) {
+        this.authScopeCacheService = authScopeCacheService;
+    }
+
+    /**
      * 校验用户名、账号状态与密码哈希，通过后签发 JWT 并返回用户画像。
      *
      * @param username 登录用户名
@@ -143,16 +158,23 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         }
 
         UserProfile profile = buildUserProfile(user, null, false);
+        String tenantId = user.getTenantId() != null ? user.getTenantId() : DEFAULT_TENANT;
         String token = JwtTokenUtil.generateToken(new JwtTokenUtil.JwtIssueRequest(
                 jwtSecret,
                 user.getId().toString(),
                 profile.username(),
                 profile.nickname(),
-                user.getTenantId() != null ? user.getTenantId() : DEFAULT_TENANT,
+                tenantId,
                 profile.roles(),
                 profile.permissions(),
                 profile.isAdmin(),
-                tokenTtlSeconds
+                tokenTtlSeconds,
+                profile.activeOrgId() != null ? profile.activeOrgId().toString() : "",
+                profile.activeOrgCode() != null ? profile.activeOrgCode() : "",
+                profile.dataScope(),
+                profile.allowedOrgIds() != null
+                        ? profile.allowedOrgIds().stream().map(UUID::toString).toList()
+                        : List.of()
         ));
         return new LoginResult(token, tokenTtlSeconds, profile);
     }
@@ -299,16 +321,26 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     @Override
     public LoginResult refreshSession(String userIdStr) {
         UserProfile profile = getUserProfile(userIdStr);
+        SysUserEntity user = userMapper.selectById(profile.id());
+        String tenantId = (user != null && user.getTenantId() != null && !user.getTenantId().isBlank())
+                ? user.getTenantId().trim()
+                : DEFAULT_TENANT;
         String token = JwtTokenUtil.generateToken(new JwtTokenUtil.JwtIssueRequest(
                 jwtSecret,
                 profile.id().toString(),
                 profile.username(),
                 profile.nickname(),
-                DEFAULT_TENANT,
+                tenantId,
                 profile.roles(),
                 profile.permissions(),
                 profile.isAdmin(),
-                tokenTtlSeconds
+                tokenTtlSeconds,
+                profile.activeOrgId() != null ? profile.activeOrgId().toString() : "",
+                profile.activeOrgCode() != null ? profile.activeOrgCode() : "",
+                profile.dataScope(),
+                profile.allowedOrgIds() != null
+                        ? profile.allowedOrgIds().stream().map(UUID::toString).toList()
+                        : List.of()
         ));
         return new LoginResult(token, tokenTtlSeconds, profile);
     }
@@ -364,16 +396,64 @@ public class SystemAuthServiceImpl implements SystemAuthService {
     }
 
     /**
-     * 将用户实体与画像组装为内部认证详情快照。
+     * 按租户、用户 ID 与会话激活组织实时解析最新权威权限快照，并将结果写入 Redis 供网关复用。
+     *
+     * @param tenantId    租户标识
+     * @param userId      用户主键 ID
+     * @param activeOrgId 会话绑定的激活组织 ID（非空时严格校验用户仍在该启用组织任职）
+     * @return 最新权威权限快照（账号禁用/删除或组织任职撤除时返回 {@code active=false} 失效快照）
+     */
+    @Override
+    public AuthScopeSnapshot resolveAuthScopeSnapshot(String tenantId, UUID userId, UUID activeOrgId) {
+        String normalizedTenant = AuthScopeCacheConstants.normalizeTenant(tenantId);
+        String version = authScopeCacheService != null
+                ? authScopeCacheService.currentVersion(normalizedTenant, userId)
+                : AuthScopeCacheConstants.composeVersion(null, null);
+        if (userId == null) {
+            return AuthScopeSnapshot.revoked(version);
+        }
+        SysUserEntity user = userMapper.selectById(userId);
+        if (user == null || !EnableStatus.isActive(user.getStatus())) {
+            AuthScopeSnapshot revoked = AuthScopeSnapshot.revoked(version);
+            cacheSnapshotIfAvailable(normalizedTenant, userId, activeOrgId, revoked);
+            return revoked;
+        }
+        String userTenant = AuthScopeCacheConstants.normalizeTenant(user.getTenantId());
+        if (!userTenant.equals(normalizedTenant)) {
+            AuthScopeSnapshot revoked = AuthScopeSnapshot.revoked(version);
+            cacheSnapshotIfAvailable(normalizedTenant, userId, activeOrgId, revoked);
+            return revoked;
+        }
+        UserProfile profile;
+        try {
+            profile = buildUserProfile(user, activeOrgId, activeOrgId != null);
+        } catch (BusinessException ex) {
+            AuthScopeSnapshot revoked = AuthScopeSnapshot.revoked(version);
+            cacheSnapshotIfAvailable(normalizedTenant, userId, activeOrgId, revoked);
+            return revoked;
+        }
+        AuthScopeSnapshot snapshot = toAuthScopeSnapshot(normalizedTenant, version, profile);
+        cacheSnapshotIfAvailable(normalizedTenant, userId, activeOrgId, snapshot);
+        return snapshot;
+    }
+
+    /**
+     * 将用户实体与画像组装为内部认证详情快照，并顺手预热动态权限快照缓存与大组织引用缓存。
      *
      * @param user    用户实体
      * @param profile 用户完整画像
      * @return 内部认证详情
      */
     private UserAuthDetails toUserAuthDetails(SysUserEntity user, UserProfile profile) {
+        String tenantId = user.getTenantId() != null ? user.getTenantId() : DEFAULT_TENANT;
+        if (authScopeCacheService != null) {
+            String version = authScopeCacheService.currentVersion(tenantId, user.getId());
+            AuthScopeSnapshot snapshot = toAuthScopeSnapshot(tenantId, version, profile);
+            authScopeCacheService.cacheSnapshot(tenantId, user.getId(), profile.activeOrgId(), snapshot);
+        }
         return new UserAuthDetails(
                 user.getId(),
-                user.getTenantId() != null ? user.getTenantId() : DEFAULT_TENANT,
+                tenantId,
                 user.getUsername(),
                 user.getNickname(),
                 user.getEmail(),
@@ -388,6 +468,41 @@ public class SystemAuthServiceImpl implements SystemAuthService {
                 profile.roles(),
                 profile.permissions()
         );
+    }
+
+    private AuthScopeSnapshot toAuthScopeSnapshot(String tenantId, String version, UserProfile profile) {
+        List<String> allowedOrgs = profile.allowedOrgIds() != null
+                ? profile.allowedOrgIds().stream().map(UUID::toString).toList()
+                : List.of();
+        String allowedOrgRef = "";
+        if (allowedOrgs.size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS) {
+            allowedOrgRef = authScopeCacheService != null
+                    ? authScopeCacheService.storeOrgSetIfLarge(tenantId, allowedOrgs)
+                    : AuthScopeCacheConstants.computeOrgSetRef(allowedOrgs);
+        }
+        return new AuthScopeSnapshot(
+                version,
+                true,
+                profile.isAdmin(),
+                profile.activeOrgId() != null ? profile.activeOrgId().toString() : "",
+                profile.activeOrgCode() != null ? profile.activeOrgCode() : "",
+                profile.dataScope() != null ? profile.dataScope() : DataScopeType.SELF.name(),
+                allowedOrgs,
+                allowedOrgRef,
+                profile.roles() != null ? profile.roles() : List.of(),
+                profile.permissions() != null ? profile.permissions() : List.of()
+        );
+    }
+
+    private void cacheSnapshotIfAvailable(
+            String tenantId,
+            UUID userId,
+            UUID activeOrgId,
+            AuthScopeSnapshot snapshot
+    ) {
+        if (authScopeCacheService != null) {
+            authScopeCacheService.cacheSnapshot(tenantId, userId, activeOrgId, snapshot);
+        }
     }
 
     /**
@@ -600,17 +715,24 @@ public class SystemAuthServiceImpl implements SystemAuthService {
                             .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
                             .in(SysRoleOrgScopeEntity::getRoleCode, customRoleCodes)
             );
+            Set<UUID> rawCustomOrgIds = new LinkedHashSet<>();
             for (SysRoleOrgScopeEntity sc : customScopes) {
                 if (sc.getOrgId() != null) {
-                    allowedOrgs.add(sc.getOrgId());
+                    rawCustomOrgIds.add(sc.getOrgId());
+                }
+            }
+            if (!rawCustomOrgIds.isEmpty()) {
+                for (SysOrgEntity org : orgMapper.selectBatchIds(rawCustomOrgIds)) {
+                    if (org != null
+                            && Objects.equals(tenantId, org.getTenantId())
+                            && EnableStatus.isActive(org.getStatus())) {
+                        allowedOrgs.add(org.getId());
+                    }
                 }
             }
         }
-        if (bestScope == DataScopeType.SELF) {
+        if (bestScope == DataScopeType.SELF || allowedOrgs.isEmpty()) {
             return new ResolvedDataScope(DataScopeType.SELF, List.of());
-        }
-        if (allowedOrgs.isEmpty()) {
-            allowedOrgs.add(activeOrgId);
         }
         return new ResolvedDataScope(bestScope, new ArrayList<>(allowedOrgs));
     }

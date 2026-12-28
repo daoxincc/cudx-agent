@@ -44,7 +44,20 @@ class DataScopeValidatorTest {
     }
 
     @Test
-    @DisplayName("SELF 数据范围仅允许访问当前用户在当前激活组织下的数据")
+    @DisplayName("未认证上下文必须执行 Fail-Closed 拒绝访问与写入")
+    void unauthenticatedContext_failsClosed() {
+        UUID orgA = UUID.randomUUID();
+        BusinessException accessEx = assertThrows(BusinessException.class,
+                () -> DataScopeValidator.assertCanAccess(orgA, "u-1"));
+        assertEquals(401, accessEx.getCode());
+
+        BusinessException writeEx = assertThrows(BusinessException.class,
+                () -> DataScopeValidator.resolveWritableOrgId(orgA));
+        assertEquals(401, writeEx.getCode());
+    }
+
+    @Test
+    @DisplayName("SELF 数据范围同时兼容 userId 与 username 创建人匹配，并拒绝空创建人历史记录")
     void assertCanAccess_enforcesSelfScope() {
         UUID activeOrg = UUID.randomUUID();
         UUID otherOrg = UUID.randomUUID();
@@ -56,6 +69,7 @@ class DataScopeValidatorTest {
         ));
 
         assertDoesNotThrow(() -> DataScopeValidator.assertCanAccess(activeOrg, "u-1"));
+        assertDoesNotThrow(() -> DataScopeValidator.assertCanAccess(activeOrg, "alice"));
         assertDoesNotThrow(() -> DataScopeValidator.assertCanAccess(null, "u-1"));
 
         BusinessException diffUser = assertThrows(BusinessException.class,
@@ -68,7 +82,7 @@ class DataScopeValidatorTest {
     }
 
     @Test
-    @DisplayName("ORG_AND_CHILD 数据范围允许访问授权组织集合内数据，拦截范围外组织")
+    @DisplayName("ORG_AND_CHILD 与 CUSTOM 数据范围校验授权组织、禁止空配置升格，并允许本人操作本激活组织新建记录")
     void assertCanAccess_enforcesAllowedOrgsScope() {
         UUID orgRoot = UUID.randomUUID();
         UUID orgChild = UUID.randomUUID();
@@ -91,6 +105,35 @@ class DataScopeValidatorTest {
         BusinessException nullOrgOtherUser = assertThrows(BusinessException.class,
                 () -> DataScopeValidator.assertCanAccess(null, "u-other"));
         assertEquals(403, nullOrgOtherUser.getCode());
+
+        BusinessException nullOrgNullCreator = assertThrows(BusinessException.class,
+                () -> DataScopeValidator.assertCanAccess(null, null));
+        assertEquals(403, nullOrgNullCreator.getCode());
+
+        // CUSTOM 仅勾选了 orgChild（未包含当前激活组织 orgRoot）：允许本人操作在 orgRoot 新建的数据，但拒绝他人 orgRoot 数据
+        UserContextHolder.set(new UserContext(
+                "u-custom", "carol", "tenant-1",
+                Set.of("CUSTOM_ROLE"), Set.of(), false,
+                orgRoot.toString(), "DEPT_ROOT", DataScopeType.CUSTOM,
+                Set.of(orgChild.toString())
+        ));
+        assertDoesNotThrow(() -> DataScopeValidator.assertCanAccess(orgChild, "u-other"));
+        assertDoesNotThrow(() -> DataScopeValidator.assertCanAccess(orgRoot, "u-custom"));
+        BusinessException customOtherInActive = assertThrows(BusinessException.class,
+                () -> DataScopeValidator.assertCanAccess(orgRoot, "u-other"));
+        assertEquals(403, customOtherInActive.getCode());
+
+        // CUSTOM 空配置绝不静默升格为 activeOrg 全量权限
+        UserContext emptyCustom = new UserContext(
+                "u-empty", "dave", "tenant-1",
+                Set.of("CUSTOM_EMPTY"), Set.of(), false,
+                orgRoot.toString(), "DEPT_ROOT", DataScopeType.CUSTOM, Set.of()
+        );
+        assertEquals(Set.of(), emptyCustom.allowedOrgUuids());
+        UserContextHolder.set(emptyCustom);
+        BusinessException emptyCustomDenied = assertThrows(BusinessException.class,
+                () -> DataScopeValidator.assertCanAccess(orgRoot, "u-other"));
+        assertEquals(403, emptyCustomDenied.getCode());
     }
 
     @Test

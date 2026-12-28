@@ -9,6 +9,8 @@ import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.job.dto.JobLogQuery;
 import com.cudx.cloud.job.entity.JobInfoEntity;
@@ -30,6 +32,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,6 +75,12 @@ class JobLogServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new JobLogServiceImpl(jobLogMapper, jobInfoMapper, dispatcher, schedulerEngine, alarmService);
+        UUID defaultOrg = UUID.randomUUID();
+        UserContextHolder.set(new UserContext(
+                UUID.randomUUID().toString(), "admin", "default",
+                Set.of("ADMIN"), Set.of("*"), true,
+                defaultOrg.toString(), "ORG_ROOT", DataScopeType.ALL, Set.of(defaultOrg.toString())
+        ));
     }
 
     @AfterEach
@@ -106,7 +115,7 @@ class JobLogServiceImplTest {
     @Test
     void getById_throwsNotFoundWhenMissing() {
         UUID id = UUID.randomUUID();
-        when(jobLogMapper.selectById(id)).thenReturn(null);
+        when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
         assertThrows(BusinessException.class, () -> service.getById(id));
     }
 
@@ -181,7 +190,7 @@ class JobLogServiceImplTest {
         JobLogEntity done = new JobLogEntity();
         done.setId(terminalId);
         done.setHandleStatus(JobHandleStatus.SUCCESS.name());
-        when(jobLogMapper.selectById(terminalId)).thenReturn(done);
+        when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(done);
         assertFalse(service.kill(terminalId));
 
         UUID runningId = UUID.randomUUID();
@@ -189,7 +198,7 @@ class JobLogServiceImplTest {
         running.setId(runningId);
         running.setHandleStatus(JobHandleStatus.RUNNING.name());
         running.setTriggerTime(OffsetDateTime.now().minusSeconds(3));
-        when(jobLogMapper.selectById(runningId)).thenReturn(running);
+        when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(running);
         when(dispatcher.killRemote(running)).thenReturn(true);
 
         assertTrue(service.kill(runningId));

@@ -9,6 +9,8 @@ import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -33,6 +35,7 @@ import org.springframework.util.StringUtils;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -68,9 +71,13 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     @Override
     public PageResult<JobInfoEntity> page(JobInfoQuery query) {
+        UserContext user = UserContextHolder.get();
         JobInfoQuery q = query != null ? query : new JobInfoQuery();
         long current = Math.max(1L, q.getPage());
         long size = Math.min(100L, Math.max(1L, q.getSize()));
+        if (user == null || !user.isAuthenticated()) {
+            return PageResult.empty(current, size);
+        }
 
         LambdaQueryWrapper<JobInfoEntity> wrapper = new LambdaQueryWrapper<JobInfoEntity>()
                 .eq(JobInfoEntity::getTenantId, currentTenant())
@@ -82,6 +89,7 @@ public class JobInfoServiceImpl implements JobInfoService {
                         .or().like(JobInfoEntity::getJobCode, q.getKeyword().trim())
                         .or().like(JobInfoEntity::getHandlerName, q.getKeyword().trim()))
                 .orderByDesc(JobInfoEntity::getCreatedAt);
+        applyJobDataScope(wrapper, user);
 
         Page<JobInfoEntity> page = jobInfoMapper.selectPage(new Page<>(current, size), wrapper);
         return PageResult.of(page.getRecords(), page.getTotal(), current, size);
@@ -89,10 +97,14 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     @Override
     public JobInfoEntity getById(UUID id) {
-        JobInfoEntity entity = jobInfoMapper.selectById(id);
+        String tenantId = currentTenant();
+        JobInfoEntity entity = jobInfoMapper.selectOne(new LambdaQueryWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getTenantId, tenantId)
+                .eq(JobInfoEntity::getId, id));
         if (entity == null) {
             throw BusinessException.notFound("定时任务不存在");
         }
+        DataScopeValidator.assertCanAccess(entity.getOrgId(), resolveCreatorIdentifier(entity));
         return entity;
     }
 
@@ -116,7 +128,7 @@ public class JobInfoServiceImpl implements JobInfoService {
         JobInfoEntity entity = new JobInfoEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
-        entity.setOrgId(user != null ? user.activeOrgUuid() : null);
+        entity.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         entity.setOwnerUserId(parseUuid(user != null ? user.userId() : null));
         applyFields(entity, request);
         entity.setStatus(request.getStatus() != null && request.getStatus() == JobStatusConstants.STATUS_RUNNING
@@ -247,6 +259,90 @@ public class JobInfoServiceImpl implements JobInfoService {
     @Override
     public List<ExecutorServiceVO> listExecutors() {
         return dispatcher.discoverExecutors();
+    }
+
+    /**
+     * 对定时任务分页查询注入当前用户的数据权限过滤条件。
+     *
+     * @param wrapper 查询包装器
+     * @param user    当前用户上下文
+     */
+    private void applyJobDataScope(LambdaQueryWrapper<JobInfoEntity> wrapper, UserContext user) {
+        if (user.canAccessAllOrgs()) {
+            return;
+        }
+        UUID activeOrg = user.activeOrgUuid();
+        if (user.effectiveDataScope() == DataScopeType.SELF) {
+            applyJobSelfFilter(wrapper, user, activeOrg);
+            return;
+        }
+        Set<UUID> allowedOrgs = user.allowedOrgUuids();
+        if (allowedOrgs.isEmpty()) {
+            applyJobSelfFilter(wrapper, user, activeOrg);
+            return;
+        }
+        if (activeOrg != null && !allowedOrgs.contains(activeOrg)) {
+            UUID userUuid = parseUuid(user.userId());
+            wrapper.and(w -> w.in(JobInfoEntity::getOrgId, allowedOrgs)
+                    .or(own -> {
+                        own.eq(JobInfoEntity::getOrgId, activeOrg);
+                        own.and(c -> {
+                            boolean added = false;
+                            if (userUuid != null) {
+                                c.eq(JobInfoEntity::getOwnerUserId, userUuid);
+                                added = true;
+                            }
+                            if (StringUtils.hasText(user.username())) {
+                                if (added) {
+                                    c.or();
+                                }
+                                c.eq(JobInfoEntity::getCreatedBy, user.username().trim());
+                            }
+                        });
+                    }));
+        } else {
+            wrapper.in(JobInfoEntity::getOrgId, allowedOrgs);
+        }
+    }
+
+    /**
+     * 注入仅本人数据权限条件（匹配 ownerUserId 或 createdBy，并限定当前激活组织或空组织历史记录）。
+     */
+    private void applyJobSelfFilter(LambdaQueryWrapper<JobInfoEntity> wrapper, UserContext user, UUID activeOrg) {
+        UUID userUuid = parseUuid(user.userId());
+        wrapper.and(w -> {
+            boolean hasOwnerCondition = false;
+            if (userUuid != null) {
+                w.eq(JobInfoEntity::getOwnerUserId, userUuid);
+                hasOwnerCondition = true;
+            }
+            if (StringUtils.hasText(user.username())) {
+                if (hasOwnerCondition) {
+                    w.or();
+                }
+                w.eq(JobInfoEntity::getCreatedBy, user.username().trim());
+                hasOwnerCondition = true;
+            }
+            if (StringUtils.hasText(user.userId())) {
+                if (hasOwnerCondition) {
+                    w.or();
+                }
+                w.eq(JobInfoEntity::getCreatedBy, user.userId().trim());
+            }
+        });
+        if (activeOrg != null) {
+            wrapper.and(ow -> ow.eq(JobInfoEntity::getOrgId, activeOrg).or().isNull(JobInfoEntity::getOrgId));
+        }
+    }
+
+    /**
+     * 提取定时任务创建人标识（优先返回 UUID 形式的 ownerUserId，其次回退 createdBy 用户名）。
+     */
+    private String resolveCreatorIdentifier(JobInfoEntity entity) {
+        if (entity.getOwnerUserId() != null) {
+            return entity.getOwnerUserId().toString();
+        }
+        return entity.getCreatedBy();
     }
 
     private void validateRequest(JobInfoSaveRequest request) {

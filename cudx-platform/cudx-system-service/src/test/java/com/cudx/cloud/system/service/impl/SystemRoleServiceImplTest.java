@@ -2,13 +2,17 @@ package com.cudx.cloud.system.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
 import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
 import com.cudx.cloud.system.entity.SysRoleSkillGrantEntity;
+import com.cudx.cloud.system.enums.SystemErrorCode;
+import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.mapper.SysRoleMapper;
 import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
 import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
@@ -54,6 +58,8 @@ class SystemRoleServiceImplTest {
     @Mock
     private SysRoleOrgScopeMapper roleOrgScopeMapper;
     @Mock
+    private SysOrgMapper orgMapper;
+    @Mock
     private RolePermissionCacheService cacheService;
 
     private SystemRoleServiceImpl service;
@@ -72,7 +78,7 @@ class SystemRoleServiceImplTest {
     void setUp() {
         service = new SystemRoleServiceImpl(
                 roleMapper, userAssignmentMapper, rolePermissionMapper,
-                roleSkillGrantMapper, roleOrgScopeMapper, cacheService);
+                roleSkillGrantMapper, roleOrgScopeMapper, orgMapper, cacheService);
     }
 
     @Test
@@ -110,13 +116,34 @@ class SystemRoleServiceImplTest {
                 new SystemRoleService.CreateRoleCommand("a", "太短", "", null, null)));
 
         UUID customOrg = UUID.randomUUID();
+        SysOrgEntity activeOrg = new SysOrgEntity();
+        activeOrg.setId(customOrg);
+        activeOrg.setTenantId("default");
+        activeOrg.setStatus(EnableStatus.ACTIVE.name());
         when(roleMapper.selectCount(any())).thenReturn(0L);
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(activeOrg));
         SystemRoleService.RoleItem created = service.createRole(
                 new SystemRoleService.CreateRoleCommand("ops_mgr", "运维经理", "desc", "CUSTOM", List.of(customOrg)));
         assertEquals("OPS_MGR", created.roleCode());
         assertEquals(List.of("menu:chat"), created.permCodes());
         assertEquals(List.of(customOrg), created.customOrgIds());
         verify(cacheService).evictRole("default", "OPS_MGR");
+
+        // CUSTOM 范围未选组织或包含已停用组织时必须拒绝
+        SysRoleEntity customTarget = buildRole(UUID.randomUUID(), "OPS_MGR", false, "ORG");
+        when(roleMapper.selectOne(any())).thenReturn(customTarget);
+        BusinessException emptyCustomEx = assertThrows(BusinessException.class,
+                () -> service.updateRoleDataScope("OPS_MGR", DataScopeType.CUSTOM.name(), List.of()));
+        assertEquals(SystemErrorCode.ROLE_CUSTOM_ORGS_REQUIRED.messageCode(), emptyCustomEx.getMessageCode());
+
+        SysOrgEntity disabledOrg = new SysOrgEntity();
+        disabledOrg.setId(customOrg);
+        disabledOrg.setTenantId("default");
+        disabledOrg.setStatus(EnableStatus.DISABLED.name());
+        when(orgMapper.selectBatchIds(any())).thenReturn(List.of(disabledOrg));
+        BusinessException invalidCustomEx = assertThrows(BusinessException.class,
+                () -> service.updateRoleDataScope("OPS_MGR", DataScopeType.CUSTOM.name(), List.of(customOrg)));
+        assertEquals(SystemErrorCode.ROLE_CUSTOM_ORG_INVALID.messageCode(), invalidCustomEx.getMessageCode());
 
         // ADMIN 数据范围不可降级
         SysRoleEntity adminRole = buildRole(UUID.randomUUID(), BuiltInRoleConstants.ROLE_ADMIN, true, "ALL");

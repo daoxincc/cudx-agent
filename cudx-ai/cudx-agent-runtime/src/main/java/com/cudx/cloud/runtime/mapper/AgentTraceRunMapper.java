@@ -3,12 +3,13 @@ package com.cudx.cloud.runtime.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.runtime.entity.AgentTraceRunEntity;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Agent 全链路运行轨迹汇总表 Mapper。
@@ -17,12 +18,34 @@ import java.util.Map;
 public interface AgentTraceRunMapper extends BaseMapper<AgentTraceRunEntity> {
 
     /**
-     * 聚合指定时间窗内的运行核心 KPI（含 TTFT 分位数、总耗时分位数、成功率、工具与 RAG 指标、Token 与费用）。
+     * 轨迹聚合指标与趋势查询参数（含租户与五级数据权限边界条件）。
      *
-     * @param tenantId  租户 ID
-     * @param startTime 统计起始时间（含）
-     * @param endTime   统计截止时间（含）
-     * @param agentCode 可选 Agent 编码过滤
+     * @param tenantId      租户 ID
+     * @param startTime     统计起始时间（含）
+     * @param endTime       统计截止时间（含）
+     * @param agentCode     可选 Agent 编码过滤
+     * @param bucket        时间聚合粒度（{@code hour} 或 {@code day}）
+     * @param dataScopeAll  是否允许访问全租户组织数据
+     * @param allowedOrgIds 允许访问的组织 ID 集合（仅非 ALL 且非 SELF 时生效）
+     * @param userId        当前用户 ID
+     * @param activeOrgId   当前激活组织 ID
+     */
+    record MetricsQueryParam(
+            String tenantId,
+            OffsetDateTime startTime,
+            OffsetDateTime endTime,
+            String agentCode,
+            String bucket,
+            boolean dataScopeAll,
+            Collection<UUID> allowedOrgIds,
+            String userId,
+            UUID activeOrgId
+    ) {}
+
+    /**
+     * 聚合指定时间窗与数据权限范围内的运行核心 KPI（含 TTFT 分位数、总耗时分位数、成功率、工具与 RAG 指标、Token 与费用）。
+     *
+     * @param param 指标查询参数（含租户与数据权限条件）
      * @return 单行聚合统计 Map
      */
     @Select("""
@@ -54,22 +77,36 @@ public interface AgentTraceRunMapper extends BaseMapper<AgentTraceRunEntity> {
               <if test="agentCode != null and agentCode != ''">
                 AND agent_code = #{agentCode}
               </if>
+              <if test="!dataScopeAll">
+                <choose>
+                  <when test="allowedOrgIds != null and allowedOrgIds.size() > 0">
+                    AND (
+                      org_id IN
+                      <foreach collection="allowedOrgIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+                      OR (
+                        user_id = #{userId}
+                        <if test="activeOrgId != null">
+                          AND (org_id = #{activeOrgId} OR org_id IS NULL)
+                        </if>
+                      )
+                    )
+                  </when>
+                  <otherwise>
+                    AND user_id = #{userId}
+                    <if test="activeOrgId != null">
+                      AND (org_id = #{activeOrgId} OR org_id IS NULL)
+                    </if>
+                  </otherwise>
+                </choose>
+              </if>
             </script>
             """)
-    Map<String, Object> selectMetricsSummary(
-            @Param("tenantId") String tenantId,
-            @Param("startTime") OffsetDateTime startTime,
-            @Param("endTime") OffsetDateTime endTime,
-            @Param("agentCode") String agentCode
-    );
+    Map<String, Object> selectMetricsSummary(MetricsQueryParam param);
 
     /**
-     * 按小时或按天聚合运行趋势序列（运行数、错误数、平均 TTFT、Token 消耗与费用）。
+     * 按小时或按天聚合指定数据权限范围内的运行趋势序列（运行数、错误数、平均 TTFT、Token 消耗与费用）。
      *
-     * @param tenantId  租户 ID
-     * @param startTime 统计起始时间
-     * @param endTime   统计截止时间
-     * @param bucket    聚合粒度（{@code hour} 或 {@code day}，白名单受控）
+     * @param param 指标查询参数（含租户、时间粒度与数据权限条件）
      * @return 时间序列聚合结果列表
      */
     @Select("""
@@ -97,15 +134,35 @@ public interface AgentTraceRunMapper extends BaseMapper<AgentTraceRunEntity> {
                 WHERE tenant_id = #{tenantId}
                   AND started_at &gt;= #{startTime}
                   AND started_at &lt;= #{endTime}
+                  <if test="agentCode != null and agentCode != ''">
+                    AND agent_code = #{agentCode}
+                  </if>
+                  <if test="!dataScopeAll">
+                    <choose>
+                      <when test="allowedOrgIds != null and allowedOrgIds.size() > 0">
+                        AND (
+                          org_id IN
+                          <foreach collection="allowedOrgIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+                          OR (
+                            user_id = #{userId}
+                            <if test="activeOrgId != null">
+                              AND (org_id = #{activeOrgId} OR org_id IS NULL)
+                            </if>
+                          )
+                        )
+                      </when>
+                      <otherwise>
+                        AND user_id = #{userId}
+                        <if test="activeOrgId != null">
+                          AND (org_id = #{activeOrgId} OR org_id IS NULL)
+                        </if>
+                      </otherwise>
+                    </choose>
+                  </if>
             ) t
             GROUP BY t.bucket_ts
             ORDER BY t.bucket_ts ASC
             </script>
             """)
-    List<Map<String, Object>> selectMetricsTrend(
-            @Param("tenantId") String tenantId,
-            @Param("startTime") OffsetDateTime startTime,
-            @Param("endTime") OffsetDateTime endTime,
-            @Param("bucket") String bucket
-    );
+    List<Map<String, Object>> selectMetricsTrend(MetricsQueryParam param);
 }

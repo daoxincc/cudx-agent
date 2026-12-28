@@ -26,15 +26,15 @@ public interface ChatSessionMapper extends BaseMapper<ChatSessionEntity> {
             <script>
             SELECT s.id, s.org_id, s.user_id, s.title, s.agent_app_id, s.model_definition_id, s.web_search_enabled,
                    s.is_pinned, s.pinned_at, s.created_at, s.updated_at,
-                   COALESCE((SELECT SUM((m.token_usage->>'promptTokens')::bigint)
+                   COALESCE((SELECT SUM(m.prompt_tokens)
                              FROM agent_runtime.chat_message m
-                             WHERE m.session_id = s.id AND m.token_usage->>'promptTokens' IS NOT NULL), 0) AS prompt_tokens,
-                   COALESCE((SELECT SUM((m.token_usage->>'completionTokens')::bigint)
+                             WHERE m.session_id = s.id), 0) AS prompt_tokens,
+                   COALESCE((SELECT SUM(m.completion_tokens)
                              FROM agent_runtime.chat_message m
-                             WHERE m.session_id = s.id AND m.token_usage->>'completionTokens' IS NOT NULL), 0) AS completion_tokens,
-                   COALESCE((SELECT SUM((m.token_usage->>'cachedTokens')::bigint)
+                             WHERE m.session_id = s.id), 0) AS completion_tokens,
+                   COALESCE((SELECT SUM(m.cached_tokens)
                              FROM agent_runtime.chat_message m
-                             WHERE m.session_id = s.id AND m.token_usage->>'cachedTokens' IS NOT NULL), 0) AS cached_tokens
+                             WHERE m.session_id = s.id), 0) AS cached_tokens
             FROM agent_runtime.chat_session s
             WHERE s.tenant_id = #{tenantId}
               AND s.user_id = #{userId}

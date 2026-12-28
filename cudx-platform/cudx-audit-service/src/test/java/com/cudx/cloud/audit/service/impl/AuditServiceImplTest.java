@@ -147,6 +147,11 @@ class AuditServiceImplTest {
 
     @Test
     void queriesTimelineDashboardAndExports_workEndToEnd() {
+        UserContextHolder.set(new UserContext(
+                "u-admin", "admin", "tenant-1", Set.of("ADMIN"), Set.of("*"), true,
+                UUID.randomUUID().toString(), "HQ", DataScopeType.ALL, Set.of()
+        ));
+
         // 1) queryDataChanges + 实时 Diff
         AuditDataChangeEntity dc = new AuditDataChangeEntity();
         dc.setId(UUID.randomUUID());
@@ -179,15 +184,17 @@ class AuditServiceImplTest {
         assertThrows(BusinessException.class, () -> service.getSessionTimeline(" "));
         assertEquals(1, service.getSessionTimeline("sess-1").size());
 
-        // 3) getDashboardStats
+        // 3) getDashboardStats（强制携带租户过滤）
         when(dataChangeMapper.selectCount(any())).thenReturn(10L);
         when(agentTraceMapper.selectCount(any())).thenReturn(5L);
-        when(agentTraceMapper.sumTotalTokens()).thenReturn(1200L);
-        when(agentTraceMapper.sumEstimatedCost()).thenReturn(new BigDecimal("1.25"));
+        when(agentTraceMapper.sumTotalTokens("tenant-1")).thenReturn(1200L);
+        when(agentTraceMapper.sumEstimatedCost("tenant-1")).thenReturn(new BigDecimal("1.25"));
         when(alertMapper.selectCount(any())).thenReturn(2L);
         when(archiveExportSupport.getHotRetentionDays()).thenReturn(90);
-        when(agentTraceMapper.countGroupByStepType()).thenReturn(List.of(new AuditAgentTraceMapper.CountBucket("LLM_CALL", 5L)));
-        when(agentTraceMapper.countGroupByRiskLevel()).thenReturn(List.of(new AuditAgentTraceMapper.CountBucket("LOW", 5L)));
+        when(agentTraceMapper.countGroupByStepType("tenant-1"))
+                .thenReturn(List.of(new AuditAgentTraceMapper.CountBucket("LLM_CALL", 5L)));
+        when(agentTraceMapper.countGroupByRiskLevel("tenant-1"))
+                .thenReturn(List.of(new AuditAgentTraceMapper.CountBucket("LOW", 5L)));
 
         AuditService.DashboardStats stats = service.getDashboardStats();
         assertEquals(1200L, stats.totalTokens());
@@ -249,5 +256,10 @@ class AuditServiceImplTest {
 
         when(archiveExportSupport.runArchive(30, "admin")).thenReturn(List.of(new AuditArchiveLogEntity()));
         assertEquals(1, service.runArchive(30, "admin").size());
+
+        // 6) 未认证查询按 Fail-Closed 拒绝
+        UserContextHolder.clear();
+        assertThrows(BusinessException.class, () -> service.queryDataChanges(dcQuery));
+        assertThrows(BusinessException.class, () -> service.getDashboardStats());
     }
 }

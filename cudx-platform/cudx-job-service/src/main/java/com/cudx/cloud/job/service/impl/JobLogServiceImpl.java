@@ -7,6 +7,7 @@ import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.job.dto.JobLogQuery;
@@ -25,6 +26,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -64,12 +66,35 @@ public class JobLogServiceImpl implements JobLogService {
 
     @Override
     public PageResult<JobLogEntity> page(JobLogQuery query) {
+        UserContext user = UserContextHolder.get();
         JobLogQuery q = query != null ? query : new JobLogQuery();
         long current = Math.max(1L, q.getPage());
         long size = Math.min(100L, Math.max(1L, q.getSize()));
+        if (user == null || !user.isAuthenticated()) {
+            return PageResult.empty(current, size);
+        }
+
+        String tenantId = currentTenant();
+        List<UUID> authorizedJobIds = null;
+        if (!user.canAccessAllOrgs()) {
+            List<JobInfoEntity> tenantJobs = jobInfoMapper.selectList(
+                    new LambdaQueryWrapper<JobInfoEntity>()
+                            .select(JobInfoEntity::getId, JobInfoEntity::getOrgId,
+                                    JobInfoEntity::getOwnerUserId, JobInfoEntity::getCreatedBy)
+                            .eq(JobInfoEntity::getTenantId, tenantId)
+            );
+            authorizedJobIds = tenantJobs.stream()
+                    .filter(job -> DataScopeValidator.canAccess(user, job.getOrgId(), resolveJobCreator(job)))
+                    .map(JobInfoEntity::getId)
+                    .toList();
+            if (authorizedJobIds.isEmpty()) {
+                return PageResult.empty(current, size);
+            }
+        }
 
         LambdaQueryWrapper<JobLogEntity> wrapper = new LambdaQueryWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getTenantId, currentTenant())
+                .eq(JobLogEntity::getTenantId, tenantId)
+                .in(authorizedJobIds != null, JobLogEntity::getJobId, authorizedJobIds)
                 .eq(q.getJobId() != null, JobLogEntity::getJobId, q.getJobId())
                 .like(StringUtils.hasText(q.getJobCode()), JobLogEntity::getJobCode,
                         q.getJobCode() != null ? q.getJobCode().trim() : null)
@@ -83,9 +108,24 @@ public class JobLogServiceImpl implements JobLogService {
 
     @Override
     public JobLogEntity getById(UUID id) {
-        JobLogEntity entity = jobLogMapper.selectById(id);
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = currentTenant();
+        JobLogEntity entity = jobLogMapper.selectOne(new LambdaQueryWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getTenantId, tenantId)
+                .eq(JobLogEntity::getId, id));
         if (entity == null) {
             throw BusinessException.notFound("任务执行日志不存在");
+        }
+        if (!user.canAccessAllOrgs()) {
+            JobInfoEntity job = entity.getJobId() != null
+                    ? jobInfoMapper.selectOne(new LambdaQueryWrapper<JobInfoEntity>()
+                            .eq(JobInfoEntity::getTenantId, tenantId)
+                            .eq(JobInfoEntity::getId, entity.getJobId()))
+                    : null;
+            if (job == null) {
+                throw BusinessException.forbidden("无权访问该任务执行日志");
+            }
+            DataScopeValidator.assertCanAccess(user, job.getOrgId(), resolveJobCreator(job));
         }
         return entity;
     }
@@ -199,5 +239,12 @@ public class JobLogServiceImpl implements JobLogService {
     private String currentTenant() {
         UserContext user = UserContextHolder.get();
         return user != null && StringUtils.hasText(user.tenantId()) ? user.tenantId() : TenantConstants.DEFAULT_TENANT;
+    }
+
+    private String resolveJobCreator(JobInfoEntity job) {
+        if (job.getOwnerUserId() != null) {
+            return job.getOwnerUserId().toString();
+        }
+        return job.getCreatedBy();
     }
 }

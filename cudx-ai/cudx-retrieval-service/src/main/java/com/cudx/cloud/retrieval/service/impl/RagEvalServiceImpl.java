@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -121,6 +123,7 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(query.getKbId() != null, RagEvalDatasetEntity::getKbId, query.getKbId())
                 .like(hasText(query.getKeyword()), RagEvalDatasetEntity::getName, query.getKeyword())
                 .orderByDesc(RagEvalDatasetEntity::getUpdatedAt);
+        DataScopeHelper.apply(wrapper, user, RagEvalDatasetEntity::getOrgId, RagEvalDatasetEntity::getUserId);
 
         Page<RagEvalDatasetEntity> page = datasetMapper.selectPage(new Page<>(query.getPage(), query.getSize()), wrapper);
         Map<UUID, String> kbNames = loadKbNames(user.tenantId(), page.getRecords().stream().map(RagEvalDatasetEntity::getKbId).toList());
@@ -271,6 +274,7 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(query.getKbId() != null, RagEvalRunEntity::getKbId, query.getKbId())
                 .eq(hasText(query.getStatus()), RagEvalRunEntity::getStatus, query.getStatus())
                 .orderByDesc(RagEvalRunEntity::getCreatedAt);
+        DataScopeHelper.apply(wrapper, user, RagEvalRunEntity::getOrgId, RagEvalRunEntity::getUserId);
 
         Page<RagEvalRunEntity> page = runMapper.selectPage(new Page<>(query.getPage(), query.getSize()), wrapper);
         Map<UUID, String> kbNames = loadKbNames(user.tenantId(), page.getRecords().stream().map(RagEvalRunEntity::getKbId).toList());
@@ -826,6 +830,7 @@ public class RagEvalServiceImpl implements RagEvalService {
         if (kb == null) {
             throw new BusinessException(404, "目标知识库不存在或无访问权限");
         }
+        DataScopeValidator.assertCanAccess(kb.getOrgId(), kb.getUserId());
         return kb;
     }
 
@@ -836,6 +841,7 @@ public class RagEvalServiceImpl implements RagEvalService {
         if (ds == null) {
             throw new BusinessException(404, "评测集不存在或无访问权限");
         }
+        DataScopeValidator.assertCanAccess(ds.getOrgId(), ds.getUserId());
         return ds;
     }
 
@@ -846,6 +852,7 @@ public class RagEvalServiceImpl implements RagEvalService {
         if (run == null) {
             throw new BusinessException(404, "评测实验不存在或无访问权限");
         }
+        DataScopeValidator.assertCanAccess(run.getOrgId(), run.getUserId());
         return run;
     }
 
@@ -855,6 +862,9 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalResultEntity::getTenantId, tenantId));
         if (result == null) {
             throw new BusinessException(404, "评测明细不存在或无访问权限");
+        }
+        if (result.getRunId() != null) {
+            requireRun(tenantId, result.getRunId());
         }
         return result;
     }

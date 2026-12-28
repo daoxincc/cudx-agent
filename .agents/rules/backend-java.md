@@ -19,6 +19,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 - **主键与 Schema**：微服务独占 Schema；主键统一使用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()`，禁止 `UUID.randomUUID()`），MyBatis-Plus 统一 `@TableId(type = IdType.INPUT)`。
 - **单文件初始化**：全部 Schema、表、索引、菜单及种子数据同步维护到 `deploy/postgres/init.sql`（幂等），禁止用 `JdbcTemplate` 替代业务 CRUD。
 - **查询约束**：禁止 `SELECT *`；禁止 `.last("LIMIT " + n)` 字符串拼接，限量/分页一律使用 `selectPage(new Page<>(1, n, false), wrapper)`；树形表必须维护 `parent_ids`；高频名称翻译走 Redis 批量缓存，避免 N+1。
+- **JSONB 与三范式（3NF）建模边界**：固定高频聚合/过滤数值列（如 Token 统计）与需要反向引用查询的多对多实体关联（如 `agent_app_version_asset`）**必须**使用标准关系列或中间关联表，严禁塞入 `JSONB`；`JSONB` 仅限动态异构配置/DSL 与整存整取的只读快照/执行载荷；`@Select` 返回 `Map` 含 `JSONB` 列时必须显式 `col::text`，严禁透出 `PGobject`。
 - **局部更新防并发覆盖**：状态流转、异步回调、调度/执行回写、人工终止等可能多方并发更新同一行不同字段组的场景，**严禁** `selectById` + `updateById(entity)` 全实体回写（防并发失写 Lost Update）；必须使用单参重载 `mapper.update(new LambdaUpdateWrapper<T>().eq(...).set(...))`（禁止冗余写成 `mapper.update(null, wrapper)`）仅更新当前职责所属列，必要时在 `WHERE` 中加前置状态做 CAS 保护。`updateById` 仅限单写源表单全量编辑。
 
 ## 3. 阿里 P3C 与 Java 21 强制项

@@ -7,7 +7,10 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
@@ -72,6 +75,10 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 .eq(WfDefinitionEntity::getTenantId, effectiveTenant)
                 .eq(WfDefinitionEntity::getDeleted, false)
                 .orderByDesc(WfDefinitionEntity::getUpdatedAt);
+        UserContext currentUser = UserContextHolder.get();
+        if (currentUser != null && currentUser.isAuthenticated()) {
+            DataScopeHelper.apply(wrapper, currentUser, WfDefinitionEntity::getOrgId, WfDefinitionEntity::getCreatedBy);
+        }
 
         if (query.keyword() != null && !query.keyword().isBlank()) {
             String kw = query.keyword().trim();
@@ -109,6 +116,10 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         );
         if (entity == null) {
             throw new BusinessException(404, "流程定义不存在");
+        }
+        UserContext currentUser = UserContextHolder.get();
+        if (currentUser != null && currentUser.isAuthenticated()) {
+            DataScopeValidator.assertCanAccess(currentUser, entity.getOrgId(), entity.getCreatedBy());
         }
         return entity;
     }
@@ -167,7 +178,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("更新流程定义信息")
     public WfDefinitionEntity update(UserContext user, UUID id, SaveDefinitionRequest req) {
-        WfDefinitionEntity existing = getById(user.tenantId(), id);
+        WfDefinitionEntity existing = requireManageableDefinition(user, id);
         if (req == null || req.flowName() == null || req.flowName().isBlank()) {
             throw new BusinessException(400, "流程名称不能为空");
         }
@@ -188,7 +199,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("更新流程定义信息")
     public WfDefinitionEntity saveGraph(UserContext user, UUID id, SaveGraphRequest req) {
-        WfDefinitionEntity existing = getById(user.tenantId(), id);
+        WfDefinitionEntity existing = requireManageableDefinition(user, id);
         if (req == null || req.draftGraph() == null || req.draftGraph().isBlank()) {
             throw new BusinessException(400, "流程画布数据不能为空");
         }
@@ -207,7 +218,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("发布流程新版本")
     public WfDefinitionEntity publish(UserContext user, UUID id) {
-        WfDefinitionEntity existing = getById(user.tenantId(), id);
+        WfDefinitionEntity existing = requireManageableDefinition(user, id);
         validateGraph(existing.getDraftGraph());
 
         int nextVersion = (existing.getCurrentVersion() != null ? existing.getCurrentVersion() : 0) + 1;
@@ -236,7 +247,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("更新流程定义信息")
     public WfDefinitionEntity toggleStatus(UserContext user, UUID id, String status) {
-        WfDefinitionEntity existing = getById(user.tenantId(), id);
+        WfDefinitionEntity existing = requireManageableDefinition(user, id);
         String target = status != null ? status.trim().toUpperCase(Locale.ROOT) : "";
         if (!"PUBLISHED".equals(target) && !"DISABLED".equals(target)) {
             throw new BusinessException(400, "仅支持切换为 PUBLISHED 或 DISABLED 状态");
@@ -255,7 +266,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit(value = "删除流程定义", snapshot = true)
     public void delete(UserContext user, UUID id) {
-        WfDefinitionEntity existing = getById(user.tenantId(), id);
+        WfDefinitionEntity existing = requireManageableDefinition(user, id);
         definitionMapper.update(
                 new LambdaUpdateWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getId, existing.getId())
@@ -263,6 +274,12 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                         .set(WfDefinitionEntity::getUpdatedBy, user.username())
                         .set(WfDefinitionEntity::getUpdatedAt, OffsetDateTime.now())
         );
+    }
+
+    private WfDefinitionEntity requireManageableDefinition(UserContext user, UUID id) {
+        WfDefinitionEntity existing = getById(user != null ? user.tenantId() : null, id);
+        DataScopeValidator.assertCanAccess(user, existing.getOrgId(), existing.getCreatedBy());
+        return existing;
     }
 
     private void validateGraph(String graphJson) {

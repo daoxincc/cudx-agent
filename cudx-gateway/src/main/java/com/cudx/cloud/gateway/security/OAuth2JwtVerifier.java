@@ -297,6 +297,7 @@ public class OAuth2JwtVerifier {
             dataScope = admin ? DataScopeType.ALL.name() : DataScopeType.SELF.name();
         }
         List<String> allowedOrgIds = splitCsv(safeString(claimsSet.getClaim("allowedOrgIds")));
+        String allowedOrgRef = safeString(claimsSet.getClaim("allowedOrgRef"));
         long iat = claimsSet.getIssueTime() != null ? claimsSet.getIssueTime().toInstant().getEpochSecond() : 0L;
         long exp = claimsSet.getExpirationTime() != null ? claimsSet.getExpirationTime().toInstant().getEpochSecond() : 0L;
         return new JwtTokenUtil.JwtClaims(
@@ -312,7 +313,8 @@ public class OAuth2JwtVerifier {
                 orgId,
                 orgCode,
                 dataScope,
-                allowedOrgIds
+                allowedOrgIds,
+                allowedOrgRef
         );
     }
 

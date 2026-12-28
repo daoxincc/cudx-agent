@@ -27,6 +27,7 @@ export default {
   editAuthTitle: '编辑角色授权：{name} ({code})',
   dataScopeLabel: '数据权限范围',
   customOrgs: '自定义可见组织',
+  customOrgsRequired: '自定义数据权限至少需要选择一个组织机构',
   loadingOrgs: '加载组织架构...',
   emptyOrgs: '暂无组织数据',
   loadingPerms: '加载菜单与按钮权限...',

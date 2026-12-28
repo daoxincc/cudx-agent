@@ -190,7 +190,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @DataChangeAudit(value = "更新知识库配置", snapshot = true)
     public void updateKnowledgeBaseConfig(UUID kbId, UpdateKbConfigCommand cmd) {
         UserContext ctx = requireUser();
-        requireAccessibleKb(kbId, ctx);
+        requireManageableKb(kbId, ctx);
         LambdaUpdateWrapper<KnowledgeBaseEntity> uw = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .eq(KnowledgeBaseEntity::getTenantId, ctx.tenantId())
@@ -227,7 +227,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @DataChangeAudit(value = "删除知识库", snapshot = true)
     public void deleteKnowledgeBase(UUID kbId) {
         UserContext ctx = requireUser();
-        requireAccessibleKb(kbId, ctx);
+        requireManageableKb(kbId, ctx);
         chunkMapper.deleteByKbId(kbId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getKbId, kbId)
@@ -319,7 +319,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @DataChangeAudit(value = "删除知识库文档", snapshot = true)
     public void deleteDocument(UUID docId) {
         UserContext ctx = requireUser();
-        DocumentFileEntity existing = requireAccessibleDoc(docId, ctx);
+        DocumentFileEntity existing = requireManageableDoc(docId, ctx);
         chunkMapper.deleteByDocId(docId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, docId)
@@ -471,7 +471,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             if (!ctx.admin() && !ctx.hasAnyPermission("kb:manage", "kb:create")) {
                 throw BusinessException.forbidden("缺少知识库文档上传权限（需要 kb:manage 或 kb:create）");
             }
-            KnowledgeBaseEntity kb = requireAccessibleKb(kbId, ctx);
+            KnowledgeBaseEntity kb = requireManageableKb(kbId, ctx);
             ownerOrgId = kb.getOrgId();
             embeddingModelId = kb.getEmbeddingModelId();
             kbEmbeddingDim = kb.getEmbeddingDim();
@@ -811,7 +811,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return ctx;
     }
 
-    /** 校验目标知识库存在、属于当前租户且满足可见性、角色资产白名单与组织数据权限范围。 */
+    /** 校验目标知识库存在、属于当前租户且满足可见性、角色资产白名单与组织数据权限范围（读权限）。 */
     private KnowledgeBaseEntity requireAccessibleKb(UUID kbId, UserContext ctx) {
         KnowledgeBaseEntity kb = kbMapper.selectById(kbId);
         if (kb == null || !Objects.equals(ctx.tenantId(), kb.getTenantId())) {
@@ -823,6 +823,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (!canAccessKb(ctx, target, kbGrantMap)) {
             throw BusinessException.forbidden("无权访问该知识库");
         }
+        return kb;
+    }
+
+    /** 校验当前用户对目标知识库具备写/管理权限（先校验可读，再强制落实五级数据权限写边界，防止误删他人共享知识库）。 */
+    private KnowledgeBaseEntity requireManageableKb(UUID kbId, UserContext ctx) {
+        KnowledgeBaseEntity kb = requireAccessibleKb(kbId, ctx);
+        DataScopeValidator.assertCanAccess(ctx, kb.getOrgId(), kb.getUserId());
         return kb;
     }
 
@@ -840,7 +847,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private boolean canAccessKb(UserContext ctx,
                                 KbAccessTarget target,
                                 Map<String, List<String>> kbGrantMap) {
-        if (ctx.admin() || Objects.equals(ctx.userId(), target.creatorId())) {
+        if (ctx.admin() || ctx.matchesCreator(target.creatorId())) {
             return true;
         }
         // 1. 角色资产白名单校验（若已为该知识库配置角色白名单则优先强制匹配；拉取失败时 Fail-Closed）
@@ -861,15 +868,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (VisibilityScope.TENANT.matches(target.visibilityScope())) {
             return true;
         }
-        if (ctx.canAccessAllOrgs()) {
-            return true;
-        }
-        if (ctx.effectiveDataScope() == DataScopeType.SELF) {
-            boolean sameUser = Objects.equals(ctx.userId(), target.creatorId());
-            boolean sameOrg = target.orgId() == null || Objects.equals(target.orgId(), ctx.activeOrgUuid());
-            return sameUser && sameOrg;
-        }
-        return target.orgId() == null || ctx.allowedOrgUuids().contains(target.orgId());
+        return DataScopeValidator.canAccess(ctx, target.orgId(), target.creatorId());
     }
 
     /** 拉取租户 KB 类型角色资产白名单（未配置客户端时返回空 Map；调用异常时返回 null 触发 Fail-Closed）。 */
@@ -890,7 +889,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
-    /** 校验目标文档存在、属于当前租户且当前用户有权访问其所属知识库或临时会话。 */
+    /** 校验目标文档存在、属于当前租户且当前用户有权访问其所属知识库或临时会话（读权限）。 */
     private DocumentFileEntity requireAccessibleDoc(UUID docId, UserContext ctx) {
         DocumentFileEntity doc = docMapper.selectById(docId);
         if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
@@ -898,8 +897,22 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
         if (doc.getKbId() != null) {
             requireAccessibleKb(doc.getKbId(), ctx);
-        } else if (!ctx.admin() && !Objects.equals(ctx.userId(), doc.getUserId())) {
+        } else if (!ctx.admin() && !ctx.matchesCreator(doc.getUserId())) {
             throw BusinessException.forbidden("无权访问其他用户的会话临时附件");
+        }
+        return doc;
+    }
+
+    /** 校验目标文档存在、属于当前租户且当前用户有权删除/修改其所属知识库文档或本人临时附件（写权限）。 */
+    private DocumentFileEntity requireManageableDoc(UUID docId, UserContext ctx) {
+        DocumentFileEntity doc = docMapper.selectById(docId);
+        if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
+            throw BusinessException.notFound("文档不存在或无权访问");
+        }
+        if (doc.getKbId() != null) {
+            requireManageableKb(doc.getKbId(), ctx);
+        } else if (!ctx.admin() && !ctx.matchesCreator(doc.getUserId())) {
+            throw BusinessException.forbidden("无权删除其他用户的会话临时附件");
         }
         return doc;
     }

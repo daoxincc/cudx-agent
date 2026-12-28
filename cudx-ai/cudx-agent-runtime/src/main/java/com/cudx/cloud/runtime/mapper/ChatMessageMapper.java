@@ -22,9 +22,9 @@ public interface ChatMessageMapper extends BaseMapper<ChatMessageEntity> {
      * @return Token 统计行
      */
     @Select("""
-            SELECT COALESCE(SUM((token_usage->>'promptTokens')::bigint), 0)     AS prompt_tokens,
-                   COALESCE(SUM((token_usage->>'completionTokens')::bigint), 0) AS completion_tokens,
-                   COALESCE(SUM((token_usage->>'cachedTokens')::bigint), 0)     AS cached_tokens
+            SELECT COALESCE(SUM(prompt_tokens), 0)     AS prompt_tokens,
+                   COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                   COALESCE(SUM(cached_tokens), 0)     AS cached_tokens
             FROM agent_runtime.chat_message
             WHERE session_id = #{sessionId}
             """)
@@ -40,25 +40,13 @@ public interface ChatMessageMapper extends BaseMapper<ChatMessageEntity> {
             SELECT id, session_id, role, content, thinking_content,
                    thought_steps::text AS thought_steps,
                    citations::text AS citations,
+                   prompt_tokens, completion_tokens, cached_tokens,
                    status, created_at
             FROM agent_runtime.chat_message
             WHERE session_id = #{sessionId}
             ORDER BY created_at ASC
             """)
     List<Map<String, Object>> selectMessagesBySessionId(@Param("sessionId") UUID sessionId);
-
-    /**
-     * 更新指定消息的 JSONB 格式 Token 统计字段。
-     *
-     * @param messageId 消息 ID
-     * @param usageJson JSON 字符串
-     */
-    @Update("""
-            UPDATE agent_runtime.chat_message
-            SET token_usage = CAST(#{usageJson} AS jsonb)
-            WHERE id = #{messageId}
-            """)
-    void updateTokenUsageJson(@Param("messageId") UUID messageId, @Param("usageJson") String usageJson);
 
     /**
      * 完整落库指定消息的思考链步骤与引用来源（JSONB），防止刷新页面后丢失。

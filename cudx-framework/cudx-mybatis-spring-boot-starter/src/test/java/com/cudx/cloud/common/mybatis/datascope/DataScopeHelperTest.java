@@ -55,11 +55,11 @@ class DataScopeHelperTest {
     }
 
     @Test
-    @DisplayName("未认证、管理员或 ALL 数据范围不注入额外组织/创建人过滤条件")
-    void apply_skipsWhenUnauthenticatedOrAllScope() {
+    @DisplayName("未认证上下文 Fail-Closed（1 = 0），管理员或 ALL 数据范围不注入额外组织/创建人过滤条件")
+    void apply_failsClosedWhenUnauthenticatedAndSkipsAllScope() {
         LambdaQueryWrapper<DemoEntity> noUser = new LambdaQueryWrapper<>();
         DataScopeHelper.apply(noUser, DemoEntity::getOrgId, DemoEntity::getCreatedBy);
-        assertEquals("", noUser.getSqlSegment());
+        assertTrue(noUser.getSqlSegment().contains("1 = 0"), "未认证必须 Fail-Closed: " + noUser.getSqlSegment());
 
         UserContextHolder.set(new UserContext(
                 "u-admin", "admin", "default",

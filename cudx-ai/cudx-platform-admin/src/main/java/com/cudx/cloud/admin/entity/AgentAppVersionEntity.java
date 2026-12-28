@@ -35,18 +35,6 @@ public class AgentAppVersionEntity {
     private UUID promptVersionId;
     /** 系统提示词覆盖文本 */
     private String systemPromptOverride;
-    /** 绑定的工具 ID 列表 JSON */
-    @TableField(typeHandler = PostgresJsonbTypeHandler.class)
-    private String toolIds;
-    /** 绑定的 MCP 服务端 ID 列表 JSON */
-    @TableField(typeHandler = PostgresJsonbTypeHandler.class)
-    private String mcpServerIds;
-    /** 绑定的技能名称列表 JSON */
-    @TableField(typeHandler = PostgresJsonbTypeHandler.class)
-    private String skillNames;
-    /** 绑定的知识库 ID 列表 JSON */
-    @TableField(typeHandler = PostgresJsonbTypeHandler.class)
-    private String kbIds;
     /** 记忆配置 JSON */
     @TableField(typeHandler = PostgresJsonbTypeHandler.class)
     private String memoryConfig;

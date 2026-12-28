@@ -89,7 +89,7 @@ class SystemUserServiceImplTest {
         orgId = UUID.randomUUID();
         userId = UUID.randomUUID();
         UserContextHolder.set(new UserContext(
-                "default", UUID.randomUUID().toString(), "admin",
+                UUID.randomUUID().toString(), "admin", "default",
                 Set.of("ADMIN"), Set.of(), true,
                 orgId.toString(), "HQ", DataScopeType.ALL, Set.of(orgId.toString())
         ));
@@ -161,7 +161,7 @@ class SystemUserServiceImplTest {
 
         // 2. SELF 数据权限：非法 userId 直接返回空页
         UserContextHolder.set(new UserContext(
-                "default", "not-a-uuid", "guest",
+                "not-a-uuid", "guest", "default",
                 Set.of("GUEST"), Set.of(), false,
                 orgId.toString(), "HQ", DataScopeType.SELF, Set.of()
         ));
@@ -169,7 +169,7 @@ class SystemUserServiceImplTest {
 
         // 3. ORG 数据权限：allowedOrgs 为空返回空页
         UserContextHolder.set(new UserContext(
-                "default", userId.toString(), "mgr",
+                userId.toString(), "mgr", "default",
                 Set.of("MGR"), Set.of(), false,
                 null, null, DataScopeType.ORG, Set.of()
         ));
@@ -177,11 +177,15 @@ class SystemUserServiceImplTest {
 
         // 4. ORG 数据权限 + 组织下无成员返回空页
         UserContextHolder.set(new UserContext(
-                "default", userId.toString(), "mgr",
+                userId.toString(), "mgr", "default",
                 Set.of("MGR"), Set.of(), false,
                 orgId.toString(), "HQ", DataScopeType.ORG, Set.of(orgId.toString())
         ));
         when(userAssignmentMapper.selectList(any())).thenReturn(List.of());
+        assertTrue(service.pageUsers(new UserPageQuery()).records().isEmpty());
+
+        // 5. 未认证上下文按 Fail-Closed 返回空页
+        UserContextHolder.clear();
         assertTrue(service.pageUsers(new UserPageQuery()).records().isEmpty());
     }
 
@@ -201,8 +205,6 @@ class SystemUserServiceImplTest {
 
         // 正常创建（无显式 assignments 时回落至当前激活组织 + 默认 GUEST 角色）
         when(userMapper.selectCount(any())).thenReturn(0L);
-        SysUserEntity created = buildUser(userId, "new_user", "新用户", "n@example.com", EnableStatus.ACTIVE.name());
-        when(userMapper.selectOne(any())).thenReturn(created);
         when(roleService.normalizeRoleCode(BuiltInRoleConstants.ROLE_GUEST)).thenReturn(BuiltInRoleConstants.ROLE_GUEST);
         when(orgMapper.selectById(orgId)).thenReturn(buildOrg(orgId, "HQ", "总部"));
         when(orgMapper.selectBatchIds(any())).thenReturn(List.of(buildOrg(orgId, "HQ", "总部")));
@@ -277,6 +279,77 @@ class SystemUserServiceImplTest {
         when(userMapper.selectOne(any())).thenReturn(null);
         service.deleteUser(missingId, "other");
         verify(userMapper, never()).deleteById(missingId);
+    }
+
+    @Test
+    @DisplayName("非管理员操作其他组织用户、管理员账号或尝试垂直提权分配高权限角色时必须拒绝")
+    void nonAdminGuards_preventHorizontalAndVerticalEscalation() {
+        UUID orgA = UUID.randomUUID();
+        UUID orgB = UUID.randomUUID();
+        UUID mgrId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        UUID adminTargetId = UUID.randomUUID();
+
+        UserContextHolder.set(new UserContext(
+                mgrId.toString(), "dept_mgr", "default",
+                Set.of("DEPT_MGR"), Set.of("sys:user:edit", "sys:user:delete"), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
+        ));
+
+        // 1. 跨组织修改与删除被拒绝
+        SysUserEntity otherOrgUser = buildUser(targetId, "bob_b", "外部员工", "", EnableStatus.ACTIVE.name());
+        when(userMapper.selectOne(any())).thenReturn(otherOrgUser);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(buildAssignment(targetId, orgB, "USER", true)));
+        when(roleMapper.selectList(any())).thenReturn(List.of());
+
+        BusinessException crossOrgUpdate = assertThrows(BusinessException.class,
+                () -> service.updateUser(targetId, new SystemUserService.UpdateUserCommand("改名", "", "ACTIVE", null)));
+        assertEquals(403, crossOrgUpdate.getCode());
+
+        BusinessException crossOrgDelete = assertThrows(BusinessException.class,
+                () -> service.deleteUser(targetId, mgrId.toString()));
+        assertEquals(403, crossOrgDelete.getCode());
+
+        // 2. 尝试修改管理员账号（重置密码/禁用）被拒绝
+        SysUserEntity adminUser = buildUser(adminTargetId, "admin", "系统管理员", "", EnableStatus.ACTIVE.name());
+        when(userMapper.selectOne(any())).thenReturn(adminUser);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(buildAssignment(adminTargetId, orgA, "ADMIN", true)));
+        BusinessException modifyAdmin = assertThrows(BusinessException.class,
+                () -> service.updateUser(adminTargetId, new SystemUserService.UpdateUserCommand("黑客", "", "ACTIVE", "123456")));
+        assertEquals(403, modifyAdmin.getCode());
+
+        // 3. 尝试给自己或同部门用户授予 ADMIN 或更宽数据权限角色（如 ALL）被拒绝（防垂直提权）
+        SysUserEntity sameOrgUser = buildUser(targetId, "alice_a", "本部门员工", "", EnableStatus.ACTIVE.name());
+        when(userMapper.selectOne(any())).thenReturn(sameOrgUser);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(buildAssignment(targetId, orgA, "USER", true)));
+        when(orgMapper.selectById(orgA)).thenReturn(buildOrg(orgA, "ORG_A", "研发部"));
+
+        when(roleService.normalizeRoleCode("ADMIN")).thenReturn("ADMIN");
+        BusinessException grantAdmin = assertThrows(BusinessException.class,
+                () -> service.updateUserAssignments(targetId,
+                        List.of(new SystemUserService.UserAssignmentCommand(orgA, "ADMIN", "超管", true))));
+        assertEquals(403, grantAdmin.getCode());
+
+        SysRoleEntity allScopeRole = new SysRoleEntity();
+        allScopeRole.setRoleCode("TENANT_VIEWER");
+        allScopeRole.setAdmin(false);
+        allScopeRole.setDataScope(DataScopeType.ALL.name());
+        when(roleService.normalizeRoleCode("TENANT_VIEWER")).thenReturn("TENANT_VIEWER");
+        when(roleMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of(allScopeRole));
+        BusinessException grantWiderScope = assertThrows(BusinessException.class,
+                () -> service.updateUserAssignments(targetId,
+                        List.of(new SystemUserService.UserAssignmentCommand(orgA, "TENANT_VIEWER", "全局", true))));
+        assertEquals(403, grantWiderScope.getCode());
+
+        // 4. 跨组织共享账号：非全量组织管理员不能删除在其他组织也有任职的账号
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of(
+                buildAssignment(targetId, orgA, "USER", true),
+                buildAssignment(targetId, orgB, "USER", false)
+        ));
+        when(roleMapper.selectList(any())).thenReturn(List.of());
+        BusinessException deleteShared = assertThrows(BusinessException.class,
+                () -> service.deleteUser(targetId, mgrId.toString()));
+        assertEquals(403, deleteShared.getCode());
     }
 
     private SysUserEntity buildUser(UUID id, String username, String nickname, String email, String status) {

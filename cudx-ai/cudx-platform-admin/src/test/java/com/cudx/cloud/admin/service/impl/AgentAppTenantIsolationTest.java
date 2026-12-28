@@ -4,6 +4,7 @@ import com.cudx.cloud.admin.entity.AgentAppEntity;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
 import com.cudx.cloud.admin.entity.RoleAssetGrantEntity;
 import com.cudx.cloud.admin.mapper.AgentAppMapper;
+import com.cudx.cloud.admin.mapper.AgentAppVersionAssetMapper;
 import com.cudx.cloud.admin.mapper.AgentAppVersionMapper;
 import com.cudx.cloud.admin.mapper.RoleAssetGrantMapper;
 import com.cudx.cloud.admin.service.AgentAppService;
@@ -49,6 +50,9 @@ class AgentAppTenantIsolationTest {
     private AgentAppVersionMapper versionMapper;
 
     @Mock
+    private AgentAppVersionAssetMapper versionAssetMapper;
+
+    @Mock
     private PromptService promptService;
 
     @Mock
@@ -58,7 +62,7 @@ class AgentAppTenantIsolationTest {
 
     @BeforeEach
     void setUp() {
-        service = new AgentAppServiceImpl(appMapper, versionMapper, promptService, grantMapper, new ObjectMapper());
+        service = new AgentAppServiceImpl(appMapper, versionMapper, versionAssetMapper, promptService, grantMapper, new ObjectMapper());
     }
 
     @AfterEach
@@ -279,10 +283,6 @@ class AgentAppTenantIsolationTest {
         v.setVersionNo(1);
         v.setDraft(false);
         v.setSystemPromptOverride("system prompt");
-        v.setKbIds("[]");
-        v.setSkillNames("[]");
-        v.setToolIds("[]");
-        v.setMcpServerIds("[]");
         v.setMemoryConfig("{\"enabled\":true}");
         v.setGuardrailConfig("{\"webSearchEnabled\":false}");
         return v;

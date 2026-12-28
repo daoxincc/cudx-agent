@@ -91,6 +91,27 @@ public class WorkflowCcSupport {
         );
     }
 
+    /**
+     * 判断指定用户是否为该流程实例的抄送接收人。
+     *
+     * @param tenantId   租户 ID
+     * @param instanceId 流程实例 ID
+     * @param userId     用户 ID
+     * @return 存在抄送记录返回 {@code true}
+     */
+    public boolean hasCcRecord(String tenantId, UUID instanceId, String userId) {
+        if (instanceId == null || userId == null || userId.isBlank()) {
+            return false;
+        }
+        Long count = ccRecordMapper.selectCount(
+                new LambdaQueryWrapper<WfCcRecordEntity>()
+                        .eq(WfCcRecordEntity::getTenantId, normalizeTenant(tenantId))
+                        .eq(WfCcRecordEntity::getInstanceId, instanceId)
+                        .eq(WfCcRecordEntity::getUserId, userId)
+        );
+        return count != null && count > 0;
+    }
+
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }

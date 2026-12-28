@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.common.mybatis.handler.PostgresUuidTypeHandler;
 import com.cudx.cloud.admin.entity.AgentAppEntity;
+import com.cudx.cloud.admin.entity.AgentAppVersionAssetEntity;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
 import com.cudx.cloud.admin.entity.RoleAssetGrantEntity;
 import com.cudx.cloud.admin.mapper.AgentAppMapper;
+import com.cudx.cloud.admin.mapper.AgentAppVersionAssetMapper;
 import com.cudx.cloud.admin.mapper.AgentAppVersionMapper;
 import com.cudx.cloud.admin.mapper.RoleAssetGrantMapper;
 import com.cudx.cloud.admin.service.AgentAppService;
@@ -58,6 +60,8 @@ class AgentAppServiceImplTest {
     @Mock
     private AgentAppVersionMapper versionMapper;
     @Mock
+    private AgentAppVersionAssetMapper versionAssetMapper;
+    @Mock
     private PromptService promptService;
     @Mock
     private RoleAssetGrantMapper grantMapper;
@@ -72,12 +76,13 @@ class AgentAppServiceImplTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(cfg, "");
         TableInfoHelper.initTableInfo(assistant, AgentAppEntity.class);
         TableInfoHelper.initTableInfo(assistant, AgentAppVersionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, AgentAppVersionAssetEntity.class);
         TableInfoHelper.initTableInfo(assistant, RoleAssetGrantEntity.class);
     }
 
     @BeforeEach
     void setUp() {
-        service = new AgentAppServiceImpl(appMapper, versionMapper, promptService, grantMapper, new ObjectMapper());
+        service = new AgentAppServiceImpl(appMapper, versionMapper, versionAssetMapper, promptService, grantMapper, new ObjectMapper());
         orgId = UUID.randomUUID();
         UserContextHolder.set(new UserContext(
                 "u-admin", "admin", "t1",
@@ -127,6 +132,7 @@ class AgentAppServiceImplTest {
                 modelId, null, "你是专业 HR", List.of(kbId), List.of("skill-a"),
                 List.of("tool-a"), List.of("mcp-1"), true, true, "你好", List.of("如何请假？")));
         verify(versionMapper).updateById(draft);
+        verify(versionAssetMapper, org.mockito.Mockito.times(4)).insert(any(AgentAppVersionAssetEntity.class));
 
         // 发布新版本（已有 v1 -> 发布 v2）
         AgentAppVersionEntity v1 = buildVersion(appId, 1, false);
@@ -136,6 +142,7 @@ class AgentAppServiceImplTest {
 
         // 删除应用
         service.deleteApp(appId);
+        verify(versionAssetMapper, org.mockito.Mockito.atLeastOnce()).delete(any());
         verify(appMapper).delete(any());
     }
 
@@ -254,10 +261,6 @@ class AgentAppServiceImplTest {
         v.setVersionNo(versionNo);
         v.setDraft(draft);
         v.setSystemPromptOverride("sys");
-        v.setKbIds("[\"" + UUID.randomUUID() + "\"]");
-        v.setSkillNames("[\"s1\"]");
-        v.setToolIds("[\"t1\"]");
-        v.setMcpServerIds("[]");
         v.setMemoryConfig("{\"enabled\":true}");
         v.setGuardrailConfig("{\"webSearchEnabled\":false}");
         v.setOpeningStatement("hi");

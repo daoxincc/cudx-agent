@@ -3,6 +3,7 @@ package com.cudx.cloud.system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.system.enums.SystemErrorCode;
@@ -10,18 +11,22 @@ import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.system.entity.SysOrgEntity;
 import com.cudx.cloud.system.entity.SysRoleEntity;
 import com.cudx.cloud.system.entity.SysRoleOrgScopeEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
 import com.cudx.cloud.system.entity.SysRoleSkillGrantEntity;
 import com.cudx.cloud.system.entity.SysUserAssignmentEntity;
+import com.cudx.cloud.system.mapper.SysOrgMapper;
 import com.cudx.cloud.system.mapper.SysRoleMapper;
 import com.cudx.cloud.system.mapper.SysRoleOrgScopeMapper;
 import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
 import com.cudx.cloud.system.mapper.SysRoleSkillGrantMapper;
 import com.cudx.cloud.system.mapper.SysUserAssignmentMapper;
+import com.cudx.cloud.system.service.AuthScopeCacheService;
 import com.cudx.cloud.system.service.RolePermissionCacheService;
 import com.cudx.cloud.system.service.SystemRoleService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +37,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -48,17 +55,42 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     private final SysRolePermissionMapper rolePermissionMapper;
     private final SysRoleSkillGrantMapper roleSkillGrantMapper;
     private final SysRoleOrgScopeMapper roleOrgScopeMapper;
+    private final SysOrgMapper orgMapper;
     private final RolePermissionCacheService rolePermissionCacheService;
+    private AuthScopeCacheService authScopeCacheService;
 
     /**
-     * 构造方法，注入角色、角色授权关联访问组件与权限缓存服务。
+     * 构造方法，注入角色、组织机构、角色授权关联访问组件与权限缓存服务。
      *
      * @param roleMapper                 角色数据访问接口
      * @param userAssignmentMapper       用户组织角色任职访问接口
      * @param rolePermissionMapper       角色权限关联访问接口
      * @param roleSkillGrantMapper       角色技能授权访问接口
      * @param roleOrgScopeMapper         角色自定义数据权限组织访问接口
+     * @param orgMapper                  组织机构数据访问接口
      * @param rolePermissionCacheService 角色权限缓存服务
+     */
+    @Autowired
+    public SystemRoleServiceImpl(
+            SysRoleMapper roleMapper,
+            SysUserAssignmentMapper userAssignmentMapper,
+            SysRolePermissionMapper rolePermissionMapper,
+            SysRoleSkillGrantMapper roleSkillGrantMapper,
+            SysRoleOrgScopeMapper roleOrgScopeMapper,
+            SysOrgMapper orgMapper,
+            RolePermissionCacheService rolePermissionCacheService
+    ) {
+        this.roleMapper = roleMapper;
+        this.userAssignmentMapper = userAssignmentMapper;
+        this.rolePermissionMapper = rolePermissionMapper;
+        this.roleSkillGrantMapper = roleSkillGrantMapper;
+        this.roleOrgScopeMapper = roleOrgScopeMapper;
+        this.orgMapper = orgMapper;
+        this.rolePermissionCacheService = rolePermissionCacheService;
+    }
+
+    /**
+     * 兼容构造方法（供既有单元测试调用）。
      */
     public SystemRoleServiceImpl(
             SysRoleMapper roleMapper,
@@ -68,12 +100,18 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             SysRoleOrgScopeMapper roleOrgScopeMapper,
             RolePermissionCacheService rolePermissionCacheService
     ) {
-        this.roleMapper = roleMapper;
-        this.userAssignmentMapper = userAssignmentMapper;
-        this.rolePermissionMapper = rolePermissionMapper;
-        this.roleSkillGrantMapper = roleSkillGrantMapper;
-        this.roleOrgScopeMapper = roleOrgScopeMapper;
-        this.rolePermissionCacheService = rolePermissionCacheService;
+        this(roleMapper, userAssignmentMapper, rolePermissionMapper,
+                roleSkillGrantMapper, roleOrgScopeMapper, null, rolePermissionCacheService);
+    }
+
+    /**
+     * 可选注入动态权限快照缓存服务，用于在角色数据权限/功能权限变更或删除后推进租户版本号。
+     *
+     * @param authScopeCacheService 动态权限快照缓存服务
+     */
+    @Autowired(required = false)
+    public void setAuthScopeCacheService(AuthScopeCacheService authScopeCacheService) {
+        this.authScopeCacheService = authScopeCacheService;
     }
 
     /**
@@ -83,15 +121,16 @@ public class SystemRoleServiceImpl implements SystemRoleService {
      */
     @Override
     public List<RoleItem> listRoles() {
+        String tenantId = resolveCurrentTenantId();
         List<SysRoleEntity> roleEntities = roleMapper.selectList(
                 new LambdaQueryWrapper<SysRoleEntity>()
-                        .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleEntity::getTenantId, tenantId)
                         .orderByDesc(SysRoleEntity::getAdmin)
                         .orderByAsc(SysRoleEntity::getCreatedAt)
         );
         List<SysRolePermissionEntity> permEntities = rolePermissionMapper.selectList(
                 new LambdaQueryWrapper<SysRolePermissionEntity>()
-                        .eq(SysRolePermissionEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRolePermissionEntity::getTenantId, tenantId)
                         .orderByAsc(SysRolePermissionEntity::getPermCode)
         );
         Map<String, List<String>> permMap = new HashMap<>();
@@ -101,7 +140,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
 
         List<SysRoleSkillGrantEntity> skillEntities = roleSkillGrantMapper.selectList(
                 new LambdaQueryWrapper<SysRoleSkillGrantEntity>()
-                        .eq(SysRoleSkillGrantEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleSkillGrantEntity::getTenantId, tenantId)
                         .orderByAsc(SysRoleSkillGrantEntity::getSkillName)
         );
         Map<String, List<String>> skillMap = new HashMap<>();
@@ -111,7 +150,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
 
         List<SysRoleOrgScopeEntity> scopeEntities = roleOrgScopeMapper.selectList(
                 new LambdaQueryWrapper<SysRoleOrgScopeEntity>()
-                        .eq(SysRoleOrgScopeEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
         );
         Map<String, List<UUID>> customOrgMap = new HashMap<>();
         for (SysRoleOrgScopeEntity sc : scopeEntities) {
@@ -163,8 +202,11 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             // 角色编码仅支持 2-64 位大写字母、数字、下划线或短横线
             throw BusinessException.of(SystemErrorCode.ROLE_CODE_INVALID);
         }
+        String tenantId = resolveCurrentTenantId();
         Long dup = roleMapper.selectCount(
-                new LambdaQueryWrapper<SysRoleEntity>().eq(SysRoleEntity::getRoleCode, roleCode)
+                new LambdaQueryWrapper<SysRoleEntity>()
+                        .eq(SysRoleEntity::getTenantId, tenantId)
+                        .eq(SysRoleEntity::getRoleCode, roleCode)
         );
         if (dup != null && dup > 0) {
             // 角色编码已存在: {0}
@@ -178,7 +220,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         OffsetDateTime now = OffsetDateTime.now();
         SysRoleEntity entity = new SysRoleEntity();
         entity.setId(UuidV7Util.nextId());
-        entity.setTenantId(DEFAULT_TENANT);
+        entity.setTenantId(tenantId);
         entity.setRoleCode(roleCode);
         entity.setRoleName(roleName.trim());
         entity.setDescription(description != null ? description.trim() : "");
@@ -193,12 +235,12 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         // 新建角色默认授予基础对话菜单权限，避免登录后空白
         SysRolePermissionEntity defaultPerm = new SysRolePermissionEntity();
         defaultPerm.setId(UuidV7Util.nextId());
-        defaultPerm.setTenantId(DEFAULT_TENANT);
+        defaultPerm.setTenantId(tenantId);
         defaultPerm.setRoleCode(roleCode);
         defaultPerm.setPermCode(DEFAULT_CHAT_MENU_CODE);
         defaultPerm.setCreatedAt(now);
         rolePermissionMapper.insert(defaultPerm);
-        rolePermissionCacheService.evictRole(DEFAULT_TENANT, roleCode);
+        rolePermissionCacheService.evictRole(tenantId, roleCode);
 
         return new RoleItem(
                 entity.getId(),
@@ -224,10 +266,11 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RoleItem updateRoleDataScope(String rawRoleCode, String dataScope, List<UUID> customOrgIds) {
+        String tenantId = resolveCurrentTenantId();
         String roleCode = normalizeRoleCode(rawRoleCode);
         SysRoleEntity role = roleMapper.selectOne(
                 new LambdaQueryWrapper<SysRoleEntity>()
-                        .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleEntity::getTenantId, tenantId)
                         .eq(SysRoleEntity::getRoleCode, roleCode)
         );
         if (role == null) {
@@ -247,6 +290,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
                         .set(SysRoleEntity::getUpdatedAt, now)
         );
         List<UUID> savedCustomOrgs = saveRoleCustomOrgs(roleCode, scope, customOrgIds, now);
+        invalidateTenantAuthScope(tenantId);
         List<String> perms = resolvePermissionsForRoles(List.of(roleCode));
         List<String> skills = resolveAllowedSkills(List.of(roleCode)).skillNames();
         return new RoleItem(
@@ -290,22 +334,24 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             normalized.add("sys:role:auth");
         }
 
+        String tenantId = resolveCurrentTenantId();
         rolePermissionMapper.delete(
                 new LambdaQueryWrapper<SysRolePermissionEntity>()
-                        .eq(SysRolePermissionEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRolePermissionEntity::getTenantId, tenantId)
                         .eq(SysRolePermissionEntity::getRoleCode, roleCode)
         );
         OffsetDateTime now = OffsetDateTime.now();
         for (String perm : normalized) {
             SysRolePermissionEntity rp = new SysRolePermissionEntity();
             rp.setId(UuidV7Util.nextId());
-            rp.setTenantId(DEFAULT_TENANT);
+            rp.setTenantId(tenantId);
             rp.setRoleCode(roleCode);
             rp.setPermCode(perm);
             rp.setCreatedAt(now);
             rolePermissionMapper.insert(rp);
         }
-        rolePermissionCacheService.evictRole(DEFAULT_TENANT, roleCode);
+        rolePermissionCacheService.evictRole(tenantId, roleCode);
+        invalidateTenantAuthScope(tenantId);
         return new ArrayList<>(normalized);
     }
 
@@ -323,9 +369,10 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         String roleCode = normalizeRoleCode(rawRoleCode);
         ensureRoleExists(roleCode);
 
+        String tenantId = resolveCurrentTenantId();
         roleSkillGrantMapper.delete(
                 new LambdaQueryWrapper<SysRoleSkillGrantEntity>()
-                        .eq(SysRoleSkillGrantEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleSkillGrantEntity::getTenantId, tenantId)
                         .eq(SysRoleSkillGrantEntity::getRoleCode, roleCode)
         );
         LinkedHashSet<String> normalized = new LinkedHashSet<>();
@@ -342,7 +389,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         for (String skill : normalized) {
             SysRoleSkillGrantEntity grant = new SysRoleSkillGrantEntity();
             grant.setId(UuidV7Util.nextId());
-            grant.setTenantId(DEFAULT_TENANT);
+            grant.setTenantId(tenantId);
             grant.setRoleCode(roleCode);
             grant.setSkillName(skill);
             grant.setGrantedBy(grantedBy);
@@ -365,32 +412,40 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             // 内置系统管理员角色不可删除
             throw BusinessException.of(SystemErrorCode.ROLE_BUILTIN_ADMIN_DELETE_FORBIDDEN);
         }
+        String tenantId = resolveCurrentTenantId();
         userAssignmentMapper.delete(
                 new LambdaQueryWrapper<SysUserAssignmentEntity>()
-                        .eq(SysUserAssignmentEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysUserAssignmentEntity::getTenantId, tenantId)
                         .eq(SysUserAssignmentEntity::getRoleCode, roleCode)
         );
         roleOrgScopeMapper.delete(
                 new LambdaQueryWrapper<SysRoleOrgScopeEntity>()
-                        .eq(SysRoleOrgScopeEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
                         .eq(SysRoleOrgScopeEntity::getRoleCode, roleCode)
         );
         rolePermissionMapper.delete(
                 new LambdaQueryWrapper<SysRolePermissionEntity>()
-                        .eq(SysRolePermissionEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRolePermissionEntity::getTenantId, tenantId)
                         .eq(SysRolePermissionEntity::getRoleCode, roleCode)
         );
         roleSkillGrantMapper.delete(
                 new LambdaQueryWrapper<SysRoleSkillGrantEntity>()
-                        .eq(SysRoleSkillGrantEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleSkillGrantEntity::getTenantId, tenantId)
                         .eq(SysRoleSkillGrantEntity::getRoleCode, roleCode)
         );
         roleMapper.delete(
                 new LambdaQueryWrapper<SysRoleEntity>()
-                        .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleEntity::getTenantId, tenantId)
                         .eq(SysRoleEntity::getRoleCode, roleCode)
         );
-        rolePermissionCacheService.evictRole(DEFAULT_TENANT, roleCode);
+        rolePermissionCacheService.evictRole(tenantId, roleCode);
+        invalidateTenantAuthScope(tenantId);
+    }
+
+    private void invalidateTenantAuthScope(String tenantId) {
+        if (authScopeCacheService != null) {
+            authScopeCacheService.invalidateTenant(tenantId);
+        }
     }
 
     /**
@@ -461,9 +516,10 @@ public class SystemRoleServiceImpl implements SystemRoleService {
      */
     @Override
     public void ensureRoleExists(String roleCode) {
+        String tenantId = resolveCurrentTenantId();
         Long exists = roleMapper.selectCount(
                 new LambdaQueryWrapper<SysRoleEntity>()
-                        .eq(SysRoleEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleEntity::getTenantId, tenantId)
                         .eq(SysRoleEntity::getRoleCode, roleCode)
         );
         if (exists == null || exists == 0) {
@@ -513,7 +569,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
     }
 
     /**
-     * 保存角色自定义数据权限组织列表（先清后插，仅 {@code CUSTOM} 范围保留记录）。
+     * 保存角色自定义数据权限组织列表（先清后插，仅 {@code CUSTOM} 范围保留记录并校验所选组织非空且处于启用状态）。
      *
      * @param roleCode     角色编码
      * @param scope        数据权限范围
@@ -527,27 +583,64 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             List<UUID> customOrgIds,
             OffsetDateTime now
     ) {
+        String tenantId = resolveCurrentTenantId();
+        LinkedHashSet<UUID> dedup = new LinkedHashSet<>();
+        if (scope == DataScopeType.CUSTOM) {
+            if (customOrgIds != null) {
+                for (UUID orgId : customOrgIds) {
+                    if (orgId != null) {
+                        dedup.add(orgId);
+                    }
+                }
+            }
+            if (dedup.isEmpty()) {
+                // 自定义数据权限至少需要选择一个组织机构
+                throw BusinessException.of(SystemErrorCode.ROLE_CUSTOM_ORGS_REQUIRED);
+            }
+            validateActiveCustomOrgs(tenantId, dedup);
+        }
+
         roleOrgScopeMapper.delete(
                 new LambdaQueryWrapper<SysRoleOrgScopeEntity>()
-                        .eq(SysRoleOrgScopeEntity::getTenantId, DEFAULT_TENANT)
+                        .eq(SysRoleOrgScopeEntity::getTenantId, tenantId)
                         .eq(SysRoleOrgScopeEntity::getRoleCode, roleCode)
         );
-        if (scope != DataScopeType.CUSTOM || customOrgIds == null || customOrgIds.isEmpty()) {
+        if (scope != DataScopeType.CUSTOM) {
             return List.of();
         }
-        LinkedHashSet<UUID> dedup = new LinkedHashSet<>(customOrgIds);
         for (UUID orgId : dedup) {
-            if (orgId == null) {
-                continue;
-            }
             SysRoleOrgScopeEntity sc = new SysRoleOrgScopeEntity();
             sc.setId(UuidV7Util.nextId());
-            sc.setTenantId(DEFAULT_TENANT);
+            sc.setTenantId(tenantId);
             sc.setRoleCode(roleCode);
             sc.setOrgId(orgId);
             sc.setCreatedAt(now);
             roleOrgScopeMapper.insert(sc);
         }
         return new ArrayList<>(dedup);
+    }
+
+    /**
+     * 校验自定义数据权限勾选的组织机构全部存在、归属当前租户且处于启用状态。
+     *
+     * @param tenantId 当前租户 ID
+     * @param orgIds   去重后的目标组织 ID 集合
+     */
+    private void validateActiveCustomOrgs(String tenantId, Set<UUID> orgIds) {
+        if (orgMapper == null || orgIds.isEmpty()) {
+            return;
+        }
+        List<SysOrgEntity> existingOrgs = orgMapper.selectBatchIds(orgIds);
+        long validCount = existingOrgs.stream()
+                .filter(Objects::nonNull)
+                .filter(org -> tenantId.equals(org.getTenantId()) || org.getTenantId() == null)
+                .filter(org -> EnableStatus.isActive(org.getStatus()))
+                .map(SysOrgEntity::getId)
+                .distinct()
+                .count();
+        if (validCount != orgIds.size()) {
+            // 所选自定义组织不存在或已停用
+            throw BusinessException.of(SystemErrorCode.ROLE_CUSTOM_ORG_INVALID);
+        }
     }
 }

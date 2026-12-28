@@ -240,7 +240,7 @@ class RagEvalServiceImplTest {
 
         RagEvalRunEntity run1 = buildRun(runId, dsId, kbId, "baseline", EvalRunStatus.COMPLETED.name());
         RagEvalRunEntity run2 = buildRun(run2Id, dsId, kbId, "v2", EvalRunStatus.COMPLETED.name());
-        when(runMapper.selectOne(any())).thenReturn(run1).thenReturn(run1).thenReturn(run2).thenReturn(run1);
+        when(runMapper.selectOne(any())).thenReturn(run1);
 
         CandidateTrace cand = new CandidateTrace(
                 "c-new", "d-new", "new.md", 0, "同事件报道", "同事件补充报道",
@@ -280,12 +280,29 @@ class RagEvalServiceImplTest {
         verify(resultMapper).update(any());
 
         // A/B 对比与 JSONL 导出
+        when(runMapper.selectOne(any())).thenReturn(run1).thenReturn(run2).thenReturn(run1);
         Map<String, Object> diff = service.diffRuns(runId, run2Id);
         assertEquals("baseline", diff.get("baseRunName"));
         assertEquals("v2", diff.get("targetRunName"));
 
         String jsonl = service.exportRunJsonl(runId);
         assertTrue(jsonl.contains("什么是 RAG？"));
+
+        // 跨组织越权查看/复核其他组织评测实验与明细必须拒绝
+        UUID orgA = UUID.randomUUID();
+        UUID orgB = UUID.randomUUID();
+        run1.setOrgId(orgB);
+        run1.setUserId("other-user");
+        UserContextHolder.set(new UserContext(
+                "u-org-a", "alice", "t1",
+                Set.of("USER"), Set.of(), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
+        ));
+        when(runMapper.selectOne(any())).thenReturn(run1);
+        BusinessException deniedRun = assertThrows(BusinessException.class, () -> service.getRunDetail(runId));
+        assertEquals(403, deniedRun.getCode());
+        BusinessException deniedResult = assertThrows(BusinessException.class, () -> service.getResultDetail(resultId));
+        assertEquals(403, deniedResult.getCode());
     }
 
     private KnowledgeBaseEntity buildKb(UUID id, String name) {

@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.admin.constant.AgentAppConstants;
 import com.cudx.cloud.admin.entity.AgentAppEntity;
+import com.cudx.cloud.admin.entity.AgentAppVersionAssetEntity;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
 import com.cudx.cloud.admin.entity.RoleAssetGrantEntity;
 import com.cudx.cloud.admin.mapper.AgentAppMapper;
+import com.cudx.cloud.admin.mapper.AgentAppVersionAssetMapper;
 import com.cudx.cloud.admin.mapper.AgentAppVersionMapper;
 import com.cudx.cloud.admin.mapper.RoleAssetGrantMapper;
 import com.cudx.cloud.admin.service.AgentAppService;
@@ -19,6 +21,8 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.enums.VisibilityScope;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -31,7 +35,9 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,6 +54,7 @@ public class AgentAppServiceImpl implements AgentAppService {
 
     private final AgentAppMapper appMapper;
     private final AgentAppVersionMapper versionMapper;
+    private final AgentAppVersionAssetMapper versionAssetMapper;
     private final PromptService promptService;
     private final RoleAssetGrantMapper grantMapper;
     private final ObjectMapper objectMapper;
@@ -55,19 +62,22 @@ public class AgentAppServiceImpl implements AgentAppService {
     /**
      * 构造 Agent 应用治理服务实现。
      *
-     * @param appMapper     应用主表 Mapper
-     * @param versionMapper 应用版本快照 Mapper
-     * @param promptService Prompt 工坊业务服务
-     * @param grantMapper   统一角色资产授权 Mapper
-     * @param objectMapper  JSON 序列化工具
+     * @param appMapper          应用主表 Mapper
+     * @param versionMapper      应用版本快照 Mapper
+     * @param versionAssetMapper 应用版本多对多资产绑定 Mapper
+     * @param promptService      Prompt 工坊业务服务
+     * @param grantMapper        统一角色资产授权 Mapper
+     * @param objectMapper       JSON 序列化工具
      */
     public AgentAppServiceImpl(AgentAppMapper appMapper,
                                AgentAppVersionMapper versionMapper,
+                               AgentAppVersionAssetMapper versionAssetMapper,
                                PromptService promptService,
                                RoleAssetGrantMapper grantMapper,
                                ObjectMapper objectMapper) {
         this.appMapper = appMapper;
         this.versionMapper = versionMapper;
+        this.versionAssetMapper = versionAssetMapper;
         this.promptService = promptService;
         this.grantMapper = grantMapper;
         this.objectMapper = objectMapper;
@@ -80,6 +90,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         LambdaQueryWrapper<AgentAppEntity> qw = new LambdaQueryWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getTenantId, ctx.tenantId())
                 .orderByDesc(AgentAppEntity::getUpdatedAt);
+        DataScopeHelper.apply(qw, ctx, AgentAppEntity::getOrgId, AgentAppEntity::getCreatedBy);
         if (keyword != null && !keyword.isBlank()) {
             String kw = keyword.trim();
             qw.and(w -> w.like(AgentAppEntity::getName, kw)
@@ -103,7 +114,8 @@ public class AgentAppServiceImpl implements AgentAppService {
                 .eq(AgentAppEntity::getStatus, EnableStatus.ACTIVE.name())
                 .isNotNull(AgentAppEntity::getPublishedVersionId)
                 .orderByDesc(AgentAppEntity::getUpdatedAt));
-        List<Map<String, Object>> visible = new ArrayList<>();
+        List<AgentAppEntity> accessibleApps = new ArrayList<>();
+        Map<UUID, AgentAppVersionEntity> pubVersions = new LinkedHashMap<>();
         Set<String> userRoles = ctx.roles() != null ? Set.copyOf(ctx.roles()) : Set.of();
         for (AgentAppEntity app : apps) {
             if (!canAccessApp(ctx, userRoles, app)) {
@@ -113,14 +125,25 @@ public class AgentAppServiceImpl implements AgentAppService {
             if (pub == null) {
                 continue;
             }
+            accessibleApps.add(app);
+            pubVersions.put(pub.getId(), pub);
+        }
+        Map<UUID, VersionAssets> assetsMap = loadVersionAssetsMap(pubVersions.keySet());
+        List<Map<String, Object>> visible = new ArrayList<>(accessibleApps.size());
+        for (AgentAppEntity app : accessibleApps) {
+            AgentAppVersionEntity pub = pubVersions.get(app.getPublishedVersionId());
+            if (pub == null) {
+                continue;
+            }
+            VersionAssets assets = assetsMap.getOrDefault(pub.getId(), VersionAssets.EMPTY);
             Map<String, Object> item = toAppSummaryMap(app);
             item.put("openingStatement", pub.getOpeningStatement());
             item.put("suggestedQuestions", parseStringList(pub.getSuggestedQuestions()));
             item.put("modelDefinitionId", pub.getModelDefinitionId());
-            item.put("kbIds", parseUuidList(pub.getKbIds()));
-            item.put("skillNames", parseStringList(pub.getSkillNames()));
-            item.put("toolCodes", parseStringList(pub.getToolIds()));
-            item.put("mcpServerIds", parseStringList(pub.getMcpServerIds()));
+            item.put("kbIds", assets.kbIds());
+            item.put("skillNames", assets.skillNames());
+            item.put("toolCodes", assets.toolCodes());
+            item.put("mcpServerIds", assets.mcpServerIds());
             item.put("webSearchEnabled", extractBool(pub.getGuardrailConfig(), "webSearchEnabled", false));
             item.put("memoryEnabled", extractBool(pub.getMemoryConfig(), "enabled", true));
             visible.add(item);
@@ -132,18 +155,26 @@ public class AgentAppServiceImpl implements AgentAppService {
     @Override
     public Map<String, Object> getAppDetail(UUID appId) {
         UserContext ctx = requireUser();
-        AgentAppEntity app = requireApp(appId, ctx.tenantId());
+        AgentAppEntity app = requireManageableApp(appId, ctx);
         AgentAppVersionEntity draft = findOrCreateDraft(app, ctx.userId());
         List<AgentAppVersionEntity> publishedVersions = versionMapper.selectList(new LambdaQueryWrapper<AgentAppVersionEntity>()
                 .eq(AgentAppVersionEntity::getAppId, appId)
                 .eq(AgentAppVersionEntity::getTenantId, ctx.tenantId())
                 .eq(AgentAppVersionEntity::getDraft, false)
                 .orderByDesc(AgentAppVersionEntity::getVersionNo));
-        List<Map<String, Object>> versions = publishedVersions.stream().map(this::toVersionMap).toList();
+        List<UUID> allVersionIds = new ArrayList<>(publishedVersions.size() + 1);
+        allVersionIds.add(draft.getId());
+        for (AgentAppVersionEntity v : publishedVersions) {
+            allVersionIds.add(v.getId());
+        }
+        Map<UUID, VersionAssets> assetsMap = loadVersionAssetsMap(allVersionIds);
+        List<Map<String, Object>> versions = publishedVersions.stream()
+                .map(v -> toVersionMap(v, assetsMap.getOrDefault(v.getId(), VersionAssets.EMPTY)))
+                .toList();
         List<String> grantedRoles = listAssetGrantRoles(AssetType.AGENT.name(), appId.toString());
 
         Map<String, Object> detail = toAppSummaryMap(app);
-        detail.put("draft", toVersionMap(draft));
+        detail.put("draft", toVersionMap(draft, assetsMap.getOrDefault(draft.getId(), VersionAssets.EMPTY)));
         detail.put("versions", versions);
         detail.put("grantedRoles", grantedRoles);
         return detail;
@@ -168,7 +199,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         AgentAppEntity app = new AgentAppEntity();
         app.setId(appId);
         app.setTenantId(ctx.tenantId());
-        app.setOrgId(ctx.activeOrgUuid());
+        app.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
         app.setAppCode(code);
         app.setName(cmd.name().trim());
         app.setIcon(cmd.icon() != null && !cmd.icon().isBlank() ? cmd.icon().trim() : "Cpu");
@@ -193,7 +224,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         if (cmd == null || cmd.name() == null || cmd.name().isBlank()) {
             throw BusinessException.badRequest("应用名称不能为空");
         }
-        AgentAppEntity app = requireApp(appId, ctx.tenantId());
+        AgentAppEntity app = requireManageableApp(appId, ctx);
         app.setName(cmd.name().trim());
         if (cmd.icon() != null && !cmd.icon().isBlank()) {
             app.setIcon(cmd.icon().trim());
@@ -219,17 +250,13 @@ public class AgentAppServiceImpl implements AgentAppService {
     @DataChangeAudit("保存 Agent 应用草稿")
     public void saveDraft(UUID appId, SaveDraftCommand cmd) {
         UserContext ctx = requireUser();
-        AgentAppEntity app = requireApp(appId, ctx.tenantId());
+        AgentAppEntity app = requireManageableApp(appId, ctx);
         AgentAppVersionEntity draft = findOrCreateDraft(app, ctx.userId());
         OffsetDateTime now = OffsetDateTime.now();
 
         draft.setModelDefinitionId(cmd.modelDefinitionId());
         draft.setPromptVersionId(cmd.promptVersionId());
         draft.setSystemPromptOverride(cmd.systemPromptOverride() != null ? cmd.systemPromptOverride() : "");
-        draft.setKbIds(toJson(cmd.kbIds() != null ? cmd.kbIds() : List.of(), "[]"));
-        draft.setSkillNames(toJson(cmd.skillNames() != null ? cmd.skillNames() : List.of(), "[]"));
-        draft.setToolIds(toJson(cmd.toolCodes() != null ? cmd.toolCodes() : List.of(), "[]"));
-        draft.setMcpServerIds(toJson(cmd.mcpServerIds() != null ? cmd.mcpServerIds() : List.of(), "[]"));
         Map<String, Object> memoryCfg = new LinkedHashMap<>();
         memoryCfg.put("enabled", cmd.memoryEnabled());
         memoryCfg.put("rollingSummary", cmd.memoryEnabled());
@@ -254,6 +281,12 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setSuggestedQuestions(toJson(cmd.suggestedQuestions() != null ? cmd.suggestedQuestions() : List.of(), "[]"));
         draft.setUpdatedAt(now);
         versionMapper.updateById(draft);
+        replaceVersionAssets(draft, new VersionAssets(
+                cmd.kbIds() != null ? cmd.kbIds() : List.of(),
+                cmd.skillNames() != null ? cmd.skillNames() : List.of(),
+                cmd.toolCodes() != null ? cmd.toolCodes() : List.of(),
+                cmd.mcpServerIds() != null ? cmd.mcpServerIds() : List.of()
+        ));
 
         appMapper.update(new LambdaUpdateWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getId, appId)
@@ -266,7 +299,7 @@ public class AgentAppServiceImpl implements AgentAppService {
     @DataChangeAudit(value = "发布 Agent 应用新版本", snapshot = true)
     public Map<String, Object> publishApp(UUID appId) {
         UserContext ctx = requireUser();
-        AgentAppEntity app = requireApp(appId, ctx.tenantId());
+        AgentAppEntity app = requireManageableApp(appId, ctx);
         AgentAppVersionEntity draft = findOrCreateDraft(app, ctx.userId());
 
         List<AgentAppVersionEntity> published = versionMapper.selectList(new LambdaQueryWrapper<AgentAppVersionEntity>()
@@ -287,10 +320,6 @@ public class AgentAppServiceImpl implements AgentAppService {
         snapshot.setModelDefinitionId(draft.getModelDefinitionId());
         snapshot.setPromptVersionId(draft.getPromptVersionId());
         snapshot.setSystemPromptOverride(draft.getSystemPromptOverride());
-        snapshot.setToolIds(draft.getToolIds());
-        snapshot.setMcpServerIds(draft.getMcpServerIds());
-        snapshot.setSkillNames(draft.getSkillNames());
-        snapshot.setKbIds(draft.getKbIds());
         snapshot.setMemoryConfig(draft.getMemoryConfig());
         snapshot.setGuardrailConfig(draft.getGuardrailConfig());
         snapshot.setGraphDsl(draft.getGraphDsl());
@@ -301,6 +330,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         snapshot.setCreatedAt(now);
         snapshot.setUpdatedAt(now);
         versionMapper.insert(snapshot);
+        replaceVersionAssets(snapshot, loadVersionAssets(draft.getId()));
 
         appMapper.update(new LambdaUpdateWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getId, appId)
@@ -315,7 +345,10 @@ public class AgentAppServiceImpl implements AgentAppService {
     @DataChangeAudit(value = "删除 Agent 应用", snapshot = true)
     public void deleteApp(UUID appId) {
         UserContext ctx = requireUser();
-        requireApp(appId, ctx.tenantId());
+        requireManageableApp(appId, ctx);
+        versionAssetMapper.delete(new LambdaQueryWrapper<AgentAppVersionAssetEntity>()
+                .eq(AgentAppVersionAssetEntity::getAppId, appId)
+                .eq(AgentAppVersionAssetEntity::getTenantId, ctx.tenantId()));
         versionMapper.delete(new LambdaQueryWrapper<AgentAppVersionEntity>()
                 .eq(AgentAppVersionEntity::getAppId, appId)
                 .eq(AgentAppVersionEntity::getTenantId, ctx.tenantId()));
@@ -350,6 +383,13 @@ public class AgentAppServiceImpl implements AgentAppService {
     public void updateAssetGrants(String assetType, String assetId, List<String> roleCodes) {
         UserContext ctx = requireUser();
         String normalizedType = AssetType.parseStrict(assetType).name();
+        if (AssetType.AGENT.name().equals(normalizedType) && assetId != null && !assetId.isBlank()) {
+            try {
+                requireManageableApp(UUID.fromString(assetId.trim()), ctx);
+            } catch (IllegalArgumentException ex) {
+                throw BusinessException.badRequest("无效的 Agent 应用 ID");
+            }
+        }
         grantMapper.delete(new LambdaQueryWrapper<RoleAssetGrantEntity>()
                 .eq(RoleAssetGrantEntity::getTenantId, ctx.tenantId())
                 .eq(RoleAssetGrantEntity::getAssetType, normalizedType)
@@ -456,11 +496,21 @@ public class AgentAppServiceImpl implements AgentAppService {
                 .eq(AgentAppEntity::getStatus, EnableStatus.ACTIVE.name())
                 .isNotNull(AgentAppEntity::getPublishedVersionId)
                 .orderByDesc(AgentAppEntity::getUpdatedAt));
-        List<AgentAppRuntimeConfig> out = new ArrayList<>();
+        Map<UUID, AgentAppVersionEntity> pubMap = new LinkedHashMap<>();
+        List<AgentAppEntity> validApps = new ArrayList<>();
         for (AgentAppEntity app : apps) {
             AgentAppVersionEntity pub = versionMapper.selectById(app.getPublishedVersionId());
             if (pub != null) {
-                out.add(toRuntimeConfig(app, pub));
+                pubMap.put(pub.getId(), pub);
+                validApps.add(app);
+            }
+        }
+        Map<UUID, VersionAssets> assetsMap = loadVersionAssetsMap(pubMap.keySet());
+        List<AgentAppRuntimeConfig> out = new ArrayList<>(validApps.size());
+        for (AgentAppEntity app : validApps) {
+            AgentAppVersionEntity pub = pubMap.get(app.getPublishedVersionId());
+            if (pub != null) {
+                out.add(toRuntimeConfig(app, pub, assetsMap.getOrDefault(pub.getId(), VersionAssets.EMPTY)));
             }
         }
         return out;
@@ -486,8 +536,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         return result;
     }
 
-    /** 将应用与版本快照合并为运行期配置（合并绑定的 Prompt 模板正文、用户模板、模型参数与业务工具）。 */
+    /** 将应用与版本快照合并为运行期配置（单版本重载，自动加载版本绑定资产）。 */
     private AgentAppRuntimeConfig toRuntimeConfig(AgentAppEntity app, AgentAppVersionEntity v) {
+        return toRuntimeConfig(app, v, loadVersionAssets(v.getId()));
+    }
+
+    /** 将应用与版本快照合并为运行期配置（合并绑定的 Prompt 模板正文、用户模板、模型参数与业务工具）。 */
+    private AgentAppRuntimeConfig toRuntimeConfig(AgentAppEntity app, AgentAppVersionEntity v, VersionAssets assets) {
         StringBuilder promptBuilder = new StringBuilder();
         String promptCode = "";
         int promptVersionNo = 0;
@@ -541,10 +596,10 @@ public class AgentAppServiceImpl implements AgentAppService {
                 userPromptTemplate,
                 promptVariables,
                 mergedModelParams,
-                parseUuidList(v.getKbIds()),
-                parseStringList(v.getSkillNames()),
-                parseStringList(v.getToolIds()),
-                parseStringList(v.getMcpServerIds()),
+                assets.kbIds(),
+                assets.skillNames(),
+                assets.toolCodes(),
+                assets.mcpServerIds(),
                 extractBool(v.getMemoryConfig(), "enabled", true),
                 extractBool(v.getGuardrailConfig(), "webSearchEnabled", false),
                 v.getOpeningStatement() != null ? v.getOpeningStatement() : "",
@@ -554,27 +609,28 @@ public class AgentAppServiceImpl implements AgentAppService {
         );
     }
 
-    /** 校验当前用户是否对指定应用具备工作台访问权限。 */
+    /** 校验当前用户是否对指定应用具备工作台访问权限（角色白名单与可见性/组织数据权限取交集）。 */
     private boolean canAccessApp(UserContext ctx, Set<String> userRoles, AgentAppEntity app) {
-        if (ctx.admin() || Objects.equals(ctx.userId(), app.getCreatedBy())) {
+        if (ctx.admin() || ctx.matchesCreator(app.getCreatedBy())) {
             return true;
         }
-        // 若该应用配置了角色白名单，则优先按白名单校验
+        // 1. 若该应用配置了角色白名单，必须先命中白名单
         List<String> grantedRoles = grantMapper.selectList(new LambdaQueryWrapper<RoleAssetGrantEntity>()
                         .eq(RoleAssetGrantEntity::getTenantId, ctx.tenantId())
                         .eq(RoleAssetGrantEntity::getAssetType, AssetType.AGENT.name())
                         .eq(RoleAssetGrantEntity::getAssetId, app.getId().toString()))
                 .stream().map(RoleAssetGrantEntity::getRoleCode).toList();
-        if (!grantedRoles.isEmpty()) {
-            return grantedRoles.stream().anyMatch(userRoles::contains);
+        if (!grantedRoles.isEmpty() && grantedRoles.stream().noneMatch(userRoles::contains)) {
+            return false;
         }
+        // 2. 再按可见性范围与组织数据权限校验：PRIVATE 仅创建人/管理员；TENANT 同租户放行；ORG 走五级数据权限
         if (VisibilityScope.PRIVATE.matches(app.getVisibility())) {
             return false;
         }
-        if (VisibilityScope.ORG.matches(app.getVisibility()) && app.getOrgId() != null) {
-            return ctx.canAccessAllOrgs() || ctx.allowedOrgUuids().contains(app.getOrgId());
+        if (VisibilityScope.TENANT.matches(app.getVisibility())) {
+            return true;
         }
-        return true;
+        return DataScopeValidator.canAccess(ctx, app.getOrgId(), app.getCreatedBy());
     }
 
     /** 查询或自动补建应用的草稿版本。 */
@@ -596,10 +652,6 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setVersionNo(AgentAppConstants.DRAFT_VERSION_NO);
         draft.setDraft(true);
         draft.setSystemPromptOverride("你是一名专业的企业智能助手，请基于企业知识库与授权能力严谨作答。");
-        draft.setToolIds("[]");
-        draft.setMcpServerIds("[]");
-        draft.setSkillNames("[]");
-        draft.setKbIds("[]");
         draft.setMemoryConfig("{\"enabled\":true,\"rollingSummary\":true,\"longTermMemory\":true}");
         draft.setGuardrailConfig("{\"webSearchEnabled\":false}");
         draft.setGraphDsl("{}");
@@ -635,7 +687,7 @@ public class AgentAppServiceImpl implements AgentAppService {
     }
 
     /** 将应用版本实体映射为前端详情对象。 */
-    private Map<String, Object> toVersionMap(AgentAppVersionEntity v) {
+    private Map<String, Object> toVersionMap(AgentAppVersionEntity v, VersionAssets assets) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", v.getId());
         item.put("appId", v.getAppId());
@@ -644,10 +696,10 @@ public class AgentAppServiceImpl implements AgentAppService {
         item.put("modelDefinitionId", v.getModelDefinitionId());
         item.put("promptVersionId", v.getPromptVersionId());
         item.put("systemPromptOverride", v.getSystemPromptOverride());
-        item.put("kbIds", parseUuidList(v.getKbIds()));
-        item.put("skillNames", parseStringList(v.getSkillNames()));
-        item.put("toolCodes", parseStringList(v.getToolIds()));
-        item.put("mcpServerIds", parseStringList(v.getMcpServerIds()));
+        item.put("kbIds", assets.kbIds());
+        item.put("skillNames", assets.skillNames());
+        item.put("toolCodes", assets.toolCodes());
+        item.put("mcpServerIds", assets.mcpServerIds());
         item.put("memoryEnabled", extractBool(v.getMemoryConfig(), "enabled", true));
         item.put("webSearchEnabled", extractBool(v.getGuardrailConfig(), "webSearchEnabled", false));
         item.put("temperature", extractOptionalDouble(v.getMemoryConfig(), "temperature"));
@@ -669,6 +721,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         if (cmd.name() == null || cmd.name().isBlank()) {
             throw BusinessException.badRequest("应用名称不能为空");
         }
+    }
+
+    /** 按租户查询并校验应用存在性及当前用户的数据权限管理范围。 */
+    private AgentAppEntity requireManageableApp(UUID appId, UserContext ctx) {
+        AgentAppEntity app = requireApp(appId, ctx.tenantId());
+        DataScopeValidator.assertCanAccess(ctx, app.getOrgId(), app.getCreatedBy());
+        return app;
     }
 
     /** 按租户查询并校验应用存在性。 */
@@ -703,24 +762,116 @@ public class AgentAppServiceImpl implements AgentAppService {
         return JsonSupport.readStringList(objectMapper, json);
     }
 
-    /** 解析 UUID 列表 JSON。 */
-    @SuppressWarnings("unchecked")
-    private List<UUID> parseUuidList(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
+    /** 单版本多对多资产绑定聚合快照。 */
+    private record VersionAssets(
+            List<UUID> kbIds,
+            List<String> skillNames,
+            List<String> toolCodes,
+            List<String> mcpServerIds
+    ) {
+        private static final VersionAssets EMPTY = new VersionAssets(List.of(), List.of(), List.of(), List.of());
+    }
+
+    /** 加载单个版本绑定的多对多资产集合。 */
+    private VersionAssets loadVersionAssets(UUID versionId) {
+        if (versionId == null) {
+            return VersionAssets.EMPTY;
         }
-        try {
-            List<?> raw = objectMapper.readValue(json, List.class);
-            List<UUID> out = new ArrayList<>();
-            for (Object o : raw) {
-                if (o != null && !o.toString().isBlank()) {
-                    out.add(UUID.fromString(o.toString()));
-                }
+        return loadVersionAssetsMap(List.of(versionId)).getOrDefault(versionId, VersionAssets.EMPTY);
+    }
+
+    /** 批量加载多个版本绑定的多对多资产集合（避免 N+1 查询）。 */
+    private Map<UUID, VersionAssets> loadVersionAssetsMap(Collection<UUID> versionIds) {
+        if (versionIds == null || versionIds.isEmpty()) {
+            return Map.of();
+        }
+        List<AgentAppVersionAssetEntity> rows = versionAssetMapper.selectList(
+                new LambdaQueryWrapper<AgentAppVersionAssetEntity>()
+                        .in(AgentAppVersionAssetEntity::getVersionId, versionIds)
+                        .orderByAsc(AgentAppVersionAssetEntity::getSortOrder)
+                        .orderByAsc(AgentAppVersionAssetEntity::getCreatedAt));
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<UUID>> kbMap = new LinkedHashMap<>();
+        Map<UUID, List<String>> skillMap = new LinkedHashMap<>();
+        Map<UUID, List<String>> toolMap = new LinkedHashMap<>();
+        Map<UUID, List<String>> mcpMap = new LinkedHashMap<>();
+        Set<UUID> touchedVersions = new LinkedHashSet<>();
+        for (AgentAppVersionAssetEntity row : rows) {
+            if (row.getVersionId() == null || row.getAssetType() == null || row.getAssetId() == null) {
+                continue;
             }
-            return out;
-        } catch (Exception ex) {
-            log.debug("解析 UUID 列表 JSON 失败: {}", ex.getMessage());
-            return List.of();
+            UUID verId = row.getVersionId();
+            touchedVersions.add(verId);
+            String type = row.getAssetType();
+            String assetId = row.getAssetId().trim();
+            if (assetId.isEmpty()) {
+                continue;
+            }
+            if (AssetType.KB.name().equals(type)) {
+                try {
+                    kbMap.computeIfAbsent(verId, k -> new ArrayList<>()).add(UUID.fromString(assetId));
+                } catch (IllegalArgumentException ex) {
+                    log.warn("忽略非法知识库 UUID 绑定记录: versionId={}, assetId={}", verId, assetId);
+                }
+            } else if (AssetType.SKILL.name().equals(type)) {
+                skillMap.computeIfAbsent(verId, k -> new ArrayList<>()).add(assetId);
+            } else if (AssetType.TOOL.name().equals(type)) {
+                toolMap.computeIfAbsent(verId, k -> new ArrayList<>()).add(assetId);
+            } else if (AssetType.MCP.name().equals(type)) {
+                mcpMap.computeIfAbsent(verId, k -> new ArrayList<>()).add(assetId);
+            }
+        }
+        Map<UUID, VersionAssets> result = new LinkedHashMap<>(touchedVersions.size());
+        for (UUID verId : touchedVersions) {
+            result.put(verId, new VersionAssets(
+                    List.copyOf(kbMap.getOrDefault(verId, List.of())),
+                    List.copyOf(skillMap.getOrDefault(verId, List.of())),
+                    List.copyOf(toolMap.getOrDefault(verId, List.of())),
+                    List.copyOf(mcpMap.getOrDefault(verId, List.of()))
+            ));
+        }
+        return result;
+    }
+
+    /** 全量替换指定版本的多对多资产绑定记录。 */
+    private void replaceVersionAssets(AgentAppVersionEntity version, VersionAssets assets) {
+        versionAssetMapper.delete(new LambdaQueryWrapper<AgentAppVersionAssetEntity>()
+                .eq(AgentAppVersionAssetEntity::getVersionId, version.getId()));
+        if (assets == null) {
+            return;
+        }
+        List<String> kbStrings = assets.kbIds().stream().filter(Objects::nonNull).map(UUID::toString).toList();
+        insertAssetBindings(version, AssetType.KB, kbStrings);
+        insertAssetBindings(version, AssetType.SKILL, assets.skillNames());
+        insertAssetBindings(version, AssetType.TOOL, assets.toolCodes());
+        insertAssetBindings(version, AssetType.MCP, assets.mcpServerIds());
+    }
+
+    /** 按顺序批量写入指定类型的版本资产关联行（自动去重）。 */
+    private void insertAssetBindings(AgentAppVersionEntity version, AssetType assetType, List<String> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return;
+        }
+        List<String> uniqueIds = assetIds.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+        OffsetDateTime now = OffsetDateTime.now();
+        for (int i = 0; i < uniqueIds.size(); i++) {
+            AgentAppVersionAssetEntity entity = new AgentAppVersionAssetEntity();
+            entity.setId(UuidV7Util.nextId());
+            entity.setTenantId(version.getTenantId());
+            entity.setAppId(version.getAppId());
+            entity.setVersionId(version.getId());
+            entity.setAssetType(assetType.name());
+            entity.setAssetId(uniqueIds.get(i));
+            entity.setSortOrder(i);
+            entity.setCreatedAt(now);
+            versionAssetMapper.insert(entity);
         }
     }
 

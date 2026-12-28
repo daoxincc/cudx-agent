@@ -63,6 +63,12 @@
             <artifactId>spring-boot-http-client</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- optional=true 供具备 Redis 依赖的微服务直读大组织集合引用，不污染无 Redis 微服务 -->
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-redis</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
