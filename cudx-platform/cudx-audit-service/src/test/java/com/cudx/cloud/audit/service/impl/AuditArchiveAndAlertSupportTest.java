@@ -180,6 +180,7 @@ class AuditArchiveAndAlertSupportTest {
 
         // Agent 4 类实时告警同时命中（TOOL_CALL + FAILED + 高 Token + blocked + CRITICAL）
         AuditAgentTraceEntity event = new AuditAgentTraceEntity();
+        event.setTenantId("default");
         event.setStepType(AgentAuditEventType.TOOL_CALL.name());
         event.setStatus(AuditStatus.FAILED.name());
         event.setToolName("delete_db");
@@ -192,7 +193,7 @@ class AuditArchiveAndAlertSupportTest {
         event.setTraceId("tr-1");
 
         when(agentTraceMapper.selectCount(any())).thenReturn(5L);
-        when(agentTraceMapper.sumSessionTokens("sess-1")).thenReturn(9000L);
+        when(agentTraceMapper.sumSessionTokens("default", "sess-1")).thenReturn(9000L);
         when(alertMapper.selectCount(any())).thenReturn(0L);
         alertSupport.evaluateRealtimeAlerts(event);
         verify(alertMapper, atLeast(4)).insert(any(AuditAlertEntity.class));

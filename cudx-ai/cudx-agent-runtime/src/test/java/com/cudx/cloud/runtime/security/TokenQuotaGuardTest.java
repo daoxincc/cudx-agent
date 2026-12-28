@@ -82,4 +82,60 @@ class TokenQuotaGuardTest {
 
         assertDoesNotThrow(() -> guard.assertChatQuotaAvailable(user));
     }
+
+    @Test
+    @DisplayName("对抗边界：日用量未超但月用量已达上限且策略为 BLOCK 时必须返回 429")
+    void assertChatQuotaAvailable_blocksWhenMonthlyLimitExceeded() {
+        UserContext user = new UserContext(
+                "u-2", "bob", "default",
+                Set.of("USER"), Set.of(), false,
+                null, null, DataScopeType.SELF, Set.of()
+        );
+        EffectiveTokenQuota monthlyExhausted = new EffectiveTokenQuota(
+                QuotaScopeType.USER, 100_000L, 500_000L, QuotaExceedAction.BLOCK, 80, 10_000L, 500_000L);
+        when(quotaClient.resolveEffectiveChatQuota("default", "u-2", null, "USER"))
+                .thenReturn(R.ok(monthlyExhausted));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> guard.assertChatQuotaAvailable(user));
+        assertEquals(429, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("对抗边界：日配额显式为 0 时直接禁调返回 429；配额为 -1 时不限放行")
+    void assertChatQuotaAvailable_zeroBlocksAndNegativeOneIsUnlimited() {
+        UserContext user = new UserContext(
+                "u-3", "carol", "default",
+                Set.of("USER"), Set.of(), false,
+                null, null, DataScopeType.SELF, Set.of()
+        );
+        EffectiveTokenQuota zeroLimit = new EffectiveTokenQuota(
+                QuotaScopeType.USER, 0L, -1L, QuotaExceedAction.BLOCK, 80, 0L, 0L);
+        when(quotaClient.resolveEffectiveChatQuota("default", "u-3", null, "USER"))
+                .thenReturn(R.ok(zeroLimit));
+        BusinessException ex = assertThrows(BusinessException.class, () -> guard.assertChatQuotaAvailable(user));
+        assertEquals(429, ex.getCode());
+
+        EffectiveTokenQuota unlimited = new EffectiveTokenQuota(
+                QuotaScopeType.USER, -1L, -1L, QuotaExceedAction.BLOCK, 80, 999_999L, 9_999_999L);
+        when(quotaClient.resolveEffectiveChatQuota("default", "u-3", null, "USER"))
+                .thenReturn(R.ok(unlimited));
+        assertDoesNotThrow(() -> guard.assertChatQuotaAvailable(user));
+    }
+
+    @Test
+    @DisplayName("对抗边界：控制面返回业务失败或空数据时按 Fail-Open 优雅放行不抛 NPE")
+    void assertChatQuotaAvailable_handlesFailedOrNullQuotaGracefully() {
+        UserContext user = new UserContext(
+                "u-4", "dave", "default",
+                Set.of("USER"), Set.of(), false,
+                null, null, DataScopeType.SELF, Set.of()
+        );
+        when(quotaClient.resolveEffectiveChatQuota("default", "u-4", null, "USER"))
+                .thenReturn(R.fail(500, "quota service busy"));
+        assertDoesNotThrow(() -> guard.assertChatQuotaAvailable(user));
+
+        when(quotaClient.resolveEffectiveChatQuota("default", "u-4", null, "USER"))
+                .thenReturn(R.ok(null));
+        assertDoesNotThrow(() -> guard.assertChatQuotaAvailable(user));
+    }
 }

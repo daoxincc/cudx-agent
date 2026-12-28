@@ -71,11 +71,12 @@ public interface AuditAgentTraceMapper extends BaseMapper<AuditAgentTraceEntity>
     List<CountBucket> countGroupByRiskLevel(@Param("tenantId") String tenantId);
 
     /**
-     * 统计指定会话累计 Token 消耗总量。
+     * 统计指定租户下指定会话累计 Token 消耗总量。
      *
+     * @param tenantId  租户 ID
      * @param sessionId 会话 ID
      * @return 会话累计 Token 消耗量
      */
-    @Select("SELECT COALESCE(SUM(total_tokens), 0) FROM audit_center.audit_agent_trace WHERE session_id = #{sessionId}")
-    Long sumSessionTokens(@Param("sessionId") String sessionId);
+    @Select("SELECT COALESCE(SUM(total_tokens), 0) FROM audit_center.audit_agent_trace WHERE tenant_id = #{tenantId} AND session_id = #{sessionId}")
+    Long sumSessionTokens(@Param("tenantId") String tenantId, @Param("sessionId") String sessionId);
 }

@@ -1,5 +1,8 @@
 package com.cudx.cloud.admin.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.admin.entity.AgentAppEntity;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
 import com.cudx.cloud.admin.entity.RoleAssetGrantEntity;
@@ -16,11 +19,14 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
@@ -32,7 +38,9 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -59,6 +67,11 @@ class AgentAppTenantIsolationTest {
     private RoleAssetGrantMapper grantMapper;
 
     private AgentAppServiceImpl service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), AgentAppEntity.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -103,11 +116,42 @@ class AgentAppTenantIsolationTest {
                 () -> service.deleteApp(tenantAAppId));
         assertEquals(404, deleteEx.getCode());
 
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<LambdaQueryWrapper<AgentAppEntity>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(appMapper, atLeast(5)).selectOne(captor.capture());
+        for (LambdaQueryWrapper<AgentAppEntity> qw : captor.getAllValues()) {
+            qw.getSqlSegment();
+            assertTrue(qw.getParamNameValuePairs().containsValue("tenant-b"),
+                    "跨租户查询必须显式绑定当前用户租户 tenant-b，防止漏租户过滤");
+        }
+
         verify(appMapper, never()).updateById(any(AgentAppEntity.class));
         verify(appMapper, never()).delete(any());
         verify(versionMapper, never()).insert(any(AgentAppVersionEntity.class));
         verify(versionMapper, never()).delete(any());
         verify(grantMapper, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("停用反例：已停用（DISABLED）的 Agent 即使有已发布版本，运行期按 ID/Code 解析均必须返回 403")
+    void resolveRuntimeConfig_blocksDisabledAppByIdAndCode() {
+        UUID appId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        AgentAppEntity disabledApp = buildApp(appId, "tenant-a", "owner-a", VisibilityScope.TENANT, versionId);
+        disabledApp.setStatus(EnableStatus.DISABLED.name());
+
+        UserContextHolder.set(userContext("owner-a", "tenant-a", Set.of("ADMIN"), Set.of(), true));
+        when(appMapper.selectOne(any())).thenReturn(disabledApp);
+
+        BusinessException byIdEx = assertThrows(BusinessException.class,
+                () -> service.resolveRuntimeConfig(appId, "tenant-a", false));
+        assertEquals(403, byIdEx.getCode());
+
+        BusinessException byCodeEx = assertThrows(BusinessException.class,
+                () -> service.resolveRuntimeConfigByCode(disabledApp.getAppCode(), "tenant-a"));
+        assertEquals(403, byCodeEx.getCode());
+
+        verify(versionMapper, never()).selectById(any());
     }
 
     @Test

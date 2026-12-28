@@ -177,4 +177,61 @@ class JwtAuthGlobalFilterTest {
         assertEquals(true, InternalAuthSigner.defaultEnabled().verify(downstream.getHeaders()::getFirst));
         assertEquals("alice", forwarded.get().getAttribute(AccessLogGlobalFilter.ATTR_AUTH_USER));
     }
+
+    @Test
+    @DisplayName("安全对抗：即使白名单误配了内部路径，blocked-internal-paths 仍必须优先拦截返回 403")
+    void filter_blockedInternalPathTakesPrecedenceOverWhitelist() {
+        GatewayAuthProperties conflictProps = new GatewayAuthProperties();
+        conflictProps.setWhitelist(List.of("/api/v1/system/internal/**"));
+        conflictProps.setBlockedInternalPaths(List.of("/api/v1/system/internal/**"));
+        JwtAuthGlobalFilter strictFilter = new JwtAuthGlobalFilter(jwtVerifier, conflictProps);
+
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/system/internal/auth/user").build());
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+
+        strictFilter.filter(exchange, ex -> {
+            forwarded.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertNull(forwarded.get());
+        assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode());
+        verify(jwtVerifier, never()).verify(any());
+    }
+
+    @Test
+    @DisplayName("安全对抗：客户端在受控请求中伪造 X-Internal-Sig 与跨租户头时，必须被网关彻底覆写为合法签名")
+    void filter_overwritesClientSpoofedInternalSignatureAndTenantHeaders() {
+        long now = Instant.now().getEpochSecond();
+        JwtTokenUtil.JwtClaims claims = new JwtTokenUtil.JwtClaims(
+                "u-real", "real_user", "真实用户", "tenant-real",
+                List.of("USER"), List.of("sys:user:read"),
+                false, now, now + 3600,
+                "org-real", "ORG_REAL", DataScopeType.SELF.name(),
+                List.of("org-real")
+        );
+        when(jwtVerifier.verify("real-jwt")).thenReturn(Mono.just(claims));
+
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/system/users")
+                        .header(AuthHeaderConstants.AUTHORIZATION, "Bearer real-jwt")
+                        .header(AuthHeaderConstants.HEADER_USER_ID, "spoofed-root")
+                        .header(AuthHeaderConstants.HEADER_TENANT_ID, "spoofed-tenant")
+                        .header(AuthHeaderConstants.HEADER_INTERNAL_TS, "1000000000")
+                        .header(AuthHeaderConstants.HEADER_INTERNAL_SIG, "forged-sig")
+                        .build());
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+
+        filter.filter(exchange, ex -> {
+            forwarded.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertNotNull(forwarded.get());
+        ServerHttpRequest downstream = forwarded.get().getRequest();
+        assertEquals("u-real", downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_USER_ID));
+        assertEquals("tenant-real", downstream.getHeaders().getFirst(AuthHeaderConstants.HEADER_TENANT_ID));
+        assertEquals(true, InternalAuthSigner.defaultEnabled().verify(downstream.getHeaders()::getFirst));
+    }
 }

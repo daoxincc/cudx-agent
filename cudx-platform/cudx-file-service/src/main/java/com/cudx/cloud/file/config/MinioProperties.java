@@ -20,7 +20,7 @@ public class MinioProperties {
     /**
      * 面向浏览器签发预签名 URL 的外部访问地址；未配置时默认与 {@link #endpoint} 一致。
      */
-    private String publicEndpoint = "http://localhost:9000";
+    private String publicEndpoint = "";
 
     /**
      * MinIO 访问账号（Access Key）。

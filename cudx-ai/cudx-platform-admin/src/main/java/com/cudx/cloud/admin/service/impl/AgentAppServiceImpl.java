@@ -419,6 +419,9 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
         AgentAppEntity app = requireApp(appId, tenantId.trim());
         assertCallerCanAccessApp(app, useDraft);
+        if (!useDraft && !EnableStatus.ACTIVE.name().equalsIgnoreCase(app.getStatus())) {
+            throw BusinessException.forbidden("该 Agent 应用已停用，无法运行");
+        }
         AgentAppVersionEntity version = null;
         if (useDraft) {
             version = versionMapper.selectOne(new LambdaQueryWrapper<AgentAppVersionEntity>()
@@ -451,6 +454,9 @@ public class AgentAppServiceImpl implements AgentAppService {
             throw BusinessException.notFound("Agent 应用不存在：" + appCode);
         }
         assertCallerCanAccessApp(app, false);
+        if (!EnableStatus.ACTIVE.name().equalsIgnoreCase(app.getStatus())) {
+            throw BusinessException.forbidden("该 Agent 应用已停用，无法运行：" + appCode);
+        }
         if (app.getPublishedVersionId() == null) {
             throw BusinessException.notFound("该 Agent 应用尚未发布可用版本：" + appCode);
         }

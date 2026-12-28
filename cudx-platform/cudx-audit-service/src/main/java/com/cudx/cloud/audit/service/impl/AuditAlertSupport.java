@@ -189,7 +189,7 @@ public class AuditAlertSupport {
 
             // 2. 单次会话 Token 异常飙升告警
             if (hasText(event.getSessionId()) && event.getTotalTokens() != null && event.getTotalTokens() > 0) {
-                Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getSessionId());
+                Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getTenantId(), event.getSessionId());
                 if (sessionTokens != null && sessionTokens >= tokenSpikeThreshold) {
                     OffsetDateTime recent = OffsetDateTime.now().minusHours(1);
                     createAlertIfAbsent(new AlertCommand("TOKEN_SPIKE", AuditRiskLevel.MEDIUM.name(),
