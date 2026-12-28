@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatApi, streamChat, type ChatSession } from '@/api/chat'
@@ -36,6 +37,7 @@ const props = withDefaults(
   }
 )
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const chatDrawerStore = useChatDrawerStore()
@@ -116,20 +118,48 @@ function resolvePreferredChatModelId(): string | null {
   return defaultModel?.id ?? list[0].id
 }
 
-function handleAgentAppChange(appId: string | null) {
-  selectedAgentAppId.value = appId || null
-  const app = workspaceApps.value.find((a) => a.id === appId)
-  if (!app) return
-  if (app.modelDefinitionId && chatModels.value.some((m) => m.id === app.modelDefinitionId)) {
-    selectedModelId.value = app.modelDefinitionId
+async function handleAgentAppChange(appId: string | null) {
+  const normalizedAppId = appId || null
+  selectedAgentAppId.value = normalizedAppId
+  const app = normalizedAppId ? workspaceApps.value.find((a) => a.id === normalizedAppId) : undefined
+
+  let syncedModelId: string | null = null
+  if (app) {
+    if (app.modelDefinitionId && chatModels.value.some((m) => m.id === app.modelDefinitionId)) {
+      selectedModelId.value = app.modelDefinitionId
+      syncedModelId = app.modelDefinitionId
+    }
+    selectedKbIds.value = app.kbIds && app.kbIds.length > 0 ? [...app.kbIds] : []
+    enableWebSearch.value = Boolean(app.webSearchEnabled)
+    // 已切换至 Agent 应用：{name}
+    ElMessage.success(t('agent.chat.switchedAgentApp', { name: app.name }))
+  } else {
+    selectedKbIds.value = []
+    enableWebSearch.value = false
+    // 已切换为通用助手
+    ElMessage.info(t('agent.chat.switchedGeneralAssistant'))
   }
-  if (app.kbIds && app.kbIds.length > 0) {
-    selectedKbIds.value = [...app.kbIds]
+
+  if (currentSessionId.value) {
+    const target = sessions.value.find((s) => s.id === currentSessionId.value)
+    if (target) {
+      target.agent_app_id = normalizedAppId
+      if (syncedModelId) {
+        target.model_definition_id = syncedModelId
+      }
+    }
+    try {
+      await chatApi.updateSessionAgent(currentSessionId.value, normalizedAppId)
+      if (syncedModelId) {
+        await chatApi.updateSessionModel(currentSessionId.value, syncedModelId).catch((err: unknown) => {
+          logWarn('AgentChat', '切换 Agent 后同步会话默认模型失败', err)
+        })
+      }
+    } catch (err: unknown) {
+      // 同步会话绑定 Agent 失败
+      showApiError(err, t('agent.chat.sessionAgentUpdateFailed'))
+    }
   }
-  if (typeof app.webSearchEnabled === 'boolean') {
-    enableWebSearch.value = app.webSearchEnabled
-  }
-  ElMessage.success(`已切换至 Agent 应用：${app.name}`)
 }
 
 async function handleModelChange(modelId: string | null) {
@@ -180,6 +210,27 @@ async function selectSession(id: string) {
     targetSession?.completion_tokens,
     targetSession?.cached_tokens
   )
+
+  // 还原会话绑定的 Agent 应用及其关联配置
+  if (targetSession?.agent_app_id) {
+    const boundApp = workspaceApps.value.find((a) => a.id === targetSession.agent_app_id)
+    if (boundApp) {
+      selectedAgentAppId.value = boundApp.id
+      selectedKbIds.value = boundApp.kbIds && boundApp.kbIds.length > 0 ? [...boundApp.kbIds] : []
+      enableWebSearch.value = Boolean(boundApp.webSearchEnabled)
+    } else {
+      selectedAgentAppId.value = null
+      selectedKbIds.value = []
+      enableWebSearch.value = false
+      // 该会话原绑定的 Agent 应用已不可用，已切换为通用助手
+      ElMessage.info(t('agent.chat.sessionAgentUnavailable'))
+    }
+  } else {
+    selectedAgentAppId.value = null
+    selectedKbIds.value = []
+    enableWebSearch.value = false
+  }
+
   if (targetSession?.model_definition_id) {
     if (chatModels.value.some((m) => m.id === targetSession.model_definition_id)) {
       selectedModelId.value = targetSession.model_definition_id
@@ -187,8 +238,15 @@ async function selectSession(id: string) {
       selectedModelId.value = resolvePreferredChatModelId()
       ElMessage.info('该会话原绑定模型已不可用，已切换至默认对话模型')
     }
-  } else if (!selectedModelId.value) {
-    selectedModelId.value = resolvePreferredChatModelId()
+  } else {
+    const boundApp = selectedAgentAppId.value
+      ? workspaceApps.value.find((a) => a.id === selectedAgentAppId.value)
+      : undefined
+    if (boundApp?.modelDefinitionId && chatModels.value.some((m) => m.id === boundApp.modelDefinitionId)) {
+      selectedModelId.value = boundApp.modelDefinitionId
+    } else if (!selectedModelId.value) {
+      selectedModelId.value = resolvePreferredChatModelId()
+    }
   }
   const list = await chatApi.listMessages(id)
   messages.value = list.map((m: Record<string, any>) => {
@@ -602,6 +660,7 @@ onBeforeUnmount(() => {
       v-show="!embedded || sessionPanelVisible"
       :sessions="sessions"
       :current-session-id="currentSessionId"
+      :workspace-apps="workspaceApps"
       :embedded="embedded"
       @create="createNewSession"
       @select="selectSession"

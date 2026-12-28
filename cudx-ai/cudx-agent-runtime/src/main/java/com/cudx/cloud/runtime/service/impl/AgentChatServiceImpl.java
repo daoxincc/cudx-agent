@@ -1000,6 +1000,9 @@ public class AgentChatServiceImpl implements AgentChatService {
             if (req.modelId() != null) {
                 sessionService.updateSessionModel(req.sessionId(), req.modelId());
             }
+            if (req.agentAppId() != null) {
+                sessionService.updateSessionAgentApp(req.sessionId(), req.agentAppId());
+            }
             return req.sessionId();
         }
         return sessionService.createSession(
@@ -1040,12 +1043,16 @@ public class AgentChatServiceImpl implements AgentChatService {
      * @return Agent 应用配置，未指定或加载失败时返回 {@code null}
      */
     private AgentAppRuntimeConfig loadAgentAppConfig(ChatRunContext ctx) {
-        if (ctx.req().agentAppId() == null) {
+        UUID effectiveAppId = ctx.req().agentAppId();
+        if (effectiveAppId == null && ctx.sessionId() != null) {
+            effectiveAppId = sessionService.getSessionAgentAppIdInternal(ctx.sessionId());
+        }
+        if (effectiveAppId == null) {
             return null;
         }
         try {
             R<AgentAppRuntimeConfig> appResp = agentAppInternalClient.getRuntimeConfig(
-                    ctx.req().agentAppId(), ctx.tenantId(), false);
+                    effectiveAppId, ctx.tenantId(), false);
             if (appResp != null && appResp.data() != null) {
                 AgentAppRuntimeConfig appConfig = appResp.data();
                 ctx.emitThoughtStep().accept(Map.of(
@@ -1058,7 +1065,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             }
         } catch (Exception appEx) {
             log.warn("加载 Agent 应用配置失败，将回退默认助手模式: appId={}, reason={}",
-                    ctx.req().agentAppId(), appEx.getMessage());
+                    effectiveAppId, appEx.getMessage());
         }
         return null;
     }

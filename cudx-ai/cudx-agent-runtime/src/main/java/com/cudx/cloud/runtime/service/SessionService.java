@@ -95,6 +95,22 @@ public interface SessionService {
     void updateSessionModel(UUID sessionId, UUID modelDefinitionId);
 
     /**
+     * 更新指定会话绑定的 Agent 应用（传入 {@code null} 表示解绑并切回通用助手）。
+     *
+     * @param sessionId  会话 ID
+     * @param agentAppId 新的 Agent 应用 ID（可为 null）
+     */
+    void updateSessionAgentApp(UUID sessionId, UUID agentAppId);
+
+    /**
+     * 查询指定会话当前绑定的 Agent 应用 ID（内部回调使用，调用前需已完成会话归属校验）。
+     *
+     * @param sessionId 会话 ID
+     * @return 绑定的 Agent 应用 ID，未绑定时返回 {@code null}
+     */
+    UUID getSessionAgentAppIdInternal(UUID sessionId);
+
+    /**
      * 重命名指定会话。
      *
      * @param sessionId 会话 ID

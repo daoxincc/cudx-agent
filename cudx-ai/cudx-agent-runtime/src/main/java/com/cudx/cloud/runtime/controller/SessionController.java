@@ -46,6 +46,9 @@ public class SessionController {
     /** 更新会话绑定模型请求体 */
     public record UpdateSessionModelRequest(UUID modelId) {}
 
+    /** 更新会话绑定 Agent 应用请求体 */
+    public record UpdateSessionAgentRequest(UUID agentAppId) {}
+
     /** 更新会话属性（重命名 / 置顶）请求体 */
     public record UpdateSessionRequest(String title, Boolean pinned) {}
 
@@ -86,6 +89,15 @@ public class SessionController {
     @PatchMapping("/{id}/model")
     public R<Void> updateSessionModel(@PathVariable("id") UUID id, @RequestBody UpdateSessionModelRequest req) {
         sessionService.updateSessionModel(id, req.modelId());
+        return R.ok();
+    }
+
+    /** 更新指定会话绑定的 Agent 应用（agentAppId 为 null 表示切回通用助手） */
+    @Operation(summary = "切换会话绑定 Agent 应用")
+    @PatchMapping("/{id}/agent")
+    public R<Void> updateSessionAgent(@PathVariable("id") UUID id,
+                                      @RequestBody(required = false) UpdateSessionAgentRequest req) {
+        sessionService.updateSessionAgentApp(id, req != null ? req.agentAppId() : null);
         return R.ok();
     }
 

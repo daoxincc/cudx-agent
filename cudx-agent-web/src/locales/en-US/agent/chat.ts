@@ -39,5 +39,9 @@ export default {
   createMemoryTitle: 'Add Long-Term Memory',
   memoryCategory: 'Category',
   memoryContent: 'Memory Content',
-  memoryContentPlaceholder: 'e.g., Prefer Java 21 examples and comparison tables for technical proposals'
+  memoryContentPlaceholder: 'e.g., Prefer Java 21 examples and comparison tables for technical proposals',
+  switchedAgentApp: 'Switched to Agent App: {name}',
+  switchedGeneralAssistant: 'Switched to General Assistant',
+  sessionAgentUnavailable: 'The Agent App bound to this session is no longer available; switched to General Assistant',
+  sessionAgentUpdateFailed: 'Failed to update bound Agent App for this session'
 } as const

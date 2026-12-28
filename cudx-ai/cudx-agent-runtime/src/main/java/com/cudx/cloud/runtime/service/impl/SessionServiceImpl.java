@@ -182,6 +182,39 @@ public class SessionServiceImpl implements SessionService {
     }
 
     /**
+     * 更新指定会话绑定的 Agent 应用 ID（强校验当前用户归属，允许传 {@code null} 切回通用助手）。
+     *
+     * @param sessionId  会话 ID
+     * @param agentAppId 新绑定的 Agent 应用 ID（可为 null）
+     */
+    @Override
+    public void updateSessionAgentApp(UUID sessionId, UUID agentAppId) {
+        UserContext ctx = requireUser();
+        requireOwnedSession(sessionId, ctx);
+        sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()
+                .eq(ChatSessionEntity::getId, sessionId)
+                .eq(ChatSessionEntity::getTenantId, ctx.tenantId())
+                .eq(ChatSessionEntity::getUserId, ctx.userId())
+                .set(ChatSessionEntity::getAgentAppId, agentAppId)
+                .set(ChatSessionEntity::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    /**
+     * 查询指定会话当前绑定的 Agent 应用 ID（内部回调使用，调用前需已完成会话归属校验）。
+     *
+     * @param sessionId 会话 ID
+     * @return 绑定的 Agent 应用 ID，未绑定时返回 {@code null}
+     */
+    @Override
+    public UUID getSessionAgentAppIdInternal(UUID sessionId) {
+        if (sessionId == null) {
+            return null;
+        }
+        ChatSessionEntity session = sessionMapper.selectById(sessionId);
+        return session != null ? session.getAgentAppId() : null;
+    }
+
+    /**
      * 重命名指定会话（强校验当前用户归属）。
      *
      * @param sessionId 会话 ID

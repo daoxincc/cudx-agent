@@ -24,7 +24,7 @@ public interface ChatSessionMapper extends BaseMapper<ChatSessionEntity> {
      */
     @Select("""
             <script>
-            SELECT s.id, s.org_id, s.user_id, s.title, s.model_definition_id, s.web_search_enabled,
+            SELECT s.id, s.org_id, s.user_id, s.title, s.agent_app_id, s.model_definition_id, s.web_search_enabled,
                    s.is_pinned, s.pinned_at, s.created_at, s.updated_at,
                    COALESCE((SELECT SUM((m.token_usage->>'promptTokens')::bigint)
                              FROM agent_runtime.chat_message m

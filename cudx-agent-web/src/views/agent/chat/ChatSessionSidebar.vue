@@ -1,14 +1,30 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { AgentAppItem } from '@/api/agentApp'
 import type { ChatSession } from '@/api/chat'
 
 const { t } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   sessions: ChatSession[]
   currentSessionId: string | null
+  workspaceApps?: AgentAppItem[]
   embedded?: boolean
 }>()
+
+const appNameMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const app of props.workspaceApps || []) {
+    map.set(app.id, app.name)
+  }
+  return map
+})
+
+function resolveSessionAgentName(session: ChatSession): string | null {
+  if (!session.agent_app_id) return null
+  return appNameMap.value.get(session.agent_app_id) || null
+}
 
 const emit = defineEmits<{
   create: []
@@ -28,11 +44,20 @@ const emit = defineEmits<{
       :class="{ active: s.id === currentSessionId, pinned: s.is_pinned }"
       @click="emit('select', s.id)"
     >
-      <span class="session-title" :title="s.title">
-        <!-- 已置顶 -->
-        <span v-if="s.is_pinned" class="pin-mark" :title="t('pages.agent.chatPinnedMark')">📌</span>
-        {{ s.title }}
-      </span>
+      <div class="session-main">
+        <span class="session-title" :title="s.title">
+          <!-- 已置顶 -->
+          <span v-if="s.is_pinned" class="pin-mark" :title="t('pages.agent.chatPinnedMark')">📌</span>
+          {{ s.title }}
+        </span>
+        <span
+          v-if="resolveSessionAgentName(s)"
+          class="session-agent-badge"
+          :title="resolveSessionAgentName(s) || ''"
+        >
+          {{ resolveSessionAgentName(s) }}
+        </span>
+      </div>
       <el-dropdown trigger="click" @command="(cmd: 'pin' | 'rename' | 'delete') => emit('action', cmd, s)">
         <span class="session-more" @click.stop>⋯</span>
         <template #dropdown>
@@ -100,9 +125,29 @@ const emit = defineEmits<{
   font-weight: 500;
 }
 
-.session-title {
+.session-main {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.session-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-agent-badge {
+  align-self: flex-start;
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

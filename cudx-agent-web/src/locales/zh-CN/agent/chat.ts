@@ -39,5 +39,9 @@ export default {
   createMemoryTitle: '新增长期记忆',
   memoryCategory: '类别',
   memoryContent: '记忆内容',
-  memoryContentPlaceholder: '如：回答技术方案时请优先使用 Java 21 与表格对比'
+  memoryContentPlaceholder: '如：回答技术方案时请优先使用 Java 21 与表格对比',
+  switchedAgentApp: '已切换至 Agent 应用：{name}',
+  switchedGeneralAssistant: '已切换为通用助手',
+  sessionAgentUnavailable: '该会话原绑定的 Agent 应用已不可用，已切换为通用助手',
+  sessionAgentUpdateFailed: '同步会话绑定 Agent 失败'
 } as const

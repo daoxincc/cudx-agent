@@ -3,6 +3,7 @@ import { ApiError, buildAuthHeaders, executeFetch, handleApiError, request, thro
 export interface ChatSession {
   id: string
   title: string
+  agent_app_id?: string | null
   model_definition_id?: string
   is_pinned?: boolean
   pinned_at?: string | null
@@ -33,6 +34,8 @@ export const chatApi = {
     request<void>(`/api/v1/sessions/${sessionId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   updateSessionModel: (sessionId: string, modelId: string) =>
     request<void>(`/api/v1/sessions/${sessionId}/model`, { method: 'PATCH', body: JSON.stringify({ modelId }) }),
+  updateSessionAgent: (sessionId: string, agentAppId: string | null) =>
+    request<void>(`/api/v1/sessions/${sessionId}/agent`, { method: 'PATCH', body: JSON.stringify({ agentAppId }) }),
   deleteSession: (id: string) => request<void>(`/api/v1/sessions/${id}`, { method: 'DELETE' }),
   listMessages: (sessionId: string) => request<any[]>(`/api/v1/sessions/${sessionId}/messages`),
   cancelRun: (runId: string) => request<void>(`/api/v1/chat/${runId}/cancel`, { method: 'POST' }),
