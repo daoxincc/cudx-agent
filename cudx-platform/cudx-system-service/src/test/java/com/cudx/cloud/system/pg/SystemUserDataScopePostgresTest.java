@@ -247,12 +247,13 @@ class SystemUserDataScopePostgresTest {
                 );
 
                 CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
-                    id         UUID        PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id  VARCHAR(64) NOT NULL DEFAULT 'default',
-                    role_code  VARCHAR(64) NOT NULL,
+                    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    role_code  VARCHAR(64)  NOT NULL,
                     skill_name VARCHAR(128) NOT NULL,
-                    created_by VARCHAR(64)  NOT NULL DEFAULT '',
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    granted_by VARCHAR(64)  NOT NULL DEFAULT 'system',
+                    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    UNIQUE (tenant_id, role_code, skill_name)
                 );
 
                 CREATE TABLE IF NOT EXISTS system_admin.sys_user_assignment (
