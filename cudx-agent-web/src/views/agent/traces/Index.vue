@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { DataAnalysis, Refresh, Search, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
@@ -22,6 +23,7 @@ import {
 defineOptions({ name: 'AgentTracesView' })
 
 const { t } = useI18n()
+const route = useRoute()
 const tableRef = ref<{ reload: (resetPage?: boolean) => void } | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof TraceDetailDrawer> | null>(null)
 
@@ -40,8 +42,33 @@ const query = reactive<TraceRunQueryParams>({
   minDurationMs: undefined,
   hasError: false,
   hasHitl: false,
-  keyword: ''
+  keyword:
+    typeof route.query.runId === 'string'
+      ? route.query.runId
+      : typeof route.query.traceId === 'string'
+        ? route.query.traceId
+        : ''
 })
+
+function syncRouteTraceTarget() {
+  const runId = typeof route.query.runId === 'string' ? route.query.runId.trim() : ''
+  const traceId = typeof route.query.traceId === 'string' ? route.query.traceId.trim() : ''
+  const nextKw = runId || traceId
+  if (nextKw && query.keyword !== nextKw) {
+    query.keyword = nextKw
+    tableRef.value?.reload(true)
+  }
+  if (runId) {
+    detailDrawerRef.value?.open(runId)
+  }
+}
+
+watch(
+  () => [route.query.runId, route.query.traceId],
+  () => {
+    syncRouteTraceTarget()
+  }
+)
 
 async function loadMetrics() {
   metricsLoading.value = true
@@ -113,6 +140,7 @@ function formatMs(val?: number | null): string {
 
 onMounted(() => {
   loadMetrics()
+  syncRouteTraceTarget()
 })
 </script>
 
