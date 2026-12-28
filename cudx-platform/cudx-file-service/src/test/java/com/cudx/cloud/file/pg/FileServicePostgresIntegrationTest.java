@@ -1,0 +1,215 @@
+package com.cudx.cloud.file.pg;
+
+import com.cudx.cloud.api.file.dto.FileObjectVO;
+import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.file.config.MinioProperties;
+import com.cudx.cloud.file.dto.FileQuery;
+import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.mapper.FileBizRelationMapper;
+import com.cudx.cloud.file.mapper.FileObjectMapper;
+import com.cudx.cloud.file.service.impl.FileStorageServiceImpl;
+import io.minio.MinioClient;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.time.OffsetDateTime;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+
+/**
+ * 文件存储服务真实 PostgreSQL 18 集成测试：
+ * 1. 验证 {@link FileStorageServiceImpl#pageFiles(FilePageQuery)} 在双租户 + 双组织（{@code ORG} / {@code SELF}）下的真实 SQL 过滤；
+ * 2. 验证公开端点访问 {@code PRIVATE} 文件必须拒绝，以及跨租户访问文件元数据必须拦截。
+ */
+@ExtendWith(FilePostgresEnvAvailableCondition.class)
+@SpringBootTest(
+        classes = FilePgTestApplication.class,
+        properties = {
+                "spring.main.web-application-type=none",
+                "spring.cloud.nacos.config.enabled=false",
+                "spring.cloud.nacos.discovery.enabled=false"
+        }
+)
+class FileServicePostgresIntegrationTest {
+
+    private static final String TENANT_A = "tc_file_pg_a";
+    private static final String TENANT_B = "tc_file_pg_b";
+
+    private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
+    private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
+    private static final String EXTERNAL_PASS = System.getProperty("cudx.pg.test.password", "cudx123456");
+
+    private static PostgreSQLContainer pgContainer;
+
+    @Autowired
+    private FileObjectMapper fileObjectMapper;
+
+    @Autowired
+    private FileBizRelationMapper fileBizRelationMapper;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private FileStorageServiceImpl fileStorageService;
+
+    static boolean isDatabaseAvailable() {
+        if (!EXTERNAL_URL.isBlank()) {
+            return true;
+        }
+        try {
+            return DockerClientFactory.instance().isDockerAvailable();
+        } catch (Throwable ex) {
+            return false;
+        }
+    }
+
+    @DynamicPropertySource
+    static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
+        if (!EXTERNAL_URL.isBlank()) {
+            registry.add("spring.datasource.url", () -> EXTERNAL_URL);
+            registry.add("spring.datasource.username", () -> EXTERNAL_USER);
+            registry.add("spring.datasource.password", () -> EXTERNAL_PASS);
+            registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+            return;
+        }
+        if (pgContainer == null) {
+            pgContainer = new PostgreSQLContainer("postgres:18-alpine")
+                    .withDatabaseName("cudx_file_pg_it")
+                    .withUsername("cudx")
+                    .withPassword("cudx123456");
+            pgContainer.start();
+        }
+        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
+        registry.add("spring.datasource.username", pgContainer::getUsername);
+        registry.add("spring.datasource.password", pgContainer::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    @BeforeEach
+    void setUp() {
+        UserContextHolder.clear();
+        cleanTestData();
+        fileStorageService = new FileStorageServiceImpl(
+                mock(MinioClient.class),
+                mock(MinioClient.class),
+                new MinioProperties(),
+                fileObjectMapper,
+                fileBizRelationMapper
+        );
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
+        cleanTestData();
+    }
+
+    @Test
+    @DisplayName("真实 DB：pageFiles 在双租户 + 双组织（ORG / SELF）下严格执行真实 SQL 数据权限隔离")
+    void pageFiles_enforcesTenantAndOrgAndSelfDataScope() {
+        UUID orgA = UuidV7Util.nextId();
+        UUID orgB = UuidV7Util.nextId();
+
+        UUID fOrgAAlice = insertFile(TENANT_A, orgA, "u-alice", "PRIVATE", false);
+        UUID fOrgABob = insertFile(TENANT_A, orgA, "u-bob", "PRIVATE", false);
+        insertFile(TENANT_A, orgA, "u-alice", "PRIVATE", true); // 软删文件不应出现
+        insertFile(TENANT_A, orgB, "u-charlie", "PRIVATE", false);
+        insertFile(TENANT_B, orgA, "u-alice", "PRIVATE", false);
+
+        // ORG 范围管理员（仅可见 orgA）：看到租户 A + orgA 未删除的 2 条
+        UserContextHolder.set(new UserContext(
+                "u-mgr-a", "mgr_a", TENANT_A,
+                Set.of("ORG_ADMIN"), Set.of("file:object:list"), false,
+                orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
+        ));
+        FileQuery query = new FileQuery();
+        query.setPage(1);
+        query.setPageSize(20);
+
+        PageResult<FileObjectVO> orgPage = fileStorageService.pageFiles(query);
+        assertEquals(2L, orgPage.total());
+        assertEquals(Set.of(fOrgAAlice, fOrgABob),
+                orgPage.records().stream().map(FileObjectVO::id).collect(java.util.stream.Collectors.toSet()));
+
+        // SELF 用户 alice（激活 orgA）：只看到本人上传的 1 条
+        UserContextHolder.set(new UserContext(
+                "u-alice", "alice", TENANT_A,
+                Set.of("USER"), Set.of("file:object:list"), false,
+                orgA.toString(), "ORG_A", DataScopeType.SELF, Set.of(orgA.toString())
+        ));
+        PageResult<FileObjectVO> selfPage = fileStorageService.pageFiles(query);
+        assertEquals(1L, selfPage.total());
+        assertEquals(fOrgAAlice, selfPage.records().get(0).id());
+    }
+
+    @Test
+    @DisplayName("真实 DB：公开下载接口拒绝 PRIVATE 文件，跨租户查询文件详情必须拦截")
+    void publicEndpointBlocksPrivateFileAndCrossTenantAccessDenied() {
+        UUID orgA = UuidV7Util.nextId();
+        UUID privateFileId = insertFile(TENANT_A, orgA, "u-alice", "PRIVATE", false);
+
+        // 公开端点访问 PRIVATE 文件必须返回 404（同时防止存在性探测）
+        BusinessException pubEx = assertThrows(BusinessException.class,
+                () -> fileStorageService.downloadPublicStream(privateFileId));
+        assertEquals(404, pubEx.getCode());
+
+        // 租户 B 管理员尝试获取租户 A 文件元数据必须被拒绝（404）
+        UserContextHolder.set(new UserContext(
+                "u-admin-b", "admin_b", TENANT_B,
+                Set.of("ADMIN"), Set.of("file:object:read"), true,
+                null, null, DataScopeType.ALL, Set.of()
+        ));
+        BusinessException crossTenantEx = assertThrows(BusinessException.class,
+                () -> fileStorageService.getFile(privateFileId));
+        assertEquals(404, crossTenantEx.getCode());
+    }
+
+    private UUID insertFile(String tenantId, UUID orgId, String uploaderId, String accessLevel, boolean deleted) {
+        UUID id = UuidV7Util.nextId();
+        FileObjectEntity e = new FileObjectEntity();
+        e.setId(id);
+        e.setTenantId(tenantId);
+        e.setOrgId(orgId);
+        e.setBucketName("cudx-files");
+        e.setObjectKey("it/" + tenantId + "/" + id + ".txt");
+        e.setOriginalName("doc-" + id.toString().substring(0, 6) + ".txt");
+        e.setExtension("txt");
+        e.setContentType("text/plain");
+        e.setSizeBytes(128L);
+        e.setSha256("sha-" + id);
+        e.setBizType("GENERAL");
+        e.setAccessLevel(accessLevel);
+        e.setUploadStatus("READY");
+        e.setUploaderId(uploaderId);
+        e.setUploaderName(uploaderId);
+        e.setDeleted(deleted);
+        e.setCreatedAt(OffsetDateTime.now());
+        e.setUpdatedAt(OffsetDateTime.now());
+        fileObjectMapper.insert(e);
+        return id;
+    }
+
+    private void cleanTestData() {
+        jdbcTemplate.update("DELETE FROM file_storage.file_biz_relation WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+        jdbcTemplate.update("DELETE FROM file_storage.file_object WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+    }
+}
