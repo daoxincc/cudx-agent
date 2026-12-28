@@ -408,11 +408,11 @@ const { t } = useI18n()
 </style>
 
 <style>
-.biz-chat-drawer .el-drawer__header {
+.biz-chat-drawer > .el-drawer__header {
   padding: 12px 16px;
 }
 
-.biz-chat-drawer .el-drawer__body {
+.biz-chat-drawer > .el-drawer__body {
   padding: 0 !important;
   display: flex;
   flex-direction: column;

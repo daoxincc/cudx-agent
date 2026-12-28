@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
+import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { memoryApi, type LongTermMemoryItem } from '@/api/memory'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
@@ -30,7 +30,7 @@ async function loadMemories() {
   loading.value = true
   try {
     memories.value = await memoryApi.listMyMemories(categoryFilter.value || undefined, keyword.value.trim() || undefined)
-  } catch (err: any) {
+  } catch (err: unknown) {
     // 加载长期记忆失败
     showApiError(err, t('agent.chat.memoryLoadFailed'))
   } finally {
@@ -76,7 +76,7 @@ async function handleSave() {
     }
     editVisible.value = false
     await loadMemories()
-  } catch (err: any) {
+  } catch (err: unknown) {
     // 保存记忆失败
     showApiError(err, t('agent.chat.memorySaveFailed'))
   }
@@ -90,7 +90,7 @@ async function handleDelete(row: LongTermMemoryItem) {
     // 记忆已删除
     ElMessage.success(t('agent.chat.memoryDeletedSuccess'))
     await loadMemories()
-  } catch (err: any) {
+  } catch (err: unknown) {
     // 删除记忆失败
     if (err !== 'cancel') showApiError(err, t('agent.chat.memoryDeleteFailed'))
   }
@@ -101,23 +101,23 @@ defineExpose({ open })
 
 <template>
   <!-- 我的长期记忆（透明可控） -->
-  <CudxDrawer v-model="visible" :title="t('agent.chat.memoryDrawerTitle')" size="560px">
+  <CudxDrawer v-model="visible" :title="t('agent.chat.memoryDrawerTitle')" size="560px" append-to-body>
     <div class="memory-toolbar">
       <!-- 全部类别 -->
       <BizDictSelect
         v-model="categoryFilter"
         code="ai_memory_type"
         :placeholder="t('agent.chat.allCategories')"
-        size="small"
-        style="width: 120px"
+        class="memory-category-select"
         @change="loadMemories"
       />
       <!-- 搜索记忆内容 -->
       <el-input
         v-model="keyword"
         clearable
+        :prefix-icon="Search"
         :placeholder="t('agent.chat.searchMemoryPlaceholder')"
-        style="flex: 1"
+        class="memory-search-input"
         @keyup.enter="loadMemories"
         @clear="loadMemories"
       />
@@ -146,11 +146,21 @@ defineExpose({ open })
     </div>
 
     <!-- 编辑长期记忆 / 新增长期记忆 -->
-    <CudxDialog v-model="editVisible" :title="editingId ? t('agent.chat.editMemoryTitle') : t('agent.chat.createMemoryTitle')" width="460px">
+    <CudxDialog
+      v-model="editVisible"
+      :title="editingId ? t('agent.chat.editMemoryTitle') : t('agent.chat.createMemoryTitle')"
+      width="460px"
+      append-to-body
+    >
       <el-form :model="form" label-width="100px">
         <!-- 类别 -->
         <el-form-item :label="t('agent.chat.memoryCategory')">
-          <BizDictSelect v-model="form.category" code="ai_memory_type" :clearable="false" />
+          <BizDictSelect
+            v-model="form.category"
+            code="ai_memory_type"
+            :clearable="false"
+            style="width: 100%"
+          />
         </el-form-item>
         <!-- 记忆内容 -->
         <el-form-item :label="t('agent.chat.memoryContent')" required>
@@ -171,8 +181,16 @@ defineExpose({ open })
 <style scoped>
 .memory-toolbar {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+}
+.memory-category-select {
+  flex: 0 0 132px;
+}
+.memory-search-input {
+  flex: 1;
+  min-width: 0;
 }
 .memory-list {
   display: flex;
@@ -180,15 +198,20 @@ defineExpose({ open })
   gap: 10px;
 }
 .memory-card {
+  background: var(--el-bg-color-overlay);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 12px 14px;
+  transition: border-color 0.2s ease;
+}
+.memory-card:hover {
+  border-color: var(--el-border-color);
 }
 .memory-card-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .memory-meta {
   font-size: 12px;
@@ -196,10 +219,16 @@ defineExpose({ open })
 }
 .memory-ops {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .memory-content {
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.6;
+  color: var(--el-text-color-primary);
   white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>
