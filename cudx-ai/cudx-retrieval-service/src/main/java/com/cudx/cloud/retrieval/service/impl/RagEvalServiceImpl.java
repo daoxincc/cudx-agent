@@ -25,6 +25,7 @@ import com.cudx.cloud.retrieval.entity.RagEvalResultEntity;
 import com.cudx.cloud.retrieval.entity.RagEvalRunEntity;
 import com.cudx.cloud.retrieval.enums.EvalErrorType;
 import com.cudx.cloud.retrieval.enums.EvalRunStatus;
+import com.cudx.cloud.retrieval.enums.RetrievalErrorCode;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
 import com.cudx.cloud.retrieval.mapper.RagEvalDatasetMapper;
 import com.cudx.cloud.retrieval.mapper.RagEvalQueryMapper;
@@ -150,7 +151,8 @@ public class RagEvalServiceImpl implements RagEvalService {
     public Map<String, Object> createDataset(RagEvalRequests.SaveDatasetRequest req) {
         UserContext user = requireUser();
         if (req == null || req.kbId() == null || !hasText(req.name())) {
-            throw new BusinessException(400, "评测集名称与关联知识库不能为空");
+            // 评测集名称与关联知识库不能为空
+            throw BusinessException.of(RetrievalErrorCode.EVAL_DATASET_NAME_AND_KB_REQUIRED);
         }
         KnowledgeBaseEntity kb = requireKb(user.tenantId(), req.kbId());
 
@@ -227,7 +229,8 @@ public class RagEvalServiceImpl implements RagEvalService {
         UserContext user = requireUser();
         RagEvalDatasetEntity dataset = requireDataset(user.tenantId(), datasetId);
         if (req == null || req.items() == null || req.items().isEmpty()) {
-            throw new BusinessException(400, "导入列表不能为空");
+            // 导入列表不能为空
+            throw BusinessException.of(RetrievalErrorCode.EVAL_IMPORT_ITEMS_REQUIRED);
         }
         if (Boolean.TRUE.equals(req.replaceExisting())) {
             queryMapper.delete(new LambdaQueryWrapper<RagEvalQueryEntity>()
@@ -314,7 +317,8 @@ public class RagEvalServiceImpl implements RagEvalService {
     public Map<String, Object> startRun(RagEvalRequests.StartEvalRunRequest req) {
         UserContext user = requireUser();
         if (req == null || req.datasetId() == null) {
-            throw new BusinessException(400, "请选择评测集");
+            // 请选择评测集
+            throw BusinessException.of(RetrievalErrorCode.EVAL_DATASET_REQUIRED);
         }
         // 获取评测集共享锁，与 deleteDataset 的排他锁互斥，防止删除期间创建孤立实验
         runMapper.lockDatasetShared(req.datasetId());
@@ -327,7 +331,8 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalQueryEntity::getDatasetId, dataset.getId())
                 .orderByAsc(RagEvalQueryEntity::getCreatedAt));
         if (queries.isEmpty()) {
-            throw new BusinessException(400, "当前评测集暂无 Query 条目，请先导入评测数据");
+            // 当前评测集暂无 Query 条目，请先导入评测数据
+            throw BusinessException.of(RetrievalErrorCode.EVAL_DATASET_NO_QUERIES);
         }
 
         KbRetrievalConfig baseCfg = parseRetrievalConfig(kb.getRetrievalConfig());
@@ -505,7 +510,8 @@ public class RagEvalServiceImpl implements RagEvalService {
     public Map<String, Object> reviewResult(UUID resultId, RagEvalRequests.ReviewEvalResultRequest req) {
         UserContext user = requireUser();
         if (req == null) {
-            throw new BusinessException(400, "复核请求体不能为空");
+            // 复核请求体不能为空
+            throw BusinessException.of(RetrievalErrorCode.EVAL_REVIEW_REQUEST_REQUIRED);
         }
         RagEvalResultEntity result = requireResult(user.tenantId(), resultId);
         List<CandidateTrace> candidates = parseCandidateTraces(result.getTopCandidates());
@@ -902,7 +908,8 @@ public class RagEvalServiceImpl implements RagEvalService {
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !hasText(user.tenantId())) {
-            throw new BusinessException(401, "未获取到当前认证用户上下文");
+            // 未获取到当前认证用户上下文
+            throw BusinessException.of(RetrievalErrorCode.EVAL_USER_CONTEXT_MISSING);
         }
         return user;
     }
@@ -912,7 +919,8 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .eq(KnowledgeBaseEntity::getTenantId, tenantId));
         if (kb == null) {
-            throw new BusinessException(404, "目标知识库不存在或无访问权限");
+            // 目标知识库不存在或无访问权限
+            throw BusinessException.of(RetrievalErrorCode.EVAL_KB_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(kb.getOrgId(), kb.getUserId());
         return kb;
@@ -923,7 +931,8 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalDatasetEntity::getId, datasetId)
                 .eq(RagEvalDatasetEntity::getTenantId, tenantId));
         if (ds == null) {
-            throw new BusinessException(404, "评测集不存在或无访问权限");
+            // 评测集不存在或无访问权限
+            throw BusinessException.of(RetrievalErrorCode.EVAL_DATASET_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(ds.getOrgId(), ds.getUserId());
         return ds;
@@ -934,7 +943,8 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalRunEntity::getId, runId)
                 .eq(RagEvalRunEntity::getTenantId, tenantId));
         if (run == null) {
-            throw new BusinessException(404, "评测实验不存在或无访问权限");
+            // 评测实验不存在或无访问权限
+            throw BusinessException.of(RetrievalErrorCode.EVAL_RUN_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(run.getOrgId(), run.getUserId());
         return run;
@@ -945,7 +955,8 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalResultEntity::getId, resultId)
                 .eq(RagEvalResultEntity::getTenantId, tenantId));
         if (result == null) {
-            throw new BusinessException(404, "评测明细不存在或无访问权限");
+            // 评测明细不存在或无访问权限
+            throw BusinessException.of(RetrievalErrorCode.EVAL_RESULT_NOT_FOUND);
         }
         if (result.getRunId() != null) {
             requireRun(tenantId, result.getRunId());
@@ -1072,7 +1083,8 @@ public class RagEvalServiceImpl implements RagEvalService {
         try {
             return EvalErrorType.valueOf(raw.trim().toUpperCase()).name();
         } catch (IllegalArgumentException ex) {
-            throw new BusinessException(400, "不支持的归因类型：" + raw);
+            // 不支持的归因类型：{0}
+            throw BusinessException.of(RetrievalErrorCode.EVAL_ERROR_TYPE_UNSUPPORTED, raw);
         }
     }
 

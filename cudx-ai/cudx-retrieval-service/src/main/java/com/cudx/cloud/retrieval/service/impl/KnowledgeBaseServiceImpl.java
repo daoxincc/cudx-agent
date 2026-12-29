@@ -31,6 +31,7 @@ import com.cudx.cloud.retrieval.entity.DocumentFileEntity;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
 import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.enums.DocumentParseStatus;
+import com.cudx.cloud.retrieval.enums.RetrievalErrorCode;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
@@ -423,14 +424,16 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     public Map<String, Object> uploadAndIndexDocument(MultipartFile file, UploadDocumentRequest req) {
         if (file == null || file.isEmpty()) {
-            throw BusinessException.badRequest("上传文件不能为空");
+            // 上传文件不能为空
+            throw BusinessException.of(RetrievalErrorCode.UPLOAD_FILE_REQUIRED);
         }
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "untitled.txt";
         byte[] bytes;
         try {
             bytes = file.getBytes();
         } catch (Exception ex) {
-            throw BusinessException.badRequest("读取上传文件失败: " + ex.getMessage());
+            // 读取上传文件失败: {0}
+            throw BusinessException.of(RetrievalErrorCode.UPLOAD_FILE_READ_FAILED, ex.getMessage());
         }
         return persistAndIndexBytes(fileName, bytes, req);
     }
@@ -438,23 +441,27 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     public Map<String, Object> ingestFromFileObject(UploadDocumentRequest req) {
         if (req == null || req.getFileObjectId() == null) {
-            throw BusinessException.badRequest("fileObjectId 不能为空");
+            // fileObjectId 不能为空
+            throw BusinessException.of(RetrievalErrorCode.FILE_OBJECT_ID_REQUIRED);
         }
         FileObjectInternalClient client = fileObjectInternalClientProvider != null
                 ? fileObjectInternalClientProvider.getIfAvailable()
                 : null;
         if (client == null) {
-            throw new BusinessException(503, 503, "文件读取服务暂不可用，请稍后重试");
+            // 文件读取服务暂不可用，请稍后重试
+            throw BusinessException.of(RetrievalErrorCode.FILE_SERVICE_UNAVAILABLE);
         }
         UUID fileObjectId = req.getFileObjectId();
         R<FileObjectVO> metaResp = client.getFile(fileObjectId);
         FileObjectVO meta = metaResp != null ? metaResp.data() : null;
         if (meta == null) {
-            throw BusinessException.notFound("关联的原文件不存在或无访问权限");
+            // 关联的原文件不存在或无访问权限
+            throw BusinessException.of(RetrievalErrorCode.FILE_OBJECT_NOT_FOUND);
         }
         byte[] bytes = client.downloadBytes(fileObjectId);
         if (bytes == null || bytes.length == 0) {
-            throw BusinessException.badRequest("关联的原文件内容为空，无法解析");
+            // 关联的原文件内容为空，无法解析
+            throw BusinessException.of(RetrievalErrorCode.FILE_OBJECT_EMPTY);
         }
         String fileName = meta.originalName() != null && !meta.originalName().isBlank()
                 ? meta.originalName()
@@ -491,7 +498,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
         if (kbId != null) {
             if (!ctx.admin() && !ctx.hasAnyPermission("kb:manage", "kb:create")) {
-                throw BusinessException.forbidden("缺少知识库文档上传权限（需要 kb:manage 或 kb:create）");
+                // 缺少知识库文档上传权限（需要 kb:manage 或 kb:create）
+                throw BusinessException.of(RetrievalErrorCode.KB_UPLOAD_PERMISSION_REQUIRED);
             }
             KnowledgeBaseEntity kb = requireManageableKb(kbId, ctx);
             ownerOrgId = kb.getOrgId();
@@ -883,7 +891,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private UserContext requireUser() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+            // 未登录或缺少租户上下文
+            throw BusinessException.of(RetrievalErrorCode.USER_CONTEXT_MISSING);
         }
         return ctx;
     }
@@ -892,13 +901,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private KnowledgeBaseEntity requireAccessibleKb(UUID kbId, UserContext ctx) {
         KnowledgeBaseEntity kb = kbMapper.selectById(kbId);
         if (kb == null || !Objects.equals(ctx.tenantId(), kb.getTenantId())) {
-            throw BusinessException.notFound("知识库不存在或无权访问");
+            // 知识库不存在或无权访问
+            throw BusinessException.of(RetrievalErrorCode.KB_NOT_FOUND);
         }
         Map<String, List<String>> kbGrantMap = fetchKbGrantMap(ctx.tenantId());
         KbAccessTarget target = new KbAccessTarget(
                 kb.getId().toString(), kb.getOrgId(), kb.getUserId(), kb.getVisibilityScope());
         if (!canAccessKb(ctx, target, kbGrantMap)) {
-            throw BusinessException.forbidden("无权访问该知识库");
+            // 无权访问该知识库
+            throw BusinessException.of(RetrievalErrorCode.KB_ACCESS_DENIED);
         }
         return kb;
     }
@@ -970,12 +981,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private DocumentFileEntity requireAccessibleDoc(UUID docId, UserContext ctx) {
         DocumentFileEntity doc = docMapper.selectById(docId);
         if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
-            throw BusinessException.notFound("文档不存在或无权访问");
+            // 文档不存在或无权访问
+            throw BusinessException.of(RetrievalErrorCode.DOC_NOT_FOUND);
         }
         if (doc.getKbId() != null) {
             requireAccessibleKb(doc.getKbId(), ctx);
         } else if (!ctx.admin() && !ctx.matchesCreator(doc.getUserId())) {
-            throw BusinessException.forbidden("无权访问其他用户的会话临时附件");
+            // 无权访问其他用户的会话临时附件
+            throw BusinessException.of(RetrievalErrorCode.SESSION_ATTACHMENT_ACCESS_DENIED);
         }
         return doc;
     }
@@ -984,12 +997,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private DocumentFileEntity requireManageableDoc(UUID docId, UserContext ctx) {
         DocumentFileEntity doc = docMapper.selectById(docId);
         if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
-            throw BusinessException.notFound("文档不存在或无权访问");
+            // 文档不存在或无权访问
+            throw BusinessException.of(RetrievalErrorCode.DOC_NOT_FOUND);
         }
         if (doc.getKbId() != null) {
             requireManageableKb(doc.getKbId(), ctx);
         } else if (!ctx.admin() && !ctx.matchesCreator(doc.getUserId())) {
-            throw BusinessException.forbidden("无权删除其他用户的会话临时附件");
+            // 无权删除其他用户的会话临时附件
+            throw BusinessException.of(RetrievalErrorCode.SESSION_ATTACHMENT_DELETE_DENIED);
         }
         return doc;
     }
