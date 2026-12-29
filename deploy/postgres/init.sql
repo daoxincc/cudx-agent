@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
     updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
 );
 
+-- 存量库幂等升级：补齐模型配置修订号列（Wave 1 G3）
+ALTER TABLE platform_admin.model_definition
+    ADD COLUMN IF NOT EXISTS config_revision INTEGER NOT NULL DEFAULT 1;
+
 -- 不可变模型与供应商配置快照表（Wave 1 G3：评测、运行与回退均按 snapshot_id 加载）
 CREATE TABLE IF NOT EXISTS platform_admin.model_config_snapshot (
     id                    UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -571,6 +575,12 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
     sort_order  INT           NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
+
+-- 存量库幂等升级：确保外链与多语言标签列先于后续权限种子写入存在
+ALTER TABLE system_admin.sys_permission
+    ADD COLUMN IF NOT EXISTS link_type   VARCHAR(16)   NOT NULL DEFAULT 'INTERNAL',
+    ADD COLUMN IF NOT EXISTS link_url    VARCHAR(1024) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS i18n_labels JSONB         NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_user_assignment (
     id             UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -1613,6 +1623,10 @@ CREATE TABLE IF NOT EXISTS job_center.job_info (
     deleted           BOOLEAN      NOT NULL DEFAULT FALSE
 );
 
+-- 存量库幂等升级：补齐调度配置/暂停版本号列（JOB-01）
+ALTER TABLE job_center.job_info
+    ADD COLUMN IF NOT EXISTS schedule_version INTEGER NOT NULL DEFAULT 0;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uk_job_info_code
     ON job_center.job_info (tenant_id, job_code)
     WHERE deleted = FALSE;
@@ -2107,6 +2121,12 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_instance (
     updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+-- 存量库幂等升级：补齐流程跨 Run 幂等键与在途实例版本冻结快照列（Wave 1 G2/G3，须先于下方唯一索引）
+ALTER TABLE workflow_center.wf_instance
+    ADD COLUMN IF NOT EXISTS request_id          VARCHAR(128),
+    ADD COLUMN IF NOT EXISTS request_digest      VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS frozen_dependencies JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE INDEX IF NOT EXISTS idx_wf_instance_starter
     ON workflow_center.wf_instance (tenant_id, starter_id, started_at DESC);
 
@@ -2161,6 +2181,11 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_task (
     handled_at        TIMESTAMPTZ
 );
 
+-- 存量库幂等升级：补齐审批待办受控动作绑定与催办时间列（Wave 1 G1）
+ALTER TABLE workflow_center.wf_task
+    ADD COLUMN IF NOT EXISTS action_id UUID,
+    ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS idx_wf_task_assignee
     ON workflow_center.wf_task (tenant_id, assignee_id, status, created_at DESC);
 
@@ -2199,6 +2224,12 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_controlled_action (
     created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+-- 存量库幂等升级：补齐受控动作来源 Agent 与节点执行 ID 固化列（Wave 1 G1 P0）
+ALTER TABLE workflow_center.wf_controlled_action
+    ADD COLUMN IF NOT EXISTS source_agent_app_id       UUID,
+    ADD COLUMN IF NOT EXISTS source_agent_app_code     VARCHAR(128),
+    ADD COLUMN IF NOT EXISTS source_agent_node_exec_id UUID;
 
 CREATE INDEX IF NOT EXISTS idx_wf_controlled_action_inst
     ON workflow_center.wf_controlled_action (tenant_id, instance_id, created_at DESC);
@@ -2486,7 +2517,10 @@ CREATE INDEX IF NOT EXISTS idx_int_invoke_log_endpoint
 
 ALTER TABLE integration_center.int_system ADD COLUMN IF NOT EXISTS org_id UUID;
 ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS controlled_write_action BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS sanitized_flag BOOLEAN;
+ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS has_extra_headers BOOLEAN;
 
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)

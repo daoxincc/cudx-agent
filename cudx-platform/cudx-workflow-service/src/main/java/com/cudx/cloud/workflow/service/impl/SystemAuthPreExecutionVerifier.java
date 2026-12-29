@@ -45,7 +45,7 @@ import java.util.UUID;
 @Component
 public class SystemAuthPreExecutionVerifier implements ControlledActionExecutionGuard.PreExecutionVerifier {
 
-    /** 受控外部动作执行专属权限码（与 init.sql / migrate.sql 种子对齐） */
+    /** 受控外部动作执行专属权限码（与 init.sql 种子对齐） */
     public static final String PERM_WORKFLOW_ACTION_EXECUTE = "wf:action:execute";
     private static final String PERM_WILDCARD = "*";
 

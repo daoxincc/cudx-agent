@@ -23,10 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真实 PostgreSQL 18 容器化迁移集成测试（覆盖 DB-01 与 DEP-01）。
  * <p>
  * 验证：
- * 1. 空库执行 {@code deploy/postgres/init.sql} 零错误通过；
- * 2. 存量旧库（含 {@code granted_by} 列、历史重复正式版本号、发布指针与资产关联）执行 {@code migrate.sql} 单事务升级成功，
- *    发布指针与资产关联保持原主键无损，且重编号映射完整落库；
- * 3. 重复执行 {@code migrate.sql} 幂等成功；
+ * 1. 空库单事务执行 {@code deploy/postgres/init.sql} 零错误通过；
+ * 2. 存量旧库（含 {@code granted_by} 列、历史重复正式版本号、缺失 Wave 1 新增列、发布指针与资产关联）
+ *    执行 {@code deploy/postgres/init.sql} 单事务原地升级成功，发布指针与资产关联保持原主键无损，且重编号映射完整落库；
+ * 3. 重复执行 {@code deploy/postgres/init.sql} 幂等成功；
  * 4. 迁移脚本出错时 {@code ON_ERROR_STOP=1 --single-transaction} 返回非零退出码并整体回滚。
  */
 @ExtendWith(PlatformAdminPostgresEnvAvailableCondition.class)
@@ -34,7 +34,6 @@ class DatabaseMigrationPostgresIntegrationTest {
 
     private static final Path REPO_ROOT = Path.of("").toAbsolutePath().getParent().getParent();
     private static final Path INIT_SQL = REPO_ROOT.resolve("deploy/postgres/init.sql");
-    private static final Path MIGRATE_SQL = REPO_ROOT.resolve("deploy/postgres/migrate.sql");
 
     @Test
     void shouldInitializeFreshDbAndUpgradeLegacySchemaIdempotentlyWithRollbackOnFailure() throws Exception {
@@ -44,11 +43,10 @@ class DatabaseMigrationPostgresIntegrationTest {
                 .withDatabaseName("cudx_mig_test")
                 .withUsername("cudx")
                 .withPassword("cudx_test_pwd")
-                .withCopyFileToContainer(MountableFile.forHostPath(INIT_SQL), "/sql/init.sql")
-                .withCopyFileToContainer(MountableFile.forHostPath(MIGRATE_SQL), "/sql/migrate.sql")) {
+                .withCopyFileToContainer(MountableFile.forHostPath(INIT_SQL), "/sql/init.sql")) {
             postgres.start();
 
-            // 1. 空库初始化 init.sql
+            // 1. 空库单事务初始化 init.sql（脚本自身包含 BEGIN; ... COMMIT; 事务边界）
             Container.ExecResult initRes = postgres.execInContainer(
                     "psql", "-U", "cudx", "-d", "cudx_mig_test", "-v", "ON_ERROR_STOP=1", "-f", "/sql/init.sql");
             assertEquals(0, initRes.getExitCode(), "init.sql failed: " + initRes.getStderr());
@@ -79,6 +77,14 @@ class DatabaseMigrationPostgresIntegrationTest {
                 st.execute("DROP TABLE IF EXISTS file_storage.file_gc_task");
                 st.execute("ALTER TABLE integration_center.int_invoke_log DROP COLUMN IF EXISTS sanitized_flag");
                 st.execute("ALTER TABLE integration_center.int_invoke_log DROP COLUMN IF EXISTS has_extra_headers");
+                st.execute("ALTER TABLE integration_center.int_endpoint DROP COLUMN IF EXISTS controlled_write_action");
+                st.execute("ALTER TABLE workflow_center.wf_instance DROP COLUMN IF EXISTS request_id");
+                st.execute("ALTER TABLE workflow_center.wf_instance DROP COLUMN IF EXISTS request_digest");
+                st.execute("ALTER TABLE workflow_center.wf_instance DROP COLUMN IF EXISTS frozen_dependencies");
+                st.execute("ALTER TABLE workflow_center.wf_task DROP COLUMN IF EXISTS action_id");
+                st.execute("ALTER TABLE workflow_center.wf_task DROP COLUMN IF EXISTS remind_at");
+                st.execute("ALTER TABLE workflow_center.wf_controlled_action DROP COLUMN IF EXISTS source_agent_app_id");
+                st.execute("ALTER TABLE platform_admin.model_definition DROP COLUMN IF EXISTS config_revision");
 
                 // 制造历史重复正式版本（两条均为 version_no = 1），其中 publishedVerId 为发布指针指向版本
                 st.execute("INSERT INTO platform_admin.agent_app (id, tenant_id, app_code, name, published_version_id) "
@@ -91,15 +97,15 @@ class DatabaseMigrationPostgresIntegrationTest {
                         + "('default', '" + appId + "', '" + duplicateVerId + "', 'TOOL', 'tool-b')");
             }
 
-            // 3. 执行 migrate.sql 单事务升级
+            // 3. 执行单一真相源 init.sql 单事务原地升级（脚本自身包含 BEGIN; ... COMMIT;）
             Container.ExecResult migRes1 = postgres.execInContainer(
-                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/sql/migrate.sql");
-            assertEquals(0, migRes1.getExitCode(), "migrate.sql first run failed: " + migRes1.getStderr());
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "-f", "/sql/init.sql");
+            assertEquals(0, migRes1.getExitCode(), "init.sql legacy upgrade first run failed: " + migRes1.getStderr());
 
-            // 4. 重复执行 migrate.sql 验证幂等
+            // 4. 重复执行 init.sql 验证幂等
             Container.ExecResult migRes2 = postgres.execInContainer(
-                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/sql/migrate.sql");
-            assertEquals(0, migRes2.getExitCode(), "migrate.sql second run failed: " + migRes2.getStderr());
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "-f", "/sql/init.sql");
+            assertEquals(0, migRes2.getExitCode(), "init.sql legacy upgrade second run failed: " + migRes2.getStderr());
 
             try (Connection conn = DriverManager.getConnection(jdbcLegacyUrl, postgres.getUsername(), postgres.getPassword());
                  Statement st = conn.createStatement()) {

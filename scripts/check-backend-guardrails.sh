@@ -5,7 +5,7 @@
 #   1. 禁止 Java 通配符导入（import *）
 #   2. 模块单向依赖（cudx-platform 禁依赖 cudx-ai*/cudx-biz*；gateway 禁引入 mybatis starter）
 #   3. 主源码禁止裸 @Transactional（必须显式声明 rollbackFor）
-#   4. deploy/postgres/{init,migrate}.sql 禁止物理外键（FOREIGN KEY / REFERENCES）
+#   4. deploy/postgres/init.sql 禁止物理外键（FOREIGN KEY / REFERENCES）
 #   5. controller/internal/*InternalController 路径必须被网关 blocked-internal-paths 覆盖
 # =============================================================================
 set -eu
@@ -67,7 +67,7 @@ fi
 
 # 4. SQL 禁止物理外键
 FK_HITS=""
-for sql_file in deploy/postgres/init.sql deploy/postgres/migrate.sql; do
+for sql_file in deploy/postgres/init.sql; do
   if [ -f "$sql_file" ]; then
     FILE_HITS=$(awk '
       {

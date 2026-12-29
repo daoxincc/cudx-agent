@@ -40,9 +40,9 @@ services:
       PGDATABASE: ${POSTGRES_DB:-cudx_agent}
       PGUSER: ${POSTGRES_USER:-cudx}
       PGPASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
-    command: ["psql", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/migrations/migrate.sql"]
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/migrations/init.sql"]
     volumes:
-      - ../postgres/migrate.sql:/migrations/migrate.sql:ro
+      - ../postgres/init.sql:/migrations/init.sql:ro
     networks:
       - cudx-net
 

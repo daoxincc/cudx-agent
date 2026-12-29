@@ -196,11 +196,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify clean init.sql and idempotent migrate.sql
+      - name: Verify clean and idempotent init.sql
         env:
           PGPASSWORD: ci_password
         run: |
           psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/init.sql
           psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/init.sql
-          psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/migrate.sql
-          psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/migrate.sql
