@@ -19,6 +19,7 @@ import com.cudx.cloud.job.dto.ExecutorServiceVO;
 import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.enums.JobErrorCode;
 import com.cudx.cloud.job.enums.JobExecutorType;
 import com.cudx.cloud.job.enums.JobMisfireStrategy;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
@@ -104,7 +105,8 @@ public class JobInfoServiceImpl implements JobInfoService {
                 .eq(JobInfoEntity::getTenantId, tenantId)
                 .eq(JobInfoEntity::getId, id));
         if (entity == null) {
-            throw BusinessException.notFound("定时任务不存在");
+            // 定时任务不存在
+            throw BusinessException.of(JobErrorCode.JOB_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(entity.getOrgId(), resolveCreatorIdentifier(entity));
         return entity;
@@ -121,7 +123,8 @@ public class JobInfoServiceImpl implements JobInfoService {
                 .eq(JobInfoEntity::getTenantId, tenantId)
                 .eq(JobInfoEntity::getJobCode, code));
         if (exists > 0) {
-            throw BusinessException.badRequest("任务编码已存在：" + code);
+            // 任务编码已存在：{0}
+            throw BusinessException.of(JobErrorCode.JOB_CODE_ALREADY_EXISTS, code);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -165,7 +168,8 @@ public class JobInfoServiceImpl implements JobInfoService {
                     .eq(JobInfoEntity::getJobCode, code)
                     .ne(JobInfoEntity::getId, id));
             if (exists > 0) {
-                throw BusinessException.badRequest("任务编码已被占用：" + code);
+                // 任务编码已被占用：{0}
+                throw BusinessException.of(JobErrorCode.JOB_CODE_OCCUPIED, code);
             }
         }
 
@@ -209,7 +213,8 @@ public class JobInfoServiceImpl implements JobInfoService {
         OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime next = timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now);
         if (next == null) {
-            throw BusinessException.badRequest("当前调度配置不存在未来可触发时间，无法启动");
+            // 当前调度配置不存在未来可触发时间，无法启动
+            throw BusinessException.of(JobErrorCode.NO_FUTURE_TRIGGER_TIME);
         }
         String operator = currentUsername();
         entity.setStatus(JobStatusConstants.STATUS_RUNNING);
@@ -362,18 +367,21 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     private void validateRequest(JobInfoSaveRequest request) {
         if (request == null) {
-            throw BusinessException.badRequest("请求参数不能为空");
+            // 请求参数不能为空
+            throw BusinessException.of(JobErrorCode.REQUEST_PARAM_REQUIRED);
         }
         String execType = StringUtils.hasText(request.getExecutorType())
                 ? request.getExecutorType().trim().toUpperCase(Locale.ROOT)
                 : JobExecutorType.BEAN.name();
         if (JobExecutorType.BEAN.name().equals(execType) && !StringUtils.hasText(request.getServiceName())) {
-            throw BusinessException.badRequest("BEAN 模式下目标微服务名称不能为空");
+            // BEAN 模式下目标微服务名称不能为空
+            throw BusinessException.of(JobErrorCode.BEAN_SERVICE_NAME_REQUIRED);
         }
         if (JobExecutorType.HTTP.name().equals(execType)
                 && (!StringUtils.hasText(request.getHandlerName())
                 || !(request.getHandlerName().startsWith("http://") || request.getHandlerName().startsWith("https://")))) {
-            throw BusinessException.badRequest("HTTP 模式下处理器必须填写以 http:// 或 https:// 开头的目标 URL");
+            // HTTP 模式下处理器必须填写以 http:// 或 https:// 开头的目标 URL
+            throw BusinessException.of(JobErrorCode.HTTP_HANDLER_URL_INVALID);
         }
         timeCalculator.validate(request.getScheduleType(), request.getScheduleConf());
     }

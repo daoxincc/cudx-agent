@@ -14,6 +14,7 @@ import com.cudx.cloud.job.dto.JobLogQuery;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.job.enums.JobErrorCode;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.scheduler.JobAlarmService;
@@ -114,7 +115,8 @@ public class JobLogServiceImpl implements JobLogService {
                 .eq(JobLogEntity::getTenantId, tenantId)
                 .eq(JobLogEntity::getId, id));
         if (entity == null) {
-            throw BusinessException.notFound("任务执行日志不存在");
+            // 任务执行日志不存在
+            throw BusinessException.of(JobErrorCode.JOB_LOG_NOT_FOUND);
         }
         if (!user.canAccessAllOrgs()) {
             JobInfoEntity job = entity.getJobId() != null
@@ -123,7 +125,8 @@ public class JobLogServiceImpl implements JobLogService {
                             .eq(JobInfoEntity::getId, entity.getJobId()))
                     : null;
             if (job == null) {
-                throw BusinessException.forbidden("无权访问该任务执行日志");
+                // 无权访问该任务执行日志
+                throw BusinessException.of(JobErrorCode.JOB_LOG_ACCESS_DENIED);
             }
             DataScopeValidator.assertCanAccess(user, job.getOrgId(), resolveJobCreator(job));
         }

@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.scheduler;
 
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.job.enums.JobErrorCode;
 import com.cudx.cloud.job.enums.JobScheduleType;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
@@ -32,7 +33,8 @@ public class ScheduleTimeCalculator {
      */
     public void validate(String scheduleType, String scheduleConf) {
         if (!StringUtils.hasText(scheduleConf)) {
-            throw BusinessException.badRequest("调度配置不能为空");
+            // 调度配置不能为空
+            throw BusinessException.of(JobErrorCode.SCHEDULE_CONF_REQUIRED);
         }
         JobScheduleType type = parseType(scheduleType);
         switch (type) {
@@ -40,17 +42,20 @@ public class ScheduleTimeCalculator {
                 try {
                     CronExpression.parse(scheduleConf.trim());
                 } catch (IllegalArgumentException ex) {
-                    throw BusinessException.badRequest("Cron 表达式格式无效：" + ex.getMessage());
+                    // Cron 表达式格式无效：{0}
+                    throw BusinessException.of(JobErrorCode.CRON_EXPRESSION_INVALID, ex.getMessage());
                 }
             }
             case FIX_RATE -> {
                 try {
                     long sec = Long.parseLong(scheduleConf.trim());
                     if (sec < 1) {
-                        throw BusinessException.badRequest("固定频率间隔必须大于等于 1 秒");
+                        // 固定频率间隔必须大于等于 1 秒
+                        throw BusinessException.of(JobErrorCode.FIX_RATE_MIN_INTERVAL);
                     }
                 } catch (NumberFormatException ex) {
-                    throw BusinessException.badRequest("固定频率间隔必须为正整数（秒）");
+                    // 固定频率间隔必须为正整数（秒）
+                    throw BusinessException.of(JobErrorCode.FIX_RATE_INVALID_INTEGER);
                 }
             }
             case ONCE -> parseOnceTime(scheduleConf.trim());
@@ -116,7 +121,8 @@ public class ScheduleTimeCalculator {
         try {
             return JobScheduleType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw BusinessException.badRequest("不支持的调度类型：" + raw);
+            // 不支持的调度类型：{0}
+            throw BusinessException.of(JobErrorCode.SCHEDULE_TYPE_UNSUPPORTED, raw);
         }
     }
 
@@ -128,7 +134,8 @@ public class ScheduleTimeCalculator {
                 LocalDateTime ldt = LocalDateTime.parse(raw, LOCAL_DT_FMT);
                 return ldt.atZone(SHANGHAI_ZONE).toOffsetDateTime();
             } catch (Exception ex) {
-                throw BusinessException.badRequest("一次性调度时间格式无效，请使用 yyyy-MM-dd HH:mm:ss 或 ISO-8601 格式");
+                // 一次性调度时间格式无效，请使用 yyyy-MM-dd HH:mm:ss 或 ISO-8601 格式
+                throw BusinessException.of(JobErrorCode.ONCE_TIME_INVALID);
             }
         }
     }

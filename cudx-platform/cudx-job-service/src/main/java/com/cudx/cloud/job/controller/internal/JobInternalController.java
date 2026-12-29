@@ -4,6 +4,7 @@ import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.job.enums.JobErrorCode;
 import com.cudx.cloud.job.service.JobLogService;
 import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.util.StringUtils;
@@ -54,7 +55,8 @@ public class JobInternalController {
     ) {
         String expected = executorProperties.getAccessToken();
         if (StringUtils.hasText(expected) && !Objects.equals(expected, jobToken)) {
-            throw BusinessException.forbidden("非法的定时任务内部回调令牌");
+            // 非法的定时任务内部回调令牌
+            throw BusinessException.of(JobErrorCode.INTERNAL_CALLBACK_TOKEN_INVALID);
         }
         jobLogService.handleCallback(request);
         return R.ok();
