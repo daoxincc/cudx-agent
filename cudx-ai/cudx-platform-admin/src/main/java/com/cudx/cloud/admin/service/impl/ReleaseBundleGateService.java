@@ -62,7 +62,7 @@ public class ReleaseBundleGateService {
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
     /** 当前发布门禁规则版本（升级门禁契约后，旧版本评测通过记录禁止用于激活或回退） */
-    public static final String CURRENT_GATE_RULE_VERSION = "v5-workflow-allnodes-frozen-versions-ssot";
+    public static final String CURRENT_GATE_RULE_VERSION = "v6-universal-frozen-agent-required-node-eval";
 
     /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例、JSON 输出契约与必需字段） */
     private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
@@ -178,10 +178,12 @@ public class ReleaseBundleGateService {
      *
      * @param caseId          用例标识
      * @param promptInput     用户输入文本
-     * @param expectedKeyword 期望输出断言关键词（非空）
+     * @param expectedKeyword 期望输出断言关键词（非空；普通 JSON 节点未配专属用例时可由 JSON 必填字段契约替代）
      * @param variables       可选模板渲染变量（与生产运行时 {@code {{var}}} 变量渲染保持同源）
      * @param requireJson     是否要求输出必须为合法 JSON 对象（与生产受控提案节点 {@code outputJson} 校验同源）
      * @param requiredFields  当 {@code requireJson=true} 时必须存在且非空的字段名列表（与 {@code AiAgentNodeExecutor.requiredFields} 同源）
+     * @param boundWorkflowNode 评测展开期绑定的工作流 AI 节点契约（服务端填充）
+     * @param targetNodeId    可选的目标工作流节点 ID（非空时该用例仅绑定到指定节点，实现按节点独立输入与断言）
      */
     public record EvalCaseInput(
             String caseId,
@@ -190,16 +192,17 @@ public class ReleaseBundleGateService {
             Map<String, Object> variables,
             boolean requireJson,
             List<String> requiredFields,
-            WorkflowAiNodeContractDTO boundWorkflowNode
+            WorkflowAiNodeContractDTO boundWorkflowNode,
+            String targetNodeId
     ) {
         /** 兼容 3 参数构造器。 */
         public EvalCaseInput(String caseId, String promptInput, String expectedKeyword) {
-            this(caseId, promptInput, expectedKeyword, Map.of(), false, List.of(), null);
+            this(caseId, promptInput, expectedKeyword, Map.of(), false, List.of(), null, null);
         }
 
         /** 兼容 4 参数构造器。 */
         public EvalCaseInput(String caseId, String promptInput, String expectedKeyword, Map<String, Object> variables) {
-            this(caseId, promptInput, expectedKeyword, variables != null ? variables : Map.of(), false, List.of(), null);
+            this(caseId, promptInput, expectedKeyword, variables != null ? variables : Map.of(), false, List.of(), null, null);
         }
 
         /** 兼容 6 参数构造器。 */
@@ -211,7 +214,30 @@ public class ReleaseBundleGateService {
                 boolean requireJson,
                 List<String> requiredFields
         ) {
-            this(caseId, promptInput, expectedKeyword, variables, requireJson, requiredFields, null);
+            this(caseId, promptInput, expectedKeyword, variables, requireJson, requiredFields, null, null);
+        }
+
+        /** 兼容 7 参数构造器。 */
+        public EvalCaseInput(
+                String caseId,
+                String promptInput,
+                String expectedKeyword,
+                Map<String, Object> variables,
+                boolean requireJson,
+                List<String> requiredFields,
+                WorkflowAiNodeContractDTO boundWorkflowNode
+        ) {
+            this(caseId, promptInput, expectedKeyword, variables, requireJson, requiredFields, boundWorkflowNode, null);
+        }
+
+        /** 构造绑定到指定工作流节点的专属评测用例（独立输入、变量与预期断言关键词）。 */
+        public static EvalCaseInput forNode(
+                String targetNodeId,
+                String caseId,
+                String promptInput,
+                String expectedKeyword
+        ) {
+            return new EvalCaseInput(caseId, promptInput, expectedKeyword, Map.of(), false, List.of(), null, targetNodeId);
         }
     }
 
@@ -442,17 +468,16 @@ public class ReleaseBundleGateService {
         }
         String tenantId = cmd.tenantId() != null && !cmd.tenantId().isBlank() ? cmd.tenantId().trim() : "default";
         String pilotCode = cmd.pilotCode().trim();
-        // P0：受控试点创建候选包时即强校验全部不可变冻结指针齐全，禁止创建缺冻结版本的不完整候选包
-        if (isControlledPilot(pilotCode)) {
-            if (cmd.agentAppId() == null || cmd.agentAppVersionId() == null) {
-                throw BusinessException.badRequest("受控试点候选发布包必须同时冻结 agentAppId 与 agentAppVersionId");
-            }
-            if (cmd.workflowDefinitionId() == null || cmd.workflowVersion() == null || cmd.workflowVersion() <= 0) {
-                throw BusinessException.badRequest("受控试点候选发布包必须同时冻结 workflowDefinitionId 与有效 workflowVersion");
-            }
-            if (cmd.modelDefinitionId() == null) {
-                throw BusinessException.badRequest("受控试点候选发布包必须指定 modelDefinitionId 以冻结不可变模型快照");
-            }
+        // P0：所有通过发布门禁创建的候选发布包（不以 pilot_ 前缀豁免，彻底消除与工作流侧受控动作判定的双轨漂移）
+        // 一律强制冻结完整不可变版本指针，禁止创建缺少 Agent 版本、工作流版本或模型定义的残缺包
+        if (cmd.agentAppId() == null || cmd.agentAppVersionId() == null) {
+            throw BusinessException.badRequest("候选发布包必须同时冻结 agentAppId 与 agentAppVersionId");
+        }
+        if (cmd.workflowDefinitionId() == null || cmd.workflowVersion() == null || cmd.workflowVersion() <= 0) {
+            throw BusinessException.badRequest("候选发布包必须同时冻结 workflowDefinitionId 与有效 workflowVersion");
+        }
+        if (cmd.modelDefinitionId() == null) {
+            throw BusinessException.badRequest("候选发布包必须指定 modelDefinitionId 以冻结不可变模型快照");
         }
         ModelConfigSnapshotEntity modelSnap = freezeModelSnapshot(tenantId, cmd.modelDefinitionId());
 
@@ -655,12 +680,19 @@ public class ReleaseBundleGateService {
         }
 
         // P0：单冻结 Agent 发布包在生产中会向流程内全部 AI_AGENT 节点透传同一份 agentAppVersionId，
-        // 因此必须在筛选节点之前对 contracts 全集（含受控节点与普通 AI_AGENT 节点）强校验 Agent 一致性！
+        // 且生产 AiAgentNodeExecutor 强要求节点至少配置 agentAppId 或 agentAppCode 之一；
+        // 因此必须在筛选节点之前对 contracts 全集（含受控节点与普通 AI_AGENT 节点）强校验非空与一致性！
         for (WorkflowAiNodeContractDTO node : contracts) {
             if (node == null) {
                 continue;
             }
-            if (bundle.getAgentAppId() != null && node.agentAppId() != null
+            boolean hasAgentId = node.agentAppId() != null;
+            boolean hasAgentCode = node.agentAppCode() != null && !node.agentAppCode().isBlank();
+            if (!hasAgentId && !hasAgentCode) {
+                throw new BusinessException(409,
+                        "工作流节点（" + safe(node.nodeId()) + "）未配置关联的 agentAppId 或 agentAppCode，生产执行将失败，拒绝评测");
+            }
+            if (bundle.getAgentAppId() != null && hasAgentId
                     && !bundle.getAgentAppId().equals(node.agentAppId())) {
                 throw new BusinessException(409,
                         "工作流节点（" + safe(node.nodeId()) + "）配置的 agentAppId=" + node.agentAppId()
@@ -669,7 +701,7 @@ public class ReleaseBundleGateService {
             }
             if (frozenAgentConfig != null && frozenAgentConfig.appCode() != null
                     && !frozenAgentConfig.appCode().isBlank()
-                    && node.agentAppCode() != null && !node.agentAppCode().isBlank()
+                    && hasAgentCode
                     && !frozenAgentConfig.appCode().trim().equalsIgnoreCase(node.agentAppCode().trim())) {
                 throw new BusinessException(409,
                         "工作流节点（" + safe(node.nodeId()) + "）配置的 agentAppCode=" + node.agentAppCode()
@@ -684,12 +716,54 @@ public class ReleaseBundleGateService {
                 .filter(c -> c != null)
                 .toList();
 
-        // P0：多匹配节点按节点分别展开评测用例，每个节点使用自身模板、变量、工具开关与必需字段独立判定，并完整保留服务端 managed 标记
+        // P1：按 targetNodeId 分离节点专属用例与通用用例，校验显式指定的 targetNodeId 必须存在
+        java.util.Set<String> validNodeIds = new java.util.LinkedHashSet<>();
+        for (WorkflowAiNodeContractDTO node : targetNodes) {
+            if (node.nodeId() != null && !node.nodeId().isBlank()) {
+                validNodeIds.add(node.nodeId().trim());
+            }
+        }
+        Map<String, List<ResolvedEvalCase>> nodeSpecificCases = new LinkedHashMap<>();
+        List<ResolvedEvalCase> generalCases = new ArrayList<>();
+        for (ResolvedEvalCase resolved : cases) {
+            String targetId = resolved.input().targetNodeId();
+            if (targetId != null && !targetId.isBlank()) {
+                String trimmedId = targetId.trim();
+                if (!validNodeIds.contains(trimmedId)) {
+                    throw BusinessException.badRequest(
+                            "评测用例（" + safe(resolved.input().caseId()) + "）指定的目标节点 targetNodeId="
+                                    + trimmedId + " 不存在于绑定工作流版本的 AI_AGENT 节点中");
+                }
+                nodeSpecificCases.computeIfAbsent(trimmedId, k -> new ArrayList<>()).add(resolved);
+            } else {
+                generalCases.add(resolved);
+            }
+        }
+
+        // P0/P1：多匹配节点按节点分别展开评测用例；普通节点优先使用自身专属用例（独立输入与预期断言），
+        // 未配专属用例且开启 JSON 必填字段契约时，不再强加受控提案关键字（如 APPROVED_OK），改由 JSON 必填字段契约判定
         boolean multiNode = targetNodes.size() > 1;
         List<ResolvedEvalCase> merged = new ArrayList<>(cases.size() * targetNodes.size());
         for (WorkflowAiNodeContractDTO node : targetNodes) {
+            String trimmedNodeId = node.nodeId() != null ? node.nodeId().trim() : "";
+            List<ResolvedEvalCase> dedicated = nodeSpecificCases.getOrDefault(trimmedNodeId, List.of());
+            List<ResolvedEvalCase> nodeCases;
+            boolean usingDedicatedOnly = false;
+            if (node.controlledProposalOnly()) {
+                // 受控提案节点始终保留全部通用/托管必测用例，并叠加绑定到该节点的专属用例
+                nodeCases = new ArrayList<>(generalCases.size() + dedicated.size());
+                nodeCases.addAll(generalCases);
+                nodeCases.addAll(dedicated);
+            } else if (!dedicated.isEmpty()) {
+                // 普通节点若配置了专属用例，则只执行专属用例（使用自身输入与预期断言，不被受控提案用例污染）
+                nodeCases = dedicated;
+                usingDedicatedOnly = true;
+            } else {
+                nodeCases = generalCases;
+            }
+
             boolean nodeRequireJson = node.controlledProposalOnly() || node.outputJson();
-            for (ResolvedEvalCase resolved : cases) {
+            for (ResolvedEvalCase resolved : nodeCases) {
                 EvalCaseInput c = resolved.input();
                 java.util.LinkedHashSet<String> allFields = new java.util.LinkedHashSet<>();
                 // 受控提案节点叠加托管套件的受控提案必需字段；普通 AI_AGENT 节点严格以自身生产配置（outputJson + requiredFields）为准
@@ -710,18 +784,27 @@ public class ReleaseBundleGateService {
                 boolean effectiveRequireJson = node.controlledProposalOnly()
                         ? (c.requireJson() || nodeRequireJson)
                         : node.outputJson();
-                String caseId = multiNode && node.nodeId() != null && !node.nodeId().isBlank()
-                        ? node.nodeId().trim() + "::" + c.caseId()
+                // P1：普通 JSON 节点复用受控托管输入时，不强加受控提案的 expectedKeyword（如 APPROVED_OK），
+                // 由同源 WorkflowAiOutputContractValidator 严格校验 JSON 结构与全部 requiredFields 非空
+                String effectiveExpectedKeyword = (!node.controlledProposalOnly()
+                        && !usingDedicatedOnly
+                        && effectiveRequireJson
+                        && !allFields.isEmpty())
+                        ? ""
+                        : c.expectedKeyword();
+                String caseId = multiNode && !trimmedNodeId.isEmpty()
+                        ? trimmedNodeId + "::" + c.caseId()
                         : c.caseId();
                 merged.add(new ResolvedEvalCase(
                         new EvalCaseInput(
                                 caseId,
                                 c.promptInput(),
-                                c.expectedKeyword(),
+                                effectiveExpectedKeyword,
                                 c.variables(),
                                 effectiveRequireJson,
                                 List.copyOf(allFields),
-                                node
+                                node,
+                                c.targetNodeId()
                         ),
                         resolved.managed()
                 ));
@@ -730,35 +813,26 @@ public class ReleaseBundleGateService {
         return merged;
     }
 
-    /** 判断试点编码是否属于受控试点（以 {@code pilot_} 开头或已登记托管黄金套件）。 */
-    private boolean isControlledPilot(String pilotCode) {
-        if (pilotCode == null || pilotCode.isBlank()) {
-            return false;
-        }
-        String trimmed = pilotCode.trim();
-        return trimmed.startsWith("pilot_") || MANAGED_PILOT_SUITES.containsKey(trimmed);
-    }
-
     /**
-     * 受控试点在评测与激活/回退前强制校验所有不可变冻结指针（Agent 版本、工作流版本、模型快照）齐全，
-     * 防止缺冻结版本的候选包绕过契约校验或上线后因版本缺失返回 409 / 漂移到最新可变版本。
+     * 所有进入发布门禁的候选发布包（无论 {@code pilotCode} 是否带 {@code pilot_} 前缀）在评测、激活与回退前
+     * 一律强校验不可变冻结指针（Agent 版本、工作流版本、模型快照）齐全，彻底消除发布控制面与工作流侧判定规则漂移。
      */
     private void assertRequiredFrozenVersionsPresent(ReleaseCandidateBundleEntity bundle) {
-        if (bundle == null || !isControlledPilot(bundle.getPilotCode())) {
+        if (bundle == null) {
             return;
         }
         if (bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
             throw new BusinessException(409,
-                    "受控试点候选发布包缺少冻结的 agentAppId 或 agentAppVersionId，禁止评测、激活或回退");
+                    "候选发布包缺少冻结的 agentAppId 或 agentAppVersionId，禁止评测、激活或回退");
         }
         if (bundle.getWorkflowDefinitionId() == null || bundle.getWorkflowVersion() == null
                 || bundle.getWorkflowVersion() <= 0) {
             throw new BusinessException(409,
-                    "受控试点候选发布包缺少冻结的 workflowDefinitionId 或 workflowVersion，禁止评测、激活或回退");
+                    "候选发布包缺少冻结的 workflowDefinitionId 或 workflowVersion，禁止评测、激活或回退");
         }
         if (bundle.getModelSnapshotId() == null) {
             throw new BusinessException(409,
-                    "受控试点候选发布包缺少不可变模型配置快照 modelSnapshotId，禁止评测、激活或回退");
+                    "候选发布包缺少不可变模型配置快照 modelSnapshotId，禁止评测、激活或回退");
         }
     }
 

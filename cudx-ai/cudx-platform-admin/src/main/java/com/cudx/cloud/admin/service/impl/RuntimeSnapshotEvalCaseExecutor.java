@@ -167,7 +167,8 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                         evalCase.caseId(), false, "", "真实模型推理返回空内容");
             }
             String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
-            if (expected.isEmpty()) {
+            boolean allowJsonContractOnly = isOrdinaryJsonContractOnlyCase(evalCase);
+            if (expected.isEmpty() && !allowJsonContractOnly) {
                 return new ReleaseBundleGateService.EvalCaseOutcome(
                         evalCase.caseId(), false, actualOutput, "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
             }
@@ -180,6 +181,10 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                     return new ReleaseBundleGateService.EvalCaseOutcome(
                             evalCase.caseId(), false, actualOutput, contractResult.message());
                 }
+            }
+            if (expected.isEmpty()) {
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), true, actualOutput, "普通 JSON 节点结构化输出契约校验通过");
             }
             boolean ok = actualOutput.contains(expected);
             return new ReleaseBundleGateService.EvalCaseOutcome(
@@ -205,7 +210,8 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             ReleaseBundleGateService.EvalCaseInput evalCase
     ) {
         String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
-        if (expected.isEmpty()) {
+        boolean allowJsonContractOnly = isOrdinaryJsonContractOnlyCase(evalCase);
+        if (expected.isEmpty() && !allowJsonContractOnly) {
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), false, "", "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
         }
@@ -293,6 +299,10 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                 return new ReleaseBundleGateService.EvalCaseOutcome(
                         evalCase.caseId(), false, actualOutput, contractResult.message());
             }
+            if (expected.isEmpty()) {
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), true, actualOutput, "Runtime 普通 JSON 节点结构化输出契约校验通过");
+            }
             boolean ok = actualOutput.contains(expected);
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(),
@@ -305,6 +315,19 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), false, "", "Runtime 生产评测调用异常: " + ex.getMessage());
         }
+    }
+
+    /**
+     * 仅对“绑定了普通非受控 AI_AGENT 节点 + 开启 JSON 输出 + 声明了非空必填字段”的用例允许按 JSON 契约替代关键词断言，
+     * 杜绝纯文本空断言或受控提案节点绕过关键词校验。
+     */
+    private boolean isOrdinaryJsonContractOnlyCase(ReleaseBundleGateService.EvalCaseInput evalCase) {
+        return evalCase != null
+                && evalCase.requireJson()
+                && evalCase.requiredFields() != null
+                && !evalCase.requiredFields().isEmpty()
+                && evalCase.boundWorkflowNode() != null
+                && !evalCase.boundWorkflowNode().controlledProposalOnly();
     }
 
     private Map<String, Object> buildOpenAiRequestBody(

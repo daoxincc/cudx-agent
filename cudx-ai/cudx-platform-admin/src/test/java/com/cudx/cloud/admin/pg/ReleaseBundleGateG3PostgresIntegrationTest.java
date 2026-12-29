@@ -847,7 +847,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         // 6c. P1 回归：上一版 v3/v4 门禁通过记录在升级到 v5 后均禁止用于激活与回退
         jdbcTemplate.update(
                 "UPDATE platform_admin.eval_run SET passed = TRUE, detail_json = ?::jsonb WHERE id = ?",
-                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v4-workflow-fullnode-managed-origin-ssot\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
+                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v5-workflow-allnodes-frozen-versions-ssot\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
                 spoofEval.getId());
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> spoofGuardGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
@@ -875,10 +875,11 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                         agentId, "order-change-agent", agentVerId));
             }
             if (isPrecheck) {
+                // P1 回归：真实风控节点正文不含 APPROVED_OK，仅输出合法的 riskLevel + summary JSON
                 return R.ok(new AiInvokeResponse(
                         "run-pre-ok", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
-                        "{\"riskLevel\":\"LOW\",\"summary\":\"APPROVED_OK\"}",
-                        Map.of("riskLevel", "LOW", "summary", "APPROVED_OK"),
+                        "{\"riskLevel\":\"LOW\",\"summary\":\"订单金额在阈值内，风控校验通过\"}",
+                        Map.of("riskLevel", "LOW", "summary", "订单金额在阈值内，风控校验通过"),
                         List.of(), List.of(), 50L, 20L, 0L, 70L, BigDecimal.ZERO, 60L,
                         agentId, "order-change-agent", agentVerId));
             }
@@ -908,9 +909,52 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertEquals(6, codeOnlyPassEval.getTotalCases());
         assertEquals(6, codeOnlyPassEval.getPassedCases());
-        assertTrue(codeOnlyPassEval.getPassed());
+        assertTrue(codeOnlyPassEval.getPassed(), "普通风控 JSON 节点输出不含 APPROVED_OK 的正常风控摘要时应按 JSON 必填字段契约通过");
 
-        // 6e. P0 回归：受控试点缺少冻结 agentAppVersionId 或 workflowVersion 时，创建/评测/激活均必须拒绝
+        // P1 回归：为普通风控节点显式绑定专属输入与预期关键词（targetNodeId），独立按专属预期断言
+        EvalRunEntity dedicatedNodeEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
+                        ReleaseBundleGateService.EvalCaseInput.forNode(
+                                "ai-pre-check-code-only", "risk-case-1", "核查订单风控等级", "风控校验通过")
+                ), 0.9), "admin");
+        assertEquals(4, dedicatedNodeEval.getTotalCases(), "3 条受控提案托管用例 + 1 条风控节点专属用例");
+        assertEquals(4, dedicatedNodeEval.getPassedCases());
+        assertTrue(dedicatedNodeEval.getPassed());
+
+        EvalRunEntity dedicatedNodeFailEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
+                        ReleaseBundleGateService.EvalCaseInput.forNode(
+                                "ai-pre-check-code-only", "risk-case-miss", "核查订单风控等级", "HIGH_RISK_BLOCKED")
+                ), 0.9), "admin");
+        assertEquals(4, dedicatedNodeFailEval.getTotalCases());
+        assertEquals(3, dedicatedNodeFailEval.getPassedCases());
+        assertFalse(dedicatedNodeFailEval.getPassed(), "风控节点专属用例未命中自身预期关键词时必须拦截门禁");
+
+        // 6e. P0 回归：工作流中存在完全未配置 agentAppId 和 agentAppCode 的 AI_AGENT 节点时，门禁必须 409 拒绝
+        WorkflowAiNodeContractDTO unconfiguredAgentNode = new WorkflowAiNodeContractDTO(
+                "ai-no-agent", "缺失 Agent 配置节点", null, "   ",
+                false, false, false, List.of(), "{{input}}", Map.of());
+        codeOnlyGate.setWorkflowInternalClient(
+                (defId, version, tenantId) -> R.ok(List.of(multiNode1, unconfiguredAgentNode)));
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
+                "完全未配置 agentAppId/agentAppCode 的 AI_AGENT 节点必须被门禁 409 阻断");
+        codeOnlyGate.setWorkflowInternalClient(
+                (defId, version, tenantId) -> R.ok(List.of(multiNode1, codeOnlyOrdinaryNode)));
+
+        // 6f. P0 回归：无论是否带 pilot_ 前缀，所有走发布门禁的候选包缺少冻结 agentAppVersionId 或 workflowVersion 时，
+        // 创建（400）、存量评测（409）、激活（409）均必须统一拒绝，彻底消除两端判定规则不一致
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "order_change_regular", agentId, null, wfDefId, 3,
+                        modelId, "非 pilot_ 前缀缺 Agent 版本", "c"), "admin")).getCode(),
+                "普通编码流程创建候选包缺少 agentAppVersionId 也必须拒绝");
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "order_change_regular", agentId, agentVerId, wfDefId, null,
+                        modelId, "非 pilot_ 前缀缺工作流版本", "c"), "admin")).getCode(),
+                "普通编码流程创建候选包缺少 workflowVersion 也必须拒绝");
         assertEquals(400, assertThrows(BusinessException.class,
                 () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "pilot_order_change", agentId, null, wfDefId, 3,
@@ -922,7 +966,27 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                         modelId, "缺工作流版本", "c"), "admin")).getCode(),
                 "受控试点创建候选包缺少 workflowVersion 必须拒绝");
 
-        // 模拟历史存量残缺包（缺 agent_app_version_id 或 workflow_version）：评测与激活前均必须返回 409
+        // 模拟普通编码存量残缺包（非 pilot_ 前缀，缺 agent_app_version_id）：评测与激活前均必须返回 409
+        ReleaseCandidateBundleEntity regularBundle = codeOnlyGate.createCandidateBundle(
+                new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "order_change_regular", agentId, agentVerId, wfDefId, 3,
+                        modelId, "普通编码完整包", "c"), "admin");
+        jdbcTemplate.update(
+                "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = NULL WHERE id = ?",
+                regularBundle.getId());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.executeEvalSuite(TENANT, regularBundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
+                                new ReleaseBundleGateService.EvalCaseInput("r1", "p1", "APPROVED_OK"),
+                                new ReleaseBundleGateService.EvalCaseInput("r2", "p2", "APPROVED_OK"),
+                                new ReleaseBundleGateService.EvalCaseInput("r3", "p3", "APPROVED_OK")
+                        ), 0.9), "admin")).getCode(),
+                "非 pilot_ 前缀存量包缺少冻结 agentAppVersionId 禁止评测");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.activateBundle(TENANT, regularBundle.getId(), false, "admin")).getCode(),
+                "非 pilot_ 前缀存量包缺少冻结 agentAppVersionId 禁止激活");
+
+        // 模拟 pilot_ 历史存量残缺包（缺 agent_app_version_id 或 workflow_version）：评测与激活前均必须返回 409
         jdbcTemplate.update(
                 "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = NULL WHERE id = ?",
                 multiBundle.getId());
