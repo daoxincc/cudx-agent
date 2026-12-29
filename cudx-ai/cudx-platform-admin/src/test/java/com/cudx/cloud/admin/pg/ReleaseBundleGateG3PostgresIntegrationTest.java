@@ -806,17 +806,55 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertEquals(ReleaseBundleGateService.STATUS_ACTIVE,
                 multiNodeGate.activateBundle(TENANT, multiBundle.getId(), true, "admin").getStatus());
 
-        // 6. P0 回归：节点显式配置与发布包冻结 Agent 不一致的 Agent B -> 评测前必须 409 拒绝
-        WorkflowAiNodeContractDTO mismatchedAgentNode = new WorkflowAiNodeContractDTO(
-                "ai-node-other-agent", "异构Agent节点", UUID.randomUUID(), "other-agent",
-                true, true, false,
-                List.of("actionCode", "bizObjectId", "status"),
+        // 6. P0 回归：流程同时包含使用 Agent A 的受控节点与配置 Agent B 的普通 AI_AGENT 节点（controlledProposalOnly=false）-> 评测前必须 409 拒绝
+        WorkflowAiNodeContractDTO mismatchedOrdinaryAiNode = new WorkflowAiNodeContractDTO(
+                "ai-ordinary-other-agent", "普通AI分析节点", UUID.randomUUID(), "other-agent",
+                false, false, true,
+                List.of(),
                 "{{input}}", Map.of());
-        multiNodeGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(multiNode1, mismatchedAgentNode)));
+        multiNodeGate.setWorkflowInternalClient(
+                (defId, version, tenantId) -> R.ok(List.of(multiNode1, mismatchedOrdinaryAiNode)));
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
-                "节点配置 Agent B 与发布包冻结 Agent A 不一致时必须拒绝评测");
+                "普通 AI_AGENT 节点配置 Agent B 与发布包冻结 Agent A 不一致时也必须拒绝评测");
+
+        // 6b. P0 回归：单节点流程中调用方构造带 :: 前缀且后缀与托管 ID 相同的追加用例（spoof::pilot-std-1），绝不能被误计为托管用例稀释真实托管失败
+        ReleaseBundleGateService.EvalCaseExecutor singleNodeManagedFailExec = (b, m, evalCase) -> {
+            boolean failRealManaged1 = "pilot-std-1".equals(evalCase.caseId());
+            return new ReleaseBundleGateService.EvalCaseOutcome(
+                    evalCase.caseId(), !failRealManaged1, failRealManaged1 ? "FAIL" : "APPROVED_OK", "sim");
+        };
+        ReleaseBundleGateService spoofGuardGate = new ReleaseBundleGateService(
+                definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper, singleNodeManagedFailExec, MASTER_KEY);
+        spoofGuardGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(multiNode1)));
+        List<ReleaseBundleGateService.EvalCaseInput> spoofedPrefixCases = List.of(
+                new ReleaseBundleGateService.EvalCaseInput("s1::pilot-std-1", "p1", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("s2::pilot-std-1", "p2", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("s3::pilot-std-1", "p3", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("s4::pilot-std-1", "p4", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("s5::pilot-std-1", "p5", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("s6::pilot-std-1", "p6", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("s7::pilot-std-1", "p7", "APPROVED_OK")
+        );
+        EvalRunEntity spoofEval = spoofGuardGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(spoofedPrefixCases, 0.9), "admin");
+        assertEquals(10, spoofEval.getTotalCases());
+        assertEquals(9, spoofEval.getPassedCases());
+        assertFalse(spoofEval.getPassed(), "带 :: 前缀的追加用例绝不能被误计为托管用例稀释真实托管失败");
+
+        // 6c. P1 回归：上一版 v3 门禁通过记录在升级到 v4 后禁止用于激活与回退
+        jdbcTemplate.update(
+                "UPDATE platform_admin.eval_run SET passed = TRUE, detail_json = ?::jsonb WHERE id = ?",
+                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v3-workflow-multinode-dryrun-ssot\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
+                spoofEval.getId());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> spoofGuardGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
+                "旧版 v3 门禁通过记录禁止用于激活");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> spoofGuardGate.rollbackToBundle(TENANT, multiBundle.getId(), "admin")).getCode(),
+                "旧版 v3 门禁通过记录禁止用于回退");
 
         // 7. P0 回归：4 个节点中第 4 个节点托管用例 2/3（全局托管 11/12=91.7%>=90%），且追加 7 条通过用例将其总通过率拉到 9/10=90%，
         // 仍必须按第 4 个节点自身托管通过率（2/3 < 90%）判失败并阻断激活！
