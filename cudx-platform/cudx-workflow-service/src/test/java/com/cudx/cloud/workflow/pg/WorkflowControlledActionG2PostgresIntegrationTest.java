@@ -60,11 +60,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -94,6 +98,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
 /**
@@ -101,7 +106,7 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(WorkflowPostgresEnvAvailableCondition.class)
 @SpringBootTest(
-        classes = WorkflowPgTestApplication.class,
+        classes = {WorkflowPgTestApplication.class, WorkflowControlledActionG2PostgresIntegrationTest.G2TestConfig.class},
         properties = {
                 "spring.main.web-application-type=none",
                 "spring.cloud.nacos.config.enabled=false",
@@ -109,6 +114,58 @@ import static org.mockito.Mockito.when;
         }
 )
 class WorkflowControlledActionG2PostgresIntegrationTest {
+
+    @TestConfiguration
+    static class G2TestConfig {
+        @Bean
+        ObjectMapper g2ObjectMapper() {
+            return new ObjectMapper();
+        }
+
+        @Bean
+        WorkflowFormService g2WorkflowFormService(ObjectMapper objectMapper) {
+            return new WorkflowFormService(objectMapper);
+        }
+
+        @Bean
+        WorkflowEngine g2WorkflowEngine(
+                WfInstanceMapper instanceMapper,
+                WfNodeExecutionMapper nodeExecutionMapper,
+                ObjectMapper objectMapper
+        ) {
+            return new WorkflowEngine(
+                    List.of(new StartNodeExecutor(), new EndNodeExecutor()),
+                    instanceMapper,
+                    nodeExecutionMapper,
+                    mock(WorkflowListenerDispatcher.class),
+                    objectMapper
+            );
+        }
+
+        @Bean
+        WorkflowRuntimeServiceImpl g2WorkflowRuntimeService(
+                WfDefinitionMapper definitionMapper,
+                WfDefinitionVersionMapper versionMapper,
+                WfInstanceMapper instanceMapper,
+                WfNodeExecutionMapper nodeExecutionMapper,
+                WfTaskMapper taskMapper,
+                WorkflowEngine workflowEngine,
+                WorkflowFormService formService,
+                ObjectMapper objectMapper,
+                WfControlledActionMapper actionMapper,
+                WorkflowReleaseBundleClient releaseBundleClient,
+                WfOutboxEventMapper outboxMapper
+        ) {
+            return new WorkflowRuntimeServiceImpl(
+                    definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                    workflowEngine, formService, objectMapper,
+                    mock(WorkflowDetailViewSupport.class),
+                    mock(WorkflowTaskActionSupport.class),
+                    mock(WorkflowCcSupport.class),
+                    actionMapper, releaseBundleClient, outboxMapper
+            );
+        }
+    }
 
     private static final String TENANT = "tc_wf_g2_pg";
     private static final String SECRET = "wave1-g2-pg-test-secret";
@@ -137,10 +194,14 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     private WfBizDocumentStatusMapper bizDocumentStatusMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
-
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
     private WorkflowEngine workflowEngine;
+    @Autowired
     private WorkflowRuntimeServiceImpl runtimeService;
+    @MockitoBean
+    private WorkflowReleaseBundleClient releaseBundleClient;
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
@@ -365,16 +426,8 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     void setUp() {
         UserContextHolder.clear();
         cleanData();
-        WorkflowListenerDispatcher listenerDispatcher = mock(WorkflowListenerDispatcher.class);
-        List<NodeExecutor> executors = List.of(new StartNodeExecutor(), new EndNodeExecutor());
-        workflowEngine = new WorkflowEngine(executors, instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper);
-        WorkflowFormService formService = new WorkflowFormService(objectMapper);
-        runtimeService = new WorkflowRuntimeServiceImpl(
-                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
-                workflowEngine, formService, objectMapper,
-                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
-                actionMapper, null
-        );
+        reset(releaseBundleClient);
+        assertTrue(AopUtils.isAopProxy(runtimeService), "WorkflowRuntimeServiceImpl 必须走 Spring 事务代理 Bean");
     }
 
     @AfterEach
@@ -832,62 +885,57 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     @Test
     @DisplayName("G2-7: 试点门禁 fail-closed + 终止与认领双线程并发互斥 + 人工对账状态与对账人校验 + Trace Outbox 持久化补偿")
     void releaseGateFailClosed_concurrentTerminateVsClaim_reconcileGuardAndTraceOutboxRetry() throws Exception {
-        // 1. P0-1：受控试点流程（pilot_ 前缀）在发布门禁查询异常或无 ACTIVE 包时，必须 fail-closed 拒绝发起，绝不降级
+        // 1. P0-1：受控试点流程（pilot_ 前缀）在发布门禁查询异常或无 ACTIVE 包时，必须 fail-closed 拒绝发起，绝不降级（走真实 Spring 代理 Bean）
         UUID pilotDefId = insertPublishedFlowWithCode("pilot_order_gated_01", """
                 {"nodes":[{"id":"start","type":"START","label":"开始"},{"id":"end","type":"END","label":"结束"}],
                  "edges":[{"source":"start","target":"end"}]}
                 """);
-        WorkflowReleaseBundleClient brokenGateClient = mock(WorkflowReleaseBundleClient.class);
-        when(brokenGateClient.getActiveBundle(any(), any())).thenThrow(new RuntimeException("admin service timeout"));
-        WorkflowRuntimeServiceImpl gatedRuntime = new WorkflowRuntimeServiceImpl(
-                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
-                workflowEngine, new WorkflowFormService(objectMapper), objectMapper,
-                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
-                actionMapper, brokenGateClient, outboxMapper);
+        reset(releaseBundleClient);
+        when(releaseBundleClient.getActiveBundle(any(), any())).thenThrow(new RuntimeException("admin service timeout"));
         UserContext starter = new UserContext("starter-1", "starter", TENANT, Set.of("USER"), Set.of("*"),
                 false, null, null, DataScopeType.ALL, Set.of());
         UserContextHolder.set(starter);
         assertEquals(503, assertThrows(BusinessException.class, () ->
-                gatedRuntime.startInstance(starter, new StartInstanceRequest(
+                runtimeService.startInstance(starter, new StartInstanceRequest(
                         pilotDefId, "试点单", "SO-PILOT-1", Map.of(), null,
                         Map.of("bundleId", UUID.randomUUID().toString())))).getCode());
 
         // 1b. P0-1：发布包绑定了另一条流程（workflowDefinitionId 不匹配）或缺少 workflowVersion 时，均 409 拒绝
-        WorkflowReleaseBundleClient wrongDefGateClient = mock(WorkflowReleaseBundleClient.class);
-        when(wrongDefGateClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+        reset(releaseBundleClient);
+        when(releaseBundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
                 UUID.randomUUID(), "pilot_order_gated_01", 1, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), 1, UUID.randomUUID(), UUID.randomUUID(), "fp-other-flow")));
-        WorkflowRuntimeServiceImpl wrongDefRuntime = new WorkflowRuntimeServiceImpl(
-                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
-                workflowEngine, new WorkflowFormService(objectMapper), objectMapper,
-                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
-                actionMapper, wrongDefGateClient, outboxMapper);
         assertEquals(409, assertThrows(BusinessException.class, () ->
-                wrongDefRuntime.startInstance(starter, new StartInstanceRequest(
+                runtimeService.startInstance(starter, new StartInstanceRequest(
                         pilotDefId, "试点单", "SO-PILOT-WRONG", Map.of()))).getCode());
 
+        // 1c. P1：历史已激活的残缺包缺少冻结 agentAppVersionId 时，新实例启动也必须 409 拒绝，严禁退化读取最新可变 Agent 版本
+        reset(releaseBundleClient);
+        when(releaseBundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+                UUID.randomUUID(), "pilot_order_gated_01", 1, UUID.randomUUID(), null,
+                pilotDefId, 1, UUID.randomUUID(), UUID.randomUUID(), "fp-missing-agent-ver")));
+        assertEquals(409, assertThrows(BusinessException.class, () ->
+                runtimeService.startInstance(starter, new StartInstanceRequest(
+                        pilotDefId, "试点单", "SO-PILOT-MISSING-VER", Map.of()))).getCode());
+
         // 2. P1：Trace 启动登记失败时自动落库 TRACE_START_SYNC Outbox，远程恢复后通过 processOutboxEvent 补偿成功
-        WorkflowReleaseBundleClient flakyTraceClient = mock(WorkflowReleaseBundleClient.class);
+        reset(releaseBundleClient);
         UUID activeBundleId = UUID.randomUUID();
-        when(flakyTraceClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+        when(releaseBundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
                 activeBundleId, "pilot_order_gated_01", 1, UUID.randomUUID(), UUID.randomUUID(),
                 pilotDefId, 1, UUID.randomUUID(), UUID.randomUUID(), "fp-gated")));
         AtomicInteger traceStartCalls = new AtomicInteger(0);
-        when(flakyTraceClient.registerTraceStart(any())).thenAnswer(inv -> {
+        when(releaseBundleClient.registerTraceStart(any())).thenAnswer(inv -> {
             if (traceStartCalls.incrementAndGet() == 1) {
                 throw new RuntimeException("transient trace network error");
             }
             return R.ok();
         });
-        WorkflowRuntimeServiceImpl traceRetryRuntime = new WorkflowRuntimeServiceImpl(
-                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
-                workflowEngine, new WorkflowFormService(objectMapper), objectMapper,
-                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
-                actionMapper, flakyTraceClient, outboxMapper);
-        traceRetryRuntime.startInstance(starter, new StartInstanceRequest(pilotDefId, "试点单", "SO-PILOT-2", Map.of()));
+        runtimeService.startInstance(starter, new StartInstanceRequest(pilotDefId, "试点单", "SO-PILOT-2", Map.of()));
         List<WfOutboxEventEntity> traceOutboxes = outboxMapper.selectList(null).stream()
                 .filter(e -> WorkflowControlledActionCoordinator.EVENT_TRACE_START_SYNC.equals(e.getEventType())).toList();
         assertEquals(1, traceOutboxes.size());
+        WorkflowReleaseBundleClient flakyTraceClient = releaseBundleClient;
 
         ControlledActionExecutionGuard.PreExecutionVerifier allowAll = new ControlledActionExecutionGuard.PreExecutionVerifier() {
             @Override

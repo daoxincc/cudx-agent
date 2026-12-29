@@ -184,8 +184,10 @@ com.cudx.cloud.<module>
     - 核心配置与数据表的增删改操作统一通过 `AuditReporter.recordDataChange(DataChangeCommand)` 异步上报，自动脱敏并计算字段级 Diff；
     - Agent 对话与工具调用通过 `AuditReporter.recordAgentEvent(...)` 上报，风险分级统一走双评估入口：`AuditRiskAssessor.assessPrompt(...)`（Prompt 意图）与 `AuditRiskAssessor.assessToolCall(...)`（Tool/MCP 能力与入参）；
     - 审计表采用 Append-Only + SHA-256 哈希链设计，严禁提供任何修改/删除审计日志的接口，JSON 快照列使用 PostgreSQL `TEXT`（不用 `JSONB`）保证哈希确定性。
-11. **自动化测试基线**：
-    - 核心领域引擎（工作流状态机与路由、权限与数据范围计算、风险评估器、表达式解析、加签/驳回逻辑等）须编写不依赖外部数据库/注册中心的 JUnit 5 单元测试，交付前确保 `mvn test` 通过。
+11. **自动化测试基线与 `@SpringBootTest` 分层约束**：
+    - **纯单元测试（不启容器）**：核心领域引擎（工作流状态机与路由、权限与数据范围计算、风险评估器、表达式解析、加签/驳回逻辑、错误码防漏翻等）编写不依赖外部数据库/注册中心的 JUnit 5 + Mockito 单元测试，保持毫秒级执行，交付前确保 `mvn test` 通过；
+    - **集成测试（必须使用 `@SpringBootTest` 托管代理 Bean）**：凡涉及真实 PostgreSQL（MyBatis-Plus 拦截器、行锁/并发死锁、唯一索引、`JSONB`）、`@Transactional` 事务切面与回滚、Spring Bean 装配或 Controller 契约的集成测试，**必须**使用 `@SpringBootTest` 由 Spring 容器托管被测 Service/Controller（可配精简 `@TestConfiguration`），通过 `@Autowired` 注入并校验 `AopUtils.isAopProxy(...)` 确保走真实事务代理，跨服务外部客户端统一使用 `@MockitoBean` 隔离和切换故障桩；**严禁**在集成测试主链路中以手工 `new ServiceImpl(...)` 绕过 Spring AOP 代理与依赖装配校验；
+    - **环境确定性（禁虚构外部域名）**：集成测试中凡会经过 `UrlSafetyValidator` 等 DNS/URL 校验的端点地址，一律使用本地回环地址（如 `http://127.0.0.1:<port>`）或本地 Mock HTTP 服务，禁止使用不可解析的虚构域名（如 `*.local`、`*.example.com`），避免本地代理/FakeIP 掩盖问题而在 CI 标准公网 DNS 下失败。
 12. **Swagger / Knife4j 与容器化**：
     - 所有 Controller 标注 `@Tag`、`@Operation`，并在网关 `application.yml` 中配置聚合路由与 `springdoc.swagger-ui.urls`；
     - 新增微服务须同步提供多阶段 `Dockerfile`（基于 `maven:3.9.9-eclipse-temurin-21-alpine` + `eclipse-temurin:21-jre-alpine`、非 root `cudx` 用户、默认 `prod`、支持 `SKYWALKING_ENABLED` 可选挂载），并更新根 `pom.xml` 与 `README.md`。

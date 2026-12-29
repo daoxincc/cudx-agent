@@ -62,7 +62,7 @@ public class ReleaseBundleGateService {
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
     /** 当前发布门禁规则版本（升级门禁契约后，旧版本评测通过记录禁止用于激活或回退） */
-    public static final String CURRENT_GATE_RULE_VERSION = "v6-universal-frozen-agent-required-node-eval";
+    public static final String CURRENT_GATE_RULE_VERSION = "v7-all-nodes-covered-managed-only-keyword-exempt";
 
     /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例、JSON 输出契约与必需字段） */
     private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
@@ -761,6 +761,10 @@ public class ReleaseBundleGateService {
             } else {
                 nodeCases = generalCases;
             }
+            if (nodeCases.isEmpty()) {
+                throw BusinessException.badRequest(
+                        "工作流节点（" + safe(node.nodeId()) + "）未分配任何评测用例，禁止跳过节点通过发布门禁");
+            }
 
             boolean nodeRequireJson = node.controlledProposalOnly() || node.outputJson();
             for (ResolvedEvalCase resolved : nodeCases) {
@@ -784,10 +788,12 @@ public class ReleaseBundleGateService {
                 boolean effectiveRequireJson = node.controlledProposalOnly()
                         ? (c.requireJson() || nodeRequireJson)
                         : node.outputJson();
-                // P1：普通 JSON 节点复用受控托管输入时，不强加受控提案的 expectedKeyword（如 APPROVED_OK），
-                // 由同源 WorkflowAiOutputContractValidator 严格校验 JSON 结构与全部 requiredFields 非空
+                // P1：仅对复用的服务端托管受控用例（managed=true）免除受控提案关键字（如 APPROVED_OK），
+                // 改由同源 WorkflowAiOutputContractValidator 严格校验 JSON 结构与全部 requiredFields 非空；
+                // 调用方显式提交的通用用例（managed=false）完整保留其 expectedKeyword 断言
                 String effectiveExpectedKeyword = (!node.controlledProposalOnly()
                         && !usingDedicatedOnly
+                        && resolved.managed()
                         && effectiveRequireJson
                         && !allFields.isEmpty())
                         ? ""
@@ -814,10 +820,10 @@ public class ReleaseBundleGateService {
     }
 
     /**
-     * 所有进入发布门禁的候选发布包（无论 {@code pilotCode} 是否带 {@code pilot_} 前缀）在评测、激活与回退前
+     * 所有进入发布门禁的候选发布包（无论 {@code pilotCode} 是否带 {@code pilot_} 前缀）在评测、激活、回退及新实例生效查询前
      * 一律强校验不可变冻结指针（Agent 版本、工作流版本、模型快照）齐全，彻底消除发布控制面与工作流侧判定规则漂移。
      */
-    private void assertRequiredFrozenVersionsPresent(ReleaseCandidateBundleEntity bundle) {
+    public void assertRequiredFrozenVersionsPresent(ReleaseCandidateBundleEntity bundle) {
         if (bundle == null) {
             return;
         }

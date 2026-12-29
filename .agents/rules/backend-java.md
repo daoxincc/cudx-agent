@@ -55,7 +55,10 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 - **禁止“自证式”宽松 Mock**：涉及权限过滤、数据范围校验、状态机流转、并发控制的单元测试，严禁仅靠 `any(LambdaQueryWrapper.class)` + 顺序 `thenReturn(...)` 凑绿灯；Mock 必须按实际入参断言或分派，并在异常分支显式验证 `messageCode` 及关键写操作 `never()` 未被触发。
 - **高风险逻辑必须补充对抗性反例**：围绕核心安全不变量构造负面/边界用例，重点覆盖：同用户多组织多角色（校验筛选条件与返回明细使用同一组织边界）、跨租户/越权提权（新建与更新等价入口、共享角色多组织持有人）、非法/空白配置输入、`CUSTOM` 组织全部停用等空集合边界、并发回退与重跑状态隔离。
 - **真实配置绑定测试**：凡涉及 `application.yml` 默认值、环境变量占位符（注意 `${ENV:}` 与 `${ENV:true}` 对包装类型 `Boolean == null` 回退逻辑的差异）与 `@ConfigurationProperties` 回退链的开关，必须加载真实 `classpath:application.yml` 做 Spring 属性绑定测试，禁止仅靠 `new Properties()` 替代。
-- **真实 PostgreSQL 集成测试**：凡涉及 MyBatis-Plus 租户/数据权限拦截器、多表组合查询、`JSONB` 读写或事务回滚的关键链路，必须配套真实 PostgreSQL 集成测试（支持通过 `-Dcudx.pg.test.url` 或 Testcontainers 运行，并在独立 Schema/专属测试租户内自清理，零污染开发库）。
+- **真实 PostgreSQL 集成测试与 `@SpringBootTest` 代理约束**：
+  - **测试分层**：纯业务逻辑/状态机/参数校验单元测试禁用 `@SpringBootTest`（JUnit 5 + Mockito 毫秒级执行）；凡涉及 MyBatis-Plus 租户/数据权限拦截器、多表组合查询、行锁/并发竞争、`JSONB` 读写、`@Transactional` 事务回滚或 Spring Bean 装配的集成测试，**必须**使用 `@SpringBootTest` + 真实 PostgreSQL（支持 `-Dcudx.pg.test.url` 或 Testcontainers，独立 Schema/测试租户自清理，零污染开发库）；
+  - **禁止手工 `new` 绕过 Spring 事务代理**：`@SpringBootTest` 集成测试中被测核心 Service/Controller 须由 Spring 容器托管（配合 `@TestConfiguration` + `@Autowired` 注入，并在 `@BeforeEach` 断言 `AopUtils.isAopProxy(...)`），跨服务客户端统一通过 `@MockitoBean` 注入与切换故障桩，严禁在主链路中大量手工 `new ServiceImpl(...)` 导致 `@Transactional` 切面与装配缺陷失真；
+  - **零外部 DNS 依赖**：集成测试中经过 `UrlSafetyValidator` 等校验的测试地址一律使用回环地址（如 `http://127.0.0.1:<port>`），严禁使用不可解析的虚构域名（如 `*.local`、`*.example.com`）导致 CI 公网 DNS 解析失败。
 
 ## 6. 高危链路架构不变量（防返工红线）
 - **单源真相（禁双轨实现）**：评测、预览、调试、重试、任务复制（如转办/加签）必须复用生产主路径的请求构建、权限校验与输出契约逻辑，严禁另写平行简化实现；PG 集成测试的表结构优先复用 `deploy/postgres/init.sql`，严禁手写易漂移的精简建表 DDL。

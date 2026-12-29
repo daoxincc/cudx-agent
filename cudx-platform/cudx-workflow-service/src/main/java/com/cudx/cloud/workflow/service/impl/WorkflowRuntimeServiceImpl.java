@@ -202,6 +202,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             if (activeBundle.workflowVersion() == null || activeBundle.workflowVersion() <= 0) {
                 throw new BusinessException(409, "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起");
             }
+            if (activeBundle.agentAppId() == null || activeBundle.agentAppVersionId() == null) {
+                throw new BusinessException(409, "生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起");
+            }
+            if (activeBundle.modelSnapshotId() == null) {
+                throw new BusinessException(409, "生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起");
+            }
             version = activeBundle.workflowVersion().equals(defaultVersion.getVersion())
                     ? defaultVersion
                     : loadVersion(def.getId(), activeBundle.workflowVersion());
@@ -260,6 +266,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
             if (activeBundle.workflowVersion() == null || activeBundle.workflowVersion() <= 0) {
                 throw new BusinessException(409, "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起");
+            }
+            if (activeBundle.agentAppId() == null || activeBundle.agentAppVersionId() == null) {
+                throw new BusinessException(409, "生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起");
+            }
+            if (activeBundle.modelSnapshotId() == null) {
+                throw new BusinessException(409, "生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起");
             }
             version = activeBundle.workflowVersion().equals(defaultVersion.getVersion())
                     ? defaultVersion

@@ -1,5 +1,6 @@
 package com.cudx.cloud.admin.pg;
 
+import com.cudx.cloud.admin.controller.internal.ReleaseBundleInternalController;
 import com.cudx.cloud.admin.entity.AgentTraceReceiptEntity;
 import com.cudx.cloud.admin.entity.EvalRunEntity;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
@@ -33,11 +34,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
@@ -64,6 +69,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 
 /**
  * Wave 1 G3 真实 PostgreSQL 18 验收测试：
@@ -73,7 +83,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @ExtendWith(PlatformAdminPostgresEnvAvailableCondition.class)
 @SpringBootTest(
-        classes = PlatformAdminPgTestApplication.class,
+        classes = {PlatformAdminPgTestApplication.class, ReleaseBundleGateG3PostgresIntegrationTest.G3TestConfig.class},
         properties = {
                 "spring.main.web-application-type=none",
                 "spring.cloud.nacos.config.enabled=false",
@@ -81,6 +91,54 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         }
 )
 class ReleaseBundleGateG3PostgresIntegrationTest {
+
+    @TestConfiguration
+    static class G3TestConfig {
+        @Bean
+        ObjectMapper g3ObjectMapper() {
+            return new ObjectMapper();
+        }
+
+        @Bean
+        ModelAdminServiceImpl g3ModelAdminService(
+                ModelProviderMapper providerMapper,
+                ModelDefinitionMapper definitionMapper
+        ) {
+            return new ModelAdminServiceImpl(providerMapper, definitionMapper, MASTER_KEY);
+        }
+
+        @Bean
+        RuntimeSnapshotEvalCaseExecutor g3RuntimeEvalCaseExecutor(
+                ObjectMapper objectMapper,
+                AiExecutionClient aiExecutionClient
+        ) {
+            return new RuntimeSnapshotEvalCaseExecutor(objectMapper, aiExecutionClient);
+        }
+
+        @Bean
+        ReleaseBundleGateService g3ReleaseBundleGateService(
+                ModelDefinitionMapper definitionMapper,
+                ModelProviderMapper providerMapper,
+                ModelConfigSnapshotMapper snapshotMapper,
+                ReleaseCandidateBundleMapper bundleMapper,
+                EvalRunMapper evalRunMapper,
+                AgentTraceReceiptMapper traceReceiptMapper,
+                RuntimeSnapshotEvalCaseExecutor runtimeEvalCaseExecutor,
+                WorkflowInternalClient workflowInternalClient
+        ) {
+            ReleaseBundleGateService svc = new ReleaseBundleGateService(
+                    definitionMapper, providerMapper, snapshotMapper,
+                    bundleMapper, evalRunMapper, traceReceiptMapper,
+                    runtimeEvalCaseExecutor, MASTER_KEY);
+            svc.setWorkflowInternalClient(workflowInternalClient);
+            return svc;
+        }
+
+        @Bean
+        ReleaseBundleInternalController g3ReleaseBundleInternalController(ReleaseBundleGateService gateService) {
+            return new ReleaseBundleInternalController(gateService, null);
+        }
+    }
 
     private static final String TENANT = "tc_g3_pg";
     private static final String MASTER_KEY = "cudx-g3-pg-test-secret-master-key-32b";
@@ -101,8 +159,17 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
     private AgentTraceReceiptMapper traceReceiptMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
-
+    @Autowired
     private ModelAdminServiceImpl modelAdminService;
+    @Autowired
+    private ReleaseBundleGateService runtimeGateService;
+    @Autowired
+    private ReleaseBundleInternalController internalController;
+    @MockitoBean
+    private WorkflowInternalClient workflowInternalClient;
+    @MockitoBean
+    private AiExecutionClient aiExecutionClient;
+
     private ReleaseBundleGateService gateService;
 
     @DynamicPropertySource
@@ -270,7 +337,10 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         UserContextHolder.set(new UserContext(
                 "u-admin", "admin", TENANT, Set.of("ADMIN"), Set.of("*"),
                 true, null, null, DataScopeType.ALL, Set.of()));
-        modelAdminService = new ModelAdminServiceImpl(providerMapper, definitionMapper, MASTER_KEY);
+        reset(workflowInternalClient, aiExecutionClient);
+        assertTrue(AopUtils.isAopProxy(modelAdminService), "ModelAdminServiceImpl 必须走 Spring 事务代理 Bean");
+        assertTrue(AopUtils.isAopProxy(runtimeGateService), "ReleaseBundleGateService 必须走 Spring 事务代理 Bean");
+        // 直连本地 Mock LLM HTTP Server 的 OpenAI/Ollama 协议测试使用无 AiExecutionClient 的直连执行器
         gateService = new ReleaseBundleGateService(
                 definitionMapper, providerMapper, snapshotMapper,
                 bundleMapper, evalRunMapper, traceReceiptMapper,
@@ -602,18 +672,18 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         UUID agentId = UUID.randomUUID();
         UUID agentVerId = UUID.randomUUID();
 
-        // 模拟工作流服务返回该绑定版本 AI 节点的生产配置：额外要求 expectedVersion 必填
-        WorkflowInternalClient workflowClient = (defId, version, tenantId) -> {
-            assertEquals(wfDefId, defId);
-            assertEquals(3, version);
-            assertEquals(TENANT, tenantId);
+        // 模拟工作流服务返回该绑定版本 AI 节点的生产配置：额外要求 expectedVersion 必填（走 Spring @Autowired 代理 Bean + @MockitoBean）
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString())).thenAnswer(inv -> {
+            assertEquals(wfDefId, inv.getArgument(0));
+            assertEquals(3, (Integer) inv.getArgument(1));
+            assertEquals(TENANT, inv.getArgument(2));
             return R.ok(List.of(new WorkflowAiNodeContractDTO(
                     "ai-proposal-1", "受控变更提案节点", agentId, "order-change-agent",
                     true, true, false,
                     List.of("actionCode", "bizObjectId", "status", "expectedVersion"),
                     "{{input}}"
             )));
-        };
+        });
 
         AtomicReference<AiInvokeRequest> capturedReq = new AtomicReference<>();
         AtomicReference<Map<String, Object>> runtimeStructuredReply = new AtomicReference<>(Map.of(
@@ -624,30 +694,24 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         AtomicReference<String> runtimeTextReply = new AtomicReference<>(
                 "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-3001\",\"status\":\"APPROVED_OK\"}");
 
-        AiExecutionClient runtimeClient = req -> {
+        when(aiExecutionClient.invoke(any())).thenAnswer(inv -> {
+            AiInvokeRequest req = inv.getArgument(0);
             capturedReq.set(req);
             return R.ok(new AiInvokeResponse(
                     "run-eval-1", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
                     runtimeTextReply.get(), runtimeStructuredReply.get(),
                     List.of(), List.of(), 100L, 50L, 0L, 150L, BigDecimal.ZERO, 120L,
                     agentId, "order-change-agent", agentVerId));
-        };
+        });
 
-        RuntimeSnapshotEvalCaseExecutor runtimeAlignedExecutor =
-                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), runtimeClient);
-        ReleaseBundleGateService runtimeGate = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper, runtimeAlignedExecutor, MASTER_KEY);
-        runtimeGate.setWorkflowInternalClient(workflowClient);
-
-        ReleaseCandidateBundleEntity bundle = runtimeGate.createCandidateBundle(
+        ReleaseCandidateBundleEntity bundle = runtimeGateService.createCandidateBundle(
                 new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "pilot_order_change", agentId, agentVerId, wfDefId, 3,
                         modelId, "工作流对齐提示词", "contract-wf-v3"),
                 "admin");
 
         // 1. 输出满足评测默认 3 字段（actionCode/bizObjectId/status）但缺少工作流额外要求的 expectedVersion -> 评测必须失败且禁止激活！
-        EvalRunEntity missingWfFieldEval = runtimeGate.executeEvalSuite(TENANT, bundle.getId(),
+        EvalRunEntity missingWfFieldEval = runtimeGateService.executeEvalSuite(TENANT, bundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertFalse(missingWfFieldEval.getPassed(), "缺少工作流版本必填字段 expectedVersion 时绝不能通过门禁");
         assertEquals(0, missingWfFieldEval.getPassedCases());
@@ -658,7 +722,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertEquals(Boolean.TRUE, capturedReq.get().outputJson());
         assertEquals(Boolean.FALSE, capturedReq.get().enableTools());
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> runtimeGate.activateBundle(TENANT, bundle.getId(), true, "admin")).getCode(),
+                () -> runtimeGateService.activateBundle(TENANT, bundle.getId(), true, "admin")).getCode(),
                 "缺少工作流必填字段的候选包禁止激活");
 
         // 2. 补齐工作流必填字段 expectedVersion 后 -> 评测通过且允许激活
@@ -670,10 +734,10 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         ));
         runtimeTextReply.set(
                 "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-3001\",\"status\":\"APPROVED_OK\",\"expectedVersion\":7}");
-        EvalRunEntity alignedPassedEval = runtimeGate.executeEvalSuite(TENANT, bundle.getId(),
+        EvalRunEntity alignedPassedEval = runtimeGateService.executeEvalSuite(TENANT, bundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertTrue(alignedPassedEval.getPassed(), "补齐工作流必填字段 expectedVersion 后应通过门禁");
-        ReleaseCandidateBundleEntity activated = runtimeGate.activateBundle(TENANT, bundle.getId(), true, "admin");
+        ReleaseCandidateBundleEntity activated = runtimeGateService.activateBundle(TENANT, bundle.getId(), true, "admin");
         assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, activated.getStatus());
 
         // 3. P0 双路径实际请求逐字段一致性回归：评测与生产共用 WorkflowAiNodeRequestBuilder，
@@ -690,7 +754,6 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         );
         WorkflowAiNodeContractDTO nonControlledNode = WorkflowAiNodeRequestBuilder.fromNodeConfig(
                 "ai-node-2", "通用业务分析节点", rawNodeConfig);
-        runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(nonControlledNode)));
         Map<String, Object> caseVars = Map.of("start", Map.of("orderNo", "SO-8888"));
         String caseInput = "核对版本号并变更金额";
         Map<String, Object> prodContextVars = Map.of("start", Map.of("orderNo", "SO-8888"), "input", caseInput);
@@ -698,26 +761,24 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 WorkflowAiNodeRequestBuilder.buildFromNodeContract(nonControlledNode, prodContextVars);
 
         List<AiInvokeRequest> evalCapturedAll = new java.util.ArrayList<>();
-        AiExecutionClient captureAllRuntimeClient = req -> {
-            evalCapturedAll.add(req);
+        reset(workflowInternalClient, aiExecutionClient);
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenReturn(R.ok(List.of(nonControlledNode)));
+        when(aiExecutionClient.invoke(any())).thenAnswer(inv -> {
+            evalCapturedAll.add(inv.getArgument(0));
             return R.ok(new AiInvokeResponse(
                     "run-eval-parity", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
                     runtimeTextReply.get(), runtimeStructuredReply.get(),
                     List.of(), List.of(), 100L, 50L, 0L, 150L, BigDecimal.ZERO, 120L,
                     agentId, "order-change-agent", agentVerId));
-        };
-        ReleaseBundleGateService parityGate = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper,
-                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), captureAllRuntimeClient), MASTER_KEY);
-        parityGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(nonControlledNode)));
+        });
 
-        ReleaseCandidateBundleEntity parityBundle = parityGate.createCandidateBundle(
+        ReleaseCandidateBundleEntity parityBundle = runtimeGateService.createCandidateBundle(
                 new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "custom_parity_pilot", agentId, agentVerId, wfDefId, 3,
                         modelId, "不应泄漏到工作流节点的额外提示词", "contract-parity"),
                 "admin");
-        EvalRunEntity parityEval = parityGate.executeEvalSuite(TENANT, parityBundle.getId(),
+        EvalRunEntity parityEval = runtimeGateService.executeEvalSuite(TENANT, parityBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
                         new ReleaseBundleGateService.EvalCaseInput("p1", caseInput, "APPROVED_OK", caseVars),
                         new ReleaseBundleGateService.EvalCaseInput("p2", caseInput, "APPROVED_OK", caseVars),
@@ -743,10 +804,10 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 "[{\"evalSource\":\"SERVER_EXECUTED\",\"caseId\":\"legacy-1\",\"passed\":true}]",
                 parityEval.getId());
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> parityGate.activateBundle(TENANT, parityBundle.getId(), false, "admin")).getCode(),
+                () -> runtimeGateService.activateBundle(TENANT, parityBundle.getId(), false, "admin")).getCode(),
                 "旧版门禁评测通过记录禁止用于激活");
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> parityGate.rollbackToBundle(TENANT, parityBundle.getId(), "admin")).getCode(),
+                () -> runtimeGateService.rollbackToBundle(TENANT, parityBundle.getId(), "admin")).getCode(),
                 "旧版门禁评测通过记录禁止用于回退");
 
         // 5. P0 多匹配工作流节点按节点分别评测：Node-1 通过但 Node-2 因自身模板缺失 expectedVersion 失败 -> 必须阻断激活
@@ -761,7 +822,11 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 List.of("actionCode", "bizObjectId", "status", "expectedVersion"),
                 "NODE2::{{input}}", Map.of("nodeTag", "N2"));
         java.util.concurrent.atomic.AtomicBoolean fixNode2Output = new java.util.concurrent.atomic.AtomicBoolean(false);
-        AiExecutionClient multiNodeRuntimeClient = req -> {
+        reset(workflowInternalClient, aiExecutionClient);
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenReturn(R.ok(List.of(multiNode1, multiNode2)));
+        when(aiExecutionClient.invoke(any())).thenAnswer(inv -> {
+            AiInvokeRequest req = inv.getArgument(0);
             boolean isNode2 = req.userPrompt() != null && req.userPrompt().startsWith("NODE2::");
             if (isNode2 && !fixNode2Output.get()) {
                 return R.ok(new AiInvokeResponse(
@@ -777,34 +842,29 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                     Map.of("actionCode", "erp.order.modify", "bizObjectId", "SO-4002", "status", "APPROVED_OK", "expectedVersion", 9),
                     List.of(), List.of(), 80L, 40L, 0L, 120L, BigDecimal.ZERO, 90L,
                     agentId, "order-change-agent", agentVerId));
-        };
-        ReleaseBundleGateService multiNodeGate = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper,
-                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), multiNodeRuntimeClient), MASTER_KEY);
-        multiNodeGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(multiNode1, multiNode2)));
-        ReleaseCandidateBundleEntity multiBundle = multiNodeGate.createCandidateBundle(
+        });
+        ReleaseCandidateBundleEntity multiBundle = runtimeGateService.createCandidateBundle(
                 new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "pilot_order_change", agentId, agentVerId, wfDefId, 3,
                         modelId, "多节点提示词", "contract-multi"),
                 "admin");
-        EvalRunEntity multiFailEval = multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
+        EvalRunEntity multiFailEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertEquals(6, multiFailEval.getTotalCases(), "2 个匹配节点 × 3 条必测用例必须分别全部执行");
         assertEquals(3, multiFailEval.getPassedCases());
         assertFalse(multiFailEval.getPassed(), "第 2 个节点未通过时整体门禁必须判失败");
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> multiNodeGate.activateBundle(TENANT, multiBundle.getId(), true, "admin")).getCode(),
+                () -> runtimeGateService.activateBundle(TENANT, multiBundle.getId(), true, "admin")).getCode(),
                 "多节点中存在失败节点时禁止激活");
 
         fixNode2Output.set(true);
-        EvalRunEntity multiPassEval = multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
+        EvalRunEntity multiPassEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertEquals(6, multiPassEval.getTotalCases());
         assertEquals(6, multiPassEval.getPassedCases());
         assertTrue(multiPassEval.getPassed());
         assertEquals(ReleaseBundleGateService.STATUS_ACTIVE,
-                multiNodeGate.activateBundle(TENANT, multiBundle.getId(), true, "admin").getStatus());
+                runtimeGateService.activateBundle(TENANT, multiBundle.getId(), true, "admin").getStatus());
 
         // 6. P0 回归：流程同时包含使用 Agent A 的受控节点与配置 Agent B 的普通 AI_AGENT 节点（controlledProposalOnly=false）-> 评测前必须 409 拒绝
         WorkflowAiNodeContractDTO mismatchedOrdinaryAiNode = new WorkflowAiNodeContractDTO(
@@ -812,10 +872,10 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 false, false, true,
                 List.of(),
                 "{{input}}", Map.of());
-        multiNodeGate.setWorkflowInternalClient(
-                (defId, version, tenantId) -> R.ok(List.of(multiNode1, mismatchedOrdinaryAiNode)));
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenReturn(R.ok(List.of(multiNode1, mismatchedOrdinaryAiNode)));
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                () -> runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
                 "普通 AI_AGENT 节点配置 Agent B 与发布包冻结 Agent A 不一致时也必须拒绝评测");
 
@@ -847,7 +907,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         // 6c. P1 回归：上一版 v3/v4 门禁通过记录在升级到 v5 后均禁止用于激活与回退
         jdbcTemplate.update(
                 "UPDATE platform_admin.eval_run SET passed = TRUE, detail_json = ?::jsonb WHERE id = ?",
-                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v5-workflow-allnodes-frozen-versions-ssot\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
+                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v6-universal-frozen-agent-required-node-eval\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
                 spoofEval.getId());
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> spoofGuardGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
@@ -857,14 +917,18 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 "旧版 v4 门禁通过记录禁止用于回退");
 
         // 6d. P0 回归：流程同时存在受控节点与仅配置正确 agentAppCode（未配 agentAppId）的普通 AI_AGENT 节点 ->
-        // 后者必须被纳入评测；当它失败时整体门禁失败且禁止激活！
+        // 后者必须被纳入评测；当它失败时整体门禁失败且禁止激活（走 Spring @Autowired 代理 Bean）！
         WorkflowAiNodeContractDTO codeOnlyOrdinaryNode = new WorkflowAiNodeContractDTO(
                 "ai-pre-check-code-only", "审批前风控节点", null, "order-change-agent",
                 false, true, false,
                 List.of("riskLevel", "summary"),
                 "PRECHECK::{{input}}", Map.of());
         java.util.concurrent.atomic.AtomicBoolean fixPrecheckNode = new java.util.concurrent.atomic.AtomicBoolean(false);
-        AiExecutionClient codeOnlyRuntimeClient = req -> {
+        reset(workflowInternalClient, aiExecutionClient);
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenReturn(R.ok(List.of(multiNode1, codeOnlyOrdinaryNode)));
+        when(aiExecutionClient.invoke(any())).thenAnswer(inv -> {
+            AiInvokeRequest req = inv.getArgument(0);
             boolean isPrecheck = req.userPrompt() != null && req.userPrompt().startsWith("PRECHECK::");
             if (isPrecheck && !fixPrecheckNode.get()) {
                 return R.ok(new AiInvokeResponse(
@@ -889,30 +953,24 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                     Map.of("actionCode", "erp.order.modify", "bizObjectId", "SO-5001", "status", "APPROVED_OK", "expectedVersion", 11),
                     List.of(), List.of(), 80L, 40L, 0L, 120L, BigDecimal.ZERO, 80L,
                     agentId, "order-change-agent", agentVerId));
-        };
-        ReleaseBundleGateService codeOnlyGate = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper,
-                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), codeOnlyRuntimeClient), MASTER_KEY);
-        codeOnlyGate.setWorkflowInternalClient(
-                (defId, version, tenantId) -> R.ok(List.of(multiNode1, codeOnlyOrdinaryNode)));
-        EvalRunEntity codeOnlyFailEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+        });
+        EvalRunEntity codeOnlyFailEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertEquals(6, codeOnlyFailEval.getTotalCases(), "仅配置 agentAppCode 的普通节点也必须被纳入评测");
         assertEquals(3, codeOnlyFailEval.getPassedCases());
         assertFalse(codeOnlyFailEval.getPassed(), "审批前仅配编码的普通节点缺必填字段 riskLevel 时必须阻断门禁");
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.activateBundle(TENANT, multiBundle.getId(), true, "admin")).getCode());
+                () -> runtimeGateService.activateBundle(TENANT, multiBundle.getId(), true, "admin")).getCode());
 
         fixPrecheckNode.set(true);
-        EvalRunEntity codeOnlyPassEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+        EvalRunEntity codeOnlyPassEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
         assertEquals(6, codeOnlyPassEval.getTotalCases());
         assertEquals(6, codeOnlyPassEval.getPassedCases());
         assertTrue(codeOnlyPassEval.getPassed(), "普通风控 JSON 节点输出不含 APPROVED_OK 的正常风控摘要时应按 JSON 必填字段契约通过");
 
         // P1 回归：为普通风控节点显式绑定专属输入与预期关键词（targetNodeId），独立按专属预期断言
-        EvalRunEntity dedicatedNodeEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+        EvalRunEntity dedicatedNodeEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
                         ReleaseBundleGateService.EvalCaseInput.forNode(
                                 "ai-pre-check-code-only", "risk-case-1", "核查订单风控等级", "风控校验通过")
@@ -921,7 +979,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertEquals(4, dedicatedNodeEval.getPassedCases());
         assertTrue(dedicatedNodeEval.getPassed());
 
-        EvalRunEntity dedicatedNodeFailEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+        EvalRunEntity dedicatedNodeFailEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
                         ReleaseBundleGateService.EvalCaseInput.forNode(
                                 "ai-pre-check-code-only", "risk-case-miss", "核查订单风控等级", "HIGH_RISK_BLOCKED")
@@ -930,52 +988,72 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertEquals(3, dedicatedNodeFailEval.getPassedCases());
         assertFalse(dedicatedNodeFailEval.getPassed(), "风控节点专属用例未命中自身预期关键词时必须拦截门禁");
 
+        // P1 回归：调用方显式追加通用断言（managed=false，如要求输出 HIGH）展开到普通 JSON 节点时绝不能被清空；
+        // 节点仅返回 LOW 虽然 JSON 字段齐全，但未命中调用方显式断言 HIGH，必须判失败！
+        EvalRunEntity explicitGeneralKeywordEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
+                        new ReleaseBundleGateService.EvalCaseInput("custom-risk-high", "高风险测试", "HIGH")
+                ), 0.9), "admin");
+        assertEquals(8, explicitGeneralKeywordEval.getTotalCases(), "(3 托管 + 1 追加) * 2 节点 = 8");
+        assertFalse(explicitGeneralKeywordEval.getPassed(), "调用方显式设置的通用断言 HIGH 未命中时必须拦截，禁止清空断言");
+
         // 6e. P0 回归：工作流中存在完全未配置 agentAppId 和 agentAppCode 的 AI_AGENT 节点时，门禁必须 409 拒绝
         WorkflowAiNodeContractDTO unconfiguredAgentNode = new WorkflowAiNodeContractDTO(
                 "ai-no-agent", "缺失 Agent 配置节点", null, "   ",
                 false, false, false, List.of(), "{{input}}", Map.of());
-        codeOnlyGate.setWorkflowInternalClient(
-                (defId, version, tenantId) -> R.ok(List.of(multiNode1, unconfiguredAgentNode)));
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenReturn(R.ok(List.of(multiNode1, unconfiguredAgentNode)));
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                () -> runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
                 "完全未配置 agentAppId/agentAppCode 的 AI_AGENT 节点必须被门禁 409 阻断");
-        codeOnlyGate.setWorkflowInternalClient(
-                (defId, version, tenantId) -> R.ok(List.of(multiNode1, codeOnlyOrdinaryNode)));
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenReturn(R.ok(List.of(multiNode1, codeOnlyOrdinaryNode)));
 
         // 6f. P0 回归：无论是否带 pilot_ 前缀，所有走发布门禁的候选包缺少冻结 agentAppVersionId 或 workflowVersion 时，
         // 创建（400）、存量评测（409）、激活（409）均必须统一拒绝，彻底消除两端判定规则不一致
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                () -> runtimeGateService.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "order_change_regular", agentId, null, wfDefId, 3,
                         modelId, "非 pilot_ 前缀缺 Agent 版本", "c"), "admin")).getCode(),
                 "普通编码流程创建候选包缺少 agentAppVersionId 也必须拒绝");
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                () -> runtimeGateService.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "order_change_regular", agentId, agentVerId, wfDefId, null,
                         modelId, "非 pilot_ 前缀缺工作流版本", "c"), "admin")).getCode(),
                 "普通编码流程创建候选包缺少 workflowVersion 也必须拒绝");
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                () -> runtimeGateService.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "pilot_order_change", agentId, null, wfDefId, 3,
                         modelId, "缺 Agent 版本", "c"), "admin")).getCode(),
                 "受控试点创建候选包缺少 agentAppVersionId 必须拒绝");
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                () -> runtimeGateService.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "pilot_order_change", agentId, agentVerId, wfDefId, null,
                         modelId, "缺工作流版本", "c"), "admin")).getCode(),
                 "受控试点创建候选包缺少 workflowVersion 必须拒绝");
 
-        // 模拟普通编码存量残缺包（非 pilot_ 前缀，缺 agent_app_version_id）：评测与激活前均必须返回 409
-        ReleaseCandidateBundleEntity regularBundle = codeOnlyGate.createCandidateBundle(
+        // 模拟普通编码存量残缺包（非 pilot_ 前缀，缺 agent_app_version_id）：评测、激活及历史已激活态查询均必须返回 409
+        ReleaseCandidateBundleEntity regularBundle = runtimeGateService.createCandidateBundle(
                 new ReleaseBundleGateService.CreateBundleCommand(
                         TENANT, "order_change_regular", agentId, agentVerId, wfDefId, 3,
                         modelId, "普通编码完整包", "c"), "admin");
+
+        // P0 回归：无托管套件的普通编码多节点流程，若 3 条用例全用 targetNodeId 指定给节点 A，节点 B 零用例必须 400 拒绝！
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> runtimeGateService.executeEvalSuite(TENANT, regularBundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
+                                ReleaseBundleGateService.EvalCaseInput.forNode("ai-node-1", "a1", "p1", "APPROVED_OK"),
+                                ReleaseBundleGateService.EvalCaseInput.forNode("ai-node-1", "a2", "p2", "APPROVED_OK"),
+                                ReleaseBundleGateService.EvalCaseInput.forNode("ai-node-1", "a3", "p3", "APPROVED_OK")
+                        ), 0.9), "admin")).getCode(),
+                "专属用例导致其他待评节点零用例时，必须 400 阻断评测，禁止仅凭单节点通过激活");
+
         jdbcTemplate.update(
-                "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = NULL WHERE id = ?",
+                "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = NULL, status = 'ACTIVE' WHERE id = ?",
                 regularBundle.getId());
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.executeEvalSuite(TENANT, regularBundle.getId(),
+                () -> runtimeGateService.executeEvalSuite(TENANT, regularBundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
                                 new ReleaseBundleGateService.EvalCaseInput("r1", "p1", "APPROVED_OK"),
                                 new ReleaseBundleGateService.EvalCaseInput("r2", "p2", "APPROVED_OK"),
@@ -983,30 +1061,34 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                         ), 0.9), "admin")).getCode(),
                 "非 pilot_ 前缀存量包缺少冻结 agentAppVersionId 禁止评测");
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.activateBundle(TENANT, regularBundle.getId(), false, "admin")).getCode(),
+                () -> runtimeGateService.activateBundle(TENANT, regularBundle.getId(), false, "admin")).getCode(),
                 "非 pilot_ 前缀存量包缺少冻结 agentAppVersionId 禁止激活");
+        // P1 回归：历史已 ACTIVE 的残缺包被内部查询接口读取时也必须 409 拦截（走 Spring @Autowired 控制器 Bean）
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> internalController.getActiveBundle(TENANT, "order_change_regular")).getCode(),
+                "历史已激活但缺少冻结 agentAppVersionId 的残缺包禁止供新实例使用");
 
         // 模拟 pilot_ 历史存量残缺包（缺 agent_app_version_id 或 workflow_version）：评测与激活前均必须返回 409
         jdbcTemplate.update(
                 "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = NULL WHERE id = ?",
                 multiBundle.getId());
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                () -> runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
                 "缺少冻结 agentAppVersionId 的存量包禁止评测");
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
+                () -> runtimeGateService.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
                 "缺少冻结 agentAppVersionId 的存量包禁止激活");
 
         jdbcTemplate.update(
                 "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = ?, workflow_version = NULL WHERE id = ?",
                 agentVerId, multiBundle.getId());
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                () -> runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
                 "缺少冻结 workflowVersion 的存量包禁止评测");
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> codeOnlyGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
+                () -> runtimeGateService.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
                 "缺少冻结 workflowVersion 的存量包禁止激活");
         // 恢复 multiBundle 的冻结字段供后续断言使用
         jdbcTemplate.update(
@@ -1050,11 +1132,10 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertFalse(perNodeEval.getPassed(), "单节点托管用例 2/3 未达标时，绝不能被跨节点汇总和追加用例平均放行");
 
         // 8. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
-        runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> {
-            throw new IllegalStateException("workflow service unavailable");
-        });
+        when(workflowInternalClient.listAiNodeContracts(any(), anyInt(), anyString()))
+                .thenThrow(new IllegalStateException("workflow service unavailable"));
         assertEquals(503, assertThrows(BusinessException.class,
-                () -> runtimeGate.executeEvalSuite(TENANT, bundle.getId(),
+                () -> runtimeGateService.executeEvalSuite(TENANT, bundle.getId(),
                         new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode());
     }
 

@@ -89,6 +89,8 @@ public class ReleaseBundleInternalController {
         if (active == null) {
             return R.ok(null);
         }
+        // P1：即使升级前历史库中已存在缺少冻结版本的 ACTIVE 残缺包，新实例查询生效包时也按 Fail-Closed 拦截（409）
+        gateService.assertRequiredFrozenVersionsPresent(active);
         return R.ok(new ActiveBundleSnapshotDTO(
                 active.getId(),
                 active.getPilotCode(),
