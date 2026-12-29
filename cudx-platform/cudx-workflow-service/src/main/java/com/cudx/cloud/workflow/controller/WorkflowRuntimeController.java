@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.controller;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -185,7 +186,8 @@ public class WorkflowRuntimeController {
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated() || user.userId() == null) {
-            throw new BusinessException(401, "未登录或登录已失效");
+            // 未登录或登录已失效
+            throw BusinessException.of(WorkflowErrorCode.LOGIN_EXPIRED);
         }
         return user;
     }

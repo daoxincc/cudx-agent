@@ -1,0 +1,142 @@
+package com.cudx.cloud.workflow.enums;
+
+import com.cudx.cloud.common.exception.ErrorCode;
+
+/**
+ * 工作流引擎服务业务错误码枚举（对应 {@code cudx-workflow-service/src/main/resources/i18n/messages_*.properties}）。
+ */
+public enum WorkflowErrorCode implements ErrorCode {
+
+    // 认证与权限
+    SESSION_EXPIRED(401, "workflow.auth.session_expired", "未登录或会话已过期"),
+    LOGIN_EXPIRED(401, "workflow.auth.login_expired", "未登录或登录已失效"),
+    LOGIN_CONTEXT_MISSING(401, "workflow.auth.login_context_missing", "未获取到登录上下文"),
+    CREDENTIALS_INVALID(401, "workflow.auth.credentials_invalid", "未登录或身份凭证无效"),
+
+    // 流程定义与版本
+    DEFINITION_NOT_FOUND(404, "workflow.definition.not_found", "流程定义不存在"),
+    DEFINITION_ID_REQUIRED(400, "workflow.definition.id_required", "流程定义 ID 不能为空"),
+    DEFINITION_CODE_REQUIRED(400, "workflow.definition.code_required", "流程编码不能为空"),
+    DEFINITION_NAME_REQUIRED(400, "workflow.definition.name_required", "流程名称不能为空"),
+    DEFINITION_CODE_INVALID(400, "workflow.definition.code_invalid", "流程编码仅支持字母、数字、下划线或短横线"),
+    DEFINITION_CODE_EXISTS(400, "workflow.definition.code_exists", "流程编码已存在: {0}"),
+    DEFINITION_GRAPH_REQUIRED(400, "workflow.definition.graph_required", "流程画布数据不能为空"),
+    DEFINITION_STATUS_UNSUPPORTED(400, "workflow.definition.status_unsupported", "仅支持切换为 PUBLISHED 或 DISABLED 状态"),
+    DEFINITION_NOT_PUBLISHED(400, "workflow.definition.not_published", "流程尚未发布过任何版本，请先点击发布"),
+    DEFINITION_UNAVAILABLE_FOR_START(400, "workflow.definition.unavailable_for_start", "该流程尚未发布或已停用，无法发起"),
+    DEFINITION_GRAPH_JSON_INVALID(400, "workflow.definition.graph_json_invalid", "流程画布 JSON 格式不合法: {0}"),
+    DEFINITION_GRAPH_EMPTY_NODES(400, "workflow.definition.graph_empty_nodes", "流程画布至少需要包含一个节点"),
+    DEFINITION_GRAPH_START_NODE_REQUIRED(400, "workflow.definition.graph_start_node_required", "流程画布必须包含一个开始节点（START）"),
+    DEFINITION_START_NODE_MISSING(400, "workflow.definition.start_node_missing", "流程定义中未找到起始节点"),
+    VERSION_NOT_FOUND(404, "workflow.version.not_found", "指定工作流发布版本不存在: definitionId={0}, version={1}"),
+    VERSION_GRAPH_PARSE_FAILED(400, "workflow.version.graph_parse_failed", "工作流版本流程图解析失败"),
+    VERSION_SNAPSHOT_NOT_FOUND(404, "workflow.version.snapshot_not_found", "流程发布版本快照不存在"),
+
+    // 表单校验
+    FORM_FIELD_REQUIRED(400, "workflow.form.field_required", "请填写「{0}」"),
+    FORM_FIELD_MIN_VALUE(400, "workflow.form.field_min_value", "「{0}」不能小于 {1}"),
+    FORM_FIELD_MAX_VALUE(400, "workflow.form.field_max_value", "「{0}」不能大于 {1}"),
+    FORM_FIELD_MIN_LENGTH(400, "workflow.form.field_min_length", "「{0}」长度不能少于 {1} 个字符"),
+    FORM_FIELD_MAX_LENGTH(400, "workflow.form.field_max_length", "「{0}」长度不能超过 {1} 个字符"),
+    FORM_FIELD_PATTERN_INVALID(400, "workflow.form.field_pattern_invalid", "「{0}」格式不正确"),
+    FORM_FIELD_NUMBER_INVALID(400, "workflow.form.field_number_invalid", "「{0}」必须为有效数字"),
+    FORM_FIELD_CUSTOM_ERROR(400, "workflow.form.field_custom_error", "{0}"),
+
+    // 监听器
+    LISTENER_BLOCKED(400, "workflow.listener.blocked", "业务监听器拦截：{0}"),
+    LISTENER_BLOCKED_DEFAULT(400, "workflow.listener.blocked_default", "业务监听器拦截：业务校验未通过"),
+    LISTENER_LOG_NOT_FOUND(404, "workflow.listener.log_not_found", "监听器执行日志不存在"),
+    LISTENER_PAYLOAD_PARSE_FAILED(400, "workflow.listener.payload_parse_failed", "原始事件载荷解析失败，无法重放：{0}"),
+
+    // 发布门禁与流程实例运行时
+    BUNDLE_DEFINITION_MISMATCH(409, "workflow.release_gate.definition_mismatch", "生效发布包绑定的流程定义（{0}）与当前发起流程（{1}）不一致，拒绝绕过评测门禁发起"),
+    BUNDLE_MISSING_WORKFLOW_VERSION(409, "workflow.release_gate.missing_workflow_version", "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起"),
+    BUNDLE_MISSING_FROZEN_AGENT(409, "workflow.release_gate.missing_frozen_agent", "生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起"),
+    BUNDLE_MISSING_MODEL_SNAPSHOT(409, "workflow.release_gate.missing_model_snapshot", "生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起"),
+    RELEASE_GATE_PILOT_CODE_REQUIRED(409, "workflow.release_gate.pilot_code_required", "受控试点流程缺少试点编码，禁止绕过发布门禁发起"),
+    RELEASE_GATE_SERVICE_NOT_READY(503, "workflow.release_gate.service_not_ready", "发布门禁服务未就绪，受控试点流程按 fail-closed 拒绝发起"),
+    RELEASE_GATE_BUNDLE_CONFLICT(409, "workflow.release_gate.bundle_conflict", "{0}"),
+    RELEASE_GATE_BUNDLE_CONFLICT_DEFAULT(409, "workflow.release_gate.bundle_conflict_default", "当前试点生效发布包不完整或存在冲突，禁止发起流程"),
+    RELEASE_GATE_RESPONSE_ABNORMAL(503, "workflow.release_gate.response_abnormal", "发布门禁查询返回异常，受控试点流程拒绝降级发起"),
+    RELEASE_GATE_NO_ACTIVE_BUNDLE(409, "workflow.release_gate.no_active_bundle", "当前试点【{0}】尚未激活通过评测的生效发布包，禁止发起"),
+    RELEASE_GATE_LOOKUP_FAILED(503, "workflow.release_gate.lookup_failed", "发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起"),
+    INSTANCE_CONCURRENT_IDEMPOTENT_CONFLICT(409, "workflow.instance.concurrent_idempotent_conflict", "并发幂等发起冲突，请重试查询流程实例"),
+    INSTANCE_IDEMPOTENT_DIGEST_MISMATCH(409, "workflow.instance.idempotent_digest_mismatch", "同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用"),
+    INSTANCE_NOT_FOUND(404, "workflow.instance.not_found", "流程实例不存在"),
+    INSTANCE_TERMINATE_FORBIDDEN(403, "workflow.instance.terminate_forbidden", "仅发起人或管理员可终止该流程实例"),
+    INSTANCE_ALREADY_ENDED(400, "workflow.instance.already_ended", "当前流程实例已结束，无需终止"),
+    INSTANCE_ACTIVE_CONTROLLED_ACTION_BLOCKS_TERMINATE(409, "workflow.instance.active_controlled_action_blocks_terminate", "当前流程存在执行中或已确认生效的外部受控动作，禁止直接终止，请先完成核对或人工对账"),
+    INSTANCE_RETRY_ONLY_FAILED(400, "workflow.instance.retry_only_failed", "仅执行失败（FAILED）状态的流程实例支持重试"),
+    INSTANCE_NO_RETRYABLE_NODE(400, "workflow.instance.no_retryable_node", "未找到可重试的失败节点记录"),
+    INSTANCE_VIEW_FORBIDDEN(403, "workflow.instance.view_forbidden", "无权查看该流程实例详情"),
+
+    // 受控外部动作与对账
+    CONTROLLED_ACTION_NOT_FOUND(404, "workflow.action.not_found", "受控动作不存在"),
+    CONTROLLED_ACTION_RECORD_NOT_FOUND(404, "workflow.action.record_not_found", "受控动作记录不存在"),
+    CONTROLLED_ACTION_ID_REQUIRED(400, "workflow.action.id_required", "受控动作 ID 不能为空"),
+    CONTROLLED_ACTION_INVALID_STATUS(409, "workflow.action.invalid_status", "受控动作当前状态为 {0}，仅允许审批通过（APPROVED）或已认领（EXECUTING）后执行"),
+    CONTROLLED_ACTION_ENDPOINT_UNBOUND(400, "workflow.action.endpoint_unbound", "受控动作未绑定目标写端点编码"),
+    CONTROLLED_ACTION_PARAMS_TAMPERED(403, "workflow.action.params_tampered", "受控动作参数与审批快照不一致，已拒绝执行外部写入"),
+    CONTROLLED_ACTION_STARTER_UNAUTHORIZED(403, "workflow.action.starter_unauthorized", "发起人已不具备该受控动作的执行权限，已拒绝执行外部写入"),
+    CONTROLLED_ACTION_AGENT_UNAUTHORIZED(403, "workflow.action.agent_unauthorized", "当前 Agent 或流程契约未授权执行该受控写动作，已拒绝执行外部写入"),
+    CONTROLLED_ACTION_BIZ_OBJECT_CHANGED(409, "workflow.action.biz_object_changed", "目标业务对象在审批后已发生变更，请重新发起审批后再执行"),
+    CONTROLLED_ACTION_SIGNING_SECRET_MISSING(403, "workflow.action.signing_secret_missing", "受控动作执行凭据密钥未配置，已拒绝执行外部写入"),
+    CONTROLLED_ACTION_INTEGRATION_FAILED(502, "workflow.action.integration_failed", "{0}"),
+    CONTROLLED_ACTION_INTEGRATION_FAILED_DEFAULT(502, "workflow.action.integration_failed_default", "外部集成服务调用失败"),
+    CONTROLLED_ACTION_PARAMS_SERIALIZE_FAILED(500, "workflow.action.params_serialize_failed", "受控动作参数序列化失败"),
+    CONTROLLED_ACTION_TERMINAL_RECONCILE_FORBIDDEN(409, "workflow.action.terminal_reconcile_forbidden", "受控动作已处于终态（{0}），禁止重复对账覆写"),
+    CONTROLLED_ACTION_RECONCILE_STATUS_NOT_ALLOWED(409, "workflow.action.reconcile_status_not_allowed", "仅允许对已进入外部执行链路（RESULT_UNKNOWN/ACCEPTED/EXECUTING）的动作进行人工对账，当前状态={0}"),
+    CONTROLLED_ACTION_RECONCILE_ASSIGNEE_FORBIDDEN(403, "workflow.action.reconcile_assignee_forbidden", "仅指定对账人（{0}）或管理员有权裁决该受控动作"),
+    CONTROLLED_ACTION_RECONCILE_RECEIPT_REQUIRED(400, "workflow.action.reconcile_receipt_required", "裁决为外部已生效时必须提供外部回执号"),
+    CONTROLLED_ACTION_RECONCILE_DECISION_UNSUPPORTED(400, "workflow.action.reconcile_decision_unsupported", "不支持的对账裁决结论：{0}"),
+
+    // 审批任务处理
+    TASK_ACTION_REQUIRED(400, "workflow.task.action_required", "审批动作不能为空"),
+    TASK_TERMINATE_BY_APPROVER_FORBIDDEN(400, "workflow.task.terminate_by_approver_forbidden", "审批人无权中止流程，请使用驳回（退回至指定节点）操作"),
+    TASK_ACTION_ONLY_APPROVE(400, "workflow.task.action_only_approve", "审批动作仅支持 APPROVE"),
+    TASK_INSTANCE_NOT_WAITING_HUMAN(400, "workflow.task.instance_not_waiting_human", "对应流程实例当前不在待审批状态"),
+    TASK_ALREADY_HANDLED_CONFLICT(409, "workflow.task.already_handled_conflict", "该任务已处理或已失效"),
+    TASK_ALREADY_HANDLED(400, "workflow.task.already_handled", "该任务已处理或已失效"),
+    TASK_TRANSFER_TARGET_REQUIRED(400, "workflow.task.transfer_target_required", "请选择转办接收人"),
+    TASK_TRANSFER_TO_SELF_FORBIDDEN(400, "workflow.task.transfer_to_self_forbidden", "不能转办给当前处理人自己"),
+    TASK_ADD_SIGN_TARGET_REQUIRED(400, "workflow.task.add_sign_target_required", "请选择被加签人"),
+    TASK_RETURN_COMMENT_REQUIRED(400, "workflow.task.return_comment_required", "驳回时请填写驳回意见"),
+    TASK_NOT_FOUND(404, "workflow.task.not_found", "审批任务不存在"),
+    TASK_EXPIRED(409, "workflow.task.expired", "该审批任务已超时失效，禁止继续办理"),
+    TASK_NOT_ASSIGNED_APPROVER(403, "workflow.task.not_assigned_approver", "您不是该任务的指定审批人"),
+    TASK_RETURN_FIXED_TARGET_UNCONFIGURED(400, "workflow.task.return_fixed_target_unconfigured", "当前节点配置了驳回到指定节点，但未指定目标节点"),
+    TASK_RETURN_TARGET_IS_SELF(400, "workflow.task.return_target_is_self", "驳回目标节点不能是当前审批节点自身"),
+    TASK_RETURN_FIXED_TARGET_NOT_UPSTREAM(400, "workflow.task.return_fixed_target_not_upstream", "配置的指定驳回节点必须是当前节点的上游节点"),
+    TASK_RETURN_FIXED_TARGET_NOT_FOUND(400, "workflow.task.return_fixed_target_not_found", "配置的指定驳回节点在当前流程版本中不存在"),
+    TASK_RETURN_TARGET_REQUIRED(400, "workflow.task.return_target_required", "请选择驳回退回的目标节点"),
+    TASK_RETURN_TARGET_NOT_UPSTREAM(400, "workflow.task.return_target_not_upstream", "驳回目标只能是当前节点的上游节点"),
+    TASK_RETURN_TARGET_NOT_FOUND(400, "workflow.task.return_target_not_found", "目标节点在当前流程版本中不存在"),
+    TASK_RETURN_TARGET_NOT_ALLOWED(400, "workflow.task.return_target_not_allowed", "当前审批节点不允许驳回至该目标节点"),
+    TASK_RETURN_PREVIOUS_NOT_FOUND(400, "workflow.task.return_previous_not_found", "未找到可驳回的上一级节点"),
+    TASK_RESUBMIT_UNSUPPORTED_OPERATION(400, "workflow.task.resubmit_unsupported_operation", "当前为退回给发起人的重新提交任务，不支持转办、加签或再次驳回");
+
+    private final int code;
+    private final String messageCode;
+    private final String defaultMessage;
+
+    WorkflowErrorCode(int code, String messageCode, String defaultMessage) {
+        this.code = code;
+        this.messageCode = messageCode;
+        this.defaultMessage = defaultMessage;
+    }
+
+    @Override
+    public int code() {
+        return code;
+    }
+
+    @Override
+    public String messageCode() {
+        return messageCode;
+    }
+
+    @Override
+    public String defaultMessage() {
+        return defaultMessage;
+    }
+}

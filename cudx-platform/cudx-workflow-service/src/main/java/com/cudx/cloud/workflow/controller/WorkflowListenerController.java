@@ -4,6 +4,7 @@ import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerHandlerMeta;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -76,7 +77,8 @@ public class WorkflowListenerController {
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null) {
-            throw new BusinessException(401, "未获取到登录上下文");
+            // 未获取到登录上下文
+            throw BusinessException.of(WorkflowErrorCode.LOGIN_CONTEXT_MISSING);
         }
         return user;
     }

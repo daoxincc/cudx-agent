@@ -16,6 +16,7 @@ import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
@@ -181,10 +182,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfDefinitionEntity::getDeleted, false)
         );
         if (def == null) {
-            throw new BusinessException(404, "流程定义不存在");
+            // 流程定义不存在
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_FOUND);
         }
         if (!"PUBLISHED".equals(def.getStatus()) || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
-            throw new BusinessException(400, "该流程尚未发布或已停用，无法发起");
+            // 该流程尚未发布或已停用，无法发起
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_UNAVAILABLE_FOR_START);
         }
         // Wave 1 G3/P0-1：识别是否属于必须走发布门禁的试点流程（含受控外部写动作节点或 pilot_ 试点前缀）
         WfDefinitionVersionEntity defaultVersion = loadVersion(def.getId(), def.getCurrentVersion());
@@ -197,18 +200,21 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             // P0-1：强校验发布包绑定的 workflowDefinitionId 与当前流程完全一致且 workflowVersion 非空，严禁跨流程套用或静默回退当前版本
             if (activeBundle.workflowDefinitionId() == null
                     || !def.getId().equals(activeBundle.workflowDefinitionId())) {
-                throw new BusinessException(409,
-                        "生效发布包绑定的流程定义（" + activeBundle.workflowDefinitionId()
-                                + "）与当前发起流程（" + def.getId() + "）不一致，拒绝绕过评测门禁发起");
+                // 生效发布包绑定的流程定义（{0}）与当前发起流程（{1}）不一致，拒绝绕过评测门禁发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_DEFINITION_MISMATCH,
+                        activeBundle.workflowDefinitionId(), def.getId());
             }
             if (activeBundle.workflowVersion() == null || activeBundle.workflowVersion() <= 0) {
-                throw new BusinessException(409, "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起");
+                // 生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_MISSING_WORKFLOW_VERSION);
             }
             if (activeBundle.agentAppId() == null || activeBundle.agentAppVersionId() == null) {
-                throw new BusinessException(409, "生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起");
+                // 生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_MISSING_FROZEN_AGENT);
             }
             if (activeBundle.modelSnapshotId() == null) {
-                throw new BusinessException(409, "生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起");
+                // 生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_MISSING_MODEL_SNAPSHOT);
             }
             version = activeBundle.workflowVersion().equals(defaultVersion.getVersion())
                     ? defaultVersion
@@ -235,7 +241,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     @DataChangeAudit("发起工作流实例")
     public WfInstanceEntity startInstance(UserContext user, StartInstanceRequest req) {
         if (req == null || req.definitionId() == null) {
-            throw new BusinessException(400, "流程定义 ID 不能为空");
+            // 流程定义 ID 不能为空
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_ID_REQUIRED);
         }
         String tenantId = normalizeTenant(user.tenantId());
         WfDefinitionEntity def = definitionMapper.selectOne(
@@ -245,10 +252,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfDefinitionEntity::getDeleted, false)
         );
         if (def == null) {
-            throw new BusinessException(404, "流程定义不存在");
+            // 流程定义不存在
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_FOUND);
         }
         if (!"PUBLISHED".equals(def.getStatus()) || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
-            throw new BusinessException(400, "该流程尚未发布或已停用，无法发起");
+            // 该流程尚未发布或已停用，无法发起
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_UNAVAILABLE_FOR_START);
         }
 
         // Wave 1 G3/P0-1：识别是否属于必须走发布门禁的试点流程（含受控外部写动作节点或 pilot_ 试点前缀）
@@ -262,18 +271,21 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             // P0-1：强校验发布包绑定的 workflowDefinitionId 与当前流程完全一致且 workflowVersion 非空，严禁跨流程套用或静默回退当前版本
             if (activeBundle.workflowDefinitionId() == null
                     || !def.getId().equals(activeBundle.workflowDefinitionId())) {
-                throw new BusinessException(409,
-                        "生效发布包绑定的流程定义（" + activeBundle.workflowDefinitionId()
-                                + "）与当前发起流程（" + def.getId() + "）不一致，拒绝绕过评测门禁发起");
+                // 生效发布包绑定的流程定义（{0}）与当前发起流程（{1}）不一致，拒绝绕过评测门禁发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_DEFINITION_MISMATCH,
+                        activeBundle.workflowDefinitionId(), def.getId());
             }
             if (activeBundle.workflowVersion() == null || activeBundle.workflowVersion() <= 0) {
-                throw new BusinessException(409, "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起");
+                // 生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_MISSING_WORKFLOW_VERSION);
             }
             if (activeBundle.agentAppId() == null || activeBundle.agentAppVersionId() == null) {
-                throw new BusinessException(409, "生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起");
+                // 生效发布包缺少冻结的 agentAppId 或 agentAppVersionId，拒绝读取最新可变 Agent 版本发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_MISSING_FROZEN_AGENT);
             }
             if (activeBundle.modelSnapshotId() == null) {
-                throw new BusinessException(409, "生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起");
+                // 生效发布包缺少冻结的模型配置快照 modelSnapshotId，拒绝发起
+                throw BusinessException.of(WorkflowErrorCode.BUNDLE_MISSING_MODEL_SNAPSHOT);
             }
             version = activeBundle.workflowVersion().equals(defaultVersion.getVersion())
                     ? defaultVersion
@@ -363,7 +375,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 if (concurrentExisting != null) {
                     return verifyAndReturnIdempotentInstance(concurrentExisting, requestDigest);
                 }
-                throw new BusinessException(409, "并发幂等发起冲突，请重试查询流程实例");
+                // 并发幂等发起冲突，请重试查询流程实例
+                throw BusinessException.of(WorkflowErrorCode.INSTANCE_CONCURRENT_IDEMPOTENT_CONFLICT);
             }
         } else {
             instanceMapper.insert(instance);
@@ -400,33 +413,39 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     ) {
         if (pilotCode == null || pilotCode.isBlank()) {
             if (releaseGatedPilot) {
-                throw new BusinessException(409, "受控试点流程缺少试点编码，禁止绕过发布门禁发起");
+                // 受控试点流程缺少试点编码，禁止绕过发布门禁发起
+                throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_PILOT_CODE_REQUIRED);
             }
             return null;
         }
         if (releaseBundleClient == null) {
             if (releaseGatedPilot) {
-                throw new BusinessException(503, "发布门禁服务未就绪，受控试点流程按 fail-closed 拒绝发起");
+                // 发布门禁服务未就绪，受控试点流程按 fail-closed 拒绝发起
+                throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_SERVICE_NOT_READY);
             }
             return null;
         }
         try {
             R<WorkflowActiveBundleSnapshot> resp = releaseBundleClient.getActiveBundle(tenantId, pilotCode.trim());
             if (resp != null && resp.code() == 409) {
-                String msg = (resp.message() != null && !resp.message().isBlank())
-                        ? resp.message()
-                        : "当前试点生效发布包不完整或存在冲突，禁止发起流程";
-                throw new BusinessException(409, msg);
+                if (resp.message() != null && !resp.message().isBlank()) {
+                    // 透传控制面 409 冲突提示：{0}
+                    throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_BUNDLE_CONFLICT, resp.message());
+                }
+                // 当前试点生效发布包不完整或存在冲突，禁止发起流程
+                throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_BUNDLE_CONFLICT_DEFAULT);
             }
             if (resp == null || resp.code() != 0) {
                 if (releaseGatedPilot) {
-                    throw new BusinessException(503, "发布门禁查询返回异常，受控试点流程拒绝降级发起");
+                    // 发布门禁查询返回异常，受控试点流程拒绝降级发起
+                    throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_RESPONSE_ABNORMAL);
                 }
                 return null;
             }
             if (resp.data() == null || resp.data().bundleId() == null) {
                 if (releaseGatedPilot) {
-                    throw new BusinessException(409, "当前试点【" + pilotCode.trim() + "】尚未激活通过评测的生效发布包，禁止发起");
+                    // 当前试点【{0}】尚未激活通过评测的生效发布包，禁止发起
+                    throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_NO_ACTIVE_BUNDLE, pilotCode.trim());
                 }
                 return null;
             }
@@ -435,15 +454,20 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             throw ex;
         } catch (RestClientResponseException ex) {
             if (ex.getStatusCode().value() == 409) {
-                String msg = extractRemoteErrorMessage(ex.getResponseBodyAsString(),
-                        "当前试点生效发布包不完整或存在冲突，禁止发起流程");
+                String msg = extractRemoteErrorMessage(ex.getResponseBodyAsString(), null);
                 log.warn("Release gate explicitly rejected active bundle for flow {} with HTTP 409: {}", pilotCode, msg);
-                throw new BusinessException(409, msg);
+                if (msg != null && !msg.isBlank()) {
+                    // 透传控制面 HTTP 409 冲突提示：{0}
+                    throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_BUNDLE_CONFLICT, msg);
+                }
+                // 当前试点生效发布包不完整或存在冲突，禁止发起流程
+                throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_BUNDLE_CONFLICT_DEFAULT);
             }
             if (releaseGatedPilot) {
                 log.error("Release gate HTTP {} for gated pilot {}: {}",
                         ex.getStatusCode().value(), pilotCode, ex.getMessage());
-                throw new BusinessException(503, "发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起");
+                // 发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起
+                throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_LOOKUP_FAILED);
             }
             log.warn("Failed to resolve active release bundle for non-gated flow {} (HTTP {}): {}",
                     pilotCode, ex.getStatusCode().value(), ex.getMessage());
@@ -451,7 +475,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         } catch (Exception ex) {
             if (releaseGatedPilot) {
                 log.error("Release gate lookup failed for gated pilot {}: {}", pilotCode, ex.getMessage());
-                throw new BusinessException(503, "发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起");
+                // 发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起
+                throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_LOOKUP_FAILED);
             }
             log.warn("Failed to resolve active release bundle for non-gated flow {}: {}", pilotCode, ex.getMessage());
             return null;
@@ -551,7 +576,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     private WfInstanceEntity verifyAndReturnIdempotentInstance(WfInstanceEntity existing, String expectedDigest) {
         DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
         if (existing.getRequestDigest() == null || !existing.getRequestDigest().equalsIgnoreCase(expectedDigest)) {
-            throw new BusinessException(409, "同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用");
+            // 同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_IDEMPOTENT_DIGEST_MISMATCH);
         }
         return existing;
     }
@@ -599,7 +625,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfInstanceEntity::getId, instanceId)
         );
         if (instance == null) {
-            throw new BusinessException(404, "流程实例不存在");
+            // 流程实例不存在
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_NOT_FOUND);
         }
         WfDefinitionVersionEntity version = versionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionVersionEntity>()
@@ -654,16 +681,19 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfInstanceEntity::getId, instanceId)
         );
         if (instance == null) {
-            throw new BusinessException(404, "流程实例不存在");
+            // 流程实例不存在
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_NOT_FOUND);
         }
         boolean isStarter = user.userId() != null && user.userId().equals(instance.getStarterId());
         if (!isStarter && !isAdmin(user)) {
-            throw new BusinessException(403, "仅发起人或管理员可终止该流程实例");
+            // 仅发起人或管理员可终止该流程实例
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_TERMINATE_FORBIDDEN);
         }
         if (!WorkflowInstanceStatus.RUNNING.name().equals(instance.getStatus())
                 && !WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus())
                 && !WorkflowInstanceStatus.WAITING_ACTION.name().equals(instance.getStatus())) {
-            throw new BusinessException(400, "当前流程实例已结束，无需终止");
+            // 当前流程实例已结束，无需终止
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_ALREADY_ENDED);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -678,7 +708,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         || ControlledActionStatus.CONFIRMED.name().equals(st)
                         || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)
                         || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)) {
-                    throw new BusinessException(409, "当前流程存在执行中或已确认生效的外部受控动作，禁止直接终止，请先完成核对或人工对账");
+                    // 当前流程存在执行中或已确认生效的外部受控动作，禁止直接终止，请先完成核对或人工对账
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_ACTIVE_CONTROLLED_ACTION_BLOCKS_TERMINATE);
                 }
             }
             for (WfControlledActionEntity act : lockedActions) {
@@ -767,14 +798,16 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfInstanceEntity::getId, instanceId)
         );
         if (instance == null) {
-            throw new BusinessException(404, "流程实例不存在");
+            // 流程实例不存在
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_NOT_FOUND);
         }
         boolean isStarter = user != null && user.userId() != null && user.userId().equals(instance.getStarterId());
         if (!isStarter && !isAdmin(user)) {
             DataScopeValidator.assertCanAccess(user, instance.getOrgId(), instance.getStarterId());
         }
         if (!WorkflowInstanceStatus.FAILED.name().equals(instance.getStatus())) {
-            throw new BusinessException(400, "仅执行失败（FAILED）状态的流程实例支持重试");
+            // 仅执行失败（FAILED）状态的流程实例支持重试
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_RETRY_ONLY_FAILED);
         }
         List<WfNodeExecutionEntity> failedExecs = nodeExecutionMapper.selectPage(
                 new Page<>(1, 1, false),
@@ -785,7 +818,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         ).getRecords();
         WfNodeExecutionEntity failedExec = failedExecs.isEmpty() ? null : failedExecs.get(0);
         if (failedExec == null) {
-            throw new BusinessException(400, "未找到可重试的失败节点记录");
+            // 未找到可重试的失败节点记录
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_NO_RETRYABLE_NODE);
         }
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
@@ -818,7 +852,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfDefinitionVersionEntity::getVersion, version)
         );
         if (entity == null) {
-            throw new BusinessException(404, "流程发布版本快照不存在");
+            // 流程发布版本快照不存在
+            throw BusinessException.of(WorkflowErrorCode.VERSION_SNAPSHOT_NOT_FOUND);
         }
         return entity;
     }
@@ -864,7 +899,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
      */
     private void assertCanViewInstance(UserContext user, WfInstanceEntity instance, List<WfTaskEntity> tasks) {
         if (user == null || !user.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或身份凭证无效");
+            // 未登录或身份凭证无效
+            throw BusinessException.of(WorkflowErrorCode.CREDENTIALS_INVALID);
         }
         if (isAdmin(user) || user.canAccessAllOrgs()) {
             return;
@@ -883,7 +919,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         if (ccSupport != null && ccSupport.hasCcRecord(user.tenantId(), instance.getId(), user.userId())) {
             return;
         }
-        throw BusinessException.forbidden("无权查看该流程实例详情");
+        // 无权查看该流程实例详情
+        throw BusinessException.of(WorkflowErrorCode.INSTANCE_VIEW_FORBIDDEN);
     }
 
     private String normalizeTenant(String tenantId) {

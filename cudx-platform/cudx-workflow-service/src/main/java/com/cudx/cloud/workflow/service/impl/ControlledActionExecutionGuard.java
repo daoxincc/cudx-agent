@@ -8,6 +8,7 @@ import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
@@ -148,36 +149,43 @@ public class ControlledActionExecutionGuard {
      */
     public IntegrationInvokeResponse verifyAndInvoke(InvokeCommand command) {
         if (command == null || command.actionId() == null) {
-            throw new BusinessException(400, "受控动作 ID 不能为空");
+            // 受控动作 ID 不能为空
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_ID_REQUIRED);
         }
         WfControlledActionEntity action = actionMapper.selectById(command.actionId());
         if (action == null) {
-            throw new BusinessException(404, "受控动作记录不存在");
+            // 受控动作记录不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECORD_NOT_FOUND);
         }
         if (!ControlledActionStatus.APPROVED.name().equals(action.getStatus())
                 && !ControlledActionStatus.EXECUTING.name().equals(action.getStatus())) {
-            throw new BusinessException(409, "受控动作当前状态为 " + action.getStatus() + "，仅允许审批通过（APPROVED）或已认领（EXECUTING）后执行");
+            // 受控动作当前状态为 {0}，仅允许审批通过（APPROVED）或已认领（EXECUTING）后执行
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_INVALID_STATUS, action.getStatus());
         }
         if (action.getEndpointCode() == null || action.getEndpointCode().isBlank()) {
             markPrecheckFailed(action.getId(), "受控动作未绑定目标写端点编码");
-            throw new BusinessException(400, "受控动作未绑定目标写端点编码");
+            // 受控动作未绑定目标写端点编码
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_ENDPOINT_UNBOUND);
         }
 
         Map<String, Object> safeParams = command.actionParams() != null ? command.actionParams() : Map.of();
         String computedApprovalHash = computeParamsHash(safeParams);
         if (!computedApprovalHash.equalsIgnoreCase(action.getParamsHash())) {
             markPrecheckFailed(action.getId(), "执行参数哈希与审批快照不一致");
-            throw new BusinessException(403, "受控动作参数与审批快照不一致，已拒绝执行外部写入");
+            // 受控动作参数与审批快照不一致，已拒绝执行外部写入
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_PARAMS_TAMPERED);
         }
 
         if (!verifier.hasRequiredPermission(action.getTenantId(), command.requesterId(), action.getActionCode())) {
             markPrecheckFailed(action.getId(), "发起人执行权限已被撤销");
-            throw new BusinessException(403, "发起人已不具备该受控动作的执行权限，已拒绝执行外部写入");
+            // 发起人已不具备该受控动作的执行权限，已拒绝执行外部写入
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED);
         }
 
         if (!verifier.isAgentAuthorizedForAction(action)) {
             markPrecheckFailed(action.getId(), "Agent 或流程契约未授权执行该受控写动作");
-            throw new BusinessException(403, "当前 Agent 或流程契约未授权执行该受控写动作，已拒绝执行外部写入");
+            // 当前 Agent 或流程契约未授权执行该受控写动作，已拒绝执行外部写入
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_AGENT_UNAUTHORIZED);
         }
 
         String expectedVersion = command.expectedVersionOverride() != null && !command.expectedVersionOverride().isBlank()
@@ -189,14 +197,16 @@ public class ControlledActionExecutionGuard {
             if (currentVersion != null && !currentVersion.isBlank() && !expectedVersion.equals(currentVersion.trim())) {
                 markPrecheckFailed(action.getId(),
                         "目标业务对象版本已变更（审批快照=" + expectedVersion + "，当前=" + currentVersion + "）");
-                throw new BusinessException(409, "目标业务对象在审批后已发生变更，请重新发起审批后再执行");
+                // 目标业务对象在审批后已发生变更，请重新发起审批后再执行
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_BIZ_OBJECT_CHANGED);
             }
         }
 
         String secret = resolveSecret();
         if (secret.isBlank()) {
             markPrecheckFailed(action.getId(), "受控动作签发密钥未配置");
-            throw new BusinessException(403, "受控动作执行凭据密钥未配置，已拒绝执行外部写入");
+            // 受控动作执行凭据密钥未配置，已拒绝执行外部写入
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_SIGNING_SECRET_MISSING);
         }
 
         Map<String, Object> outboundParams = new LinkedHashMap<>(safeParams);
@@ -231,8 +241,12 @@ public class ControlledActionExecutionGuard {
         );
         R<IntegrationInvokeResponse> resp = integrationClient.invoke(invokeRequest);
         if (resp == null || resp.code() != 0 || resp.data() == null) {
-            String msg = resp != null && resp.message() != null ? resp.message() : "外部集成服务调用失败";
-            throw new BusinessException(502, msg);
+            if (resp != null && resp.message() != null && !resp.message().isBlank()) {
+                // 外部集成服务调用失败：{0}
+                throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_INTEGRATION_FAILED, resp.message());
+            }
+            // 外部集成服务调用失败
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_INTEGRATION_FAILED_DEFAULT);
         }
         return resp.data();
     }
@@ -254,7 +268,8 @@ public class ControlledActionExecutionGuard {
                     ControlledActionTokenSigner.canonicalizeValue(params));
             return ControlledActionTokenSigner.sha256Hex(json);
         } catch (Exception ex) {
-            throw new BusinessException(500, "受控动作参数序列化失败");
+            // 受控动作参数序列化失败
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_PARAMS_SERIALIZE_FAILED);
         }
     }
 

@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.form;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -272,10 +273,12 @@ public class WorkflowFormService {
         boolean mustFill = perm == FieldPermission.REQUIRED || def.required();
         boolean empty = isEmptyValue(val);
         if (mustFill && empty) {
-            String msg = (def.requiredMessage() != null && !def.requiredMessage().isBlank())
-                    ? def.requiredMessage()
-                    : "请填写「" + def.label() + "」";
-            throw new BusinessException(400, msg);
+            if (def.requiredMessage() != null && !def.requiredMessage().isBlank()) {
+                // 自定义必填校验提示：{0}
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_CUSTOM_ERROR, def.requiredMessage());
+            }
+            // 请填写「{0}」
+            throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_REQUIRED, def.label());
         }
         if (empty) {
             return;
@@ -284,10 +287,12 @@ public class WorkflowFormService {
         if ("NUMBER".equalsIgnoreCase(def.widget())) {
             double num = parseNumber(val, def.label());
             if (def.min() != null && num < def.min()) {
-                throw new BusinessException(400, "「" + def.label() + "」不能小于 " + def.min());
+                // 「{0}」不能小于 {1}
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_MIN_VALUE, def.label(), def.min());
             }
             if (def.max() != null && num > def.max()) {
-                throw new BusinessException(400, "「" + def.label() + "」不能大于 " + def.max());
+                // 「{0}」不能大于 {1}
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_MAX_VALUE, def.label(), def.max());
             }
             return;
         }
@@ -295,18 +300,22 @@ public class WorkflowFormService {
         if (val instanceof CharSequence seq) {
             String str = seq.toString().trim();
             if (def.minLength() != null && str.length() < def.minLength()) {
-                throw new BusinessException(400, "「" + def.label() + "」长度不能少于 " + def.minLength() + " 个字符");
+                // 「{0}」长度不能少于 {1} 个字符
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_MIN_LENGTH, def.label(), def.minLength());
             }
             if (def.maxLength() != null && str.length() > def.maxLength()) {
-                throw new BusinessException(400, "「" + def.label() + "」长度不能超过 " + def.maxLength() + " 个字符");
+                // 「{0}」长度不能超过 {1} 个字符
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_MAX_LENGTH, def.label(), def.maxLength());
             }
             if (def.pattern() != null && !def.pattern().isBlank()) {
                 try {
                     if (!Pattern.compile(def.pattern()).matcher(str).matches()) {
-                        String msg = (def.patternMessage() != null && !def.patternMessage().isBlank())
-                                ? def.patternMessage()
-                                : "「" + def.label() + "」格式不正确";
-                        throw new BusinessException(400, msg);
+                        if (def.patternMessage() != null && !def.patternMessage().isBlank()) {
+                            // 自定义格式校验提示：{0}
+                            throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_CUSTOM_ERROR, def.patternMessage());
+                        }
+                        // 「{0}」格式不正确
+                        throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_PATTERN_INVALID, def.label());
                     }
                 } catch (PatternSyntaxException ex) {
                     log.warn("Invalid regex pattern on workflow form field {}: {}", def.field(), ex.getMessage());
@@ -322,7 +331,8 @@ public class WorkflowFormService {
         try {
             return Double.parseDouble(String.valueOf(val).trim());
         } catch (NumberFormatException ex) {
-            throw new BusinessException(400, "「" + label + "」必须为有效数字");
+            // 「{0}」必须为有效数字
+            throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
         }
     }
 

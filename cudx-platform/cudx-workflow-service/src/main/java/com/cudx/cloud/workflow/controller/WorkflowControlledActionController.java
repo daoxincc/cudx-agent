@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
@@ -51,7 +52,8 @@ public class WorkflowControlledActionController {
         UserContext user = requireAuthenticated();
         WfControlledActionEntity action = actionMapper.selectById(actionId);
         if (action == null || !user.tenantId().equals(action.getTenantId())) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(action.getOrgId(), action.getStarterId());
         return R.ok(action);
@@ -70,7 +72,8 @@ public class WorkflowControlledActionController {
         UserContext user = requireAuthenticated();
         WfControlledActionEntity existing = actionMapper.selectById(actionId);
         if (existing == null || !user.tenantId().equals(existing.getTenantId())) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
         String operator = user.username() != null && !user.username().isBlank() ? user.username() : user.userId();
@@ -80,7 +83,8 @@ public class WorkflowControlledActionController {
     private UserContext requireAuthenticated() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated()) {
-            throw new BusinessException(401, "未登录或会话已过期");
+            // 未登录或会话已过期
+            throw BusinessException.of(WorkflowErrorCode.SESSION_EXPIRED);
         }
         return user;
     }

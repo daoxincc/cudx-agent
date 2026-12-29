@@ -20,6 +20,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -161,14 +162,17 @@ public class WorkflowTaskActionSupport {
     @Transactional(rollbackFor = Exception.class)
     public WfInstanceEntity handleTask(UserContext user, UUID taskId, HandleTaskRequest req) {
         if (req == null || req.action() == null) {
-            throw new BusinessException(400, "审批动作不能为空");
+            // 审批动作不能为空
+            throw BusinessException.of(WorkflowErrorCode.TASK_ACTION_REQUIRED);
         }
         TaskHandleAction action = req.action();
         if (action == TaskHandleAction.REJECT) {
-            throw new BusinessException(400, "审批人无权中止流程，请使用驳回（退回至指定节点）操作");
+            // 审批人无权中止流程，请使用驳回（退回至指定节点）操作
+            throw BusinessException.of(WorkflowErrorCode.TASK_TERMINATE_BY_APPROVER_FORBIDDEN);
         }
         if (action != TaskHandleAction.APPROVE) {
-            throw new BusinessException(400, "审批动作仅支持 APPROVE");
+            // 审批动作仅支持 APPROVE
+            throw BusinessException.of(WorkflowErrorCode.TASK_ACTION_ONLY_APPROVE);
         }
 
         // 先定位所属实例并获取实例级排他锁，拿锁后重读 task 与 instance 校验最新状态，防止并发会签或并行分支覆盖实例状态
@@ -177,7 +181,8 @@ public class WorkflowTaskActionSupport {
         WfTaskEntity task = requirePendingTask(user, taskId);
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
         if (instance == null || !WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus())) {
-            throw new BusinessException(400, "对应流程实例当前不在待审批状态");
+            // 对应流程实例当前不在待审批状态
+            throw BusinessException.of(WorkflowErrorCode.TASK_INSTANCE_NOT_WAITING_HUMAN);
         }
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
@@ -223,7 +228,8 @@ public class WorkflowTaskActionSupport {
                         .set(WfTaskEntity::getHandledAt, now)
         );
         if (updatedTaskRows == 0) {
-            throw new BusinessException(409, "该任务已处理或已失效");
+            // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
         }
         task.setStatus(WorkflowTaskStatus.APPROVED.name());
         task.setComment(comment);
@@ -319,14 +325,16 @@ public class WorkflowTaskActionSupport {
     @Transactional(rollbackFor = Exception.class)
     public void transferTask(UserContext user, UUID taskId, TransferTaskRequest req) {
         if (req == null || req.targetUserId() == null || req.targetUserId().isBlank()) {
-            throw new BusinessException(400, "请选择转办接收人");
+            // 请选择转办接收人
+            throw BusinessException.of(WorkflowErrorCode.TASK_TRANSFER_TARGET_REQUIRED);
         }
         WfTaskEntity preTask = requirePendingTask(user, taskId);
         instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
         WfTaskEntity task = requirePendingTask(user, taskId);
         ensureNotStartNodeTask(task);
         if (req.targetUserId().trim().equals(task.getAssigneeId())) {
-            throw new BusinessException(400, "不能转办给当前处理人自己");
+            // 不能转办给当前处理人自己
+            throw BusinessException.of(WorkflowErrorCode.TASK_TRANSFER_TO_SELF_FORBIDDEN);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -344,7 +352,8 @@ public class WorkflowTaskActionSupport {
                         .set(WfTaskEntity::getHandledAt, now)
         );
         if (updatedTaskRows == 0) {
-            throw new BusinessException(409, "该任务已处理或已失效");
+            // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
         }
         task.setStatus(WorkflowTaskStatus.TRANSFERRED.name());
         task.setComment(transferComment);
@@ -367,7 +376,8 @@ public class WorkflowTaskActionSupport {
     @Transactional(rollbackFor = Exception.class)
     public void addSignTask(UserContext user, UUID taskId, AddSignTaskRequest req) {
         if (req == null || req.userId() == null || req.userId().isBlank()) {
-            throw new BusinessException(400, "请选择被加签人");
+            // 请选择被加签人
+            throw BusinessException.of(WorkflowErrorCode.TASK_ADD_SIGN_TARGET_REQUIRED);
         }
         WfTaskEntity preTask = requirePendingTask(user, taskId);
         instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
@@ -392,7 +402,8 @@ public class WorkflowTaskActionSupport {
                             .set(WfTaskEntity::getComment, addSignComment)
             );
             if (updatedTaskRows == 0) {
-                throw new BusinessException(409, "该任务已处理或已失效");
+                // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
             }
             task.setStatus(WorkflowTaskStatus.WAITING_TURN.name());
             task.setSequenceOrder(baseOrder + 1);
@@ -424,7 +435,8 @@ public class WorkflowTaskActionSupport {
     public WfInstanceEntity returnTask(UserContext user, UUID taskId, ReturnTaskRequest req) {
         String comment = (req != null && req.comment() != null) ? req.comment().trim() : "";
         if (comment.isBlank()) {
-            throw new BusinessException(400, "驳回时请填写驳回意见");
+            // 驳回时请填写驳回意见
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_COMMENT_REQUIRED);
         }
         WfTaskEntity preTask = requirePendingTask(user, taskId);
         instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
@@ -432,7 +444,8 @@ public class WorkflowTaskActionSupport {
         ensureNotStartNodeTask(task);
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
         if (instance == null || !WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus())) {
-            throw new BusinessException(400, "对应流程实例当前不在待审批状态");
+            // 对应流程实例当前不在待审批状态
+            throw BusinessException.of(WorkflowErrorCode.TASK_INSTANCE_NOT_WAITING_HUMAN);
         }
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
@@ -454,7 +467,8 @@ public class WorkflowTaskActionSupport {
                         .set(WfTaskEntity::getHandledAt, now)
         );
         if (updatedTaskRows == 0) {
-            throw new BusinessException(409, "该任务已处理或已失效");
+            // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
         }
         task.setStatus(WorkflowTaskStatus.REJECTED.name());
         task.setComment(rejectComment);
@@ -585,16 +599,20 @@ public class WorkflowTaskActionSupport {
                         .eq(WfTaskEntity::getId, taskId)
         );
         if (task == null) {
-            throw new BusinessException(404, "审批任务不存在");
+            // 审批任务不存在
+            throw BusinessException.of(WorkflowErrorCode.TASK_NOT_FOUND);
         }
         if (!WorkflowTaskStatus.PENDING.name().equals(task.getStatus())) {
-            throw new BusinessException(400, "该任务已处理或已失效");
+            // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED);
         }
         if (task.getDueAt() != null && OffsetDateTime.now().isAfter(task.getDueAt())) {
-            throw new BusinessException(409, "该审批任务已超时失效，禁止继续办理");
+            // 该审批任务已超时失效，禁止继续办理
+            throw BusinessException.of(WorkflowErrorCode.TASK_EXPIRED);
         }
         if (!user.userId().equals(task.getAssigneeId()) && !isAdmin(user)) {
-            throw new BusinessException(403, "您不是该任务的指定审批人");
+            // 您不是该任务的指定审批人
+            throw BusinessException.of(WorkflowErrorCode.TASK_NOT_ASSIGNED_APPROVER);
         }
         return task;
     }
@@ -809,7 +827,8 @@ public class WorkflowTaskActionSupport {
                         .eq(WfDefinitionVersionEntity::getVersion, version)
         );
         if (entity == null) {
-            throw new BusinessException(404, "流程发布版本快照不存在");
+            // 流程发布版本快照不存在
+            throw BusinessException.of(WorkflowErrorCode.VERSION_SNAPSHOT_NOT_FOUND);
         }
         return entity;
     }
@@ -919,7 +938,8 @@ public class WorkflowTaskActionSupport {
         if (strategy == RejectStrategy.START) {
             WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
             if (startNode == null) {
-                throw new BusinessException(400, "流程定义中未找到起始节点");
+                // 流程定义中未找到起始节点
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_START_NODE_MISSING);
             }
             return startNode;
         }
@@ -932,39 +952,48 @@ public class WorkflowTaskActionSupport {
             Object rawTarget = config.get("rejectTargetNodeId");
             String specificId = rawTarget != null ? String.valueOf(rawTarget).trim() : "";
             if (specificId.isBlank()) {
-                throw new BusinessException(400, "当前节点配置了驳回到指定节点，但未指定目标节点");
+                // 当前节点配置了驳回到指定节点，但未指定目标节点
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_FIXED_TARGET_UNCONFIGURED);
             }
             if (specificId.equals(task.getNodeId())) {
-                throw new BusinessException(400, "驳回目标节点不能是当前审批节点自身");
+                // 驳回目标节点不能是当前审批节点自身
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_IS_SELF);
             }
             Set<String> ancestors = graph.findAncestorNodeIds(task.getNodeId());
             if (!ancestors.contains(specificId)) {
-                throw new BusinessException(400, "配置的指定驳回节点必须是当前节点的上游节点");
+                // 配置的指定驳回节点必须是当前节点的上游节点
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_FIXED_TARGET_NOT_UPSTREAM);
             }
             WorkflowGraph.WorkflowNode specificNode = graph.findNode(specificId);
             if (specificNode == null) {
-                throw new BusinessException(400, "配置的指定驳回节点在当前流程版本中不存在");
+                // 配置的指定驳回节点在当前流程版本中不存在
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_FIXED_TARGET_NOT_FOUND);
             }
             return specificNode;
         }
 
         if (requestedTargetId == null || requestedTargetId.isBlank()) {
-            throw new BusinessException(400, "请选择驳回退回的目标节点");
+            // 请选择驳回退回的目标节点
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_REQUIRED);
         }
         if (requestedTargetId.equals(task.getNodeId())) {
-            throw new BusinessException(400, "驳回目标节点不能是当前审批节点自身");
+            // 驳回目标节点不能是当前审批节点自身
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_IS_SELF);
         }
         Set<String> ancestors = graph.findAncestorNodeIds(task.getNodeId());
         if (!ancestors.contains(requestedTargetId)) {
-            throw new BusinessException(400, "驳回目标只能是当前节点的上游节点");
+            // 驳回目标只能是当前节点的上游节点
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_UPSTREAM);
         }
         WorkflowGraph.WorkflowNode targetNode = graph.findNode(requestedTargetId);
         if (targetNode == null) {
-            throw new BusinessException(400, "目标节点在当前流程版本中不存在");
+            // 目标节点在当前流程版本中不存在
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_FOUND);
         }
         Set<String> allowedIds = extractStringIdSet(config.get("rejectSelectableNodeIds"));
         if (!allowedIds.isEmpty() && !allowedIds.contains(requestedTargetId)) {
-            throw new BusinessException(400, "当前审批节点不允许驳回至该目标节点");
+            // 当前审批节点不允许驳回至该目标节点
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_ALLOWED);
         }
         return targetNode;
     }
@@ -1000,7 +1029,8 @@ public class WorkflowTaskActionSupport {
         }
         WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
         if (startNode == null) {
-            throw new BusinessException(400, "未找到可驳回的上一级节点");
+            // 未找到可驳回的上一级节点
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_PREVIOUS_NOT_FOUND);
         }
         return startNode;
     }
@@ -1020,7 +1050,8 @@ public class WorkflowTaskActionSupport {
     private void ensureNotStartNodeTask(WfTaskEntity task) {
         WfNodeExecutionEntity exec = nodeExecutionMapper.selectById(task.getNodeExecutionId());
         if (exec != null && WorkflowNodeType.START.name().equalsIgnoreCase(exec.getNodeType())) {
-            throw new BusinessException(400, "当前为退回给发起人的重新提交任务，不支持转办、加签或再次驳回");
+            // 当前为退回给发起人的重新提交任务，不支持转办、加签或再次驳回
+            throw BusinessException.of(WorkflowErrorCode.TASK_RESUBMIT_UNSUPPORTED_OPERATION);
         }
     }
 

@@ -10,6 +10,7 @@ import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -291,7 +292,8 @@ public class WorkflowControlledActionCoordinator {
     public ControlledActionStatus recoverByExternalVerification(UUID actionId, String workerId) {
         WfControlledActionEntity snapshot = actionMapper.selectById(actionId);
         if (snapshot == null) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         ControlledActionStatus preStatus = parseStatus(snapshot.getStatus());
         if (preStatus.isTerminal() || preStatus == ControlledActionStatus.RESULT_UNKNOWN) {
@@ -316,7 +318,8 @@ public class WorkflowControlledActionCoordinator {
             }
             WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
             if (action == null) {
-                throw new BusinessException(404, "受控动作不存在");
+                // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
             }
             ControlledActionStatus current = parseStatus(action.getStatus());
             if (current.isTerminal() || current == ControlledActionStatus.RESULT_UNKNOWN) {
@@ -346,14 +349,16 @@ public class WorkflowControlledActionCoordinator {
         // P0-2：先锁实例再锁动作，消除回调拒绝续跑与流程终止的并发死锁
         WfControlledActionEntity pre = actionMapper.selectById(actionId);
         if (pre == null) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         if (pre.getInstanceId() != null) {
             instanceMapper.lockInstanceExclusive(pre.getInstanceId());
         }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
         if (action == null) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         ControlledActionStatus current = parseStatus(action.getStatus());
         if (current.isTerminal()) {
@@ -376,23 +381,27 @@ public class WorkflowControlledActionCoordinator {
         // P0-2：先锁实例再锁动作，消除人工裁决拒绝续跑与流程终止的并发死锁
         WfControlledActionEntity pre = actionMapper.selectById(actionId);
         if (pre == null) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         if (pre.getInstanceId() != null) {
             instanceMapper.lockInstanceExclusive(pre.getInstanceId());
         }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
         if (action == null) {
-            throw new BusinessException(404, "受控动作不存在");
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
         }
         ControlledActionStatus current = parseStatus(action.getStatus());
         if (current.isTerminal()) {
-            throw new BusinessException(409, "受控动作已处于终态（" + current.name() + "），禁止重复对账覆写");
+            // 受控动作已处于终态（{0}），禁止重复对账覆写
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_TERMINAL_RECONCILE_FORBIDDEN, current.name());
         }
         if (current != ControlledActionStatus.RESULT_UNKNOWN
                 && current != ControlledActionStatus.ACCEPTED
                 && current != ControlledActionStatus.EXECUTING) {
-            throw new BusinessException(409, "仅允许对已进入外部执行链路（RESULT_UNKNOWN/ACCEPTED/EXECUTING）的动作进行人工对账，当前状态=" + current.name());
+            // 仅允许对已进入外部执行链路（RESULT_UNKNOWN/ACCEPTED/EXECUTING）的动作进行人工对账，当前状态={0}
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECONCILE_STATUS_NOT_ALLOWED, current.name());
         }
         String assigned = action.getReconcileAssignee() != null ? action.getReconcileAssignee().trim() : "";
         if (!assigned.isEmpty()) {
@@ -402,7 +411,8 @@ public class WorkflowControlledActionCoordinator {
             boolean matchesUserId = currentUser != null && currentUser.userId() != null
                     && assigned.equals(currentUser.userId().trim());
             if (!isAdmin && !matchesOperator && !matchesUserId) {
-                throw new BusinessException(403, "仅指定对账人（" + assigned + "）或管理员有权裁决该受控动作");
+                // 仅指定对账人（{0}）或管理员有权裁决该受控动作
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECONCILE_ASSIGNEE_FORBIDDEN, assigned);
             }
         }
         String decision = req.decision().trim().toUpperCase(Locale.ROOT);
@@ -410,7 +420,8 @@ public class WorkflowControlledActionCoordinator {
                 || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(decision)
                 || ControlledActionStatus.CONFIRMED.name().equals(decision)) {
             if (req.externalReceiptId() == null || req.externalReceiptId().isBlank()) {
-                throw new BusinessException(400, "裁决为外部已生效时必须提供外部回执号");
+                // 裁决为外部已生效时必须提供外部回执号
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECONCILE_RECEIPT_REQUIRED);
             }
             confirmEffectiveAndEnqueueOutbox(action, ControlledActionStatus.RECONCILED_CONFIRMED,
                     req.externalReceiptId().trim(),
@@ -421,7 +432,8 @@ public class WorkflowControlledActionCoordinator {
             confirmRejectedAndFailFlow(action, ControlledActionStatus.RECONCILED_FAILED,
                     "人工对账裁决未生效（operator=" + operator + "）：" + safeStr(req.comment()));
         } else {
-            throw new BusinessException(400, "不支持的对账裁决结论：" + decision);
+            // 不支持的对账裁决结论：{0}
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECONCILE_DECISION_UNSUPPORTED, decision);
         }
         return actionMapper.selectById(actionId);
     }

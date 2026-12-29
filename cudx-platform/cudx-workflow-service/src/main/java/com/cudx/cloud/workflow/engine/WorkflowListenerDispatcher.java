@@ -17,6 +17,7 @@ import com.cudx.cloud.api.workflow.listener.WorkflowListenerResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -140,9 +141,12 @@ public class WorkflowListenerDispatcher {
                     }
                 }
                 if (!result.success() && spec.failurePolicy() == WorkflowListenerFailurePolicy.BLOCK) {
-                    throw new BusinessException(400,
-                            "业务监听器拦截：" + (result.message() != null && !result.message().isBlank()
-                                    ? result.message() : "业务校验未通过"));
+                    if (result.message() != null && !result.message().isBlank()) {
+                        // 业务监听器拦截：{0}
+                        throw BusinessException.of(WorkflowErrorCode.LISTENER_BLOCKED, result.message());
+                    }
+                    // 业务监听器拦截：业务校验未通过
+                    throw BusinessException.of(WorkflowErrorCode.LISTENER_BLOCKED_DEFAULT);
                 }
             }
         }
@@ -301,13 +305,15 @@ public class WorkflowListenerDispatcher {
                         .eq(WfListenerLogEntity::getId, logId)
         );
         if (oldLog == null) {
-            throw new BusinessException(404, "监听器执行日志不存在");
+            // 监听器执行日志不存在
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
         WorkflowListenerEvent event;
         try {
             event = objectMapper.readValue(oldLog.getRequestPayload(), WorkflowListenerEvent.class);
         } catch (Exception ex) {
-            throw new BusinessException(400, "原始事件载荷解析失败，无法重放：" + ex.getMessage());
+            // 原始事件载荷解析失败，无法重放：{0}
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_PAYLOAD_PARSE_FAILED, ex.getMessage());
         }
         ListenerSpec spec = new ListenerSpec(
                 true,

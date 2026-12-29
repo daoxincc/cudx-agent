@@ -7,6 +7,7 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
@@ -117,7 +118,8 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                         .eq(WfDefinitionEntity::getDeleted, false)
         );
         if (entity == null) {
-            throw new BusinessException(404, "流程定义不存在");
+            // 流程定义不存在
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(currentUser, entity.getOrgId(), entity.getCreatedBy());
         return entity;
@@ -128,15 +130,18 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @DataChangeAudit("新增流程定义")
     public WfDefinitionEntity create(UserContext user, SaveDefinitionRequest req) {
         if (req == null || req.flowCode() == null || req.flowCode().isBlank()) {
-            throw new BusinessException(400, "流程编码不能为空");
+            // 流程编码不能为空
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_CODE_REQUIRED);
         }
         if (req.flowName() == null || req.flowName().isBlank()) {
-            throw new BusinessException(400, "流程名称不能为空");
+            // 流程名称不能为空
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_NAME_REQUIRED);
         }
         String tenantId = normalizeTenant(user.tenantId());
         String flowCode = req.flowCode().trim();
         if (!flowCode.matches("^[a-zA-Z0-9_-]{2,100}$")) {
-            throw new BusinessException(400, "流程编码仅支持字母、数字、下划线或短横线");
+            // 流程编码仅支持字母、数字、下划线或短横线
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_CODE_INVALID);
         }
 
         Long dup = definitionMapper.selectCount(
@@ -146,7 +151,8 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                         .eq(WfDefinitionEntity::getDeleted, false)
         );
         if (dup != null && dup > 0) {
-            throw new BusinessException(400, "流程编码已存在: " + flowCode);
+            // 流程编码已存在: {0}
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_CODE_EXISTS, flowCode);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -179,7 +185,8 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     public WfDefinitionEntity update(UserContext user, UUID id, SaveDefinitionRequest req) {
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
         if (req == null || req.flowName() == null || req.flowName().isBlank()) {
-            throw new BusinessException(400, "流程名称不能为空");
+            // 流程名称不能为空
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_NAME_REQUIRED);
         }
         existing.setFlowName(req.flowName().trim());
         existing.setCategory(normalizeCategory(req.category()));
@@ -200,7 +207,8 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     public WfDefinitionEntity saveGraph(UserContext user, UUID id, SaveGraphRequest req) {
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
         if (req == null || req.draftGraph() == null || req.draftGraph().isBlank()) {
-            throw new BusinessException(400, "流程画布数据不能为空");
+            // 流程画布数据不能为空
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_REQUIRED);
         }
         validateGraph(req.draftGraph());
         existing.setDraftGraph(req.draftGraph());
@@ -249,10 +257,12 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
         String target = status != null ? status.trim().toUpperCase(Locale.ROOT) : "";
         if (!"PUBLISHED".equals(target) && !"DISABLED".equals(target)) {
-            throw new BusinessException(400, "仅支持切换为 PUBLISHED 或 DISABLED 状态");
+            // 仅支持切换为 PUBLISHED 或 DISABLED 状态
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_STATUS_UNSUPPORTED);
         }
         if ("PUBLISHED".equals(target) && (existing.getCurrentVersion() == null || existing.getCurrentVersion() <= 0)) {
-            throw new BusinessException(400, "流程尚未发布过任何版本，请先点击发布");
+            // 流程尚未发布过任何版本，请先点击发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_PUBLISHED);
         }
         existing.setStatus(target);
         existing.setUpdatedBy(user.username());
@@ -284,13 +294,16 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         try {
             graph = workflowEngine.parseGraph(graphJson);
         } catch (Exception ex) {
-            throw new BusinessException(400, "流程画布 JSON 格式不合法: " + ex.getMessage());
+            // 流程画布 JSON 格式不合法: {0}
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_JSON_INVALID, ex.getMessage());
         }
         if (graph.nodes() == null || graph.nodes().isEmpty()) {
-            throw new BusinessException(400, "流程画布至少需要包含一个节点");
+            // 流程画布至少需要包含一个节点
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_EMPTY_NODES);
         }
         if (graph.findStartNode() == null) {
-            throw new BusinessException(400, "流程画布必须包含一个开始节点（START）");
+            // 流程画布必须包含一个开始节点（START）
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_START_NODE_REQUIRED);
         }
     }
 

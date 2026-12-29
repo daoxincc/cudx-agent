@@ -6,6 +6,7 @@ import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
@@ -67,7 +68,8 @@ public class WorkflowInternalController {
                         .eq(WfDefinitionVersionEntity::getDefinitionId, definitionId)
                         .eq(WfDefinitionVersionEntity::getVersion, version));
         if (ver == null || ver.getGraphJson() == null || ver.getGraphJson().isBlank()) {
-            throw BusinessException.notFound("指定工作流发布版本不存在: definitionId=" + definitionId + ", version=" + version);
+            // 指定工作流发布版本不存在: definitionId={0}, version={1}
+            throw BusinessException.of(WorkflowErrorCode.VERSION_NOT_FOUND, definitionId, version);
         }
         WorkflowGraph graph;
         try {
@@ -75,7 +77,8 @@ public class WorkflowInternalController {
         } catch (Exception ex) {
             log.warn("Failed to parse workflow graph JSON for definition={} version={}: {}",
                     definitionId, version, ex.getMessage());
-            throw BusinessException.badRequest("工作流版本流程图解析失败");
+            // 工作流版本流程图解析失败
+            throw BusinessException.of(WorkflowErrorCode.VERSION_GRAPH_PARSE_FAILED);
         }
         List<WorkflowAiNodeContractDTO> contracts = new ArrayList<>();
         if (graph != null && graph.nodes() != null) {
