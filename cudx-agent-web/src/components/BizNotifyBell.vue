@@ -247,6 +247,6 @@ const { t } = useI18n()
 
 .bell-trigger:hover {
   background: var(--cudx-bg-muted);
-  color: #409eff;
+  color: var(--el-color-primary);
 }
 </style>

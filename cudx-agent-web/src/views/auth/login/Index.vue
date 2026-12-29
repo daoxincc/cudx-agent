@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import BizLocaleSwitcher from '@/components/BizLocaleSwitcher.vue'
 import BizThemeSwitcher from '@/components/BizThemeSwitcher.vue'
+import brandLogoUrl from '@/assets/brand/cudx-logo.png'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -62,7 +63,9 @@ function fillDemo(username: string, password: string) {
         <BizLocaleSwitcher :compact="false" />
       </div>
       <div class="login-header">
-        <div class="login-logo">CUDX</div>
+        <div class="login-logo-wrap">
+          <img :src="brandLogoUrl" alt="CUDX" class="login-logo-img" />
+        </div>
         <!-- 自主 Agent 工作台 -->
         <h1 class="login-title">{{ t('auth.title') }}</h1>
         <!-- 请使用系统账号登录，系统将按角色权限自动隔离技能与功能范围 -->
@@ -96,7 +99,13 @@ function fillDemo(username: string, password: string) {
             @keyup.enter="handleLogin"
           />
         </el-form-item>
-        <el-button type="primary" size="large" :loading="loading" style="width: 100%; margin-top: 8px" @click="handleLogin">
+        <el-button
+          type="primary"
+          size="large"
+          :loading="loading"
+          class="login-submit-btn"
+          @click="handleLogin"
+        >
           <!-- 登录 -->
           {{ t('auth.loginBtn') }}
         </el-button>
@@ -163,19 +172,34 @@ function fillDemo(username: string, password: string) {
   margin-bottom: 24px;
 }
 
-.login-logo {
+.login-logo-wrap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #2563eb, #4f46e5);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 16px;
-  letter-spacing: 0.06em;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+}
+
+.login-logo-img {
+  height: 44px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(2, 117, 246, 0.2));
+}
+
+.login-submit-btn {
+  width: 100%;
+  margin-top: 8px;
+  border: none;
+  background: var(--cudx-brand-gradient);
+  box-shadow: var(--cudx-brand-shadow);
+  transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.login-submit-btn:hover,
+.login-submit-btn:focus {
+  background: var(--cudx-brand-gradient-hover);
+  box-shadow: var(--cudx-brand-shadow-hover);
 }
 
 .login-title {

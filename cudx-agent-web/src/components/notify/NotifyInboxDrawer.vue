@@ -185,7 +185,7 @@ const { getLabel: getDictLabel, getTagType: getDictTagType } = useDict(
 }
 
 .notify-card.is-clickable:hover {
-  border-color: #409eff;
+  border-color: var(--el-color-primary);
 }
 
 .notify-card-head {

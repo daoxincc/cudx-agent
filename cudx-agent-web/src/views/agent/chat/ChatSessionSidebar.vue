@@ -121,7 +121,7 @@ const emit = defineEmits<{
 
 .session-item.active {
   background: var(--cudx-accent-bg-hover);
-  color: #409eff;
+  color: var(--el-color-primary);
   font-weight: 500;
 }
 

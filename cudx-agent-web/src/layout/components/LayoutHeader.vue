@@ -183,7 +183,7 @@ async function handleLogout() {
                 </div>
                 <div class="org-option-meta">
                   <span class="org-option-roles">{{ org.roles.join(' / ') }}</span>
-                  <el-icon v-if="org.orgId === currentUser.activeOrgId" color="#409eff"><Check /></el-icon>
+                  <el-icon v-if="org.orgId === currentUser.activeOrgId" color="var(--el-color-primary)"><Check /></el-icon>
                 </div>
               </div>
             </el-dropdown-item>

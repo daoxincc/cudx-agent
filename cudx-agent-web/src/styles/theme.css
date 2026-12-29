@@ -1,7 +1,8 @@
 /* =========================================================================
- * CUDX Agent 亮色 / 暗色双主题设计变量体系
- * - 亮色模式（默认）：保持原有清晰高对比的 Slate + 纯白工作台视觉
- * - 暗色模式（html.dark）：深邃 Obsidian-Slate 分层表面 + 柔和微光边框 + 护眼对比度
+ * CUDX Agent 亮色 / 暗色双主题设计变量体系（品牌蓝青科技色系）
+ * - 品牌主色带：电光深蓝 #0155f8 → 核心科技蓝 #0275f6 → 亮青蓝 #00d4fa
+ * - 亮色模式（默认）：清透冷调云蓝白工作台 + 深海科技蓝侧栏 + 高对比度主色
+ * - 暗色模式（html.dark）：深海曜石蓝分层表面 + 青蓝微光边框 + 护眼对比度
  * ========================================================================= */
 
 :root {
@@ -10,43 +11,61 @@
   /* 字体栈 */
   --cudx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 
+  /* 品牌主色带（源自 CUDX 图标蓝青渐变） */
+  --cudx-brand-start: #0155f8;
+  --cudx-brand-mid: #0275f6;
+  --cudx-brand-end: #00d4fa;
+  --cudx-brand-gradient: linear-gradient(135deg, #0155f8 0%, #0284f6 54%, #00d4fa 100%);
+  --cudx-brand-gradient-hover: linear-gradient(135deg, #014ce0 0%, #0275f6 52%, #00c4eb 100%);
+  --cudx-brand-shadow: 0 10px 24px -6px rgba(2, 117, 246, 0.45), 0 4px 10px -2px rgba(1, 85, 248, 0.16);
+  --cudx-brand-shadow-hover: 0 14px 28px -6px rgba(2, 117, 246, 0.56), 0 6px 14px -2px rgba(0, 212, 250, 0.22);
+
+  /* Element Plus 亮色主色覆盖（统一为 CUDX 科技蓝系） */
+  --el-color-primary: #0275f6;
+  --el-color-primary-light-3: #3b9eff;
+  --el-color-primary-light-5: #6bb8ff;
+  --el-color-primary-light-7: #a3d4ff;
+  --el-color-primary-light-8: #c4e4ff;
+  --el-color-primary-light-9: #eaf5ff;
+  --el-color-primary-dark-2: #015cd1;
+
   /* 表面层级 */
-  --cudx-bg-canvas: #f0f2f5;
+  --cudx-bg-canvas: #f2f6fb;
   --cudx-bg-surface: #ffffff;
   --cudx-bg-elevated: #ffffff;
-  --cudx-bg-subtle: #f8fafc;
-  --cudx-bg-muted: #f1f5f9;
-  --cudx-bg-hover: #f5f7fa;
-  --cudx-bg-code: #f8fafc;
+  --cudx-bg-subtle: #f6faff;
+  --cudx-bg-muted: #edf3fa;
+  --cudx-bg-hover: #eef6ff;
+  --cudx-bg-code: #f5f9ff;
 
-  /* 侧边栏（亮色模式下保留经典深蓝侧栏） */
-  --cudx-sidebar-bg: #304156;
-  --cudx-sidebar-header-bg: #2b2f3a;
-  --cudx-sidebar-sub-bg: #1f2d3d;
-  --cudx-sidebar-sub-hover: #001528;
-  --cudx-sidebar-text: #bfcbd9;
-  --cudx-sidebar-active: #409eff;
-  --cudx-sidebar-border: transparent;
+  /* 侧边栏（亮色模式下采用深海科技蓝侧栏，衬托蓝青渐变品牌标识） */
+  --cudx-sidebar-bg: #0b192e;
+  --cudx-sidebar-header-bg: #081325;
+  --cudx-sidebar-sub-bg: #071222;
+  --cudx-sidebar-sub-hover: #102542;
+  --cudx-sidebar-text: #b9cde6;
+  --cudx-sidebar-active: #18c8ff;
+  --cudx-sidebar-border: #132845;
 
   /* 边框 */
-  --cudx-border-color: #e2e8f0;
-  --cudx-border-light: #e5e7eb;
-  --cudx-border-lighter: #ebeef5;
-  --cudx-border-strong: #cbd5e1;
+  --cudx-border-color: #dce6f2;
+  --cudx-border-light: #e4ecf6;
+  --cudx-border-lighter: #ebf1f8;
+  --cudx-border-strong: #c5d5e8;
 
   /* 文本层级 */
-  --cudx-text-primary: #0f172a;
-  --cudx-text-heading: #1e293b;
-  --cudx-text-regular: #334155;
-  --cudx-text-secondary: #475569;
-  --cudx-text-muted: #64748b;
-  --cudx-text-placeholder: #94a3b8;
+  --cudx-text-primary: #0c1a2e;
+  --cudx-text-heading: #16263d;
+  --cudx-text-regular: #304159;
+  --cudx-text-secondary: #485b75;
+  --cudx-text-muted: #647791;
+  --cudx-text-placeholder: #90a2ba;
 
   /* 语义柔色背景与强调色 */
-  --cudx-accent-bg: #eff6ff;
-  --cudx-accent-bg-hover: #ecf5ff;
-  --cudx-accent-border: #93c5fd;
-  --cudx-accent-text: #1d4ed8;
+  --cudx-accent-bg: #eaf5ff;
+  --cudx-accent-bg-hover: #dff0ff;
+  --cudx-accent-border: #7cc4ff;
+  --cudx-accent-text: #015cd1;
   --cudx-warning-bg: #fffbeb;
   --cudx-warning-border: #fcd34d;
   --cudx-warning-text: #b45309;
@@ -59,60 +78,72 @@
   --cudx-purple-bg: #f5f3ff;
   --cudx-purple-border: #c4b5fd;
   --cudx-purple-text: #6d28d9;
-  --cudx-indigo-bg: #eef2ff;
-  --cudx-indigo-border: #a5b4fc;
-  --cudx-indigo-text: #4338ca;
-  --cudx-info-bg: #f1f5f9;
-  --cudx-info-border: #cbd5e1;
-  --cudx-info-text: #475569;
+  --cudx-indigo-bg: #edf4ff;
+  --cudx-indigo-border: #93c5fd;
+  --cudx-indigo-text: #0155f8;
+  --cudx-info-bg: #edf3fa;
+  --cudx-info-border: #c5d5e8;
+  --cudx-info-text: #485b75;
 
   /* 阴影与登录页渐变 */
-  --cudx-shadow-sm: 0 1px 4px rgba(0, 21, 41, 0.06);
-  --cudx-shadow-navbar: 0 1px 4px rgba(0, 21, 41, 0.08);
-  --cudx-shadow-card: 0 20px 50px rgba(15, 23, 42, 0.08);
-  --cudx-login-bg: radial-gradient(circle at top right, #e0f2fe 0%, #f8fafc 45%, #eef2ff 100%);
+  --cudx-shadow-sm: 0 1px 4px rgba(2, 32, 71, 0.06);
+  --cudx-shadow-navbar: 0 1px 4px rgba(2, 32, 71, 0.08);
+  --cudx-shadow-card: 0 20px 50px rgba(2, 56, 128, 0.1);
+  --cudx-login-bg:
+    radial-gradient(circle at 82% 16%, rgba(0, 212, 250, 0.22) 0%, transparent 42%),
+    radial-gradient(circle at 14% 86%, rgba(1, 85, 248, 0.14) 0%, transparent 46%),
+    linear-gradient(145deg, #f0f8ff 0%, #f7fbff 50%, #edf4ff 100%);
 }
 
 html.dark {
   color-scheme: dark;
 
-  /* 表面层级（Obsidian-Slate 阶梯对比） */
-  --cudx-bg-canvas: #0b1120;
-  --cudx-bg-surface: #111827;
-  --cudx-bg-elevated: #162033;
-  --cudx-bg-subtle: #182235;
-  --cudx-bg-muted: #1e293b;
-  --cudx-bg-hover: #243247;
-  --cudx-bg-code: #0f172a;
+  /* 品牌主色带（暗色下保持通透光感） */
+  --cudx-brand-start: #1266ff;
+  --cudx-brand-mid: #1a94ff;
+  --cudx-brand-end: #18dcff;
+  --cudx-brand-gradient: linear-gradient(135deg, #0b5ef7 0%, #0e8bf7 52%, #00d4fa 100%);
+  --cudx-brand-gradient-hover: linear-gradient(135deg, #1b6dff 0%, #229bff 52%, #24dfff 100%);
+  --cudx-brand-shadow: 0 10px 26px -6px rgba(2, 132, 246, 0.55), 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+  --cudx-brand-shadow-hover: 0 14px 30px -6px rgba(0, 212, 250, 0.45), 0 6px 14px -2px rgba(0, 0, 0, 0.5);
+
+  /* 表面层级（深海曜石蓝阶梯对比） */
+  --cudx-bg-canvas: #07101f;
+  --cudx-bg-surface: #0d182b;
+  --cudx-bg-elevated: #122139;
+  --cudx-bg-subtle: #13223b;
+  --cudx-bg-muted: #1a2d4a;
+  --cudx-bg-hover: #1f3557;
+  --cudx-bg-code: #0a1426;
 
   /* 侧边栏（暗色模式下与画布自然融合并加微细分隔线） */
-  --cudx-sidebar-bg: #0f172a;
-  --cudx-sidebar-header-bg: #0b1120;
-  --cudx-sidebar-sub-bg: #0a101d;
-  --cudx-sidebar-sub-hover: #172338;
-  --cudx-sidebar-text: #cbd5e1;
-  --cudx-sidebar-active: #60a5fa;
-  --cudx-sidebar-border: #1e293b;
+  --cudx-sidebar-bg: #091324;
+  --cudx-sidebar-header-bg: #060e1c;
+  --cudx-sidebar-sub-bg: #050c18;
+  --cudx-sidebar-sub-hover: #112440;
+  --cudx-sidebar-text: #c2d4ea;
+  --cudx-sidebar-active: #18c8ff;
+  --cudx-sidebar-border: #162844;
 
   /* 边框 */
-  --cudx-border-color: #263347;
-  --cudx-border-light: #1f2b3d;
-  --cudx-border-lighter: #1c2738;
-  --cudx-border-strong: #334155;
+  --cudx-border-color: #1f324d;
+  --cudx-border-light: #192942;
+  --cudx-border-lighter: #16243a;
+  --cudx-border-strong: #2c4363;
 
   /* 文本层级 */
-  --cudx-text-primary: #f1f5f9;
-  --cudx-text-heading: #e2e8f0;
-  --cudx-text-regular: #cbd5e1;
-  --cudx-text-secondary: #94a3b8;
-  --cudx-text-muted: #94a3b8;
-  --cudx-text-placeholder: #64748b;
+  --cudx-text-primary: #f0f6fc;
+  --cudx-text-heading: #e1ecf8;
+  --cudx-text-regular: #c6d6ea;
+  --cudx-text-secondary: #8ea5c2;
+  --cudx-text-muted: #8ea5c2;
+  --cudx-text-placeholder: #5f7594;
 
   /* 语义柔色背景与强调色（暗色透明叠层，不刺眼） */
-  --cudx-accent-bg: rgba(59, 130, 246, 0.14);
-  --cudx-accent-bg-hover: rgba(59, 130, 246, 0.22);
-  --cudx-accent-border: rgba(96, 165, 250, 0.42);
-  --cudx-accent-text: #93c5fd;
+  --cudx-accent-bg: rgba(2, 132, 246, 0.16);
+  --cudx-accent-bg-hover: rgba(2, 132, 246, 0.24);
+  --cudx-accent-border: rgba(24, 200, 255, 0.42);
+  --cudx-accent-text: #5cd6ff;
   --cudx-warning-bg: rgba(245, 158, 11, 0.14);
   --cudx-warning-border: rgba(251, 191, 36, 0.36);
   --cudx-warning-text: #fcd34d;
@@ -125,55 +156,58 @@ html.dark {
   --cudx-purple-bg: rgba(139, 92, 246, 0.16);
   --cudx-purple-border: rgba(167, 139, 250, 0.38);
   --cudx-purple-text: #c4b5fd;
-  --cudx-indigo-bg: rgba(99, 102, 241, 0.16);
-  --cudx-indigo-border: rgba(129, 140, 248, 0.38);
-  --cudx-indigo-text: #a5b4fc;
+  --cudx-indigo-bg: rgba(1, 117, 246, 0.18);
+  --cudx-indigo-border: rgba(56, 189, 248, 0.42);
+  --cudx-indigo-text: #7dd3fc;
   --cudx-info-bg: rgba(148, 163, 184, 0.14);
   --cudx-info-border: rgba(148, 163, 184, 0.32);
-  --cudx-info-text: #cbd5e1;
+  --cudx-info-text: #c6d6ea;
 
   /* 阴影与登录页渐变 */
-  --cudx-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.35);
-  --cudx-shadow-navbar: 0 1px 0 rgba(38, 51, 71, 0.9);
-  --cudx-shadow-card: 0 24px 60px rgba(0, 0, 0, 0.55);
-  --cudx-login-bg: radial-gradient(circle at top right, #172554 0%, #0b1120 48%, #1e1b4b 100%);
+  --cudx-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.38);
+  --cudx-shadow-navbar: 0 1px 0 rgba(31, 50, 77, 0.9);
+  --cudx-shadow-card: 0 24px 60px rgba(0, 0, 0, 0.58);
+  --cudx-login-bg:
+    radial-gradient(circle at 82% 16%, rgba(0, 212, 250, 0.18) 0%, transparent 42%),
+    radial-gradient(circle at 14% 86%, rgba(1, 85, 248, 0.24) 0%, transparent 46%),
+    linear-gradient(145deg, #060e1e 0%, #09162d 52%, #071124 100%);
 
-  /* Element Plus 暗色变量深度校准，与 Obsidian-Slate 保持一体 */
-  --el-color-primary: #3b82f6;
-  --el-color-primary-light-3: #60a5fa;
-  --el-color-primary-light-5: #2563eb;
-  --el-color-primary-light-7: #1d4ed8;
-  --el-color-primary-light-8: rgba(59, 130, 246, 0.22);
-  --el-color-primary-light-9: rgba(59, 130, 246, 0.14);
-  --el-color-primary-dark-2: #60a5fa;
+  /* Element Plus 暗色变量深度校准，与深海曜石蓝保持一体 */
+  --el-color-primary: #1a94ff;
+  --el-color-primary-light-3: #4db0ff;
+  --el-color-primary-light-5: #0375e6;
+  --el-color-primary-light-7: #0159b8;
+  --el-color-primary-light-8: rgba(2, 132, 246, 0.24);
+  --el-color-primary-light-9: rgba(2, 132, 246, 0.14);
+  --el-color-primary-dark-2: #38c0ff;
 
-  --el-bg-color: #111827;
-  --el-bg-color-page: #0b1120;
-  --el-bg-color-overlay: #162033;
+  --el-bg-color: #0d182b;
+  --el-bg-color-page: #07101f;
+  --el-bg-color-overlay: #122139;
 
-  --el-text-color-primary: #f1f5f9;
-  --el-text-color-regular: #cbd5e1;
-  --el-text-color-secondary: #94a3b8;
-  --el-text-color-placeholder: #64748b;
-  --el-text-color-disabled: #475569;
+  --el-text-color-primary: #f0f6fc;
+  --el-text-color-regular: #c6d6ea;
+  --el-text-color-secondary: #8ea5c2;
+  --el-text-color-placeholder: #5f7594;
+  --el-text-color-disabled: #415572;
 
-  --el-border-color: #263347;
-  --el-border-color-light: #1f2b3d;
-  --el-border-color-lighter: #1c2738;
-  --el-border-color-extra-light: #182235;
-  --el-border-color-dark: #334155;
-  --el-border-color-darker: #475569;
+  --el-border-color: #1f324d;
+  --el-border-color-light: #192942;
+  --el-border-color-lighter: #16243a;
+  --el-border-color-extra-light: #13223b;
+  --el-border-color-dark: #2c4363;
+  --el-border-color-darker: #3b557a;
 
-  --el-fill-color: #1e293b;
-  --el-fill-color-light: #182235;
-  --el-fill-color-lighter: #141d2e;
-  --el-fill-color-extra-light: #111827;
-  --el-fill-color-dark: #263449;
-  --el-fill-color-darker: #334155;
-  --el-fill-color-blank: #111827;
+  --el-fill-color: #1a2d4a;
+  --el-fill-color-light: #13223b;
+  --el-fill-color-lighter: #101d33;
+  --el-fill-color-extra-light: #0d182b;
+  --el-fill-color-dark: #203759;
+  --el-fill-color-darker: #2c4363;
+  --el-fill-color-blank: #0d182b;
 
-  --el-mask-color: rgba(11, 17, 32, 0.72);
-  --el-mask-color-extra-light: rgba(11, 17, 32, 0.38);
+  --el-mask-color: rgba(7, 16, 31, 0.74);
+  --el-mask-color-extra-light: rgba(7, 16, 31, 0.4);
 }
 
 /* 暗色模式滚动条适配 */
@@ -187,62 +221,62 @@ html.dark ::-webkit-scrollbar-track {
 }
 
 html.dark ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(142, 165, 194, 0.28);
   border-radius: 999px;
 }
 
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.48);
+  background: rgba(24, 200, 255, 0.45);
 }
 
 /* 暗色模式 Vue Flow 画布、连线与控件适配 */
 html.dark .vue-flow {
-  background-color: #0b1120;
+  background-color: #07101f;
 }
 
 html.dark .vue-flow__background pattern circle {
-  fill: #263449;
+  fill: #1f3557;
 }
 
 html.dark .vue-flow__edge-path {
-  stroke: #60a5fa;
+  stroke: #38bdf8;
   stroke-width: 2.2;
 }
 
 html.dark .vue-flow__edge.animated .vue-flow__edge-path {
-  stroke: #38bdf8;
+  stroke: #00d4fa;
   stroke-width: 2.4;
 }
 
 html.dark .vue-flow__edge:hover .vue-flow__edge-path {
-  stroke: #93c5fd;
+  stroke: #7dd3fc;
   stroke-width: 2.8;
 }
 
 html.dark .vue-flow__edge.selected .vue-flow__edge-path {
-  stroke: #93c5fd;
+  stroke: #5cd6ff;
   stroke-width: 3;
-  filter: drop-shadow(0 0 4px rgba(96, 165, 250, 0.55));
+  filter: drop-shadow(0 0 4px rgba(0, 212, 250, 0.55));
 }
 
 html.dark .vue-flow__connection-path {
-  stroke: #60a5fa;
+  stroke: #38bdf8;
   stroke-width: 2.4;
 }
 
 html.dark .vue-flow__edge-textbg {
-  fill: #162033;
-  stroke: #334155;
+  fill: #122139;
+  stroke: #2c4363;
   stroke-width: 1;
 }
 
 html.dark .vue-flow__edge-text {
-  fill: #e2e8f0;
+  fill: #e1ecf8;
   font-weight: 500;
 }
 
 html.dark .vue-flow__handle {
-  border-color: #0b1120;
+  border-color: #07101f;
 }
 
 html.dark .vue-flow__controls {
@@ -250,19 +284,19 @@ html.dark .vue-flow__controls {
 }
 
 html.dark .vue-flow__controls-button {
-  background: #162033;
-  border-color: #263347;
-  color: #cbd5e1;
-  fill: #cbd5e1;
+  background: #122139;
+  border-color: #1f324d;
+  color: #c6d6ea;
+  fill: #c6d6ea;
 }
 
 html.dark .vue-flow__controls-button:hover {
-  background: #243247;
+  background: #1f3557;
 }
 
 html.dark .vue-flow__minimap {
-  background-color: #111827;
-  border: 1px solid #263347;
+  background-color: #0d182b;
+  border: 1px solid #1f324d;
 }
 
 /* 暗色模式 Markdown / 表格 / 代码微调 */
@@ -272,5 +306,5 @@ html.dark body {
 }
 
 html.dark code {
-  color: #93c5fd;
+  color: #5cd6ff;
 }

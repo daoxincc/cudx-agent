@@ -5,6 +5,7 @@ import type { MenuTreeNode } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import SidebarMenuItem from '@/components/SidebarMenuItem.vue'
+import brandLogoUrl from '@/assets/brand/cudx-logo.png'
 
 defineProps<{
   collapsed: boolean
@@ -15,9 +16,9 @@ const router = useRouter()
 const authStore = useAuthStore()
 const themeStore = useThemeStore()
 
-const menuBgColor = computed(() => (themeStore.isDark ? '#0f172a' : '#304156'))
-const menuTextColor = computed(() => (themeStore.isDark ? '#cbd5e1' : '#bfcbd9'))
-const menuActiveTextColor = computed(() => (themeStore.isDark ? '#60a5fa' : '#409EFF'))
+const menuBgColor = computed(() => (themeStore.isDark ? '#091324' : '#0b192e'))
+const menuTextColor = computed(() => (themeStore.isDark ? '#c2d4ea' : '#b9cde6'))
+const menuActiveTextColor = computed(() => '#18c8ff')
 
 function findMenuByPermCode(nodes: MenuTreeNode[], permCode: string): MenuTreeNode | null {
   for (const node of nodes) {
@@ -50,8 +51,13 @@ function handleMenuSelect(index: string) {
 <template>
   <aside class="sidebar-container" :class="{ 'is-collapsed': collapsed }">
     <div class="sidebar-logo-container">
-      <span class="sidebar-logo-badge">C</span>
-      <span v-if="!collapsed" class="sidebar-logo-title">CUDX Agent</span>
+      <img
+        :src="brandLogoUrl"
+        alt="CUDX"
+        class="sidebar-logo-img"
+        :class="{ 'is-collapsed': collapsed }"
+      />
+      <span v-if="!collapsed" class="sidebar-logo-subtitle">Agent</span>
     </div>
     <el-scrollbar class="sidebar-scrollbar" wrap-class="sidebar-scrollbar-wrap">
       <el-menu
@@ -92,36 +98,40 @@ function handleMenuSelect(index: string) {
 .sidebar-logo-container {
   height: 50px;
   background: var(--cudx-sidebar-header-bg);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 12px;
   flex-shrink: 0;
   overflow: hidden;
   transition: background-color 0.2s ease;
 }
 
-.sidebar-logo-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #409eff, #3b82f6);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.sidebar-logo-img {
+  height: 22px;
+  width: auto;
+  display: block;
+  object-fit: contain;
   flex-shrink: 0;
+  filter: drop-shadow(0 0 8px rgba(0, 212, 250, 0.22));
+  transition: height 0.2s ease;
 }
 
-.sidebar-logo-title {
-  color: #ffffff;
+.sidebar-logo-img.is-collapsed {
+  height: 16px;
+}
+
+.sidebar-logo-subtitle {
+  color: #e2f1ff;
   font-weight: 600;
-  font-size: 15px;
-  letter-spacing: 0.02em;
+  font-size: 13.5px;
+  letter-spacing: 0.05em;
   white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid rgba(185, 205, 230, 0.25);
+  line-height: 1;
 }
 
 .sidebar-scrollbar {

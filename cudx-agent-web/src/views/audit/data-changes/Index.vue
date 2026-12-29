@@ -249,6 +249,6 @@ const { t } = useI18n()
 }
 
 .trace-copy-btn:hover {
-  color: #409eff;
+  color: var(--el-color-primary);
 }
 </style>

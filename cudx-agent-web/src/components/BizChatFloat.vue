@@ -287,13 +287,16 @@ const { t } = useI18n()
   cursor: grab;
   touch-action: none;
   user-select: none;
-  box-shadow: 0 10px 24px -6px rgba(64, 158, 255, 0.5), 0 4px 10px -2px rgba(15, 23, 42, 0.14);
+  border: none;
+  background: var(--cudx-brand-gradient);
+  box-shadow: var(--cudx-brand-shadow);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .biz-chat-fab:hover {
   transform: translateY(-2px);
-  box-shadow: 0 14px 28px -6px rgba(64, 158, 255, 0.6), 0 6px 14px -2px rgba(15, 23, 42, 0.18);
+  background: var(--cudx-brand-gradient-hover);
+  box-shadow: var(--cudx-brand-shadow-hover);
 }
 
 .biz-chat-fab:active {
@@ -304,7 +307,7 @@ const { t } = useI18n()
   cursor: grabbing;
   transition: none;
   transform: scale(1.03);
-  box-shadow: 0 18px 34px -6px rgba(64, 158, 255, 0.65), 0 8px 18px -2px rgba(15, 23, 42, 0.22);
+  box-shadow: var(--cudx-brand-shadow-hover);
 }
 
 .biz-chat-fab__pulse {
@@ -352,7 +355,7 @@ const { t } = useI18n()
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  background: var(--cudx-brand-gradient);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -368,7 +371,7 @@ const { t } = useI18n()
   border-radius: 999px;
   background: var(--cudx-accent-bg);
   border: 1px solid var(--cudx-accent-border);
-  color: #1d4ed8;
+  color: var(--cudx-accent-text);
   font-size: 12px;
   font-weight: 500;
 }
@@ -377,7 +380,7 @@ const { t } = useI18n()
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #3b82f6;
+  background: var(--el-color-primary);
   animation: chat-fab-pulse 1.2s infinite;
 }
 
