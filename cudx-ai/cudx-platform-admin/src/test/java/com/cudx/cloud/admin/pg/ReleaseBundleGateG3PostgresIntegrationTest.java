@@ -806,7 +806,55 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertEquals(ReleaseBundleGateService.STATUS_ACTIVE,
                 multiNodeGate.activateBundle(TENANT, multiBundle.getId(), true, "admin").getStatus());
 
-        // 6. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
+        // 6. P0 回归：节点显式配置与发布包冻结 Agent 不一致的 Agent B -> 评测前必须 409 拒绝
+        WorkflowAiNodeContractDTO mismatchedAgentNode = new WorkflowAiNodeContractDTO(
+                "ai-node-other-agent", "异构Agent节点", UUID.randomUUID(), "other-agent",
+                true, true, false,
+                List.of("actionCode", "bizObjectId", "status"),
+                "{{input}}", Map.of());
+        multiNodeGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(multiNode1, mismatchedAgentNode)));
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
+                "节点配置 Agent B 与发布包冻结 Agent A 不一致时必须拒绝评测");
+
+        // 7. P0 回归：4 个节点中第 4 个节点托管用例 2/3（全局托管 11/12=91.7%>=90%），且追加 7 条通过用例将其总通过率拉到 9/10=90%，
+        // 仍必须按第 4 个节点自身托管通过率（2/3 < 90%）判失败并阻断激活！
+        List<WorkflowAiNodeContractDTO> fourNodes = List.of(
+                new WorkflowAiNodeContractDTO("n1", "N1", agentId, "order-change-agent", true, true, false,
+                        List.of("actionCode", "bizObjectId", "status"), "N1::{{input}}", Map.of()),
+                new WorkflowAiNodeContractDTO("n2", "N2", agentId, "order-change-agent", true, true, false,
+                        List.of("actionCode", "bizObjectId", "status"), "N2::{{input}}", Map.of()),
+                new WorkflowAiNodeContractDTO("n3", "N3", agentId, "order-change-agent", true, true, false,
+                        List.of("actionCode", "bizObjectId", "status"), "N3::{{input}}", Map.of()),
+                new WorkflowAiNodeContractDTO("n4", "N4", agentId, "order-change-agent", true, true, false,
+                        List.of("actionCode", "bizObjectId", "status"), "N4::{{input}}", Map.of())
+        );
+        ReleaseBundleGateService.EvalCaseExecutor node4ManagedFailExec = (b, m, evalCase) -> {
+            boolean failN4FirstManaged = "n4::pilot-std-1".equals(evalCase.caseId());
+            return new ReleaseBundleGateService.EvalCaseOutcome(
+                    evalCase.caseId(), !failN4FirstManaged, failN4FirstManaged ? "FAIL" : "APPROVED_OK", "sim");
+        };
+        ReleaseBundleGateService perNodeManagedGate = new ReleaseBundleGateService(
+                definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper, node4ManagedFailExec, MASTER_KEY);
+        perNodeManagedGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(fourNodes));
+        List<ReleaseBundleGateService.EvalCaseInput> sevenPads = List.of(
+                new ReleaseBundleGateService.EvalCaseInput("pad-1", "p1", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("pad-2", "p2", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("pad-3", "p3", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("pad-4", "p4", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("pad-5", "p5", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("pad-6", "p6", "APPROVED_OK"),
+                new ReleaseBundleGateService.EvalCaseInput("pad-7", "p7", "APPROVED_OK")
+        );
+        EvalRunEntity perNodeEval = perNodeManagedGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(sevenPads, 0.9), "admin");
+        assertEquals(40, perNodeEval.getTotalCases());
+        assertEquals(39, perNodeEval.getPassedCases());
+        assertFalse(perNodeEval.getPassed(), "单节点托管用例 2/3 未达标时，绝不能被跨节点汇总和追加用例平均放行");
+
+        // 8. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
         runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> {
             throw new IllegalStateException("workflow service unavailable");
         });

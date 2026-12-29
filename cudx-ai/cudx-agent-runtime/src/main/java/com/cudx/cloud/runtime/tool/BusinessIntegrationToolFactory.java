@@ -259,13 +259,30 @@ public class BusinessIntegrationToolFactory {
                 "status", "RUNNING"
         ));
 
-        Map<String, Object> params = parseToolInput(toolInput);
         AuditRiskLevel riskLevel = resolveToolRiskLevel(ep.httpMethod());
 
-        // P0：发布门禁评测沙箱隔离 —— 完整保留工具定义与参数解析校验，但严禁发起真实外部业务接口调用，确保评测期间生产写入为零
+        // P0/P1：发布门禁评测沙箱隔离 —— 先执行严格 JSON 语法与必填字段校验，再返回模拟结果，严禁发起真实外部写入
         if (ctx.dryRunSimulation()) {
             long durationMs = System.currentTimeMillis() - startMs;
-            String simulatedOutput = serializeSimulatedToolOutput(ep, params);
+            DryRunValidationResult validation = validateDryRunToolInput(ep, toolInput);
+            if (!validation.valid()) {
+                String errorOutput = serializeSimulatedValidationError(ep, validation.errorMessage());
+                emitStep(ctx.onThoughtStep(), Map.of(
+                        "stepId", stepId,
+                        "type", "TOOL",
+                        "title", "评测沙箱参数校验失败: " + ep.endpointName(),
+                        "status", "ERROR"
+                ));
+                recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
+                        ep.endpointCode(), false, durationMs, truncate(errorOutput, 300)));
+                reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, validation.parsedParams(), errorOutput,
+                        false, durationMs, riskLevel, validation.errorMessage()));
+                recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, validation.parsedParams(), errorOutput,
+                        TraceStatus.ERROR, startedAt, durationMs, false, "TOOL_VALIDATION_ERROR",
+                        validation.errorMessage()));
+                return errorOutput;
+            }
+            String simulatedOutput = serializeSimulatedToolOutput(ep, validation.parsedParams());
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
                     "type", "TOOL",
@@ -274,11 +291,14 @@ public class BusinessIntegrationToolFactory {
             ));
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), true, durationMs, truncate(simulatedOutput, 300)));
-            reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, simulatedOutput, true, durationMs, riskLevel, null));
-            recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, params, simulatedOutput, TraceStatus.SUCCESS,
-                    startedAt, durationMs, false, null, null));
+            reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, validation.parsedParams(), simulatedOutput,
+                    true, durationMs, riskLevel, null));
+            recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, validation.parsedParams(), simulatedOutput,
+                    TraceStatus.SUCCESS, startedAt, durationMs, false, null, null));
             return simulatedOutput;
         }
+
+        Map<String, Object> params = parseToolInput(toolInput);
 
         // 写工具幂等防重与高危操作 HITL 人工审批前置拦截
         ToolExecutionGuard.GuardCheckResult guard = toolExecutionGuard.beforeExecute(
@@ -364,10 +384,58 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
+    /** 评测沙箱严格参数校验：拒绝无效 JSON 与缺失工具声明的必填参数。 */
+    private DryRunValidationResult validateDryRunToolInput(IntegrationEndpointSummary ep, String toolInput) {
+        Map<String, Object> parsed;
+        if (toolInput == null || toolInput.isBlank()) {
+            parsed = Map.of();
+        } else {
+            try {
+                Map<String, Object> map = objectMapper.readValue(toolInput, new TypeReference<Map<String, Object>>() {});
+                if (map == null) {
+                    return new DryRunValidationResult(false, Map.of(), "工具入参必须为合法 JSON 对象");
+                }
+                parsed = map;
+            } catch (Exception ex) {
+                return new DryRunValidationResult(false, Map.of(), "工具入参不是合法 JSON 对象: " + ex.getMessage());
+            }
+        }
+        if (ep.paramNames() != null && !ep.paramNames().isEmpty()) {
+            for (String requiredParam : ep.paramNames()) {
+                if (requiredParam == null || requiredParam.isBlank()) {
+                    continue;
+                }
+                String key = requiredParam.trim();
+                Object val = parsed.get(key);
+                if (val == null || (val instanceof String s && s.isBlank())) {
+                    return new DryRunValidationResult(false, parsed, "工具入参缺少必填字段: " + key);
+                }
+            }
+        }
+        return new DryRunValidationResult(true, parsed, null);
+    }
+
+    /** 构造评测沙箱模拟参数校验失败返回载荷。 */
+    private String serializeSimulatedValidationError(IntegrationEndpointSummary ep, String errorMessage) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("simulated", true);
+        payload.put("valid", false);
+        payload.put("endpointCode", ep.endpointCode());
+        payload.put("error", errorMessage != null ? errorMessage : "参数校验失败");
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception ex) {
+            return "{\"simulated\":true,\"valid\":false,\"endpointCode\":\"" + ep.endpointCode() + "\"}";
+        }
+    }
+
+    private record DryRunValidationResult(boolean valid, Map<String, Object> parsedParams, String errorMessage) {}
+
     /** 构造评测沙箱模拟工具返回载荷（不包含真实外部调用）。 */
     private String serializeSimulatedToolOutput(IntegrationEndpointSummary ep, Map<String, Object> params) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("simulated", true);
+        payload.put("valid", true);
         payload.put("endpointCode", ep.endpointCode());
         payload.put("httpMethod", ep.httpMethod());
         payload.put("validatedParamKeys", params != null ? List.copyOf(params.keySet()) : List.of());

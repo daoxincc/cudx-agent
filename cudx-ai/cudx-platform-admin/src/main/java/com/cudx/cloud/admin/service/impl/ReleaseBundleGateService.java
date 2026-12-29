@@ -500,14 +500,16 @@ public class ReleaseBundleGateService {
         // P0-2：若候选包绑定了冻结 Agent 版本，强制解析同一份不可变 Agent 运行时配置（解析失败直接 409 阻断，严禁退回包内静态 Prompt）
         AgentAppRuntimeConfig frozenAgentConfig = resolveFrozenAgentConfigFailClosed(bundle);
 
-        // P0：从候选包绑定的工作流发布版本读取生产 AI 节点契约（outputJson / requiredFields / 模板），按匹配节点分别展开用例
-        List<EvalCaseInput> contractAlignedCases = applyWorkflowNodeContractsFailClosed(bundle, effectiveCases);
+        // P0：从候选包绑定的工作流发布版本读取生产 AI 节点契约（校验 Agent 绑定一致性并按匹配节点分别展开用例）
+        List<EvalCaseInput> contractAlignedCases =
+                applyWorkflowNodeContractsFailClosed(bundle, frozenAgentConfig, effectiveCases);
 
         int total = contractAlignedCases.size();
         int passedCount = 0;
         int managedTotal = 0;
         int managedPassed = 0;
         Map<String, int[]> nodePassStats = new LinkedHashMap<>();
+        Map<String, int[]> nodeManagedPassStats = new LinkedHashMap<>();
         List<Map<String, Object>> details = new ArrayList<>(total);
         for (EvalCaseInput evalCase : contractAlignedCases) {
             String baseCaseId = stripNodeCasePrefix(evalCase.caseId());
@@ -519,6 +521,9 @@ public class ReleaseBundleGateService {
                     ? evalCase.boundWorkflowNode().nodeId() : null;
             if (boundNodeId != null) {
                 nodePassStats.computeIfAbsent(boundNodeId, k -> new int[2])[0]++;
+                if (isManaged) {
+                    nodeManagedPassStats.computeIfAbsent(boundNodeId, k -> new int[2])[0]++;
+                }
             }
             EvalCaseOutcome outcome = evalCaseExecutor.executeCaseWithRuntimeConfig(
                     bundle, modelCfg, frozenAgentConfig, evalCase);
@@ -530,6 +535,9 @@ public class ReleaseBundleGateService {
                 }
                 if (boundNodeId != null) {
                     nodePassStats.get(boundNodeId)[1]++;
+                    if (isManaged) {
+                        nodeManagedPassStats.get(boundNodeId)[1]++;
+                    }
                 }
             }
             Map<String, Object> item = new LinkedHashMap<>();
@@ -546,7 +554,7 @@ public class ReleaseBundleGateService {
             item.put("reason", outcome != null ? safe(outcome.reason()) : "无执行结果");
             details.add(item);
         }
-        // 三重独立门禁：总通过率、托管必测套件通过率、以及每一个匹配工作流节点的独立通过率均必须 >= effectiveThreshold！
+        // 四重独立门禁：总通过率、全局托管通过率、每节点总通过率、以及每节点独立的托管必测通过率均必须 >= effectiveThreshold！
         boolean managedSuitePassed = managedTotal == 0
                 || (((double) managedPassed / managedTotal) >= effectiveThreshold);
         boolean allWorkflowNodesPassed = true;
@@ -556,9 +564,16 @@ public class ReleaseBundleGateService {
                 break;
             }
         }
+        boolean allWorkflowNodesManagedPassed = true;
+        for (int[] stats : nodeManagedPassStats.values()) {
+            if (stats[0] > 0 && ((double) stats[1] / stats[0]) < effectiveThreshold) {
+                allWorkflowNodesManagedPassed = false;
+                break;
+            }
+        }
         String detailJson = toSimpleJsonArray(details);
         return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold,
-                managedSuitePassed && allWorkflowNodesPassed, detailJson, operator);
+                managedSuitePassed && allWorkflowNodesPassed && allWorkflowNodesManagedPassed, detailJson, operator);
     }
 
     private List<EvalCaseInput> resolveEffectiveEvalCases(String pilotCode, ExecuteEvalCommand cmd) {
@@ -596,6 +611,7 @@ public class ReleaseBundleGateService {
      */
     private List<EvalCaseInput> applyWorkflowNodeContractsFailClosed(
             ReleaseCandidateBundleEntity bundle,
+            AgentAppRuntimeConfig frozenAgentConfig,
             List<EvalCaseInput> cases
     ) {
         if (bundle.getWorkflowDefinitionId() == null || bundle.getWorkflowVersion() == null
@@ -629,6 +645,29 @@ public class ReleaseBundleGateService {
         if (targetNodes.isEmpty()) {
             targetNodes = contracts;
         }
+        // P0：单冻结 Agent 门禁强校验 —— 若匹配节点显式配置了与发布包冻结 Agent 不一致的 agentAppId/agentAppCode，评测前直接 409 拒绝
+        for (WorkflowAiNodeContractDTO node : targetNodes) {
+            if (node == null) {
+                continue;
+            }
+            if (bundle.getAgentAppId() != null && node.agentAppId() != null
+                    && !bundle.getAgentAppId().equals(node.agentAppId())) {
+                throw new BusinessException(409,
+                        "工作流节点（" + safe(node.nodeId()) + "）配置的 agentAppId=" + node.agentAppId()
+                                + " 与候选发布包冻结的 agentAppId=" + bundle.getAgentAppId()
+                                + " 不一致，拒绝评测以防上线后版本归属校验失败");
+            }
+            if (frozenAgentConfig != null && frozenAgentConfig.appCode() != null
+                    && !frozenAgentConfig.appCode().isBlank()
+                    && node.agentAppCode() != null && !node.agentAppCode().isBlank()
+                    && !frozenAgentConfig.appCode().trim().equalsIgnoreCase(node.agentAppCode().trim())) {
+                throw new BusinessException(409,
+                        "工作流节点（" + safe(node.nodeId()) + "）配置的 agentAppCode=" + node.agentAppCode()
+                                + " 与候选发布包冻结的 agentAppCode=" + frozenAgentConfig.appCode()
+                                + " 不一致，拒绝评测");
+            }
+        }
+
         // P0：多匹配节点按节点分别展开评测用例，每个节点使用自身模板、变量、工具开关与必需字段独立判定
         boolean multiNode = targetNodes.size() > 1;
         List<EvalCaseInput> merged = new ArrayList<>(cases.size() * targetNodes.size());
