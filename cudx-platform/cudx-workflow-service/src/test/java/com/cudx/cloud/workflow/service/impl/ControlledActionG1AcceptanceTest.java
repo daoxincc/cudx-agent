@@ -312,13 +312,34 @@ class ControlledActionG1AcceptanceTest {
                 authClient, instMapper, verMapper, bundleClient, objectMapper);
 
         // Agent 授权生效 -> 通过
-        when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, "erp.order.modify", "erp.order.modify"))
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, null, "erp.order.modify", "erp.order.modify"))
                 .thenReturn(R.ok(true));
         assertTrue(fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
 
         // Agent 授权被撤销 -> 立即 fail-closed 拦截
-        when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, "erp.order.modify", "erp.order.modify"))
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, null, "erp.order.modify", "erp.order.modify"))
                 .thenReturn(R.ok(false));
+        assertEquals(false, fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
+
+        // 4. P0-4：流程仅配置 agentAppCode（无 agentAppId）时，同样强制实时核验，绝不跳过
+        inst.setFrozenDependencies("{}");
+        ver.setGraphJson("{\"nodes\":["
+                + "{\"id\":\"agent1\",\"type\":\"AI_AGENT\",\"label\":\"智能体\",\"config\":{\"agentAppCode\":\"order-copilot\"}},"
+                + "{\"id\":\"appr1\",\"type\":\"APPROVAL\",\"label\":\"审批\",\"config\":{\"controlledActionCode\":\"erp.order.modify\",\"controlledEndpointCode\":\"erp.order.modify\"}}"
+                + "],\"edges\":[]}");
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", null, "order-copilot", "erp.order.modify", "erp.order.modify"))
+                .thenReturn(R.ok(false));
+        assertEquals(false, fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", null, "order-copilot", "erp.order.modify", "erp.order.modify"))
+                .thenReturn(R.ok(true));
+        assertTrue(fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
+
+        // 5. P0-4：图中存在多个 AI_AGENT 且无明确归属（未冻结、无 sourceAgentNodeId、无执行轨迹）-> fail-closed 拒绝，禁止盲选第一个
+        ver.setGraphJson("{\"nodes\":["
+                + "{\"id\":\"agent1\",\"type\":\"AI_AGENT\",\"label\":\"智能体1\",\"config\":{\"agentAppCode\":\"agent-a\"}},"
+                + "{\"id\":\"agent2\",\"type\":\"AI_AGENT\",\"label\":\"智能体2\",\"config\":{\"agentAppCode\":\"agent-b\"}},"
+                + "{\"id\":\"appr1\",\"type\":\"APPROVAL\",\"label\":\"审批\",\"config\":{\"controlledActionCode\":\"erp.order.modify\",\"controlledEndpointCode\":\"erp.order.modify\"}}"
+                + "],\"edges\":[]}");
         assertEquals(false, fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
     }
 }

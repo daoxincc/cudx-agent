@@ -127,23 +127,27 @@ public class ReleaseBundleInternalController {
     }
 
     /**
-     * 实时校验指定 Agent 应用当前是否启用且仍授权执行目标受控动作与写端点（Wave 1 G1 P0）。
+     * 实时校验指定 Agent 应用（支持按 {@code agentAppId} 或 {@code agentAppCode}）当前是否启用且仍授权执行目标受控动作与写端点（Wave 1 G1 P0）。
      * <p>
      * 一旦管理员停用该 Agent 或撤销其对应工具/动作授权，立即返回 {@code false} 阻断在途受控写入。
      */
     @GetMapping("/agent-action-auth")
     public R<Boolean> isAgentActionAuthorized(
             @RequestParam("tenantId") String tenantId,
-            @RequestParam("agentAppId") UUID agentAppId,
+            @RequestParam(value = "agentAppId", required = false) UUID agentAppId,
+            @RequestParam(value = "agentAppCode", required = false) String agentAppCode,
             @RequestParam("actionCode") String actionCode,
             @RequestParam("endpointCode") String endpointCode
     ) {
-        if (agentAppService == null || agentAppId == null
-                || (actionCode == null || actionCode.isBlank()) && (endpointCode == null || endpointCode.isBlank())) {
+        if (agentAppService == null
+                || (agentAppId == null && (agentAppCode == null || agentAppCode.isBlank()))
+                || ((actionCode == null || actionCode.isBlank()) && (endpointCode == null || endpointCode.isBlank()))) {
             return R.ok(false);
         }
         try {
-            AgentAppRuntimeConfig cfg = agentAppService.resolveRuntimeConfig(agentAppId, tenantId, false);
+            AgentAppRuntimeConfig cfg = agentAppId != null
+                    ? agentAppService.resolveRuntimeConfig(agentAppId, tenantId, false)
+                    : agentAppService.resolveRuntimeConfigByCode(agentAppCode.trim(), tenantId);
             if (cfg == null || cfg.toolCodes() == null || cfg.toolCodes().isEmpty()) {
                 return R.ok(false);
             }

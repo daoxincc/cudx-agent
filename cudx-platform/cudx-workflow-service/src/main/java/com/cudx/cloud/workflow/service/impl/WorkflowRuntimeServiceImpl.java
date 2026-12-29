@@ -190,12 +190,24 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         boolean releaseGatedPilot = requiresReleaseGate(def, defaultGraph);
         WorkflowActiveBundleSnapshot activeBundle = resolveServerActiveBundle(
                 tenantId, def.getFlowCode(), releaseGatedPilot);
-        WfDefinitionVersionEntity version = (activeBundle != null
-                && activeBundle.workflowVersion() != null
-                && activeBundle.workflowVersion() > 0
-                && !activeBundle.workflowVersion().equals(defaultVersion.getVersion()))
-                ? loadVersion(def.getId(), activeBundle.workflowVersion())
-                : defaultVersion;
+        WfDefinitionVersionEntity version;
+        if (activeBundle != null) {
+            // P0-1：强校验发布包绑定的 workflowDefinitionId 与当前流程完全一致且 workflowVersion 非空，严禁跨流程套用或静默回退当前版本
+            if (activeBundle.workflowDefinitionId() == null
+                    || !def.getId().equals(activeBundle.workflowDefinitionId())) {
+                throw new BusinessException(409,
+                        "生效发布包绑定的流程定义（" + activeBundle.workflowDefinitionId()
+                                + "）与当前发起流程（" + def.getId() + "）不一致，拒绝绕过评测门禁发起");
+            }
+            if (activeBundle.workflowVersion() == null || activeBundle.workflowVersion() <= 0) {
+                throw new BusinessException(409, "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起");
+            }
+            version = activeBundle.workflowVersion().equals(defaultVersion.getVersion())
+                    ? defaultVersion
+                    : loadVersion(def.getId(), activeBundle.workflowVersion());
+        } else {
+            version = defaultVersion;
+        }
         WorkflowGraph graph = version == defaultVersion
                 ? defaultGraph
                 : workflowEngine.parseGraph(version.getGraphJson());
@@ -237,12 +249,24 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         boolean releaseGatedPilot = requiresReleaseGate(def, defaultGraph);
         WorkflowActiveBundleSnapshot activeBundle = resolveServerActiveBundle(
                 tenantId, def.getFlowCode(), releaseGatedPilot);
-        WfDefinitionVersionEntity version = (activeBundle != null
-                && activeBundle.workflowVersion() != null
-                && activeBundle.workflowVersion() > 0
-                && !activeBundle.workflowVersion().equals(defaultVersion.getVersion()))
-                ? loadVersion(def.getId(), activeBundle.workflowVersion())
-                : defaultVersion;
+        WfDefinitionVersionEntity version;
+        if (activeBundle != null) {
+            // P0-1：强校验发布包绑定的 workflowDefinitionId 与当前流程完全一致且 workflowVersion 非空，严禁跨流程套用或静默回退当前版本
+            if (activeBundle.workflowDefinitionId() == null
+                    || !def.getId().equals(activeBundle.workflowDefinitionId())) {
+                throw new BusinessException(409,
+                        "生效发布包绑定的流程定义（" + activeBundle.workflowDefinitionId()
+                                + "）与当前发起流程（" + def.getId() + "）不一致，拒绝绕过评测门禁发起");
+            }
+            if (activeBundle.workflowVersion() == null || activeBundle.workflowVersion() <= 0) {
+                throw new BusinessException(409, "生效发布包缺少冻结的流程版本号，拒绝回退使用当前版本发起");
+            }
+            version = activeBundle.workflowVersion().equals(defaultVersion.getVersion())
+                    ? defaultVersion
+                    : loadVersion(def.getId(), activeBundle.workflowVersion());
+        } else {
+            version = defaultVersion;
+        }
         WorkflowGraph graph = version == defaultVersion
                 ? defaultGraph
                 : workflowEngine.parseGraph(version.getGraphJson());

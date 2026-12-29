@@ -463,6 +463,28 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
             assertEquals(actionId, patchedTrace.getActionId());
             assertEquals("ERP-RCPT-G3-001", patchedTrace.getExternalReceiptId());
 
+            // 8b. P1 乱序安全：回执先于 Trace 启动登记到达，随后启动登记补到 -> 同一记录完整合并两方字段，零丢失
+            UUID outOfOrderActionId = UUID.randomUUID();
+            gateService.patchTraceExternalReceipt(TENANT, "trace-out-of-order-01", outOfOrderActionId, "ERP-OOO-99");
+            AgentTraceReceiptEntity mergedTrace = gateService.registerTraceStart(
+                    TENANT, "trace-out-of-order-01", "run-ooo-01", activeB2);
+            assertEquals(b2.getId(), mergedTrace.getBundleId());
+            assertEquals(b2.getModelSnapshotId(), mergedTrace.getModelSnapshotId());
+            assertEquals(outOfOrderActionId, mergedTrace.getActionId());
+            assertEquals("ERP-OOO-99", mergedTrace.getExternalReceiptId());
+
+            // 8c. P0-2：非预置试点提交少于 3 条简单用例时必须 400 拒绝（禁止单条容易通过的用例绕过门禁）
+            ReleaseCandidateBundleEntity customPilotBundle = gateService.createCandidateBundle(
+                    new ReleaseBundleGateService.CreateBundleCommand(
+                            TENANT, "custom_unmanaged_pilot", agentId, agentVer1, wfDefId, 1,
+                            modelId, "自定义提示词", "contract-custom"),
+                    "admin");
+            assertEquals(400, assertThrows(BusinessException.class,
+                    () -> gateService.executeEvalSuite(TENANT, customPilotBundle.getId(),
+                            new ReleaseBundleGateService.ExecuteEvalCommand(
+                                    List.of(new ReleaseBundleGateService.EvalCaseInput("only-1", "测试", "APPROVED_OK")), 1.0),
+                            "admin")).getCode());
+
             // 9. 验证对象级租户隔离：跨租户尝试评测/激活/回退均被 403 拦截
             assertEquals(403, assertThrows(BusinessException.class,
                     () -> gateService.activateBundle("other-tenant", b1.getId(), false, "attacker")).getCode());

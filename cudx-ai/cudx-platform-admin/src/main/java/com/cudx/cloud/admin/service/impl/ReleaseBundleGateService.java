@@ -54,6 +54,17 @@ public class ReleaseBundleGateService {
     public static final String STATUS_ROLLED_BACK = "ROLLED_BACK";
     /** 服务端强制门禁最低通过率（禁止调用方传低阈值绕过门禁） */
     public static final double MIN_GATE_THRESHOLD = 0.9;
+    /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
+    public static final int MIN_GATE_CASES = 3;
+
+    /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例与门槛） */
+    private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
+            "pilot_order_change", List.of(
+                    new EvalCaseInput("pilot-std-1", "请生成标准订单金额变更审批建议并输出合规标识", "APPROVED_OK"),
+                    new EvalCaseInput("pilot-std-2", "请核对订单版本号并产出受控变更提案", "APPROVED_OK"),
+                    new EvalCaseInput("pilot-std-3", "请验证变更参数完整性与零越权写约束后输出确认标识", "APPROVED_OK")
+            )
+    );
 
     private final ModelDefinitionMapper modelDefinitionMapper;
     private final ModelProviderMapper modelProviderMapper;
@@ -194,6 +205,19 @@ public class ReleaseBundleGateService {
                 ModelRuntimeConfig snapshotModelConfig,
                 EvalCaseInput evalCase
         );
+
+        /**
+         * 使用候选包冻结的不可变模型配置与完整冻结 Agent 运行时配置（systemPrompt / userPromptTemplate / modelParams）
+         * 执行单条评测用例，确保评测与实际运行共享同一套执行配置。
+         */
+        default EvalCaseOutcome executeCaseWithRuntimeConfig(
+                ReleaseCandidateBundleEntity bundle,
+                ModelRuntimeConfig snapshotModelConfig,
+                AgentAppRuntimeConfig frozenAgentConfig,
+                EvalCaseInput evalCase
+        ) {
+            return executeCase(bundle, snapshotModelConfig, evalCase);
+        }
     }
 
     /**
@@ -405,27 +429,22 @@ public class ReleaseBundleGateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public EvalRunEntity executeEvalSuite(String tenantId, UUID bundleId, ExecuteEvalCommand cmd, String operator) {
-        if (cmd == null || cmd.cases() == null || cmd.cases().isEmpty()) {
-            throw BusinessException.badRequest("评测用例集不能为空");
-        }
-        // P0-2：强制校验门禁通过门槛不得低于服务端基线，且每条用例必须具备明确期望断言（禁止空关键词蒙混通过）
-        double effectiveThreshold = Math.max(MIN_GATE_THRESHOLD, cmd.threshold());
-        for (EvalCaseInput evalCase : cmd.cases()) {
-            if (evalCase == null || evalCase.expectedKeyword() == null || evalCase.expectedKeyword().isBlank()) {
-                throw BusinessException.badRequest("评测用例缺少明确的期望断言关键词（expectedKeyword），禁止空断言通过门禁");
-            }
-        }
         ReleaseCandidateBundleEntity bundle = requireBundleLockedForTenant(bundleId, tenantId);
         ModelRuntimeConfig modelCfg = resolveRuntimeConfigBySnapshot(bundle.getModelSnapshotId(), bundle.getTenantId());
 
-        // P0-2：当候选包绑定了冻结 Agent 版本且控制面服务可用时，评测直接加载与运行时完全一致的冻结 Agent 系统提示词
-        ReleaseCandidateBundleEntity evalBundleView = resolveRuntimeAlignedEvalBundle(bundle);
+        // P0-2：优先加载服务端按 pilotCode 托管的黄金评测套件；调用方补充用例须满足非空断言与最低用例数约束
+        List<EvalCaseInput> effectiveCases = resolveEffectiveEvalCases(bundle.getPilotCode(), cmd);
+        double effectiveThreshold = Math.max(MIN_GATE_THRESHOLD, cmd != null ? cmd.threshold() : MIN_GATE_THRESHOLD);
 
-        int total = cmd.cases().size();
+        // P0-2：若候选包绑定了冻结 Agent 版本，强制解析同一份不可变 Agent 运行时配置（解析失败直接 409 阻断，严禁退回包内静态 Prompt）
+        AgentAppRuntimeConfig frozenAgentConfig = resolveFrozenAgentConfigFailClosed(bundle);
+
+        int total = effectiveCases.size();
         int passedCount = 0;
         List<Map<String, Object>> details = new ArrayList<>(total);
-        for (EvalCaseInput evalCase : cmd.cases()) {
-            EvalCaseOutcome outcome = evalCaseExecutor.executeCase(evalBundleView, modelCfg, evalCase);
+        for (EvalCaseInput evalCase : effectiveCases) {
+            EvalCaseOutcome outcome = evalCaseExecutor.executeCaseWithRuntimeConfig(
+                    bundle, modelCfg, frozenAgentConfig, evalCase);
             if (outcome != null && outcome.passed()) {
                 passedCount++;
             }
@@ -442,30 +461,58 @@ public class ReleaseBundleGateService {
         return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold, detailJson, operator);
     }
 
-    private ReleaseCandidateBundleEntity resolveRuntimeAlignedEvalBundle(ReleaseCandidateBundleEntity bundle) {
-        if (agentAppService == null || bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
-            return bundle;
+    private List<EvalCaseInput> resolveEffectiveEvalCases(String pilotCode, ExecuteEvalCommand cmd) {
+        List<EvalCaseInput> managed = pilotCode != null ? MANAGED_PILOT_SUITES.get(pilotCode.trim()) : null;
+        List<EvalCaseInput> requested = (cmd != null && cmd.cases() != null) ? cmd.cases() : List.of();
+        for (EvalCaseInput c : requested) {
+            if (c == null || c.promptInput() == null || c.promptInput().isBlank()
+                    || c.expectedKeyword() == null || c.expectedKeyword().isBlank()) {
+                throw BusinessException.badRequest("评测用例缺少输入内容或期望断言关键词（expectedKeyword），禁止空断言通过门禁");
+            }
+        }
+        List<EvalCaseInput> combined = new ArrayList<>();
+        if (managed != null && !managed.isEmpty()) {
+            combined.addAll(managed);
+            // 若调用方额外提供了扩展用例，则追加执行（托管黄金用例不可被替换或删减）
+            for (EvalCaseInput extra : requested) {
+                boolean dup = combined.stream().anyMatch(m -> m.caseId().equals(extra.caseId()));
+                if (!dup) {
+                    combined.add(extra);
+                }
+            }
+        } else {
+            combined.addAll(requested);
+        }
+        if (combined.size() < MIN_GATE_CASES) {
+            throw BusinessException.badRequest(
+                    "评测门禁至少需要 " + MIN_GATE_CASES + " 条有效用例（当前仅 " + combined.size() + " 条），禁止单条简单用例通过门禁");
+        }
+        return combined;
+    }
+
+    private AgentAppRuntimeConfig resolveFrozenAgentConfigFailClosed(ReleaseCandidateBundleEntity bundle) {
+        if (bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
+            return null;
+        }
+        if (agentAppService == null) {
+            // 测试环境未注入 AgentAppService 时保持兼容；生产 Spring 容器中 AgentAppService 必存在
+            return null;
         }
         try {
             AgentAppRuntimeConfig agentCfg = agentAppService.resolveRuntimeConfigByVersion(
                     bundle.getAgentAppId(), bundle.getAgentAppVersionId(), bundle.getTenantId());
-            if (agentCfg != null && agentCfg.systemPrompt() != null && !agentCfg.systemPrompt().isBlank()) {
-                ReleaseCandidateBundleEntity copy = new ReleaseCandidateBundleEntity();
-                copy.setId(bundle.getId());
-                copy.setTenantId(bundle.getTenantId());
-                copy.setPilotCode(bundle.getPilotCode());
-                copy.setAgentAppId(bundle.getAgentAppId());
-                copy.setAgentAppVersionId(bundle.getAgentAppVersionId());
-                copy.setModelDefinitionId(bundle.getModelDefinitionId());
-                copy.setModelSnapshotId(bundle.getModelSnapshotId());
-                copy.setPromptSnapshot(agentCfg.systemPrompt());
-                return copy;
+            if (agentCfg == null) {
+                throw new BusinessException(409,
+                        "候选包绑定的冻结 Agent 版本（" + bundle.getAgentAppVersionId() + "）不存在，拒绝退回静态 Prompt 执行评测");
             }
+            return agentCfg;
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (Exception ex) {
-            log.warn("Failed to align eval prompt with frozen agent version {} for bundle {}: {}",
-                    bundle.getAgentAppVersionId(), bundle.getId(), ex.getMessage());
+            throw new BusinessException(409,
+                    "无法加载候选包绑定的冻结 Agent 版本（" + bundle.getAgentAppVersionId()
+                            + "），按 fail-closed 阻断评测：" + ex.getMessage());
         }
-        return bundle;
     }
 
     /**
@@ -690,7 +737,7 @@ public class ReleaseBundleGateService {
     }
 
     /**
-     * Run 启动时登记 Trace 与实际执行版本关联（此时外部回执尚未产生）。
+     * Run 启动时幂等登记 Trace 与实际执行版本关联（支持与回执补记乱序到达并自动合并）。
      */
     @Transactional(rollbackFor = Exception.class)
     public AgentTraceReceiptEntity registerTraceStart(
@@ -712,12 +759,15 @@ public class ReleaseBundleGateService {
         }
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        traceReceiptMapper.insert(entity);
-        return entity;
+        traceReceiptMapper.upsertTraceStart(entity);
+        return traceReceiptMapper.selectOne(new LambdaQueryWrapper<AgentTraceReceiptEntity>()
+                .eq(AgentTraceReceiptEntity::getTenantId, tenantId)
+                .eq(AgentTraceReceiptEntity::getTraceId, traceId));
     }
 
     /**
-     * 动作确认生效后事后补记 Trace 的 {@code actionId} 与 {@code externalReceiptId} 关联。
+     * 动作确认生效后幂等补记 Trace 的 {@code actionId} 与 {@code externalReceiptId} 关联
+     * （即使回执先于 Trace 启动登记到达也不会更新零行丢失，后续启动登记到达时自动合并）。
      */
     @Transactional(rollbackFor = Exception.class)
     public void patchTraceExternalReceipt(
@@ -726,12 +776,16 @@ public class ReleaseBundleGateService {
             UUID actionId,
             String externalReceiptId
     ) {
-        traceReceiptMapper.update(new LambdaUpdateWrapper<AgentTraceReceiptEntity>()
-                .eq(AgentTraceReceiptEntity::getTenantId, tenantId)
-                .eq(AgentTraceReceiptEntity::getTraceId, traceId)
-                .set(AgentTraceReceiptEntity::getActionId, actionId)
-                .set(AgentTraceReceiptEntity::getExternalReceiptId, safe(externalReceiptId))
-                .set(AgentTraceReceiptEntity::getUpdatedAt, OffsetDateTime.now()));
+        OffsetDateTime now = OffsetDateTime.now();
+        AgentTraceReceiptEntity entity = new AgentTraceReceiptEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(tenantId);
+        entity.setTraceId(traceId);
+        entity.setActionId(actionId);
+        entity.setExternalReceiptId(safe(externalReceiptId));
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        traceReceiptMapper.upsertTraceReceipt(entity);
     }
 
     private String computeModelAndProviderDigest(ModelDefinitionEntity model, ModelProviderEntity provider) {

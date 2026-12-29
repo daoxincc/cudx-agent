@@ -411,6 +411,16 @@ public class WorkflowControlledActionCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean processOutboxEvent(UUID outboxId) {
+        // P0-3：严格遵守全局锁顺序 wf_instance -> wf_outbox_event -> wf_controlled_action，消除与 terminateInstance 的并发死锁
+        WfOutboxEventEntity pre = outboxMapper.selectById(outboxId);
+        if (pre == null || OUTBOX_DONE.equals(pre.getStatus()) || OUTBOX_FAILED.equals(pre.getStatus())) {
+            return false;
+        }
+        boolean isTraceSync = EVENT_TRACE_START_SYNC.equals(pre.getEventType())
+                || EVENT_TRACE_RECEIPT_PATCH.equals(pre.getEventType());
+        if (!isTraceSync && pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
         WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
         if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
             return false;
@@ -518,6 +528,14 @@ public class WorkflowControlledActionCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public void resumeActionIfWritebackDone(UUID actionId) {
+        // P0-3：与 terminateInstance 统一锁顺序 wf_instance -> wf_controlled_action
+        WfControlledActionEntity pre = actionMapper.selectById(actionId);
+        if (pre == null) {
+            return;
+        }
+        if (pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
         if (action == null) {
             return;
@@ -637,42 +655,47 @@ public class WorkflowControlledActionCoordinator {
         if (releaseBundleClient == null || action == null || receiptId == null || receiptId.isBlank()) {
             return;
         }
+        // P1：先解析并固定原始 traceId，确保远程调用抛异常入队 Outbox 时完整保留原始 traceId 而不被推导值替换
+        String resolvedTraceId = resolveTraceIdForAction(action);
+        if (resolvedTraceId.isBlank()) {
+            return;
+        }
+        WorkflowTraceReceiptPatchRequest patchReq = new WorkflowTraceReceiptPatchRequest(
+                action.getTenantId(),
+                resolvedTraceId,
+                action.getId(),
+                receiptId
+        );
         try {
-            String traceId = "";
-            if (action.getInstanceId() != null) {
+            R<Void> resp = releaseBundleClient.patchTraceReceipt(patchReq);
+            if (resp == null || resp.code() != 0) {
+                enqueueTraceReceiptOutbox(action, patchReq,
+                        resp != null && resp.message() != null ? resp.message() : "远程补写 Trace 回执返回非 0 响应");
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to patch trace external receipt for action {} (traceId={}), enqueueing outbox retry: {}",
+                    action.getId(), resolvedTraceId, ex.getMessage());
+            enqueueTraceReceiptOutbox(action, patchReq, ex.getMessage());
+        }
+    }
+
+    private String resolveTraceIdForAction(WfControlledActionEntity action) {
+        if (action.getInstanceId() != null) {
+            try {
                 WfInstanceEntity inst = instanceMapper.selectById(action.getInstanceId());
                 if (inst != null && inst.getFrozenDependencies() != null && !inst.getFrozenDependencies().isBlank()) {
                     Map<String, Object> frozen = parseJsonMap(inst.getFrozenDependencies());
                     Object rawTrace = frozen.get("traceId");
                     if (rawTrace != null && !String.valueOf(rawTrace).isBlank()) {
-                        traceId = String.valueOf(rawTrace).trim();
+                        return String.valueOf(rawTrace).trim();
                     }
                 }
+            } catch (Exception ex) {
+                log.warn("Failed to read traceId from instance {}: {}", action.getInstanceId(), ex.getMessage());
             }
-            if (traceId.isBlank() && action.getInstanceId() != null) {
-                traceId = "wf-" + action.getInstanceId();
-            }
-            if (!traceId.isBlank()) {
-                WorkflowTraceReceiptPatchRequest patchReq = new WorkflowTraceReceiptPatchRequest(
-                        action.getTenantId(),
-                        traceId,
-                        action.getId(),
-                        receiptId
-                );
-                R<Void> resp = releaseBundleClient.patchTraceReceipt(patchReq);
-                if (resp == null || resp.code() != 0) {
-                    enqueueTraceReceiptOutbox(action, patchReq,
-                            resp != null && resp.message() != null ? resp.message() : "远程补写 Trace 回执返回非 0 响应");
-                }
-            }
-        } catch (Exception ex) {
-            log.warn("Failed to patch trace external receipt for action {}, enqueueing outbox retry: {}",
-                    action.getId(), ex.getMessage());
-            String fallbackTraceId = action.getInstanceId() != null ? "wf-" + action.getInstanceId() : action.getId().toString();
-            enqueueTraceReceiptOutbox(action,
-                    new WorkflowTraceReceiptPatchRequest(action.getTenantId(), fallbackTraceId, action.getId(), receiptId),
-                    ex.getMessage());
+            return "wf-" + action.getInstanceId();
         }
+        return action.getId() != null ? action.getId().toString() : "";
     }
 
     private void enqueueTraceReceiptOutbox(

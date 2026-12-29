@@ -624,30 +624,6 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
                 fullEngine, formService, participantResolver, listenerDispatcher, noticeSender, objectMapper);
         taskActionSupport.setControlledActionMapper(actionMapper);
-        UUID activeBundleId = UUID.randomUUID();
-        UUID activeAgentVerId = UUID.randomUUID();
-        UUID activeModelSnapId = UUID.randomUUID();
-        AtomicReference<WorkflowTraceStartRequest> capturedTraceStart = new AtomicReference<>();
-        AtomicReference<WorkflowTraceReceiptPatchRequest> capturedTracePatch = new AtomicReference<>();
-        WorkflowReleaseBundleClient bundleClient = mock(WorkflowReleaseBundleClient.class);
-        when(bundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
-                activeBundleId, "pilot_order_change", 1, UUID.randomUUID(), activeAgentVerId,
-                null, 1, UUID.randomUUID(), activeModelSnapId, "fp-active-v1")));
-        when(bundleClient.registerTraceStart(any())).thenAnswer(inv -> {
-            capturedTraceStart.set(inv.getArgument(0));
-            return R.ok();
-        });
-        when(bundleClient.patchTraceReceipt(any())).thenAnswer(inv -> {
-            capturedTracePatch.set(inv.getArgument(0));
-            return R.ok();
-        });
-
-        WorkflowRuntimeServiceImpl fullRuntime = new WorkflowRuntimeServiceImpl(
-                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
-                fullEngine, formService, objectMapper,
-                mock(WorkflowDetailViewSupport.class), taskActionSupport, mock(WorkflowCcSupport.class),
-                actionMapper, bundleClient);
-
         String graphJson = """
                 {"nodes":[
                   {"id":"start","type":"START","label":"开始"},
@@ -666,6 +642,30 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 ]}
                 """;
         UUID defId = insertPublishedSimpleFlow(graphJson);
+
+        UUID activeBundleId = UUID.randomUUID();
+        UUID activeAgentVerId = UUID.randomUUID();
+        UUID activeModelSnapId = UUID.randomUUID();
+        AtomicReference<WorkflowTraceStartRequest> capturedTraceStart = new AtomicReference<>();
+        AtomicReference<WorkflowTraceReceiptPatchRequest> capturedTracePatch = new AtomicReference<>();
+        WorkflowReleaseBundleClient bundleClient = mock(WorkflowReleaseBundleClient.class);
+        when(bundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+                activeBundleId, "pilot_order_change", 1, UUID.randomUUID(), activeAgentVerId,
+                defId, 1, UUID.randomUUID(), activeModelSnapId, "fp-active-v1")));
+        when(bundleClient.registerTraceStart(any())).thenAnswer(inv -> {
+            capturedTraceStart.set(inv.getArgument(0));
+            return R.ok();
+        });
+        when(bundleClient.patchTraceReceipt(any())).thenAnswer(inv -> {
+            capturedTracePatch.set(inv.getArgument(0));
+            return R.ok();
+        });
+
+        WorkflowRuntimeServiceImpl fullRuntime = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                fullEngine, formService, objectMapper,
+                mock(WorkflowDetailViewSupport.class), taskActionSupport, mock(WorkflowCcSupport.class),
+                actionMapper, bundleClient);
         UUID orgId = UUID.randomUUID();
         UserContext starter = new UserContext("u-starter", "starter", TENANT, Set.of("USER"), Set.of("*"),
                 false, orgId.toString(), "业务部", DataScopeType.ALL, Set.of());
@@ -849,6 +849,20 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                         pilotDefId, "试点单", "SO-PILOT-1", Map.of(), null,
                         Map.of("bundleId", UUID.randomUUID().toString())))).getCode());
 
+        // 1b. P0-1：发布包绑定了另一条流程（workflowDefinitionId 不匹配）或缺少 workflowVersion 时，均 409 拒绝
+        WorkflowReleaseBundleClient wrongDefGateClient = mock(WorkflowReleaseBundleClient.class);
+        when(wrongDefGateClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+                UUID.randomUUID(), "pilot_order_gated_01", 1, UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), 1, UUID.randomUUID(), UUID.randomUUID(), "fp-other-flow")));
+        WorkflowRuntimeServiceImpl wrongDefRuntime = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, new WorkflowFormService(objectMapper), objectMapper,
+                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
+                actionMapper, wrongDefGateClient, outboxMapper);
+        assertEquals(409, assertThrows(BusinessException.class, () ->
+                wrongDefRuntime.startInstance(starter, new StartInstanceRequest(
+                        pilotDefId, "试点单", "SO-PILOT-WRONG", Map.of()))).getCode());
+
         // 2. P1：Trace 启动登记失败时自动落库 TRACE_START_SYNC Outbox，远程恢复后通过 processOutboxEvent 补偿成功
         WorkflowReleaseBundleClient flakyTraceClient = mock(WorkflowReleaseBundleClient.class);
         UUID activeBundleId = UUID.randomUUID();
@@ -958,6 +972,58 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
             assertTrue(!WorkflowInstanceStatus.CANCELLED.name().equals(finalConcInst.getStatus()));
             assertEquals(ControlledActionStatus.CONFIRMED.name(), finalConcAct.getStatus());
         }
+
+        // 5. P0-3：终止流程 vs Outbox 回写续跑 真实双线程并发（固定锁顺序 wf_instance -> wf_controlled_action，零死锁！）
+        UUID instWb = insertWaitingActionInstance(normalDefId, "act1", false);
+        UUID execWb = insertNodeExecution(instWb, "act1", "WAITING_ACTION");
+        UUID actWb = insertApprovedAction(instWb, execWb, Map.of("orderId", "SO-WB-CONC-1"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'CONFIRMED', external_receipt_id = 'ERP-WB-01' WHERE id = ?", actWb);
+        WfOutboxEventEntity wbOutbox = new WfOutboxEventEntity();
+        wbOutbox.setId(UUID.randomUUID());
+        wbOutbox.setTenantId(TENANT);
+        wbOutbox.setActionId(actWb);
+        wbOutbox.setInstanceId(instWb);
+        wbOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        wbOutbox.setDedupKey("wb:conc:" + actWb);
+        wbOutbox.setPayloadJson("{}");
+        wbOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        wbOutbox.setRetryCount(0);
+        wbOutbox.setNextRetryAt(OffsetDateTime.now());
+        wbOutbox.setCreatedAt(OffsetDateTime.now());
+        wbOutbox.setUpdatedAt(OffsetDateTime.now());
+        outboxMapper.insert(wbOutbox);
+
+        CountDownLatch wbReady = new CountDownLatch(2);
+        CountDownLatch wbGo = new CountDownLatch(1);
+        ExecutorService wbPool = Executors.newFixedThreadPool(2);
+        Future<Integer> wbTerminateCode = wbPool.submit(() -> {
+            UserContextHolder.set(starter);
+            wbReady.countDown();
+            wbGo.await();
+            try {
+                runtimeService.terminateInstance(starter, instWb, "并发终止已确认回写");
+                return 200;
+            } catch (BusinessException ex) {
+                return ex.getCode();
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+        Future<Boolean> wbProcessOk = wbPool.submit(() -> {
+            wbReady.countDown();
+            wbGo.await();
+            return coordinator.processOutboxEvent(wbOutbox.getId());
+        });
+        wbReady.await();
+        wbGo.countDown();
+        int termCode = wbTerminateCode.get();
+        boolean processed = wbProcessOk.get();
+        wbPool.shutdown();
+
+        // 绝无死锁，回写成功推进至 COMPLETED，终止被 409 或 400（已完结）拒绝
+        assertTrue(processed);
+        assertTrue(termCode == 409 || termCode == 400, "终止应被 409/400 拒绝，实际=" + termCode);
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(instWb).getStatus());
     }
 
     private UUID insertPublishedSimpleFlow(String graphJson) {

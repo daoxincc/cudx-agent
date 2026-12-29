@@ -1,6 +1,7 @@
 package com.cudx.cloud.admin.service.impl;
 
 import com.cudx.cloud.admin.entity.ReleaseCandidateBundleEntity;
+import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -16,11 +17,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 基于不可变模型快照（{@link ModelRuntimeConfig}）的真实候选模型服务端评测执行器（Wave 1 G3）。
+ * 基于不可变模型快照（{@link ModelRuntimeConfig}）与冻结 Agent 运行配置（{@link AgentAppRuntimeConfig}）
+ * 的真实候选模型服务端评测执行器（Wave 1 G3）。
  * <p>
- * 严格使用候选发布包冻结的 {@code baseUrl}、解密 {@code apiKey}、{@code modelName} 与 {@code promptSnapshot}
- * 向真实模型推理端点发送 {@code /chat/completions} 请求，并依据模型实际返回内容校验期望关键字，
- * 杜绝未经过真实推理的伪评测通过发布门禁。
+ * 严格使用候选发布包冻结的 {@code baseUrl}、解密 {@code apiKey}、{@code modelName}，
+ * 以及与运行时完全一致的系统提示词、用户模板渲染（{@code {{input}}}）和模型推理参数（{@code temperature} / {@code top_p} / {@code max_tokens}）
+ * 向真实模型推理端点发送 {@code /chat/completions} 请求，杜绝评测与运行配置不一致。
  */
 @Slf4j
 @Component
@@ -40,6 +42,16 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             ModelRuntimeConfig snapshotModelConfig,
             ReleaseBundleGateService.EvalCaseInput evalCase
     ) {
+        return executeCaseWithRuntimeConfig(bundle, snapshotModelConfig, null, evalCase);
+    }
+
+    @Override
+    public ReleaseBundleGateService.EvalCaseOutcome executeCaseWithRuntimeConfig(
+            ReleaseCandidateBundleEntity bundle,
+            ModelRuntimeConfig snapshotModelConfig,
+            AgentAppRuntimeConfig frozenAgentConfig,
+            ReleaseBundleGateService.EvalCaseInput evalCase
+    ) {
         if (snapshotModelConfig == null
                 || snapshotModelConfig.baseUrl() == null || snapshotModelConfig.baseUrl().isBlank()
                 || snapshotModelConfig.modelName() == null || snapshotModelConfig.modelName().isBlank()) {
@@ -48,17 +60,34 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         }
 
         String endpoint = resolveChatCompletionsUrl(snapshotModelConfig.baseUrl());
+        String rawInput = evalCase.promptInput() != null ? evalCase.promptInput() : "";
+        String effectiveSystemPrompt = (frozenAgentConfig != null && frozenAgentConfig.systemPrompt() != null
+                && !frozenAgentConfig.systemPrompt().isBlank())
+                ? frozenAgentConfig.systemPrompt()
+                : (bundle.getPromptSnapshot() != null ? bundle.getPromptSnapshot() : "");
+        String effectiveUserPrompt = (frozenAgentConfig != null && frozenAgentConfig.userPromptTemplate() != null
+                && !frozenAgentConfig.userPromptTemplate().isBlank())
+                ? frozenAgentConfig.userPromptTemplate().replace("{{input}}", rawInput)
+                : rawInput;
+
         List<Map<String, String>> messages = new ArrayList<>();
-        if (bundle.getPromptSnapshot() != null && !bundle.getPromptSnapshot().isBlank()) {
-            messages.add(Map.of("role", "system", "content", bundle.getPromptSnapshot()));
+        if (!effectiveSystemPrompt.isBlank()) {
+            messages.add(Map.of("role", "system", "content", effectiveSystemPrompt));
         }
-        messages.add(Map.of("role", "user", "content",
-                evalCase.promptInput() != null ? evalCase.promptInput() : ""));
+        messages.add(Map.of("role", "user", "content", effectiveUserPrompt));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", snapshotModelConfig.modelName());
         body.put("messages", messages);
-        body.put("temperature", 0.0);
+        Map<String, Object> modelParams = frozenAgentConfig != null && frozenAgentConfig.modelParams() != null
+                ? frozenAgentConfig.modelParams() : Map.of();
+        body.put("temperature", modelParams.getOrDefault("temperature", 0.0));
+        if (modelParams.get("topP") != null) {
+            body.put("top_p", modelParams.get("topP"));
+        }
+        if (modelParams.get("maxTokens") != null) {
+            body.put("max_tokens", modelParams.get("maxTokens"));
+        }
 
         try {
             RestClient.RequestBodySpec req = restClient.post()
