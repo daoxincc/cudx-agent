@@ -124,20 +124,22 @@ public class MemoryServiceImpl implements MemoryService {
         if (tenantId == null || userId == null) {
             return List.of();
         }
+        String normalizedQuery = query != null ? query.toLowerCase(Locale.ROOT) : "";
+        String normalizedAgent = (agentId != null && !agentId.isBlank()) ? agentId : "default_agent";
         LambdaQueryWrapper<LongTermMemoryEntity> qw = new LambdaQueryWrapper<LongTermMemoryEntity>()
                 .eq(LongTermMemoryEntity::getTenantId, tenantId)
                 .eq(LongTermMemoryEntity::getUserId, userId)
                 .eq(LongTermMemoryEntity::getStatus, "ACTIVE")
+                .and(w -> w.eq(LongTermMemoryEntity::getAgentId, "default_agent")
+                        .or()
+                        .eq(LongTermMemoryEntity::getAgentId, normalizedAgent))
                 .orderByDesc(LongTermMemoryEntity::getImportance)
                 .orderByDesc(LongTermMemoryEntity::getUpdatedAt);
         List<LongTermMemoryEntity> pool = memoryMapper.selectPage(new Page<>(1, 40, false), qw).getRecords();
         if (pool == null || pool.isEmpty()) {
             return List.of();
         }
-        String normalizedQuery = query != null ? query.toLowerCase(Locale.ROOT) : "";
-        String normalizedAgent = agentId != null ? agentId : "default_agent";
         List<LongTermMemoryEntity> ranked = pool.stream()
-                .filter(m -> "default_agent".equals(m.getAgentId()) || normalizedAgent.equals(m.getAgentId()))
                 .sorted(Comparator.comparingDouble((LongTermMemoryEntity m) -> scoreMemory(m, normalizedQuery)).reversed())
                 .limit(RECALL_LIMIT)
                 .toList();

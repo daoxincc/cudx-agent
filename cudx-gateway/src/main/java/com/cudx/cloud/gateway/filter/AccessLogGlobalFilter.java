@@ -106,7 +106,8 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
     ) {
         long costMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ctx.startNanos());
         HttpStatusCode statusCode = exchange.getResponse().getStatusCode();
-        int status = statusCode != null ? statusCode.value() : (error != null ? 500 : 200);
+        boolean clientCancelled = (signalType == SignalType.CANCEL);
+        int status = statusCode != null ? statusCode.value() : (error != null ? 500 : (clientCancelled ? 499 : 200));
 
         Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
         String routeId = route != null ? route.getId() : "-";
@@ -124,7 +125,7 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
             MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
         }
         try {
-            if (isNoisyRequest(ctx.method(), ctx.path()) && status < 400 && error == null) {
+            if (isNoisyRequest(ctx.method(), ctx.path()) && status < 400 && error == null && !clientCancelled) {
                 log.debug("GATEWAY {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
                         methodName, fullPath, routeId, status, costMs, user, clientIp);
                 return;
@@ -133,6 +134,9 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
             if (error != null) {
                 log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | error={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp, error.getMessage(), error);
+            } else if (clientCancelled) {
+                log.warn("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal=CANCEL | clientAborted=true",
+                        methodName, fullPath, routeId, target, status, costMs, user, clientIp);
             } else if (status >= 500) {
                 log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);

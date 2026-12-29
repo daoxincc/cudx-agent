@@ -124,7 +124,10 @@ public class WorkflowRuntimeController {
                 requireUser(), mode, new WorkflowPageQuery(keyword, null, pageNum, pageSize)));
     }
 
-    @Operation(summary = "办理人工审批任务（同意 / 驳回）")
+    @Operation(
+            summary = "同意人工审批任务",
+            description = "仅支持 APPROVE 动作；如需退回/驳回至指定历史节点，请调用 POST /workflow/tasks/{id}/return 接口并指定目标节点。"
+    )
     @RequirePermission("wf:task:handle")
     @PostMapping("/tasks/{id}/handle")
     public R<WfInstanceEntity> handleTask(@PathVariable UUID id, @RequestBody HandleTaskRequest req) {

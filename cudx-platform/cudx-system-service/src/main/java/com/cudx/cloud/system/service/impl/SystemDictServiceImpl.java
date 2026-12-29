@@ -32,6 +32,8 @@ import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -561,6 +563,19 @@ public class SystemDictServiceImpl implements SystemDictService {
     }
 
     private void evictCache(String tenantId, String dictCode) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    doEvictCache(tenantId, dictCode);
+                }
+            });
+        } else {
+            doEvictCache(tenantId, dictCode);
+        }
+    }
+
+    private void doEvictCache(String tenantId, String dictCode) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
             return;

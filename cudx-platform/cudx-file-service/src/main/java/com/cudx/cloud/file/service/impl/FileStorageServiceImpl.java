@@ -48,6 +48,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
@@ -588,24 +590,45 @@ public class FileStorageServiceImpl implements FileStorageService {
                         .eq(FileBizRelationEntity::getFileId, entity.getId())
         );
 
-        // 仅当同一对象键无其他未删除记录引用时，再清理 MinIO 底层文件
+        String bucketName = entity.getBucketName();
+        String objectKey = entity.getObjectKey();
+        // 物理对象删除必须在事务提交后执行，并二次确认引用计数，避免事务回滚后文件丢失或误删并发新引用
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    removeObjectIfUnreferenced(bucketName, objectKey);
+                }
+            });
+        } else {
+            removeObjectIfUnreferenced(bucketName, objectKey);
+        }
+    }
+
+    /**
+     * 再次确认同一对象键无活跃元数据引用后清理底层对象存储文件。
+     *
+     * @param bucketName 存储桶名
+     * @param objectKey  对象键
+     */
+    private void removeObjectIfUnreferenced(String bucketName, String objectKey) {
         Long activeRefCount = fileObjectMapper.selectCount(
                 new LambdaQueryWrapper<FileObjectEntity>()
-                        .eq(FileObjectEntity::getBucketName, entity.getBucketName())
-                        .eq(FileObjectEntity::getObjectKey, entity.getObjectKey())
+                        .eq(FileObjectEntity::getBucketName, bucketName)
+                        .eq(FileObjectEntity::getObjectKey, objectKey)
                         .eq(FileObjectEntity::getDeleted, false)
         );
         if (activeRefCount == null || activeRefCount == 0L) {
             try {
                 minioClient.removeObject(
                         RemoveObjectArgs.builder()
-                                .bucket(entity.getBucketName())
-                                .object(entity.getObjectKey())
+                                .bucket(bucketName)
+                                .object(objectKey)
                                 .build()
                 );
             } catch (Exception ex) {
-                log.warn("MinIO removeObject failed after metadata soft-delete: bucket={}, objectKey={}",
-                        entity.getBucketName(), entity.getObjectKey(), ex);
+                log.warn("Object storage removeObject failed after metadata soft-delete: bucket={}, objectKey={}",
+                        bucketName, objectKey, ex);
             }
         }
     }

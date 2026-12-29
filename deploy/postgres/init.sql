@@ -177,6 +177,11 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
 CREATE INDEX IF NOT EXISTS idx_agent_app_ver_app
     ON platform_admin.agent_app_version(app_id, is_draft DESC, version_no DESC);
 
+-- 防止同一应用并发发布产生重复正式版本号
+CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_app_version_published_no
+    ON platform_admin.agent_app_version(app_id, version_no)
+    WHERE is_draft = FALSE;
+
 -- Agent 应用版本多对多资产绑定表（3NF，支持按资产反向查询引用关系与有序读取）
 CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_asset (
     id         UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -243,6 +248,35 @@ CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
     created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, role_code, asset_type, asset_id)
 );
+
+-- 存量库幂等升级：旧版 granted_by 列迁移至 created_by，保留历史操作人记录
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'platform_admin' AND table_name = 'role_asset_grant' AND column_name = 'granted_by'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'platform_admin' AND table_name = 'role_asset_grant' AND column_name = 'created_by'
+    ) THEN
+        ALTER TABLE platform_admin.role_asset_grant RENAME COLUMN granted_by TO created_by;
+    ELSIF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'platform_admin' AND table_name = 'role_asset_grant' AND column_name = 'granted_by'
+    ) AND EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'platform_admin' AND table_name = 'role_asset_grant' AND column_name = 'created_by'
+    ) THEN
+        UPDATE platform_admin.role_asset_grant
+        SET created_by = granted_by
+        WHERE (created_by IS NULL OR created_by = '' OR created_by = 'system')
+          AND granted_by IS NOT NULL AND granted_by <> '';
+        ALTER TABLE platform_admin.role_asset_grant DROP COLUMN granted_by;
+    ELSE
+        ALTER TABLE platform_admin.role_asset_grant
+            ADD COLUMN IF NOT EXISTS created_by VARCHAR(64) NOT NULL DEFAULT 'system';
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_role_asset_grant_lookup
     ON platform_admin.role_asset_grant(tenant_id, asset_type, asset_id);
@@ -429,6 +463,35 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
     created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, role_code, skill_name)
 );
+
+-- 存量库幂等升级：旧版 granted_by 列迁移至 created_by，保留历史操作人记录
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'system_admin' AND table_name = 'sys_role_skill_grant' AND column_name = 'granted_by'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'system_admin' AND table_name = 'sys_role_skill_grant' AND column_name = 'created_by'
+    ) THEN
+        ALTER TABLE system_admin.sys_role_skill_grant RENAME COLUMN granted_by TO created_by;
+    ELSIF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'system_admin' AND table_name = 'sys_role_skill_grant' AND column_name = 'granted_by'
+    ) AND EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'system_admin' AND table_name = 'sys_role_skill_grant' AND column_name = 'created_by'
+    ) THEN
+        UPDATE system_admin.sys_role_skill_grant
+        SET created_by = granted_by
+        WHERE (created_by IS NULL OR created_by = '' OR created_by = 'system')
+          AND granted_by IS NOT NULL AND granted_by <> '';
+        ALTER TABLE system_admin.sys_role_skill_grant DROP COLUMN granted_by;
+    ELSE
+        ALTER TABLE system_admin.sys_role_skill_grant
+            ADD COLUMN IF NOT EXISTS created_by VARCHAR(64) NOT NULL DEFAULT 'system';
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role
     ON system_admin.sys_role_skill_grant(tenant_id, role_code);

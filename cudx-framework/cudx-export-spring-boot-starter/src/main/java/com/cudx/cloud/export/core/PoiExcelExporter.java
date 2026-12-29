@@ -113,9 +113,10 @@ public class PoiExcelExporter implements ExcelExporter {
         try (SXSSFWorkbook workbook = new SXSSFWorkbook(windowSize)) {
             workbook.setCompressTempFiles(true);
             StyleBundle styles = createStyles(workbook);
+            java.util.Set<String> usedSheetNames = new java.util.HashSet<>();
 
             for (int index = 0; index < sheets.size(); index++) {
-                writeSingleSheet(workbook, sheets.get(index), styles, index + 1);
+                writeSingleSheet(workbook, sheets.get(index), styles, index + 1, usedSheetNames);
             }
             workbook.write(outputStream);
             outputStream.flush();
@@ -138,7 +139,8 @@ public class PoiExcelExporter implements ExcelExporter {
             SXSSFWorkbook workbook,
             ExportSheetSpec<T> spec,
             StyleBundle styles,
-            int sheetIndex
+            int sheetIndex,
+            java.util.Set<String> usedSheetNames
     ) {
         int maxRows = properties.getMaxRowsPerSheet();
         if (maxRows > 0 && spec.rows().size() > maxRows) {
@@ -147,7 +149,7 @@ public class PoiExcelExporter implements ExcelExporter {
             );
         }
 
-        String safeName = sanitizeSheetName(spec.sheetName(), sheetIndex);
+        String safeName = resolveUniqueSheetName(spec.sheetName(), sheetIndex, usedSheetNames);
         Sheet sheet = workbook.createSheet(safeName);
         List<ExportColumnDef<T>> columns = spec.columns();
         int colCount = columns.size();
@@ -304,6 +306,19 @@ public class PoiExcelExporter implements ExcelExporter {
             return text;
         }
         return text.substring(0, ExportConstants.MAX_CELL_TEXT_LENGTH - 3) + "...";
+    }
+
+    private String resolveUniqueSheetName(String rawName, int sheetIndex, java.util.Set<String> usedSheetNames) {
+        String base = sanitizeSheetName(rawName, sheetIndex);
+        String candidate = base;
+        int suffix = 2;
+        while (!usedSheetNames.add(candidate.toLowerCase(java.util.Locale.ROOT))) {
+            String tag = "_" + suffix++;
+            int maxBaseLen = Math.max(1, ExportConstants.MAX_SHEET_NAME_LENGTH - tag.length());
+            String prefix = base.length() > maxBaseLen ? base.substring(0, maxBaseLen) : base;
+            candidate = prefix + tag;
+        }
+        return candidate;
     }
 
     private String sanitizeSheetName(String rawName, int sheetIndex) {

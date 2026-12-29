@@ -156,6 +156,8 @@ public class AgentAppServiceImpl implements AgentAppService {
     public Map<String, Object> getAppDetail(UUID appId) {
         UserContext ctx = requireUser();
         AgentAppEntity app = requireManageableApp(appId, ctx);
+        // 串行化同一应用的并发发布，避免并发读到相同最大版本号
+        appMapper.acquirePublishLock("agent_app_publish:" + appId);
         AgentAppVersionEntity draft = findOrCreateDraft(app, ctx.userId());
         List<AgentAppVersionEntity> publishedVersions = versionMapper.selectList(new LambdaQueryWrapper<AgentAppVersionEntity>()
                 .eq(AgentAppVersionEntity::getAppId, appId)
@@ -251,6 +253,8 @@ public class AgentAppServiceImpl implements AgentAppService {
     public void saveDraft(UUID appId, SaveDraftCommand cmd) {
         UserContext ctx = requireUser();
         AgentAppEntity app = requireManageableApp(appId, ctx);
+        // 串行化同一应用的并发发布，避免并发读到相同最大版本号
+        appMapper.acquirePublishLock("agent_app_publish:" + appId);
         AgentAppVersionEntity draft = findOrCreateDraft(app, ctx.userId());
         OffsetDateTime now = OffsetDateTime.now();
 
@@ -281,6 +285,11 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setSuggestedQuestions(toJson(cmd.suggestedQuestions() != null ? cmd.suggestedQuestions() : List.of(), "[]"));
         draft.setUpdatedAt(now);
         versionMapper.updateById(draft);
+        // MyBatis-Plus 默认非空更新策略会忽略 null，显式同步可清空的模型与提示词绑定列
+        versionMapper.update(new LambdaUpdateWrapper<AgentAppVersionEntity>()
+                .eq(AgentAppVersionEntity::getId, draft.getId())
+                .set(AgentAppVersionEntity::getModelDefinitionId, cmd.modelDefinitionId())
+                .set(AgentAppVersionEntity::getPromptVersionId, cmd.promptVersionId()));
         replaceVersionAssets(draft, new VersionAssets(
                 cmd.kbIds() != null ? cmd.kbIds() : List.of(),
                 cmd.skillNames() != null ? cmd.skillNames() : List.of(),
@@ -300,6 +309,8 @@ public class AgentAppServiceImpl implements AgentAppService {
     public Map<String, Object> publishApp(UUID appId) {
         UserContext ctx = requireUser();
         AgentAppEntity app = requireManageableApp(appId, ctx);
+        // 串行化同一应用的并发发布，避免并发读到相同最大版本号
+        appMapper.acquirePublishLock("agent_app_publish:" + appId);
         AgentAppVersionEntity draft = findOrCreateDraft(app, ctx.userId());
 
         List<AgentAppVersionEntity> published = versionMapper.selectList(new LambdaQueryWrapper<AgentAppVersionEntity>()

@@ -207,7 +207,10 @@ function toggleThinkingPanel(item: ChatMessageItem) {
   item.thinkingExpanded = !item.thinkingExpanded
 }
 
+let historyLoadSeq = 0
+
 async function selectSession(id: string) {
+  const seq = ++historyLoadSeq
   currentSessionId.value = id
   resetRequestStatus()
   const targetSession = sessions.value.find((s) => s.id === id)
@@ -255,6 +258,9 @@ async function selectSession(id: string) {
     }
   }
   const list = await chatApi.listMessages(id)
+  if (seq !== historyLoadSeq || currentSessionId.value !== id) {
+    return
+  }
   messages.value = list.map((m: Record<string, any>) => {
     const rawSteps = safeParseJsonArray(m.thought_steps) as Array<Record<string, any>>
     const thoughtSteps = rawSteps.map((s, idx) => ({
@@ -295,6 +301,7 @@ async function selectSession(id: string) {
 }
 
 function createNewSession() {
+  historyLoadSeq++
   currentSessionId.value = null
   messages.value = []
   resetRequestStatus()
@@ -421,10 +428,11 @@ async function handleSend() {
   )
 
   abortController = new AbortController()
+  let activeStreamSessionId: string | null = currentSessionId.value
   try {
     await streamChat(
       {
-        sessionId: currentSessionId.value,
+        sessionId: activeStreamSessionId,
         agentAppId: selectedAgentAppId.value,
         message: text,
         modelId: selectedModelId.value,
@@ -440,8 +448,11 @@ async function handleSend() {
           requestStatus.runId = data.runId
           requestStatus.receivedAt = formatServerTime(data.receivedAt)
           requestStatus.label = data.message || '服务端已收到消息，正在处理中...'
-          if (!currentSessionId.value && data.sessionId) {
-            currentSessionId.value = data.sessionId
+          if (!activeStreamSessionId && data.sessionId) {
+            activeStreamSessionId = data.sessionId
+            if (!currentSessionId.value) {
+              currentSessionId.value = data.sessionId
+            }
             void chatApi.listSessions().then((s) => (sessions.value = s))
           }
         } else if (event === 'meta') {
@@ -449,8 +460,11 @@ async function handleSend() {
           if (!requestStatus.runId && data.runId) {
             requestStatus.runId = data.runId
           }
-          if (!currentSessionId.value && data.sessionId) {
-            currentSessionId.value = data.sessionId
+          if (!activeStreamSessionId && data.sessionId) {
+            activeStreamSessionId = data.sessionId
+            if (!currentSessionId.value) {
+              currentSessionId.value = data.sessionId
+            }
             void chatApi.listSessions().then((s) => (sessions.value = s))
           }
         } else if (event === 'thought_step') {
@@ -528,16 +542,20 @@ async function handleSend() {
             data.sessionCompletionTokens !== undefined ||
             data.sessionCachedTokens !== undefined
           ) {
-            setSessionTokens(
-              data.sessionPromptTokens,
-              data.sessionCompletionTokens,
-              data.sessionCachedTokens
-            )
-            const activeSession = sessions.value.find((s) => s.id === currentSessionId.value)
-            if (activeSession) {
-              activeSession.prompt_tokens = sessionTokens.prompt
-              activeSession.completion_tokens = sessionTokens.completion
-              activeSession.cached_tokens = sessionTokens.cached
+            const targetSessionId = activeStreamSessionId ?? data.sessionId ?? null
+            const nextPrompt = Number(data.sessionPromptTokens ?? 0)
+            const nextCompletion = Number(data.sessionCompletionTokens ?? 0)
+            const nextCached = Number(data.sessionCachedTokens ?? 0)
+            if (targetSessionId) {
+              const targetSession = sessions.value.find((s) => s.id === targetSessionId)
+              if (targetSession) {
+                targetSession.prompt_tokens = nextPrompt
+                targetSession.completion_tokens = nextCompletion
+                targetSession.cached_tokens = nextCached
+              }
+            }
+            if (targetSessionId && targetSessionId === currentSessionId.value) {
+              setSessionTokens(nextPrompt, nextCompletion, nextCached)
             }
           }
           requestStatus.phase = 'done'

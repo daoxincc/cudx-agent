@@ -22,7 +22,10 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -63,6 +66,7 @@ public class JobSchedulerEngine {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean scanInProgress = new AtomicBoolean(false);
     private final AtomicReference<ScheduledFuture<?>> nextScanFuture = new AtomicReference<>();
+    private final ConcurrentMap<UUID, Set<ScheduledFuture<?>>> plannedFutures = new ConcurrentHashMap<>();
 
     /**
      * 构造高可用分布式调度引擎。
@@ -244,14 +248,7 @@ public class JobSchedulerEngine {
                     if (triggerWheel.isShutdown()) {
                         break;
                     }
-                    triggerWheel.schedule(() -> {
-                        try {
-                            dispatcher.dispatch(new JobDispatcher.DispatchCommand(item.job(), JobTriggerType.CRON, null, null, 0));
-                        } catch (Exception ex) {
-                            log.error("Scheduled dispatch failed for jobCode={}: {}",
-                                    item.job().getJobCode(), ex.getMessage(), ex);
-                        }
-                    }, Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
+                    schedulePlannedTrigger(item);
                 }
             }
             Long secondsUntilNext = hasClaimed ? null : jobInfoMapper.selectSecondsUntilNextTrigger();
@@ -294,14 +291,15 @@ public class JobSchedulerEngine {
                     .eq(JobInfoEntity::getId, job.getId())
                     .set(JobInfoEntity::getUpdatedAt, dbNow);
 
+            boolean onceSchedule = JobScheduleType.ONCE.name().equalsIgnoreCase(job.getScheduleType());
             if (shouldFire) {
                 long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(dbNow, scheduledAt).toMillis()) : 0L;
-                planned.add(new PlannedTrigger(job, delayMs));
+                planned.add(new PlannedTrigger(job, delayMs, dbNow, onceSchedule));
                 job.setLastTriggerTime(dbNow);
                 uw.set(JobInfoEntity::getLastTriggerTime, dbNow);
             }
 
-            if (JobScheduleType.ONCE.name().equalsIgnoreCase(job.getScheduleType())) {
+            if (onceSchedule) {
                 job.setStatus(JobStatusConstants.STATUS_STOPPED);
                 job.setNextTriggerTime(null);
                 uw.set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED)
@@ -385,6 +383,91 @@ public class JobSchedulerEngine {
         }
     }
 
-    private record PlannedTrigger(JobInfoEntity job, long delayMs) {
+    /**
+     * 取消本实例时间轮中指定任务尚未执行的预读计划（用于任务暂停或删除时即时撤回）。
+     *
+     * @param jobId 任务 ID
+     */
+    public void cancelPlanned(UUID jobId) {
+        if (jobId == null) {
+            return;
+        }
+        Set<ScheduledFuture<?>> futures = plannedFutures.remove(jobId);
+        if (futures != null) {
+            for (ScheduledFuture<?> future : futures) {
+                if (future != null && !future.isDone()) {
+                    future.cancel(false);
+                }
+            }
+        }
+    }
+
+    private void schedulePlannedTrigger(PlannedTrigger item) {
+        UUID jobId = item.job().getId();
+        AtomicReference<ScheduledFuture<?>> futureRef = new AtomicReference<>();
+        ScheduledFuture<?> future = triggerWheel.schedule(() -> {
+            try {
+                JobInfoEntity latest = resolveDispatchableJob(item);
+                if (latest == null) {
+                    log.info("Skip planned dispatch because job was paused or removed: jobId={}, jobCode={}",
+                            jobId, item.job().getJobCode());
+                    return;
+                }
+                dispatcher.dispatch(new JobDispatcher.DispatchCommand(latest, JobTriggerType.CRON, null, null, 0));
+            } catch (Exception ex) {
+                log.error("Scheduled dispatch failed for jobCode={}: {}",
+                        item.job().getJobCode(), ex.getMessage(), ex);
+            } finally {
+                removePlannedFuture(jobId, futureRef.get());
+            }
+        }, Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
+        futureRef.set(future);
+        plannedFutures.computeIfAbsent(jobId, k -> ConcurrentHashMap.newKeySet()).add(future);
+        if (future.isDone()) {
+            removePlannedFuture(jobId, future);
+        }
+    }
+
+    private void removePlannedFuture(UUID jobId, ScheduledFuture<?> future) {
+        if (jobId == null || future == null) {
+            return;
+        }
+        plannedFutures.computeIfPresent(jobId, (k, set) -> {
+            set.remove(future);
+            return set.isEmpty() ? null : set;
+        });
+    }
+
+    /**
+     * 分发前按数据库最新记录二次校验任务是否仍处于有效计划状态（兼容多实例暂停与 ONCE 单次任务）。
+     *
+     * @param item 预读计划项
+     * @return 仍允许执行时返回最新任务实体，否则返回 {@code null}
+     */
+    private JobInfoEntity resolveDispatchableJob(PlannedTrigger item) {
+        JobInfoEntity latest = jobInfoMapper.selectById(item.job().getId());
+        if (latest == null) {
+            return null;
+        }
+        if (item.onceSchedule()) {
+            // 单次任务在预读时已被置为 STOPPED；若预读后又被暂停/变更导致 updatedAt 推进，则视为已取消
+            if (latest.getUpdatedAt() != null && item.claimedUpdatedAt() != null
+                    && latest.getUpdatedAt().isAfter(item.claimedUpdatedAt())) {
+                return null;
+            }
+            return latest;
+        }
+        if (latest.getStatus() == null || latest.getStatus() != JobStatusConstants.STATUS_RUNNING) {
+            return null;
+        }
+        return latest;
+    }
+
+    private record PlannedTrigger(
+            JobInfoEntity job,
+            long delayMs,
+            OffsetDateTime claimedUpdatedAt,
+            boolean onceSchedule
+    ) {
     }
 }

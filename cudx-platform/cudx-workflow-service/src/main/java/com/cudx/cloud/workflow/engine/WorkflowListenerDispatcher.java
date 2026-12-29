@@ -31,6 +31,8 @@ import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -127,8 +129,7 @@ public class WorkflowListenerDispatcher {
         for (ListenerSpec spec : specs) {
             WorkflowListenerEvent event = buildEvent(ctx, spec, formData, varsSnapshot);
             if (spec.execMode() == WorkflowListenerExecMode.ASYNC) {
-                Thread.ofVirtual().name("wf-listener-async-")
-                        .start(UserContextHolder.wrap(() -> invokeAndRecord(spec, event, false)));
+                dispatchAsyncAfterCommit(spec, event);
             } else {
                 WorkflowListenerResult result = invokeAndRecord(spec, event, true);
                 if (result.success() && result.variables() != null && !result.variables().isEmpty()) {
@@ -146,6 +147,26 @@ public class WorkflowListenerDispatcher {
             }
         }
         return writeBackVariables;
+    }
+
+    /**
+     * 异步触发监听器；若当前处于活跃数据库事务中，则延迟至事务提交后启动虚拟线程，防止事务回滚后误触发外部副作用。
+     *
+     * @param spec  监听器配置
+     * @param event 事件负载
+     */
+    private void dispatchAsyncAfterCommit(ListenerSpec spec, WorkflowListenerEvent event) {
+        Runnable task = UserContextHolder.wrap(() -> invokeAndRecord(spec, event, false));
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    Thread.ofVirtual().name("wf-listener-async-").start(task);
+                }
+            });
+        } else {
+            Thread.ofVirtual().name("wf-listener-async-").start(task);
+        }
     }
 
     /**

@@ -240,6 +240,7 @@ public class JobInfoServiceImpl implements JobInfoService {
                 .set(JobInfoEntity::getNextTriggerTime, null)
                 .set(JobInfoEntity::getUpdatedBy, operator)
                 .set(JobInfoEntity::getUpdatedAt, now));
+        schedulerEngine.cancelPlanned(id);
         return entity;
     }
 

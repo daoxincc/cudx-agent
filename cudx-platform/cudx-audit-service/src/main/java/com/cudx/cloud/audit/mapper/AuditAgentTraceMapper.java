@@ -24,6 +24,15 @@ public interface AuditAgentTraceMapper extends BaseMapper<AuditAgentTraceEntity>
     record CountBucket(String bucketKey, Long cnt) {}
 
     /**
+     * 获取 Agent 轨迹审计哈希链的事务级咨询锁（事务提交或回滚时自动释放）。
+     *
+     * @param lockKey 全局锁键值
+     * @return 空结果
+     */
+    @Select("SELECT pg_advisory_xact_lock(#{lockKey})")
+    Void acquireChainLock(@Param("lockKey") long lockKey);
+
+    /**
      * 统计指定租户 Agent 轨迹累计 Token 消耗总量。
      *
      * @param tenantId 租户 ID

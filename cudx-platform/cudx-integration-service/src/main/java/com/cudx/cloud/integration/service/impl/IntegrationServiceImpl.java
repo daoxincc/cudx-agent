@@ -509,6 +509,9 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
         DataScopeValidator.assertCanAccess(oldLog.getOrgId(), oldLog.getCreatedBy());
         Map<String, Object> params = readJsonMap(oldLog.getRequestParams());
+        if (containsSanitizedValue(params)) {
+            throw new BusinessException(400, "原调用日志中包含已脱敏的敏感参数，禁止直接重放；请在接口调试页补齐参数后重新调用");
+        }
         IntegrationInvokeRequest retryReq = new IntegrationInvokeRequest(
                 tenantId,
                 oldLog.getEndpointCode(),
@@ -518,6 +521,37 @@ public class IntegrationServiceImpl implements IntegrationService {
                 Map.of()
         );
         return invoke(retryReq, operatorName(user));
+    }
+
+    /**
+     * 递归检测参数树中是否包含审计脱敏掩码，防止重放把脱敏占位符发往外部系统。
+     *
+     * @param value 参数值或嵌套容器
+     * @return 若存在脱敏占位符返回 {@code true}
+     */
+    private boolean containsSanitizedValue(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof String str) {
+            return str.contains("***");
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Object item : map.values()) {
+                if (containsSanitizedValue(item)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (value instanceof Iterable<?> iterable) {
+            for (Object item : iterable) {
+                if (containsSanitizedValue(item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private IntegrationInvokeResponse executeAndLog(

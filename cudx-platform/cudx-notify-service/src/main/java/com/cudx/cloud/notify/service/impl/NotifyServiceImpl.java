@@ -23,9 +23,12 @@ import com.cudx.cloud.notify.mapper.NotifyRecipientMapper;
 import com.cudx.cloud.notify.push.NotifySseHub;
 import com.cudx.cloud.notify.service.NotifyService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -99,16 +102,11 @@ public class NotifyServiceImpl implements NotifyService {
         String tenantId = StrUtil.blankToDefault(command.tenantId(), TenantConstants.DEFAULT_TENANT);
 
         // 基于 bizEventId 幂等防重
-        if (StrUtil.isNotBlank(command.bizEventId())) {
-            List<NotifyMessageEntity> existingList = messageMapper.selectPage(
-                    new Page<>(1, 1, false),
-                    new LambdaQueryWrapper<NotifyMessageEntity>()
-                            .eq(NotifyMessageEntity::getTenantId, tenantId)
-                            .eq(NotifyMessageEntity::getBizEventId, command.bizEventId().trim())
-            ).getRecords();
-            NotifyMessageEntity existing = existingList.isEmpty() ? null : existingList.get(0);
+        String normalizedBizEventId = StrUtil.trimToNull(command.bizEventId());
+        if (normalizedBizEventId != null) {
+            NotifyMessageEntity existing = findByBizEventId(tenantId, normalizedBizEventId);
             if (existing != null) {
-                log.debug("Skip duplicate notice by bizEventId={}", command.bizEventId());
+                log.debug("Skip duplicate notice by bizEventId={}", normalizedBizEventId);
                 return existing.getId();
             }
         }
@@ -118,7 +116,7 @@ public class NotifyServiceImpl implements NotifyService {
         message.setId(UuidV7Util.nextId());
         message.setTenantId(tenantId);
         message.setOrgId(command.orgId());
-        message.setBizEventId(StrUtil.trimToNull(command.bizEventId()));
+        message.setBizEventId(normalizedBizEventId);
         message.setCategory(command.category().name());
         message.setLevel(command.level().name());
         message.setChannel(command.channel().name());
@@ -131,7 +129,18 @@ public class NotifyServiceImpl implements NotifyService {
         message.setSenderName(StrUtil.blankToDefault(command.senderName(), DEFAULT_SENDER_NAME));
         message.setExtraJson(writeExtraJson(command.extra()));
         message.setCreatedAt(now);
-        messageMapper.insert(message);
+        try {
+            messageMapper.insert(message);
+        } catch (DuplicateKeyException ex) {
+            if (normalizedBizEventId != null) {
+                NotifyMessageEntity existing = findByBizEventId(tenantId, normalizedBizEventId);
+                if (existing != null) {
+                    log.debug("Concurrent duplicate notice resolved idempotently: bizEventId={}", normalizedBizEventId);
+                    return existing.getId();
+                }
+            }
+            throw ex;
+        }
 
         Map<String, Object> extraMap = command.extra() != null ? command.extra() : Collections.emptyMap();
         List<NoticePushEvent> pushEvents = new ArrayList<>(recipients.size());
@@ -151,11 +160,40 @@ public class NotifyServiceImpl implements NotifyService {
             pushEvents.add(new NoticePushEvent(tenantId, recipientId, unreadCount, vo));
         }
 
-        // 广播实时推送事件（多实例共享）
-        for (NoticePushEvent event : pushEvents) {
-            publishPushEvent(event);
-        }
+        // 广播实时推送事件（多实例共享），延迟至事务提交后发送，避免客户端收到推送时查不到记录或事务回滚误推
+        dispatchPushEventsAfterCommit(pushEvents);
         return message.getId();
+    }
+
+    private NotifyMessageEntity findByBizEventId(String tenantId, String bizEventId) {
+        List<NotifyMessageEntity> existingList = messageMapper.selectPage(
+                new Page<>(1, 1, false),
+                new LambdaQueryWrapper<NotifyMessageEntity>()
+                        .eq(NotifyMessageEntity::getTenantId, tenantId)
+                        .eq(NotifyMessageEntity::getBizEventId, bizEventId)
+        ).getRecords();
+        return existingList.isEmpty() ? null : existingList.get(0);
+    }
+
+    private void dispatchPushEventsAfterCommit(List<NoticePushEvent> pushEvents) {
+        if (pushEvents == null || pushEvents.isEmpty()) {
+            return;
+        }
+        Runnable dispatcher = () -> {
+            for (NoticePushEvent event : pushEvents) {
+                publishPushEvent(event);
+            }
+        };
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatcher.run();
+                }
+            });
+        } else {
+            dispatcher.run();
+        }
     }
 
     /**

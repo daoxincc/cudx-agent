@@ -602,12 +602,17 @@ public class RagEvalServiceImpl implements RagEvalService {
     private void executeRunAsync(RunExecutionContext ctx) {
         UUID runId = ctx.runId();
         String tenantId = ctx.user().tenantId();
-        runMapper.update(new LambdaUpdateWrapper<RagEvalRunEntity>()
+        int started = runMapper.update(new LambdaUpdateWrapper<RagEvalRunEntity>()
                 .eq(RagEvalRunEntity::getId, runId)
                 .eq(RagEvalRunEntity::getTenantId, tenantId)
+                .eq(RagEvalRunEntity::getStatus, EvalRunStatus.PENDING.name())
                 .set(RagEvalRunEntity::getStatus, EvalRunStatus.RUNNING.name())
                 .set(RagEvalRunEntity::getStartedAt, OffsetDateTime.now())
                 .set(RagEvalRunEntity::getUpdatedAt, OffsetDateTime.now()));
+        if (started == 0) {
+            cancelFlags.remove(runId);
+            return;
+        }
 
         Semaphore semaphore = new Semaphore(RagEvalConstants.EVAL_CONCURRENCY);
         AtomicInteger completed = new AtomicInteger(0);
@@ -619,25 +624,28 @@ public class RagEvalServiceImpl implements RagEvalService {
         try {
             List<CompletableFuture<Void>> futures = new ArrayList<>(ctx.queries().size());
             for (RagEvalQueryEntity q : ctx.queries()) {
-                if (ctx.cancelFlag().get()) {
+                if (!isRunStillRunning(tenantId, runId, ctx.cancelFlag())) {
                     break;
                 }
                 futures.add(CompletableFuture.runAsync(UserContextHolder.wrap(() -> {
-                    if (ctx.cancelFlag().get()) {
+                    if (!isRunStillRunning(tenantId, runId, ctx.cancelFlag())) {
                         return;
                     }
                     try {
                         semaphore.acquire();
                         try {
-                            if (ctx.cancelFlag().get()) {
+                            if (!isRunStillRunning(tenantId, runId, ctx.cancelFlag())) {
                                 return;
                             }
-                            evaluateSingleQuery(ctx, q, kbMap, candidateLimit);
+                            if (!evaluateSingleQuery(ctx, q, kbMap, candidateLimit)) {
+                                return;
+                            }
                             int done = completed.incrementAndGet();
                             if (done % RagEvalConstants.PROGRESS_FLUSH_STEP == 0 || done == ctx.queries().size()) {
                                 runMapper.update(new LambdaUpdateWrapper<RagEvalRunEntity>()
                                         .eq(RagEvalRunEntity::getId, runId)
                                         .eq(RagEvalRunEntity::getTenantId, tenantId)
+                                        .eq(RagEvalRunEntity::getStatus, EvalRunStatus.RUNNING.name())
                                         .set(RagEvalRunEntity::getCompletedCount, done)
                                         .set(RagEvalRunEntity::getUpdatedAt, OffsetDateTime.now()));
                             }
@@ -652,11 +660,16 @@ public class RagEvalServiceImpl implements RagEvalService {
             }
             CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
 
+            RagEvalRunEntity latestRun = runMapper.selectById(runId);
+            if (latestRun == null || !EvalRunStatus.RUNNING.name().equals(latestRun.getStatus())) {
+                return;
+            }
             Map<String, Object> summary = recalculateAndSaveRunSummary(tenantId, runId);
             String finalStatus = ctx.cancelFlag().get() ? EvalRunStatus.CANCELLED.name() : EvalRunStatus.COMPLETED.name();
             runMapper.update(new LambdaUpdateWrapper<RagEvalRunEntity>()
                     .eq(RagEvalRunEntity::getId, runId)
                     .eq(RagEvalRunEntity::getTenantId, tenantId)
+                    .eq(RagEvalRunEntity::getStatus, EvalRunStatus.RUNNING.name())
                     .set(RagEvalRunEntity::getStatus, finalStatus)
                     .set(RagEvalRunEntity::getCompletedCount, completed.get())
                     .set(RagEvalRunEntity::getSummaryMetrics, toJson(summary), JSONB_MAPPING)
@@ -667,6 +680,7 @@ public class RagEvalServiceImpl implements RagEvalService {
             runMapper.update(new LambdaUpdateWrapper<RagEvalRunEntity>()
                     .eq(RagEvalRunEntity::getId, runId)
                     .eq(RagEvalRunEntity::getTenantId, tenantId)
+                    .eq(RagEvalRunEntity::getStatus, EvalRunStatus.RUNNING.name())
                     .set(RagEvalRunEntity::getStatus, EvalRunStatus.FAILED.name())
                     .set(RagEvalRunEntity::getCompletedCount, completed.get())
                     .set(RagEvalRunEntity::getErrorMessage, truncate(ex.getMessage(), 500))
@@ -677,11 +691,27 @@ public class RagEvalServiceImpl implements RagEvalService {
         }
     }
 
-    /** 执行单条 Query 的全链路采样检索、指标计算与结果落库。 */
-    private void evaluateSingleQuery(RunExecutionContext ctx,
-                                     RagEvalQueryEntity q,
-                                     Map<UUID, KnowledgeBaseEntity> kbMap,
-                                     int candidateLimit) {
+    /** 校验实验在本地标记与数据库权威状态上均仍处于 RUNNING，支持跨实例取消与并发删除感知。 */
+    private boolean isRunStillRunning(String tenantId, UUID runId, AtomicBoolean cancelFlag) {
+        if (cancelFlag.get()) {
+            return false;
+        }
+        RagEvalRunEntity current = runMapper.selectOne(new LambdaQueryWrapper<RagEvalRunEntity>()
+                .select(RagEvalRunEntity::getId, RagEvalRunEntity::getStatus)
+                .eq(RagEvalRunEntity::getId, runId)
+                .eq(RagEvalRunEntity::getTenantId, tenantId));
+        if (current == null || !EvalRunStatus.RUNNING.name().equals(current.getStatus())) {
+            cancelFlag.set(true);
+            return false;
+        }
+        return true;
+    }
+
+    /** 执行单条 Query 的全链路采样检索、指标计算与结果落库；若实验已取消或删除则跳过/清理不留孤立数据。 */
+    private boolean evaluateSingleQuery(RunExecutionContext ctx,
+                                        RagEvalQueryEntity q,
+                                        Map<UUID, KnowledgeBaseEntity> kbMap,
+                                        int candidateLimit) {
         RetrievalContext retrievalCtx = new RetrievalContext(
                 ctx.user(),
                 q.getQueryText(),
@@ -734,7 +764,17 @@ public class RagEvalServiceImpl implements RagEvalService {
         entity.setTopCandidates(toJson(outcome.labeledCandidates()));
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
+        if (!isRunStillRunning(ctx.user().tenantId(), ctx.runId(), ctx.cancelFlag())) {
+            return false;
+        }
         resultMapper.insert(entity);
+        // 并发删除窗口二次复核：若插入期间实验已被删除，立即清除孤立结果记录
+        if (runMapper.selectById(ctx.runId()) == null) {
+            resultMapper.deleteById(entity.getId());
+            ctx.cancelFlag().set(true);
+            return false;
+        }
+        return true;
     }
 
     /** 重算并持久化整轮实验的汇总指标与错因分布。 */

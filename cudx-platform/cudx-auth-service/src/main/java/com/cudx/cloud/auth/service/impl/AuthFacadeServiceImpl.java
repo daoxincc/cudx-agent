@@ -241,12 +241,18 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             throw BusinessException.of(AuthErrorCode.ACCOUNT_DISABLED);
         }
 
-        // 立即撤销旧会话与旧刷新令牌（内部撤销不重复记 LOGOUT，由后续 SWITCH_ORG 统一记录）
-        revokeSessionTokens(cmd.accessToken(), cmd.refreshToken());
-
+        // 先签发并保存新授权，成功后才撤销旧会话，避免签发或存储失败导致原会话提前失效
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, targetUser, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         authorizationService.save(authorization);
+
+        // 撤销旧会话与旧刷新令牌（内部撤销不重复记 LOGOUT，由后续 SWITCH_ORG 统一记录）
+        try {
+            revokeSessionTokens(cmd.accessToken(), cmd.refreshToken());
+        } catch (Exception ex) {
+            log.warn("Failed to revoke previous session tokens after org switch: userId={}, err={}",
+                    targetUser.getUserId(), ex.getMessage());
+        }
 
         reportLoginEvent(new LoginAuditPayload(
                 targetUser.getTenantId(), cmd.targetOrgId(), targetUser.getUserId(), targetUser.getUsername(),
@@ -287,10 +293,16 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
 
         // 保留当前会话的激活组织 ID，并从系统服务重新拉取该组织的最新角色/功能权限/数据权限
         CudxUserDetails latestUser = reloadUserPreservingActiveOrg(existing);
-        authorizationService.remove(existing);
 
+        // 先签发并保存新授权，成功后才移除旧授权，避免签发失败导致原会话提前失效
         OAuth2Authorization renewed = issueAuthorization(client, latestUser, AuthorizationGrantType.REFRESH_TOKEN);
         authorizationService.save(renewed);
+        try {
+            authorizationService.remove(existing);
+        } catch (Exception ex) {
+            log.warn("Failed to remove previous OAuth2 authorization after refresh: id={}, err={}",
+                    existing.getId(), ex.getMessage());
+        }
 
         OAuth2AccessToken accessToken = renewed.getAccessToken().getToken();
         String newRefresh = renewed.getRefreshToken() != null

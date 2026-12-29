@@ -201,10 +201,20 @@ public class WorkflowTaskActionSupport {
         if (isStartNodeTask && comment.isBlank()) {
             comment = "重新提交";
         }
+        int updatedTaskRows = taskMapper.update(
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getId, task.getId())
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.APPROVED.name())
+                        .set(WfTaskEntity::getComment, comment)
+                        .set(WfTaskEntity::getHandledAt, now)
+        );
+        if (updatedTaskRows == 0) {
+            throw new BusinessException(409, "该任务已处理或已失效");
+        }
         task.setStatus(WorkflowTaskStatus.APPROVED.name());
         task.setComment(comment);
         task.setHandledAt(now);
-        taskMapper.updateById(task);
 
         WorkflowGraph.WorkflowNode currentNode = graph.findNode(task.getNodeId());
         if (!isStartNodeTask && currentNode != null) {
@@ -254,17 +264,19 @@ public class WorkflowTaskActionSupport {
         }
 
         if (nodeCompleted) {
-            if (currentNode != null) {
-                triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
-                        new TaskListenerInput(task.getId(), user, comment));
+            // 仅当原子抢占节点执行完结权成功后，才触发节点完成监听器并推进下游，防止并发审批重复推进
+            if (finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now)) {
+                if (currentNode != null) {
+                    triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
+                            new TaskListenerInput(task.getId(), user, comment));
+                }
+                workflowEngine.resumeAfterNode(instance, graph, task.getNodeId());
+                WfInstanceEntity refreshed = instanceMapper.selectById(instance.getId());
+                if (refreshed != null && WorkflowInstanceStatus.COMPLETED.name().equals(refreshed.getStatus())) {
+                    notifyStarterResult(refreshed, true, comment);
+                }
+                return refreshed;
             }
-            finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now);
-            workflowEngine.resumeAfterNode(instance, graph, task.getNodeId());
-            WfInstanceEntity refreshed = instanceMapper.selectById(instance.getId());
-            if (refreshed != null && WorkflowInstanceStatus.COMPLETED.name().equals(refreshed.getStatus())) {
-                notifyStarterResult(refreshed, true, comment);
-            }
-            return refreshed;
         }
 
         return instanceMapper.selectById(instance.getId());
@@ -293,10 +305,21 @@ public class WorkflowTaskActionSupport {
         String targetName = resolveDisplayNameOrFallback(task.getTenantId(), targetId, req.targetUserName());
         String comment = req.comment() != null ? req.comment().trim() : "";
 
+        String transferComment = "转办给 " + targetName + (comment.isBlank() ? "" : "：" + comment);
+        int updatedTaskRows = taskMapper.update(
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getId, task.getId())
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.TRANSFERRED.name())
+                        .set(WfTaskEntity::getComment, transferComment)
+                        .set(WfTaskEntity::getHandledAt, now)
+        );
+        if (updatedTaskRows == 0) {
+            throw new BusinessException(409, "该任务已处理或已失效");
+        }
         task.setStatus(WorkflowTaskStatus.TRANSFERRED.name());
-        task.setComment("转办给 " + targetName + (comment.isBlank() ? "" : "：" + comment));
+        task.setComment(transferComment);
         task.setHandledAt(now);
-        taskMapper.updateById(task);
 
         WfTaskEntity newTask = cloneTaskForAssignee(new TaskCloneSpec(
                 task, targetId, targetName, task.getSequenceOrder(), WorkflowTaskStatus.PENDING.name(), now));
@@ -328,10 +351,21 @@ public class WorkflowTaskActionSupport {
 
         if (mode == AddSignMode.BEFORE) {
             int baseOrder = task.getSequenceOrder() != null ? task.getSequenceOrder() : 1;
+            String addSignComment = "前加签给 " + targetName + (comment.isBlank() ? "" : "：" + comment);
+            int updatedTaskRows = taskMapper.update(
+                    new LambdaUpdateWrapper<WfTaskEntity>()
+                            .eq(WfTaskEntity::getId, task.getId())
+                            .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                            .set(WfTaskEntity::getStatus, WorkflowTaskStatus.WAITING_TURN.name())
+                            .set(WfTaskEntity::getSequenceOrder, baseOrder + 1)
+                            .set(WfTaskEntity::getComment, addSignComment)
+            );
+            if (updatedTaskRows == 0) {
+                throw new BusinessException(409, "该任务已处理或已失效");
+            }
             task.setStatus(WorkflowTaskStatus.WAITING_TURN.name());
             task.setSequenceOrder(baseOrder + 1);
-            task.setComment("前加签给 " + targetName + (comment.isBlank() ? "" : "：" + comment));
-            taskMapper.updateById(task);
+            task.setComment(addSignComment);
 
             WfTaskEntity beforeTask = cloneTaskForAssignee(new TaskCloneSpec(
                     task, targetId, targetName, baseOrder, WorkflowTaskStatus.PENDING.name(), now));
@@ -377,10 +411,21 @@ public class WorkflowTaskActionSupport {
         String targetLabel = (targetNode.label() != null && !targetNode.label().isBlank())
                 ? targetNode.label()
                 : targetNode.id();
+        String rejectComment = "驳回至[" + targetLabel + "]：" + comment;
+        int updatedTaskRows = taskMapper.update(
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getId, task.getId())
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.REJECTED.name())
+                        .set(WfTaskEntity::getComment, rejectComment)
+                        .set(WfTaskEntity::getHandledAt, now)
+        );
+        if (updatedTaskRows == 0) {
+            throw new BusinessException(409, "该任务已处理或已失效");
+        }
         task.setStatus(WorkflowTaskStatus.REJECTED.name());
-        task.setComment("驳回至[" + targetLabel + "]：" + comment);
+        task.setComment(rejectComment);
         task.setHandledAt(now);
-        taskMapper.updateById(task);
 
         WorkflowGraph.WorkflowNode currentNode = graph.findNode(task.getNodeId());
         if (currentNode != null) {
@@ -517,23 +562,38 @@ public class WorkflowTaskActionSupport {
             }
             if (WorkflowTaskStatus.PENDING.name().equals(sibling.getStatus())
                     || WorkflowTaskStatus.WAITING_TURN.name().equals(sibling.getStatus())) {
-                sibling.setStatus(WorkflowTaskStatus.CANCELLED.name());
-                sibling.setHandledAt(now);
-                taskMapper.updateById(sibling);
+                int cancelled = taskMapper.update(
+                        new LambdaUpdateWrapper<WfTaskEntity>()
+                                .eq(WfTaskEntity::getId, sibling.getId())
+                                .in(WfTaskEntity::getStatus, List.of(
+                                        WorkflowTaskStatus.PENDING.name(),
+                                        WorkflowTaskStatus.WAITING_TURN.name()))
+                                .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                                .set(WfTaskEntity::getHandledAt, now)
+                );
+                if (cancelled > 0) {
+                    sibling.setStatus(WorkflowTaskStatus.CANCELLED.name());
+                    sibling.setHandledAt(now);
+                }
             }
         }
     }
 
-    private void finishNodeExecution(UUID nodeExecutionId, String status, OffsetDateTime now) {
-        WfNodeExecutionEntity exec = nodeExecutionMapper.selectById(nodeExecutionId);
-        if (exec != null) {
-            exec.setStatus(status);
-            exec.setFinishedAt(now);
-            if (exec.getStartedAt() != null) {
-                exec.setDurationMs(Math.max(0L, now.toInstant().toEpochMilli() - exec.getStartedAt().toInstant().toEpochMilli()));
-            }
-            nodeExecutionMapper.updateById(exec);
+    private boolean finishNodeExecution(UUID nodeExecutionId, String status, OffsetDateTime now) {
+        if (nodeExecutionId == null) {
+            return true;
         }
+        WfNodeExecutionEntity exec = nodeExecutionMapper.selectById(nodeExecutionId);
+        LambdaUpdateWrapper<WfNodeExecutionEntity> wrapper = new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
+                .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING"))
+                .set(WfNodeExecutionEntity::getStatus, status)
+                .set(WfNodeExecutionEntity::getFinishedAt, now);
+        if (exec != null && exec.getStartedAt() != null) {
+            long durationMs = Math.max(0L, now.toInstant().toEpochMilli() - exec.getStartedAt().toInstant().toEpochMilli());
+            wrapper.set(WfNodeExecutionEntity::getDurationMs, durationMs);
+        }
+        return nodeExecutionMapper.update(wrapper) > 0;
     }
 
     private void cancelOtherActiveExecutions(UUID instanceId, UUID excludeExecutionId, OffsetDateTime now) {

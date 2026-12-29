@@ -9,8 +9,11 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.PendingMessage;
+import org.springframework.data.redis.connection.stream.PendingMessages;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
@@ -19,7 +22,9 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,6 +43,11 @@ public class NotifyStreamConsumer {
 
     private static final long INITIAL_BACKOFF_MS = 3_000L;
     private static final long MAX_BACKOFF_MS = 30_000L;
+    private static final long PENDING_RECLAIM_INTERVAL_MS = 30_000L;
+    private static final Duration PENDING_MIN_IDLE = Duration.ofSeconds(30);
+    private static final long MAX_DELIVERY_ATTEMPTS = 5L;
+    private static final int PENDING_BATCH_SIZE = 20;
+    private static final String DLQ_STREAM_SUFFIX = ":dlq";
 
     private final StringRedisTemplate redisTemplate;
     private final NotifyService notifyService;
@@ -100,8 +110,14 @@ public class NotifyStreamConsumer {
                 .block(Duration.ofSeconds(2));
 
         long backoffMs = INITIAL_BACKOFF_MS;
+        long lastPendingScanAt = 0L;
         while (running.get() && !Thread.currentThread().isInterrupted()) {
             try {
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastPendingScanAt >= PENDING_RECLAIM_INTERVAL_MS) {
+                    lastPendingScanAt = nowMs;
+                    reclaimAndProcessPending(streamKey, group);
+                }
                 List<MapRecord<String, Object, Object>> records = redisTemplate.opsForStream().read(
                         Consumer.from(group, consumerName),
                         readOptions,
@@ -127,6 +143,73 @@ public class NotifyStreamConsumer {
                     backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
                 }
             }
+        }
+    }
+
+    /**
+     * 认领并重试消费组中空闲超时的未确认（Pending）消息；超过最大投递次数后转入死信流并确认，防止消息永久滞留。
+     *
+     * @param streamKey Stream Key
+     * @param group     消费组名
+     */
+    private void reclaimAndProcessPending(String streamKey, String group) {
+        PendingMessages pendingMessages = redisTemplate.opsForStream()
+                .pending(streamKey, group, Range.unbounded(), PENDING_BATCH_SIZE);
+        if (pendingMessages == null || pendingMessages.isEmpty()) {
+            return;
+        }
+        for (PendingMessage pending : pendingMessages) {
+            if (!running.get() || Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            if (pending.getElapsedTimeSinceLastDelivery().compareTo(PENDING_MIN_IDLE) < 0) {
+                continue;
+            }
+            List<MapRecord<String, Object, Object>> claimed = redisTemplate.opsForStream()
+                    .claim(streamKey, group, consumerName, PENDING_MIN_IDLE, pending.getId());
+            if (claimed == null || claimed.isEmpty()) {
+                continue;
+            }
+            for (MapRecord<String, Object, Object> record : claimed) {
+                if (pending.getTotalDeliveryCount() >= MAX_DELIVERY_ATTEMPTS) {
+                    routeToDeadLetterAndAck(streamKey, group, record, pending.getTotalDeliveryCount());
+                } else {
+                    handleRecord(streamKey, group, record);
+                }
+            }
+        }
+    }
+
+    /**
+     * 将持续失败的消息写入死信流并执行 ACK，避免阻塞消费组 Pending 队列。
+     *
+     * @param streamKey     原始 Stream Key
+     * @param group         消费组名
+     * @param record        失败消息记录
+     * @param deliveryCount 累计投递次数
+     */
+    private void routeToDeadLetterAndAck(
+            String streamKey,
+            String group,
+            MapRecord<String, Object, Object> record,
+            long deliveryCount
+    ) {
+        try {
+            Map<String, String> dlqBody = new LinkedHashMap<>();
+            Object rawPayload = record.getValue().get(NotifyStreamConstants.PAYLOAD_FIELD);
+            if (rawPayload != null) {
+                dlqBody.put(NotifyStreamConstants.PAYLOAD_FIELD, String.valueOf(rawPayload));
+            }
+            dlqBody.put("originRecordId", record.getId().getValue());
+            dlqBody.put("deliveryCount", String.valueOf(deliveryCount));
+            dlqBody.put("consumer", consumerName);
+            redisTemplate.opsForStream().add(streamKey + DLQ_STREAM_SUFFIX, dlqBody);
+            redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
+            log.error("Notice stream record exceeded max attempts ({}), routed to DLQ and ACKed [id={}]",
+                    deliveryCount, record.getId());
+        } catch (Exception ex) {
+            log.error("Failed to route notice stream record to DLQ [id={}]: {}",
+                    record.getId(), ex.getMessage(), ex);
         }
     }
 

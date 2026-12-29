@@ -473,22 +473,117 @@ public class AgentRunCoordinator {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         List<BufferedSseEvent> missed = readEventsAfter(runId, lastEventId);
         boolean sawTerminalEvent = false;
+        long cursorSeq = lastEventId;
         for (BufferedSseEvent ev : missed) {
             try {
                 emitter.send(SseEmitter.event().id(String.valueOf(ev.seq())).name(ev.event()).data(ev.data()));
-                if ("done".equals(ev.event()) || "cancelled".equals(ev.event()) || "error".equals(ev.event())) {
+                cursorSeq = Math.max(cursorSeq, ev.seq());
+                if (isTerminalEventName(ev.event())) {
                     sawTerminalEvent = true;
                 }
             } catch (IOException ex) {
                 return emitter;
             }
         }
-        if (sawTerminalEvent || !isStillRunning || local == null) {
+        if (sawTerminalEvent || !isStillRunning) {
             emitter.complete();
             return emitter;
         }
-        attachEmitter(local, emitter);
+        if (local != null) {
+            attachEmitter(local, emitter);
+            return emitter;
+        }
+        // 跨实例续传：本机无执行上下文但远端仍处于 RUNNING，持续订阅共享事件缓冲直至终态或客户端断开
+        followRemoteRunEvents(runId, cursorSeq, emitter);
         return emitter;
+    }
+
+    private boolean isTerminalEventName(String eventName) {
+        return "done".equals(eventName) || "cancelled".equals(eventName) || "error".equals(eventName);
+    }
+
+    private void followRemoteRunEvents(String runId, long startSeq, SseEmitter emitter) {
+        AtomicBoolean closed = new AtomicBoolean(false);
+        Runnable stop = () -> closed.set(true);
+        emitter.onCompletion(stop);
+        emitter.onTimeout(() -> {
+            closed.set(true);
+            emitter.complete();
+        });
+        emitter.onError(ex -> closed.set(true));
+
+        Thread.ofVirtual().name("agent-sse-remote-follow-").start(() -> {
+            long cursor = startSeq;
+            long deadlineMs = System.currentTimeMillis() + SSE_TIMEOUT_MS;
+            while (!closed.get() && System.currentTimeMillis() < deadlineMs) {
+                List<BufferedSseEvent> batch = readEventsAfter(runId, cursor);
+                boolean terminal = false;
+                for (BufferedSseEvent ev : batch) {
+                    if (closed.get()) {
+                        return;
+                    }
+                    try {
+                        emitter.send(SseEmitter.event().id(String.valueOf(ev.seq())).name(ev.event()).data(ev.data()));
+                        cursor = Math.max(cursor, ev.seq());
+                        if (isTerminalEventName(ev.event())) {
+                            terminal = true;
+                        }
+                    } catch (Exception ex) {
+                        closed.set(true);
+                        return;
+                    }
+                }
+                if (terminal) {
+                    closed.set(true);
+                    try {
+                        emitter.complete();
+                    } catch (Exception ignored) {
+                        // 客户端可能已先断开
+                    }
+                    return;
+                }
+                if (batch.isEmpty() && agentRunMapper != null) {
+                    AgentRunEntity current = agentRunMapper.selectById(runId);
+                    if (current == null || !AgentRunStatus.RUNNING.name().equals(current.getStatus())) {
+                        // 终态前再补拉一次防止最后一条事件在状态更新前刚写入缓冲
+                        List<BufferedSseEvent> tail = readEventsAfter(runId, cursor);
+                        for (BufferedSseEvent ev : tail) {
+                            if (closed.get()) {
+                                return;
+                            }
+                            try {
+                                emitter.send(SseEmitter.event().id(String.valueOf(ev.seq())).name(ev.event()).data(ev.data()));
+                                cursor = Math.max(cursor, ev.seq());
+                            } catch (Exception ex) {
+                                closed.set(true);
+                                return;
+                            }
+                        }
+                        closed.set(true);
+                        try {
+                            emitter.complete();
+                        } catch (Exception ignored) {
+                            // 客户端可能已先断开
+                        }
+                        return;
+                    }
+                }
+                try {
+                    Thread.sleep(250L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    closed.set(true);
+                    return;
+                }
+            }
+            if (closed.compareAndSet(false, true)) {
+                try {
+                    emitter.complete();
+                } catch (Exception ignored) {
+                    // 客户端可能已先断开
+                }
+            }
+        });
     }
 
     /**

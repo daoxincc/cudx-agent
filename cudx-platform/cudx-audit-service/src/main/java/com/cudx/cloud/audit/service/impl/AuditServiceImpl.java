@@ -69,6 +69,8 @@ public class AuditServiceImpl implements AuditService {
 
     private static final int MAX_QUERY_PAGE_SIZE = 200;
     private static final int MAX_EXPORT_ROWS = 5000;
+    private static final long DATA_CHANGE_CHAIN_LOCK_KEY = 71001001L;
+    private static final long AGENT_TRACE_CHAIN_LOCK_KEY = 71001002L;
     private static final CopyOptions DATA_CHANGE_COPY_OPTIONS = CopyOptions.create()
             .setIgnoreNullValue(true)
             .setIgnoreProperties("action", "actorType", "beforeData", "afterData");
@@ -85,9 +87,6 @@ public class AuditServiceImpl implements AuditService {
     private final AuditHashChainSupport hashChainSupport;
     private final AuditAlertSupport alertSupport;
     private final AuditArchiveExportSupport archiveExportSupport;
-
-    private final Object dataChangeChainLock = new Object();
-    private final Object agentTraceChainLock = new Object();
 
     /**
      * 构造审计业务实现类。
@@ -141,29 +140,28 @@ public class AuditServiceImpl implements AuditService {
         String beforeJson = toJson(beforeMap);
         String afterJson = toJson(afterMap);
 
-        synchronized (dataChangeChainLock) {
-            UUID id = UuidV7Util.nextId();
-            AuditDataChangeEntity entity = new AuditDataChangeEntity();
-            CudxBeanUtil.copyProperties(request, entity, DATA_CHANGE_COPY_OPTIONS);
-            entity.setId(id);
-            entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
-            entity.setBizModule(request.bizModule().trim());
-            entity.setBizTable(request.bizTable().trim());
-            entity.setAction(request.action().name());
-            entity.setActorType((request.actorType() != null ? request.actorType() : AuditActorType.USER).name());
-            entity.setActorName(StrUtil.blankToDefault(request.actorName(), "system"));
-            entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
-            entity.setBeforeData(beforeJson);
-            entity.setAfterData(afterJson);
-            entity.setExecutedSql(AuditSanitizer.truncate(request.executedSql(), 8000));
-            entity.setAffectedRows(request.affectedRows());
-            entity.setPrevHash(hashChainSupport.latestDataChangeHash());
-            entity.setRecordHash(hashChainSupport.computeDataChangeHash(entity));
-            entity.setArchived(false);
-            entity.setCreatedAt(OffsetDateTime.now());
-            dataChangeMapper.insert(entity);
-            return id;
-        }
+        dataChangeMapper.acquireChainLock(DATA_CHANGE_CHAIN_LOCK_KEY);
+        UUID id = UuidV7Util.nextId();
+        AuditDataChangeEntity entity = new AuditDataChangeEntity();
+        CudxBeanUtil.copyProperties(request, entity, DATA_CHANGE_COPY_OPTIONS);
+        entity.setId(id);
+        entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
+        entity.setBizModule(request.bizModule().trim());
+        entity.setBizTable(request.bizTable().trim());
+        entity.setAction(request.action().name());
+        entity.setActorType((request.actorType() != null ? request.actorType() : AuditActorType.USER).name());
+        entity.setActorName(StrUtil.blankToDefault(request.actorName(), "system"));
+        entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
+        entity.setBeforeData(beforeJson);
+        entity.setAfterData(afterJson);
+        entity.setExecutedSql(AuditSanitizer.truncate(request.executedSql(), 8000));
+        entity.setAffectedRows(request.affectedRows());
+        entity.setPrevHash(hashChainSupport.latestDataChangeHash());
+        entity.setRecordHash(hashChainSupport.computeDataChangeHash(entity));
+        entity.setArchived(false);
+        entity.setCreatedAt(OffsetDateTime.now());
+        dataChangeMapper.insert(entity);
+        return id;
     }
 
     /**
@@ -182,37 +180,35 @@ public class AuditServiceImpl implements AuditService {
         String toolArgsJson = toJson(AuditSanitizer.sanitizeMap(request.toolArgs()));
         String modelParamsJson = toJson(AuditSanitizer.sanitizeMap(request.modelParams()));
 
-        AuditAgentTraceEntity entity;
-        synchronized (agentTraceChainLock) {
-            entity = new AuditAgentTraceEntity();
-            CudxBeanUtil.copyProperties(request, entity, AGENT_TRACE_COPY_OPTIONS);
-            entity.setId(UuidV7Util.nextId());
-            entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
-            entity.setStepId(StrUtil.blankToDefault(request.stepId(), UuidV7Util.nextIdString()));
-            entity.setStepType(request.stepType().trim().toUpperCase(Locale.ROOT));
-            entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
-            entity.setActorName(StrUtil.blankToDefault(request.actorName(), "anonymous"));
-            entity.setAgentName(StrUtil.blankToDefault(request.agentName(), "cudx-agent"));
-            entity.setRiskLevel((request.riskLevel() != null ? request.riskLevel() : AuditRiskLevel.LOW).name());
-            entity.setStatus((request.status() != null ? request.status() : AuditStatus.SUCCESS).name());
-            entity.setToolArgs(toolArgsJson);
-            entity.setModelParams(modelParamsJson);
-            entity.setToolResult(AuditSanitizer.truncate(request.toolResult(), 4000));
-            entity.setErrorMessage(AuditSanitizer.truncate(request.errorMessage(), 1000));
-            entity.setInputSummary(AuditSanitizer.truncate(request.inputSummary(), 2000));
-            entity.setOutputSummary(AuditSanitizer.truncate(request.outputSummary(), 4000));
-            entity.setInputTokens(ObjectUtil.defaultIfNull(request.inputTokens(), 0));
-            entity.setOutputTokens(ObjectUtil.defaultIfNull(request.outputTokens(), 0));
-            entity.setTotalTokens(ObjectUtil.defaultIfNull(request.totalTokens(), entity.getInputTokens() + entity.getOutputTokens()));
-            entity.setEstimatedCost(ObjectUtil.defaultIfNull(request.estimatedCost(), BigDecimal.ZERO));
-            entity.setLatencyMs(ObjectUtil.defaultIfNull(request.latencyMs(), 0L));
-            entity.setBlocked(Boolean.TRUE.equals(request.blocked()));
-            entity.setPrevHash(hashChainSupport.latestAgentTraceHash());
-            entity.setRecordHash(hashChainSupport.computeAgentTraceHash(entity));
-            entity.setArchived(false);
-            entity.setCreatedAt(OffsetDateTime.now());
-            agentTraceMapper.insert(entity);
-        }
+        agentTraceMapper.acquireChainLock(AGENT_TRACE_CHAIN_LOCK_KEY);
+        AuditAgentTraceEntity entity = new AuditAgentTraceEntity();
+        CudxBeanUtil.copyProperties(request, entity, AGENT_TRACE_COPY_OPTIONS);
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(StrUtil.blankToDefault(request.tenantId(), TenantConstants.DEFAULT_TENANT));
+        entity.setStepId(StrUtil.blankToDefault(request.stepId(), UuidV7Util.nextIdString()));
+        entity.setStepType(request.stepType().trim().toUpperCase(Locale.ROOT));
+        entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
+        entity.setActorName(StrUtil.blankToDefault(request.actorName(), "anonymous"));
+        entity.setAgentName(StrUtil.blankToDefault(request.agentName(), "cudx-agent"));
+        entity.setRiskLevel((request.riskLevel() != null ? request.riskLevel() : AuditRiskLevel.LOW).name());
+        entity.setStatus((request.status() != null ? request.status() : AuditStatus.SUCCESS).name());
+        entity.setToolArgs(toolArgsJson);
+        entity.setModelParams(modelParamsJson);
+        entity.setToolResult(AuditSanitizer.truncate(request.toolResult(), 4000));
+        entity.setErrorMessage(AuditSanitizer.truncate(request.errorMessage(), 1000));
+        entity.setInputSummary(AuditSanitizer.truncate(request.inputSummary(), 2000));
+        entity.setOutputSummary(AuditSanitizer.truncate(request.outputSummary(), 4000));
+        entity.setInputTokens(ObjectUtil.defaultIfNull(request.inputTokens(), 0));
+        entity.setOutputTokens(ObjectUtil.defaultIfNull(request.outputTokens(), 0));
+        entity.setTotalTokens(ObjectUtil.defaultIfNull(request.totalTokens(), entity.getInputTokens() + entity.getOutputTokens()));
+        entity.setEstimatedCost(ObjectUtil.defaultIfNull(request.estimatedCost(), BigDecimal.ZERO));
+        entity.setLatencyMs(ObjectUtil.defaultIfNull(request.latencyMs(), 0L));
+        entity.setBlocked(Boolean.TRUE.equals(request.blocked()));
+        entity.setPrevHash(hashChainSupport.latestAgentTraceHash());
+        entity.setRecordHash(hashChainSupport.computeAgentTraceHash(entity));
+        entity.setArchived(false);
+        entity.setCreatedAt(OffsetDateTime.now());
+        agentTraceMapper.insert(entity);
 
         alertSupport.evaluateRealtimeAlerts(entity);
         return entity.getId();

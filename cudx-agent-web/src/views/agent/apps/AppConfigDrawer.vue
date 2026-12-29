@@ -102,8 +102,8 @@ async function open(appId: string) {
   }
 }
 
-async function handleSaveDraft() {
-  if (!detail.value) return
+async function handleSaveDraft(): Promise<boolean> {
+  if (!detail.value) return false
   saving.value = true
   try {
     const skillNames = draftForm.skillNamesText
@@ -134,9 +134,11 @@ async function handleSaveDraft() {
     // 草稿配置与角色授权已保存
     ElMessage.success(t('agent.apps.draftSavedSuccess'))
     emit('updated')
+    return true
   } catch (err: any) {
     // 保存草稿失败
     showApiError(err, t('agent.apps.saveDraftFailed'))
+    return false
   } finally {
     saving.value = false
   }
@@ -146,7 +148,10 @@ async function handlePublish() {
   if (!detail.value) return
   publishing.value = true
   try {
-    await handleSaveDraft()
+    const saved = await handleSaveDraft()
+    if (!saved) {
+      return
+    }
     const res = await agentAppApi.publishApp(detail.value.id)
     // 已发布正式版本 v{version}，工作台立即可用
     ElMessage.success(t('agent.apps.publishedSuccess', { version: res.versionNo }))

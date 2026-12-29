@@ -200,6 +200,10 @@ class RagEvalServiceImplTest {
                 .thenReturn(new RetrievalPipeline.TraceRetrievalResult(
                         List.of(), Map.of("totalMs", 120L), List.of(c1), List.of(), List.of(), List.of()));
         when(resultMapper.selectList(any())).thenReturn(List.of());
+        RagEvalRunEntity runningStub = buildRun(UUID.randomUUID(), dsId, kbId, "exp-1", EvalRunStatus.RUNNING.name());
+        when(runMapper.update(any())).thenReturn(1);
+        when(runMapper.selectOne(any())).thenReturn(runningStub);
+        when(runMapper.selectById(any())).thenReturn(runningStub);
 
         Map<String, Object> started = service.startRun(
                 new RagEvalRequests.StartEvalRunRequest(dsId, kbId, "exp-1", 10, 20, true, 0.7, 0.3, 0.2, 1, 20, 2));

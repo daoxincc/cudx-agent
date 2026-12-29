@@ -248,7 +248,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setSupportsToolCalling(cmd.supportsToolCalling());
         existing.setSupportsThinking(cmd.supportsThinking());
         existing.setContextWindow(normalizePositive(cmd.contextWindow(), DEFAULT_CONTEXT_WINDOW));
-        existing.setMaxOutputTokens(normalizeOptionalPositive(cmd.maxOutputTokens()));
+        Integer maxOutputTokens = normalizeOptionalPositive(cmd.maxOutputTokens());
+        existing.setMaxOutputTokens(maxOutputTokens);
         existing.setInputPricePer1k(normalizePrice(cmd.inputPricePer1k()));
         existing.setOutputPricePer1k(normalizePrice(cmd.outputPricePer1k()));
         existing.setCachedPricePer1k(normalizePrice(cmd.cachedPricePer1k()));
@@ -258,6 +259,13 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setDefaultModel(cmd.isDefault());
         existing.setUpdatedAt(OffsetDateTime.now());
         definitionMapper.updateById(existing);
+        if (maxOutputTokens == null) {
+            // 显式清空最大输出 Token 限制，绕过 MyBatis-Plus 默认非空更新策略
+            definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                    .eq(ModelDefinitionEntity::getId, existing.getId())
+                    .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                    .set(ModelDefinitionEntity::getMaxOutputTokens, null));
+        }
     }
 
     /**

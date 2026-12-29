@@ -51,6 +51,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -101,6 +103,8 @@ class WorkflowTaskActionSupportTest {
                 workflowEngine, workflowFormService, participantResolver,
                 listenerDispatcher, noticeSender, objectMapper
         );
+        lenient().when(taskMapper.update(any())).thenReturn(1);
+        lenient().when(nodeExecutionMapper.update(any())).thenReturn(1);
     }
 
     @Test
@@ -240,8 +244,8 @@ class WorkflowTaskActionSupportTest {
         taskSupport.returnTask(approver, task.getId(), new ReturnTaskRequest("start", "金额填写有误，请修改后重提"));
 
         assertEquals(WorkflowTaskStatus.REJECTED.name(), task.getStatus());
-        verify(taskMapper).update(any());
-        verify(nodeExecutionMapper).update(any());
+        verify(taskMapper, atLeastOnce()).update(any());
+        verify(nodeExecutionMapper, atLeastOnce()).update(any());
         verify(workflowEngine).pauseAtStartNode(eq(instance), any());
         ArgumentCaptor<WfTaskEntity> resubmitCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
         verify(taskMapper).insert(resubmitCaptor.capture());
@@ -290,9 +294,26 @@ class WorkflowTaskActionSupportTest {
 
         taskSupport.returnTask(approver, task.getId(), new ReturnTaskRequest("approve_head", "退回重审"));
 
-        verify(nodeExecutionMapper).update(any());
+        verify(nodeExecutionMapper, atLeastOnce()).update(any());
         verify(workflowEngine).jumpToNode(eq(instance), eq(graph), eq("approve_head"));
         assertEquals("{\"start\":{\"amount\":\"50000\"}}", instance.getVariables());
+    }
+
+    @Test
+    @DisplayName("并发审批同一待办时，未抢占到 PENDING 状态更新权的请求返回 409 且不推进流程")
+    void handleTask_concurrentUpdateConflict_throws409WithoutSideEffects() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity t1 = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfInstanceEntity instance = buildWaitingInstance(t1.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of());
+        stubApprovalEnvironment(t1, instance, graph, List.of(t1));
+        when(taskMapper.update(any())).thenReturn(0);
+
+        BusinessException conflict = assertThrows(BusinessException.class,
+                () -> taskSupport.handleTask(approver, t1.getId(),
+                        new HandleTaskRequest(TaskHandleAction.APPROVE, "并发同意", Map.of())));
+        assertEquals(409, conflict.getCode());
+        verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
     }
 
     private void stubApprovalEnvironment(
@@ -311,7 +332,7 @@ class WorkflowTaskActionSupportTest {
         when(workflowEngine.parseGraph(any())).thenReturn(graph);
         when(workflowFormService.mergeAndValidateForApproval(any()))
                 .thenReturn(new WorkflowFormService.FormMergeResult(Map.of(), List.of()));
-        when(taskMapper.selectList(any())).thenReturn(siblings);
+        lenient().when(taskMapper.selectList(any())).thenReturn(siblings);
     }
 
     private WorkflowGraph simpleApprovalGraph(Map<String, Object> approvalConfig) {
