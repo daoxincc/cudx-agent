@@ -93,6 +93,8 @@ export default {
   extractPlaceholderRest: '选填 JSON，如 {example}，留空返回整个 JSON 对象',
   timeoutMs: '接口超时(ms)',
   timeoutHint: '0 表示继承所属系统超时',
+  controlledWriteAction: '受控写动作保护',
+  controlledWriteActionHint: '开启后禁止在线调试、日志重放与普通内部调用，仅允许持受控审批凭据执行',
   saveEndpoint: '保存接口',
   endpointRequiredWarning: '请填写所属系统、接口编码和接口名称',
   endpointCreated: '外部接口已创建',

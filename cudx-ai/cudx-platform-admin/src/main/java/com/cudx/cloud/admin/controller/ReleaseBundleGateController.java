@@ -3,7 +3,6 @@ package com.cudx.cloud.admin.controller;
 import com.cudx.cloud.admin.entity.EvalRunEntity;
 import com.cudx.cloud.admin.entity.ReleaseCandidateBundleEntity;
 import com.cudx.cloud.admin.service.impl.ReleaseBundleGateService;
-import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.RequirePermission;
@@ -53,39 +52,41 @@ public class ReleaseBundleGateController {
     }
 
     /**
-     * 提交候选包首版评测结果。
+     * 服务端驱动执行候选发布包门禁评测用例集（基于不可变模型快照与 Prompt 快照真实执行）。
+     * <p>
+     * 严禁公开接受调用方自报通过数/通过率的评测接口，所有发布门禁评测均须由服务端真实模型执行器驱动。
      */
-    @Operation(summary = "记录候选包评测结果")
+    @Operation(summary = "执行候选包服务端评测用例集")
     @RequirePermission("admin:release:manage")
-    @PostMapping("/{bundleId}/eval")
-    public R<EvalRunEntity> recordEval(
+    @PostMapping("/{bundleId}/eval/execute")
+    public R<EvalRunEntity> executeEvalSuite(
             @PathVariable UUID bundleId,
-            @RequestBody ReleaseBundleGateService.RecordEvalCommand cmd
+            @RequestBody ReleaseBundleGateService.ExecuteEvalCommand cmd
     ) {
         UserContext user = requireUser();
-        return R.ok(gateService.recordEvalRun(bundleId, cmd, operatorName(user)));
+        return R.ok(gateService.executeEvalSuite(user.tenantId(), bundleId, cmd, operatorName(user)));
     }
 
     /**
-     * 激活候选发布包为试点唯一生效配置（严格校验评测通过且无模型漂移）。
+     * 激活候选发布包为试点唯一生效配置（严格校验租户、评测通过且无模型漂移）。
      */
     @Operation(summary = "激活候选发布包")
     @RequirePermission("admin:release:manage")
     @PostMapping("/{bundleId}/activate")
     public R<ReleaseCandidateBundleEntity> activate(@PathVariable UUID bundleId) {
         UserContext user = requireUser();
-        return R.ok(gateService.activateBundle(bundleId, true, operatorName(user)));
+        return R.ok(gateService.activateBundle(user.tenantId(), bundleId, true, operatorName(user)));
     }
 
     /**
-     * 组合回退至历史已验收候选发布包。
+     * 组合回退至历史已验收候选发布包（严格校验租户隔离）。
      */
     @Operation(summary = "组合回退至历史发布包")
     @RequirePermission("admin:release:manage")
     @PostMapping("/{bundleId}/rollback")
     public R<ReleaseCandidateBundleEntity> rollback(@PathVariable UUID bundleId) {
         UserContext user = requireUser();
-        return R.ok(gateService.rollbackToBundle(bundleId, operatorName(user)));
+        return R.ok(gateService.rollbackToBundle(user.tenantId(), bundleId, operatorName(user)));
     }
 
     /**
@@ -100,14 +101,14 @@ public class ReleaseBundleGateController {
     }
 
     /**
-     * 按不可变快照 ID 解析历史模型配置（用于评测与在途续跑）。
+     * 按不可变快照 ID 查询脱敏后的模型配置摘要（严禁对外返回明文供应商密钥）。
      */
-    @Operation(summary = "按不可变快照加载模型配置")
+    @Operation(summary = "按不可变快照查询模型配置摘要（脱敏）")
     @RequirePermission("admin:release:query")
     @GetMapping("/model-snapshots/{snapshotId}")
-    public R<ModelRuntimeConfig> getModelSnapshot(@PathVariable UUID snapshotId) {
+    public R<ReleaseBundleGateService.ModelConfigSnapshotSummaryVO> getModelSnapshot(@PathVariable UUID snapshotId) {
         UserContext user = requireUser();
-        return R.ok(gateService.resolveRuntimeConfigBySnapshot(snapshotId, user.tenantId()));
+        return R.ok(gateService.getModelSnapshotSummary(snapshotId, user.tenantId()));
     }
 
     private UserContext requireUser() {

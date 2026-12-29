@@ -15,12 +15,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -60,7 +60,7 @@ public class ControlledActionExecutionGuard {
         this.actionMapper = actionMapper;
         this.integrationClient = integrationClient;
         this.objectMapper = objectMapper;
-        this.verifier = verifier != null ? verifier : PreExecutionVerifier.ALLOW_ALL;
+        this.verifier = verifier != null ? verifier : PreExecutionVerifier.DENY_ALL;
         this.configuredSecret = configuredSecret != null ? configuredSecret : "";
     }
 
@@ -85,11 +85,19 @@ public class ControlledActionExecutionGuard {
      */
     public interface PreExecutionVerifier {
 
-        /** 默认空实现（未接入外部业务系统查询时默认放行，生产试点与测试按业务契约注入真实实现） */
-        PreExecutionVerifier ALLOW_ALL = new PreExecutionVerifier() {
+        /**
+         * 默认 fail-closed 拒绝实现：未显式装配权限复核器时默认拒绝一切外部写动作，
+         * 防止配置缺失导致权限撤销后的零写入约束失效。
+         */
+        PreExecutionVerifier DENY_ALL = new PreExecutionVerifier() {
             @Override
             public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
-                return true;
+                return false;
+            }
+
+            @Override
+            public boolean isAgentAuthorizedForAction(String tenantId, UUID instanceId, String actionCode, String endpointCode) {
+                return false;
             }
 
             @Override
@@ -104,6 +112,15 @@ public class ControlledActionExecutionGuard {
         boolean hasRequiredPermission(String tenantId, String userId, String actionCode);
 
         /**
+         * 校验发起/绑定该受控动作的 Agent 或流程契约是否授权执行本次动作与目标写端点（Wave 1 G1）。
+         * <p>
+         * 默认按实例已发布流程定义及冻结依赖白名单核验；未通过时严格零写入。
+         */
+        default boolean isAgentAuthorizedForAction(String tenantId, UUID instanceId, String actionCode, String endpointCode) {
+            return true;
+        }
+
+        /**
          * 查询目标业务对象当前最新版本号（用于本地预检；返回 null 表示跳过本地版本比对，仅由远端 CAS 校验）。
          */
         String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId);
@@ -111,16 +128,18 @@ public class ControlledActionExecutionGuard {
 
     /**
      * 执行前复核、签发一次性凭据并向集成中心发起受控写调用。
+     * <p>
+     * 严禁在数据库长事务内发起外部 HTTP 调用：执行意图（{@code EXECUTING}）须在调用前独立事务提交，
+     * 本方法仅做短读写复核并在事务外调用外部集成中心。
      *
      * @param command 执行命令
      * @return 外部集成中心调用响应
      */
-    @Transactional(rollbackFor = Exception.class)
     public IntegrationInvokeResponse verifyAndInvoke(InvokeCommand command) {
         if (command == null || command.actionId() == null) {
             throw new BusinessException(400, "受控动作 ID 不能为空");
         }
-        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(command.actionId());
+        WfControlledActionEntity action = actionMapper.selectById(command.actionId());
         if (action == null) {
             throw new BusinessException(404, "受控动作记录不存在");
         }
@@ -143,6 +162,12 @@ public class ControlledActionExecutionGuard {
         if (!verifier.hasRequiredPermission(action.getTenantId(), command.requesterId(), action.getActionCode())) {
             markPrecheckFailed(action.getId(), "发起人执行权限已被撤销");
             throw new BusinessException(403, "发起人已不具备该受控动作的执行权限，已拒绝执行外部写入");
+        }
+
+        if (!verifier.isAgentAuthorizedForAction(
+                action.getTenantId(), action.getInstanceId(), action.getActionCode(), action.getEndpointCode())) {
+            markPrecheckFailed(action.getId(), "Agent 或流程契约未授权执行该受控写动作");
+            throw new BusinessException(403, "当前 Agent 或流程契约未授权执行该受控写动作，已拒绝执行外部写入");
         }
 
         String expectedVersion = command.expectedVersionOverride() != null && !command.expectedVersionOverride().isBlank()
@@ -205,7 +230,9 @@ public class ControlledActionExecutionGuard {
     private void markPrecheckFailed(UUID actionId, String reason) {
         actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                 .eq(WfControlledActionEntity::getId, actionId)
-                .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.APPROVED.name())
+                .in(WfControlledActionEntity::getStatus, List.of(
+                        ControlledActionStatus.APPROVED.name(),
+                        ControlledActionStatus.EXECUTING.name()))
                 .set(WfControlledActionEntity::getStatus, ControlledActionStatus.PRECHECK_FAILED.name())
                 .set(WfControlledActionEntity::getExternalMessage, reason)
                 .set(WfControlledActionEntity::getUpdatedAt, OffsetDateTime.now()));

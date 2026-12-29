@@ -331,3 +331,73 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_trace_receipt (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_trace_receipt_trace
     ON platform_admin.agent_trace_receipt (tenant_id, trace_id);
+
+-- Wave 1 G2：补齐受控外部动作执行与回写恢复巡检任务调度种子
+INSERT INTO job_center.job_info
+    (id, tenant_id, org_id, owner_user_id, job_code, job_name, job_group, executor_type, service_name, handler_name,
+     job_param, schedule_type, schedule_conf, route_strategy, block_strategy, misfire_strategy,
+     timeout_seconds, retry_count, alarm_user_ids, status, next_trigger_time, remark, created_by, updated_by)
+VALUES
+    ('50000000-0000-0000-0000-000000000003',
+     'default',
+     '30000000-0000-0000-0000-000000000001',
+     '10000000-0000-0000-0000-000000000001',
+     'workflow_controlled_action_recovery',
+     '受控外部动作执行与回写恢复巡检',
+     'workflow',
+     'BEAN',
+     'cudx-workflow-service',
+     'workflowControlledActionRecoveryJob',
+     '{"batchSize":20}',
+     'CRON',
+     '0/30 * * * * ?',
+     'FAILOVER',
+     'DISCARD_LATER',
+     'IGNORE',
+     60,
+     0,
+     '10000000-0000-0000-0000-000000000001',
+     1,
+     NOW() + INTERVAL '1 minute',
+     '每 30 秒巡检已审批待执行受控动作、租约过期/回调丢失的外部核对、待回写 Outbox 与已回写待续跑流程',
+     'system',
+     'system')
+ON CONFLICT (id) DO NOTHING;
+
+-- Wave 1 G1/G2 复查加固：补齐受控动作专属权限种子与试点业务单据状态回写表
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, external_url, icon, visible, status, sort_order)
+VALUES
+    ('wf:action:execute', '执行受控动作', 'BUTTON', 'menu:workflow:start', '', '', 'INTERNAL', '', '', TRUE, 'ACTIVE', 4522)
+ON CONFLICT (perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+VALUES
+    ('default', 'ADMIN',     'wf:action:execute'),
+    ('default', 'DEVELOPER', 'wf:action:execute')
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+UPDATE system_admin.sys_permission
+SET i18n_names = COALESCE(i18n_names, '{}'::jsonb) || jsonb_build_object('en-US', 'Execute Controlled Action')
+WHERE perm_code = 'wf:action:execute'
+  AND NOT (COALESCE(i18n_names, '{}'::jsonb) ? 'en-US');
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_biz_document_status (
+    id                       UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id                VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id                   UUID,
+    biz_object_type          VARCHAR(64) NOT NULL DEFAULT 'ORDER',
+    biz_object_id            VARCHAR(128) NOT NULL,
+    biz_object_version       VARCHAR(64) NOT NULL DEFAULT '',
+    business_status          VARCHAR(64) NOT NULL DEFAULT 'CONFIRMED_EFFECTIVE',
+    last_instance_id         UUID,
+    last_action_id           UUID        NOT NULL,
+    last_action_code         VARCHAR(128) NOT NULL DEFAULT '',
+    last_external_receipt_id VARCHAR(128) NOT NULL DEFAULT '',
+    payload_snapshot         JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_biz_document_status_obj
+    ON workflow_center.wf_biz_document_status (tenant_id, biz_object_type, biz_object_id);

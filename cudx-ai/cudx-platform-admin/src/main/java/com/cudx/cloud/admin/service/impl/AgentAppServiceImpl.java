@@ -449,6 +449,27 @@ public class AgentAppServiceImpl implements AgentAppService {
         return toRuntimeConfig(app, version);
     }
 
+    /** 内部接口：按租户、应用 ID 与不可变历史版本 ID 解析运行期配置快照（不受后续发布或草稿修改影响）。 */
+    @Override
+    public AgentAppRuntimeConfig resolveRuntimeConfigByVersion(UUID appId, UUID versionId, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.badRequest("租户标识不能为空");
+        }
+        if (versionId == null) {
+            return resolveRuntimeConfig(appId, tenantId, false);
+        }
+        AgentAppEntity app = requireApp(appId, tenantId.trim());
+        assertCallerCanAccessApp(app, false);
+        AgentAppVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<AgentAppVersionEntity>()
+                .eq(AgentAppVersionEntity::getId, versionId)
+                .eq(AgentAppVersionEntity::getAppId, appId)
+                .eq(AgentAppVersionEntity::getTenantId, tenantId.trim()));
+        if (version == null) {
+            throw BusinessException.notFound("指定的 Agent 历史版本不存在或不属于该应用");
+        }
+        return toRuntimeConfig(app, version);
+    }
+
     /** 内部接口：按租户与应用编码解析已发布版本的运行期配置快照（存在用户上下文时校验访问权限）。 */
     @Override
     public AgentAppRuntimeConfig resolveRuntimeConfigByCode(String appCode, String tenantId) {

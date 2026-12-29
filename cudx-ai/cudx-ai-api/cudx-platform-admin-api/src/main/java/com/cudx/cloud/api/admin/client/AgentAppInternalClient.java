@@ -31,6 +31,19 @@ public interface AgentAppInternalClient {
                                               @RequestParam(value = "useDraft", required = false) Boolean useDraft);
 
     /**
+     * 按租户、Agent 应用 ID 与不可变历史版本 ID 获取冻结的运行期配置（用于试点在途续跑与回退）。
+     *
+     * @param appId     Agent 应用 ID
+     * @param versionId 不可变 Agent 版本 ID
+     * @param tenantId  租户标识
+     * @return 指定历史版本的运行期配置
+     */
+    @GetExchange("/{appId}/versions/{versionId}/runtime")
+    R<AgentAppRuntimeConfig> getRuntimeConfigByVersion(@PathVariable("appId") UUID appId,
+                                                       @PathVariable("versionId") UUID versionId,
+                                                       @RequestParam("tenantId") String tenantId);
+
+    /**
      * 按租户与应用编码获取其最新已发布的运行期配置。
      *
      * @param appCode  Agent 应用唯一编码

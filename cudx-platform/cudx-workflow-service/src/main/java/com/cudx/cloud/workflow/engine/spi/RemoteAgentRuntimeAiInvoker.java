@@ -12,6 +12,8 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import lombok.extern.slf4j.Slf4j;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,6 +31,7 @@ import java.util.UUID;
 public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
 
     private static final String CALLER_WORKFLOW = "WORKFLOW";
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     private final WorkflowAiExecutionClient aiExecutionClient;
     private final WfInstanceMapper instanceMapper;
@@ -51,10 +54,13 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         this.definitionMapper = definitionMapper;
     }
 
-    /** 将工作流 SPI 命令转换为内部契约请求并委托远程 AI 执行引擎同步执行。 */
+    /** 将工作流 SPI 命令转换为内部契约请求并委托远程 AI 执行引擎同步执行（自动透传实例启动时冻结的发布包版本与模型快照）。 */
     @Override
     public WorkflowAiResult invoke(WorkflowAiCommand cmd) {
         CostAttribution attribution = resolveCostAttribution(cmd.instanceId());
+        UUID effectivePromptVersionId = cmd.promptVersionId() != null
+                ? cmd.promptVersionId()
+                : attribution.frozenPromptVersionId();
         WorkflowAiInvokeRequest req = new WorkflowAiInvokeRequest(
                 WorkflowAiInvokeMode.parseOrDefault(cmd.mode()),
                 cmd.tenantId(),
@@ -63,7 +69,7 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                 cmd.agentAppId(),
                 cmd.agentAppCode(),
                 cmd.promptCode(),
-                cmd.promptVersionId(),
+                effectivePromptVersionId,
                 cmd.skillName(),
                 cmd.systemPrompt(),
                 cmd.userPrompt(),
@@ -76,7 +82,10 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                 attribution.costOrgId(),
                 attribution.bizName(),
                 attribution.starterId(),
-                attribution.starterName()
+                attribution.starterName(),
+                attribution.releaseBundleId(),
+                attribution.agentAppVersionId(),
+                attribution.modelSnapshotId()
         );
         R<WorkflowAiInvokeResponse> resp = aiExecutionClient.invoke(req);
         if (resp == null || resp.code() != 0 || resp.data() == null) {
@@ -137,20 +146,33 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         return list;
     }
 
-    private record CostAttribution(UUID costOrgId, String bizName, String starterId, String starterName) {}
+    private record CostAttribution(
+            UUID costOrgId,
+            String bizName,
+            String starterId,
+            String starterName,
+            UUID releaseBundleId,
+            UUID agentAppVersionId,
+            UUID modelSnapshotId,
+            UUID frozenPromptVersionId
+    ) {
+        static final CostAttribution EMPTY = new CostAttribution(null, "", null, null, null, null, null, null);
+    }
 
     /**
-     * 解析工作流实例的 AI 成本归属：优先取流程定义配置的 {@code cost_org_id}，留空时回退实例发起组织。
+     * 解析工作流实例的 AI 成本归属与启动时冻结的发布依赖快照（Wave 1 G3）：
+     * 优先取流程定义配置的 {@code cost_org_id}，并读取 {@code frozen_dependencies} 中的
+     * {@code bundleId} / {@code agentAppVersionId} / {@code modelSnapshotId} / {@code promptVersionId}。
      */
     private CostAttribution resolveCostAttribution(String instanceIdStr) {
         if (instanceIdStr == null || instanceIdStr.isBlank() || instanceMapper == null) {
-            return new CostAttribution(null, "", null, null);
+            return CostAttribution.EMPTY;
         }
         try {
             UUID instanceId = UUID.fromString(instanceIdStr.trim());
             WfInstanceEntity instance = instanceMapper.selectById(instanceId);
             if (instance == null) {
-                return new CostAttribution(null, "", null, null);
+                return CostAttribution.EMPTY;
             }
             UUID costOrgId = instance.getOrgId();
             if (definitionMapper != null && instance.getDefinitionId() != null) {
@@ -161,10 +183,50 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
             }
             String bizName = (instance.getFlowName() != null ? instance.getFlowName() : "")
                     + (instance.getTitle() != null && !instance.getTitle().isBlank() ? " - " + instance.getTitle() : "");
-            return new CostAttribution(costOrgId, bizName.trim(), instance.getStarterId(), instance.getStarterName());
+            Map<String, Object> frozen = parseFrozenDependencies(instance.getFrozenDependencies());
+            UUID releaseBundleId = parseUuid(frozen.get("releaseBundleId"));
+            if (releaseBundleId == null) {
+                releaseBundleId = parseUuid(frozen.get("bundleId"));
+            }
+            UUID agentAppVersionId = parseUuid(frozen.get("agentAppVersionId"));
+            UUID modelSnapshotId = parseUuid(frozen.get("modelSnapshotId"));
+            UUID frozenPromptVersionId = parseUuid(frozen.get("promptVersionId"));
+            return new CostAttribution(
+                    costOrgId,
+                    bizName.trim(),
+                    instance.getStarterId(),
+                    instance.getStarterName(),
+                    releaseBundleId,
+                    agentAppVersionId,
+                    modelSnapshotId,
+                    frozenPromptVersionId
+            );
         } catch (Exception ex) {
             log.warn("Failed to resolve workflow AI cost attribution for instance {}: {}", instanceIdStr, ex.getMessage());
-            return new CostAttribution(null, "", null, null);
+            return CostAttribution.EMPTY;
+        }
+    }
+
+    private Map<String, Object> parseFrozenDependencies(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, Object> parsed = JSON_MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {});
+            return parsed != null ? parsed : Map.of();
+        } catch (Exception ex) {
+            return Map.of();
+        }
+    }
+
+    private UUID parseUuid(Object raw) {
+        if (raw == null || String.valueOf(raw).isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(String.valueOf(raw).trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 }

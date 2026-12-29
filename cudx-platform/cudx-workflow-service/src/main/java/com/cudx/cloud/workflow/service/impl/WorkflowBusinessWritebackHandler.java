@@ -1,0 +1,185 @@
+package com.cudx.cloud.workflow.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.entity.WfBizDocumentStatusEntity;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
+import com.cudx.cloud.workflow.mapper.WfBizDocumentStatusMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 试点受控动作默认本地业务回写处理器（Wave 1 G2）。
+ * <p>
+ * 在同事务防重账本保护下，同时完成两项原子业务回写：
+ * <ol>
+ *   <li>将外部确认生效的试点业务单据状态（如订单变更后的 {@code CONFIRMED_EFFECTIVE}、最新版本号、
+ *       {@code lastActionId} 与 {@code lastExternalReceiptId}）UPSERT 落盘至
+ *       {@code workflow_center.wf_biz_document_status} 业务单据状态表；</li>
+ *   <li>同步回写流程实例上下文 {@code variables.businessWriteback} 与业务单号 {@code biz_key}，
+ *       供后续通知、归档、对账节点直接消费。</li>
+ * </ol>
+ */
+@Slf4j
+@Component
+public class WorkflowBusinessWritebackHandler implements ControlledActionWritebackHandler {
+
+    private static final String DEFAULT_BIZ_OBJECT_TYPE = "ORDER";
+    private static final String STATUS_CONFIRMED_EFFECTIVE = "CONFIRMED_EFFECTIVE";
+
+    private final WfInstanceMapper instanceMapper;
+    private final WfBizDocumentStatusMapper bizDocumentStatusMapper;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 兼容双参构造（单测未装配单据状态表时使用）。
+     */
+    public WorkflowBusinessWritebackHandler(WfInstanceMapper instanceMapper, ObjectMapper objectMapper) {
+        this(instanceMapper, null, objectMapper);
+    }
+
+    /**
+     * 构造本地业务回写处理器。
+     *
+     * @param instanceMapper          流程实例 Mapper
+     * @param bizDocumentStatusMapper 试点业务单据状态表 Mapper
+     * @param objectMapper            JSON 序列化器
+     */
+    @Autowired
+    public WorkflowBusinessWritebackHandler(
+            WfInstanceMapper instanceMapper,
+            @Autowired(required = false) WfBizDocumentStatusMapper bizDocumentStatusMapper,
+            ObjectMapper objectMapper
+    ) {
+        this.instanceMapper = instanceMapper;
+        this.bizDocumentStatusMapper = bizDocumentStatusMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public Map<String, Object> applyBusinessWriteback(WfControlledActionEntity action, WfOutboxEventEntity event) {
+        OffsetDateTime now = OffsetDateTime.now();
+        String bizObjectId = action.getBizObjectId() != null && !action.getBizObjectId().isBlank()
+                ? action.getBizObjectId().trim()
+                : action.getId().toString();
+        String bizObjectType = resolveBizObjectType(action.getActionCode());
+
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("actionId", action.getId().toString());
+        record.put("actionCode", safe(action.getActionCode()));
+        record.put("bizObjectType", bizObjectType);
+        record.put("bizObjectId", bizObjectId);
+        record.put("bizObjectVersion", safe(action.getBizObjectVersion()));
+        record.put("externalReceiptId", safe(action.getExternalReceiptId()));
+        record.put("businessStatus", STATUS_CONFIRMED_EFFECTIVE);
+        record.put("writebackAt", now.toString());
+
+        // 1. 同事务原子回写试点业务单据状态表 wf_biz_document_status
+        if (bizDocumentStatusMapper != null) {
+            WfBizDocumentStatusEntity doc = new WfBizDocumentStatusEntity();
+            doc.setId(UuidV7Util.nextId());
+            doc.setTenantId(action.getTenantId() != null && !action.getTenantId().isBlank()
+                    ? action.getTenantId() : "default");
+            doc.setOrgId(action.getOrgId());
+            doc.setBizObjectType(bizObjectType);
+            doc.setBizObjectId(bizObjectId);
+            doc.setBizObjectVersion(safe(action.getBizObjectVersion()));
+            doc.setBusinessStatus(STATUS_CONFIRMED_EFFECTIVE);
+            doc.setLastInstanceId(action.getInstanceId());
+            doc.setLastActionId(action.getId());
+            doc.setLastActionCode(safe(action.getActionCode()));
+            doc.setLastExternalReceiptId(safe(action.getExternalReceiptId()));
+            doc.setPayloadSnapshot(writeJsonSafe(record));
+            doc.setCreatedAt(now);
+            doc.setUpdatedAt(now);
+            bizDocumentStatusMapper.upsertDocumentStatus(doc);
+        }
+
+        // 2. 同步回写流程实例业务变量与 biz_key
+        if (action.getInstanceId() != null) {
+            WfInstanceEntity instance = instanceMapper.selectById(action.getInstanceId());
+            if (instance != null) {
+                Map<String, Object> vars = parseJsonMap(instance.getVariables());
+                Map<String, Object> writebacks = extractMap(vars.get("businessWriteback"));
+                writebacks.put(bizObjectId, record);
+                vars.put("businessWriteback", writebacks);
+                vars.put("lastExternalReceiptId", safe(action.getExternalReceiptId()));
+                vars.put("lastBusinessWritebackStatus", STATUS_CONFIRMED_EFFECTIVE);
+
+                LambdaUpdateWrapper<WfInstanceEntity> update = new LambdaUpdateWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getId, instance.getId())
+                        .set(WfInstanceEntity::getVariables, writeJsonSafe(vars),
+                                "typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler")
+                        .set(WfInstanceEntity::getUpdatedAt, now);
+                if (instance.getBizKey() == null || instance.getBizKey().isBlank()) {
+                    update.set(WfInstanceEntity::getBizKey, bizObjectId);
+                }
+                instanceMapper.update(update);
+            }
+        }
+        return record;
+    }
+
+    private String resolveBizObjectType(String actionCode) {
+        if (actionCode == null || actionCode.isBlank()) {
+            return DEFAULT_BIZ_OBJECT_TYPE;
+        }
+        String normalized = actionCode.trim();
+        int sep = normalized.indexOf('.');
+        if (sep > 0) {
+            return normalized.substring(0, sep).toUpperCase();
+        }
+        int colon = normalized.indexOf(':');
+        if (colon > 0) {
+            return normalized.substring(0, colon).toUpperCase();
+        }
+        return DEFAULT_BIZ_OBJECT_TYPE;
+    }
+
+    private Map<String, Object> extractMap(Object raw) {
+        if (raw instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    copy.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+            return copy;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    private Map<String, Object> parseJsonMap(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
+            return parsed != null ? parsed : new LinkedHashMap<>();
+        } catch (Exception ex) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private String writeJsonSafe(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return "{}";
+        }
+    }
+
+    private String safe(String val) {
+        return val != null ? val : "";
+    }
+}

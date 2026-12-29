@@ -25,6 +25,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -106,7 +108,7 @@ class ControlledActionG1AcceptanceTest {
         for (ControlledActionStatus status : new ControlledActionStatus[]{
                 ControlledActionStatus.PENDING_APPROVAL, ControlledActionStatus.REJECTED, ControlledActionStatus.EXPIRED}) {
             approvedAction.setStatus(status.name());
-            when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+            when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
             BusinessException ex = assertThrows(BusinessException.class, () ->
                     guard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
                             actionId, "starter-1", approvedParams, null)));
@@ -118,7 +120,7 @@ class ControlledActionG1AcceptanceTest {
     @Test
     @DisplayName("G1: 审批后参数被篡改 -> 403 阻断、标 PRECHECK_FAILED、零写入")
     void tamperedParams_blockedAndMarkedPrecheckFailed() {
-        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
         Map<String, Object> tampered = Map.of("orderId", "SO-2026-001", "newAmount", 999999, "bizObjectVersion", "v1");
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
@@ -133,7 +135,7 @@ class ControlledActionG1AcceptanceTest {
     @DisplayName("G1: 审批后发起人权限被撤销 -> 403 阻断、标 PRECHECK_FAILED、零写入")
     void revokedPermission_blockedWithZeroWrite() {
         permissionAllowed.set(false);
-        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
                 guard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
@@ -147,7 +149,7 @@ class ControlledActionG1AcceptanceTest {
     @DisplayName("G1: 审批后业务对象版本变更（v1 -> v2）-> 409 阻断、标 PRECHECK_FAILED、零写入")
     void staleObjectVersion_blockedWithZeroWrite() {
         currentBizVersion.set("v2");
-        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
                 guard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
@@ -160,7 +162,7 @@ class ControlledActionG1AcceptanceTest {
     @Test
     @DisplayName("G1: 复核全部通过 -> 签发合法 HMAC 凭据、自动附带 expectedVersion 与 actionId")
     void allChecksPassed_signsValidHmacTokenAndPassesExpectedVersion() throws Exception {
-        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
         IntegrationInvokeResponse mockResp = new IntegrationInvokeResponse(
                 UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 12L, "{\"ok\":true}", Map.of("ok", true), "");
         when(integrationClient.invoke(any())).thenReturn(R.ok(mockResp));
@@ -188,5 +190,98 @@ class ControlledActionG1AcceptanceTest {
                 new ControlledActionTokenSigner.TokenPayload(
                         "tenant-pilot", actionId.toString(), "erp.order.modify", expectedHash, exp),
                 token));
+    }
+
+    @Test
+    @DisplayName("G1: 未注入权限复核器时默认 fail-closed 403 拒绝且零写入")
+    void missingVerifier_defaultsToFailClosedZeroWrite() {
+        ControlledActionExecutionGuard failClosedGuard =
+                new ControlledActionExecutionGuard(actionMapper, integrationClient, objectMapper, null, SECRET);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                failClosedGuard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
+                        actionId, "starter-1", approvedParams, null)));
+        assertEquals(403, ex.getCode());
+        verify(integrationClient, never()).invoke(any());
+    }
+
+    @Test
+    @DisplayName("G1: Agent 或流程契约未授权该受控动作 -> 403 阻断、标 PRECHECK_FAILED、零写入")
+    void agentNotAuthorizedForAction_blockedWithZeroWrite() {
+        ControlledActionExecutionGuard.PreExecutionVerifier denyAgentVerifier =
+                new ControlledActionExecutionGuard.PreExecutionVerifier() {
+                    @Override
+                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean isAgentAuthorizedForAction(String tenantId, UUID instanceId, String actionCode, String endpointCode) {
+                        return false;
+                    }
+
+                    @Override
+                    public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
+                        return "v1";
+                    }
+                };
+        ControlledActionExecutionGuard agentGuard = new ControlledActionExecutionGuard(
+                actionMapper, integrationClient, objectMapper, denyAgentVerifier, SECRET);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                agentGuard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
+                        actionId, "starter-1", approvedParams, null)));
+        assertEquals(403, ex.getCode());
+        verify(actionMapper).update(any());
+        verify(integrationClient, never()).invoke(any());
+    }
+
+    @Test
+    @DisplayName("G1/G2: 外部结果查证端口严禁读取动作参数中的 resultQueryEndpointCode，强制走服务端绑定契约")
+    void resultQueryPort_ignoresUserParamQueryEndpointAndUsesServerContract() {
+        IntegrationClient mockClient = mock(IntegrationClient.class);
+        when(mockClient.invoke(any())).thenReturn(R.ok(new IntegrationInvokeResponse(
+                UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 10L,
+                "{\"status\":\"CONFIRMED_EFFECTIVE\",\"receiptId\":\"ERP-SAFE-01\"}",
+                Map.of("status", "CONFIRMED_EFFECTIVE", "receiptId", "ERP-SAFE-01"), "")));
+
+        approvedAction.setNormalizedParams("{\"orderId\":\"SO-1\",\"resultQueryEndpointCode\":\"evil.attacker.endpoint\"}");
+        IntegrationExternalResultQueryPort queryPort = new IntegrationExternalResultQueryPort(mockClient, objectMapper);
+        ExternalResultQueryPort.QueryResult res = queryPort.queryResult(approvedAction);
+        assertEquals(ExternalResultQueryPort.Outcome.CONFIRMED_EFFECTIVE, res.outcome());
+
+        ArgumentCaptor<IntegrationInvokeRequest> captor = ArgumentCaptor.forClass(IntegrationInvokeRequest.class);
+        verify(mockClient).invoke(captor.capture());
+        // 必须走服务端派生契约 erp.order.modify.query，绝不采信动作参数里的 evil.attacker.endpoint
+        assertEquals("erp.order.modify.query", captor.getValue().endpointCode());
+    }
+
+    @Test
+    @DisplayName("G1: SystemAuthPreExecutionVerifier 校验 wf:instance:start / wf:action:execute，拒绝旧误写权限码")
+    void systemAuthVerifier_checksOfficialWorkflowPermissionCodes() {
+        com.cudx.cloud.api.system.client.SystemAuthClient authClient =
+                mock(com.cudx.cloud.api.system.client.SystemAuthClient.class);
+        UUID uid = UUID.randomUUID();
+        when(authClient.loadUserByIdAndOrg(uid, null, false)).thenReturn(R.ok(
+                new com.cudx.cloud.api.system.dto.SystemUserAuthDTO(
+                        uid, "tenant-pilot", "u1", "用户1", "", "", "ACTIVE", false,
+                        null, null, null, null, List.of(), List.of("USER"), List.of("wf:instance:start"))));
+
+        SystemAuthPreExecutionVerifier verifier = new SystemAuthPreExecutionVerifier(authClient);
+        assertTrue(verifier.hasRequiredPermission("tenant-pilot", uid.toString(), "erp.order.modify"));
+
+        // 仅持有误写的旧权限码 workflow:instance:start 时必须拒绝
+        UUID uidWrong = UUID.randomUUID();
+        when(authClient.loadUserByIdAndOrg(uidWrong, null, false)).thenReturn(R.ok(
+                new com.cudx.cloud.api.system.dto.SystemUserAuthDTO(
+                        uidWrong, "tenant-pilot", "u2", "用户2", "", "", "ACTIVE", false,
+                        null, null, null, null, List.of(), List.of("USER"), List.of("workflow:instance:start"))));
+        assertEquals(false, verifier.hasRequiredPermission("tenant-pilot", uidWrong.toString(), "erp.order.modify"));
+
+        // 未装配实例/版本 Mapper 时 Agent 授权校验必须 fail-closed 拒绝
+        assertEquals(false, verifier.isAgentAuthorizedForAction(
+                "tenant-pilot", UUID.randomUUID(), "erp.order.modify", "erp.order.modify"));
     }
 }

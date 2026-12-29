@@ -277,9 +277,22 @@ public class WorkflowTaskActionSupport {
         }
 
         if (nodeCompleted) {
+            if (task.getActionId() != null) {
+                // 绑定受控外部动作的审批节点：审批通过后严禁提前推进下游或完结流程，
+                // 必须挂起为 WAITING_ACTION，待外部写入确认生效且本地回写完成后由动作协调器续跑
+                if (transitionNodeToWaitingAction(task.getNodeExecutionId(), now)) {
+                    markControlledActionApprovedIfBound(task, user, now);
+                    if (currentNode != null) {
+                        triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
+                                new TaskListenerInput(task.getId(), user, comment));
+                    }
+                    workflowEngine.refreshWaitingStateForControlledAction(instance);
+                    return instanceMapper.selectById(instance.getId());
+                }
+                return instanceMapper.selectById(instance.getId());
+            }
             // 仅当原子抢占节点执行完结权成功后，才触发节点完成监听器并推进下游，防止并发审批重复推进
             if (finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now)) {
-                markControlledActionApprovedIfBound(task, user, now);
                 if (currentNode != null) {
                     triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
                             new TaskListenerInput(task.getId(), user, comment));
@@ -614,6 +627,8 @@ public class WorkflowTaskActionSupport {
         copy.setSequenceOrder(spec.sequenceOrder());
         copy.setStatus(spec.status());
         copy.setComment("");
+        copy.setActionId(origin.getActionId());
+        copy.setRemindAt(origin.getRemindAt());
         copy.setDueAt(origin.getDueAt());
         copy.setCreatedAt(spec.now());
         return copy;
@@ -691,6 +706,18 @@ public class WorkflowTaskActionSupport {
         }
     }
 
+    private boolean transitionNodeToWaitingAction(UUID nodeExecutionId, OffsetDateTime now) {
+        if (nodeExecutionId == null) {
+            return true;
+        }
+        return nodeExecutionMapper.update(
+                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
+                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING"))
+                        .set(WfNodeExecutionEntity::getStatus, "WAITING_ACTION")
+        ) > 0;
+    }
+
     private boolean finishNodeExecution(UUID nodeExecutionId, String status, OffsetDateTime now) {
         if (nodeExecutionId == null) {
             return true;
@@ -711,7 +738,7 @@ public class WorkflowTaskActionSupport {
     private void cancelOtherActiveExecutions(UUID instanceId, UUID excludeExecutionId, OffsetDateTime now) {
         LambdaUpdateWrapper<WfNodeExecutionEntity> wrapper = new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                 .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN"))
+                .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN", "WAITING_ACTION"))
                 .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
                 .set(WfNodeExecutionEntity::getFinishedAt, now);
         if (excludeExecutionId != null) {

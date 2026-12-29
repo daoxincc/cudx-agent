@@ -1,19 +1,27 @@
 package com.cudx.cloud.workflow.engine.spi;
 
 import com.cudx.cloud.api.workflow.ai.WorkflowAiExecutionClient;
+import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.service.registry.ImportHttpServices;
 
 /**
  * 工作流 AI 能力 SPI 默认装配配置类。
  * <p>
- * 通过 {@code @Configuration} + {@link ConditionalOnMissingBean} 延迟在组件扫描完成后装配默认远程实现，
- * 避免直接在 {@code @Component} 上标注条件注解导致条件误判，同时保证未来插件化 SPI 实现可无感覆盖。
+ * 显式将 {@link WorkflowAiExecutionClient} 与 {@link WorkflowReleaseBundleClient} 注册至 {@code internal-services} 分组，
+ * 复用 {@code cudx-common} 的负载均衡、用户上下文透传与内部 HMAC 签名拦截器；
+ * 通过 {@code @Configuration} + {@link ConditionalOnMissingBean} 延迟装配默认远程实现，
+ * 保证未来插件化 SPI 实现可无感覆盖。
  */
 @Configuration
+@ImportHttpServices(
+        group = "internal-services",
+        types = {WorkflowAiExecutionClient.class, WorkflowReleaseBundleClient.class}
+)
 public class WorkflowAiSpiConfiguration {
 
     /**

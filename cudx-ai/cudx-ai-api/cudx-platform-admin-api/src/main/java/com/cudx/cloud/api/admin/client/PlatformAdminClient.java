@@ -45,4 +45,15 @@ public interface PlatformAdminClient {
     @GetExchange("/runtime/default-by-type")
     R<ModelRuntimeConfig> getDefaultRuntimeConfigByType(@RequestParam("modelType") String modelType,
                                                         @RequestParam("tenantId") String tenantId);
+
+    /**
+     * 按不可变模型配置快照 ID 与租户标识获取历史冻结的运行时配置（含解密后凭据，仅限内网运行时调用）。
+     *
+     * @param snapshotId 模型配置快照 ID
+     * @param tenantId   租户标识
+     * @return 历史不可变模型运行时配置
+     */
+    @GetExchange("/snapshots/{snapshotId}/runtime")
+    R<ModelRuntimeConfig> getRuntimeConfigBySnapshot(@PathVariable("snapshotId") UUID snapshotId,
+                                                     @RequestParam("tenantId") String tenantId);
 }

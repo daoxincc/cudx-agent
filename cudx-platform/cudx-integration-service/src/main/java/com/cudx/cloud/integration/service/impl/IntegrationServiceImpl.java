@@ -660,7 +660,12 @@ public class IntegrationServiceImpl implements IntegrationService {
         entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? clampTimeoutMs(req.timeoutMs(), 0) : 0);
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setStatus(normalizeStatus(req.status()));
-        entity.setControlledWriteAction(Boolean.TRUE.equals(req.controlledWriteAction()));
+        // 未显式传值时：更新已有端点保留原保护标志，新建端点默认 false，防止普通编辑意外解除受控写保护
+        if (req.controlledWriteAction() != null) {
+            entity.setControlledWriteAction(req.controlledWriteAction());
+        } else if (entity.getControlledWriteAction() == null) {
+            entity.setControlledWriteAction(false);
+        }
     }
 
     /**

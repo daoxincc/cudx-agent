@@ -4,6 +4,10 @@ import com.cudx.cloud.api.integration.client.IntegrationClient;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+import com.cudx.cloud.api.workflow.ai.WorkflowActiveBundleSnapshot;
+import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
+import com.cudx.cloud.api.workflow.ai.WorkflowTraceReceiptPatchRequest;
+import com.cudx.cloud.api.workflow.ai.WorkflowTraceStartRequest;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.common.api.R;
@@ -12,11 +16,16 @@ import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
+import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
+import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
+import com.cudx.cloud.workflow.engine.executor.ApprovalNodeExecutor;
 import com.cudx.cloud.workflow.engine.executor.EndNodeExecutor;
 import com.cudx.cloud.workflow.engine.executor.StartNodeExecutor;
 import com.cudx.cloud.workflow.entity.WfActionWritebackLedgerEntity;
@@ -26,8 +35,10 @@ import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
+import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
 import com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper;
+import com.cudx.cloud.workflow.mapper.WfBizDocumentStatusMapper;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
@@ -37,11 +48,13 @@ import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import com.cudx.cloud.workflow.service.impl.ControlledActionExecutionGuard;
 import com.cudx.cloud.workflow.service.impl.ExternalResultQueryPort;
+import com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler;
 import com.cudx.cloud.workflow.service.impl.WorkflowCcSupport;
 import com.cudx.cloud.workflow.service.impl.WorkflowControlledActionCoordinator;
 import com.cudx.cloud.workflow.service.impl.WorkflowDetailViewSupport;
 import com.cudx.cloud.workflow.service.impl.WorkflowRuntimeServiceImpl;
 import com.cudx.cloud.workflow.service.impl.WorkflowTaskActionSupport;
+import com.cudx.cloud.api.notify.NoticeSender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -52,6 +65,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -62,10 +76,15 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -99,6 +118,8 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     @Autowired
     private WfDefinitionMapper definitionMapper;
     @Autowired
+    private PlatformTransactionManager transactionManager;
+    @Autowired
     private WfDefinitionVersionMapper versionMapper;
     @Autowired
     private WfInstanceMapper instanceMapper;
@@ -112,6 +133,8 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     private WfOutboxEventMapper outboxMapper;
     @Autowired
     private WfActionWritebackLedgerMapper ledgerMapper;
+    @Autowired
+    private WfBizDocumentStatusMapper bizDocumentStatusMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -248,6 +271,32 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                     updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
                 );
 
+                CREATE TABLE IF NOT EXISTS workflow_center.wf_task (
+                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id            UUID,
+                    instance_id       UUID         NOT NULL,
+                    node_execution_id UUID         NOT NULL,
+                    action_id         UUID,
+                    flow_name         VARCHAR(128) NOT NULL DEFAULT '',
+                    instance_title    VARCHAR(255) NOT NULL DEFAULT '',
+                    starter_name      VARCHAR(128) NOT NULL DEFAULT '',
+                    node_id           VARCHAR(64)  NOT NULL,
+                    node_name         VARCHAR(128) NOT NULL DEFAULT '',
+                    assignee_id       VARCHAR(64)  NOT NULL,
+                    assignee_name     VARCHAR(128) NOT NULL DEFAULT '',
+                    approval_mode     VARCHAR(32)  NOT NULL DEFAULT 'ANY',
+                    sequence_order    INT          NOT NULL DEFAULT 0,
+                    status            VARCHAR(32)  NOT NULL DEFAULT 'PENDING',
+                    comment           TEXT,
+                    remind_at         TIMESTAMPTZ,
+                    due_at            TIMESTAMPTZ,
+                    timeout_action    VARCHAR(32),
+                    timeout_handled   BOOLEAN      NOT NULL DEFAULT FALSE,
+                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    handled_at        TIMESTAMPTZ
+                );
+
                 CREATE TABLE IF NOT EXISTS workflow_center.wf_outbox_event (
                     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
                     tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -280,6 +329,26 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
 
                 CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_writeback_ledger_dedup
                     ON workflow_center.wf_action_writeback_ledger (tenant_id, dedup_key);
+
+                CREATE TABLE IF NOT EXISTS workflow_center.wf_biz_document_status (
+                    id                       UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id                VARCHAR(64)  NOT NULL DEFAULT 'default',
+                    org_id                   UUID,
+                    biz_object_type          VARCHAR(64)  NOT NULL DEFAULT 'ORDER',
+                    biz_object_id            VARCHAR(128) NOT NULL,
+                    biz_object_version       VARCHAR(64)  NOT NULL DEFAULT '',
+                    business_status          VARCHAR(64)  NOT NULL DEFAULT 'CONFIRMED_EFFECTIVE',
+                    last_instance_id         UUID,
+                    last_action_id           UUID         NOT NULL,
+                    last_action_code         VARCHAR(128) NOT NULL DEFAULT '',
+                    last_external_receipt_id VARCHAR(128) NOT NULL DEFAULT '',
+                    payload_snapshot         JSONB        NOT NULL DEFAULT '{}'::jsonb,
+                    created_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+                    updated_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_biz_document_status_obj
+                    ON workflow_center.wf_biz_document_status (tenant_id, biz_object_type, biz_object_id);
                 """;
         try (Connection conn = DriverManager.getConnection(url, username, password);
              Statement stmt = conn.createStatement()) {
@@ -296,12 +365,12 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         WorkflowListenerDispatcher listenerDispatcher = mock(WorkflowListenerDispatcher.class);
         List<NodeExecutor> executors = List.of(new StartNodeExecutor(), new EndNodeExecutor());
         workflowEngine = new WorkflowEngine(executors, instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper);
-        WorkflowFormService formService = mock(WorkflowFormService.class);
-        when(formService.filterAndValidateForStart(any(), any(), any())).thenAnswer(inv -> inv.getArgument(2));
+        WorkflowFormService formService = new WorkflowFormService(objectMapper);
         runtimeService = new WorkflowRuntimeServiceImpl(
                 definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
                 workflowEngine, formService, objectMapper,
-                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class)
+                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
+                actionMapper, null
         );
     }
 
@@ -375,11 +444,25 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         ExternalResultQueryPort queryPort = action ->
                 ExternalResultQueryPort.QueryResult.confirmedEffective("ERP-RCPT-888", "ERP 已落账");
 
+        ControlledActionExecutionGuard.PreExecutionVerifier allowTestVerifier =
+                new ControlledActionExecutionGuard.PreExecutionVerifier() {
+                    @Override
+                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                        return true;
+                    }
+
+                    @Override
+                    public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
+                        return "v3";
+                    }
+                };
         ControlledActionExecutionGuard guard = new ControlledActionExecutionGuard(
-                actionMapper, faultyErpClient, objectMapper, null, SECRET);
+                actionMapper, faultyErpClient, objectMapper, allowTestVerifier, SECRET);
         WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
                 actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
-                workflowEngine, guard, queryPort, objectMapper);
+                workflowEngine, guard, queryPort,
+                new WorkflowBusinessWritebackHandler(instanceMapper, objectMapper),
+                transactionManager, objectMapper);
 
         // 1. Worker-A 认领执行 -> 遇 504 保持 EXECUTING，不提前结束实例
         assertTrue(coordinator.claimAndExecuteApproved(actionId, "worker-a"));
@@ -467,6 +550,280 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         WfInstanceEntity afterResume = instanceMapper.selectById(instId);
         assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), afterResume.getStatus());
         assertTrue(afterResume.getCurrentNodeIds().contains("appr1"));
+    }
+
+    @Test
+    @DisplayName("G2-4: 多线程真实并发提交同一 request_id 不触发 PostgreSQL 25P02 事务中止且仅创建 1 条实例")
+    void startInstance_trueConcurrentRequestId_noPg25P02Abort() throws Exception {
+        UUID defId = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START","label":"开始"},{"id":"end","type":"END","label":"结束"}],
+                 "edges":[{"source":"start","target":"end"}]}
+                """);
+        UUID orgA = UUID.randomUUID();
+        UserContext alice = new UserContext("u-alice", "alice", TENANT, Set.of("USER"), Set.of("*"),
+                false, orgA.toString(), "研发部", DataScopeType.SELF, Set.of());
+        StartInstanceRequest req = new StartInstanceRequest(
+                defId, "并发幂等订单变更", "SO-CONC-001", Map.of("amount", 888), "req-concurrent-001");
+
+        int threads = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch startGate = new CountDownLatch(1);
+        List<Future<UUID>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                UserContextHolder.set(alice);
+                try {
+                    ready.countDown();
+                    startGate.await();
+                    return runtimeService.startInstance(alice, req).getId();
+                } finally {
+                    UserContextHolder.clear();
+                }
+            }));
+        }
+        ready.await();
+        startGate.countDown();
+
+        UUID firstId = null;
+        for (Future<UUID> f : futures) {
+            UUID id = f.get();
+            assertNotNull(id);
+            if (firstId == null) {
+                firstId = id;
+            } else {
+                assertEquals(firstId, id);
+            }
+        }
+        pool.shutdownNow();
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM workflow_center.wf_instance WHERE tenant_id = ? AND request_id = ?",
+                Integer.class, TENANT, "req-concurrent-001");
+        assertEquals(1, count);
+    }
+
+    @Test
+    @DisplayName("G1/G2 端到端闭环: 正常发起 -> 审批通过真实挂起 WAITING_ACTION -> 事务外执行前 EXECUTING 已落盘 -> 业务回写 -> 流程完结")
+    void endToEnd_startApproveSuspendsWaitingAction_separateTxExecuting_writebackAndComplete() throws Exception {
+        WorkflowListenerDispatcher listenerDispatcher = mock(WorkflowListenerDispatcher.class);
+        when(listenerDispatcher.dispatch(any())).thenReturn(Map.of());
+        WorkflowParticipantResolver participantResolver = mock(WorkflowParticipantResolver.class);
+        when(participantResolver.resolve(any(), any(), any()))
+                .thenReturn(List.of(new WorkflowParticipantResolver.ResolvedParticipant("u-approver", "审批人")));
+        NoticeSender noticeSender = mock(NoticeSender.class);
+
+        ApprovalNodeExecutor approvalExecutor = new ApprovalNodeExecutor(
+                taskMapper, noticeSender, participantResolver, listenerDispatcher);
+        approvalExecutor.setControlledActionMapper(actionMapper);
+        WorkflowEngine fullEngine = new WorkflowEngine(
+                List.of(new StartNodeExecutor(), approvalExecutor, new EndNodeExecutor()),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper);
+        WorkflowFormService formService = new WorkflowFormService(objectMapper);
+
+        WorkflowTaskActionSupport taskActionSupport = new WorkflowTaskActionSupport(
+                versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                fullEngine, formService, participantResolver, listenerDispatcher, noticeSender, objectMapper);
+        taskActionSupport.setControlledActionMapper(actionMapper);
+        UUID activeBundleId = UUID.randomUUID();
+        UUID activeAgentVerId = UUID.randomUUID();
+        UUID activeModelSnapId = UUID.randomUUID();
+        AtomicReference<WorkflowTraceStartRequest> capturedTraceStart = new AtomicReference<>();
+        AtomicReference<WorkflowTraceReceiptPatchRequest> capturedTracePatch = new AtomicReference<>();
+        WorkflowReleaseBundleClient bundleClient = mock(WorkflowReleaseBundleClient.class);
+        when(bundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+                activeBundleId, "pilot_order_change", 1, UUID.randomUUID(), activeAgentVerId,
+                null, 1, UUID.randomUUID(), activeModelSnapId, "fp-active-v1")));
+        when(bundleClient.registerTraceStart(any())).thenAnswer(inv -> {
+            capturedTraceStart.set(inv.getArgument(0));
+            return R.ok();
+        });
+        when(bundleClient.patchTraceReceipt(any())).thenAnswer(inv -> {
+            capturedTracePatch.set(inv.getArgument(0));
+            return R.ok();
+        });
+
+        WorkflowRuntimeServiceImpl fullRuntime = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                fullEngine, formService, objectMapper,
+                mock(WorkflowDetailViewSupport.class), taskActionSupport, mock(WorkflowCcSupport.class),
+                actionMapper, bundleClient);
+
+        String graphJson = """
+                {"nodes":[
+                  {"id":"start","type":"START","label":"开始"},
+                  {"id":"appr1","type":"APPROVAL","label":"受控订单审批","config":{
+                    "approvalMode":"ANY",
+                    "approverType":"USERS",
+                    "approverIds":["u-approver"],
+                    "controlledActionCode":"erp.order.modify",
+                    "controlledEndpointCode":"erp.order.modify",
+                    "controlledActionVersion":"v1"
+                  }},
+                  {"id":"end","type":"END","label":"结束"}
+                ],"edges":[
+                  {"source":"start","target":"appr1"},
+                  {"source":"appr1","target":"end"}
+                ]}
+                """;
+        UUID defId = insertPublishedSimpleFlow(graphJson);
+        UUID orgId = UUID.randomUUID();
+        UserContext starter = new UserContext("u-starter", "starter", TENANT, Set.of("USER"), Set.of("*"),
+                false, orgId.toString(), "业务部", DataScopeType.ALL, Set.of());
+        UserContext approver = new UserContext("u-approver", "approver", TENANT, Set.of("USER"), Set.of("*"),
+                false, orgId.toString(), "业务部", DataScopeType.ALL, Set.of());
+        UserContext delegateApprover = new UserContext("u-delegate", "delegate", TENANT, Set.of("USER"), Set.of("*"),
+                false, orgId.toString(), "业务部", DataScopeType.ALL, Set.of());
+
+        // 1. 正常发起流程（即使请求体传了伪造 bundleId，服务端也必须强制锁定试点生效包并登记 Trace 启动）
+        UserContextHolder.set(starter);
+        WfInstanceEntity started = fullRuntime.startInstance(starter, new StartInstanceRequest(
+                defId, "订单金额变更", "SO-E2E-001", Map.of("orderId", "SO-E2E-001", "amount", 5200),
+                "req-e2e-001", Map.of("bundleId", UUID.randomUUID().toString())));
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), started.getStatus());
+        assertTrue(started.getFrozenDependencies().contains(activeBundleId.toString()));
+        assertTrue(started.getFrozenDependencies().contains(activeModelSnapId.toString()));
+        assertNotNull(capturedTraceStart.get());
+        assertEquals(activeBundleId, capturedTraceStart.get().bundleId());
+
+        List<WfTaskEntity> tasks = taskMapper.selectList(null);
+        assertEquals(1, tasks.size());
+        WfTaskEntity originTask = tasks.getFirst();
+        assertNotNull(originTask.getActionId());
+
+        // 2. P0·G1 转办场景：原始审批人转办给 u-delegate，复制任务必须保留 actionId，新审批人通过后进入 WAITING_ACTION！
+        UserContextHolder.set(approver);
+        taskActionSupport.transferTask(approver, originTask.getId(),
+                new TransferTaskRequest("u-delegate", "delegate", "请代理审批"));
+        List<WfTaskEntity> pendingAfterTransfer = taskMapper.selectList(null).stream()
+                .filter(t -> "PENDING".equals(t.getStatus())).toList();
+        assertEquals(1, pendingAfterTransfer.size());
+        WfTaskEntity transferredTask = pendingAfterTransfer.getFirst();
+        assertEquals(originTask.getActionId(), transferredTask.getActionId());
+
+        UserContextHolder.set(delegateApprover);
+        WfInstanceEntity afterApprove = taskActionSupport.handleTask(
+                delegateApprover, transferredTask.getId(), new HandleTaskRequest(TaskHandleAction.APPROVE, "同意变更", null));
+        assertEquals(WorkflowInstanceStatus.WAITING_ACTION.name(), afterApprove.getStatus());
+        assertEquals(ControlledActionStatus.APPROVED.name(), actionMapper.selectById(transferredTask.getActionId()).getStatus());
+        assertEquals("WAITING_ACTION", nodeExecutionMapper.selectById(transferredTask.getNodeExecutionId()).getStatus());
+
+        // 3. 验证三阶段拆离事务 + 业务终态校验：
+        // 3a) 先验证普通 2xx 含回执但无明确业务终态时，不会误判 CONFIRMED，而是转 ACCEPTED
+        AtomicReference<String> dbStatusDuringHttp = new AtomicReference<>();
+        IntegrationClient erpClient = mock(IntegrationClient.class);
+        when(erpClient.invoke(any(IntegrationInvokeRequest.class))).thenAnswer(inv -> {
+            String committedStatus = jdbcTemplate.queryForObject(
+                    "SELECT status FROM workflow_center.wf_controlled_action WHERE id = ?",
+                    String.class, transferredTask.getActionId());
+            dbStatusDuringHttp.set(committedStatus);
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 15L,
+                    "{\"receiptId\":\"ERP-E2E-RCPT-001\",\"status\":\"CONFIRMED_EFFECTIVE\"}",
+                    Map.of("receiptId", "ERP-E2E-RCPT-001", "status", "CONFIRMED_EFFECTIVE"), ""));
+        });
+
+        ControlledActionExecutionGuard.PreExecutionVerifier allowVerifier =
+                new ControlledActionExecutionGuard.PreExecutionVerifier() {
+                    @Override
+                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                        return true;
+                    }
+
+                    @Override
+                    public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
+                        return null;
+                    }
+                };
+        ControlledActionExecutionGuard guard = new ControlledActionExecutionGuard(
+                actionMapper, erpClient, objectMapper, allowVerifier, SECRET);
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                fullEngine, guard, ExternalResultQueryPort.DEFAULT_UNKNOWN,
+                new WorkflowBusinessWritebackHandler(instanceMapper, bizDocumentStatusMapper, objectMapper),
+                transactionManager, bundleClient, objectMapper);
+
+        assertTrue(coordinator.claimAndExecuteApproved(transferredTask.getActionId(), "worker-e2e"));
+        assertEquals(ControlledActionStatus.EXECUTING.name(), dbStatusDuringHttp.get());
+        assertEquals(ControlledActionStatus.CONFIRMED.name(), actionMapper.selectById(transferredTask.getActionId()).getStatus());
+        assertNotNull(capturedTracePatch.get());
+        assertEquals("ERP-E2E-RCPT-001", capturedTracePatch.get().externalReceiptId());
+
+        // 4. Outbox 执行本地业务回写（含试点业务单据状态表 wf_biz_document_status）并续跑流程至最终 COMPLETED
+        WfOutboxEventEntity outbox = outboxMapper.selectList(null).getFirst();
+        assertTrue(coordinator.processOutboxEvent(outbox.getId()));
+        WfInstanceEntity finalInst = instanceMapper.selectById(started.getId());
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), finalInst.getStatus());
+        assertTrue(finalInst.getVariables().contains("ERP-E2E-RCPT-001"));
+        assertTrue(finalInst.getVariables().contains("businessWriteback"));
+
+        String docStatus = jdbcTemplate.queryForObject(
+                "SELECT business_status FROM workflow_center.wf_biz_document_status WHERE tenant_id = ? AND biz_object_id = ?",
+                String.class, TENANT, "SO-E2E-001");
+        assertEquals("CONFIRMED_EFFECTIVE", docStatus);
+    }
+
+    @Test
+    @DisplayName("G2-6: 写接口普通 2xx 缺少业务终态转 ACCEPTED + 混合等待终止流程自动取消 APPROVED 动作且保护 EXECUTING 动作")
+    void plain2xxWithoutTerminalStatusTransitionsToAccepted_andMixedWaitTerminateCancelsApprovedAction() throws Exception {
+        UUID defId = insertPublishedSimpleFlow("""
+                {"nodes":[
+                  {"id":"start","type":"START","label":"开始"},
+                  {"id":"act1","type":"HTTP","label":"受控写入"},
+                  {"id":"end","type":"END","label":"结束"}
+                ],"edges":[
+                  {"source":"start","target":"act1"},
+                  {"source":"act1","target":"end"}
+                ]}
+                """);
+
+        // 场景 A：写接口返回普通 200 + receiptId 但无明确业务终态 -> 必须转 ACCEPTED 而非 CONFIRMED
+        UUID instA = insertWaitingActionInstance(defId, "act1", false);
+        UUID execA = insertNodeExecution(instA, "act1", "WAITING_ACTION");
+        Map<String, Object> paramsA = Map.of("orderId", "SO-2XX-01", "amount", 100);
+        UUID actionA = insertApprovedAction(instA, execA, paramsA);
+
+        IntegrationClient plain2xxClient = mock(IntegrationClient.class);
+        when(plain2xxClient.invoke(any(IntegrationInvokeRequest.class))).thenReturn(R.ok(
+                new IntegrationInvokeResponse(UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 10L,
+                        "{\"receiptId\":\"RCPT-NO-STATUS\"}", Map.of("receiptId", "RCPT-NO-STATUS"), "")));
+        ControlledActionExecutionGuard.PreExecutionVerifier allowAll = new ControlledActionExecutionGuard.PreExecutionVerifier() {
+            @Override
+            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                return true;
+            }
+
+            @Override
+            public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
+                return null;
+            }
+        };
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, new ControlledActionExecutionGuard(actionMapper, plain2xxClient, objectMapper, allowAll, SECRET),
+                ExternalResultQueryPort.DEFAULT_UNKNOWN,
+                new WorkflowBusinessWritebackHandler(instanceMapper, bizDocumentStatusMapper, objectMapper),
+                transactionManager, objectMapper);
+        assertTrue(coordinator.claimAndExecuteApproved(actionA, "worker-2xx"));
+        assertEquals(ControlledActionStatus.ACCEPTED.name(), actionMapper.selectById(actionA).getStatus());
+
+        // 场景 B：混合等待（WAITING_HUMAN + 已 APPROVED 受控动作）终止流程 -> 动作同步 CANCELLED，阻止恢复任务认领
+        UUID instB = insertWaitingActionInstance(defId, "act1", true);
+        UUID execB = insertNodeExecution(instB, "act1", "WAITING_ACTION");
+        UUID actionB = insertApprovedAction(instB, execB, Map.of("orderId", "SO-TERM-01"));
+        UserContext starter = new UserContext("starter-1", "starter", TENANT, Set.of("USER"), Set.of("*"),
+                false, null, null, DataScopeType.ALL, Set.of());
+        UserContextHolder.set(starter);
+        runtimeService.terminateInstance(starter, instB, "业务撤销");
+        assertEquals(WorkflowInstanceStatus.CANCELLED.name(), instanceMapper.selectById(instB).getStatus());
+        assertEquals(ControlledActionStatus.CANCELLED.name(), actionMapper.selectById(actionB).getStatus());
+
+        // 场景 C：若已进入 EXECUTING，终止流程必须 409 拒绝
+        UUID instC = insertWaitingActionInstance(defId, "act1", true);
+        UUID execC = insertNodeExecution(instC, "act1", "WAITING_ACTION");
+        UUID actionC = insertApprovedAction(instC, execC, Map.of("orderId", "SO-TERM-02"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'EXECUTING' WHERE id = ?", actionC);
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> runtimeService.terminateInstance(starter, instC, "强行终止")).getCode());
     }
 
     private UUID insertPublishedSimpleFlow(String graphJson) {
@@ -573,9 +930,11 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     }
 
     private void cleanData() {
+        jdbcTemplate.update("DELETE FROM workflow_center.wf_biz_document_status WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM workflow_center.wf_action_writeback_ledger WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM workflow_center.wf_outbox_event WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM workflow_center.wf_controlled_action WHERE tenant_id = ?", TENANT);
+        jdbcTemplate.update("DELETE FROM workflow_center.wf_task WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM workflow_center.wf_node_execution WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM workflow_center.wf_instance WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM workflow_center.wf_definition_version WHERE tenant_id = ?", TENANT);

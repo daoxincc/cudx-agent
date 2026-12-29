@@ -31,6 +31,9 @@ import java.util.UUID;
  * @param bizName           业务来源名称摘要
  * @param actorUserId       业务触发人 ID
  * @param actorUsername     业务触发人用户名
+ * @param releaseBundleId   冻结的候选发布包 ID（Wave 1 G3）
+ * @param agentAppVersionId 冻结的 Agent 不可变历史版本 ID（Wave 1 G3）
+ * @param modelSnapshotId   冻结的不可变模型配置快照 ID（Wave 1 G3）
  */
 public record WorkflowAiInvokeRequest(
         WorkflowAiInvokeMode mode,
@@ -53,6 +56,40 @@ public record WorkflowAiInvokeRequest(
         UUID costOrgId,
         String bizName,
         String actorUserId,
-        String actorUsername
+        String actorUsername,
+        UUID releaseBundleId,
+        UUID agentAppVersionId,
+        UUID modelSnapshotId
 ) {
+    /**
+     * 兼容 21 参构造器（未显式携带冻结发布包与快照标识时置空）。
+     */
+    public WorkflowAiInvokeRequest(
+            WorkflowAiInvokeMode mode,
+            String tenantId,
+            String callerModule,
+            String callerRefId,
+            UUID agentAppId,
+            String agentAppCode,
+            String promptCode,
+            UUID promptVersionId,
+            String skillName,
+            String systemPrompt,
+            String userPrompt,
+            Map<String, Object> variables,
+            UUID modelDefinitionId,
+            List<UUID> kbIds,
+            List<String> toolCodes,
+            Boolean enableTools,
+            Boolean outputJson,
+            UUID costOrgId,
+            String bizName,
+            String actorUserId,
+            String actorUsername
+    ) {
+        this(mode, tenantId, callerModule, callerRefId, agentAppId, agentAppCode,
+                promptCode, promptVersionId, skillName, systemPrompt, userPrompt, variables,
+                modelDefinitionId, kbIds, toolCodes, enableTools, outputJson,
+                costOrgId, bizName, actorUserId, actorUsername, null, null, null);
+    }
 }

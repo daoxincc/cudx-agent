@@ -93,6 +93,8 @@ export default {
   extractPlaceholderRest: 'Optional JSON, e.g. {example}; returns full JSON object if blank',
   timeoutMs: 'Endpoint Timeout (ms)',
   timeoutHint: '0 inherits the system default timeout',
+  controlledWriteAction: 'Controlled Write Protection',
+  controlledWriteActionHint: 'Blocks debug, log replay, and regular internal calls; requires signed controlled approval token',
   saveEndpoint: 'Save Endpoint',
   endpointRequiredWarning: 'Please enter system, endpoint code and endpoint name',
   endpointCreated: 'Endpoint created',

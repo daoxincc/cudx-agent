@@ -521,6 +521,21 @@ public class WorkflowEngine {
     ) {
     }
 
+    /**
+     * 刷新绑定受控动作的审批节点挂起态（审批通过后节点由 {@code WAITING} 转为 {@code WAITING_ACTION}，
+     * 据此更新流程实例为 {@code WAITING_ACTION}，若存在并行人工审批则保留 {@code WAITING_HUMAN}）。
+     *
+     * @param instance 已加行锁的流程实例
+     */
+    public void refreshWaitingStateForControlledAction(WfInstanceEntity instance) {
+        if (instance == null) {
+            return;
+        }
+        Set<String> waitingNodes = readCurrentNodeIds(instance.getCurrentNodeIds());
+        Map<String, Object> variables = readVariables(instance.getVariables());
+        saveWaitingState(instance, waitingNodes, variables);
+    }
+
     private void saveWaitingState(WfInstanceEntity instance, Set<String> waitingNodes, Map<String, Object> variables) {
         WorkflowInstanceStatus resolvedStatus = resolveWaitingInstanceStatus(instance.getId(), waitingNodes);
         instance.setStatus(resolvedStatus.name());

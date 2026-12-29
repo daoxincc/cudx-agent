@@ -31,6 +31,9 @@ import java.util.UUID;
  * @param bizName           业务来源名称摘要（如流程名称与节点名，用于 Token 流水统计）
  * @param actorUserId       业务触发人 ID（如流程发起人 ID，避免误记到审批人名下）
  * @param actorUsername     业务触发人用户名（可为空）
+ * @param releaseBundleId   冻结的候选发布包 ID（Wave 1 G3）
+ * @param agentAppVersionId 冻结的 Agent 不可变历史版本 ID（Wave 1 G3）
+ * @param modelSnapshotId   冻结的不可变模型配置快照 ID（Wave 1 G3）
  */
 public record AiInvokeRequest(
         AiInvokeMode mode,
@@ -54,8 +57,45 @@ public record AiInvokeRequest(
         String costOrgName,
         String bizName,
         String actorUserId,
-        String actorUsername
+        String actorUsername,
+        UUID releaseBundleId,
+        UUID agentAppVersionId,
+        UUID modelSnapshotId
 ) {
+    /**
+     * 向后兼容 22 参构造器（未指定发布包冻结版本与模型快照时置空）。
+     */
+    public AiInvokeRequest(
+            AiInvokeMode mode,
+            String tenantId,
+            String callerModule,
+            String callerRefId,
+            UUID agentAppId,
+            String agentAppCode,
+            String promptCode,
+            UUID promptVersionId,
+            String skillName,
+            String systemPrompt,
+            String userPrompt,
+            Map<String, Object> variables,
+            UUID modelDefinitionId,
+            List<UUID> kbIds,
+            List<String> toolCodes,
+            Boolean enableTools,
+            Boolean outputJson,
+            UUID costOrgId,
+            String costOrgName,
+            String bizName,
+            String actorUserId,
+            String actorUsername
+    ) {
+        this(mode, tenantId, callerModule, callerRefId, agentAppId, agentAppCode,
+                promptCode, promptVersionId, skillName, systemPrompt, userPrompt, variables,
+                modelDefinitionId, kbIds, toolCodes, enableTools, outputJson,
+                costOrgId, costOrgName, bizName, actorUserId, actorUsername,
+                null, null, null);
+    }
+
     /**
      * 向后兼容 17 参构造器（未指定成本归属与业务摘要时置空）。
      */
@@ -81,6 +121,6 @@ public record AiInvokeRequest(
         this(mode, tenantId, callerModule, callerRefId, agentAppId, agentAppCode,
                 promptCode, promptVersionId, skillName, systemPrompt, userPrompt, variables,
                 modelDefinitionId, kbIds, toolCodes, enableTools, outputJson,
-                null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
     }
 }

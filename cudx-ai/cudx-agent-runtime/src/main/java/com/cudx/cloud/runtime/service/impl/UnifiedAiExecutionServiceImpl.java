@@ -177,7 +177,10 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
 
         ExecutionPlan plan = resolvePlan(req, tenantId, callerModule);
         AuditRiskAssessment promptRisk = AuditRiskAssessor.assessPrompt(plan.userPrompt());
-        ModelRuntimeConfig modelCfg = modelFactory.fetchRuntimeConfig(plan.modelDefinitionId(), tenantId);
+        // Wave 1 G3：若携带启动时冻结的不可变模型快照 ID，必须严格按快照加载，确保在途实例与回退组合不受后续原地编辑影响
+        ModelRuntimeConfig modelCfg = req.modelSnapshotId() != null
+                ? modelFactory.fetchRuntimeConfigBySnapshot(req.modelSnapshotId(), tenantId)
+                : modelFactory.fetchRuntimeConfig(plan.modelDefinitionId(), tenantId);
         ChatModel chatModel = modelFactory.createChatModel(modelCfg, plan.modelParams());
 
         OffsetDateTime runStartedAt = OffsetDateTime.now();
@@ -428,10 +431,13 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         );
     }
 
-    /** 解析 AGENT_APP 模式：加载已发布 Agent 应用配置快照并合并调用方补充参数。 */
+    /** 解析 AGENT_APP 模式：优先按冻结历史版本 ID 加载，未指定时回退至最新已发布版本。 */
     private ExecutionPlan resolveAgentAppMode(AiInvokeRequest req, String tenantId) {
         R<AgentAppRuntimeConfig> resp;
-        if (req.agentAppId() != null) {
+        if (req.agentAppId() != null && req.agentAppVersionId() != null) {
+            resp = agentAppInternalClient.getRuntimeConfigByVersion(
+                    req.agentAppId(), req.agentAppVersionId(), tenantId);
+        } else if (req.agentAppId() != null) {
             resp = agentAppInternalClient.getRuntimeConfig(req.agentAppId(), tenantId, false);
         } else if (req.agentAppCode() != null && !req.agentAppCode().isBlank()) {
             resp = agentAppInternalClient.getRuntimeConfigByCode(req.agentAppCode().trim(), tenantId);

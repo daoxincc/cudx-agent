@@ -14,11 +14,13 @@ import com.cudx.cloud.admin.mapper.ReleaseCandidateBundleMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
 import com.cudx.cloud.admin.service.impl.ModelAdminServiceImpl;
 import com.cudx.cloud.admin.service.impl.ReleaseBundleGateService;
+import com.cudx.cloud.admin.service.impl.RuntimeSnapshotEvalCaseExecutor;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,14 +33,21 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.ObjectMapper;
 
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -256,7 +265,8 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         modelAdminService = new ModelAdminServiceImpl(providerMapper, definitionMapper, MASTER_KEY);
         gateService = new ReleaseBundleGateService(
                 definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper, MASTER_KEY);
+                bundleMapper, evalRunMapper, traceReceiptMapper,
+                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper()), MASTER_KEY);
     }
 
     @AfterEach
@@ -266,102 +276,185 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("G3: 同 modelDefinitionId 原地编辑使旧评测失效(409) + 历史不可变快照可加载 + 组合回退 + Trace 事后回执补记")
-    void endToEnd_modelDriftInvalidatesEval_immutableSnapshotRollbackAndTracePatch() {
-        // 1. 创建供应商与模型（rev=1）
-        UUID providerId = modelAdminService.createProvider(new ModelAdminService.SaveProviderCommand(
-                "Pilot-LLM", "OPENAI_COMPATIBLE", "https://llm-v1.example.com", null, "sk-v1-secret", 30000, 2));
-        UUID modelId = modelAdminService.createModel(new ModelAdminService.SaveModelCommand(
-                providerId, "qwen2.5-14b", "Qwen 14B", "CHAT", true, false, 32768, 4096,
-                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, true));
+    @DisplayName("G3: 真实模型服务端评测 + 禁用自报评测 + 模型/供应商漂移失效(409) + 不可变快照回退 + Trace 补记")
+    void endToEnd_modelDriftInvalidatesEval_immutableSnapshotRollbackAndTracePatch() throws Exception {
+        // 启动本地 Mock 候选模型 HTTP 服务，验证 RuntimeSnapshotEvalCaseExecutor 发出真实 /chat/completions 推理请求
+        AtomicInteger llmRequests = new AtomicInteger(0);
+        AtomicReference<String> mockReplyText = new AtomicReference<>("已生成合规订单变更方案：APPROVED_OK");
+        AtomicReference<String> lastAuthHeader = new AtomicReference<>("");
+        HttpServer mockLlmServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mockLlmServer.createContext("/chat/completions", exchange -> {
+            llmRequests.incrementAndGet();
+            lastAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            String respJson = "{\"choices\":[{\"message\":{\"content\":\"" + mockReplyText.get() + "\"}}]}";
+            byte[] bytes = respJson.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        mockLlmServer.start();
+        String mockBaseUrl = "http://127.0.0.1:" + mockLlmServer.getAddress().getPort();
 
-        UUID agentId = UUID.randomUUID();
-        UUID agentVer1 = UUID.randomUUID();
-        UUID wfDefId = UUID.randomUUID();
+        try {
+            // 1. 创建供应商与模型（rev=1，指向本地 Mock 真实模型端点）
+            UUID providerId = modelAdminService.createProvider(new ModelAdminService.SaveProviderCommand(
+                    "Pilot-LLM", "OPENAI_COMPATIBLE", mockBaseUrl, null, "sk-v1-secret", 30000, 2));
+            UUID modelId = modelAdminService.createModel(new ModelAdminService.SaveModelCommand(
+                    providerId, "qwen2.5-14b", "Qwen 14B", "CHAT", true, false, 32768, 4096,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, true));
 
-        // 2. 冻结候选包 B1（绑定 rev=1）
-        ReleaseCandidateBundleEntity b1 = gateService.createCandidateBundle(
-                new ReleaseBundleGateService.CreateBundleCommand(
-                        TENANT, "pilot_order_change", agentId, agentVer1, wfDefId, 1,
-                        modelId, "订单变更提示词 v1", "contract-hash-v1"),
-                "admin");
-        assertEquals(1, b1.getModelConfigRevision());
+            UUID agentId = UUID.randomUUID();
+            UUID agentVer1 = UUID.randomUUID();
+            UUID wfDefId = UUID.randomUUID();
 
-        // 未评测禁止激活 -> 409
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> gateService.activateBundle(b1.getId(), true, "admin")).getCode());
+            // 2. 冻结候选包 B1（绑定 rev=1）
+            ReleaseCandidateBundleEntity b1 = gateService.createCandidateBundle(
+                    new ReleaseBundleGateService.CreateBundleCommand(
+                            TENANT, "pilot_order_change", agentId, agentVer1, wfDefId, 1,
+                            modelId, "订单变更提示词 v1", "contract-hash-v1"),
+                    "admin");
+            assertEquals(1, b1.getModelConfigRevision());
 
-        // 评测通过 B1
-        EvalRunEntity evalB1 = gateService.recordEvalRun(
-                b1.getId(), new ReleaseBundleGateService.RecordEvalCommand(20, 19, 0.9, "[]"), "admin");
-        assertTrue(evalB1.getPassed());
+            // 未评测禁止激活 -> 409
+            assertEquals(409, assertThrows(BusinessException.class,
+                    () -> gateService.activateBundle(TENANT, b1.getId(), true, "admin")).getCode());
 
-        // 3. 激活前原地编辑同一 modelDefinitionId（qwen2.5-14b -> qwen2.5-72b，ID 未变但 config_revision 1 -> 2）
-        modelAdminService.updateModel(modelId, new ModelAdminService.SaveModelCommand(
-                providerId, "qwen2.5-72b", "Qwen 72B", "CHAT", true, true, 65536, 8192,
-                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, true));
-        ModelDefinitionEntity updatedModel = definitionMapper.selectById(modelId);
-        assertEquals(2, updatedModel.getConfigRevision());
+            // 自报评测（recordEvalRun）激活时必须被 409 拒绝（仅认可服务端真实模型执行器）
+            gateService.recordEvalRun(TENANT, b1.getId(),
+                    new ReleaseBundleGateService.RecordEvalCommand(20, 20, 0.9, "[]"), "admin");
+            assertEquals(409, assertThrows(BusinessException.class,
+                    () -> gateService.activateBundle(TENANT, b1.getId(), true, "admin")).getCode());
 
-        // 拿着 B1 的旧评测去严格激活 -> 409 拦截！
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> gateService.activateBundle(b1.getId(), true, "admin")).getCode());
+            // 未装配真实执行器时默认 fail-closed 拒绝通过
+            ReleaseBundleGateService unconfiguredGate = new ReleaseBundleGateService(
+                    definitionMapper, providerMapper, snapshotMapper,
+                    bundleMapper, evalRunMapper, traceReceiptMapper, MASTER_KEY);
+            EvalRunEntity unconfiguredEval = unconfiguredGate.executeEvalSuite(TENANT, b1.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(
+                            List.of(new ReleaseBundleGateService.EvalCaseInput("c0", "订单变更", "订单变更")), 0.9),
+                    "admin");
+            assertFalse(unconfiguredEval.getPassed());
 
-        // 4. 基于 rev=2 重新冻结候选包 B2，先跑不通过评测(409拦截)，再跑通过评测并激活 B2
-        ReleaseCandidateBundleEntity b2 = gateService.createCandidateBundle(
-                new ReleaseBundleGateService.CreateBundleCommand(
-                        TENANT, "pilot_order_change", agentId, UUID.randomUUID(), wfDefId, 2,
-                        modelId, "订单变更提示词 v2", "contract-hash-v1"),
-                "admin");
-        assertEquals(2, b2.getModelConfigRevision());
-        assertNotEquals(b1.getBundleFingerprint(), b2.getBundleFingerprint());
+            // 通过服务端真实模型执行器评测 B1 -> 真实调用 Mock LLM 端点并通过
+            EvalRunEntity evalB1 = gateService.executeEvalSuite(TENANT, b1.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(
+                            List.of(new ReleaseBundleGateService.EvalCaseInput("c1", "请生成订单变更建议", "APPROVED_OK")), 1.0),
+                    "admin");
+            assertTrue(evalB1.getPassed());
+            assertTrue(llmRequests.get() >= 1);
+            assertEquals("Bearer sk-v1-secret", lastAuthHeader.get());
 
-        EvalRunEntity failedEval = gateService.recordEvalRun(
-                b2.getId(), new ReleaseBundleGateService.RecordEvalCommand(20, 12, 0.9, "[]"), "admin");
-        assertFalse(failedEval.getPassed());
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> gateService.activateBundle(b2.getId(), true, "admin")).getCode());
+            // 3. 激活前原地编辑同一 modelDefinitionId（qwen2.5-14b -> qwen2.5-72b，ID 未变但 config_revision 1 -> 2）
+            modelAdminService.updateModel(modelId, new ModelAdminService.SaveModelCommand(
+                    providerId, "qwen2.5-72b", "Qwen 72B", "CHAT", true, true, 65536, 8192,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, true));
+            ModelDefinitionEntity updatedModel = definitionMapper.selectById(modelId);
+            assertEquals(2, updatedModel.getConfigRevision());
 
-        EvalRunEntity passedEvalB2 = gateService.recordEvalRun(
-                b2.getId(), new ReleaseBundleGateService.RecordEvalCommand(20, 20, 0.9, "[]"), "admin");
-        assertTrue(passedEvalB2.getPassed());
-        ReleaseCandidateBundleEntity activeB2 = gateService.activateBundle(b2.getId(), true, "admin");
-        assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, activeB2.getStatus());
+            // 拿着 B1 的旧评测去严格激活 -> 409 拦截！
+            assertEquals(409, assertThrows(BusinessException.class,
+                    () -> gateService.activateBundle(TENANT, b1.getId(), true, "admin")).getCode());
 
-        // 5. 再次原地修改供应商 baseUrl 与 apiKey（rev 2 -> 3），验证历史不可变快照仍完整还原！
-        modelAdminService.updateProvider(providerId, new ModelAdminService.SaveProviderCommand(
-                "Pilot-LLM", "OPENAI_COMPATIBLE", "https://llm-v3.example.com", null, "sk-v3-secret", 15000, 1));
-        assertEquals(3, definitionMapper.selectById(modelId).getConfigRevision());
+            // 4. 基于 rev=2 重新冻结候选包 B2，先模拟模型输出不达标(409拦截)，再模拟达标并激活 B2
+            ReleaseCandidateBundleEntity b2 = gateService.createCandidateBundle(
+                    new ReleaseBundleGateService.CreateBundleCommand(
+                            TENANT, "pilot_order_change", agentId, UUID.randomUUID(), wfDefId, 2,
+                            modelId, "订单变更提示词 v2", "contract-hash-v1"),
+                    "admin");
+            assertEquals(2, b2.getModelConfigRevision());
+            assertNotEquals(b1.getBundleFingerprint(), b2.getBundleFingerprint());
 
-        ModelRuntimeConfig snap1Config = gateService.resolveRuntimeConfigBySnapshot(b1.getModelSnapshotId(), TENANT);
-        assertEquals("qwen2.5-14b", snap1Config.modelName());
-        assertEquals("https://llm-v1.example.com", snap1Config.baseUrl());
-        assertEquals("sk-v1-secret", snap1Config.apiKey());
+            mockReplyText.set("无法处理该请求");
+            EvalRunEntity failedEval = gateService.executeEvalSuite(TENANT, b2.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(
+                            List.of(new ReleaseBundleGateService.EvalCaseInput("c2", "请生成订单变更建议", "APPROVED_OK")), 0.9),
+                    "admin");
+            assertFalse(failedEval.getPassed());
+            assertEquals(409, assertThrows(BusinessException.class,
+                    () -> gateService.activateBundle(TENANT, b2.getId(), true, "admin")).getCode());
 
-        ModelRuntimeConfig snap2Config = gateService.resolveRuntimeConfigBySnapshot(b2.getModelSnapshotId(), TENANT);
-        assertEquals("qwen2.5-72b", snap2Config.modelName());
-        assertEquals("https://llm-v1.example.com", snap2Config.baseUrl());
-        assertEquals("sk-v1-secret", snap2Config.apiKey());
+            mockReplyText.set("v2 合规变更方案：APPROVED_OK");
+            EvalRunEntity passedEvalB2 = gateService.executeEvalSuite(TENANT, b2.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(
+                            List.of(new ReleaseBundleGateService.EvalCaseInput("c2", "请生成订单变更建议", "APPROVED_OK")), 1.0),
+                    "admin");
+            assertTrue(passedEvalB2.getPassed());
 
-        // 6. 在途 Run 在 B2 下启动登记 Trace（此时尚无外部回执）
-        AgentTraceReceiptEntity trace = gateService.registerTraceStart(TENANT, "trace-g3-001", "run-g3-001", activeB2);
-        assertEquals(b2.getId(), trace.getBundleId());
-        assertEquals(b2.getModelSnapshotId(), trace.getModelSnapshotId());
-        assertNull(trace.getExternalReceiptId());
+            // 5. P1 供应商配置变更场景：直接修改数据库中的供应商 apiKey（模拟绕过 updateProvider 直接改供应商表，model.config_revision 仍为 2）
+            // 激活 B2 必须因 configDigest 漂移被 409 拦住，且重新冻结不得复用旧快照！
+            String oldEncKey = providerMapper.selectById(providerId).getApiKey();
+            jdbcTemplate.update("UPDATE platform_admin.model_provider SET api_key = ? WHERE id = ?",
+                    "changed-provider-key-direct", providerId);
+            assertEquals(409, assertThrows(BusinessException.class,
+                    () -> gateService.activateBundle(TENANT, b2.getId(), true, "admin")).getCode());
+            // 恢复原 key 后再正常激活 B2
+            jdbcTemplate.update("UPDATE platform_admin.model_provider SET api_key = ? WHERE id = ?",
+                    oldEncKey, providerId);
+            ReleaseCandidateBundleEntity activeB2 = gateService.activateBundle(TENANT, b2.getId(), true, "admin");
+            assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, activeB2.getStatus());
 
-        // 7. 组合回退至已验收的历史包 B1：B1 成为唯一 ACTIVE，B2 退为 ROLLED_BACK
-        ReleaseCandidateBundleEntity rolledBackToB1 = gateService.rollbackToBundle(b1.getId(), "admin");
-        assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, rolledBackToB1.getStatus());
-        assertEquals(b1.getId(), gateService.getActiveBundle(TENANT, "pilot_order_change").getId());
-        assertEquals(ReleaseBundleGateService.STATUS_ROLLED_BACK, bundleMapper.selectById(b2.getId()).getStatus());
+            // 通过 updateProvider 修改供应商 baseUrl 与 apiKey（rev 2 -> 3），并验证重新冻结产生全新快照、历史快照仍完整还原
+            modelAdminService.updateProvider(providerId, new ModelAdminService.SaveProviderCommand(
+                    "Pilot-LLM", "OPENAI_COMPATIBLE", "https://llm-v3.example.com", null, "sk-v3-secret", 15000, 1));
+            assertEquals(3, definitionMapper.selectById(modelId).getConfigRevision());
+            ReleaseCandidateBundleEntity b3 = gateService.createCandidateBundle(
+                    new ReleaseBundleGateService.CreateBundleCommand(
+                            TENANT, "pilot_order_change", agentId, UUID.randomUUID(), wfDefId, 3,
+                            modelId, "订单变更提示词 v3", "contract-hash-v1"),
+                    "admin");
+            assertNotEquals(b2.getModelSnapshotId(), b3.getModelSnapshotId());
 
-        // 8. 原在途 Run 的动作确认生效后，事后补记 Trace 外部回执关联，且仍绑定原启动包 B2 与 snap2！
-        UUID actionId = UUID.randomUUID();
-        gateService.patchTraceExternalReceipt(TENANT, "trace-g3-001", actionId, "ERP-RCPT-G3-001");
-        AgentTraceReceiptEntity patchedTrace = traceReceiptMapper.selectById(trace.getId());
-        assertEquals(b2.getId(), patchedTrace.getBundleId());
-        assertEquals(actionId, patchedTrace.getActionId());
-        assertEquals("ERP-RCPT-G3-001", patchedTrace.getExternalReceiptId());
+            ModelRuntimeConfig snap1Config = gateService.resolveRuntimeConfigBySnapshot(b1.getModelSnapshotId(), TENANT);
+            assertEquals("qwen2.5-14b", snap1Config.modelName());
+            assertEquals(mockBaseUrl, snap1Config.baseUrl());
+            assertEquals("sk-v1-secret", snap1Config.apiKey());
+
+            ModelRuntimeConfig snap2Config = gateService.resolveRuntimeConfigBySnapshot(b2.getModelSnapshotId(), TENANT);
+            assertEquals("qwen2.5-72b", snap2Config.modelName());
+            assertEquals(mockBaseUrl, snap2Config.baseUrl());
+            assertEquals("sk-v1-secret", snap2Config.apiKey());
+
+            // 6. 在途 Run 在 B2 下启动登记 Trace（此时尚无外部回执）
+            AgentTraceReceiptEntity trace = gateService.registerTraceStart(TENANT, "trace-g3-001", "run-g3-001", activeB2);
+            assertEquals(b2.getId(), trace.getBundleId());
+            assertEquals(b2.getModelSnapshotId(), trace.getModelSnapshotId());
+            assertNull(trace.getExternalReceiptId());
+
+            // 7. 组合回退至已验收的历史包 B1：B1 成为唯一 ACTIVE，B2 退为 ROLLED_BACK
+            ReleaseCandidateBundleEntity rolledBackToB1 = gateService.rollbackToBundle(TENANT, b1.getId(), "admin");
+            assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, rolledBackToB1.getStatus());
+            assertEquals(b1.getId(), gateService.getActiveBundle(TENANT, "pilot_order_change").getId());
+            assertEquals(ReleaseBundleGateService.STATUS_ROLLED_BACK, bundleMapper.selectById(b2.getId()).getStatus());
+
+            // 8. 原在途 Run 的动作确认生效后，事后补记 Trace 外部回执关联，且仍绑定原启动包 B2 与 snap2！
+            UUID actionId = UUID.randomUUID();
+            gateService.patchTraceExternalReceipt(TENANT, "trace-g3-001", actionId, "ERP-RCPT-G3-001");
+            AgentTraceReceiptEntity patchedTrace = traceReceiptMapper.selectById(trace.getId());
+            assertEquals(b2.getId(), patchedTrace.getBundleId());
+            assertEquals(actionId, patchedTrace.getActionId());
+            assertEquals("ERP-RCPT-G3-001", patchedTrace.getExternalReceiptId());
+
+            // 9. 验证对象级租户隔离：跨租户尝试评测/激活/回退均被 403 拦截
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> gateService.activateBundle("other-tenant", b1.getId(), false, "attacker")).getCode());
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> gateService.rollbackToBundle("other-tenant", b1.getId(), "attacker")).getCode());
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> gateService.executeEvalSuite("other-tenant", b1.getId(),
+                            new ReleaseBundleGateService.ExecuteEvalCommand(
+                                    List.of(new ReleaseBundleGateService.EvalCaseInput("c1", "订单变更", "APPROVED_OK")), 0.9),
+                            "attacker")).getCode());
+
+            // 10. 验证管理端脱敏快照视图不包含明文密钥
+            ReleaseBundleGateService.ModelConfigSnapshotSummaryVO summary =
+                    gateService.getModelSnapshotSummary(b1.getModelSnapshotId(), TENANT);
+            assertEquals("qwen2.5-14b", summary.modelName());
+            assertFalse(summary.toString().contains("sk-v1-secret"));
+        } finally {
+            mockLlmServer.stop(0);
+        }
     }
 
     private void cleanData() {

@@ -42,7 +42,8 @@ const form = reactive({
   extractRules: '{}',
   timeoutMs: 0,
   description: '',
-  status: 'ENABLED' as 'ENABLED' | 'DISABLED'
+  status: 'ENABLED' as 'ENABLED' | 'DISABLED',
+  controlledWriteAction: false
 })
 
 const isSoapProtocol = computed(
@@ -89,7 +90,8 @@ function openCreate(defaultSystem: IntegrationSystem) {
     extractRules: '{}',
     timeoutMs: 0,
     description: '',
-    status: 'ENABLED'
+    status: 'ENABLED',
+    controlledWriteAction: false
   })
   visible.value = true
 }
@@ -112,7 +114,8 @@ function openEdit(ep: IntegrationEndpoint) {
     extractRules: ep.extractRules || '{}',
     timeoutMs: ep.timeoutMs || 0,
     description: ep.description || '',
-    status: ep.status || 'ENABLED'
+    status: ep.status || 'ENABLED',
+    controlledWriteAction: Boolean(ep.controlledWriteAction)
   })
   visible.value = true
 }
@@ -287,6 +290,12 @@ defineExpose({ openCreate, openEdit })
       <!-- 状态 -->
       <el-form-item :label="t('common.status')">
         <BizDictRadio v-model="form.status" code="integration_status" />
+      </el-form-item>
+      <!-- 受控写动作保护 -->
+      <el-form-item :label="t('system.integration.controlledWriteAction')">
+        <el-switch v-model="form.controlledWriteAction" />
+        <!-- 开启后禁止调试、重放与普通内部调用直连，仅允许经受控审批动作凭据执行 -->
+        <span class="field-hint">{{ t('system.integration.controlledWriteActionHint') }}</span>
       </el-form-item>
       <!-- 说明描述 -->
       <el-form-item :label="t('system.integration.description')">

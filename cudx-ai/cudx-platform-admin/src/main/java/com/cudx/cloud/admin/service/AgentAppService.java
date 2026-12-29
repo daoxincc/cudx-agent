@@ -121,6 +121,9 @@ public interface AgentAppService {
     /** 内部接口：按租户与应用 ID 解析运行期配置快照（支持草稿调试）。 */
     AgentAppRuntimeConfig resolveRuntimeConfig(UUID appId, String tenantId, boolean useDraft);
 
+    /** 内部接口：按租户、应用 ID 与不可变历史版本 ID 解析冻结的运行期配置快照（Wave 1 G3）。 */
+    AgentAppRuntimeConfig resolveRuntimeConfigByVersion(UUID appId, UUID versionId, String tenantId);
+
     /** 内部接口：按租户与应用编码解析已发布版本的运行期配置快照。 */
     AgentAppRuntimeConfig resolveRuntimeConfigByCode(String appCode, String tenantId);
 

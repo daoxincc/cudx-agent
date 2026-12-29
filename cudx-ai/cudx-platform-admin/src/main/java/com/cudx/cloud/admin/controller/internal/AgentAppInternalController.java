@@ -49,6 +49,21 @@ public class AgentAppInternalController {
     }
 
     /**
+     * 按租户、应用 ID 与指定不可变历史版本 ID 解析运行期配置快照（Wave 1 G3 在途续跑与回退专用）。
+     *
+     * @param appId     应用 ID
+     * @param versionId 不可变版本 ID
+     * @param tenantId  租户标识
+     * @return 指定历史版本的运行期配置
+     */
+    @GetMapping("/{appId}/versions/{versionId}/runtime")
+    public R<AgentAppRuntimeConfig> getRuntimeConfigByVersion(@PathVariable("appId") UUID appId,
+                                                              @PathVariable("versionId") UUID versionId,
+                                                              @RequestParam("tenantId") String tenantId) {
+        return R.ok(agentAppService.resolveRuntimeConfigByVersion(appId, versionId, tenantId));
+    }
+
+    /**
      * 按租户与应用编码获取最新已发布版本的运行期配置快照。
      *
      * @param appCode  应用编码

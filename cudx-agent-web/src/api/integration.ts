@@ -41,6 +41,7 @@ export interface IntegrationEndpoint {
   timeoutMs: number
   description: string
   status: 'ENABLED' | 'DISABLED'
+  controlledWriteAction?: boolean
   createdBy: string
   createdAt: string
   updatedBy: string

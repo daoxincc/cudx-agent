@@ -61,6 +61,27 @@ public class DynamicChatModelFactory {
     }
 
     /**
+     * 按不可变模型配置快照 ID 与租户标识查询历史冻结模型配置（Wave 1 G3 在途续跑与回退专用）。
+     *
+     * @param modelSnapshotId 不可变模型配置快照 ID
+     * @param tenantId        租户标识
+     * @return 冻结的模型运行期配置
+     */
+    public ModelRuntimeConfig fetchRuntimeConfigBySnapshot(UUID modelSnapshotId, String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.unauthorized("缺少租户上下文，无法解析模型配置快照");
+        }
+        if (modelSnapshotId == null) {
+            return fetchRuntimeConfig(null, tenantId);
+        }
+        R<ModelRuntimeConfig> resp = adminClient.getRuntimeConfigBySnapshot(modelSnapshotId, tenantId.trim());
+        if (resp == null || resp.data() == null) {
+            throw new IllegalStateException("无法加载指定的不可变模型配置快照：" + modelSnapshotId);
+        }
+        return resp.data();
+    }
+
+    /**
      * 使用当前线程上下文租户查询运行期模型配置。
      *
      * @param modelDefinitionId 指定模型 ID；为空时获取当前租户默认对话模型

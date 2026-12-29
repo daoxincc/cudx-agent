@@ -10,6 +10,8 @@ public enum ControlledActionStatus {
     APPROVED,
     /** 审批拒绝或外部明确业务拒绝 */
     REJECTED,
+    /** 流程终止取消（尚未发往外部的待审批/已审批动作） */
+    CANCELLED,
     /** 审批超时失效 */
     EXPIRED,
     /** 执行前权限或对象版本复核不通过 */
@@ -35,6 +37,7 @@ public enum ControlledActionStatus {
     public boolean isTerminal() {
         return this == CONFIRMED
                 || this == REJECTED
+                || this == CANCELLED
                 || this == EXPIRED
                 || this == PRECHECK_FAILED
                 || this == RECONCILED_CONFIRMED

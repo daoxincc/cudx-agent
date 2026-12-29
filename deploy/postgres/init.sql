@@ -1734,6 +1734,30 @@ VALUES
      NOW() + INTERVAL '2 hour',
      '每日凌晨 03:30 清理超过保留天数的定时任务历史执行日志',
      'system',
+     'system'),
+    ('50000000-0000-0000-0000-000000000003',
+     'default',
+     '30000000-0000-0000-0000-000000000001',
+     '10000000-0000-0000-0000-000000000001',
+     'workflow_controlled_action_recovery',
+     '受控外部动作执行与回写恢复巡检',
+     'workflow',
+     'BEAN',
+     'cudx-workflow-service',
+     'workflowControlledActionRecoveryJob',
+     '{"batchSize":20}',
+     'CRON',
+     '0/30 * * * * ?',
+     'FAILOVER',
+     'DISCARD_LATER',
+     'IGNORE',
+     60,
+     0,
+     '10000000-0000-0000-0000-000000000001',
+     1,
+     NOW() + INTERVAL '1 minute',
+     '每 30 秒巡检已审批待执行受控动作、租约过期/回调丢失的外部核对、待回写 Outbox 与已回写待续跑流程',
+     'system',
      'system')
 ON CONFLICT (id) DO NOTHING;
 
@@ -2273,6 +2297,7 @@ VALUES
     ('wf:def:delete',             '删除流程',   'BUTTON', 'menu:workflow:definitions','',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4514),
     ('menu:workflow:start',       '发起流程',   'MENU',   'menu:workflow',            '/workflow/start',       'WorkflowStartView',       'INTERNAL', '', 'Promotion',       TRUE, 'ACTIVE', 452),
     ('wf:instance:start',         '提交发起',   'BUTTON', 'menu:workflow:start',      '',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4521),
+    ('wf:action:execute',         '执行受控动作','BUTTON', 'menu:workflow:start',      '',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4522),
     ('menu:workflow:tasks',       '我的待办',   'MENU',   'menu:workflow',            '/workflow/tasks',       'WorkflowTasksView',       'INTERNAL', '', 'Finished',        TRUE, 'ACTIVE', 453),
     ('wf:task:handle',            '审批办理',   'BUTTON', 'menu:workflow:tasks',      '',                      '',                        'INTERNAL', '', '',                TRUE, 'ACTIVE', 4531),
     ('menu:workflow:instances',   '流程监控',   'MENU',   'menu:workflow',            '/workflow/instances',   'WorkflowInstancesView',   'INTERNAL', '', 'DataBoard',       TRUE, 'ACTIVE', 454),
@@ -2290,6 +2315,7 @@ VALUES
     ('default', 'DEVELOPER', 'menu:workflow'),
     ('default', 'DEVELOPER', 'menu:workflow:start'),
     ('default', 'DEVELOPER', 'wf:instance:start'),
+    ('default', 'DEVELOPER', 'wf:action:execute'),
     ('default', 'DEVELOPER', 'menu:workflow:tasks'),
     ('default', 'DEVELOPER', 'wf:task:handle'),
     ('default', 'GUEST',     'menu:workflow'),
@@ -3021,6 +3047,7 @@ FROM (VALUES
     ('wf:def:edit',                'Edit Process'),
     ('wf:def:publish',             'Publish Process'),
     ('wf:instance:start',          'Start Process'),
+    ('wf:action:execute',          'Execute Controlled Action'),
     ('wf:instance:terminate',      'Terminate Instance'),
     ('wf:task:handle',             'Handle Approval Task')
 ) AS v(perm_code, en_name)
@@ -3244,5 +3271,25 @@ FROM (VALUES
 WHERE d.dict_code = v.dict_code
   AND d.item_value = v.item_value
   AND NOT (COALESCE(d.i18n_labels, '{}'::jsonb) ? 'en-US');
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_biz_document_status (
+    id                       UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id                VARCHAR(64) NOT NULL DEFAULT 'default',
+    org_id                   UUID,
+    biz_object_type          VARCHAR(64) NOT NULL DEFAULT 'ORDER',
+    biz_object_id            VARCHAR(128) NOT NULL,
+    biz_object_version       VARCHAR(64) NOT NULL DEFAULT '',
+    business_status          VARCHAR(64) NOT NULL DEFAULT 'CONFIRMED_EFFECTIVE',
+    last_instance_id         UUID,
+    last_action_id           UUID        NOT NULL,
+    last_action_code         VARCHAR(128) NOT NULL DEFAULT '',
+    last_external_receipt_id VARCHAR(128) NOT NULL DEFAULT '',
+    payload_snapshot         JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_biz_document_status_obj
+    ON workflow_center.wf_biz_document_status (tenant_id, biz_object_type, biz_object_id);
 
 COMMIT;
