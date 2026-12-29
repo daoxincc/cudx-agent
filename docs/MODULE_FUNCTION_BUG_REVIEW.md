@@ -1,8 +1,127 @@
 # CUDX Agent 模块功能与缺陷审查
 
-审查基线为 `main` 的 `f070980960b6adb2b414cbb21eac9f14c4d33aca`。按页面操作、HTTP 接口和后台处理逐项建立索引，定位问题时继续追到状态回写与数据库约束。共记录 **26 项问题**，其中 P1 8 项、P2 18 项。P1 涉及错误发布、重复推进、数据丢失、任务误执行或存量环境功能中断。P2 涉及局部功能异常、显示错误或构建检查失败。
+首次审查基线为 `f070980960b6adb2b414cbb21eac9f14c4d33aca`，原始清单记录 **26 项问题**，其中 P1 8 项、P2 18 项。最新处理状态见 [Gemini 修复复核](#gemini-修复复核)，新增缺陷见 [补审记录](#补审记录)。P1 涉及错误发布、重复推进、数据丢失、任务误执行或存量环境功能中断。P2 涉及局部功能异常、显示错误或构建检查失败。
 
-WEB-01 已通过命令复现。其余条目由源码确认触发条件，尚未在运行中的多服务环境执行场景验证。
+首次审查通过命令复现了 WEB-01，其余原始条目基于当时的源码定位。
+
+## 源码与路线图闭环复核
+
+本轮以 `79ec574` 工作树和当前 [企业路线图](ENTERPRISE_ROADMAP.md) 为基线，重点核对 Wave 1 从发起、生成建议、审批、执行到外部确认、回写和发布回退的链路。业务对象和外部系统仍待试点选定，以下以通用写流程评估。优先级为 Wave 1 上线优先级。工具审批能力若在首期关闭，其运行时缺陷在重新开放写工具前验收。结论来自静态源码和事务语义，本轮未执行构建、双实例或外部联调。
+
+**结论**　现有模块能支撑受控写流程的开发。生产写入的上线条件仍需补齐，包括审批失效处理、唯一执行、外部结果确认、可靠回写和续跑版本一致性。首期可以先让 Agent 产出建议，再由工作流派发经审批的业务动作。
+
+### 当前源码的链路断点
+
+| 优先级 | 问题与影响 | 源码依据 |
+| --- | --- | --- |
+| P0 | **审批可能失效或停住。** 审批节点解析不到参与人时会退回给发起人。配置为超时自动驳回时，定时任务调用 `handleTask(REJECT)`，而实际实现明确拒绝该动作。人工办理也仅判断待办状态和办理人，未比较 `dueAt`。因此对要求独立审批或到期失效的写动作，当前默认行为可能违反规则。会签并发停住的问题仍见 WF-01。 | [审批人兜底](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ApprovalNodeExecutor.java#L74) · [超时任务](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/job/WorkflowTaskTimeoutJob.java#L90) · [办理入口](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L152) · [待办校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L459) |
+| P0 | **通用节点可以让业务拒绝看起来像流程成功。** HTTP 节点将响应码和响应体放进输出，然后继续执行。若流程没专门配置分支，收到 4xx、5xx 或 HTTP 200 携带业务失败时可走到完成。AI 节点默认开启工具，JSON 模式只尝试解析结果，节点继续推进，模型输出里也没有必须通过的业务动作契约。 | [HTTP 节点](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/HttpNodeExecutor.java#L94) · [工作流推进](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowEngine.java#L333) · [AI 节点](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/AiAgentNodeExecutor.java#L60) · [结构化结果解析](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/service/impl/UnifiedAiExecutionServiceImpl.java#L259) |
+| P0 | **重复发起、重试和重放可以再次写入外部系统。** 启动每次生成实例 ID，`bizKey` 只随实例保存。失败重试先读状态再跳节点，缺少原子认领，HTTP 超时也统一走失败。工具使用 Run ID 计算幂等键，而工作流再次调用会创建新的 Run。集成日志重放传入空附加请求头，原调用的幂等头不会在这里自动延续，也未限制只能重放未执行成功的动作。若外部已经落账而本地没收到响应，这些入口可能产生重复效果。 | [发起实例](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowRuntimeServiceImpl.java#L165) · [重试](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowRuntimeServiceImpl.java#L349) · [工具幂等键](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/tool/ToolExecutionGuard.java#L340) · [创建 Run](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/service/impl/UnifiedAiExecutionServiceImpl.java#L165) · [集成重放](../cudx-platform/cudx-integration-service/src/main/java/com/cudx/cloud/integration/service/impl/IntegrationServiceImpl.java#L500) |
+| P0 | **工具审批与执行缺少可靠的状态认领。** 同一幂等键并发插入时，败方会找到已有记录并无条件更新为初始状态，两个调用都可能继续。审批是先读 `PENDING_APPROVAL` 再按 ID 更新，批准、拒绝和超时之间缺少条件迁移。虽然审批记录和快照可落库，唤醒依赖进程内 Future 或 Redis 广播，执行进程重启后无法靠审批记录接续原调用。快照写入和 Run 超时标错都不能代替续跑。 | [并发执行占位](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/tool/ToolExecutionGuard.java#L436) · [提交审批决策](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/tool/ToolExecutionGuard.java#L262) · [审批等待](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/tool/ToolExecutionGuard.java#L350) · [运行恢复](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/execution/AgentRunCoordinator.java#L596) |
+| P0 | **业务回写的两种监听模式都存在丢失一致性的窗口。** 同步监听在工作流事务内调用外部系统，外部已生效后，本地可能因后续阻断而回滚。异步模式提交后才启动线程，监听日志在调用外部后才写入。提交后、线程开始前宕机会丢失回调意图，外部已执行、日志写入前宕机会丢失结果记录。关键回写依赖此链路时，两边业务状态可能长期不一致。此项补充 WF-02 修复后的边界。 | [同步与异步分发](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowListenerDispatcher.java#L129) · [提交后启动](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowListenerDispatcher.java#L158) · [先调用后记日志](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowListenerDispatcher.java#L337) |
+| P0 | **冻结了流程图，等待期间依赖仍可变化。** 实例保存工作流版本，`AI_AGENT` 每次执行按应用 ID 或编码加载当前发布版本，模型配置也在调用时另取。审批期间发布或回退 Agent 后，同一流程后续 AI 节点可读到另一版本。工作流同步调用初始化 Trace 时也没有填入 Agent 版本，无法仅凭该条 Trace 确认执行版本。 | [工作流版本](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowRuntimeServiceImpl.java#L170) · [应用与模型解析](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/service/impl/UnifiedAiExecutionServiceImpl.java#L178) · [发布版本查找](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/AgentAppServiceImpl.java#L427) |
+
+### 路线图需要补足的交付边界
+
+| 波次 | 建议补项 | 验收条件 |
+| --- | --- | --- |
+| Wave 1 · 发起与授权 | 为首条写流程选定真实对象、业务负责人、外部接口和对账人，定义同一对象上的合法重复申请与同一请求的重投。明确发起人、审批人、执行主体及权限撤销处理，审批绑定规范化参数和对象版本。冻结参与人缺失、超时、撤销、并发会签和执行前复核的规则。 | 同一请求跨实例只创建一个业务申请。审批人缺失、审批过期、发起人权限撤销或对象已变化时，外部写入为零，并能说明处理结果。 |
+| Wave 1 · 执行与回写 | 让首条写动作经统一的受控入口，由工作流持久化执行意图和业务状态。AI 节点仅输出经校验的候选动作。通用 HTTP、同步或异步监听、集成重放能触及同一试点动作时，必须受同一授权、幂等和结果核对约束，或在首期关闭对应写能力。将传输失败、业务拒绝、已受理和确认生效分别处理。 | 注入外部落账后断连、工作流提交后宕机、回调重复或乱序、本地回写失败。实例可恢复，外部最多一次生效，已确认的结果最终回写。外部既不能去重也不能核对结果时，首期对该动作关闭自动重试，由对账人处理。 |
+| Wave 1 · 发布与回退 | 将门禁绑定到不可变的候选版本组合和评测集版本，明确受控流程的工作流、Agent、Prompt、模型策略和动作契约版本。将门禁接到所有能切换该试点生效配置的入口。当前 Agent 发布冻结草稿后直接切发布指针，Prompt 另有立即发布和版本指针切换。约定过期评测和二次编辑如何使通过结论失效。 [Agent 发布](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/AgentAppServiceImpl.java#L305) · [Prompt 立即发布与切换](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/PromptServiceImpl.java#L248) | 评测后修改任一执行依赖会要求重新评测。发布或回退期间，在途实例沿用启动时依赖，仍按执行时的有效授权和安全规则校验。历史 Trace 能定位实际版本和外部回执。 |
+| Wave 2–4 · 能力复用 | 把 Wave 1 最小执行身份、数据授权和动作状态明确列为后续能力的前置依赖。MCP 写工具、模型故障切换、多 Agent 移交以及开放接口复用同一动作边界。模型首 Token 之前也可能已经触发工具，是否可切换要同时检查副作用状态。 | 模型切换、子 Agent 重试和 API 重投都不能重发已经生效或结果待确认的动作。对外调用能查询业务状态。 |
+
+**试点验收**　优先在真实 PostgreSQL、两个工作流实例和可注入超时的外部测试目标上跑同一条流程。依次验证重复发起、审批拒绝或超时、等待期间重启、外部失败和结果未知、本地回写失败后恢复、发布切换和回退。每个场景同时检查工作流实例、外部业务状态与审计记录。
+
+## Gemini 修复复核
+
+复核了原 26 项问题对应的修复提交 `68aff99`，并在当前 `79ec574` 工作树上核对相关实现及执行构建和测试。前端测试包含工作区已有的图表改动。原始缺陷描述、原始行号和接口盘点保留在 [首次审查记录](#模块索引) 中，本节引用当前源码。
+
+**复核结果**　1 项通过原验证命令，14 项源码对应原修复目标，11 项仍有缺口。这里的「源码对应」表示原问题有直接对应的实现改动，相关并发、跨实例及存量升级场景仍需环境验证。补审另记录 4 项新问题。
+
+| 原编号 | 复核状态 | 当前结论 |
+| --- | --- | --- |
+| WEB-01 | 通过 | 已引入 Vite 静态资源声明，当前工作树的前端类型检查通过。[vite-env.d.ts:1](../cudx-agent-web/src/vite-env.d.ts#L1) |
+| WEB-02 | 源码对应 | 用请求序号和当前会话 ID 拦截过期历史响应，新建会话也会使旧请求失效。[Index.vue:210](../cudx-agent-web/src/views/agent/chat/Index.vue#L210) |
+| WEB-03 | 源码对应 | 用请求所属会话回写列表数据，仅在该会话仍选中时改写可见 Token 数。[Index.vue:545](../cudx-agent-web/src/views/agent/chat/Index.vue#L545) |
+| SYS-01 | 仍有缺口 | 提交后删缓存关闭了原来的提前失效窗口，但已有未命中读请求仍可在提交前取得旧值、在缓存失效后写回。需要用版本校验或读写协调阻止旧值回填。[SystemDictServiceImpl.java:371](../cudx-platform/cudx-system-service/src/main/java/com/cudx/cloud/system/service/impl/SystemDictServiceImpl.java#L371) [SystemDictServiceImpl.java:565](../cudx-platform/cudx-system-service/src/main/java/com/cudx/cloud/system/service/impl/SystemDictServiceImpl.java#L565) |
+| WF-01 | 仍有缺口 | 同一任务的重复操作通过前置状态约束处理，节点推进也加了原子条件。多人会签仍可能停住，见下方复核说明。[WorkflowTaskActionSupport.java:204](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L204) [WorkflowTaskActionSupport.java:225](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L225) [WorkflowTaskActionSupport.java:268](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L268) |
+| WF-02 | 源码对应 | 事务内的异步监听器在提交后启动，回滚分支不会触发该回调。[WorkflowListenerDispatcher.java:158](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowListenerDispatcher.java#L158) |
+| WF-03 | 源码对应 | OpenAPI 明确办理接口仅接受 APPROVE，退回使用独立接口。[WorkflowRuntimeController.java:127](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controller/WorkflowRuntimeController.java#L127) |
+| JOB-01 | 仍有缺口 | 加入本机撤回和分发前读库。跨实例上的周期任务计划只检查当前是否运行，暂停后又恢复时旧计划仍可通过。另有本机撤回在事务提交前执行的回滚风险。[JobInfoServiceImpl.java:229](../cudx-platform/cudx-job-service/src/main/java/com/cudx/cloud/job/service/impl/JobInfoServiceImpl.java#L229) [JobSchedulerEngine.java:405](../cudx-platform/cudx-job-service/src/main/java/com/cudx/cloud/job/scheduler/JobSchedulerEngine.java#L405) [JobSchedulerEngine.java:447](../cudx-platform/cudx-job-service/src/main/java/com/cudx/cloud/job/scheduler/JobSchedulerEngine.java#L447) |
+| MSG-01 | 源码对应 | 实时推送排入提交后回调，回滚分支不会广播该条通知。[NotifyServiceImpl.java:164](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/service/impl/NotifyServiceImpl.java#L164) [NotifyServiceImpl.java:178](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/service/impl/NotifyServiceImpl.java#L178) |
+| MSG-02 | 仍有缺口 | 在同一 PostgreSQL 事务捕获唯一键异常后查询，事务已进入失败状态，并发败方仍无法正常返回已有 ID。[NotifyServiceImpl.java:92](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/service/impl/NotifyServiceImpl.java#L92) [NotifyServiceImpl.java:132](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/service/impl/NotifyServiceImpl.java#L132) [init.sql:1364](../deploy/postgres/init.sql#L1364) |
+| MSG-03 | 仍有缺口 | 已有认领和死信处理，每轮仍只扫描最前 20 条。可重试记录若位于这一批之后，前方记录持续未达空闲阈值或无法成功入死信时会被反复挡住。[NotifyStreamConsumer.java:155](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/mq/NotifyStreamConsumer.java#L155) [NotifyStreamConsumer.java:173](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/mq/NotifyStreamConsumer.java#L173) |
+| FILE-01 | 仍有缺口 | 提交后才物理删除，关闭了原来的回滚丢文件窗口。秒传引用的登记与清理时的计数、删除未串行，仍可能删除新引用使用的对象；远程删除失败只有日志。[FileStorageServiceImpl.java:267](../cudx-platform/cudx-file-service/src/main/java/com/cudx/cloud/file/service/impl/FileStorageServiceImpl.java#L267) [FileStorageServiceImpl.java:282](../cudx-platform/cudx-file-service/src/main/java/com/cudx/cloud/file/service/impl/FileStorageServiceImpl.java#L282) [FileStorageServiceImpl.java:614](../cudx-platform/cudx-file-service/src/main/java/com/cudx/cloud/file/service/impl/FileStorageServiceImpl.java#L614) |
+| AUD-01 | 源码对应 | 两条哈希链分别在事务级锁内读尾部、追加记录。锁调用和多实例顺序需要真实 PostgreSQL 验证。[AuditServiceImpl.java:143](../cudx-platform/cudx-audit-service/src/main/java/com/cudx/cloud/audit/service/impl/AuditServiceImpl.java#L143) [AuditServiceImpl.java:183](../cudx-platform/cudx-audit-service/src/main/java/com/cudx/cloud/audit/service/impl/AuditServiceImpl.java#L183) |
+| INT-01 | 仍有缺口 | 增加脱敏掩码检测；重放仍把额外请求头置空，也会误拦原文中本来就有三个星号的普通文本。保留脱敏标记元数据，缺少必要头时明确要求补齐。[IntegrationServiceImpl.java:511](../cudx-platform/cudx-integration-service/src/main/java/com/cudx/cloud/integration/service/impl/IntegrationServiceImpl.java#L511) [IntegrationServiceImpl.java:518](../cudx-platform/cudx-integration-service/src/main/java/com/cudx/cloud/integration/service/impl/IntegrationServiceImpl.java#L518) [IntegrationServiceImpl.java:532](../cudx-platform/cudx-integration-service/src/main/java/com/cudx/cloud/integration/service/impl/IntegrationServiceImpl.java#L532) |
+| APP-01 | 源码对应 | 草稿或授权任一步失败都返回 false，发布入口据此退出。[AppConfigDrawer.vue:105](../cudx-agent-web/src/views/agent/apps/AppConfigDrawer.vue#L105) [AppConfigDrawer.vue:151](../cudx-agent-web/src/views/agent/apps/AppConfigDrawer.vue#L151) |
+| APP-02 | 源码对应 | 草稿保存显式更新两个可清空的列，能够落库 NULL。[AgentAppServiceImpl.java:285](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/AgentAppServiceImpl.java#L285) |
+| APP-03 | 源码对应 | 正式发布先获取应用级事务锁，并增加正式版本号唯一约束。存量重复版本的上线问题见 DEP-01。[AgentAppServiceImpl.java:309](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/AgentAppServiceImpl.java#L309) [init.sql:181](../deploy/postgres/init.sql#L181) |
+| MOD-01 | 源码对应 | 显式清空最大输出 Token 列。[ModelAdminServiceImpl.java:259](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/ModelAdminServiceImpl.java#L259) |
+| RAG-01 | 源码对应 | 以数据库前置状态约束启动、完成及失败写入，运行中也检查数据库取消状态。[RagEvalServiceImpl.java:605](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L605) [RagEvalServiceImpl.java:660](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L660) [RagEvalServiceImpl.java:695](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L695) |
+| RAG-02 | 仍有缺口 | 结果落库前查运行状态，写后再查父记录，仍与删除事务分离，有孤立结果窗口。见下方复核说明。[RagEvalServiceImpl.java:413](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L413) [RagEvalServiceImpl.java:767](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L767) |
+| AUTH-01 | 仍有缺口 | 刷新先保存新授权；组织切换先保存新授权再撤销旧会话，但撤销之后仍要远程查询用户画像。画像请求抛错时客户端拿不到新令牌。[AuthFacadeServiceImpl.java:245](../cudx-platform/cudx-auth-service/src/main/java/com/cudx/cloud/auth/service/impl/AuthFacadeServiceImpl.java#L245) [AuthFacadeServiceImpl.java:251](../cudx-platform/cudx-auth-service/src/main/java/com/cudx/cloud/auth/service/impl/AuthFacadeServiceImpl.java#L251) [AuthFacadeServiceImpl.java:266](../cudx-platform/cudx-auth-service/src/main/java/com/cudx/cloud/auth/service/impl/AuthFacadeServiceImpl.java#L266) |
+| GW-01 | 源码对应 | 无响应状态的取消记为 499，已记录状态的断流额外标记 CANCEL。[AccessLogGlobalFilter.java:109](../cudx-gateway/src/main/java/com/cudx/cloud/gateway/filter/AccessLogGlobalFilter.java#L109) [AccessLogGlobalFilter.java:137](../cudx-gateway/src/main/java/com/cudx/cloud/gateway/filter/AccessLogGlobalFilter.java#L137) |
+| RUN-01 | 仍有缺口 | 跨实例增加共享缓冲追读。同实例仍先读历史再挂接 emitter，事件或终态若发生于两步之间，可能丢一段输出。[AgentRunCoordinator.java:474](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/execution/AgentRunCoordinator.java#L474) [AgentRunCoordinator.java:492](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/execution/AgentRunCoordinator.java#L492) |
+| RUN-02 | 源码对应 | 当前 Agent 和通用记忆在数据库候选限量前过滤。[MemoryServiceImpl.java:128](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/service/impl/MemoryServiceImpl.java#L128) |
+| EXP-01 | 源码对应 | 规范化后的工作表名称按不区分大小写去重，并为后缀预留长度。[PoiExcelExporter.java:311](../cudx-framework/cudx-export-spring-boot-starter/src/main/java/com/cudx/cloud/export/core/PoiExcelExporter.java#L311) |
+| DB-01 | 仍有缺口 | 初始化 SQL 增加了两处幂等列迁移。现有 Compose 挂载的是首次建库入口，已初始化的卷仅重启容器不会执行迁移。[init.sql:252](../deploy/postgres/init.sql#L252) [init.sql:467](../deploy/postgres/init.sql#L467) [docker-compose.yml:18](../deploy/sit/docker-compose.yml#L18) [README.md:37](../deploy/quickstart/README.md#L37) |
+
+### 并发和事务缺口
+
+- **MSG-02 · P2 · 并发幂等仍失败。** 两个投递请求都通过首次查询后，败方的 `INSERT` 会触发唯一约束。PostgreSQL 将当前事务标为失败，`catch` 内的同事务查询无法继续。验收时以真实数据库并发提交相同事件，确认两次均返回同一 ID，仅保存一份通知和接收记录。实现可考虑用 `ON CONFLICT DO NOTHING` 处理竞争，再读取胜方记录。[NotifyServiceImpl.java:92](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/service/impl/NotifyServiceImpl.java#L92) [NotifyServiceImpl.java:132](../cudx-platform/cudx-notify-service/src/main/java/com/cudx/cloud/notify/service/impl/NotifyServiceImpl.java#L132) [init.sql:1364](../deploy/postgres/init.sql#L1364)
+- **WF-01 · P1 · 不同待办同时同意仍可卡住会签。** 在无表单变更、无写实例变量的监听器且会签要求全员同意时，两位审批人分别更新各自任务。若两次读取同级待办均在任一审批提交前发生，每个请求只能看见自己的同意，均认为票数不足。不进入节点完结分支时，节点级条件更新不会执行。验收使用两个真实事务分别审批不同待办，最终只推进一次。[WorkflowTaskActionSupport.java:204](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L204) [WorkflowTaskActionSupport.java:225](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L225) [WorkflowTaskActionSupport.java:250](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L250) [WorkflowTaskActionSupport.java:268](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowTaskActionSupport.java#L268)
+- **RAG-02 · P2 · 删除实验后仍可留下孤立结果。** 删除事务先清理结果，再删除实验。若清理结果之后另一实例插入结果，且其写后查询发生在删除事务提交前，查询仍能看到旧实验，随后删除提交会留下晚到的结果。验收覆盖删除实验和删除评测集两条路径，在结果写入与删除之间设置同步点。[RagEvalServiceImpl.java:180](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L180) [RagEvalServiceImpl.java:413](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L413) [RagEvalServiceImpl.java:767](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/RagEvalServiceImpl.java#L767)
+- **FILE-01 · P1 · 秒传引用与物理删除仍会竞争。** 秒传可以在读取既有对象之后、登记别名之前暂停。另一事务删除旧元数据并提交后，清理路径可能看到零引用并删除对象。随后秒传写入的新记录仍使用相同对象键。验收应让引用登记与清理按同一对象键协调，并验证删除失败有可追踪的重试。[FileStorageServiceImpl.java:267](../cudx-platform/cudx-file-service/src/main/java/com/cudx/cloud/file/service/impl/FileStorageServiceImpl.java#L267) [FileStorageServiceImpl.java:282](../cudx-platform/cudx-file-service/src/main/java/com/cudx/cloud/file/service/impl/FileStorageServiceImpl.java#L282) [FileStorageServiceImpl.java:614](../cudx-platform/cudx-file-service/src/main/java/com/cudx/cloud/file/service/impl/FileStorageServiceImpl.java#L614)
+
+### 本轮验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `mvn -B test` | 全量 reactor 构建成功，521 个测试通过，38 个 PostgreSQL 集成测试因本机无可用 Docker 环境跳过 |
+| `pnpm --dir cudx-agent-web run typecheck` | 通过，原两处品牌 PNG 类型错误已消失 |
+| `pnpm --dir cudx-agent-web run test:unit` | 12 个测试文件、50 个测试通过 |
+| `pnpm --dir cudx-agent-web run build` | 生产构建通过，有 Vite 包体积警告 |
+| 双实例、浏览器交互和存量迁移 | 本轮未在部署环境执行。表中相关结论基于源码与事务语义 |
+
+## 补审记录
+
+当前仓库仍有 53 个控制器和 32 个页面入口。漏项集中在入口背后的执行链、全局组件及已有数据库的发布流程。本轮补查范围如下。
+
+| 补查范围 | 核对内容 | 结果 |
+| --- | --- | --- |
+| 任务执行 SDK `cudx-job-api` | 任务接收、阻塞策略、执行登记、结束回调 | SDK-01 |
+| 检索服务 · 文档摄取 | 上传和文件对象入口、后台解析建索、文档与知识库删除 | KB-01 |
+| 前端公共站内信 | 铃铛入口、分页与筛选、未读标记、事件刷新 | UI-01 |
+| 部署与存量升级 | 首次初始化挂载、授权列迁移、正式版本唯一索引 | DEP-01，亦关联 DB-01 |
+| AI 配额内部调用 | 用量入口、明细写入、日和月台账同事务累加 | 本轮未单列缺陷。[TokenQuotaServiceImpl.java:421](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/TokenQuotaServiceImpl.java#L421) [TokenQuotaServiceImpl.java:476](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/TokenQuotaServiceImpl.java#L476) |
+| 工作流监听器 SDK `cudx-workflow-api` | 处理器注册、列表、调用与失败返回 | 本轮未单列缺陷。[WorkflowListenerEndpointController.java:36](../cudx-platform/cudx-platform-api/cudx-workflow-api/src/main/java/com/cudx/cloud/api/workflow/listener/WorkflowListenerEndpointController.java#L36) [WorkflowListenerEndpointController.java:69](../cudx-platform/cudx-platform-api/cudx-workflow-api/src/main/java/com/cudx/cloud/api/workflow/listener/WorkflowListenerEndpointController.java#L69) |
+| `cudx-biz` | Maven 聚合与 API 占位 | 当前无可审查的业务运行实现。[业务聚合 POM](../cudx-biz/pom.xml) · [API POM](../cudx-biz/cudx-biz-api/pom.xml) |
+
+### SDK-01 · P1 · 执行器的丢弃后续任务策略在并发到达时失效
+
+- **逻辑问题**　`DISCARD_LATER` 约定前序任务运行期间丢弃后续任务。同一实例几乎同时收到同一任务的两次调度时，两次处理器调用都可能被执行，产生重复业务写入。
+- **代码原因**　`submit` 先查询 `activeByJobId` 决定是否丢弃，随后独立写入并向线程池提交任务。两个请求可在任何一方登记前通过检查。线程安全 Map 只保证单次操作原子。[JobExecutionEngine.java:87](../cudx-platform/cudx-platform-api/cudx-job-api/src/main/java/com/cudx/cloud/api/job/executor/JobExecutionEngine.java#L87) [JobExecutionEngine.java:116](../cudx-platform/cudx-platform-api/cudx-job-api/src/main/java/com/cudx/cloud/api/job/executor/JobExecutionEngine.java#L116)
+- **修复验收**　在同一执行器用并发屏障提交同一 job ID 的两条日志，只有一条进入处理器，另一条产生明确的丢弃回调。
+
+### KB-01 · P2 · 删除中的文档仍可能被后台写入切片
+
+- **逻辑问题**　文档或知识库已经删除，正在解析或排队的任务仍可能继续占用建索资源并写入无文档归属的切片。
+- **代码原因**　后台任务直接调用解析建索。文档解析状态更新未检查受影响行数，摄取管线独立写切片。删除入口先清理切片再删除文档，文档删除与后台写入之间缺少共同的状态约束。[KnowledgeBaseServiceImpl.java:228](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/KnowledgeBaseServiceImpl.java#L228) [KnowledgeBaseServiceImpl.java:320](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/KnowledgeBaseServiceImpl.java#L320) [KnowledgeBaseServiceImpl.java:542](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/KnowledgeBaseServiceImpl.java#L542) [KnowledgeBaseServiceImpl.java:567](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/service/impl/KnowledgeBaseServiceImpl.java#L567) [IngestionPipeline.java:214](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/pipeline/IngestionPipeline.java#L214) [init.sql:738](../deploy/postgres/init.sql#L738)
+- **修复验收**　在任务排队和切片写入中分别删除文档或知识库，后台完成后无对应切片残留。
+
+### UI-01 · P2 · 站内信快速切换筛选会显示旧列表
+
+- **逻辑问题**　用户从「全部」切到「未读」时，如果「全部」的请求更晚返回，未读页签可以显示已读记录和错误总数。
+- **代码原因**　切换页签或页码会直接发起新请求，各请求结束后无条件更新 `items`、`total` 和加载状态，未校验该请求是否仍代表当前筛选。[BizNotifyBell.vue:45](../cudx-agent-web/src/components/BizNotifyBell.vue#L45) [BizNotifyBell.vue:68](../cudx-agent-web/src/components/BizNotifyBell.vue#L68)
+- **修复验收**　模拟「全部」慢于「未读」，并连续切换页码，确认仅最新请求可更新列表、总数和加载状态。
+
+### DEP-01 · P1 · 历史重复应用版本会阻断唯一索引迁移
+
+- **逻辑问题**　APP-03 的旧版本可产生重复正式版本号。包含这种历史数据的库执行新初始化 SQL 时，创建正式版本唯一索引会失败。
+- **代码原因**　脚本在原有版本表上直接建立部分唯一索引。之前允许重复，当前索引创建前没有检查冲突或对历史版本、发布指针及版本资产关系进行迁移。索引位于两处授权列迁移之前，遇错即停的部署会同时跳过后续迁移。[init.sql:153](../deploy/postgres/init.sql#L153) [init.sql:181](../deploy/postgres/init.sql#L181) [init.sql:252](../deploy/postgres/init.sql#L252) [AgentAppServiceImpl.java:309](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/AgentAppServiceImpl.java#L309)
+- **修复验收**　在保留重复正式版本和已发布指针的旧 Schema 上执行升级。按明确的保留或重新编号规则处理历史记录，确保指针和资产仍对应原版本，重新执行脚本时成功。
+
 
 ## 模块索引
 
@@ -841,7 +960,7 @@ WEB-01 已通过命令复现。其余条目由源码确认触发条件，尚未�
 | 公共框架 | 异步用户上下文、数据范围校验、审计字段填充、Excel 列解析及输出。[UserContextPropagationAutoConfiguration.java:42](../cudx-framework/cudx-common/src/main/java/com/cudx/cloud/common/config/UserContextPropagationAutoConfiguration.java#L42) [DataScopeValidator.java:35](../cudx-framework/cudx-common/src/main/java/com/cudx/cloud/common/security/DataScopeValidator.java#L35) [CudxAuditMetaObjectHandler.java:34](../cudx-framework/cudx-mybatis-spring-boot-starter/src/main/java/com/cudx/cloud/common/mybatis/handler/CudxAuditMetaObjectHandler.java#L34) [ExportColumnResolver.java:40](../cudx-framework/cudx-export-spring-boot-starter/src/main/java/com/cudx/cloud/export/core/ExportColumnResolver.java#L40) [PoiExcelExporter.java:105](../cudx-framework/cudx-export-spring-boot-starter/src/main/java/com/cudx/cloud/export/core/PoiExcelExporter.java#L105) | EXP-01 |
 | 部署与业务聚合 | 空库初始化和存量授权表升级、业务聚合的 API 入口。[init.sql:236](../deploy/postgres/init.sql#L236) [init.sql:423](../deploy/postgres/init.sql#L423) [cudx-biz/pom.xml](../cudx-biz/pom.xml#L18) | DB-01 |
 
-## 验证记录
+## 首次审查验证记录
 
 | 检查 | 结果 |
 | --- | --- |

@@ -30,6 +30,8 @@ import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
 import com.cudx.cloud.job.service.JobInfoService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
@@ -178,6 +180,7 @@ public class JobInfoServiceImpl implements JobInfoService {
                 : null);
         entity.setUpdatedBy(currentUsername());
         entity.setUpdatedAt(now);
+        entity.setScheduleVersion((entity.getScheduleVersion() != null ? entity.getScheduleVersion() : 0) + 1);
 
         jobInfoMapper.updateById(entity);
         if (entity.getNextTriggerTime() == null) {
@@ -238,9 +241,20 @@ public class JobInfoServiceImpl implements JobInfoService {
                 .eq(JobInfoEntity::getId, id)
                 .set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED)
                 .set(JobInfoEntity::getNextTriggerTime, null)
+                .setSql("schedule_version = COALESCE(schedule_version, 0) + 1")
                 .set(JobInfoEntity::getUpdatedBy, operator)
                 .set(JobInfoEntity::getUpdatedAt, now));
-        schedulerEngine.cancelPlanned(id);
+        // 本机预读计划撤回延迟至事务提交后执行，避免事务回滚误取消正在运行的调度计划
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    schedulerEngine.cancelPlanned(id);
+                }
+            });
+        } else {
+            schedulerEngine.cancelPlanned(id);
+        }
         return entity;
     }
 

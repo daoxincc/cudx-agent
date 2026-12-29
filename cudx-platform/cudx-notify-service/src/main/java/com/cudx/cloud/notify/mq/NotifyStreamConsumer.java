@@ -47,6 +47,7 @@ public class NotifyStreamConsumer {
     private static final Duration PENDING_MIN_IDLE = Duration.ofSeconds(30);
     private static final long MAX_DELIVERY_ATTEMPTS = 5L;
     private static final int PENDING_BATCH_SIZE = 20;
+    private static final int MAX_PENDING_BATCHES_PER_ROUND = 10;
     private static final String DLQ_STREAM_SUFFIX = ":dlq";
 
     private final StringRedisTemplate redisTemplate;
@@ -56,6 +57,8 @@ public class NotifyStreamConsumer {
     private final String consumerName;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
+    /** 跨轮次 Pending 游标（记录上一批最后一条消息 ID，用于显式排他下界推进，避免队头阻塞） */
+    private volatile String pendingScanCursor;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("cudx-notify-stream-consumer-", 0).factory()
     );
@@ -148,36 +151,65 @@ public class NotifyStreamConsumer {
 
     /**
      * 认领并重试消费组中空闲超时的未确认（Pending）消息；超过最大投递次数后转入死信流并确认，防止消息永久滞留。
+     * <p>
+     * 使用显式排他下界（{@code Range.Bound.exclusive(cursor)}）+ 无界上限跨批、跨轮推进扫描，
+     * 防止前方未达空闲阈值或死信写入异常的记录阻塞后续可重试消息。
      *
      * @param streamKey Stream Key
      * @param group     消费组名
      */
-    private void reclaimAndProcessPending(String streamKey, String group) {
-        PendingMessages pendingMessages = redisTemplate.opsForStream()
-                .pending(streamKey, group, Range.unbounded(), PENDING_BATCH_SIZE);
-        if (pendingMessages == null || pendingMessages.isEmpty()) {
-            return;
-        }
-        for (PendingMessage pending : pendingMessages) {
-            if (!running.get() || Thread.currentThread().isInterrupted()) {
+    void reclaimAndProcessPending(String streamKey, String group) {
+        for (int batchIndex = 0; batchIndex < MAX_PENDING_BATCHES_PER_ROUND; batchIndex++) {
+            if (Thread.currentThread().isInterrupted()) {
                 return;
             }
-            if (pending.getElapsedTimeSinceLastDelivery().compareTo(PENDING_MIN_IDLE) < 0) {
-                continue;
+            String cursor = this.pendingScanCursor;
+            Range<String> range = cursor == null
+                    ? Range.unbounded()
+                    : Range.from(Range.Bound.exclusive(cursor)).to(Range.Bound.unbounded());
+            PendingMessages pendingMessages = redisTemplate.opsForStream()
+                    .pending(streamKey, group, range, PENDING_BATCH_SIZE);
+            if (pendingMessages == null || pendingMessages.isEmpty()) {
+                this.pendingScanCursor = null;
+                return;
             }
-            List<MapRecord<String, Object, Object>> claimed = redisTemplate.opsForStream()
-                    .claim(streamKey, group, consumerName, PENDING_MIN_IDLE, pending.getId());
-            if (claimed == null || claimed.isEmpty()) {
-                continue;
-            }
-            for (MapRecord<String, Object, Object> record : claimed) {
-                if (pending.getTotalDeliveryCount() >= MAX_DELIVERY_ATTEMPTS) {
-                    routeToDeadLetterAndAck(streamKey, group, record, pending.getTotalDeliveryCount());
-                } else {
-                    handleRecord(streamKey, group, record);
+            int scanned = 0;
+            String lastId = null;
+            for (PendingMessage pending : pendingMessages) {
+                scanned++;
+                lastId = pending.getIdAsString();
+                if (Thread.currentThread().isInterrupted()) {
+                    this.pendingScanCursor = lastId;
+                    return;
+                }
+                if (pending.getElapsedTimeSinceLastDelivery().compareTo(PENDING_MIN_IDLE) < 0) {
+                    continue;
+                }
+                List<MapRecord<String, Object, Object>> claimed = redisTemplate.opsForStream()
+                        .claim(streamKey, group, consumerName, PENDING_MIN_IDLE, pending.getId());
+                if (claimed == null || claimed.isEmpty()) {
+                    continue;
+                }
+                for (MapRecord<String, Object, Object> record : claimed) {
+                    if (pending.getTotalDeliveryCount() >= MAX_DELIVERY_ATTEMPTS) {
+                        routeToDeadLetterAndAck(streamKey, group, record, pending.getTotalDeliveryCount());
+                    } else {
+                        handleRecord(streamKey, group, record);
+                    }
                 }
             }
+            if (scanned < PENDING_BATCH_SIZE) {
+                // 已到达 Pending 队尾，重置游标供下一轮从头扫描
+                this.pendingScanCursor = null;
+                return;
+            }
+            this.pendingScanCursor = lastId;
         }
+    }
+
+    /** 获取当前跨轮 Pending 扫描游标（用于同包测试断言）。 */
+    String getPendingScanCursor() {
+        return pendingScanCursor;
     }
 
     /**

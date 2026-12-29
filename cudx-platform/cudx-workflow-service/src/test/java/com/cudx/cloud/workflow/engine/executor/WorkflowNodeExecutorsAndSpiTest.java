@@ -1,12 +1,11 @@
 package com.cudx.cloud.workflow.engine.executor;
 
 import com.cudx.cloud.api.notify.NoticeSender;
-import com.cudx.cloud.api.retrieval.dto.CitationItem;
-import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
-import com.cudx.cloud.api.runtime.client.AiExecutionClient;
-import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
-import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
-import com.cudx.cloud.api.runtime.dto.AiToolCallRecord;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiCitation;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiExecutionClient;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeRequest;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeResponse;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiToolCall;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.audit.AuditRequestContext;
@@ -97,7 +96,7 @@ class WorkflowNodeExecutorsAndSpiTest {
     @Mock
     private InternalAuthSigner signer;
     @Mock
-    private AiExecutionClient aiExecutionClient;
+    private WorkflowAiExecutionClient aiExecutionClient;
     @Mock
     private WfInstanceMapper instanceMapper;
     @Mock
@@ -340,13 +339,13 @@ class WorkflowNodeExecutorsAndSpiTest {
         when(instanceMapper.selectById(inst.getId())).thenReturn(inst);
         when(definitionMapper.selectById(inst.getDefinitionId())).thenReturn(def);
 
-        AiInvokeResponse respData = new AiInvokeResponse(
-                "run-1", "qwen-max", "OPENAI_COMPATIBLE", "v2", "审批建议：通过", Map.of("pass", true),
-                List.of(new CitationItem("1", CitationSourceType.DOC, "制度", "rule.pdf", "snippet", 0.9)),
-                List.of(new AiToolCallRecord("search", true, 12L, "ok")),
-                100L, 50L, 10L, 150L, new BigDecimal("0.012"), 85L
+        WorkflowAiInvokeResponse respData = new WorkflowAiInvokeResponse(
+                "run-1", "qwen-max", "v2", "审批建议：通过", Map.of("pass", true),
+                List.of(new WorkflowAiCitation("制度", "rule.pdf", "snippet", 0.9)),
+                List.of(new WorkflowAiToolCall("search", true, 12L, "ok")),
+                100L, 50L, 10L, 150L, new BigDecimal("0.012")
         );
-        when(aiExecutionClient.invoke(any(AiInvokeRequest.class))).thenReturn(R.ok(respData));
+        when(aiExecutionClient.invoke(any(WorkflowAiInvokeRequest.class))).thenReturn(R.ok(respData));
 
         WorkflowAiInvoker.WorkflowAiCommand cmd = new WorkflowAiInvoker.WorkflowAiCommand(
                 "LLM", "t1", inst.getId().toString(), null, null, null, null, null,
@@ -359,12 +358,12 @@ class WorkflowNodeExecutorsAndSpiTest {
         assertEquals(1, result.toolCalls().size());
         assertEquals(150L, result.tokenUsage().get("totalTokens"));
 
-        ArgumentCaptor<AiInvokeRequest> reqCaptor = ArgumentCaptor.forClass(AiInvokeRequest.class);
+        ArgumentCaptor<WorkflowAiInvokeRequest> reqCaptor = ArgumentCaptor.forClass(WorkflowAiInvokeRequest.class);
         verify(aiExecutionClient).invoke(reqCaptor.capture());
         assertEquals(costOrgId, reqCaptor.getValue().costOrgId());
 
         // 远程返回错误码时抛 IllegalStateException
-        when(aiExecutionClient.invoke(any(AiInvokeRequest.class))).thenReturn(R.fail(500, "模型不可用"));
+        when(aiExecutionClient.invoke(any(WorkflowAiInvokeRequest.class))).thenReturn(R.fail(500, "模型不可用"));
         assertThrows(IllegalStateException.class, () -> invoker.invoke(cmd));
     }
 }

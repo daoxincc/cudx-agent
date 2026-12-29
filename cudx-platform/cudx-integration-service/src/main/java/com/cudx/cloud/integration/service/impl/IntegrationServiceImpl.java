@@ -509,8 +509,15 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
         DataScopeValidator.assertCanAccess(oldLog.getOrgId(), oldLog.getCreatedBy());
         Map<String, Object> params = readJsonMap(oldLog.getRequestParams());
-        if (containsSanitizedValue(params)) {
+        // 三态校验（INT-01）：历史旧日志（NULL 未知态）保留保守拦截；新日志仅在明确未脱敏且无额外请求头时允许直接重放
+        if (Boolean.TRUE.equals(oldLog.getSanitizedFlag())) {
             throw new BusinessException(400, "原调用日志中包含已脱敏的敏感参数，禁止直接重放；请在接口调试页补齐参数后重新调用");
+        }
+        if (oldLog.getSanitizedFlag() == null) {
+            throw new BusinessException(400, "历史调用日志未记录参数脱敏状态，出于安全原因禁止直接重放；请在接口调试页核对参数后重新调用");
+        }
+        if (Boolean.TRUE.equals(oldLog.getHasExtraHeaders()) || oldLog.getHasExtraHeaders() == null) {
+            throw new BusinessException(400, "原调用包含未持久化的额外请求头（或历史日志状态未知），请在接口调试页补齐请求头后重新调用");
         }
         IntegrationInvokeRequest retryReq = new IntegrationInvokeRequest(
                 tenantId,
@@ -521,37 +528,6 @@ public class IntegrationServiceImpl implements IntegrationService {
                 Map.of()
         );
         return invoke(retryReq, operatorName(user));
-    }
-
-    /**
-     * 递归检测参数树中是否包含审计脱敏掩码，防止重放把脱敏占位符发往外部系统。
-     *
-     * @param value 参数值或嵌套容器
-     * @return 若存在脱敏占位符返回 {@code true}
-     */
-    private boolean containsSanitizedValue(Object value) {
-        if (value == null) {
-            return false;
-        }
-        if (value instanceof String str) {
-            return str.contains("***");
-        }
-        if (value instanceof Map<?, ?> map) {
-            for (Object item : map.values()) {
-                if (containsSanitizedValue(item)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        if (value instanceof Iterable<?> iterable) {
-            for (Object item : iterable) {
-                if (containsSanitizedValue(item)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private IntegrationInvokeResponse executeAndLog(
@@ -629,13 +605,20 @@ public class IntegrationServiceImpl implements IntegrationService {
         logEntity.setHttpMethod(execResult.httpMethod() != null ? execResult.httpMethod() : "POST");
         logEntity.setRequestHeaders(writeJsonSafe(cryptoService.maskHeaders(execResult.requestHeaders())));
         logEntity.setRequestBody(sanitizedRequestBody);
-        logEntity.setRequestParams(writeJsonSafe(sanitizedParams));
+        String rawParamsJson = writeJsonSafe(request.params() != null ? request.params() : Map.of());
+        String sanitizedParamsJson = writeJsonSafe(sanitizedParams);
+        boolean paramsSanitized = !Objects.equals(rawParamsJson, sanitizedParamsJson);
+        boolean extraHeadersPresent = request.extraHeaders() != null && !request.extraHeaders().isEmpty();
+
+        logEntity.setRequestParams(sanitizedParamsJson);
         logEntity.setStatusCode(execResult.statusCode());
         logEntity.setResponseBody(sanitizedResponseBody);
         logEntity.setExtractedData(writeJsonSafe(sanitizedExtracted));
         logEntity.setSuccess(execResult.success());
         logEntity.setErrorMessage(truncate(execResult.errorMessage(), 2000));
         logEntity.setDurationMs(execResult.durationMs());
+        logEntity.setSanitizedFlag(paramsSanitized);
+        logEntity.setHasExtraHeaders(extraHeadersPresent);
         logEntity.setCreatedBy(operator);
         logEntity.setCreatedAt(OffsetDateTime.now());
         logMapper.insert(logEntity);

@@ -171,6 +171,17 @@ public class IngestionPipeline {
      * @throws IOException 解析文件字节失败时抛出
      */
     public IngestResult execute(IngestCommand cmd) throws IOException {
+        return persist(prepare(cmd));
+    }
+
+    /**
+     * 执行文档解析、切块、上下文增强与批量向量计算（不写入数据库），用于在锁外完成耗时计算。
+     *
+     * @param cmd 摄取命令
+     * @return 待落库的切片计算结果
+     * @throws IOException 解析文件字节失败时抛出
+     */
+    public PreparedIngestion prepare(IngestCommand cmd) throws IOException {
         long startMs = System.currentTimeMillis();
         KbIngestionConfig ingCfg = cmd.ingestionConfig() != null ? cmd.ingestionConfig() : KbIngestionConfig.defaults();
 
@@ -192,7 +203,51 @@ public class IngestionPipeline {
             drafts = enricher.enrich(document, drafts, ingCfg);
         }
 
-        // 4. 分离父块（仅承载完整上下文）与可检索块（STANDARD / CHILD），仅对可检索块批量算向量
+        return prepareFromDrafts(cmd, parser, document, strategy, drafts, startMs);
+    }
+
+    /**
+     * 将已准备好的切片批量写入数据库（建议在持有文档排他锁的短事务内调用，防止删除文档后残留孤立切片）。
+     *
+     * @param prepared 预计算切片结果
+     * @return 摄取统计结果
+     */
+    public IngestResult persist(PreparedIngestion prepared) {
+        for (DocumentChunkMapper.ChunkInsertParam param : prepared.insertParams()) {
+            chunkMapper.insertChunk(param);
+        }
+        long elapsedMs = System.currentTimeMillis() - prepared.startMs();
+        log.info("Ingestion pipeline completed: file='{}', parser={}, strategy={}, chunks={}, parents={}, embedded={}, dim={}, elapsed={}ms",
+                prepared.fileName(), prepared.parserCode(), prepared.strategyName(), prepared.chunkCount(),
+                prepared.parentCount(), prepared.embeddedCount(), prepared.embeddingDim(), elapsedMs);
+        return new IngestResult(
+                prepared.parserCode(), prepared.totalPages(), prepared.chunkCount(),
+                prepared.embeddedCount(), prepared.embeddingDim(), elapsedMs
+        );
+    }
+
+    /** 预计算完成的待落库切片封装。 */
+    public record PreparedIngestion(
+            String fileName,
+            String parserCode,
+            String strategyName,
+            int totalPages,
+            int parentCount,
+            int chunkCount,
+            int embeddedCount,
+            Integer embeddingDim,
+            long startMs,
+            List<DocumentChunkMapper.ChunkInsertParam> insertParams
+    ) {}
+
+    private PreparedIngestion prepareFromDrafts(
+            IngestCommand cmd,
+            DocumentParser parser,
+            ParsedDocument document,
+            ChunkStrategy strategy,
+            List<ChunkDraft> drafts,
+            long startMs
+    ) {
         List<ChunkDraft> parentDrafts = new ArrayList<>();
         List<ChunkDraft> searchableDrafts = new ArrayList<>();
         for (ChunkDraft draft : drafts) {
@@ -203,7 +258,7 @@ public class IngestionPipeline {
             }
         }
 
-        // 5. 先落库 PARENT 行并建立 parentLocalIndex -> parentChunkId 映射
+        List<DocumentChunkMapper.ChunkInsertParam> insertParams = new ArrayList<>(parentDrafts.size() + searchableDrafts.size());
         Map<Integer, UUID> parentIdMap = new HashMap<>();
         for (ChunkDraft parent : parentDrafts) {
             UUID parentId = UuidV7Util.nextId();
@@ -211,7 +266,7 @@ public class IngestionPipeline {
                 parentIdMap.put(parent.parentLocalIndex(), parentId);
             }
             String metaJson = sanitizeStorageText(serializeMetadata(parent.metadata()));
-            chunkMapper.insertChunk(new DocumentChunkMapper.ChunkInsertParam(
+            insertParams.add(new DocumentChunkMapper.ChunkInsertParam(
                     parentId, cmd.tenantId(), cmd.ownerOrgId(), cmd.kbId(), cmd.docId(), cmd.sessionId(),
                     null, ChunkType.PARENT.name(), parent.chunkIndex(),
                     sanitizeStorageText(parent.content()), sanitizeStorageText(parent.effectiveIndexContent()), "", metaJson,
@@ -219,7 +274,6 @@ public class IngestionPipeline {
             ));
         }
 
-        // 6. 批量计算可检索块的向量（使用增强后的 indexContent）并自动探测维度
         List<String> embedInputs = searchableDrafts.stream()
                 .map(draft -> sanitizeStorageText(draft.effectiveIndexContent()))
                 .toList();
@@ -240,7 +294,7 @@ public class IngestionPipeline {
             String safeIndexContent = sanitizeStorageText(draft.effectiveIndexContent());
             String tokenized = sanitizeStorageText(tokenizer.toTsVectorInput(safeIndexContent));
             String metaJson = sanitizeStorageText(serializeMetadata(draft.metadata()));
-            chunkMapper.insertChunk(new DocumentChunkMapper.ChunkInsertParam(
+            insertParams.add(new DocumentChunkMapper.ChunkInsertParam(
                     UuidV7Util.nextId(), cmd.tenantId(), cmd.ownerOrgId(), cmd.kbId(), cmd.docId(), cmd.sessionId(),
                     parentChunkId, draft.chunkType().name(), draft.chunkIndex(),
                     safeContent, safeIndexContent, tokenized, metaJson,
@@ -248,12 +302,10 @@ public class IngestionPipeline {
             ));
         }
 
-        long elapsedMs = System.currentTimeMillis() - startMs;
-        log.info("Ingestion pipeline completed: file='{}', parser={}, strategy={}, chunks={}, parents={}, embedded={}, dim={}, elapsed={}ms",
-                cmd.fileName(), parser.code(), strategy.name(), searchableDrafts.size(),
-                parentDrafts.size(), embeddedCount, detectedDim, elapsedMs);
-        return new IngestResult(
-                parser.code(), document.totalPages(), searchableDrafts.size(), embeddedCount, detectedDim, elapsedMs
+        return new PreparedIngestion(
+                cmd.fileName(), parser.code(), strategy.name(), document.totalPages(),
+                parentDrafts.size(), searchableDrafts.size(), embeddedCount, detectedDim,
+                startMs, insertParams
         );
     }
 

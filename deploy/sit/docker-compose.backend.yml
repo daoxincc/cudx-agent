@@ -25,11 +25,32 @@ x-common-env: &common-env
   SW_LOGGING_LEVEL: WARN
   SW_LOGGING_OUTPUT: CONSOLE
 
+x-depends-migrate: &depends-migrate
+  cudx-db-migrate:
+    condition: service_completed_successfully
+
 services:
+  cudx-db-migrate:
+    image: pgvector/pgvector:pg18
+    container_name: cudx-db-migrate
+    restart: "no"
+    environment:
+      PGHOST: cudx-postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-cudx_agent}
+      PGUSER: ${POSTGRES_USER:-cudx}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/migrations/migrate.sql"]
+    volumes:
+      - ../postgres/migrate.sql:/migrations/migrate.sql:ro
+    networks:
+      - cudx-net
+
   cudx-auth-service:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-auth-service:${IMAGE_TAG:-latest}
     container_name: cudx-auth-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-auth-service"
@@ -43,6 +64,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-system-service:${IMAGE_TAG:-latest}
     container_name: cudx-system-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-system-service"
@@ -56,6 +78,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-file-service:${IMAGE_TAG:-latest}
     container_name: cudx-file-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-file-service"
@@ -72,6 +95,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-audit-service:${IMAGE_TAG:-latest}
     container_name: cudx-audit-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-audit-service"
@@ -86,6 +110,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-notify-service:${IMAGE_TAG:-latest}
     container_name: cudx-notify-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-notify-service"
@@ -98,6 +123,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-job-service:${IMAGE_TAG:-latest}
     container_name: cudx-job-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-job-service"
@@ -111,6 +137,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-workflow-service:${IMAGE_TAG:-latest}
     container_name: cudx-workflow-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-workflow-service"
@@ -123,6 +150,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-integration-service:${IMAGE_TAG:-latest}
     container_name: cudx-integration-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-integration-service"
@@ -136,6 +164,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-platform-admin:${IMAGE_TAG:-latest}
     container_name: cudx-platform-admin
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-platform-admin"
@@ -149,6 +178,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-agent-runtime:${IMAGE_TAG:-latest}
     container_name: cudx-agent-runtime
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-agent-runtime"
@@ -163,6 +193,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-retrieval-service:${IMAGE_TAG:-latest}
     container_name: cudx-retrieval-service
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-retrieval-service"
@@ -180,6 +211,7 @@ services:
     image: ${DOCKER_NAMESPACE:-daoxincc}/cudx-gateway:${IMAGE_TAG:-latest}
     container_name: cudx-gateway
     restart: unless-stopped
+    depends_on: *depends-migrate
     environment:
       <<: *common-env
       JAVA_TOOL_OPTIONS: "-javaagent:/skywalking/agent/skywalking-agent.jar -Dskywalking.agent.service_name=cudx-gateway"

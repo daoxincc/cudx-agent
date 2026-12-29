@@ -1,15 +1,16 @@
 # CUDX Agent 现阶段差距分析与企业级演进功能计划表（TODO）
 
-> **文档定位**：基于 CUDX Agent 当前工程基线（33 个 Maven 模块 / 11 个 Schema / 53 张表 / 全栈 CI 与自动化测试矩阵），系统梳理现阶段与生产级企业 AI Agent 平台的 **8 大核心能力差距**，并制定分波次、可追踪的 TODO 计划表。
+> **文档定位**：用 Wave 1 的首条受控业务流程验证 CUDX Agent 的生产写操作能力，并按业务需求推进后续 8 个能力模块。阶段状态以可验证的交付物为准。
 
 ---
 
 ## 一、已确认核心架构决策
 
-1. **Wave 1 实施顺序**：优先启动 **模块 1（Agent Trace Explorer）** 构建层级化 Span 树与指标底座，紧接着推进 **模块 2（Agent Eval 评测中心）**，由 Eval 直接消费 Trace Span 实现 9 维自动评测与发布前回归门禁。
+1. **Wave 1 实施顺序**：先选定一条真实业务流程，明确动作契约与状态归属，再利用现有 Trace Explorer 串起审批、执行和结果。首版 Eval 验证关键业务断言并接入发布门禁，同时交付上一稳定版本的回退能力。九维评分、裁判配置与运营报表放在首期之后。
 2. **MCP Client 运行时部署归属**：内置于 **`cudx-agent-runtime`** 中，独立设计为**可治理的 MCP Client 运行时内核**（独立包结构与生命周期治理，不退化为简单工具适配器；控制面注册、OAuth 凭据加密与工具权限授权归属 `cudx-platform-admin`）。
 3. **高风险工具隔离沙箱方案**：一期优先采用 **Docker + gVisor (`runsc`)** 强隔离容器池方案（独立无特权容器执行代码解释器、受控命令与浏览器自动化），强制实施网络出口白名单、只读根文件系统、CPU/内存/PIDs/超时配额，**严禁在 `cudx-agent-runtime` 进程内直接执行不可信代码**。
 4. **单向依赖红线**：严格遵守 [AGENTS.md](../AGENTS.md)，`cudx-platform` 严禁反向依赖 `cudx-ai-api`。全部 AI 专属观测、评测、MCP、AI Gateway、FinOps 与多 Agent 协作均归属 `cudx-ai` 域，通过 `@HttpExchange` 单向复用 `cudx-audit-api`、`cudx-notify-api`、`cudx-workflow-api`、`cudx-job-api`、`cudx-system-api`。
+5. **工作流调用 AI 的契约归属**：当前工作流服务直接依赖 `cudx-agent-runtime-api`，与上面的依赖规则冲突。Wave 1 先将工作流侧所需的最小调用契约归到平台 API，由 AI 域实现，保持现有 AI 节点调用语义，并验证 Maven 依赖树和现有调用方。具体契约放置与迁移兼容路径在实施时确认。[工作流 POM](../cudx-platform/cudx-workflow-service/pom.xml#L44)
 
 ---
 
@@ -17,8 +18,8 @@
 
 | 序号 | 演进主题 | 优先级 | 实施波次 | 现阶段已有基础 | 核心差距（不足） | 架构落点 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
-| **1** | **Agent 全链路可观测性（Trace Explorer）** | **P0 最高** | Wave 1 | `AuditAgentTraceEntity`（扁平审计）、`TraceId` / SkyWalking、`AgentRunEntity`、`ToolExecutionRecordEntity`、`thought_steps` / `citations`、`AiTokenUsageLogEntity` | 缺乏以 `run_id` 为根的层级化 **Span 树**、缺乏 TTFT / 工具成功率 / RAG 命中率 / 任务成功率 / 模型错误率与决策复盘视图 | `cudx-agent-runtime` 采集 Span；`cudx-platform-admin` 聚合与查询；前端新增 Trace Explorer |
-| **2** | **Agent Eval 评测中心** | **P0 最高** | Wave 1 | 离线脚本级 RAG 基准报告（BCEmbedding / C-MTEB / CRUD-RAG）、`PromptVersionEntity`、`AgentAppVersionEntity`、`UnifiedAiExecutionService` | RAG 离线基准 ≠ 平台化 Agent Eval；缺 9 维指标、数据集管理、批量执行、LLM-as-a-Judge、人工评分、多模型对比与版本发布前回归门禁 | `cudx-platform-admin` 管数据集/任务/评分/报告；`cudx-agent-runtime` 执行评测与 Judge（消费 Trace Span） |
+| **1** | **Agent 全链路可观测性（Trace Explorer）** | **P0 最高** | Wave 1 | 已有 Run / Span、树形详情、指标看板和评测样本导出 | 首条业务流程需串联工作流实例、Agent Run、审批、动作与外部结果，并验证等待和恢复后的关联完整性 | `cudx-agent-runtime` 采集及查询 Span，前端展示，业务审计关联同一动作 |
+| **2** | **Agent Eval 评测中心** | **首版 P0** | Wave 1 首版，后续扩展 | RAG 评测、Trace 样本导出、Prompt 与 Agent 版本 | 首版补齐线上样本入库、版本化回归和发布门禁，后续扩展九维评分、LLM-as-a-Judge、人工评分与对比报告 | `cudx-platform-admin` 管数据集和发布判定，`cudx-agent-runtime` 执行评测 |
 | **3** | **独立可治理 MCP Client 运行时** | **P1 高** | Wave 2 | `NacosAiRegistryClient`（服务/技能发现）、`BusinessIntegrationToolFactory`（REST/SOAP 工具）、`ToolExecutionGuard` / `ToolApprovalController` | Nacos 发现 ≠ MCP 运行时；缺 MCP Server 连接池、协议握手、`tools/list` & `tools/call`、`Resources`/`Prompts`、健康检查、OAuth 凭据与权限审计 | `cudx-platform-admin` 管注册/OAuth 加密/工具白名单；`cudx-agent-runtime` 内置独立可治理 MCP Client 运行时内核 |
 | **4** | **模型智能路由与统一 AI Gateway** | **P1 高** | Wave 2 | `ModelProviderEntity` / `ModelDefinitionEntity`（探活、单价、限流、能力标签）、`DynamicChatModelFactory`、`LlmExecutionSupport` | 模型管理 ≠ 模型路由；缺按任务/成本/延迟路由、故障自动切换（Fallback）、LLM 专属熔断恢复、错误分级重试、按能力自动选型 | `cudx-platform-admin` 管路由策略/模型组/熔断降级规则；`cudx-agent-runtime` 构建统一 `AiModelGateway` 收口调用 |
 | **5** | **Agent 安全治理与隔离沙箱** | **P1 高** | Wave 2 | OAuth2 / RBAC / 五级数据权限、`UrlSafetyValidator` SSRF 防护、`ToolGovernanceProperties`、正则风险评估、HITL 审批、`SecretCryptoUtil` | 缺 Agent 独立身份、工具细粒度策略、直接与 RAG 间接 Prompt Injection 防护、输出内容安全/PII 脱敏、高风险工具隔离沙箱 | `cudx-auth-service` + `platform-admin` 管 Agent Identity；`agent-runtime` + `retrieval-service` 落地 Guardrails；**Docker + gVisor (`runsc`)** 隔离沙箱容器池 |
@@ -32,10 +33,12 @@
 
 ```mermaid
 flowchart LR
-    subgraph W1["Wave 1 · P0 观测与评测底座"]
-        T1["1. Agent Trace Explorer<br/>Span 树与运行指标"]
-        T2["2. Agent Eval 评测中心<br/>9维指标 / 回归门禁"]
-        T1 --> T2
+    subgraph W1["Wave 1 · P0 首条受控业务流程"]
+        A["动作契约 / 权限 / 审批 / 恢复"]
+        T1["1. Trace Explorer<br/>串联业务执行和审计"]
+        T2["2. 首版 Agent Eval<br/>关键断言与发布门禁"]
+        R["基础发布回退 / 真实环境验收"]
+        A --> T1 --> T2 --> R
     end
 
     subgraph W2["Wave 2 · P1 运行时硬实力"]
@@ -53,14 +56,14 @@ flowchart LR
         T8["8. 标准开放接口与晋级发布<br/>OpenAI API / Widget / 灰度"]
     end
 
-    T1 --> T3
-    T1 --> T4
-    T1 --> T5
+    R --> T3
+    R --> T4
+    R --> T5
     T4 --> T6
     T1 --> T6
     T3 --> T7
     T5 --> T7
-    T2 --> T8
+    R --> T8
     T4 --> T8
     T6 --> T8
 ```
@@ -68,6 +71,22 @@ flowchart LR
 ---
 
 ## 四、分模块详细功能计划表（TODO 清单）
+
+---
+
+### Wave 1 P0：首条受控业务流程
+
+**首期范围**　选择一个业务对象、一个可验证的写动作和一个外部系统。候选是「核对订单 → 提交变更申请 → 人工审批 → 调用 ERP → 回写结果」。实施前确认业务负责人、对账人、接口能力与试点范围，并验证外部系统如何确认写入已生效。优先复用工作流、现有集成、鉴权和审计。
+
+| 交付项 | 实现边界与验收 |
+| --- | --- |
+| **统一写入口与授权** | Agent 仅生成候选动作，工作流校验动作契约后持久化待审批内容。工作流重试、HTTP 节点、监听器和集成重放凡能触及试点动作，均接入同一受控写入口或关闭对应写能力。独立于业务对象标识记录发起请求标识，允许同一对象上的合法新申请，跨实例重投同一请求只生成一个业务申请。 |
+| **审批挂起与续跑** | 审批绑定动作版本、对象版本和规范化参数。定义审批人缺失、超时、撤销和并发会签的处理规则。执行前按用户与 Agent 已授权范围的交集复核身份、租户、数据范围和对象状态。审批拒绝、过期或授权撤销时，外部写入为零。服务重启后由工作流接续已批准的原动作。 |
+| **幂等执行与结果回写** | 外部请求前持久化执行意图，以稳定动作 ID 原子认领并贯通各次尝试。区分业务拒绝、已受理、确认生效和结果待确认。超时先核对外部结果，无法确认时交给对账人，暂停自动重试。回写任务与本地状态变更一并持久化，支持重启后继续和重复、乱序回调处理。外部确认生效且本地回写成功后，流程才标记完成。 |
+| **Trace、审计与回归** | 用业务实例 ID、Run ID 和动作 ID 串联申请、审批人、动作参数摘要、实际执行版本、策略结论及外部回执。从失败 Trace 建立版本化回归用例，覆盖动作参数、授权、审批、结果与恢复。 |
+| **版本门禁与回退** | 将门禁接入所有可切换试点生效配置的发布入口，并绑定工作流、Agent、Prompt、模型策略、动作契约及评测集的候选版本组合。评测后变更任一依赖须重新评测。新任务可切回上一稳定配置，在途实例沿用启动版本并按执行时有效的授权与安全规则复核。已生效的写入按业务补偿流程处理。 |
+
+试点上线前，在真实 PostgreSQL、双实例和可注入故障的外部测试目标上验证重复发起、审批超时和并发会签、等待期间重启、外部落账后断连、提交后宕机、本地回写失败、回调重复或乱序，以及评测后配置变更、发布与回退。逐项核对业务实例、外部状态和审计记录。后续开放 MCP 写工具、多 Agent 动作或外部写接口时，沿用首期的授权、幂等和结果核对规则。[源码与路线图闭环复核](MODULE_FUNCTION_BUG_REVIEW.md#源码与路线图闭环复核)
 
 ---
 
@@ -89,13 +108,15 @@ flowchart LR
   - [x] 多条件筛选（时间范围、Agent 应用/版本、用户、模型、状态、耗时阈值、包含错误/HITL）
   - [x] 交互式 **Span 瀑布时间轴（Waterfall）+ 树形调用栈**，点击任意节点检视 Prompt、输入/输出、RAG 命中切片、工具参数与报错堆栈
   - [x] 运行监控大盘（TTFT / 错误率 / 成功率 / Token / 成本趋势图）
-- [x] 支持将任意异常 Trace 一键转化为 **Eval 评测用例**（与模块 2 形成线上 Bad Case 闭环）
+- [x] 支持从 Trace 生成并导出 **Eval 样本**。将样本沉淀到版本化回归集及发布门禁属于模块 2。
 
 ---
 
-### 模块 2：Agent Eval 评测中心【Wave 1 · P0】
+### 模块 2：Agent Eval 评测中心【Wave 1 首版 · P0，后续扩展】
 
 > **目标**：建立平台化、可复现的评测门禁，确保 Agent / Prompt / 模型每次发布前都能用量化数据证明质量提升或无显著退化。
+
+**首版范围**　使用版本化用例集验证首条业务流程。将 Trace 样本导入回归集，离线或在隔离测试环境运行可重复的业务断言并产出发布判定。涉及外部写操作的用例使用测试目标或模拟回执。以下清单包含完整评测中心的后续建设范围，九维评分、全量报表与盲评在首版验收后排期。
 
 #### 2.1 数据集与用例管理（`cudx-platform-admin` + `cudx-agent-web`）
 - [ ] 设计评测域数据表（`eval_dataset`、`eval_case`、`eval_run`、`eval_case_result`、`eval_human_score`），按 `tenant_id` 与五级数据权限隔离
@@ -127,6 +148,8 @@ flowchart LR
 ---
 
 ### 模块 3：独立可治理 MCP Client 运行时【Wave 2 · P1】
+
+当现有集成协议无法满足已确认的外部工具接入需求时，按实际需要选择首批传输、认证方式与工具能力。
 
 > **目标**：在 `cudx-agent-runtime` 内独立设计可治理的 MCP（Model Context Protocol）Client 运行时内核，覆盖协议握手、动态发现、资源与提示词接入、OAuth 凭据托管、权限过滤与调用审计。
 
@@ -164,7 +187,7 @@ flowchart LR
 - [ ] 构建统一 `AiModelGateway` 收口 Chat / Embedding / Rerank 全部调用，屏蔽单一模型/供应商故障
 - [ ] 实现 **故障自动切换（Fallback Chain）**：主模型失败或熔断时按优先级切换备用模型，并在 Trace Span 记录切换链路与原因
 - [ ] 实现 **LLM 专属熔断与半开恢复**：基于滑动窗口统计 429/5xx/超时错误率触发熔断（`CLOSED → OPEN → HALF_OPEN`），通过 Redis 实现跨实例熔断状态共享与半开探活
-- [ ] 实现 **按错误类型分级重试**：区分可重试错误（429 限流带 Retry-After、502/503/504、网络超时）与不可重试错误（400/401/403/内容安全拒绝），流式场景仅在首 Token 输出前允许无感重试与切换
+- [ ] 实现 **按错误类型分级重试**：区分可重试错误（429 限流带 Retry-After、502/503/504、网络超时）与不可重试错误（400/401/403/内容安全拒绝）。流式场景仅在首 Token 输出前且确认切换不会重发已生效或结果待确认的动作时，允许无感重试与切换
 - [ ] 前端提供路由策略配置、实时熔断状态看板与手动摘除/恢复开关
 
 ---
@@ -214,6 +237,8 @@ flowchart LR
 
 ### 模块 7：多 Agent 协作体系（Supervisor / Handoff / A2A）【Wave 3 · P2】
 
+以已验收的单流程执行语义作为协作基础。只有当任务确实需要跨 Agent 的独立上下文、能力或权限交接时，再扩展 Supervisor、Handoff 与协作拓扑。
+
 > **目标**：从“单 Agent 管理 + 静态工作流节点”升级为具备完整状态、生命周期、容错恢复与协作审计的企业级多 Agent 协同引擎。
 
 #### 7.1 协作契约与注册发现（`cudx-platform-admin` + `cudx-agent-runtime`）
@@ -250,7 +275,7 @@ flowchart LR
 - [ ] **版本差异比较（Diff）**：可视化对比不同版本间的 Prompt、模型路由组、知识库、MCP/工具权限、安全护栏与运行参数差异
 - [ ] **发布审批流**：对接 `cudx-workflow-service` 配置晋级 `UAT`/`PROD` 前的审批流程，并联动模块 2 校验 **Eval 回归评测门禁是否通过**
 - [ ] **灰度发布与流量切换**：支持按比例（如 5% → 20% → 100%）、按组织或白名单用户分流至新版本，并与 Trace Explorer 实时对比错误率与延迟
-- [ ] **一键快速回滚与发布审计记录**：完整记录发布人、审批人、关联评测报告、晋级路径与回滚原因，支持秒级回滚至上一稳定版本
+- [ ] **多环境回退与发布审计记录**：基于 Wave 1 已验收的基础版本回退，按环境与流量通道切回上一稳定版本，并记录发布人、审批人、评测报告、晋级路径与回退原因
 
 ---
 
@@ -258,7 +283,7 @@ flowchart LR
 
 | 波次 | 包含模块 | 阶段验收标准 |
 | :--- | :--- | :--- |
-| **Wave 1** | 模块 1（Trace Explorer）+ 模块 2（Eval 评测中心） | 任意对话或工作流 AI 执行可在前端按 Span 树完整回放；支持导入数据集并对两个 Prompt/Agent 版本自动产出 9 维量化对比报告 |
-| **Wave 2** | 模块 3（MCP 运行时）+ 模块 4（AI Gateway）+ 模块 5（安全与 Docker+gVisor 沙箱） | 可在 `cudx-agent-runtime` 接入真实外部 MCP Server（含 OAuth 与工具级权限过滤）；主模型故障自动无缝切备用模型；Prompt Injection 与敏感输出可拦截脱敏；代码工具在 Docker + gVisor 隔离容器中安全执行 |
+| **Wave 1** | 首条受控业务流程 + Trace + 首版 Eval + 基础版本回退 | 首条写流程通过上述故障场景验收。无有效审批时零写入，重复请求最多生效一次，外部已确认的结果能恢复并回写。候选版本组合通过回归门禁后才可发布，新任务可回退，在途实例保持原版本。 |
+| **Wave 2** | 模块 3（MCP 运行时）+ 模块 4（AI Gateway）+ 模块 5（安全与 Docker+gVisor 沙箱） | 已选接入的 MCP Server 通过工具授权与审计验证。首 Token 前的可恢复故障可按动作状态安全切换模型，输出中途失败时显式反馈。护栏与隔离沙箱按开放的工具能力验证。 |
 | **Wave 3** | 模块 6（FinOps 成本治理）+ 模块 7（多 Agent 协作） | 管理员可按 8 维查看成本趋势并触发预算预警/自动降级；复杂业务请求可由 Supervisor 调度多专家 Agent 协作完成，全程可追踪且子 Agent 失败可恢复 |
 | **Wave 4** | 模块 8（开放接口 + 环境晋级发布） | 外部系统可通过 API Key 调用 OpenAI 兼容接口或嵌入 Chat Widget；Agent 版本支持 `DEV→SIT→UAT→PROD` 审批晋级、灰度分流与一键回滚 |

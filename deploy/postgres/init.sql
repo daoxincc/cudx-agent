@@ -177,6 +177,71 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
 CREATE INDEX IF NOT EXISTS idx_agent_app_ver_app
     ON platform_admin.agent_app_version(app_id, is_draft DESC, version_no DESC);
 
+-- Agent 应用历史重复正式版本重编号审计映射表（DEP-01：保留旧号到新号映射便于追溯）
+CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_renumber_log (
+    id             UUID        PRIMARY KEY DEFAULT uuidv7(),
+    app_id         UUID        NOT NULL,
+    version_id     UUID        NOT NULL,
+    old_version_no INT         NOT NULL,
+    new_version_no INT         NOT NULL,
+    migrated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uk_agent_app_ver_renumber_ver UNIQUE (version_id)
+);
+
+-- 幂等清理历史重复正式版本号（优先保留已发布指针或最新记录，主键 id 不变确保发布指针与资产关联无损）
+DO $$
+DECLARE
+    v_app RECORD;
+    v_dup RECORD;
+    v_next_no INT;
+BEGIN
+    FOR v_app IN
+        SELECT DISTINCT app_id
+        FROM platform_admin.agent_app_version
+        WHERE is_draft = FALSE
+        GROUP BY app_id, version_no
+        HAVING COUNT(*) > 1
+    LOOP
+        SELECT COALESCE(MAX(version_no), 0) INTO v_next_no
+        FROM platform_admin.agent_app_version
+        WHERE app_id = v_app.app_id AND is_draft = FALSE;
+
+        FOR v_dup IN
+            WITH ranked AS (
+                SELECT v.id,
+                       v.app_id,
+                       v.version_no,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY v.app_id, v.version_no
+                           ORDER BY CASE WHEN a.published_version_id = v.id THEN 0 ELSE 1 END,
+                                    v.published_at DESC NULLS LAST,
+                                    v.created_at DESC,
+                                    v.id DESC
+                       ) AS rn
+                FROM platform_admin.agent_app_version v
+                LEFT JOIN platform_admin.agent_app a ON a.id = v.app_id
+                WHERE v.app_id = v_app.app_id AND v.is_draft = FALSE
+            )
+            SELECT id, app_id, version_no
+            FROM ranked
+            WHERE rn > 1
+            ORDER BY version_no ASC, id ASC
+        LOOP
+            v_next_no := v_next_no + 1;
+            UPDATE platform_admin.agent_app_version
+               SET version_no = v_next_no,
+                   updated_at = NOW()
+             WHERE id = v_dup.id;
+
+            INSERT INTO platform_admin.agent_app_version_renumber_log
+                (app_id, version_id, old_version_no, new_version_no)
+            VALUES
+                (v_dup.app_id, v_dup.id, v_dup.version_no, v_next_no)
+            ON CONFLICT (version_id) DO NOTHING;
+        END LOOP;
+    END LOOP;
+END $$;
+
 -- 防止同一应用并发发布产生重复正式版本号
 CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_app_version_published_no
     ON platform_admin.agent_app_version(app_id, version_no)
@@ -1113,6 +1178,28 @@ CREATE TABLE IF NOT EXISTS file_storage.file_biz_relation (
 
 CREATE INDEX IF NOT EXISTS idx_file_biz_rel_biz
     ON file_storage.file_biz_relation (tenant_id, biz_type, biz_id, biz_field, sort_order ASC);
+
+-- 底层存储对象延迟物理清理与故障补偿任务队列（FILE-01：多实例安全认领与重启恢复）
+CREATE TABLE IF NOT EXISTS file_storage.file_gc_task (
+    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+    bucket_name   VARCHAR(128) NOT NULL,
+    object_key    VARCHAR(512) NOT NULL,
+    status        VARCHAR(16)  NOT NULL DEFAULT 'PENDING', -- PENDING / PROCESSING / DONE / FAILED
+    retry_count   INT          NOT NULL DEFAULT 0,
+    next_retry_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    lease_owner   VARCHAR(128),
+    lease_until   TIMESTAMPTZ,
+    last_error    TEXT,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_file_gc_task_claim
+    ON file_storage.file_gc_task (status, next_retry_at)
+    WHERE status IN ('PENDING', 'PROCESSING');
+
+CREATE INDEX IF NOT EXISTS idx_file_gc_task_bucket_key
+    ON file_storage.file_gc_task (bucket_name, object_key);
 CREATE INDEX IF NOT EXISTS idx_file_biz_rel_file
     ON file_storage.file_biz_relation (tenant_id, file_id);
 
@@ -1419,6 +1506,7 @@ CREATE TABLE IF NOT EXISTS job_center.job_info (
     retry_count       INTEGER      NOT NULL DEFAULT 0,
     alarm_user_ids    TEXT         NOT NULL DEFAULT '',              -- 逗号分隔的用户 UUID，失败/超时发送站内信告警
     status            SMALLINT     NOT NULL DEFAULT 0,               -- 0=暂停 / 1=运行中
+    schedule_version  INTEGER      NOT NULL DEFAULT 0,               -- 调度配置/暂停版本号（暂停或修改调度配置时递增）
     last_trigger_time TIMESTAMPTZ,
     next_trigger_time TIMESTAMPTZ,
     remark            VARCHAR(500) NOT NULL DEFAULT '',
@@ -2173,6 +2261,8 @@ CREATE TABLE IF NOT EXISTS integration_center.int_invoke_log (
     success BOOLEAN NOT NULL DEFAULT FALSE,
     error_message TEXT NOT NULL DEFAULT '',
     duration_ms BIGINT NOT NULL DEFAULT 0,
+    sanitized_flag BOOLEAN,
+    has_extra_headers BOOLEAN,
     created_by VARCHAR(64) NOT NULL DEFAULT 'system',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

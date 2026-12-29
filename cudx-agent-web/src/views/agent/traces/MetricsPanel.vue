@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { EChartsCoreOption } from 'echarts/core'
 import type { TraceMetricsOverview } from '@/api/agentTrace'
+import { useThemeStore } from '@/stores/theme'
+import CudxChart from '@/components/CudxChart.vue'
 
 const { t } = useI18n()
+const themeStore = useThemeStore()
 
 const props = defineProps<{
   metrics: TraceMetricsOverview | null
@@ -26,12 +30,6 @@ const rangeOptions = computed(() => [
   { label: t('trace.range30d'), value: 720 }
 ])
 
-const maxTrendRuns = computed(() => {
-  const list = props.metrics?.trend ?? []
-  const max = Math.max(...list.map((t) => t.totalRuns), 1)
-  return max
-})
-
 function formatMs(val?: number | null): string {
   if (val == null || Number.isNaN(val)) return '-'
   if (val >= 1000) return `${(val / 1000).toFixed(2)}s`
@@ -46,10 +44,155 @@ function formatCost(val?: number | null): string {
   return `¥${Number(val ?? 0).toFixed(4)}`
 }
 
-function barHeightPercent(value: number): string {
-  const pct = Math.round((value / maxTrendRuns.value) * 100)
-  return `${Math.max(value > 0 ? 8 : 2, pct)}%`
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
 }
+
+const trendChartOption = computed<EChartsCoreOption>(() => {
+  const list = props.metrics?.trend ?? []
+  const isDark = themeStore.isDark
+
+  // 配色严格对齐 docs/CUDX_VISUAL_GUIDELINES.md 亮暗双主题色板
+  const successColor = isDark ? '#1a94ff' : '#015cd1'
+  const errorColor = isDark ? '#fca5a5' : '#dc2626'
+  const ttftColor = isDark ? '#fcd34d' : '#b45309'
+  const axisTextColor = isDark ? '#8ea5c2' : '#485b75'
+  const axisLineColor = isDark ? '#1f324d' : '#dce6f2'
+  const splitLineColor = isDark ? '#16243a' : '#ebf1f8'
+  const tooltipBg = isDark ? '#122139' : '#ffffff'
+  const tooltipBorder = isDark ? '#1f324d' : '#dce6f2'
+  const tooltipText = isDark ? '#f0f6fc' : '#0c1a2e'
+
+  // 成功 / 错误 / 平均 TTFT
+  const successLabel = t('trace.legendSuccess')
+  const errorLabel = t('trace.legendError')
+  const ttftLabel = '平均 TTFT (ms)'
+
+  return {
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {
+        type: 'shadow',
+        shadowStyle: {
+          color: isDark ? 'rgba(26, 148, 255, 0.08)' : 'rgba(1, 92, 209, 0.06)'
+        }
+      },
+      backgroundColor: tooltipBg,
+      borderColor: tooltipBorder,
+      borderWidth: 1,
+      textStyle: {
+        color: tooltipText,
+        fontSize: 12
+      },
+      formatter: (params: unknown) => {
+        const items = Array.isArray(params) ? params : []
+        const idx = typeof items[0]?.dataIndex === 'number' ? items[0].dataIndex : -1
+        const pt = idx >= 0 ? list[idx] : undefined
+        if (!pt) return ''
+        return [
+          `<div style="font-weight:600;margin-bottom:6px;">${escapeHtml(pt.bucketLabel)}</div>`,
+          `<div>总运行：<strong>${formatNumber(pt.totalRuns)}</strong>（${escapeHtml(successLabel)} ${formatNumber(pt.successRuns)} / ${escapeHtml(errorLabel)} ${formatNumber(pt.errorRuns)}）</div>`,
+          `<div>平均 TTFT：<strong>${escapeHtml(formatMs(pt.avgTtftMs))}</strong></div>`,
+          `<div>Token：<strong>${formatNumber(pt.totalTokens)}</strong> · 费用：<strong>${escapeHtml(formatCost(pt.totalCost))}</strong></div>`
+        ].join('')
+      }
+    },
+    legend: {
+      top: 0,
+      right: 0,
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: {
+        color: axisTextColor,
+        fontSize: 12
+      },
+      data: [successLabel, errorLabel, ttftLabel]
+    },
+    grid: {
+      top: 32,
+      left: 10,
+      right: 10,
+      bottom: 4,
+      containLabel: true
+    },
+    xAxis: {
+      type: 'category',
+      data: list.map((pt) => pt.bucketLabel.slice(-5)),
+      axisLine: { lineStyle: { color: axisLineColor } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: axisTextColor,
+        fontSize: 11,
+        margin: 8
+      }
+    },
+    yAxis: [
+      {
+        type: 'value',
+        minInterval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: axisTextColor, fontSize: 11 },
+        splitLine: { lineStyle: { color: splitLineColor, type: 'dashed' } }
+      },
+      {
+        type: 'value',
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: axisTextColor,
+          fontSize: 11,
+          formatter: (val: number) => (val >= 1000 ? `${(val / 1000).toFixed(1)}s` : `${val}ms`)
+        },
+        splitLine: { show: false }
+      }
+    ],
+    series: [
+      {
+        name: successLabel,
+        type: 'bar',
+        stack: 'runs',
+        barMaxWidth: 20,
+        itemStyle: {
+          color: successColor,
+          borderRadius: [0, 0, 2, 2]
+        },
+        data: list.map((pt) => pt.successRuns)
+      },
+      {
+        name: errorLabel,
+        type: 'bar',
+        stack: 'runs',
+        barMaxWidth: 20,
+        itemStyle: {
+          color: errorColor,
+          borderRadius: [3, 3, 0, 0]
+        },
+        data: list.map((pt) => pt.errorRuns)
+      },
+      {
+        name: ttftLabel,
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 5,
+        lineStyle: {
+          color: ttftColor,
+          width: 2
+        },
+        itemStyle: {
+          color: ttftColor
+        },
+        data: list.map((pt) => Math.round(pt.avgTtftMs ?? 0))
+      }
+    ]
+  }
+})
 </script>
 
 <template>
@@ -129,36 +272,8 @@ function barHeightPercent(value: number): string {
           <!-- 调用量与错误趋势（按小时聚合） / 调用量与错误趋势（按天聚合） -->
           {{ metrics.bucketGranularity === 'hour' ? t('trace.trendTitleHour') : t('trace.trendTitleDay') }}
         </span>
-        <div class="trend-legend">
-          <!-- 成功 -->
-          <span class="legend-item"><i class="dot ok" /> {{ t('trace.legendSuccess') }}</span>
-          <!-- 错误 -->
-          <span class="legend-item"><i class="dot err" /> {{ t('trace.legendError') }}</span>
-        </div>
       </div>
-      <div class="trend-bars">
-        <!-- {bucket} | 总运行 {total}（成功 {ok} / 错误 {err}）| 平均 TTFT {ttft} | Token {tokens} | 费用 {cost} -->
-        <el-tooltip
-          v-for="pt in metrics.trend"
-          :key="pt.bucketLabel"
-          placement="top"
-          :content="t('trace.trendTooltip', { bucket: pt.bucketLabel, total: pt.totalRuns, ok: pt.successRuns, err: pt.errorRuns, ttft: formatMs(pt.avgTtftMs), tokens: formatNumber(pt.totalTokens), cost: formatCost(pt.totalCost) })"
-        >
-          <div class="bar-col">
-            <div class="bar-track">
-              <div class="bar-stack" :style="{ height: barHeightPercent(pt.totalRuns) }">
-                <div
-                  v-if="pt.errorRuns > 0"
-                  class="bar-err"
-                  :style="{ height: `${Math.round((pt.errorRuns / Math.max(pt.totalRuns, 1)) * 100)}%` }"
-                />
-                <div class="bar-ok" />
-              </div>
-            </div>
-            <span class="bar-label">{{ pt.bucketLabel.slice(-5) }}</span>
-          </div>
-        </el-tooltip>
-      </div>
+      <CudxChart :option="trendChartOption" height="196px" />
     </div>
   </div>
 </template>
@@ -254,105 +369,22 @@ function barHeightPercent(value: number): string {
 
 .trend-card {
   background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  padding: 10px 14px;
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--cudx-radius-card, 10px);
+  padding: 12px 16px;
 }
 
 .trend-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .trend-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--el-text-color-regular);
-}
-
-.trend-legend {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  display: inline-block;
-}
-
-.dot.ok {
-  background: var(--el-color-primary);
-}
-
-.dot.err {
-  background: var(--el-color-danger);
-}
-
-.trend-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  height: 76px;
-  overflow-x: auto;
-}
-
-.bar-col {
-  flex: 1 1 20px;
-  min-width: 24px;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.bar-track {
-  flex: 1;
-  width: 100%;
-  max-width: 22px;
-  display: flex;
-  align-items: flex-end;
-  background: var(--el-fill-color-lighter);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.bar-stack {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  border-radius: 3px 3px 0 0;
-  overflow: hidden;
-}
-
-.bar-err {
-  width: 100%;
-  background: var(--el-color-danger);
-}
-
-.bar-ok {
-  flex: 1;
-  width: 100%;
-  background: var(--el-color-primary);
-}
-
-.bar-label {
-  font-size: 10px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
+  color: var(--el-text-color-primary);
 }
 
 @media (max-width: 1200px) {

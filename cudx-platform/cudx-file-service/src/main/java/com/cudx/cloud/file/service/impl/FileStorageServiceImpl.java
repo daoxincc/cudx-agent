@@ -25,10 +25,12 @@ import com.cudx.cloud.file.dto.PresignDownloadResponse;
 import com.cudx.cloud.file.dto.PresignUploadRequest;
 import com.cudx.cloud.file.dto.PresignUploadResponse;
 import com.cudx.cloud.file.entity.FileBizRelationEntity;
+import com.cudx.cloud.file.entity.FileGcTaskEntity;
 import com.cudx.cloud.file.entity.FileObjectEntity;
 import com.cudx.cloud.file.enums.FileAccessLevel;
 import com.cudx.cloud.file.enums.FileUploadStatus;
 import com.cudx.cloud.file.mapper.FileBizRelationMapper;
+import com.cudx.cloud.file.mapper.FileGcTaskMapper;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.FileStorageService;
 import io.minio.BucketExistsArgs;
@@ -101,6 +103,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileObjectMapper fileObjectMapper;
     private final FileBizRelationMapper fileBizRelationMapper;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private FileGcTaskMapper fileGcTaskMapper;
+    private FileGcScheduler fileGcScheduler;
     private final Set<String> ensuredBuckets = ConcurrentHashMap.newKeySet();
 
     /**
@@ -141,6 +145,18 @@ public class FileStorageServiceImpl implements FileStorageService {
             FileBizRelationMapper fileBizRelationMapper
     ) {
         this(minioClient, minioPresignClient, minioProperties, fileObjectMapper, fileBizRelationMapper, null);
+    }
+
+    /** 注入对象存储 GC 补偿任务 Mapper（可选，兼容轻量单元测试）。 */
+    @Autowired(required = false)
+    public void setFileGcTaskMapper(FileGcTaskMapper fileGcTaskMapper) {
+        this.fileGcTaskMapper = fileGcTaskMapper;
+    }
+
+    /** 注入对象存储 GC 补偿调度器（可选，兼容轻量单元测试）。 */
+    @Autowired(required = false)
+    public void setFileGcScheduler(FileGcScheduler fileGcScheduler) {
+        this.fileGcScheduler = fileGcScheduler;
     }
 
     /**
@@ -256,41 +272,47 @@ public class FileStorageServiceImpl implements FileStorageService {
             ).getRecords();
             FileObjectEntity existed = existedList.isEmpty() ? null : existedList.get(0);
             if (existed != null) {
-                UserContext user = UserContextHolder.get();
-                OffsetDateTime now = OffsetDateTime.now();
-                UUID clonedId = UuidV7Util.nextId();
-                FileObjectEntity cloned = new FileObjectEntity();
-                cloned.setId(clonedId);
-                cloned.setTenantId(tenantId);
-                cloned.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
-                cloned.setBucketName(existed.getBucketName());
-                cloned.setObjectKey(existed.getObjectKey());
-                cloned.setOriginalName(originalName);
-                cloned.setExtension(extension);
-                cloned.setContentType(StrUtil.isNotBlank(existed.getContentType()) ? existed.getContentType() : contentType);
-                cloned.setSizeBytes(existed.getSizeBytes() != null ? existed.getSizeBytes() : Math.max(declaredSize, 0L));
-                cloned.setSha256(existed.getSha256());
-                cloned.setBizType(bizType);
-                cloned.setAccessLevel(accessLevel);
-                cloned.setUploadStatus(STATUS_READY);
-                cloned.setUploaderId(user != null ? user.userId() : null);
-                cloned.setUploaderName(user != null ? user.username() : "system");
-                cloned.setRemark(StrUtil.trimToNull(request.remark()));
-                cloned.setDeleted(false);
-                cloned.setCreatedAt(now);
-                cloned.setUpdatedAt(now);
-                fileObjectMapper.insert(cloned);
+                // 获取底层对象键事务级排他锁，并在锁内强制重查该候选对象是否仍有效，防止并发删除/物理清理后写入悬挂引用
+                fileObjectMapper.lockObjectKeyExclusive(existed.getBucketName(), existed.getObjectKey());
+                FileObjectEntity fresh = fileObjectMapper.selectById(existed.getId());
+                if (fresh != null && !Boolean.TRUE.equals(fresh.getDeleted())
+                        && STATUS_READY.equals(fresh.getUploadStatus())) {
+                    UserContext user = UserContextHolder.get();
+                    OffsetDateTime now = OffsetDateTime.now();
+                    UUID clonedId = UuidV7Util.nextId();
+                    FileObjectEntity cloned = new FileObjectEntity();
+                    cloned.setId(clonedId);
+                    cloned.setTenantId(tenantId);
+                    cloned.setOrgId(DataScopeValidator.resolveWritableOrgId(null));
+                    cloned.setBucketName(fresh.getBucketName());
+                    cloned.setObjectKey(fresh.getObjectKey());
+                    cloned.setOriginalName(originalName);
+                    cloned.setExtension(extension);
+                    cloned.setContentType(StrUtil.isNotBlank(fresh.getContentType()) ? fresh.getContentType() : contentType);
+                    cloned.setSizeBytes(fresh.getSizeBytes() != null ? fresh.getSizeBytes() : Math.max(declaredSize, 0L));
+                    cloned.setSha256(fresh.getSha256());
+                    cloned.setBizType(bizType);
+                    cloned.setAccessLevel(accessLevel);
+                    cloned.setUploadStatus(STATUS_READY);
+                    cloned.setUploaderId(user != null ? user.userId() : null);
+                    cloned.setUploaderName(user != null ? user.username() : "system");
+                    cloned.setRemark(StrUtil.trimToNull(request.remark()));
+                    cloned.setDeleted(false);
+                    cloned.setCreatedAt(now);
+                    cloned.setUpdatedAt(now);
+                    fileObjectMapper.insert(cloned);
 
-                FileObjectVO clonedVO = toVO(cloned);
-                return new PresignUploadResponse(
-                        cloned.getId(),
-                        cloned.getBucketName(),
-                        cloned.getObjectKey(),
-                        null,
-                        0,
-                        true,
-                        clonedVO
-                );
+                    FileObjectVO clonedVO = toVO(cloned);
+                    return new PresignUploadResponse(
+                            cloned.getId(),
+                            cloned.getBucketName(),
+                            cloned.getObjectKey(),
+                            null,
+                            0,
+                            true,
+                            clonedVO
+                    );
+                }
             }
         }
 
@@ -578,9 +600,15 @@ public class FileStorageServiceImpl implements FileStorageService {
     @DataChangeAudit(value = "删除对象存储文件", snapshot = true)
     public void deleteFile(UUID fileId) {
         FileObjectEntity entity = requireTenantFile(fileId);
+        String bucketName = entity.getBucketName();
+        String objectKey = entity.getObjectKey();
 
+        // 与秒传复用、物理 GC 共享同一底层对象键事务级排他锁，防止并发竞争
+        fileObjectMapper.lockObjectKeyExclusive(bucketName, objectKey);
+
+        OffsetDateTime now = OffsetDateTime.now();
         entity.setDeleted(true);
-        entity.setUpdatedAt(OffsetDateTime.now());
+        entity.setUpdatedAt(now);
         fileObjectMapper.updateById(entity);
 
         // 同步清理已软删除文件在业务关联中间表中的残留引用
@@ -590,9 +618,47 @@ public class FileStorageServiceImpl implements FileStorageService {
                         .eq(FileBizRelationEntity::getFileId, entity.getId())
         );
 
-        String bucketName = entity.getBucketName();
-        String objectKey = entity.getObjectKey();
-        // 物理对象删除必须在事务提交后执行，并二次确认引用计数，避免事务回滚后文件丢失或误删并发新引用
+        Long activeRefCount = fileObjectMapper.selectCount(
+                new LambdaQueryWrapper<FileObjectEntity>()
+                        .eq(FileObjectEntity::getBucketName, bucketName)
+                        .eq(FileObjectEntity::getObjectKey, objectKey)
+                        .eq(FileObjectEntity::getDeleted, false)
+        );
+        if (activeRefCount != null && activeRefCount > 0L) {
+            return;
+        }
+
+        if (fileGcTaskMapper != null) {
+            // 同事务写入可恢复 GC 清理意图，提交后异步尝试立即清理，失败由定时任务跨实例补偿重试
+            FileGcTaskEntity gcTask = new FileGcTaskEntity();
+            gcTask.setId(UuidV7Util.nextId());
+            gcTask.setBucketName(bucketName);
+            gcTask.setObjectKey(objectKey);
+            gcTask.setStatus("PENDING");
+            gcTask.setRetryCount(0);
+            gcTask.setNextRetryAt(now);
+            gcTask.setCreatedAt(now);
+            gcTask.setUpdatedAt(now);
+            fileGcTaskMapper.insert(gcTask);
+
+            UUID gcTaskId = gcTask.getId();
+            FileGcScheduler scheduler = this.fileGcScheduler;
+            if (scheduler != null) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            scheduler.tryExecuteImmediately(gcTaskId);
+                        }
+                    });
+                } else {
+                    scheduler.tryExecuteImmediately(gcTaskId);
+                }
+            }
+            return;
+        }
+
+        // 无 GC 队列注入时的兼容兜底路径（仅用于轻量单测）
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

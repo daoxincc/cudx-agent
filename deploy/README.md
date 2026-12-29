@@ -80,9 +80,11 @@ docker run --rm --entrypoint cat nacos/nacos-server:v3.3.0 /home/nacos/conf/pg-s
 docker compose up -d cudx-nacos
 # curl -X POST "http://127.0.0.1:28080/v3/auth/user/admin" -d "password=<强密码>"
 
-# 2.3 拉取最新后端镜像并启动全部 12 个后端微服务
+# 2.3 拉取最新后端镜像，强制执行单事务幂等数据库迁移（失败即回滚并阻断启动），再启动全部 12 个后端微服务
 docker compose --env-file .env -f docker-compose.backend.yml pull
-docker compose --env-file .env -f docker-compose.backend.yml up -d
+docker compose --env-file .env -f docker-compose.backend.yml up --force-recreate --exit-code-from cudx-db-migrate cudx-db-migrate \
+  && docker compose --env-file .env -f docker-compose.backend.yml up -d --no-recreate cudx-db-migrate \
+  && docker compose --env-file .env -f docker-compose.backend.yml up -d
 
 # 2.4 启动前端 Caddy HTTPS 反向代理（提前将 cudx-agent-web 构建产物同步至 WEB_DIST_DIR）
 docker compose --env-file .env -f docker-compose.frontend.yml up -d

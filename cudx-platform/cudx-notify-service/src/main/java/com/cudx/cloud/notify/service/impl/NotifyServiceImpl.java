@@ -129,17 +129,19 @@ public class NotifyServiceImpl implements NotifyService {
         message.setSenderName(StrUtil.blankToDefault(command.senderName(), DEFAULT_SENDER_NAME));
         message.setExtraJson(writeExtraJson(command.extra()));
         message.setCreatedAt(now);
-        try {
-            messageMapper.insert(message);
-        } catch (DuplicateKeyException ex) {
-            if (normalizedBizEventId != null) {
+        if (normalizedBizEventId != null) {
+            // 使用 PostgreSQL ON CONFLICT DO NOTHING 处理并发唯一键竞争，保持当前事务健康可执行后续查询
+            int inserted = messageMapper.insertIgnoreConflict(message);
+            if (inserted == 0) {
                 NotifyMessageEntity existing = findByBizEventId(tenantId, normalizedBizEventId);
                 if (existing != null) {
-                    log.debug("Concurrent duplicate notice resolved idempotently: bizEventId={}", normalizedBizEventId);
+                    log.debug("Concurrent duplicate notice resolved idempotently via ON CONFLICT: bizEventId={}",
+                            normalizedBizEventId);
                     return existing.getId();
                 }
             }
-            throw ex;
+        } else {
+            messageMapper.insert(message);
         }
 
         Map<String, Object> extraMap = command.extra() != null ? command.extra() : Collections.emptyMap();

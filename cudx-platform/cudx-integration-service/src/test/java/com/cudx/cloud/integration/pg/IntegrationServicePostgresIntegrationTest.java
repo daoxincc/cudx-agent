@@ -204,6 +204,8 @@ class IntegrationServicePostgresIntegrationTest {
                     success BOOLEAN NOT NULL DEFAULT FALSE,
                     error_message TEXT NOT NULL DEFAULT '',
                     duration_ms BIGINT NOT NULL DEFAULT 0,
+                    sanitized_flag BOOLEAN,
+                    has_extra_headers BOOLEAN,
                     created_by VARCHAR(64) NOT NULL DEFAULT 'system',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );

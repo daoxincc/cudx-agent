@@ -355,6 +355,8 @@ class IntegrationServiceImplTest {
         service.pageLogs(orgUser, new IntegrationLogQuery(null, null, null, null, 1, 20));
 
         savedLog.setRequestParams("{\"orderId\":\"1\"}");
+        savedLog.setSanitizedFlag(false);
+        savedLog.setHasExtraHeaders(false);
         when(logMapper.selectOne(any())).thenReturn(savedLog);
         IntegrationInvokeResponse retryRes = service.retryLog(adminUser, savedLog.getId());
         assertTrue(retryRes.success());

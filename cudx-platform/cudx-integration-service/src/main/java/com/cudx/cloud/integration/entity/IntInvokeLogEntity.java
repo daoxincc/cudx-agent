@@ -65,6 +65,12 @@ public class IntInvokeLogEntity {
 
     private Long durationMs;
 
+    /** 是否发生过请求参数脱敏（三态：TRUE=已脱敏 / FALSE=未脱敏 / NULL=历史旧日志未知） */
+    private Boolean sanitizedFlag;
+
+    /** 原调用是否传入了未持久化的额外请求头（三态：TRUE=含额外头 / FALSE=无额外头 / NULL=历史旧日志未知） */
+    private Boolean hasExtraHeaders;
+
     @TableField(fill = FieldFill.INSERT)
     private String createdBy;
 

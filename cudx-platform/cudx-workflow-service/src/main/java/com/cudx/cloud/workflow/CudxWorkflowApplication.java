@@ -11,7 +11,7 @@ import org.springframework.web.client.RestClient;
 /**
  * CUDX 统一 DAG 工作流引擎服务启动类。
  * <p>
- * 内部 {@code @HttpExchange} 客户端（如 {@code AiExecutionClient}、{@code IntegrationClient}）
+ * 内部 {@code @HttpExchange} 客户端（如 {@code WorkflowAiExecutionClient}、{@code IntegrationClient}）
  * 统一由 {@code cudx-common} 的 {@code ServiceClientConfig} 自动扫描装配并透传用户上下文。
  */
 @SpringBootApplication

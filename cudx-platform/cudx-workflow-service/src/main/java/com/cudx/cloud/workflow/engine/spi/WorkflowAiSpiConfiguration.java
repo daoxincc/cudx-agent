@@ -1,6 +1,6 @@
 package com.cudx.cloud.workflow.engine.spi;
 
-import com.cudx.cloud.api.runtime.client.AiExecutionClient;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiExecutionClient;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -19,7 +19,7 @@ public class WorkflowAiSpiConfiguration {
     /**
      * 当容器中不存在自定义 {@link WorkflowAiInvoker} 插件实现时，装配默认远程执行适配器。
      *
-     * @param aiExecutionClient 智能体运行时统一内部执行客户端
+     * @param aiExecutionClient 工作流 AI 执行内部客户端契约
      * @param instanceMapper    流程实例 Mapper
      * @param definitionMapper  流程定义 Mapper
      * @return 默认远程 AI 执行 SPI 实现
@@ -27,7 +27,7 @@ public class WorkflowAiSpiConfiguration {
     @Bean
     @ConditionalOnMissingBean(WorkflowAiInvoker.class)
     public WorkflowAiInvoker workflowAiInvoker(
-            AiExecutionClient aiExecutionClient,
+            WorkflowAiExecutionClient aiExecutionClient,
             WfInstanceMapper instanceMapper,
             WfDefinitionMapper definitionMapper
     ) {

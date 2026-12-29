@@ -3,6 +3,7 @@ package com.cudx.cloud.job.scheduler;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
@@ -50,7 +51,9 @@ public class JobSchedulerEngine {
 
     private static final Logger log = LoggerFactory.getLogger(JobSchedulerEngine.class);
     private static final long MIN_SCAN_DELAY_MS = 1000L;
+    private static final int STALE_DISPATCHING_SECONDS = 30;
     private static final String TIMEOUT_HANDLE_MSG = "调度中心巡检超时：执行器在设定超时时间窗口内未回报结果";
+    private static final String STALE_DISPATCHING_MSG = "调度中心巡检发现未完成投递记录（认领日志已提交但未收到投递回执），已标记投递结果待确认并停止自动补投，请人工核查";
 
     private final CudxJobSchedulerProperties properties;
     private final JobInfoMapper jobInfoMapper;
@@ -292,9 +295,10 @@ public class JobSchedulerEngine {
                     .set(JobInfoEntity::getUpdatedAt, dbNow);
 
             boolean onceSchedule = JobScheduleType.ONCE.name().equalsIgnoreCase(job.getScheduleType());
+            int claimedScheduleVersion = job.getScheduleVersion() != null ? job.getScheduleVersion() : 0;
             if (shouldFire) {
                 long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(dbNow, scheduledAt).toMillis()) : 0L;
-                planned.add(new PlannedTrigger(job, delayMs, dbNow, onceSchedule));
+                planned.add(new PlannedTrigger(job, delayMs, dbNow, onceSchedule, claimedScheduleVersion));
                 job.setLastTriggerTime(dbNow);
                 uw.set(JobInfoEntity::getLastTriggerTime, dbNow);
             }
@@ -324,6 +328,7 @@ public class JobSchedulerEngine {
         if (!running.get()) {
             return;
         }
+        reconcileStaleDispatchingLogs();
         try {
             List<JobLogEntity> confirmed = transactionTemplate.execute(status -> claimTimedOutLogsInTx());
             if (confirmed == null || confirmed.isEmpty()) {
@@ -341,6 +346,50 @@ public class JobSchedulerEngine {
         } catch (Exception ex) {
             log.warn("Timeout log monitor tick error: {}", ex.getMessage());
         }
+    }
+
+    /**
+     * 巡检并收敛滞留超时的 {@code DISPATCHING} 未投递日志（首期仅标 {@code UNKNOWN} 并告警，不自动改投）。
+     */
+    void reconcileStaleDispatchingLogs() {
+        try {
+            List<JobLogEntity> stale = transactionTemplate.execute(status -> claimStaleDispatchingLogsInTx());
+            if (stale == null || stale.isEmpty()) {
+                return;
+            }
+            for (JobLogEntity item : stale) {
+                try {
+                    JobInfoEntity job = jobInfoMapper.selectById(item.getJobId());
+                    alarmService.sendFailureAlarm(job, item, STALE_DISPATCHING_MSG);
+                } catch (Exception ex) {
+                    log.warn("Send stale dispatching alarm failed for logId={}: {}", item.getId(), ex.getMessage());
+                }
+            }
+            log.warn("Marked {} stale DISPATCHING job log(s) as UNKNOWN", stale.size());
+        } catch (Exception ex) {
+            log.warn("Stale dispatching log monitor tick error: {}", ex.getMessage());
+        }
+    }
+
+    private List<JobLogEntity> claimStaleDispatchingLogsInTx() {
+        List<JobLogEntity> staleLogs = jobLogMapper.lockStaleDispatchingLogs(STALE_DISPATCHING_SECONDS);
+        if (staleLogs == null || staleLogs.isEmpty()) {
+            return List.of();
+        }
+        List<JobLogEntity> marked = new ArrayList<>(staleLogs.size());
+        for (JobLogEntity item : staleLogs) {
+            int updated = jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                    .eq(JobLogEntity::getId, item.getId())
+                    .eq(JobLogEntity::getTriggerStatus, "DISPATCHING")
+                    .set(JobLogEntity::getTriggerStatus, "UNKNOWN")
+                    .set(JobLogEntity::getTriggerMsg, STALE_DISPATCHING_MSG));
+            if (updated > 0) {
+                item.setTriggerStatus("UNKNOWN");
+                item.setTriggerMsg(STALE_DISPATCHING_MSG);
+                marked.add(item);
+            }
+        }
+        return marked;
     }
 
     private List<JobLogEntity> claimTimedOutLogsInTx() {
@@ -407,13 +456,14 @@ public class JobSchedulerEngine {
         AtomicReference<ScheduledFuture<?>> futureRef = new AtomicReference<>();
         ScheduledFuture<?> future = triggerWheel.schedule(() -> {
             try {
-                JobInfoEntity latest = resolveDispatchableJob(item);
-                if (latest == null) {
-                    log.info("Skip planned dispatch because job was paused or removed: jobId={}, jobCode={}",
+                ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(item));
+                if (claimed == null) {
+                    log.info("Skip planned dispatch because job was paused, modified or removed: jobId={}, jobCode={}",
                             jobId, item.job().getJobCode());
                     return;
                 }
-                dispatcher.dispatch(new JobDispatcher.DispatchCommand(latest, JobTriggerType.CRON, null, null, 0));
+                dispatcher.dispatch(new JobDispatcher.DispatchCommand(
+                        claimed.job(), JobTriggerType.CRON, null, null, 0, claimed.log()));
             } catch (Exception ex) {
                 log.error("Scheduled dispatch failed for jobCode={}: {}",
                         item.job().getJobCode(), ex.getMessage(), ex);
@@ -439,35 +489,60 @@ public class JobSchedulerEngine {
     }
 
     /**
-     * 分发前按数据库最新记录二次校验任务是否仍处于有效计划状态（兼容多实例暂停与 ONCE 单次任务）。
+     * 以 {@code job_info} 行级排他锁作为暂停与派发的唯一原子裁决点：
+     * 校验 {@code schedule_version} 与运行状态通过后，在同一事务内落库 {@code DISPATCHING} 日志并返回。
      *
      * @param item 预读计划项
-     * @return 仍允许执行时返回最新任务实体，否则返回 {@code null}
+     * @return 裁决通过返回最新任务实体与已认领日志，否则返回 {@code null}
      */
-    private JobInfoEntity resolveDispatchableJob(PlannedTrigger item) {
-        JobInfoEntity latest = jobInfoMapper.selectById(item.job().getId());
+    ClaimedDispatch claimDispatchInTx(PlannedTrigger item) {
+        JobInfoEntity latest = jobInfoMapper.lockByIdForUpdate(item.job().getId());
         if (latest == null) {
             return null;
         }
+        int latestVersion = latest.getScheduleVersion() != null ? latest.getScheduleVersion() : 0;
+        if (latestVersion != item.claimedScheduleVersion()) {
+            return null;
+        }
         if (item.onceSchedule()) {
-            // 单次任务在预读时已被置为 STOPPED；若预读后又被暂停/变更导致 updatedAt 推进，则视为已取消
             if (latest.getUpdatedAt() != null && item.claimedUpdatedAt() != null
                     && latest.getUpdatedAt().isAfter(item.claimedUpdatedAt())) {
                 return null;
             }
-            return latest;
-        }
-        if (latest.getStatus() == null || latest.getStatus() != JobStatusConstants.STATUS_RUNNING) {
+        } else if (latest.getStatus() == null || latest.getStatus() != JobStatusConstants.STATUS_RUNNING) {
             return null;
         }
-        return latest;
+        OffsetDateTime now = OffsetDateTime.now();
+        JobLogEntity logEntity = new JobLogEntity();
+        logEntity.setId(UuidV7Util.nextId());
+        logEntity.setTenantId(latest.getTenantId());
+        logEntity.setJobId(latest.getId());
+        logEntity.setJobCode(latest.getJobCode());
+        logEntity.setJobName(latest.getJobName());
+        logEntity.setTriggerType(JobTriggerType.CRON.name());
+        logEntity.setTraceId(UUID.randomUUID().toString().replace("-", ""));
+        logEntity.setHandlerName(latest.getHandlerName());
+        logEntity.setJobParam(latest.getJobParam());
+        logEntity.setShardIndex(0);
+        logEntity.setShardTotal(1);
+        logEntity.setRetryAttempt(0);
+        logEntity.setTriggerTime(now);
+        logEntity.setTriggerStatus("DISPATCHING");
+        logEntity.setHandleStatus(JobHandleStatus.WAITING.name());
+        logEntity.setCreatedAt(now);
+        jobLogMapper.insert(logEntity);
+        return new ClaimedDispatch(latest, logEntity);
     }
 
-    private record PlannedTrigger(
+    record ClaimedDispatch(JobInfoEntity job, JobLogEntity log) {
+    }
+
+    record PlannedTrigger(
             JobInfoEntity job,
             long delayMs,
             OffsetDateTime claimedUpdatedAt,
-            boolean onceSchedule
+            boolean onceSchedule,
+            int claimedScheduleVersion
     ) {
     }
 }

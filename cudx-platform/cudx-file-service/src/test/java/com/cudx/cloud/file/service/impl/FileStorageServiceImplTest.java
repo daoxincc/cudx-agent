@@ -153,6 +153,7 @@ class FileStorageServiceImplTest {
         Page<FileObjectEntity> hitPage = new Page<>(1, 1);
         hitPage.setRecords(List.of(existed));
         when(fileObjectMapper.selectPage(any(), any())).thenReturn(hitPage);
+        when(fileObjectMapper.selectById(existed.getId())).thenReturn(existed);
 
         PresignUploadResponse instantRes = service.createPresignedUpload(
                 new PresignUploadRequest("doc.pdf", "application/pdf", 1024L, "KB_DOC", "PRIVATE", "ABC123", "memo"));

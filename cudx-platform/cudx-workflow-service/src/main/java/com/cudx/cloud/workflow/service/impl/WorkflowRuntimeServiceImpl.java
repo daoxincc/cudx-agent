@@ -270,6 +270,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("终止工作流实例")
     public void terminateInstance(UserContext user, UUID instanceId, String reason) {
+        instanceMapper.lockInstanceExclusive(instanceId);
         WfInstanceEntity instance = instanceMapper.selectOne(
                 new LambdaQueryWrapper<WfInstanceEntity>()
                         .eq(WfInstanceEntity::getTenantId, normalizeTenant(user.tenantId()))
@@ -350,6 +351,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("重试失败工作流实例")
     public WfInstanceEntity retryFailedInstance(UserContext user, UUID instanceId) {
+        instanceMapper.lockInstanceExclusive(instanceId);
         WfInstanceEntity instance = instanceMapper.selectOne(
                 new LambdaQueryWrapper<WfInstanceEntity>()
                         .eq(WfInstanceEntity::getTenantId, normalizeTenant(user.tenantId()))

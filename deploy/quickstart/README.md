@@ -34,7 +34,10 @@ docker compose up -d
 ```
 
 > **提示**：
-> - `cudx-postgres` 首次启动会自动执行幂等初始化脚本 `deploy/postgres/init.sql`，一次性建好全部 Schema、表结构与演示账号。
+> - `cudx-postgres` 首次启动会自动执行幂等初始化脚本 `deploy/postgres/init.sql`，一次性建好全部 Schema、表结构与演示账号；**存量已初始化数据卷升级镜像时**，请先以单事务执行幂等增量迁移脚本（失败自动回滚并阻断升级）：
+>   ```bash
+>   docker exec -i cudx-postgres psql -U cudx -d cudx_agent -v ON_ERROR_STOP=1 --single-transaction < ../postgres/migrate.sql
+>   ```
 > - `cudx-redis` 已默认启用密码认证（`--requirepass`，默认使用 `.env` 中的 `REDIS_PASSWORD`），所有基础设施及网关端口默认仅绑定 `127.0.0.1`。
 > - Quickstart 模式下 Nacos 默认关闭鉴权，开箱即用，无需手工初始化 Nacos 密码；**严禁公网部署，测试/生产环境请务必使用 `deploy/sit/` 并开启强密码与独立随机密钥**。
 > - 如需启用独立 `bge-reranker-v2-m3` 精排容器或 SearXNG 联网搜索，可按需追加 Profile：

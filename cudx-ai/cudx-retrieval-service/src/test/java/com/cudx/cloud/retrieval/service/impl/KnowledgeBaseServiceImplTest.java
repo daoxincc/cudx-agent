@@ -117,6 +117,7 @@ class KnowledgeBaseServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(docMapper.update(any())).thenReturn(1);
         service = new KnowledgeBaseServiceImpl(
                 kbMapper, docMapper, chunkMapper, ingestionPipeline, retrievalPipeline,
                 fileBizRelationClient, agentAppInternalClientProvider, objectMapper

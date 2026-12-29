@@ -39,8 +39,12 @@ import com.cudx.cloud.retrieval.service.RagEvalAnalyzer;
 import com.cudx.cloud.retrieval.service.RagEvalService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -86,6 +90,13 @@ public class RagEvalServiceImpl implements RagEvalService {
     private final RetrievalPipeline retrievalPipeline;
     private final RagEvalAnalyzer analyzer;
     private final ObjectMapper objectMapper;
+    private TransactionTemplate transactionTemplate;
+
+    /** 注入编程式事务模板（可选，兼容轻量单元测试）。 */
+    @Autowired(required = false)
+    public void setTransactionTemplate(TransactionTemplate transactionTemplate) {
+        this.transactionTemplate = transactionTemplate;
+    }
 
     /**
      * 构造 RAG 检索评测与归因服务。
@@ -165,13 +176,16 @@ public class RagEvalServiceImpl implements RagEvalService {
     @DataChangeAudit(value = "删除检索评测集", snapshot = true)
     public void deleteDataset(UUID datasetId) {
         UserContext user = requireUser();
+        // 先获取评测集排他锁（阻止并发 startRun），再按有序 runId 获取实验排他锁（阻止并发结果写入）
+        runMapper.lockDatasetExclusive(datasetId);
         RagEvalDatasetEntity dataset = requireDataset(user.tenantId(), datasetId);
-        // 先取消该评测集下所有进行中的实验
         List<RagEvalRunEntity> runs = runMapper.selectList(new LambdaQueryWrapper<RagEvalRunEntity>()
                 .select(RagEvalRunEntity::getId)
                 .eq(RagEvalRunEntity::getTenantId, user.tenantId())
-                .eq(RagEvalRunEntity::getDatasetId, dataset.getId()));
+                .eq(RagEvalRunEntity::getDatasetId, dataset.getId())
+                .orderByAsc(RagEvalRunEntity::getId));
         for (RagEvalRunEntity r : runs) {
+            runMapper.lockRunExclusive(r.getId());
             AtomicBoolean flag = cancelFlags.get(r.getId());
             if (flag != null) {
                 flag.set(true);
@@ -295,12 +309,15 @@ public class RagEvalServiceImpl implements RagEvalService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("发起 RAG 检索评测实验")
     public Map<String, Object> startRun(RagEvalRequests.StartEvalRunRequest req) {
         UserContext user = requireUser();
         if (req == null || req.datasetId() == null) {
             throw new BusinessException(400, "请选择评测集");
         }
+        // 获取评测集共享锁，与 deleteDataset 的排他锁互斥，防止删除期间创建孤立实验
+        runMapper.lockDatasetShared(req.datasetId());
         RagEvalDatasetEntity dataset = requireDataset(user.tenantId(), req.datasetId());
         UUID targetKbId = req.kbId() != null ? req.kbId() : dataset.getKbId();
         KnowledgeBaseEntity kb = requireKb(user.tenantId(), targetKbId);
@@ -376,7 +393,18 @@ public class RagEvalServiceImpl implements RagEvalService {
         RunExecutionContext execCtx = new RunExecutionContext(
                 run.getId(), user, kb, queries, effectiveCfg, topK, traceTopN, cancelFlag
         );
-        evalExecutor.execute(UserContextHolder.wrap(() -> executeRunAsync(execCtx)));
+        Runnable asyncTask = UserContextHolder.wrap(() -> executeRunAsync(execCtx));
+        // 延迟至事务提交后再启动后台评测任务，避免后台线程读到尚未提交的实验记录
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evalExecutor.execute(asyncTask);
+                }
+            });
+        } else {
+            evalExecutor.execute(asyncTask);
+        }
         return toRunView(run, dataset.getName(), kb.getName());
     }
 
@@ -405,6 +433,8 @@ public class RagEvalServiceImpl implements RagEvalService {
     @DataChangeAudit(value = "删除检索评测实验", snapshot = true)
     public void deleteRun(UUID runId) {
         UserContext user = requireUser();
+        // 获取实验级排他锁，与后台结果写入短事务严格串行，消除孤立结果窗口
+        runMapper.lockRunExclusive(runId);
         RagEvalRunEntity run = requireRun(user.tenantId(), runId);
         AtomicBoolean flag = cancelFlags.remove(run.getId());
         if (flag != null) {
@@ -764,11 +794,25 @@ public class RagEvalServiceImpl implements RagEvalService {
         entity.setTopCandidates(toJson(outcome.labeledCandidates()));
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
+        return persistEvalResultAtomically(ctx, entity);
+    }
+
+    private boolean persistEvalResultAtomically(RunExecutionContext ctx, RagEvalResultEntity entity) {
+        if (transactionTemplate != null) {
+            Boolean saved = transactionTemplate.execute(status -> {
+                runMapper.lockRunExclusive(ctx.runId());
+                if (!isRunStillRunning(ctx.user().tenantId(), ctx.runId(), ctx.cancelFlag())) {
+                    return false;
+                }
+                resultMapper.insert(entity);
+                return true;
+            });
+            return Boolean.TRUE.equals(saved);
+        }
         if (!isRunStillRunning(ctx.user().tenantId(), ctx.runId(), ctx.cancelFlag())) {
             return false;
         }
         resultMapper.insert(entity);
-        // 并发删除窗口二次复核：若插入期间实验已被删除，立即清除孤立结果记录
         if (runMapper.selectById(ctx.runId()) == null) {
             resultMapper.deleteById(entity.getId());
             ctx.cancelFlag().set(true);

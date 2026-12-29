@@ -142,6 +142,7 @@ class JobSchedulerPostgresIntegrationTest {
                     retry_count       INTEGER      NOT NULL DEFAULT 0,
                     alarm_user_ids    TEXT         NOT NULL DEFAULT '',
                     status            SMALLINT     NOT NULL DEFAULT 0,
+                    schedule_version  INTEGER      NOT NULL DEFAULT 0,
                     last_trigger_time TIMESTAMPTZ,
                     next_trigger_time TIMESTAMPTZ,
                     remark            VARCHAR(500) NOT NULL DEFAULT '',

@@ -41,10 +41,6 @@
         </dependency>
         <dependency>
             <groupId>com.cudx.cloud</groupId>
-            <artifactId>cudx-agent-runtime-api</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.cudx.cloud</groupId>
             <artifactId>cudx-notify-api</artifactId>
         </dependency>
         <dependency>

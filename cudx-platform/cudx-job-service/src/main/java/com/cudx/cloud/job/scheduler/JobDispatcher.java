@@ -30,6 +30,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -96,14 +99,28 @@ public class JobDispatcher {
      * @param overrideParam 临时覆盖参数（为空则使用任务默认参数）
      * @param triggerUserId 手动触发操作人（自动调度时为空）
      * @param retryAttempt  当前重试次数（首次为 0）
+     * @param claimedLog    调度中心在行锁裁决事务内预认领的执行日志（可为空）
      */
     public record DispatchCommand(
             JobInfoEntity job,
             JobTriggerType triggerType,
             String overrideParam,
             UUID triggerUserId,
-            int retryAttempt
+            int retryAttempt,
+            JobLogEntity claimedLog
     ) {
+        /**
+         * 兼容旧 5 参构造器（未预认领日志时由派发器自行初始化）。
+         */
+        public DispatchCommand(
+                JobInfoEntity job,
+                JobTriggerType triggerType,
+                String overrideParam,
+                UUID triggerUserId,
+                int retryAttempt
+        ) {
+            this(job, triggerType, overrideParam, triggerUserId, retryAttempt, null);
+        }
     }
 
     /**
@@ -123,7 +140,8 @@ public class JobDispatcher {
         JobInfoEntity job = command.job();
         String effectiveParam = StringUtils.hasText(command.overrideParam()) ? command.overrideParam() : job.getJobParam();
         DispatchCommand resolved = new DispatchCommand(
-                job, command.triggerType(), effectiveParam, command.triggerUserId(), command.retryAttempt());
+                job, command.triggerType(), effectiveParam, command.triggerUserId(),
+                command.retryAttempt(), command.claimedLog());
         String executorType = StringUtils.hasText(job.getExecutorType())
                 ? job.getExecutorType().trim().toUpperCase(Locale.ROOT)
                 : JobExecutorType.BEAN.name();
@@ -204,15 +222,10 @@ public class JobDispatcher {
                 : Collections.emptyList();
 
         if (instances == null || instances.isEmpty()) {
-            JobLogEntity failedLog = initLog(cmd, ShardSpec.SINGLE);
-            failedLog.setTriggerStatus("FAILED");
-            failedLog.setTriggerMsg("未发现服务 [" + job.getServiceName() + "] 的可用健康实例");
-            failedLog.setHandleStatus(JobHandleStatus.FAILED.name());
-            failedLog.setHandleMsg(failedLog.getTriggerMsg());
-            failedLog.setHandleEndTime(OffsetDateTime.now());
-            failedLog.setDurationMs(0L);
-            jobLogMapper.insert(failedLog);
-            alarmService.sendFailureAlarm(job, failedLog, failedLog.getTriggerMsg());
+            String errMsg = "未发现服务 [" + job.getServiceName() + "] 的可用健康实例";
+            JobLogEntity failedLog = resolveOrInsertLog(cmd, ShardSpec.SINGLE, null, true);
+            updateTriggerFailure(failedLog, errMsg);
+            alarmService.sendFailureAlarm(job, failedLog, errMsg);
             return failedLog.getId();
         }
 
@@ -221,7 +234,7 @@ public class JobDispatcher {
             int total = instances.size();
             UUID firstLogId = null;
             for (int i = 0; i < total; i++) {
-                UUID id = sendToSingleInstance(cmd, instances.get(i), new ShardSpec(i, total));
+                UUID id = sendToSingleInstance(cmd, instances.get(i), new ShardSpec(i, total), i == 0);
                 if (firstLogId == null) {
                     firstLogId = id;
                 }
@@ -234,13 +247,12 @@ public class JobDispatcher {
         }
 
         ServiceInstance target = selectSingleInstance(job.getId(), instances, strategy);
-        return sendToSingleInstance(cmd, target, ShardSpec.SINGLE);
+        return sendToSingleInstance(cmd, target, ShardSpec.SINGLE, true);
     }
 
     private UUID dispatchWithFailover(DispatchCommand cmd, List<ServiceInstance> instances) {
         JobInfoEntity job = cmd.job();
-        JobLogEntity logEntity = initLog(cmd, ShardSpec.SINGLE);
-        jobLogMapper.insert(logEntity);
+        JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, null, true);
 
         StringBuilder errorTrace = new StringBuilder();
         for (ServiceInstance instance : instances) {
@@ -250,34 +262,109 @@ public class JobDispatcher {
                 updateTriggerSuccess(logEntity.getId(), baseUrl, "FAILOVER 命中节点 " + baseUrl + "：" + ack);
                 return logEntity.getId();
             } catch (Exception ex) {
-                log.warn("FAILOVER node {} failed for jobCode={}: {}", baseUrl, job.getJobCode(), ex.getMessage());
+                if (!isDefinitelyNotDelivered(ex)) {
+                    // 读超时或响应中断时首个实例可能已受理，禁止自动切换下一实例以免重复执行
+                    String unknownMsg = "FAILOVER 节点 [" + baseUrl + "] 响应异常（投递结果待确认，已停止切换其他实例）：" + ex.getMessage();
+                    log.warn("FAILOVER node {} uncertain delivery for jobCode={}, logId={}: {}",
+                            baseUrl, job.getJobCode(), logEntity.getId(), ex.getMessage());
+                    updateTriggerUnknown(logEntity, baseUrl, unknownMsg);
+                    alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
+                    return logEntity.getId();
+                }
+                log.warn("FAILOVER node {} unreachable for jobCode={}: {}", baseUrl, job.getJobCode(), ex.getMessage());
                 errorTrace.append("[").append(baseUrl).append("] ").append(ex.getMessage()).append("; ");
             }
         }
 
-        String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均触发失败：" + errorTrace;
+        String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均不可达：" + errorTrace;
         updateTriggerFailure(logEntity, finalErr);
         alarmService.sendFailureAlarm(job, logEntity, finalErr);
         return logEntity.getId();
     }
 
-    private UUID sendToSingleInstance(DispatchCommand cmd, ServiceInstance instance, ShardSpec shard) {
+    private UUID sendToSingleInstance(DispatchCommand cmd, ServiceInstance instance, ShardSpec shard, boolean allowReuse) {
         JobInfoEntity job = cmd.job();
         String baseUrl = instance.getUri().toString();
-        JobLogEntity logEntity = initLog(cmd, shard);
-        logEntity.setExecutorAddress(baseUrl);
-        jobLogMapper.insert(logEntity);
+        JobLogEntity logEntity = resolveOrInsertLog(cmd, shard, baseUrl, allowReuse);
 
         try {
             String ack = postRunRequest(baseUrl, cmd, logEntity, shard);
             updateTriggerSuccess(logEntity.getId(), baseUrl, ack);
         } catch (Exception ex) {
-            String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
-            log.warn("Job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), err);
-            updateTriggerFailure(logEntity, err);
-            alarmService.sendFailureAlarm(job, logEntity, err);
+            if (!isDefinitelyNotDelivered(ex)) {
+                String unknownMsg = "触发执行器节点 [" + baseUrl + "] 回执异常（投递结果待确认）：" + ex.getMessage();
+                log.warn("Job dispatch uncertain delivery (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), unknownMsg);
+                updateTriggerUnknown(logEntity, baseUrl, unknownMsg);
+                alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
+            } else {
+                String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
+                log.warn("Job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), err);
+                updateTriggerFailure(logEntity, err);
+                alarmService.sendFailureAlarm(job, logEntity, err);
+            }
         }
         return logEntity.getId();
+    }
+
+    /**
+     * 复用调度中心行锁事务已预认领的执行日志；若未预认领（如手动触发或广播分片非首片），则新建并插入日志。
+     */
+    private JobLogEntity resolveOrInsertLog(
+            DispatchCommand cmd,
+            ShardSpec shard,
+            String executorAddress,
+            boolean allowReuse
+    ) {
+        if (allowReuse && cmd.claimedLog() != null) {
+            JobLogEntity claimed = cmd.claimedLog();
+            claimed.setShardIndex(shard.shardIndex());
+            claimed.setShardTotal(shard.shardTotal());
+            if (StringUtils.hasText(executorAddress)) {
+                claimed.setExecutorAddress(executorAddress);
+            }
+            jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                    .eq(JobLogEntity::getId, claimed.getId())
+                    .set(JobLogEntity::getShardIndex, shard.shardIndex())
+                    .set(JobLogEntity::getShardTotal, shard.shardTotal())
+                    .set(StringUtils.hasText(executorAddress), JobLogEntity::getExecutorAddress, executorAddress));
+            return claimed;
+        }
+        JobLogEntity logEntity = initLog(cmd, shard);
+        if (StringUtils.hasText(executorAddress)) {
+            logEntity.setExecutorAddress(executorAddress);
+        }
+        jobLogMapper.insert(logEntity);
+        return logEntity;
+    }
+
+    /**
+     * 判断异常链是否明确表明请求尚未送达目标执行器（仅此类异常允许 FAILOVER 安全切换下一实例）。
+     */
+    static boolean isDefinitelyNotDelivered(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof ConnectException
+                    || cur instanceof UnknownHostException
+                    || cur instanceof NoRouteToHostException) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    /**
+     * 标记日志为投递结果待确认（UNKNOWN），防止未确认送达的调度被误判为可安全重投。
+     */
+    private void updateTriggerUnknown(JobLogEntity logEntity, String executorAddress, String msg) {
+        logEntity.setExecutorAddress(executorAddress);
+        logEntity.setTriggerStatus("UNKNOWN");
+        logEntity.setTriggerMsg(msg);
+        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, logEntity.getId())
+                .set(StringUtils.hasText(executorAddress), JobLogEntity::getExecutorAddress, executorAddress)
+                .set(JobLogEntity::getTriggerStatus, "UNKNOWN")
+                .set(JobLogEntity::getTriggerMsg, msg));
     }
 
     /**
@@ -350,10 +437,8 @@ public class JobDispatcher {
     private UUID dispatchHttpJob(DispatchCommand cmd) {
         JobInfoEntity job = cmd.job();
         String param = cmd.overrideParam();
-        JobLogEntity logEntity = initLog(cmd, ShardSpec.SINGLE);
-        logEntity.setExecutorAddress(job.getHandlerName());
+        JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, job.getHandlerName(), true);
         logEntity.setHandleStartTime(OffsetDateTime.now());
-        jobLogMapper.insert(logEntity);
 
         long startMs = System.currentTimeMillis();
         try {

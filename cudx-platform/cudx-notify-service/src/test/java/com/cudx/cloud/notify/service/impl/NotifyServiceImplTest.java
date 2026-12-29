@@ -105,6 +105,7 @@ class NotifyServiceImplTest {
         Page<NotifyMessageEntity> emptyPage = new Page<>(1, 1);
         emptyPage.setRecords(List.of());
         when(messageMapper.selectPage(any(), any())).thenReturn(emptyPage);
+        when(messageMapper.insertIgnoreConflict(any(NotifyMessageEntity.class))).thenReturn(1);
         when(recipientMapper.selectCount(any())).thenReturn(3L);
 
         NoticeSendCommand cmd = new NoticeSendCommand(
@@ -112,7 +113,7 @@ class NotifyServiceImplTest {
                 "审批提醒", "请处理工单", List.of("u1", "u2", "u1", " "), "WF", "w1", "/wf/1", "admin", "管理员", Map.of("step", 1));
         UUID msgId = service.persistAndDispatch(cmd);
         assertNotNull(msgId);
-        verify(messageMapper).insert(any(NotifyMessageEntity.class));
+        verify(messageMapper).insertIgnoreConflict(any(NotifyMessageEntity.class));
         verify(recipientMapper, times(2)).insert(any(NotifyRecipientEntity.class));
         verify(redisTemplate, times(2)).convertAndSend(eq(NotifyStreamConstants.PUSH_TOPIC), anyString());
 

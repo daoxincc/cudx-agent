@@ -47,6 +47,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.ObjectMapper;
 
@@ -90,6 +93,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final ObjectProvider<FileObjectInternalClient> fileObjectInternalClientProvider;
     private final ObjectProvider<AgentAppInternalClient> agentAppInternalClientProvider;
     private final ObjectMapper objectMapper;
+    private TransactionTemplate transactionTemplate;
+
+    /** 注入编程式事务模板（可选，兼容轻量单元测试）。 */
+    @Autowired(required = false)
+    public void setTransactionTemplate(TransactionTemplate transactionTemplate) {
+        this.transactionTemplate = transactionTemplate;
+    }
 
     /**
      * 构造知识库管理与混合检索应用服务（含统一文件对象内部读取客户端）。
@@ -227,7 +237,17 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @DataChangeAudit(value = "删除知识库", snapshot = true)
     public void deleteKnowledgeBase(UUID kbId) {
         UserContext ctx = requireUser();
+        // 先获取知识库排他锁（阻止并发上传新文档），再按有序 docId 获取文档排他锁（阻止并发写入孤立切片）
+        docMapper.lockKbExclusive(kbId);
         requireManageableKb(kbId, ctx);
+        List<DocumentFileEntity> docs = docMapper.selectList(new LambdaQueryWrapper<DocumentFileEntity>()
+                .select(DocumentFileEntity::getId)
+                .eq(DocumentFileEntity::getKbId, kbId)
+                .eq(DocumentFileEntity::getTenantId, ctx.tenantId())
+                .orderByAsc(DocumentFileEntity::getId));
+        for (DocumentFileEntity doc : docs) {
+            docMapper.lockDocExclusive(doc.getId());
+        }
         chunkMapper.deleteByKbId(kbId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getKbId, kbId)
@@ -319,6 +339,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @DataChangeAudit(value = "删除知识库文档", snapshot = true)
     public void deleteDocument(UUID docId) {
         UserContext ctx = requireUser();
+        // 获取文档排他锁，与后台摄取写切片短事务严格串行，避免删除后残留无归属切片
+        docMapper.lockDocExclusive(docId);
         DocumentFileEntity existing = requireManageableDoc(docId, ctx);
         chunkMapper.deleteByDocId(docId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
@@ -521,7 +543,20 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docEntity.setChunkCount(0);
         docEntity.setCreatedAt(now);
         docEntity.setUpdatedAt(now);
-        docMapper.insert(docEntity);
+        if (transactionTemplate != null && kbId != null) {
+            // 在短事务内持知识库共享锁校验父知识库存在并插入文档，防止与 deleteKnowledgeBase 并发产生孤立文档
+            transactionTemplate.executeWithoutResult(status -> {
+                docMapper.lockKbShared(kbId);
+                requireManageableKb(kbId, ctx);
+                docMapper.insert(docEntity);
+            });
+        } else {
+            if (kbId != null) {
+                docMapper.lockKbShared(kbId);
+                requireManageableKb(kbId, ctx);
+            }
+            docMapper.insert(docEntity);
+        }
 
         if (opt.getFileObjectId() != null) {
             try {
@@ -540,7 +575,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         );
 
         if (runAsync) {
-            virtualExecutor.submit(() -> {
+            Runnable asyncParseTask = () -> virtualExecutor.submit(() -> {
                 UserContextHolder.set(ctx);
                 try {
                     parseAndIndexDocument(parseCtx);
@@ -550,6 +585,17 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     UserContextHolder.clear();
                 }
             });
+            // 事务提交后再启动后台摄取任务，避免后台线程读到尚未提交的文档行
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        asyncParseTask.run();
+                    }
+                });
+            } else {
+                asyncParseTask.run();
+            }
             return Map.of(
                     "id", docId,
                     "fileName", fileName,
@@ -565,27 +611,41 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     /** 执行结构化摄取管线并流转文档解析状态 {@code PARSING -> READY / FAILED}。 */
     private Map<String, Object> parseAndIndexDocument(ParseIndexContext p) {
-        docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
+        int parsingUpdated = docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, p.docId())
                 .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.PARSING.name())
                 .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
+        if (parsingUpdated == 0) {
+            log.info("Skip parsing because document was already deleted: docId={}", p.docId());
+            return Map.of("id", p.docId(), "parseStatus", "DELETED", "chunkCount", 0, "embeddedCount", 0);
+        }
         try {
-            IngestionPipeline.IngestResult result = ingestionPipeline.execute(new IngestionPipeline.IngestCommand(
+            IngestionPipeline.IngestCommand ingestCmd = new IngestionPipeline.IngestCommand(
                     p.userContext().tenantId(), p.ownerOrgId(), p.kbId(), p.docId(), p.sessionId(),
                     p.embeddingModelId(), p.fileName(), p.fileType(), p.bytes(),
                     p.strategy(), p.delimiter(), p.chunkSize(), p.chunkOverlap(), p.ingestionConfig()
-            ));
-
-            String embeddingWarning = (result.chunkCount() > 0 && result.embeddedCount() == 0)
-                    ? "已完成关键词索引，但语义向量暂未生成，请检查默认向量模型配置"
-                    : null;
-
-            docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
-                    .eq(DocumentFileEntity::getId, p.docId())
-                    .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.READY.name())
-                    .set(DocumentFileEntity::getChunkCount, result.chunkCount())
-                    .set(DocumentFileEntity::getErrorMessage, embeddingWarning)
-                    .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
+            );
+            IngestionPipeline.IngestResult result;
+            if (transactionTemplate != null) {
+                // 耗时解析与向量化在锁外执行；落库切片与置 READY 在持文档排他锁的短事务内原子完成
+                IngestionPipeline.PreparedIngestion prepared = ingestionPipeline.prepare(ingestCmd);
+                result = transactionTemplate.execute(status -> {
+                    docMapper.lockDocExclusive(p.docId());
+                    if (docMapper.selectById(p.docId()) == null) {
+                        log.info("Abort chunk persistence because document was deleted during parsing: docId={}", p.docId());
+                        return null;
+                    }
+                    IngestionPipeline.IngestResult persisted = ingestionPipeline.persist(prepared);
+                    markDocumentReady(p, persisted);
+                    return persisted;
+                });
+                if (result == null) {
+                    return Map.of("id", p.docId(), "parseStatus", "DELETED", "chunkCount", 0, "embeddedCount", 0);
+                }
+            } else {
+                result = ingestionPipeline.execute(ingestCmd);
+                markDocumentReady(p, result);
+            }
 
             // 首次自动探测到向量维度时回填知识库元数据（局部更新防并发覆盖）
             if (p.kbId() != null && result.embeddingDim() != null && !result.embeddingDim().equals(p.kbEmbeddingDim())) {
@@ -596,6 +656,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                         .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now()));
             }
 
+            String embeddingWarning = resolveEmbeddingWarning(result);
             Map<String, Object> summary = new LinkedHashMap<>();
             summary.put("id", p.docId());
             summary.put("fileName", p.fileName());
@@ -620,6 +681,22 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
             throw new IllegalStateException(safeErr, ex);
         }
+    }
+
+    private void markDocumentReady(ParseIndexContext p, IngestionPipeline.IngestResult result) {
+        String embeddingWarning = resolveEmbeddingWarning(result);
+        docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
+                .eq(DocumentFileEntity::getId, p.docId())
+                .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.READY.name())
+                .set(DocumentFileEntity::getChunkCount, result.chunkCount())
+                .set(DocumentFileEntity::getErrorMessage, embeddingWarning)
+                .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    private String resolveEmbeddingWarning(IngestionPipeline.IngestResult result) {
+        return (result.chunkCount() > 0 && result.embeddedCount() == 0)
+                ? "已完成关键词索引，但语义向量暂未生成，请检查默认向量模型配置"
+                : null;
     }
 
     @Override

@@ -187,10 +187,11 @@ class SystemDictServiceImplTest {
         when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
 
-        // 缓存未命中 -> DB 加载 -> 回填缓存
+        // 缓存未命中 -> 初始化版本令牌 -> DB 加载 -> 回填带版本令牌的缓存
         SysDictTypeEntity type = buildType(UUID.randomUUID(), "status", false);
         SysDictItemEntity item = buildItem(UUID.randomUUID(), "status", "ACTIVE");
-        when(valueOps.get("cudx:dict:default:status")).thenReturn(null);
+        when(valueOps.get("cudx:dict:ver:default:status")).thenReturn("v-init-1");
+        when(valueOps.get(org.mockito.ArgumentMatchers.contains(":status:vv-init-1"))).thenReturn(null);
         when(dictTypeMapper.selectOne(any())).thenReturn(type);
         when(dictItemMapper.selectList(any())).thenReturn(List.of(item));
 
@@ -200,7 +201,7 @@ class SystemDictServiceImplTest {
 
         // 缓存命中直接返回
         String cachedJson = "[{\"dictCode\":\"status\",\"label\":\"启用\",\"value\":\"ACTIVE\",\"tagType\":\"success\",\"cssClass\":\"\",\"isDefault\":true,\"sortOrder\":1}]";
-        when(valueOps.get("cudx:dict:default:status")).thenReturn(cachedJson);
+        when(valueOps.get(org.mockito.ArgumentMatchers.contains(":status:vv-init-1"))).thenReturn(cachedJson);
         List<DictItemVO> cachedItems = service.listActiveItems("default", "status");
         assertEquals(1, cachedItems.size());
 

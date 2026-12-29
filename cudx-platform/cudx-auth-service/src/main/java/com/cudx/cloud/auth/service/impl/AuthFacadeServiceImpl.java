@@ -241,7 +241,10 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             throw BusinessException.of(AuthErrorCode.ACCOUNT_DISABLED);
         }
 
-        // 先签发并保存新授权，成功后才撤销旧会话，避免签发或存储失败导致原会话提前失效
+        // 先远程校验并拉取目标组织用户画像，成功后再保存新授权并撤销旧会话，避免画像查询失败导致产生孤立新授权或旧会话失活
+        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(targetUser.getUserId(), cmd.targetOrgId());
+        Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
+
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, targetUser, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         authorizationService.save(authorization);
@@ -263,8 +266,6 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         String refreshValue = authorization.getRefreshToken() != null
                 ? authorization.getRefreshToken().getToken().getTokenValue() : null;
         long expiresIn = resolveExpiresIn(accessToken);
-        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(targetUser.getUserId(), cmd.targetOrgId());
-        Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
         return new OAuth2LoginResponse(accessToken.getTokenValue(), refreshValue, "Bearer", expiresIn, profile);
     }
 

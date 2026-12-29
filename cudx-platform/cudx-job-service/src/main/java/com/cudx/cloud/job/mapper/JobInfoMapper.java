@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Select;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 定时任务定义数据访问层。
@@ -29,7 +30,7 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
             SELECT id, tenant_id, org_id, owner_user_id, job_code, job_name, job_group,
                    executor_type, service_name, handler_name, job_param,
                    schedule_type, schedule_conf, route_strategy, block_strategy, misfire_strategy,
-                   timeout_seconds, retry_count, alarm_user_ids, status,
+                   timeout_seconds, retry_count, alarm_user_ids, status, schedule_version,
                    last_trigger_time, next_trigger_time, remark,
                    created_by, created_at, updated_by, updated_at, deleted
             FROM job_center.job_info
@@ -42,6 +43,26 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
             FOR UPDATE SKIP LOCKED
             """)
     List<JobInfoEntity> lockDueJobs(@Param("preReadSeconds") int preReadSeconds, @Param("limit") int limit);
+
+    /**
+     * 按主键对任务定义行加排他锁（{@code FOR UPDATE}），作为暂停与派发认领的唯一原子裁决点。
+     *
+     * @param id 任务主键 ID
+     * @return 已加锁的任务实体，不存在或已删除返回 {@code null}
+     */
+    @Select("""
+            SELECT id, tenant_id, org_id, owner_user_id, job_code, job_name, job_group,
+                   executor_type, service_name, handler_name, job_param,
+                   schedule_type, schedule_conf, route_strategy, block_strategy, misfire_strategy,
+                   timeout_seconds, retry_count, alarm_user_ids, status, schedule_version,
+                   last_trigger_time, next_trigger_time, remark,
+                   created_by, created_at, updated_by, updated_at, deleted
+            FROM job_center.job_info
+            WHERE id = #{id}
+              AND deleted = FALSE
+            FOR UPDATE
+            """)
+    JobInfoEntity lockByIdForUpdate(@Param("id") UUID id);
 
     /**
      * 获取数据库当前权威时间戳，用于多实例调度计算统一时钟基准。

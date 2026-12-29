@@ -45,6 +45,8 @@ public class JobInfoEntity {
     private String alarmUserIds;
     /** 0=暂停 / 1=运行中 */
     private Integer status;
+    /** 调度配置/暂停版本号（暂停或修改配置时递增，用于拦截跨实例旧预读计划） */
+    private Integer scheduleVersion;
     private OffsetDateTime lastTriggerTime;
     private OffsetDateTime nextTriggerTime;
     private String remark;

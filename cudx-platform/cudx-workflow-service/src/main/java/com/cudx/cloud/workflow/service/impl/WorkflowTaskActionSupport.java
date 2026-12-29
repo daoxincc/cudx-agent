@@ -161,6 +161,9 @@ public class WorkflowTaskActionSupport {
             throw new BusinessException(400, "审批动作仅支持 APPROVE");
         }
 
+        // 先定位所属实例并获取实例级排他锁，拿锁后重读 task 与 instance 校验最新状态，防止并发会签或并行分支覆盖实例状态
+        WfTaskEntity preTask = requirePendingTask(user, taskId);
+        instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
         WfTaskEntity task = requirePendingTask(user, taskId);
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
         if (instance == null || !WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus())) {
@@ -294,6 +297,8 @@ public class WorkflowTaskActionSupport {
         if (req == null || req.targetUserId() == null || req.targetUserId().isBlank()) {
             throw new BusinessException(400, "请选择转办接收人");
         }
+        WfTaskEntity preTask = requirePendingTask(user, taskId);
+        instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
         WfTaskEntity task = requirePendingTask(user, taskId);
         ensureNotStartNodeTask(task);
         if (req.targetUserId().trim().equals(task.getAssigneeId())) {
@@ -340,6 +345,8 @@ public class WorkflowTaskActionSupport {
         if (req == null || req.userId() == null || req.userId().isBlank()) {
             throw new BusinessException(400, "请选择被加签人");
         }
+        WfTaskEntity preTask = requirePendingTask(user, taskId);
+        instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
         WfTaskEntity task = requirePendingTask(user, taskId);
         ensureNotStartNodeTask(task);
         AddSignMode mode = req.mode() != null ? req.mode() : AddSignMode.BEFORE;
@@ -395,6 +402,8 @@ public class WorkflowTaskActionSupport {
         if (comment.isBlank()) {
             throw new BusinessException(400, "驳回时请填写驳回意见");
         }
+        WfTaskEntity preTask = requirePendingTask(user, taskId);
+        instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
         WfTaskEntity task = requirePendingTask(user, taskId);
         ensureNotStartNodeTask(task);
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());

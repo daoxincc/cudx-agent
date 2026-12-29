@@ -1,0 +1,155 @@
+package com.cudx.cloud.admin.migration;
+
+import com.cudx.cloud.admin.pg.PlatformAdminPostgresEnvAvailableCondition;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.testcontainers.containers.Container;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
+
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真实 PostgreSQL 18 容器化迁移集成测试（覆盖 DB-01 与 DEP-01）。
+ * <p>
+ * 验证：
+ * 1. 空库执行 {@code deploy/postgres/init.sql} 零错误通过；
+ * 2. 存量旧库（含 {@code granted_by} 列、历史重复正式版本号、发布指针与资产关联）执行 {@code migrate.sql} 单事务升级成功，
+ *    发布指针与资产关联保持原主键无损，且重编号映射完整落库；
+ * 3. 重复执行 {@code migrate.sql} 幂等成功；
+ * 4. 迁移脚本出错时 {@code ON_ERROR_STOP=1 --single-transaction} 返回非零退出码并整体回滚。
+ */
+@ExtendWith(PlatformAdminPostgresEnvAvailableCondition.class)
+class DatabaseMigrationPostgresIntegrationTest {
+
+    private static final Path REPO_ROOT = Path.of("").toAbsolutePath().getParent().getParent();
+    private static final Path INIT_SQL = REPO_ROOT.resolve("deploy/postgres/init.sql");
+    private static final Path MIGRATE_SQL = REPO_ROOT.resolve("deploy/postgres/migrate.sql");
+
+    @Test
+    void shouldInitializeFreshDbAndUpgradeLegacySchemaIdempotentlyWithRollbackOnFailure() throws Exception {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(
+                DockerImageName.parse("pgvector/pgvector:pg18").asCompatibleSubstituteFor("postgres")
+        )
+                .withDatabaseName("cudx_mig_test")
+                .withUsername("cudx")
+                .withPassword("cudx_test_pwd")
+                .withCopyFileToContainer(MountableFile.forHostPath(INIT_SQL), "/sql/init.sql")
+                .withCopyFileToContainer(MountableFile.forHostPath(MIGRATE_SQL), "/sql/migrate.sql")) {
+            postgres.start();
+
+            // 1. 空库初始化 init.sql
+            Container.ExecResult initRes = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "cudx_mig_test", "-v", "ON_ERROR_STOP=1", "-f", "/sql/init.sql");
+            assertEquals(0, initRes.getExitCode(), "init.sql failed: " + initRes.getStderr());
+
+            // 2. 在独立旧库 legacy_db 中构造旧 Schema（含 granted_by 旧列、无唯一索引、重复正式版本号、发布指针与资产关联）
+            Container.ExecResult createLegacy = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
+                    "-c", "CREATE DATABASE legacy_db;");
+            assertEquals(0, createLegacy.getExitCode(), createLegacy.getStderr());
+
+            Container.ExecResult seedLegacy = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "-f", "/sql/init.sql");
+            assertEquals(0, seedLegacy.getExitCode(), seedLegacy.getStderr());
+
+            UUID appId = UUID.randomUUID();
+            UUID publishedVerId = UUID.randomUUID();
+            UUID duplicateVerId = UUID.randomUUID();
+
+            String jdbcLegacyUrl = postgres.getJdbcUrl().replace("cudx_mig_test", "legacy_db");
+            try (Connection conn = DriverManager.getConnection(jdbcLegacyUrl, postgres.getUsername(), postgres.getPassword());
+                 Statement st = conn.createStatement()) {
+                // 回退到旧版 Schema 形态：删唯一索引、删新列与新表、将 created_by 改回 granted_by
+                st.execute("DROP INDEX IF EXISTS platform_admin.uk_agent_app_version_published_no");
+                st.execute("DROP TABLE IF EXISTS platform_admin.agent_app_version_renumber_log");
+                st.execute("ALTER TABLE platform_admin.role_asset_grant RENAME COLUMN created_by TO granted_by");
+                st.execute("ALTER TABLE system_admin.sys_role_skill_grant RENAME COLUMN created_by TO granted_by");
+                st.execute("ALTER TABLE job_center.job_info DROP COLUMN IF EXISTS schedule_version");
+                st.execute("DROP TABLE IF EXISTS file_storage.file_gc_task");
+                st.execute("ALTER TABLE integration_center.int_invoke_log DROP COLUMN IF EXISTS sanitized_flag");
+                st.execute("ALTER TABLE integration_center.int_invoke_log DROP COLUMN IF EXISTS has_extra_headers");
+
+                // 制造历史重复正式版本（两条均为 version_no = 1），其中 publishedVerId 为发布指针指向版本
+                st.execute("INSERT INTO platform_admin.agent_app (id, tenant_id, app_code, name, published_version_id) "
+                        + "VALUES ('" + appId + "', 'default', 'legacy-dup-app', '历史重复应用', '" + publishedVerId + "')");
+                st.execute("INSERT INTO platform_admin.agent_app_version (id, tenant_id, app_id, version_no, is_draft, published_at) "
+                        + "VALUES ('" + publishedVerId + "', 'default', '" + appId + "', 1, FALSE, NOW() - INTERVAL '2 hours'), "
+                        + "('" + duplicateVerId + "', 'default', '" + appId + "', 1, FALSE, NOW() - INTERVAL '1 hour')");
+                st.execute("INSERT INTO platform_admin.agent_app_version_asset (tenant_id, app_id, version_id, asset_type, asset_id) "
+                        + "VALUES ('default', '" + appId + "', '" + publishedVerId + "', 'TOOL', 'tool-a'), "
+                        + "('default', '" + appId + "', '" + duplicateVerId + "', 'TOOL', 'tool-b')");
+            }
+
+            // 3. 执行 migrate.sql 单事务升级
+            Container.ExecResult migRes1 = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/sql/migrate.sql");
+            assertEquals(0, migRes1.getExitCode(), "migrate.sql first run failed: " + migRes1.getStderr());
+
+            // 4. 重复执行 migrate.sql 验证幂等
+            Container.ExecResult migRes2 = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/sql/migrate.sql");
+            assertEquals(0, migRes2.getExitCode(), "migrate.sql second run failed: " + migRes2.getStderr());
+
+            try (Connection conn = DriverManager.getConnection(jdbcLegacyUrl, postgres.getUsername(), postgres.getPassword());
+                 Statement st = conn.createStatement()) {
+                // 校验发布指针保留 version_no = 1，重复行被重编号为 2 且写入映射表
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT version_no FROM platform_admin.agent_app_version WHERE id = '" + publishedVerId + "'")) {
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1));
+                }
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT version_no FROM platform_admin.agent_app_version WHERE id = '" + duplicateVerId + "'")) {
+                    assertTrue(rs.next());
+                    assertEquals(2, rs.getInt(1));
+                }
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT old_version_no, new_version_no FROM platform_admin.agent_app_version_renumber_log WHERE version_id = '"
+                                + duplicateVerId + "'")) {
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt("old_version_no"));
+                    assertEquals(2, rs.getInt("new_version_no"));
+                }
+                // 校验发布指针与两个版本的资产关联完整
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT COUNT(*) FROM platform_admin.agent_app_version_asset WHERE app_id = '" + appId + "'")) {
+                    assertTrue(rs.next());
+                    assertEquals(2, rs.getInt(1));
+                }
+                // 校验 granted_by -> created_by 已完成
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='platform_admin' "
+                                + "AND table_name='role_asset_grant' AND column_name='created_by'")) {
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1));
+                }
+            }
+
+            // 5. 模拟后续新版迁移脚本出错：单事务回滚，返回非零退出码阻止启动，且前置语句未残留
+            Container.ExecResult failRes = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "--single-transaction",
+                    "-c", "CREATE TABLE platform_admin.tmp_should_rollback(id INT); SELECT 1 / 0;");
+            assertNotEquals(0, failRes.getExitCode(), "failing migration must exit non-zero");
+
+            try (Connection conn = DriverManager.getConnection(jdbcLegacyUrl, postgres.getUsername(), postgres.getPassword());
+                 Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery(
+                         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='platform_admin' "
+                                 + "AND table_name='tmp_should_rollback'")) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getInt(1), "single-transaction must roll back earlier DDL on failure");
+            }
+        }
+    }
+}

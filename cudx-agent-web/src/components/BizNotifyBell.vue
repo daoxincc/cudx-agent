@@ -32,6 +32,7 @@ const sendDialogRef = ref<InstanceType<typeof NotifySendDialog> | null>(null)
 let streamAbort: AbortController | null = null
 let reconnectTimer: number | null = null
 let unmounted = false
+let inboxLoadSeq = 0
 
 async function fetchUnreadCount() {
   try {
@@ -43,6 +44,7 @@ async function fetchUnreadCount() {
 }
 
 async function loadInbox() {
+  const seq = ++inboxLoadSeq
   loading.value = true
   try {
     const res = await notifyApi.pageInbox({
@@ -50,12 +52,16 @@ async function loadInbox() {
       pageNum: pageNum.value,
       pageSize
     })
+    if (seq !== inboxLoadSeq) return
     items.value = res.records || []
     total.value = res.total || 0
   } catch (err: unknown) {
+    if (seq !== inboxLoadSeq) return
     showApiError(err, '加载站内信失败')
   } finally {
-    loading.value = false
+    if (seq === inboxLoadSeq) {
+      loading.value = false
+    }
   }
 }
 

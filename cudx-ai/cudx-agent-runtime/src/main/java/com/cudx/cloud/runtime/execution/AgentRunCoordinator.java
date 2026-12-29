@@ -22,13 +22,16 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -239,9 +242,11 @@ public class AgentRunCoordinator {
      */
     public void startRun(StartRunCommand cmd) {
         LocalRunState state = new LocalRunState(
-                cmd.runId(), cmd.tenantId(), cmd.userId(), cmd.sessionId(), cmd.assistantMsgId());
+                cmd.runId(), cmd.tenantId(), cmd.userId(), cmd.sessionId(), cmd.assistantMsgId(),
+                redisTemplate != null ? new OrderedRedisBufferWriter(cmd.runId()) : null);
+        localEventBuffers.put(cmd.runId(), state.orderedLocalBuffer);
         if (cmd.initialEmitter() != null) {
-            attachEmitter(state, cmd.initialEmitter());
+            attachEmitter(state, cmd.initialEmitter(), List.of());
         }
         localRuns.put(cmd.runId(), state);
 
@@ -324,7 +329,7 @@ public class AgentRunCoordinator {
     }
 
     /**
-     * 发布一条带单调递增序号的 SSE 事件：写入续传缓冲并向当前所有活跃 SSE 订阅者实时扇出。
+     * 发布一条带单调递增序号的 SSE 事件：在运行态串行锁内原子分配序号、写入有序缓冲并入队至各订阅者与 Redis 有序写入器。
      *
      * @param runId 运行 ID
      * @param event 事件名称
@@ -332,44 +337,67 @@ public class AgentRunCoordinator {
      */
     public void publishEvent(String runId, String event, Object data) {
         LocalRunState state = localRuns.get(runId);
-        long seq = state != null ? state.eventSeq.incrementAndGet() : System.currentTimeMillis();
-        BufferedSseEvent record = new BufferedSseEvent(seq, event, data);
-        appendEventToBuffer(runId, record);
-
         if (state == null) {
+            BufferedSseEvent record = new BufferedSseEvent(System.currentTimeMillis(), event, data);
+            appendEventToBuffer(runId, record);
             return;
         }
-        for (SseEmitter emitter : state.emitters) {
-            try {
-                emitter.send(SseEmitter.event().id(String.valueOf(seq)).name(event).data(data));
-            } catch (IOException | IllegalStateException ex) {
-                // 客户端断线仅摘除该 emitter，绝不杀掉后台正在运行的任务，允许前端按 Last-Event-ID 重连续传
-                state.emitters.remove(emitter);
-                log.debug("Detached disconnected SSE emitter: runId={}, event={}", runId, event);
+        List<OrderedEmitterRelay> relaysToPump;
+        synchronized (state.eventLock) {
+            long seq = state.eventSeq.incrementAndGet();
+            BufferedSseEvent record = new BufferedSseEvent(seq, event, data);
+            if (state.orderedLocalBuffer.size() >= MAX_BUFFERED_EVENTS) {
+                state.orderedLocalBuffer.remove(0);
             }
+            state.orderedLocalBuffer.add(record);
+            if (state.redisWriter != null) {
+                state.redisWriter.enqueue(record);
+            }
+            relaysToPump = new ArrayList<>(state.relays.size());
+            for (OrderedEmitterRelay relay : state.relays) {
+                if (relay.enqueue(record)) {
+                    relaysToPump.add(relay);
+                } else {
+                    state.relays.remove(relay);
+                }
+            }
+        }
+        for (OrderedEmitterRelay relay : relaysToPump) {
+            relay.triggerDrain();
         }
     }
 
     /**
-     * 将任务收敛到终态（{@code DONE} / {@code CANCELLED} / {@code ERROR}），更新数据库记录、释放互斥锁并关闭所有 SSE 订阅者。
+     * 将任务收敛到终态（{@code DONE} / {@code CANCELLED} / {@code ERROR}）：
+     * 先等待共享 Redis 缓冲有序写入排空（带超时兜底），再更新数据库终态并释放会话锁，
+     * 同实例订阅者则在各自有序队列排空终态事件后自行关闭。
      *
      * @param runId        运行 ID
      * @param finalStatus  终态枚举
      * @param errorMessage 错误说明（可为 {@code null}）
      */
     public void completeRun(String runId, AgentRunStatus finalStatus, String errorMessage) {
-        LocalRunState state = localRuns.remove(runId);
+        LocalRunState state = localRuns.get(runId);
         if (state != null) {
-            state.terminal.set(true);
-            releaseSessionLock(state.tenantId, state.sessionId, runId);
-            for (SseEmitter emitter : state.emitters) {
-                try {
-                    emitter.complete();
-                } catch (Exception ex) {
-                    log.debug("Ignoring SSE complete error on finalize: runId={}", runId);
+            List<OrderedEmitterRelay> relaysToDrain;
+            synchronized (state.eventLock) {
+                state.terminal.set(true);
+                relaysToDrain = new ArrayList<>(state.relays);
+                for (OrderedEmitterRelay relay : relaysToDrain) {
+                    relay.markCloseAfterDrain();
                 }
             }
-            state.emitters.clear();
+            for (OrderedEmitterRelay relay : relaysToDrain) {
+                relay.triggerDrain();
+            }
+            // 等待有序 Redis 缓冲写入器将终态事件落入共享缓冲（超时或失败时不阻塞 DB 终态与锁释放）
+            if (state.redisWriter != null) {
+                boolean drained = state.redisWriter.awaitDrain(REDIS_DRAIN_TIMEOUT_MS);
+                if (!drained) {
+                    log.error("Redis SSE buffer drain timed out or failed before finalizing runId={}; "
+                            + "proceeding to finalize DB status and release session lock", runId);
+                }
+            }
         }
         if (agentRunMapper != null) {
             try {
@@ -382,6 +410,11 @@ public class AgentRunCoordinator {
                 log.warn("Failed to update agent_run terminal status: runId={}, status={}, reason={}",
                         runId, finalStatus, ex.getMessage());
             }
+        }
+        localRuns.remove(runId);
+        if (state != null) {
+            releaseSessionLock(state.tenantId, state.sessionId, runId);
+            state.relays.clear();
         }
     }
 
@@ -471,10 +504,49 @@ public class AgentRunCoordinator {
         }
 
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        List<BufferedSseEvent> missed = readEventsAfter(runId, lastEventId);
+        // 同实例活跃态：在 eventLock 临界区内原子读取有序切片并挂接 OrderedEmitterRelay，杜绝挂接间隙丢事件或乱序
+        if (local != null) {
+            OrderedEmitterRelay relay = null;
+            boolean outOfRetention = false;
+            synchronized (local.eventLock) {
+                if (lastEventId > 0 && !local.orderedLocalBuffer.isEmpty()
+                        && local.orderedLocalBuffer.get(0).seq() > lastEventId + 1) {
+                    outOfRetention = true;
+                } else {
+                    List<BufferedSseEvent> snapshot = new ArrayList<>();
+                    for (BufferedSseEvent ev : local.orderedLocalBuffer) {
+                        if (ev.seq() > lastEventId) {
+                            snapshot.add(ev);
+                        }
+                    }
+                    relay = attachEmitter(local, emitter, snapshot);
+                    if (local.terminal.get()) {
+                        relay.markCloseAfterDrain();
+                    }
+                }
+            }
+            if (outOfRetention) {
+                sendResyncRequiredAndComplete(emitter, runId);
+                return emitter;
+            }
+            if (relay != null) {
+                relay.triggerDrain();
+            }
+            return emitter;
+        }
+
+        // 跨实例或已结束态：读取共享缓冲并检测是否超出缓冲保留窗口
+        List<BufferedSseEvent> allBuffered = readAllBufferedEvents(runId);
+        if (lastEventId > 0 && !allBuffered.isEmpty() && allBuffered.get(0).seq() > lastEventId + 1) {
+            sendResyncRequiredAndComplete(emitter, runId);
+            return emitter;
+        }
         boolean sawTerminalEvent = false;
         long cursorSeq = lastEventId;
-        for (BufferedSseEvent ev : missed) {
+        for (BufferedSseEvent ev : allBuffered) {
+            if (ev.seq() <= lastEventId) {
+                continue;
+            }
             try {
                 emitter.send(SseEmitter.event().id(String.valueOf(ev.seq())).name(ev.event()).data(ev.data()));
                 cursorSeq = Math.max(cursorSeq, ev.seq());
@@ -485,12 +557,13 @@ public class AgentRunCoordinator {
                 return emitter;
             }
         }
-        if (sawTerminalEvent || !isStillRunning) {
+        if (sawTerminalEvent) {
             emitter.complete();
             return emitter;
         }
-        if (local != null) {
-            attachEmitter(local, emitter);
+        if (!isStillRunning) {
+            // 运行已结束但共享缓冲缺失终态事件（例如 Redis 写入失败或缓冲已过期）：通知前端拉取会话快照恢复
+            sendResyncRequiredAndComplete(emitter, runId);
             return emitter;
         }
         // 跨实例续传：本机无执行上下文但远端仍处于 RUNNING，持续订阅共享事件缓冲直至终态或客户端断开
@@ -498,8 +571,26 @@ public class AgentRunCoordinator {
         return emitter;
     }
 
+    private void sendResyncRequiredAndComplete(SseEmitter emitter, String runId) {
+        try {
+            emitter.send(SseEmitter.event()
+                    .name("resync_required")
+                    .data(Map.of("runId", runId, "reason", "BUFFER_EXPIRED_OR_UNAVAILABLE")));
+        } catch (Exception ex) {
+            log.debug("Failed to send resync_required event: runId={}, reason={}", runId, ex.getMessage());
+        }
+        try {
+            emitter.complete();
+        } catch (Exception ignored) {
+            // 客户端可能已先断开
+        }
+    }
+
     private boolean isTerminalEventName(String eventName) {
-        return "done".equals(eventName) || "cancelled".equals(eventName) || "error".equals(eventName);
+        return "done".equals(eventName)
+                || "cancelled".equals(eventName)
+                || "error".equals(eventName)
+                || "resync_required".equals(eventName);
     }
 
     private void followRemoteRunEvents(String runId, long startSeq, SseEmitter emitter) {
@@ -546,6 +637,7 @@ public class AgentRunCoordinator {
                     AgentRunEntity current = agentRunMapper.selectById(runId);
                     if (current == null || !AgentRunStatus.RUNNING.name().equals(current.getStatus())) {
                         // 终态前再补拉一次防止最后一条事件在状态更新前刚写入缓冲
+                        boolean sawTailTerminal = false;
                         List<BufferedSseEvent> tail = readEventsAfter(runId, cursor);
                         for (BufferedSseEvent ev : tail) {
                             if (closed.get()) {
@@ -554,16 +646,24 @@ public class AgentRunCoordinator {
                             try {
                                 emitter.send(SseEmitter.event().id(String.valueOf(ev.seq())).name(ev.event()).data(ev.data()));
                                 cursor = Math.max(cursor, ev.seq());
+                                if (isTerminalEventName(ev.event())) {
+                                    sawTailTerminal = true;
+                                }
                             } catch (Exception ex) {
                                 closed.set(true);
                                 return;
                             }
                         }
                         closed.set(true);
-                        try {
-                            emitter.complete();
-                        } catch (Exception ignored) {
-                            // 客户端可能已先断开
+                        if (!sawTailTerminal) {
+                            // DB 已进入终态但共享缓冲未读到终态事件（如原节点 Redis 写入失败/超时），通知前端转快照恢复
+                            sendResyncRequiredAndComplete(emitter, runId);
+                        } else {
+                            try {
+                                emitter.complete();
+                            } catch (Exception ignored) {
+                                // 客户端可能已先断开
+                            }
                         }
                         return;
                     }
@@ -644,12 +744,25 @@ public class AgentRunCoordinator {
         }
     }
 
-    private void attachEmitter(LocalRunState state, SseEmitter emitter) {
-        state.emitters.add(emitter);
-        Runnable detach = () -> state.emitters.remove(emitter);
+    private static final int MAX_RELAY_QUEUE_CAPACITY = 512;
+    private static final long REDIS_DRAIN_TIMEOUT_MS = 3_000L;
+
+    private OrderedEmitterRelay attachEmitter(
+            LocalRunState state,
+            SseEmitter emitter,
+            List<BufferedSseEvent> initialSnapshot
+    ) {
+        OrderedEmitterRelay relay = new OrderedEmitterRelay(state.runId, emitter, initialSnapshot, () -> {});
+        relay.setOnDetach(() -> state.relays.remove(relay));
+        state.relays.add(relay);
+        Runnable detach = () -> {
+            relay.markClosed();
+            state.relays.remove(relay);
+        };
         emitter.onCompletion(detach);
         emitter.onTimeout(detach);
         emitter.onError(ex -> detach.run());
+        return relay;
     }
 
     private void tickHeartbeats() {
@@ -658,13 +771,9 @@ public class AgentRunCoordinator {
             if (state.terminal.get()) {
                 continue;
             }
-            // 1. 推送 SSE 心跳注释帧，防止中间网关/代理静默掐断长思考流
-            for (SseEmitter emitter : state.emitters) {
-                try {
-                    emitter.send(SseEmitter.event().comment("heartbeat"));
-                } catch (IOException | IllegalStateException ex) {
-                    state.emitters.remove(emitter);
-                }
+            // 1. 通过有序中继推送 SSE 心跳注释帧，防止与事件并发写同一 SseEmitter
+            for (OrderedEmitterRelay relay : state.relays) {
+                relay.sendHeartbeat();
             }
             // 2. 局部更新运行任务心跳时间
             if (agentRunMapper != null) {
@@ -716,17 +825,14 @@ public class AgentRunCoordinator {
      * @param lastEventId 最后已接收序号
      * @return 待补发事件列表
      */
-    public List<BufferedSseEvent> readEventsAfter(String runId, long lastEventId) {
+    private List<BufferedSseEvent> readAllBufferedEvents(String runId) {
         List<BufferedSseEvent> result = new ArrayList<>();
         if (redisTemplate != null) {
             try {
                 List<String> raw = redisTemplate.opsForList().range(eventBufferKey(runId), 0, -1);
                 if (raw != null && !raw.isEmpty()) {
                     for (String item : raw) {
-                        BufferedSseEvent ev = objectMapper.readValue(item, BufferedSseEvent.class);
-                        if (ev.seq() > lastEventId) {
-                            result.add(ev);
-                        }
+                        result.add(objectMapper.readValue(item, BufferedSseEvent.class));
                     }
                     return result;
                 }
@@ -736,10 +842,16 @@ public class AgentRunCoordinator {
         }
         List<BufferedSseEvent> localList = localEventBuffers.get(runId);
         if (localList != null) {
-            for (BufferedSseEvent ev : localList) {
-                if (ev.seq() > lastEventId) {
-                    result.add(ev);
-                }
+            result.addAll(localList);
+        }
+        return result;
+    }
+
+    public List<BufferedSseEvent> readEventsAfter(String runId, long lastEventId) {
+        List<BufferedSseEvent> result = new ArrayList<>();
+        for (BufferedSseEvent ev : readAllBufferedEvents(runId)) {
+            if (ev.seq() > lastEventId) {
+                result.add(ev);
             }
         }
         return result;
@@ -772,6 +884,246 @@ public class AgentRunCoordinator {
         return s.substring(0, maxLen);
     }
 
+    /** 单 emitter 有界有序投递泵：保证同一 SSE 连接按 seq 严格递增发送、队列满断开保护与终态排空后关闭。 */
+    private final class OrderedEmitterRelay {
+        private final String runId;
+        private final SseEmitter emitter;
+        private final Object lock = new Object();
+        private final Deque<BufferedSseEvent> queue = new ArrayDeque<>();
+        private final Object sendLock = new Object();
+        private Runnable onDetach;
+        private boolean draining;
+        private boolean closeAfterDrain;
+        private boolean closed;
+
+        private OrderedEmitterRelay(
+                String runId,
+                SseEmitter emitter,
+                List<BufferedSseEvent> initialSnapshot,
+                Runnable onDetach
+        ) {
+            this.runId = runId;
+            this.emitter = emitter;
+            this.onDetach = onDetach;
+            if (initialSnapshot != null) {
+                for (BufferedSseEvent ev : initialSnapshot) {
+                    if (queue.size() < MAX_RELAY_QUEUE_CAPACITY) {
+                        queue.addLast(ev);
+                    }
+                }
+            }
+        }
+
+        private void setOnDetach(Runnable onDetach) {
+            this.onDetach = onDetach;
+        }
+
+        private boolean enqueue(BufferedSseEvent ev) {
+            boolean overflowed = false;
+            synchronized (lock) {
+                if (closed) {
+                    return false;
+                }
+                if (queue.size() >= MAX_RELAY_QUEUE_CAPACITY) {
+                    closed = true;
+                    queue.clear();
+                    overflowed = true;
+                } else {
+                    queue.addLast(ev);
+                }
+            }
+            if (overflowed) {
+                log.warn("Slow SSE client queue overflowed (capacity={}), closing stream for reconnect: runId={}",
+                        MAX_RELAY_QUEUE_CAPACITY, runId);
+                completeQuietly();
+                return false;
+            }
+            return true;
+        }
+
+        private void markCloseAfterDrain() {
+            synchronized (lock) {
+                closeAfterDrain = true;
+            }
+        }
+
+        private void markClosed() {
+            synchronized (lock) {
+                closed = true;
+                queue.clear();
+            }
+        }
+
+        private void sendHeartbeat() {
+            synchronized (lock) {
+                if (closed) {
+                    return;
+                }
+            }
+            synchronized (sendLock) {
+                try {
+                    emitter.send(SseEmitter.event().comment("heartbeat"));
+                } catch (IOException | IllegalStateException ex) {
+                    markClosed();
+                    if (onDetach != null) {
+                        onDetach.run();
+                    }
+                }
+            }
+        }
+
+        private void triggerDrain() {
+            synchronized (lock) {
+                if (draining || (closed && queue.isEmpty())) {
+                    return;
+                }
+                if (queue.isEmpty() && !closeAfterDrain) {
+                    return;
+                }
+                draining = true;
+            }
+            Thread.ofVirtual().name("agent-sse-relay-").start(this::drainLoop);
+        }
+
+        private void drainLoop() {
+            while (true) {
+                BufferedSseEvent next;
+                boolean shouldComplete = false;
+                synchronized (lock) {
+                    if (closed) {
+                        draining = false;
+                        return;
+                    }
+                    next = queue.pollFirst();
+                    if (next == null) {
+                        if (closeAfterDrain) {
+                            closed = true;
+                            shouldComplete = true;
+                        }
+                        draining = false;
+                    }
+                }
+                if (shouldComplete) {
+                    completeQuietly();
+                    return;
+                }
+                if (next == null) {
+                    return;
+                }
+                synchronized (sendLock) {
+                    try {
+                        emitter.send(SseEmitter.event()
+                                .id(String.valueOf(next.seq()))
+                                .name(next.event())
+                                .data(next.data()));
+                    } catch (IOException | IllegalStateException ex) {
+                        markClosed();
+                        if (onDetach != null) {
+                            onDetach.run();
+                        }
+                        return;
+                    }
+                }
+                if (isTerminalEventName(next.event())) {
+                    markClosed();
+                    completeQuietly();
+                    return;
+                }
+            }
+        }
+
+        private void completeQuietly() {
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+                // 客户端可能已先断开
+            }
+            if (onDetach != null) {
+                onDetach.run();
+            }
+        }
+    }
+
+    /** 每个 Run 专属的单消费者有序 Redis 缓冲写入器，确保跨实例读到的缓冲严格按 seq 递增，且支持终态排空等待。 */
+    private final class OrderedRedisBufferWriter {
+        private final String runId;
+        private final Object lock = new Object();
+        private final Deque<BufferedSseEvent> queue = new ArrayDeque<>();
+        private boolean draining;
+        private boolean failed;
+        private CountDownLatch drainLatch;
+
+        private OrderedRedisBufferWriter(String runId) {
+            this.runId = runId;
+        }
+
+        private void enqueue(BufferedSseEvent ev) {
+            boolean startWorker = false;
+            synchronized (lock) {
+                queue.addLast(ev);
+                if (!draining) {
+                    draining = true;
+                    startWorker = true;
+                }
+            }
+            if (startWorker) {
+                Thread.ofVirtual().name("agent-sse-redis-writer-").start(this::drainLoop);
+            }
+        }
+
+        private boolean awaitDrain(long timeoutMs) {
+            CountDownLatch latch;
+            synchronized (lock) {
+                if (!draining && queue.isEmpty()) {
+                    return !failed;
+                }
+                if (drainLatch == null) {
+                    drainLatch = new CountDownLatch(1);
+                }
+                latch = drainLatch;
+            }
+            try {
+                boolean done = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+                synchronized (lock) {
+                    return done && !failed;
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+
+        private void drainLoop() {
+            while (true) {
+                BufferedSseEvent next;
+                synchronized (lock) {
+                    next = queue.pollFirst();
+                    if (next == null) {
+                        draining = false;
+                        if (drainLatch != null) {
+                            drainLatch.countDown();
+                            drainLatch = null;
+                        }
+                        return;
+                    }
+                }
+                try {
+                    String key = eventBufferKey(runId);
+                    String json = objectMapper.writeValueAsString(next);
+                    redisTemplate.opsForList().rightPush(key, json);
+                    redisTemplate.opsForList().trim(key, -MAX_BUFFERED_EVENTS, -1);
+                    redisTemplate.expire(key, EVENT_BUFFER_TTL);
+                } catch (Exception ex) {
+                    synchronized (lock) {
+                        failed = true;
+                    }
+                    log.warn("Ordered Redis SSE buffer write failed for runId={}, seq={}: {}",
+                            runId, next.seq(), ex.getMessage());
+                }
+            }
+        }
+    }
+
     /** 本机活跃运行态句柄。 */
     private static final class LocalRunState {
         private final String runId;
@@ -779,20 +1131,31 @@ public class AgentRunCoordinator {
         private final String userId;
         private final UUID sessionId;
         private final UUID assistantMsgId;
+        private final Object eventLock = new Object();
         private final AtomicLong eventSeq = new AtomicLong(0L);
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final AtomicBoolean terminal = new AtomicBoolean(false);
-        private final CopyOnWriteArrayList<SseEmitter> emitters = new CopyOnWriteArrayList<>();
+        private final CopyOnWriteArrayList<BufferedSseEvent> orderedLocalBuffer = new CopyOnWriteArrayList<>();
+        private final CopyOnWriteArrayList<OrderedEmitterRelay> relays = new CopyOnWriteArrayList<>();
+        private final OrderedRedisBufferWriter redisWriter;
         private volatile Thread workerThread;
         private volatile Disposable disposable;
         private volatile Runnable onCancelled;
 
-        private LocalRunState(String runId, String tenantId, String userId, UUID sessionId, UUID assistantMsgId) {
+        private LocalRunState(
+                String runId,
+                String tenantId,
+                String userId,
+                UUID sessionId,
+                UUID assistantMsgId,
+                OrderedRedisBufferWriter redisWriter
+        ) {
             this.runId = runId;
             this.tenantId = tenantId;
             this.userId = userId;
             this.sessionId = sessionId;
             this.assistantMsgId = assistantMsgId;
+            this.redisWriter = redisWriter;
         }
     }
 }

@@ -47,8 +47,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * 系统数据字典管理与 Redis 缓存业务实现。
@@ -58,13 +61,19 @@ public class SystemDictServiceImpl implements SystemDictService {
 
     private static final Logger log = LoggerFactory.getLogger(SystemDictServiceImpl.class);
     private static final String CACHE_KEY_PREFIX = "cudx:dict:";
+    private static final String VERSION_KEY_PREFIX = "cudx:dict:ver:";
     private static final Duration CACHE_TTL = Duration.ofHours(24);
+    private static final long BYPASS_WINDOW_MS = 60_000L;
     private static final TypeReference<List<DictItemVO>> ITEM_LIST_TYPE = new TypeReference<>() {};
 
     private final SysDictTypeMapper dictTypeMapper;
     private final SysDictItemMapper dictItemMapper;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final ObjectMapper objectMapper;
+    /** 失效失败后的本机短时直查熔断表（tenantId:dictCode -> 截止毫秒时间戳） */
+    private final Map<String, Long> localBypassUntilMs = new ConcurrentHashMap<>();
+    /** 失效失败待后台补偿刷新全新 UUID 版本令牌的字典集合（tenantId:dictCode） */
+    private final Set<String> pendingVersionRefresh = ConcurrentHashMap.newKeySet();
 
     /**
      * 构造数据字典业务实现。
@@ -368,12 +377,20 @@ public class SystemDictServiceImpl implements SystemDictService {
         String resolvedTenant = StringUtils.hasText(tenantId) ? tenantId.trim() : currentTenant();
         String code = dictCode.trim();
         String localeTag = CudxLocaleSupport.currentLanguageTag();
-        List<DictItemVO> cached = readCache(resolvedTenant, localeTag, code);
+        if (isLocalBypassActive(resolvedTenant, code)) {
+            return loadActiveItemsFromDb(resolvedTenant, code, localeTag);
+        }
+        String versionToken = resolveOrInitVersionToken(resolvedTenant, code);
+        if (versionToken == null) {
+            return loadActiveItemsFromDb(resolvedTenant, code, localeTag);
+        }
+        List<DictItemVO> cached = readCache(resolvedTenant, localeTag, code, versionToken);
         if (cached != null) {
             return cached;
         }
         List<DictItemVO> loaded = loadActiveItemsFromDb(resolvedTenant, code, localeTag);
-        writeCache(resolvedTenant, localeTag, code, loaded);
+        // 写回缓存时绑定本次读之前获取的 versionToken；若期间写事务已切换至新 UUID 版本令牌，慢读回填绝不会污染新版缓存
+        writeCache(resolvedTenant, localeTag, code, versionToken, loaded);
         return loaded;
     }
 
@@ -424,8 +441,16 @@ public class SystemDictServiceImpl implements SystemDictService {
                         .eq(SysDictTypeEntity::getStatus, EnableStatus.ACTIVE.name()));
         String localeTag = CudxLocaleSupport.currentLanguageTag();
         for (SysDictTypeEntity type : activeTypes) {
+            String verToken = UuidV7Util.nextId().toString();
+            if (redis != null) {
+                try {
+                    redis.opsForValue().set(versionKey(tenantId, type.getDictCode()), verToken);
+                } catch (Exception ex) {
+                    log.warn("Failed to reset dict cache version on refresh for {}: {}", type.getDictCode(), ex.getMessage());
+                }
+            }
             List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode(), localeTag);
-            writeCache(tenantId, localeTag, type.getDictCode(), items);
+            writeCache(tenantId, localeTag, type.getDictCode(), verToken, items);
         }
         return activeTypes.size();
     }
@@ -532,13 +557,85 @@ public class SystemDictServiceImpl implements SystemDictService {
         );
     }
 
-    private List<DictItemVO> readCache(String tenantId, String localeTag, String dictCode) {
+    /**
+     * 定时补偿刷新因 Redis 短暂故障未能切换版本号的字典缓存，写入全新不可复用 UUIDv7 版本令牌，
+     * 使所有实例在下一次读请求立即切至新版本恢复全局一致。
+     */
+    @Scheduled(fixedDelayString = "${cudx.system.dict-cache-retry-ms:15000}")
+    public void retryPendingVersionRefreshes() {
+        if (pendingVersionRefresh.isEmpty()) {
+            return;
+        }
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis == null) {
+            return;
+        }
+        for (String composite : new ArrayList<>(pendingVersionRefresh)) {
+            int sep = composite.indexOf(':');
+            if (sep <= 0 || sep >= composite.length() - 1) {
+                pendingVersionRefresh.remove(composite);
+                continue;
+            }
+            String tenantId = composite.substring(0, sep);
+            String dictCode = composite.substring(sep + 1);
+            try {
+                String newToken = UuidV7Util.nextId().toString();
+                redis.opsForValue().set(versionKey(tenantId, dictCode), newToken);
+                pendingVersionRefresh.remove(composite);
+                localBypassUntilMs.remove(composite);
+                log.info("Compensated dict cache version refresh succeeded: tenant={}, dictCode={}", tenantId, dictCode);
+            } catch (Exception ex) {
+                log.warn("Compensated dict cache version refresh still failing: tenant={}, dictCode={}, err={}",
+                        tenantId, dictCode, ex.getMessage());
+            }
+        }
+    }
+
+    private boolean isLocalBypassActive(String tenantId, String dictCode) {
+        String key = tenantId + ":" + dictCode;
+        Long until = localBypassUntilMs.get(key);
+        if (until == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() >= until) {
+            localBypassUntilMs.remove(key, until);
+            return false;
+        }
+        return true;
+    }
+
+    private String resolveOrInitVersionToken(String tenantId, String dictCode) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis == null) {
+            return null;
+        }
+        String vKey = versionKey(tenantId, dictCode);
+        try {
+            String current = redis.opsForValue().get(vKey);
+            if (StringUtils.hasText(current)) {
+                return current;
+            }
+            // 版本键缺失（首次访问或 Redis 重启/淘汰）：以不可复用的全新 UUIDv7 原子 SETNX 初始化，绝不回滚复用到旧缓存
+            String fresh = UuidV7Util.nextId().toString();
+            Boolean created = redis.opsForValue().setIfAbsent(vKey, fresh);
+            if (Boolean.TRUE.equals(created)) {
+                return fresh;
+            }
+            String winner = redis.opsForValue().get(vKey);
+            return StringUtils.hasText(winner) ? winner : fresh;
+        } catch (Exception ex) {
+            log.warn("Failed to resolve dict cache version for {}: {}", dictCode, ex.getMessage());
+            return null;
+        }
+    }
+
+    private List<DictItemVO> readCache(String tenantId, String localeTag, String dictCode, String versionToken) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
             return null;
         }
         try {
-            String raw = redis.opsForValue().get(cacheKey(tenantId, localeTag, dictCode));
+            String raw = redis.opsForValue().get(cacheKey(tenantId, localeTag, dictCode, versionToken));
             if (raw == null) {
                 return null;
             }
@@ -549,14 +646,20 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
     }
 
-    private void writeCache(String tenantId, String localeTag, String dictCode, List<DictItemVO> items) {
+    private void writeCache(
+            String tenantId,
+            String localeTag,
+            String dictCode,
+            String versionToken,
+            List<DictItemVO> items
+    ) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
             return;
         }
         try {
             String json = objectMapper.writeValueAsString(items != null ? items : List.of());
-            redis.opsForValue().set(cacheKey(tenantId, localeTag, dictCode), json, CACHE_TTL);
+            redis.opsForValue().set(cacheKey(tenantId, localeTag, dictCode, versionToken), json, CACHE_TTL);
         } catch (Exception ex) {
             log.warn("Failed to write dict cache for {}: {}", dictCode, ex.getMessage());
         }
@@ -580,26 +683,32 @@ public class SystemDictServiceImpl implements SystemDictService {
         if (redis == null) {
             return;
         }
+        String composite = tenantId + ":" + dictCode;
         try {
-            ScanOptions scanOptions = ScanOptions.scanOptions()
-                    .match(CACHE_KEY_PREFIX + tenantId + ":*:" + dictCode)
-                    .count(100)
-                    .build();
-            List<String> keysToDelete = new ArrayList<>();
-            keysToDelete.add(CACHE_KEY_PREFIX + tenantId + ":" + dictCode);
-            try (Cursor<String> cursor = redis.scan(scanOptions)) {
-                while (cursor.hasNext()) {
-                    keysToDelete.add(cursor.next());
-                }
-            }
-            redis.delete(keysToDelete);
+            // 切换为全新不可复用 UUIDv7 版本令牌，彻底隔离提交前启动的并发慢读回填
+            String newToken = UuidV7Util.nextId().toString();
+            redis.opsForValue().set(versionKey(tenantId, dictCode), newToken);
+            pendingVersionRefresh.remove(composite);
+            localBypassUntilMs.remove(composite);
         } catch (Exception ex) {
-            log.warn("Failed to evict dict cache for {}: {}", dictCode, ex.getMessage());
+            log.error("Failed to rotate dict cache version for tenant={}, dictCode={}; enabling local DB bypass and queuing compensation: {}",
+                    tenantId, dictCode, ex.getMessage());
+            localBypassUntilMs.put(composite, System.currentTimeMillis() + BYPASS_WINDOW_MS);
+            pendingVersionRefresh.add(composite);
+            try {
+                redis.delete(versionKey(tenantId, dictCode));
+            } catch (Exception delEx) {
+                log.warn("Fallback delete of dict version key also failed for {}: {}", dictCode, delEx.getMessage());
+            }
         }
     }
 
-    private String cacheKey(String tenantId, String localeTag, String dictCode) {
-        return CACHE_KEY_PREFIX + tenantId + ":" + localeTag + ":" + dictCode;
+    private String versionKey(String tenantId, String dictCode) {
+        return VERSION_KEY_PREFIX + tenantId + ":" + dictCode;
+    }
+
+    private String cacheKey(String tenantId, String localeTag, String dictCode, String versionToken) {
+        return CACHE_KEY_PREFIX + tenantId + ":" + localeTag + ":" + dictCode + ":v" + versionToken;
     }
 
     private String normalizeCode(String code) {

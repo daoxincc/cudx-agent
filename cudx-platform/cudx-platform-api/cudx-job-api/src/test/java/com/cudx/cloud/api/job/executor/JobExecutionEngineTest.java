@@ -1,0 +1,238 @@
+package com.cudx.cloud.api.job.executor;
+
+import com.cudx.cloud.api.job.annotation.CudxJob;
+import com.cudx.cloud.api.job.dto.JobCallbackRequest;
+import com.cudx.cloud.api.job.dto.JobExecuteRequest;
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.model.JobResult;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@link JobExecutionEngine} 并发阻塞策略、启动前取消与提交失败清理测试（覆盖 SDK-01）。
+ */
+class JobExecutionEngineTest {
+
+    public static class SampleHandler {
+        private final CountDownLatch entered;
+        private final CountDownLatch release;
+        private final AtomicInteger invokeCount;
+
+        public SampleHandler(CountDownLatch entered, CountDownLatch release, AtomicInteger invokeCount) {
+            this.entered = entered;
+            this.release = release;
+            this.invokeCount = invokeCount;
+        }
+
+        @CudxJob(value = "sampleHandler", description = "测试处理器")
+        public JobResult handle(JobContext ctx) throws InterruptedException {
+            invokeCount.incrementAndGet();
+            if (entered != null) {
+                entered.countDown();
+            }
+            if (release != null) {
+                release.await(5, TimeUnit.SECONDS);
+            }
+            return JobResult.success("ok");
+        }
+    }
+
+    private JobHandlerRegistry registerSample(SampleHandler bean) {
+        GenericApplicationContext ctx = new GenericApplicationContext();
+        ctx.registerBean("sampleHandlerBean", SampleHandler.class, () -> bean);
+        ctx.refresh();
+        JobHandlerRegistry registry = new JobHandlerRegistry();
+        registry.setApplicationContext(ctx);
+        registry.afterSingletonsInstantiated();
+        return registry;
+    }
+
+    private JobExecuteRequest buildRequest(UUID jobId, UUID logId, JobBlockStrategy strategy) {
+        return new JobExecuteRequest(
+                jobId, logId, "job-code", "sampleHandler", "{}", 0, 1, 60, strategy, "trace-1");
+    }
+
+    @Test
+    void shouldAllowOnlyOneExecutionOnConcurrentDiscardLater() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger invokeCount = new AtomicInteger(0);
+        JobHandlerRegistry registry = registerSample(new SampleHandler(entered, release, invokeCount));
+
+        List<JobCallbackRequest> callbacks = Collections.synchronizedList(new ArrayList<>());
+        JobExecutionEngine engine = new JobExecutionEngine(registry, callbacks::add);
+
+        UUID jobId = UUID.randomUUID();
+        UUID log1 = UUID.randomUUID();
+        UUID log2 = UUID.randomUUID();
+        CyclicBarrier barrier = new CyclicBarrier(2);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> f1 = pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return engine.submit(buildRequest(jobId, log1, JobBlockStrategy.DISCARD_LATER));
+            });
+            Future<String> f2 = pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return engine.submit(buildRequest(jobId, log2, JobBlockStrategy.DISCARD_LATER));
+            });
+
+            String r1 = f1.get(5, TimeUnit.SECONDS);
+            String r2 = f2.get(5, TimeUnit.SECONDS);
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            release.countDown();
+
+            // 等待执行完成清理占位
+            long deadline = System.currentTimeMillis() + 5000;
+            while (engine.hasActiveJob(jobId) && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+
+            assertEquals(1, invokeCount.get(), "DISCARD_LATER 并发到达只允许一个任务执行");
+            assertTrue(r1.contains("丢弃") ^ r2.contains("丢弃"), "两条调度中应恰好有一条被丢弃");
+            long failedDiscardCount = callbacks.stream()
+                    .filter(c -> c.handleStatus() == JobHandleStatus.FAILED && c.handleMsg().contains("DISCARD_LATER"))
+                    .count();
+            assertEquals(1, failedDiscardCount, "被丢弃的调度应上报一次明确丢弃回调");
+        } finally {
+            pool.shutdownNow();
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    void shouldCleanHoldersAndReportSingleTerminalWhenCancelledBeforeTaskStarts() throws Exception {
+        AtomicInteger invokeCount = new AtomicInteger(0);
+        JobHandlerRegistry registry = registerSample(new SampleHandler(null, null, invokeCount));
+        List<JobCallbackRequest> callbacks = Collections.synchronizedList(new ArrayList<>());
+
+        // 可控队列执行器：仅缓存 Runnable，暂不真正运行，确保任务体确实尚未启动
+        List<Runnable> queued = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService manualExecutor = new AbstractExecutorService() {
+            @Override
+            public void shutdown() {}
+            @Override
+            public List<Runnable> shutdownNow() { return List.of(); }
+            @Override
+            public boolean isShutdown() { return false; }
+            @Override
+            public boolean isTerminated() { return false; }
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+            @Override
+            public void execute(Runnable command) { queued.add(command); }
+        };
+
+        JobExecutionEngine engine = new JobExecutionEngine(registry, callbacks::add, manualExecutor);
+        try {
+            UUID jobId = UUID.randomUUID();
+            UUID logId = UUID.randomUUID();
+            engine.submit(buildRequest(jobId, logId, JobBlockStrategy.DISCARD_LATER));
+            assertEquals(1, queued.size());
+            assertTrue(engine.hasActiveJob(jobId));
+            assertTrue(engine.hasRunningLog(logId));
+
+            // 任务体尚未启动前直接 kill
+            assertTrue(engine.kill(logId));
+            assertFalse(engine.hasActiveJob(jobId), "启动前取消必须清理 activeByJobId 占位");
+            assertFalse(engine.hasRunningLog(logId), "启动前取消必须清理 runningByLogId 占位");
+
+            // 即便后续队列里的 Runnable 意外被执行，也不能再运行处理器或重复上报终态
+            queued.get(0).run();
+            assertEquals(0, invokeCount.get());
+            long terminalCount = callbacks.stream()
+                    .filter(c -> c.logId().equals(logId) && c.handleStatus() != JobHandleStatus.RUNNING)
+                    .count();
+            assertEquals(1, terminalCount, "启动前取消应精确上报一次终态回调");
+            assertEquals(JobHandleStatus.KILLED, callbacks.get(0).handleStatus());
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    void shouldCleanHoldersAndReportSingleTerminalWhenCancelledConcurrentlyWithSubmitRejection() throws Exception {
+        AtomicInteger invokeCount = new AtomicInteger(0);
+        JobHandlerRegistry registry = registerSample(new SampleHandler(null, null, invokeCount));
+        List<JobCallbackRequest> callbacks = Collections.synchronizedList(new ArrayList<>());
+
+        UUID jobId = UUID.randomUUID();
+        UUID logId = UUID.randomUUID();
+        final JobExecutionEngine[] engineHolder = new JobExecutionEngine[1];
+
+        // 模拟提交过程中并发收到 kill 后线程池再抛出 RejectedExecutionException
+        ExecutorService rejectingExecutor = new AbstractExecutorService() {
+            @Override
+            public void shutdown() {}
+            @Override
+            public List<Runnable> shutdownNow() { return List.of(); }
+            @Override
+            public boolean isShutdown() { return false; }
+            @Override
+            public boolean isTerminated() { return false; }
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+            @Override
+            public void execute(Runnable command) {
+                engineHolder[0].kill(logId);
+                throw new RejectedExecutionException("pool saturated");
+            }
+        };
+
+        JobExecutionEngine engine = new JobExecutionEngine(registry, callbacks::add, rejectingExecutor);
+        engineHolder[0] = engine;
+        try {
+            assertThrows(RejectedExecutionException.class,
+                    () -> engine.submit(buildRequest(jobId, logId, JobBlockStrategy.DISCARD_LATER)));
+            assertFalse(engine.hasActiveJob(jobId), "提交失败必须清理 activeByJobId 占位");
+            assertFalse(engine.hasRunningLog(logId), "提交失败必须清理 runningByLogId 占位");
+
+            long terminalCount = callbacks.stream()
+                    .filter(c -> c.logId().equals(logId) && c.handleStatus() != JobHandleStatus.RUNNING)
+                    .count();
+            assertEquals(1, terminalCount, "取消与线程池拒绝提交同时发生时也只能上报一次终态");
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    void shouldDeduplicateRepeatedLogIdOnSameExecutor() throws Exception {
+        AtomicInteger invokeCount = new AtomicInteger(0);
+        JobHandlerRegistry registry = registerSample(new SampleHandler(null, null, invokeCount));
+        List<JobCallbackRequest> callbacks = Collections.synchronizedList(new ArrayList<>());
+        JobExecutionEngine engine = new JobExecutionEngine(registry, callbacks::add);
+        try {
+            UUID jobId = UUID.randomUUID();
+            UUID logId = UUID.randomUUID();
+            String first = engine.submit(buildRequest(jobId, logId, JobBlockStrategy.DISCARD_LATER));
+            String second = engine.submit(buildRequest(jobId, logId, JobBlockStrategy.DISCARD_LATER));
+            assertTrue(first.contains("已受理"));
+            assertTrue(second.contains("幂等忽略"));
+        } finally {
+            engine.shutdown();
+        }
+    }
+}

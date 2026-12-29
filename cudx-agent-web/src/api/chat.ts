@@ -94,7 +94,12 @@ async function consumeSseResponse(
         if (currentEvent === 'ack' && parsed?.runId) {
           state.runId = String(parsed.runId)
         }
-        if (currentEvent === 'done' || currentEvent === 'cancelled' || currentEvent === 'error') {
+        if (
+          currentEvent === 'done' ||
+          currentEvent === 'cancelled' ||
+          currentEvent === 'error' ||
+          currentEvent === 'resync_required'
+        ) {
           state.reachedTerminal = true
         }
         onEvent(currentEvent, parsed)
@@ -129,46 +134,61 @@ export async function streamChat(
     throw handleApiError(new ApiError('响应流为空，请稍后重试', res.status, res.status, 'SERVER', undefined, url))
   }
 
+  let streamErr: unknown = null
   try {
     await consumeSseResponse(res, state, onEvent)
   } catch (err) {
-    if (signal?.aborted || state.reachedTerminal || !state.runId) {
-      throw err
+    streamErr = err
+  }
+
+  // 无论读取抛错还是未收到终态事件即遭遇正常 EOF（如慢客户端被服务端断开），只要未主动中止且已有 runId，均按 Last-Event-ID 续传
+  if (signal?.aborted || state.reachedTerminal) {
+    if (streamErr && !signal?.aborted) {
+      throw streamErr
     }
-    // 意外断网时按 runId + Last-Event-ID 指数退避续传（最多 3 次）
-    let lastError: unknown = err
-    for (let attempt = 1; attempt <= MAX_SSE_RECONNECT_ATTEMPTS; attempt++) {
-      if (signal?.aborted || state.reachedTerminal) {
+    return
+  }
+  if (!state.runId) {
+    if (streamErr) {
+      throw streamErr
+    }
+    return
+  }
+
+  let lastError: unknown = streamErr
+  for (let attempt = 1; attempt <= MAX_SSE_RECONNECT_ATTEMPTS; attempt++) {
+    if (signal?.aborted || state.reachedTerminal) {
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt * 1000))
+    if (signal?.aborted || state.reachedTerminal) {
+      return
+    }
+    const reconnectUrl = `/api/v1/chat/${encodeURIComponent(state.runId)}/stream?lastEventId=${state.lastEventId}`
+    try {
+      const retryRes = await executeFetch(reconnectUrl, {
+        method: 'GET',
+        timeoutMs: 0,
+        headers: buildAuthHeaders({
+          Accept: 'text/event-stream',
+          'Last-Event-ID': String(state.lastEventId)
+        }),
+        signal,
+        silent: true
+      })
+      if (!retryRes.ok) {
+        lastError = new ApiError('重连对话流失败', retryRes.status, retryRes.status, 'SERVER', undefined, reconnectUrl)
+        continue
+      }
+      await consumeSseResponse(retryRes, state, onEvent)
+      if (state.reachedTerminal) {
         return
       }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1000))
-      if (signal?.aborted) {
-        return
-      }
-      const reconnectUrl = `/api/v1/chat/${encodeURIComponent(state.runId)}/stream?lastEventId=${state.lastEventId}`
-      try {
-        const retryRes = await executeFetch(reconnectUrl, {
-          method: 'GET',
-          timeoutMs: 0,
-          headers: buildAuthHeaders({
-            Accept: 'text/event-stream',
-            'Last-Event-ID': String(state.lastEventId)
-          }),
-          signal,
-          silent: true
-        })
-        if (!retryRes.ok) {
-          lastError = new ApiError('重连对话流失败', retryRes.status, retryRes.status, 'SERVER', undefined, reconnectUrl)
-          continue
-        }
-        await consumeSseResponse(retryRes, state, onEvent)
-        if (state.reachedTerminal) {
-          return
-        }
-      } catch (retryErr) {
-        lastError = retryErr
-      }
+    } catch (retryErr) {
+      lastError = retryErr
     }
+  }
+  if (lastError) {
     throw lastError
   }
 }

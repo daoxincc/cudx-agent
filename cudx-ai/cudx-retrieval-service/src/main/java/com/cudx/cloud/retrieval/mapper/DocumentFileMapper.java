@@ -28,4 +28,31 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
             ORDER BY created_at DESC
             """)
     List<Map<String, Object>> selectDocumentsByKbId(@Param("kbId") UUID kbId);
+
+    /**
+     * 获取知识库级共享事务锁（允许同库并发登记新文档，与知识库删除排他锁互斥）。
+     *
+     * @param kbId 知识库主键 ID
+     * @return 占位返回值
+     */
+    @Select("SELECT pg_advisory_xact_lock_shared(hashtext('kb_parent:' || CAST(#{kbId} AS text)))")
+    Void lockKbShared(@Param("kbId") UUID kbId);
+
+    /**
+     * 获取知识库级排他事务锁（删除知识库时阻止并发创建新文档）。
+     *
+     * @param kbId 知识库主键 ID
+     * @return 占位返回值
+     */
+    @Select("SELECT pg_advisory_xact_lock(hashtext('kb_parent:' || CAST(#{kbId} AS text)))")
+    Void lockKbExclusive(@Param("kbId") UUID kbId);
+
+    /**
+     * 获取文档级排他事务锁（串行化文档删除与后台摄取写切片，防止残留无归属切片）。
+     *
+     * @param docId 文档主键 ID
+     * @return 占位返回值
+     */
+    @Select("SELECT pg_advisory_xact_lock(hashtext('kb_doc:' || CAST(#{docId} AS text)))")
+    Void lockDocExclusive(@Param("docId") UUID docId);
 }

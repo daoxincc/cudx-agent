@@ -1,11 +1,11 @@
 package com.cudx.cloud.workflow.engine.spi;
 
-import com.cudx.cloud.api.retrieval.dto.CitationItem;
-import com.cudx.cloud.api.runtime.client.AiExecutionClient;
-import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
-import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
-import com.cudx.cloud.api.runtime.dto.AiToolCallRecord;
-import com.cudx.cloud.api.runtime.enums.AiInvokeMode;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiCitation;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiExecutionClient;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeMode;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeRequest;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeResponse;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiToolCall;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 基于 {@code cudx-agent-runtime-api} 的默认远程 AI 执行 SPI 适配器。
+ * 基于 {@code cudx-workflow-api} 平台侧最小 AI 契约的默认远程 AI 执行 SPI 适配器。
  * <p>
  * 由 {@link WorkflowAiSpiConfiguration} 通过 {@code @ConditionalOnMissingBean} 条件装配，
  * 以便未来接入外部插件化 SPI 实现时无缝覆盖。
@@ -30,19 +30,19 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
 
     private static final String CALLER_WORKFLOW = "WORKFLOW";
 
-    private final AiExecutionClient aiExecutionClient;
+    private final WorkflowAiExecutionClient aiExecutionClient;
     private final WfInstanceMapper instanceMapper;
     private final WfDefinitionMapper definitionMapper;
 
     /**
      * 构造默认远程 AI 执行适配器。
      *
-     * @param aiExecutionClient 智能体运行时统一内部执行客户端
+     * @param aiExecutionClient 工作流 AI 执行内部客户端契约
      * @param instanceMapper    流程实例 Mapper（用于解析发起人与发起组织）
      * @param definitionMapper  流程定义 Mapper（用于解析配置的 AI 成本归属组织）
      */
     public RemoteAgentRuntimeAiInvoker(
-            AiExecutionClient aiExecutionClient,
+            WorkflowAiExecutionClient aiExecutionClient,
             WfInstanceMapper instanceMapper,
             WfDefinitionMapper definitionMapper
     ) {
@@ -55,8 +55,8 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
     @Override
     public WorkflowAiResult invoke(WorkflowAiCommand cmd) {
         CostAttribution attribution = resolveCostAttribution(cmd.instanceId());
-        AiInvokeRequest req = new AiInvokeRequest(
-                AiInvokeMode.parseOrDefault(cmd.mode()),
+        WorkflowAiInvokeRequest req = new WorkflowAiInvokeRequest(
+                WorkflowAiInvokeMode.parseOrDefault(cmd.mode()),
                 cmd.tenantId(),
                 CALLER_WORKFLOW,
                 cmd.instanceId(),
@@ -74,17 +74,16 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                 cmd.enableTools(),
                 cmd.outputJson(),
                 attribution.costOrgId(),
-                null,
                 attribution.bizName(),
                 attribution.starterId(),
                 attribution.starterName()
         );
-        R<AiInvokeResponse> resp = aiExecutionClient.invoke(req);
+        R<WorkflowAiInvokeResponse> resp = aiExecutionClient.invoke(req);
         if (resp == null || resp.code() != 0 || resp.data() == null) {
             String msg = resp != null && resp.message() != null ? resp.message() : "AI 能力服务未返回有效响应";
             throw new IllegalStateException("工作流调用 AI 能力失败：" + msg);
         }
-        AiInvokeResponse data = resp.data();
+        WorkflowAiInvokeResponse data = resp.data();
         Map<String, Object> tokenUsage = new LinkedHashMap<>();
         tokenUsage.put("promptTokens", data.promptTokens());
         tokenUsage.put("completionTokens", data.completionTokens());
@@ -105,12 +104,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
     }
 
     /** 将引用 DTO 列表转为可写入流程上下文的通用 Map 列表。 */
-    private List<Map<String, Object>> toCitationMaps(List<CitationItem> citations) {
+    private List<Map<String, Object>> toCitationMaps(List<WorkflowAiCitation> citations) {
         if (citations == null || citations.isEmpty()) {
             return List.of();
         }
         List<Map<String, Object>> list = new ArrayList<>(citations.size());
-        for (CitationItem item : citations) {
+        for (WorkflowAiCitation item : citations) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("title", item.title());
             m.put("source", item.urlOrFileName());
@@ -122,12 +121,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
     }
 
     /** 将工具调用记录转为可写入流程上下文的通用 Map 列表。 */
-    private List<Map<String, Object>> toToolCallMaps(List<AiToolCallRecord> toolCalls) {
+    private List<Map<String, Object>> toToolCallMaps(List<WorkflowAiToolCall> toolCalls) {
         if (toolCalls == null || toolCalls.isEmpty()) {
             return List.of();
         }
         List<Map<String, Object>> list = new ArrayList<>(toolCalls.size());
-        for (AiToolCallRecord rec : toolCalls) {
+        for (WorkflowAiToolCall rec : toolCalls) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("toolName", rec.toolName());
             m.put("success", rec.success());

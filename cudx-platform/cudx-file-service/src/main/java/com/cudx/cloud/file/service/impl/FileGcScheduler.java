@@ -1,0 +1,185 @@
+package com.cudx.cloud.file.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.file.entity.FileGcTaskEntity;
+import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.mapper.FileGcTaskMapper;
+import com.cudx.cloud.file.mapper.FileObjectMapper;
+import io.minio.MinioClient;
+import io.minio.RemoveObjectArgs;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 对象存储延迟物理清理与多实例可恢复补偿调度器（FILE-01）。
+ * <p>
+ * 基于 PostgreSQL {@code FOR UPDATE SKIP LOCKED} 认领到期任务及租约过期任务（重启恢复），
+ * 并在执行远程对象删除前持对象键事务锁二次核对活跃引用计数，彻底消除秒传竞态与远程删除失败静默丢漏。
+ */
+@Slf4j
+@Component
+public class FileGcScheduler {
+
+    private static final int BATCH_SIZE = 20;
+    private static final int MAX_RETRIES = 8;
+    private static final long LEASE_SECONDS = 300L;
+
+    private final MinioClient minioClient;
+    private final FileObjectMapper fileObjectMapper;
+    private final FileGcTaskMapper gcTaskMapper;
+    private final TransactionTemplate transactionTemplate;
+    private final String instanceOwner = "file-gc-" + UUID.randomUUID().toString().substring(0, 8);
+
+    /**
+     * 构造对象存储 GC 补偿调度器。
+     *
+     * @param minioClient         内部对象存储客户端
+     * @param fileObjectMapper    文件元数据 Mapper
+     * @param gcTaskMapper        GC 任务队列 Mapper
+     * @param transactionTemplate 编程式事务模板
+     */
+    public FileGcScheduler(
+            @Qualifier("minioClient") MinioClient minioClient,
+            FileObjectMapper fileObjectMapper,
+            FileGcTaskMapper gcTaskMapper,
+            TransactionTemplate transactionTemplate
+    ) {
+        this.minioClient = minioClient;
+        this.fileObjectMapper = fileObjectMapper;
+        this.gcTaskMapper = gcTaskMapper;
+        this.transactionTemplate = transactionTemplate;
+    }
+
+    /**
+     * 定时扫描到期及租约过期的 GC 任务并执行物理对象清理。
+     */
+    @Scheduled(fixedDelayString = "${cudx.file.gc-scan-interval-ms:30000}")
+    public void sweepDueTasks() {
+        List<FileGcTaskEntity> claimed = claimBatch();
+        for (FileGcTaskEntity task : claimed) {
+            executeClaimedTask(task);
+        }
+    }
+
+    /**
+     * 事务提交后立即尝试认领并执行指定 GC 任务（失败则留待定时补偿重试）。
+     *
+     * @param taskId GC 任务主键
+     */
+    public void tryExecuteImmediately(UUID taskId) {
+        if (taskId == null) {
+            return;
+        }
+        FileGcTaskEntity claimed = transactionTemplate.execute(status -> {
+            OffsetDateTime now = OffsetDateTime.now();
+            int updated = gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
+                    .eq(FileGcTaskEntity::getId, taskId)
+                    .eq(FileGcTaskEntity::getStatus, "PENDING")
+                    .set(FileGcTaskEntity::getStatus, "PROCESSING")
+                    .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
+                    .set(FileGcTaskEntity::getLeaseUntil, now.plusSeconds(LEASE_SECONDS))
+                    .set(FileGcTaskEntity::getUpdatedAt, now));
+            return updated > 0 ? gcTaskMapper.selectById(taskId) : null;
+        });
+        if (claimed != null) {
+            executeClaimedTask(claimed);
+        }
+    }
+
+    List<FileGcTaskEntity> claimBatch() {
+        List<FileGcTaskEntity> claimed = transactionTemplate.execute(status -> {
+            List<FileGcTaskEntity> due = gcTaskMapper.lockDueOrExpiredTasks(BATCH_SIZE);
+            if (due == null || due.isEmpty()) {
+                return List.of();
+            }
+            OffsetDateTime now = OffsetDateTime.now();
+            OffsetDateTime leaseUntil = now.plusSeconds(LEASE_SECONDS);
+            for (FileGcTaskEntity item : due) {
+                gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
+                        .eq(FileGcTaskEntity::getId, item.getId())
+                        .set(FileGcTaskEntity::getStatus, "PROCESSING")
+                        .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
+                        .set(FileGcTaskEntity::getLeaseUntil, leaseUntil)
+                        .set(FileGcTaskEntity::getUpdatedAt, now));
+                item.setStatus("PROCESSING");
+                item.setLeaseOwner(instanceOwner);
+                item.setLeaseUntil(leaseUntil);
+            }
+            return due;
+        });
+        return claimed != null ? claimed : List.of();
+    }
+
+    void executeClaimedTask(FileGcTaskEntity task) {
+        try {
+            // 在对象键排他锁事务内二次确认无活跃引用后再物理删除，防止并发秒传刚写入新引用
+            Boolean removed = transactionTemplate.execute(status -> {
+                fileObjectMapper.lockObjectKeyExclusive(task.getBucketName(), task.getObjectKey());
+                Long activeRefCount = fileObjectMapper.selectCount(
+                        new LambdaQueryWrapper<FileObjectEntity>()
+                                .eq(FileObjectEntity::getBucketName, task.getBucketName())
+                                .eq(FileObjectEntity::getObjectKey, task.getObjectKey())
+                                .eq(FileObjectEntity::getDeleted, false)
+                );
+                if (activeRefCount != null && activeRefCount > 0L) {
+                    markTaskDone(task.getId());
+                    return false;
+                }
+                try {
+                    minioClient.removeObject(
+                            RemoveObjectArgs.builder()
+                                    .bucket(task.getBucketName())
+                                    .object(task.getObjectKey())
+                                    .build()
+                    );
+                } catch (Exception ex) {
+                    throw new IllegalStateException("removeObject failed: " + ex.getMessage(), ex);
+                }
+                markTaskDone(task.getId());
+                return true;
+            });
+            if (Boolean.TRUE.equals(removed)) {
+                log.debug("Physical object removed via GC task: id={}, key={}", task.getId(), task.getObjectKey());
+            }
+        } catch (Exception ex) {
+            markTaskRetryOrFailed(task, ex.getMessage());
+            log.warn("Object storage GC task failed and scheduled for retry: id={}, key={}, err={}",
+                    task.getId(), task.getObjectKey(), ex.getMessage());
+        }
+    }
+
+    private void markTaskDone(UUID taskId) {
+        OffsetDateTime now = OffsetDateTime.now();
+        gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
+                .eq(FileGcTaskEntity::getId, taskId)
+                .set(FileGcTaskEntity::getStatus, "DONE")
+                .set(FileGcTaskEntity::getLeaseUntil, null)
+                .set(FileGcTaskEntity::getLastError, null)
+                .set(FileGcTaskEntity::getUpdatedAt, now));
+    }
+
+    private void markTaskRetryOrFailed(FileGcTaskEntity task, String errorMsg) {
+        int nextRetry = (task.getRetryCount() != null ? task.getRetryCount() : 0) + 1;
+        OffsetDateTime now = OffsetDateTime.now();
+        boolean exceeded = nextRetry >= MAX_RETRIES;
+        long backoffSec = Math.min(3600L, 15L * (1L << Math.min(nextRetry, 8)));
+        String truncatedErr = errorMsg != null && errorMsg.length() > 1000
+                ? errorMsg.substring(0, 1000) : errorMsg;
+        gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
+                .eq(FileGcTaskEntity::getId, task.getId())
+                .set(FileGcTaskEntity::getStatus, exceeded ? "FAILED" : "PENDING")
+                .set(FileGcTaskEntity::getRetryCount, nextRetry)
+                .set(FileGcTaskEntity::getNextRetryAt, now.plusSeconds(backoffSec))
+                .set(FileGcTaskEntity::getLeaseUntil, null)
+                .set(FileGcTaskEntity::getLastError, truncatedErr)
+                .set(FileGcTaskEntity::getUpdatedAt, now));
+    }
+}

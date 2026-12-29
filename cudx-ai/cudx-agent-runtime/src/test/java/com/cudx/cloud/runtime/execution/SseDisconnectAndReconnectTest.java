@@ -56,7 +56,8 @@ class SseDisconnectAndReconnectTest {
     void publishEvent_detachesBrokenEmitterWithoutCancellingRun() throws Exception {
         AgentRunCoordinator coordinator = AgentRunCoordinator.localOnly(objectMapper);
         SseEmitter brokenEmitter = mock(SseEmitter.class);
-        doThrow(new IOException("Broken pipe")).when(brokenEmitter).send(any(SseEmitter.SseEventBuilder.class));
+        org.mockito.Mockito.lenient().doThrow(new IOException("Broken pipe"))
+                .when(brokenEmitter).send(any(SseEmitter.SseEventBuilder.class));
 
         coordinator.startRun(new AgentRunCoordinator.StartRunCommand(
                 "run-drop-1", "tenant-a", "u-1", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), brokenEmitter));

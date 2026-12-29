@@ -562,6 +562,15 @@ async function handleSend() {
           requestStatus.label = data.totalDurationMs
             ? `处理完成（耗时 ${(data.totalDurationMs / 1000).toFixed(1)}s）`
             : '处理完成'
+        } else if (event === 'resync_required') {
+          assistantMsg.loading = false
+          assistantMsg.thinkingStatus = 'end'
+          requestStatus.phase = 'idle'
+          requestStatus.label = '流式缓冲已过期，正在同步最新会话记录...'
+          const targetSessionId = activeStreamSessionId ?? currentSessionId.value
+          if (targetSessionId && targetSessionId === currentSessionId.value) {
+            void selectSession(targetSessionId)
+          }
         } else if (event === 'error') {
           assistantMsg.loading = false
           assistantMsg.thinkingStatus = 'error'
