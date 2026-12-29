@@ -13,6 +13,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -146,7 +147,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntSystemEntity::getSystemCode, code)
         );
         if (exists != null && exists > 0) {
-            throw new BusinessException(400, "外部系统编码已存在：" + code);
+            // 外部系统编码已存在：{0}
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_CODE_EXISTS, code);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -189,7 +191,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .ne(IntSystemEntity::getId, id)
         );
         if (dup != null && dup > 0) {
-            throw new BusinessException(400, "外部系统编码已被其他记录占用：" + code);
+            // 外部系统编码已被其他记录占用：{0}
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_CODE_OCCUPIED, code);
         }
 
         Map<String, Object> oldPlain = cryptoService.decryptConfig(existing.getAuthConfigEnc());
@@ -230,7 +233,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntEndpointEntity::getSystemId, id)
         );
         if (epCount != null && epCount > 0) {
-            throw new BusinessException(400, "该外部系统下仍存在 " + epCount + " 个接口定义，请先删除对应接口");
+            // 该外部系统下仍存在 {0} 个接口定义，请先删除对应接口
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_HAS_ENDPOINTS, epCount);
         }
         systemMapper.deleteById(id);
         authResolver.evictToken(id);
@@ -368,7 +372,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntEndpointEntity::getEndpointCode, code)
         );
         if (exists != null && exists > 0) {
-            throw new BusinessException(400, "外部接口编码已存在：" + code);
+            // 外部接口编码已存在：{0}
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_CODE_EXISTS, code);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -405,7 +410,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .ne(IntEndpointEntity::getId, id)
         );
         if (dup != null && dup > 0) {
-            throw new BusinessException(400, "外部接口编码已被其他记录占用：" + code);
+            // 外部接口编码已被其他记录占用：{0}
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_CODE_OCCUPIED, code);
         }
 
         applyEndpointFields(existing, req);
@@ -445,7 +451,8 @@ public class IntegrationServiceImpl implements IntegrationService {
     @Override
     public IntegrationInvokeResponse invoke(IntegrationInvokeRequest request, String operator) {
         if (request == null || request.endpointCode() == null || request.endpointCode().isBlank()) {
-            throw new BusinessException(400, "外部接口编码不能为空");
+            // 外部接口编码不能为空
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_CODE_REQUIRED);
         }
         String tenantId = normalizeTenant(request.tenantId());
         IntEndpointEntity endpoint = endpointMapper.selectOne(
@@ -454,14 +461,17 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntEndpointEntity::getEndpointCode, request.endpointCode().trim())
         );
         if (endpoint == null) {
-            throw new BusinessException(404, "外部接口不存在：" + request.endpointCode());
+            // 外部接口不存在：{0}
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_NOT_FOUND_BY_CODE, request.endpointCode());
         }
         if (!STATUS_ENABLED.equalsIgnoreCase(endpoint.getStatus())) {
-            throw new BusinessException(400, "外部接口已停用：" + endpoint.getEndpointCode());
+            // 外部接口已停用：{0}
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_DISABLED, endpoint.getEndpointCode());
         }
         IntSystemEntity system = requireSystem(tenantId, endpoint.getSystemId());
         if (!STATUS_ENABLED.equalsIgnoreCase(system.getStatus())) {
-            throw new BusinessException(400, "所属外部系统已停用：" + system.getSystemCode());
+            // 所属外部系统已停用：{0}
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_DISABLED, system.getSystemCode());
         }
         return executeAndLog(system, endpoint, request, operator != null ? operator : "system");
     }
@@ -506,19 +516,23 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntInvokeLogEntity::getId, logId)
         );
         if (oldLog == null) {
-            throw new BusinessException(404, "调用日志不存在");
+            // 调用日志不存在
+            throw BusinessException.of(IntegrationErrorCode.INVOKE_LOG_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(oldLog.getOrgId(), oldLog.getCreatedBy());
         Map<String, Object> params = readJsonMap(oldLog.getRequestParams());
         // 三态校验（INT-01）：历史旧日志（NULL 未知态）保留保守拦截；新日志仅在明确未脱敏且无额外请求头时允许直接重放
         if (Boolean.TRUE.equals(oldLog.getSanitizedFlag())) {
-            throw new BusinessException(400, "原调用日志中包含已脱敏的敏感参数，禁止直接重放；请在接口调试页补齐参数后重新调用");
+            // 原调用日志中包含已脱敏的敏感参数，禁止直接重放；请在接口调试页补齐参数后重新调用
+            throw BusinessException.of(IntegrationErrorCode.REPLAY_MASKED_PARAMS_FORBIDDEN);
         }
         if (oldLog.getSanitizedFlag() == null) {
-            throw new BusinessException(400, "历史调用日志未记录参数脱敏状态，出于安全原因禁止直接重放；请在接口调试页核对参数后重新调用");
+            // 历史调用日志未记录参数脱敏状态，出于安全原因禁止直接重放；请在接口调试页核对参数后重新调用
+            throw BusinessException.of(IntegrationErrorCode.REPLAY_LEGACY_UNKNOWN_MASK_FORBIDDEN);
         }
         if (Boolean.TRUE.equals(oldLog.getHasExtraHeaders()) || oldLog.getHasExtraHeaders() == null) {
-            throw new BusinessException(400, "原调用包含未持久化的额外请求头（或历史日志状态未知），请在接口调试页补齐请求头后重新调用");
+            // 原调用包含未持久化的额外请求头（或历史日志状态未知），请在接口调试页补齐请求头后重新调用
+            throw BusinessException.of(IntegrationErrorCode.REPLAY_EXTRA_HEADERS_FORBIDDEN);
         }
         IntegrationInvokeRequest retryReq = new IntegrationInvokeRequest(
                 tenantId,
@@ -546,7 +560,8 @@ public class IntegrationServiceImpl implements IntegrationService {
         ProtocolAdapter adapter = protocolAdapters.stream()
                 .filter(a -> a.supports(protocol))
                 .findFirst()
-                .orElseThrow(() -> new BusinessException(400, "暂不支持的协议类型：" + protocol));
+                // 暂不支持的协议类型：{0}
+                .orElseThrow(() -> BusinessException.of(IntegrationErrorCode.PROTOCOL_UNSUPPORTED, protocol));
 
         ProtocolExecutionResult execResult;
         Set<String> authQueryKeys = Set.of();
@@ -685,30 +700,35 @@ public class IntegrationServiceImpl implements IntegrationService {
                 ? request.callerModule().trim().toUpperCase(Locale.ROOT)
                 : "";
         if (!IntegrationCallerModule.CONTROLLED_ACTION.name().equals(callerModule)) {
-            throw new BusinessException(403, "受控写端点禁止通过调试、重放或普通内部通道直接调用，必须走受控审批动作执行入口");
+            // 受控写端点禁止通过调试、重放或普通内部通道直接调用，必须走受控审批动作执行入口
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_DIRECT_FORBIDDEN);
         }
         String secret = securityProperties.resolveControlledActionSecret();
         if (secret.isBlank()) {
-            throw new BusinessException(403, "受控写端点验签密钥未配置，已默认拒绝执行");
+            // 受控写端点验签密钥未配置，已默认拒绝执行
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_SECRET_MISSING);
         }
         String actionId = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_ACTION_ID);
         String token = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_ACTION_TOKEN);
         String headerParamsHash = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_PARAMS_HASH);
         String expiresAtRaw = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_EXPIRES_AT);
         if (actionId == null || token == null || headerParamsHash == null || expiresAtRaw == null) {
-            throw new BusinessException(403, "缺少受控写动作执行凭据头，拒绝执行外部写入");
+            // 缺少受控写动作执行凭据头，拒绝执行外部写入
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_HEADERS_MISSING);
         }
         long expiresAtEpochSec;
         try {
             expiresAtEpochSec = Long.parseLong(expiresAtRaw.trim());
         } catch (NumberFormatException ex) {
-            throw new BusinessException(403, "受控写动作执行凭据过期时间格式非法，拒绝执行外部写入");
+            // 受控写动作执行凭据过期时间格式非法，拒绝执行外部写入
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_EXPIRY_INVALID);
         }
         Map<String, Object> safeParams = request.params() != null ? request.params() : Map.of();
         String canonicalJson = writeJsonSafe(ControlledActionTokenSigner.canonicalizeValue(safeParams));
         String computedParamsHash = ControlledActionTokenSigner.sha256Hex(canonicalJson);
         if (!computedParamsHash.equalsIgnoreCase(headerParamsHash.trim())) {
-            throw new BusinessException(403, "受控写动作参数摘要不匹配（参数可能被篡改），拒绝执行外部写入");
+            // 受控写动作参数摘要不匹配（参数可能被篡改），拒绝执行外部写入
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_PARAMS_DIGEST_MISMATCH);
         }
         ControlledActionTokenSigner.TokenPayload payload = new ControlledActionTokenSigner.TokenPayload(
                 system.getTenantId(),
@@ -718,7 +738,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                 expiresAtEpochSec
         );
         if (!ControlledActionTokenSigner.verifyNow(secret, payload, token)) {
-            throw new BusinessException(403, "受控写动作执行凭据验签失败或已过期，拒绝执行外部写入");
+            // 受控写动作执行凭据验签失败或已过期，拒绝执行外部写入
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_TOKEN_INVALID);
         }
         Map<String, String> sanitized = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : rawHeaders.entrySet()) {
@@ -752,10 +773,12 @@ public class IntegrationServiceImpl implements IntegrationService {
 
     private void validateSystemRequest(IntegrationSystemSaveRequest req) {
         if (req == null || req.systemCode() == null || req.systemCode().isBlank()) {
-            throw new BusinessException(400, "外部系统编码不能为空");
+            // 外部系统编码不能为空
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_CODE_REQUIRED);
         }
         if (req.systemName() == null || req.systemName().isBlank()) {
-            throw new BusinessException(400, "外部系统名称不能为空");
+            // 外部系统名称不能为空
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_NAME_REQUIRED);
         }
         validateOutboundUrl(req.baseUrl());
         if (req.authConfig() != null && req.authConfig().get("tokenUrl") != null) {
@@ -885,13 +908,16 @@ public class IntegrationServiceImpl implements IntegrationService {
 
     private void validateEndpointRequest(IntegrationEndpointSaveRequest req) {
         if (req == null || req.systemId() == null) {
-            throw new BusinessException(400, "请选择所属外部系统");
+            // 请选择所属外部系统
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_SYSTEM_REQUIRED);
         }
         if (req.endpointCode() == null || req.endpointCode().isBlank()) {
-            throw new BusinessException(400, "接口编码不能为空");
+            // 接口编码不能为空
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_FIELD_CODE_REQUIRED);
         }
         if (req.endpointName() == null || req.endpointName().isBlank()) {
-            throw new BusinessException(400, "接口名称不能为空");
+            // 接口名称不能为空
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_FIELD_NAME_REQUIRED);
         }
     }
 
@@ -902,7 +928,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntSystemEntity::getId, id)
         );
         if (entity == null) {
-            throw new BusinessException(404, "外部系统连接器不存在");
+            // 外部系统连接器不存在
+            throw BusinessException.of(IntegrationErrorCode.SYSTEM_NOT_FOUND);
         }
         return entity;
     }
@@ -914,7 +941,8 @@ public class IntegrationServiceImpl implements IntegrationService {
                         .eq(IntEndpointEntity::getId, id)
         );
         if (entity == null) {
-            throw new BusinessException(404, "外部接口定义不存在");
+            // 外部接口定义不存在
+            throw BusinessException.of(IntegrationErrorCode.ENDPOINT_NOT_FOUND);
         }
         return entity;
     }

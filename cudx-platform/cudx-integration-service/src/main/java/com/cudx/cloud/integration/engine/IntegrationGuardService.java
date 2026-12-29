@@ -1,6 +1,7 @@
 package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -65,8 +66,8 @@ public class IntegrationGuardService {
             // 1. 熔断器检查（OPEN 状态且未过冷却期直接拒绝；过冷却期后放行半开探针）
             if (state.openUntilMillis > now) {
                 long remainSec = Math.max(1L, (state.openUntilMillis - now + 999L) / 1000L);
-                throw new BusinessException(503,
-                        "外部系统「" + displayName + "」连续异常已触发熔断保护，请 " + remainSec + " 秒后重试");
+                // 外部系统「{0}」连续异常已触发熔断保护，请 {1} 秒后重试
+                throw BusinessException.of(IntegrationErrorCode.SYSTEM_CIRCUIT_OPEN, displayName, remainSec);
             }
             // 2. 每分钟滑动窗口限流检查
             int limit = properties.getMaxCallsPerMinutePerSystem();
@@ -75,8 +76,8 @@ public class IntegrationGuardService {
                     state.callTimestamps.pollFirst();
                 }
                 if (state.callTimestamps.size() >= limit) {
-                    throw new BusinessException(429,
-                            "外部系统「" + displayName + "」调用频率超出上限（" + limit + " 次/分钟），请稍后重试");
+                    // 外部系统「{0}」调用频率超出上限（{1} 次/分钟），请稍后重试
+                    throw BusinessException.of(IntegrationErrorCode.SYSTEM_RATE_LIMITED, displayName, limit);
                 }
                 state.callTimestamps.addLast(now);
             }

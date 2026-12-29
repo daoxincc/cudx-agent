@@ -2,6 +2,7 @@ package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
@@ -156,7 +157,8 @@ public class AuthResolver {
         String clientSecret = str(config.get("clientSecret"), "");
         String scope = str(config.get("scope"), "");
         if (tokenUrl.isBlank() || clientId.isBlank() || clientSecret.isBlank()) {
-            throw new BusinessException(400, "OAuth2 鉴权配置不完整（需填写 tokenUrl、clientId、clientSecret）");
+            // OAuth2 鉴权配置不完整（需填写 tokenUrl、clientId、clientSecret）
+            throw BusinessException.of(IntegrationErrorCode.OAUTH2_CONFIG_INCOMPLETE);
         }
 
         try {
@@ -180,7 +182,8 @@ public class AuthResolver {
             SafeOutboundHttpClient.OutboundResponse resp = httpClient.execute(req);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 log.warn("OAuth2 token endpoint returned HTTP {}: systemId={}", resp.statusCode(), systemId);
-                throw new BusinessException(502, "获取外部系统访问令牌失败（HTTP " + resp.statusCode() + "）");
+                // 获取外部系统访问令牌失败（HTTP {0}）
+                throw BusinessException.of(IntegrationErrorCode.OAUTH2_TOKEN_FETCH_HTTP_FAILED, resp.statusCode());
             }
 
             Map<String, Object> respMap = objectMapper.readValue(
@@ -189,7 +192,8 @@ public class AuthResolver {
             );
             String accessToken = str(respMap.get("access_token"), "");
             if (accessToken.isBlank()) {
-                throw new BusinessException(502, "OAuth2 Token 响应中缺少 access_token");
+                // OAuth2 Token 响应中缺少 access_token
+                throw BusinessException.of(IntegrationErrorCode.OAUTH2_ACCESS_TOKEN_MISSING);
             }
             long expiresIn = 3600L;
             Object rawExp = respMap.get("expires_in");
@@ -211,10 +215,12 @@ public class AuthResolver {
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException(499, "获取外部系统访问令牌已中止");
+            // 获取外部系统访问令牌已中止
+            throw BusinessException.of(IntegrationErrorCode.OAUTH2_TOKEN_FETCH_INTERRUPTED);
         } catch (Exception ex) {
             log.warn("Failed to fetch OAuth2 token for systemId={}: {}", systemId, ex.getMessage());
-            throw new BusinessException(502, "获取外部系统访问令牌失败，请检查鉴权配置与网络连通性");
+            // 获取外部系统访问令牌失败，请检查鉴权配置与网络连通性
+            throw BusinessException.of(IntegrationErrorCode.OAUTH2_TOKEN_FETCH_FAILED);
         }
     }
 

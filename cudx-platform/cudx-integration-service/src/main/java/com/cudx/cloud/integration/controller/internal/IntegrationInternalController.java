@@ -6,6 +6,7 @@ import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.integration.service.IntegrationService;
@@ -43,7 +44,8 @@ public class IntegrationInternalController {
         if (ctx != null && ctx.isAuthenticated()) {
             if (request != null && request.tenantId() != null && !request.tenantId().isBlank()
                     && !Objects.equals(ctx.tenantId(), request.tenantId().trim())) {
-                throw BusinessException.forbidden("内部代理调用租户上下文不一致");
+                // 内部代理调用租户上下文不一致
+            throw BusinessException.of(IntegrationErrorCode.INTERNAL_TENANT_MISMATCH);
             }
             operator = (ctx.username() != null && !ctx.username().isBlank()) ? ctx.username() : ctx.userId();
         }

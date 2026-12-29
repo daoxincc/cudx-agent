@@ -2,6 +2,7 @@ package com.cudx.cloud.integration.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -77,7 +78,8 @@ public class IntegrationSystemController {
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null) {
-            throw new BusinessException(401, "未获取到登录上下文");
+            // 未获取到登录上下文
+            throw BusinessException.of(IntegrationErrorCode.LOGIN_CONTEXT_MISSING);
         }
         return user;
     }

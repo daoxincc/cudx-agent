@@ -1,6 +1,7 @@
 package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -69,7 +70,8 @@ public class SecretCryptoService {
             return Base64.getEncoder().encodeToString(combined);
         } catch (Exception ex) {
             log.error("Failed to encrypt integration auth config: {}", ex.getMessage(), ex);
-            throw new BusinessException(500, "鉴权凭证加密失败");
+            // 鉴权凭证加密失败
+            throw BusinessException.of(IntegrationErrorCode.SECRET_ENCRYPT_FAILED);
         }
     }
 

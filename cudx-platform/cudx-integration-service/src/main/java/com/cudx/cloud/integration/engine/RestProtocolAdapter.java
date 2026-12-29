@@ -2,6 +2,7 @@ package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntEndpointEntity;
@@ -202,7 +203,8 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         if (lower.startsWith("http://") || lower.startsWith("https://")
                 || lower.startsWith("//") || lower.contains("://")
                 || renderedPath.contains("@") || renderedPath.contains("..")) {
-            throw BusinessException.badRequest("接口路径不允许覆盖目标主机地址或包含非法路径字符");
+            // 接口路径不允许覆盖目标主机地址或包含非法路径字符
+            throw BusinessException.of(IntegrationErrorCode.REST_PATH_INVALID);
         }
     }
 
@@ -212,7 +214,8 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         if (!Objects.equals(baseUri.getScheme(), targetUri.getScheme())
                 || !Objects.equals(baseUri.getHost(), targetUri.getHost())
                 || baseUri.getPort() != targetUri.getPort()) {
-            throw BusinessException.badRequest("最终请求目标与外部系统基础地址不一致，已拒绝执行");
+            // 最终请求目标与外部系统基础地址不一致，已拒绝执行
+            throw BusinessException.of(IntegrationErrorCode.REST_TARGET_HOST_MISMATCH);
         }
     }
 
