@@ -481,7 +481,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
 
             // 通过 updateProvider 修改供应商 baseUrl 与 apiKey（rev 2 -> 3），并验证重新冻结产生全新快照、历史快照仍完整还原
             modelAdminService.updateProvider(providerId, new ModelAdminService.SaveProviderCommand(
-                    "Pilot-LLM", "OPENAI_COMPATIBLE", "https://llm-v3.example.com", null, "sk-v3-secret", 15000, 1));
+                    "Pilot-LLM", "OPENAI_COMPATIBLE", mockBaseUrl + "/v3", null, "sk-v3-secret", 15000, 1));
             assertEquals(3, definitionMapper.selectById(modelId).getConfigRevision());
             ReleaseCandidateBundleEntity b3 = gateService.createCandidateBundle(
                     new ReleaseBundleGateService.CreateBundleCommand(
@@ -594,7 +594,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
     @DisplayName("G3：评测动态读取绑定工作流版本 requiredFields 并复用 Runtime 请求与共享校验器，缺 expectedVersion 禁止激活")
     void shouldBlockActivationWhenOutputMissesWorkflowRequiredFieldAndReuseRuntimeExecutor() {
         UUID providerId = modelAdminService.createProvider(new ModelAdminService.SaveProviderCommand(
-                "Pilot-Runtime-LLM", "OPENAI_COMPATIBLE", "https://runtime.local/v1", null, "sk-rt", 10000, 1));
+                "Pilot-Runtime-LLM", "OPENAI_COMPATIBLE", "http://127.0.0.1:18084/v1", null, "sk-rt", 10000, 1));
         UUID modelId = modelAdminService.createModel(new ModelAdminService.SaveModelCommand(
                 providerId, "qwen2.5-32b", "Qwen 32B", "CHAT", true, true, 32768, 4096,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, true));
