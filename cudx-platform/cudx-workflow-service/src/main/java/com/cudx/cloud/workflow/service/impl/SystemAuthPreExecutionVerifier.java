@@ -7,9 +7,9 @@ import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
-import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
@@ -160,7 +160,26 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
     }
 
     @Override
+    public boolean isAgentAuthorizedForAction(WfControlledActionEntity action) {
+        if (action == null) {
+            return false;
+        }
+        return verifyAgentActionAuthorization(
+                action.getTenantId(), action.getInstanceId(), action.getActionCode(), action.getEndpointCode(), action);
+    }
+
+    @Override
     public boolean isAgentAuthorizedForAction(String tenantId, UUID instanceId, String actionCode, String endpointCode) {
+        return verifyAgentActionAuthorization(tenantId, instanceId, actionCode, endpointCode, null);
+    }
+
+    private boolean verifyAgentActionAuthorization(
+            String tenantId,
+            UUID instanceId,
+            String actionCode,
+            String endpointCode,
+            WfControlledActionEntity boundAction
+    ) {
         if (instanceId == null || actionCode == null || actionCode.isBlank()
                 || endpointCode == null || endpointCode.isBlank()) {
             log.warn("Agent action auth fail-closed: missing required parameters instanceId={} actionCode={}",
@@ -231,8 +250,8 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                 return false;
             }
 
-            // 3. P0-4：精准解析提出该动作的 Agent（支持 agentAppId 与 agentAppCode，多 Agent 歧义时 fail-closed）
-            ResolvedAgentRef agentRef = resolveProposingAgent(instanceId, frozen, matchedApprovalNode, aiAgentNodes);
+            // 3. P0-4：优先按动作创建时固化的来源 Agent 复核（杜绝并行多 Agent 串权），未固化且多 Agent 歧义时 fail-closed
+            ResolvedAgentRef agentRef = resolveProposingAgent(boundAction, frozen, matchedApprovalNode, aiAgentNodes);
             if (agentRef.ambiguous()) {
                 log.warn("Agent action auth fail-closed: multiple AI_AGENT nodes without deterministic attribution for instance {}",
                         instanceId);
@@ -261,20 +280,28 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
     }
 
     /**
-     * 按确定性优先级定位提出本次受控动作的 Agent：
+     * 按确定性优先级定位提出本次受控动作的 Agent（严禁按时间倒序猜“最近启动的 Agent”，杜绝并行分支串权）：
      * <ol>
+     *   <li>受控动作创建时固化的 {@code source_agent_app_id} / {@code source_agent_app_code}；</li>
      *   <li>生效发布包冻结的唯一 {@code agentAppId} / {@code agentAppCode}；</li>
      *   <li>审批节点显式声明的 {@code sourceAgentNodeId} 对应的 {@code AI_AGENT} 节点；</li>
-     *   <li>实例节点执行轨迹中最近完成的 {@code AI_AGENT} 节点输出（精准归属实际执行 Agent）；</li>
-     *   <li>流程图中唯一的 {@code AI_AGENT} 节点（若存在多个且无前述归属，标记 {@code ambiguous=true} 按 fail-closed 拒绝）。</li>
+     *   <li>流程图中唯一的 {@code AI_AGENT} 节点（若存在多个且未固化来源，标记 {@code ambiguous=true} 按 fail-closed 拒绝）。</li>
      * </ol>
      */
     private ResolvedAgentRef resolveProposingAgent(
-            UUID instanceId,
+            WfControlledActionEntity boundAction,
             Map<String, Object> frozen,
             WorkflowGraph.WorkflowNode approvalNode,
             List<WorkflowGraph.WorkflowNode> aiAgentNodes
     ) {
+        if (boundAction != null) {
+            UUID boundId = boundAction.getSourceAgentAppId();
+            String boundCode = asTrimmedString(boundAction.getSourceAgentAppCode());
+            if (boundId != null || !boundCode.isEmpty()) {
+                return new ResolvedAgentRef(boundId, boundCode.isEmpty() ? null : boundCode, false);
+            }
+        }
+
         UUID frozenAgentId = parseUuid(frozen.get("agentAppId"));
         String frozenAgentCode = asTrimmedString(frozen.get("agentAppCode"));
         if (frozenAgentId != null || !frozenAgentCode.isEmpty()) {
@@ -291,29 +318,13 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             return new ResolvedAgentRef(null, null, true);
         }
 
-        if (nodeExecutionMapper != null && !aiAgentNodes.isEmpty()) {
-            List<WfNodeExecutionEntity> agentExecs = nodeExecutionMapper.selectList(
-                    new LambdaQueryWrapper<WfNodeExecutionEntity>()
-                            .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                            .eq(WfNodeExecutionEntity::getNodeType, WorkflowNodeType.AI_AGENT.name())
-                            .orderByDesc(WfNodeExecutionEntity::getStartedAt));
-            if (agentExecs != null && !agentExecs.isEmpty()) {
-                Map<String, Object> out = parseJsonMap(agentExecs.getFirst().getOutputData());
-                UUID execAgentId = parseUuid(out.get("agentAppId"));
-                String execAgentCode = asTrimmedString(out.get("agentAppCode"));
-                if (execAgentId != null || !execAgentCode.isEmpty()) {
-                    return new ResolvedAgentRef(execAgentId, execAgentCode.isEmpty() ? null : execAgentCode, false);
-                }
-            }
-        }
-
         if (aiAgentNodes.isEmpty()) {
             return new ResolvedAgentRef(null, null, false);
         }
         if (aiAgentNodes.size() == 1) {
             return extractAgentRefFromNode(aiAgentNodes.getFirst());
         }
-        // 多 Agent 流程既未在发布包冻结 Agent、也未配置 sourceAgentNodeId 或记录执行轨迹 -> 禁止猜第一个节点，直接拒绝
+        // 多 Agent 并行流程既未在动作创建时固化来源、也未在发布包或审批节点绑定唯一 Agent -> 严禁猜测，直接 fail-closed
         return new ResolvedAgentRef(null, null, true);
     }
 

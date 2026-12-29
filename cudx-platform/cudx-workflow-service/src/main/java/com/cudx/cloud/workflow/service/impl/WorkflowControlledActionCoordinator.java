@@ -231,8 +231,11 @@ public class WorkflowControlledActionCoordinator {
             return true;
         }
 
-        // 阶段 3：在独立事务内根据外部返回结果推进状态机
+        // 阶段 3：严格遵守全局锁顺序 wf_instance -> wf_controlled_action，在独立事务内推进状态机（避免拒绝续跑与终止死锁）
         runInNewTx(() -> {
+            if (claimed.getInstanceId() != null) {
+                instanceMapper.lockInstanceExclusive(claimed.getInstanceId());
+            }
             WfControlledActionEntity locked = actionMapper.lockByIdForUpdate(actionId);
             if (locked == null || parseStatus(locked.getStatus()).isTerminal()) {
                 return null;
@@ -307,6 +310,10 @@ public class WorkflowControlledActionCoordinator {
         }
         ExternalResultQueryPort.QueryResult finalQueryResult = queryResult;
         return runInNewTx(() -> {
+            // P0-2：先锁实例再锁动作，与 terminateInstance 严格同序，消除外部核对确认拒绝续跑时的并发死锁
+            if (snapshot.getInstanceId() != null) {
+                instanceMapper.lockInstanceExclusive(snapshot.getInstanceId());
+            }
             WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
             if (action == null) {
                 throw new BusinessException(404, "受控动作不存在");
@@ -336,6 +343,14 @@ public class WorkflowControlledActionCoordinator {
             UUID actionId,
             ExternalResultQueryPort.QueryResult callbackResult
     ) {
+        // P0-2：先锁实例再锁动作，消除回调拒绝续跑与流程终止的并发死锁
+        WfControlledActionEntity pre = actionMapper.selectById(actionId);
+        if (pre == null) {
+            throw new BusinessException(404, "受控动作不存在");
+        }
+        if (pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
         if (action == null) {
             throw new BusinessException(404, "受控动作不存在");
@@ -358,6 +373,14 @@ public class WorkflowControlledActionCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public WfControlledActionEntity reconcileAction(UUID actionId, ReconcileActionRequest req, String operator) {
+        // P0-2：先锁实例再锁动作，消除人工裁决拒绝续跑与流程终止的并发死锁
+        WfControlledActionEntity pre = actionMapper.selectById(actionId);
+        if (pre == null) {
+            throw new BusinessException(404, "受控动作不存在");
+        }
+        if (pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
         if (action == null) {
             throw new BusinessException(404, "受控动作不存在");
@@ -494,6 +517,14 @@ public class WorkflowControlledActionCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public void recordOutboxFailure(UUID outboxId, String errorMsg) {
+        // P0-2：严格遵守全局锁顺序 wf_instance -> wf_outbox_event -> wf_controlled_action，消除重试耗尽续跑与终止的死锁
+        WfOutboxEventEntity pre = outboxMapper.selectById(outboxId);
+        if (pre == null || OUTBOX_DONE.equals(pre.getStatus()) || OUTBOX_FAILED.equals(pre.getStatus())) {
+            return;
+        }
+        if (pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
         WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
         if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
             return;

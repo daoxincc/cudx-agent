@@ -334,12 +334,32 @@ class ControlledActionG1AcceptanceTest {
                 .thenReturn(R.ok(true));
         assertTrue(fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
 
-        // 5. P0-4：图中存在多个 AI_AGENT 且无明确归属（未冻结、无 sourceAgentNodeId、无执行轨迹）-> fail-closed 拒绝，禁止盲选第一个
+        // 5. P0-4：图中存在多个 AI_AGENT 且无明确归属（未固化、未冻结、无 sourceAgentNodeId）-> fail-closed 拒绝，禁止盲选第一个
         ver.setGraphJson("{\"nodes\":["
                 + "{\"id\":\"agent1\",\"type\":\"AI_AGENT\",\"label\":\"智能体1\",\"config\":{\"agentAppCode\":\"agent-a\"}},"
                 + "{\"id\":\"agent2\",\"type\":\"AI_AGENT\",\"label\":\"智能体2\",\"config\":{\"agentAppCode\":\"agent-b\"}},"
                 + "{\"id\":\"appr1\",\"type\":\"APPROVAL\",\"label\":\"审批\",\"config\":{\"controlledActionCode\":\"erp.order.modify\",\"controlledEndpointCode\":\"erp.order.modify\"}}"
                 + "],\"edges\":[]}");
         assertEquals(false, fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
+
+        // 6. P0-3：多 Agent 并行分支中，动作创建时已固化来源 agent-a；即便 agent-b 随后执行且拥有权限，复核仍严格按固化的 agent-a 校验！
+        WfControlledActionEntity boundByAgentA = new WfControlledActionEntity();
+        boundByAgentA.setTenantId("tenant-pilot");
+        boundByAgentA.setInstanceId(instId);
+        boundByAgentA.setActionCode("erp.order.modify");
+        boundByAgentA.setEndpointCode("erp.order.modify");
+        boundByAgentA.setSourceAgentAppCode("agent-a");
+        boundByAgentA.setSourceAgentNodeExecId(UUID.randomUUID());
+
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", null, "agent-a", "erp.order.modify", "erp.order.modify"))
+                .thenReturn(R.ok(false));
+        // agent-a 无权时必须拒绝，且绝不调用并行分支 agent-b 的授权接口
+        assertEquals(false, fullVerifier.isAgentAuthorizedForAction(boundByAgentA));
+        verify(bundleClient, never()).isAgentActionAuthorized(
+                "tenant-pilot", null, "agent-b", "erp.order.modify", "erp.order.modify");
+
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", null, "agent-a", "erp.order.modify", "erp.order.modify"))
+                .thenReturn(R.ok(true));
+        assertTrue(fullVerifier.isAgentAuthorizedForAction(boundByAgentA));
     }
 }

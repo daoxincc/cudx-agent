@@ -485,6 +485,33 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                                     List.of(new ReleaseBundleGateService.EvalCaseInput("only-1", "测试", "APPROVED_OK")), 1.0),
                             "admin")).getCode());
 
+            // 8d. P0-1：托管必测套件独立判定防稀释 —— 3 条必测用例中 1 条失败（66.7% < 90%），
+            // 即便调用方追加 7 条全部通过的用例把总通过率拉到 90%（9/10），门禁仍必须严格判失败！
+            AtomicInteger dilutionCounter = new AtomicInteger(0);
+            ReleaseBundleGateService.EvalCaseExecutor partialFailExecutor = (bundle, modelCfg, evalCase) -> {
+                boolean isFirstManaged = "pilot-std-1".equals(evalCase.caseId());
+                dilutionCounter.incrementAndGet();
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), !isFirstManaged, isFirstManaged ? "FAIL" : "APPROVED_OK", "sim");
+            };
+            ReleaseBundleGateService dilutionGate = new ReleaseBundleGateService(
+                    definitionMapper, providerMapper, snapshotMapper,
+                    bundleMapper, evalRunMapper, traceReceiptMapper, partialFailExecutor, MASTER_KEY);
+            List<ReleaseBundleGateService.EvalCaseInput> paddingCases = List.of(
+                    new ReleaseBundleGateService.EvalCaseInput("pad-1", "p1", "APPROVED_OK"),
+                    new ReleaseBundleGateService.EvalCaseInput("pad-2", "p2", "APPROVED_OK"),
+                    new ReleaseBundleGateService.EvalCaseInput("pad-3", "p3", "APPROVED_OK"),
+                    new ReleaseBundleGateService.EvalCaseInput("pad-4", "p4", "APPROVED_OK"),
+                    new ReleaseBundleGateService.EvalCaseInput("pad-5", "p5", "APPROVED_OK"),
+                    new ReleaseBundleGateService.EvalCaseInput("pad-6", "p6", "APPROVED_OK"),
+                    new ReleaseBundleGateService.EvalCaseInput("pad-7", "p7", "APPROVED_OK")
+            );
+            EvalRunEntity dilutedEval = dilutionGate.executeEvalSuite(TENANT, b3.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(paddingCases, 0.9), "admin");
+            assertEquals(10, dilutedEval.getTotalCases());
+            assertEquals(9, dilutedEval.getPassedCases());
+            assertFalse(dilutedEval.getPassed(), "托管必测套件未达标时，追加容易通过的用例绝不能稀释通过率放行门禁");
+
             // 9. 验证对象级租户隔离：跨租户尝试评测/激活/回退均被 403 拦截
             assertEquals(403, assertThrows(BusinessException.class,
                     () -> gateService.activateBundle("other-tenant", b1.getId(), false, "attacker")).getCode());

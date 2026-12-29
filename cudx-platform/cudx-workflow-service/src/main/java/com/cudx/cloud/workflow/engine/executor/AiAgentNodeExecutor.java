@@ -99,6 +99,8 @@ public class AiAgentNodeExecutor implements NodeExecutor {
 
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("runId", result.runId());
+        output.put("nodeExecutionId", context.nodeExecution() != null && context.nodeExecution().getId() != null
+                ? context.nodeExecution().getId().toString() : "");
         output.put("agentAppId", agentAppId != null ? agentAppId.toString() : "");
         output.put("agentAppCode", agentAppCode);
         output.put("modelName", result.modelName());

@@ -121,6 +121,17 @@ public class ControlledActionExecutionGuard {
         }
 
         /**
+         * 基于受控动作完整实体（含创建时固化的来源 Agent 与节点执行 ID）校验 Agent 实时授权（Wave 1 G1 P0）。
+         */
+        default boolean isAgentAuthorizedForAction(WfControlledActionEntity action) {
+            if (action == null) {
+                return false;
+            }
+            return isAgentAuthorizedForAction(
+                    action.getTenantId(), action.getInstanceId(), action.getActionCode(), action.getEndpointCode());
+        }
+
+        /**
          * 查询目标业务对象当前最新版本号（用于本地预检；返回 null 表示跳过本地版本比对，仅由远端 CAS 校验）。
          */
         String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId);
@@ -164,8 +175,7 @@ public class ControlledActionExecutionGuard {
             throw new BusinessException(403, "发起人已不具备该受控动作的执行权限，已拒绝执行外部写入");
         }
 
-        if (!verifier.isAgentAuthorizedForAction(
-                action.getTenantId(), action.getInstanceId(), action.getActionCode(), action.getEndpointCode())) {
+        if (!verifier.isAgentAuthorizedForAction(action)) {
             markPrecheckFailed(action.getId(), "Agent 或流程契约未授权执行该受控写动作");
             throw new BusinessException(403, "当前 Agent 或流程契约未授权执行该受控写动作，已拒绝执行外部写入");
         }

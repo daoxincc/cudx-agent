@@ -61,14 +61,29 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
 
         String endpoint = resolveChatCompletionsUrl(snapshotModelConfig.baseUrl());
         String rawInput = evalCase.promptInput() != null ? evalCase.promptInput() : "";
-        String effectiveSystemPrompt = (frozenAgentConfig != null && frozenAgentConfig.systemPrompt() != null
-                && !frozenAgentConfig.systemPrompt().isBlank())
-                ? frozenAgentConfig.systemPrompt()
-                : (bundle.getPromptSnapshot() != null ? bundle.getPromptSnapshot() : "");
-        String effectiveUserPrompt = (frozenAgentConfig != null && frozenAgentConfig.userPromptTemplate() != null
-                && !frozenAgentConfig.userPromptTemplate().isBlank())
-                ? frozenAgentConfig.userPromptTemplate().replace("{{input}}", rawInput)
-                : rawInput;
+        // 与生产运行时 UnifiedAiExecutionServiceImpl.resolveAgentAppMode 保持完全一致的变量渲染与系统提示词叠加逻辑
+        Map<String, Object> vars = new LinkedHashMap<>();
+        if (evalCase.variables() != null && !evalCase.variables().isEmpty()) {
+            vars.putAll(evalCase.variables());
+        }
+        if (!rawInput.isBlank()) {
+            vars.putIfAbsent("input", rawInput);
+        }
+        String agentSystemPrompt = (frozenAgentConfig != null && frozenAgentConfig.systemPrompt() != null)
+                ? applyTemplateVariables(frozenAgentConfig.systemPrompt(), vars)
+                : "";
+        String nodeSystemPrompt = bundle.getPromptSnapshot() != null
+                ? applyTemplateVariables(bundle.getPromptSnapshot(), vars)
+                : "";
+        String effectiveSystemPrompt = appendBlock(agentSystemPrompt, nodeSystemPrompt);
+
+        String effectiveUserPrompt;
+        if (frozenAgentConfig != null && frozenAgentConfig.userPromptTemplate() != null
+                && !frozenAgentConfig.userPromptTemplate().isBlank()) {
+            effectiveUserPrompt = applyTemplateVariables(frozenAgentConfig.userPromptTemplate(), vars);
+        } else {
+            effectiveUserPrompt = !rawInput.isBlank() ? rawInput : "请根据当前上下文完成分析与处理。";
+        }
 
         List<Map<String, String>> messages = new ArrayList<>();
         if (!effectiveSystemPrompt.isBlank()) {
@@ -130,6 +145,35 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             return trimmed;
         }
         return trimmed + "/chat/completions";
+    }
+
+    /** 与生产运行时 LlmExecutionSupport.applyTemplateVariables 保持一致的 {{var}} 模板渲染。 */
+    private String applyTemplateVariables(String template, Map<String, Object> variables) {
+        if (template == null || template.isBlank() || variables == null || variables.isEmpty()) {
+            return template != null ? template : "";
+        }
+        String rendered = template;
+        for (Map.Entry<String, Object> entry : variables.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            String replacement = entry.getValue() != null ? String.valueOf(entry.getValue()) : "";
+            rendered = rendered.replace("{{" + entry.getKey() + "}}", replacement);
+        }
+        return rendered;
+    }
+
+    /** 与生产运行时 UnifiedAiExecutionServiceImpl.appendBlock 保持一致的系统提示词叠加逻辑。 */
+    private String appendBlock(String base, String extra) {
+        String b = base != null ? base.trim() : "";
+        String e = extra != null ? extra.trim() : "";
+        if (b.isEmpty()) {
+            return e;
+        }
+        if (e.isEmpty() || b.equals(e)) {
+            return b;
+        }
+        return b + "\n\n" + e;
     }
 
     private String extractAssistantContent(String rawResp) {

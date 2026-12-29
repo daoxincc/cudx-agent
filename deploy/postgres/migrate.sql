@@ -401,3 +401,9 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_biz_document_status (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_biz_document_status_obj
     ON workflow_center.wf_biz_document_status (tenant_id, biz_object_type, biz_object_id);
+
+-- Wave 1 G1 P0：受控动作创建时固化来源 Agent 与节点执行 ID，杜绝并行多 Agent 分支串权
+ALTER TABLE workflow_center.wf_controlled_action
+    ADD COLUMN IF NOT EXISTS source_agent_app_id       UUID,
+    ADD COLUMN IF NOT EXISTS source_agent_app_code     VARCHAR(128),
+    ADD COLUMN IF NOT EXISTS source_agent_node_exec_id UUID;

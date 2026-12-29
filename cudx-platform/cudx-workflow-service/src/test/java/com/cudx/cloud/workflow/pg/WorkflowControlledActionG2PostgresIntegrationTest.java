@@ -247,9 +247,12 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                     tenant_id           VARCHAR(64)  NOT NULL DEFAULT 'default',
                     org_id              UUID,
                     instance_id         UUID         NOT NULL,
-                    node_execution_id   UUID,
-                    run_id              VARCHAR(64),
-                    action_code         VARCHAR(128) NOT NULL,
+                    node_execution_id         UUID,
+                    run_id                    VARCHAR(64),
+                    source_agent_app_id       UUID,
+                    source_agent_app_code     VARCHAR(128),
+                    source_agent_node_exec_id UUID,
+                    action_code               VARCHAR(128) NOT NULL,
                     action_version      VARCHAR(32)  NOT NULL DEFAULT 'v1',
                     endpoint_code       VARCHAR(100) NOT NULL DEFAULT '',
                     biz_object_id       VARCHAR(128) NOT NULL DEFAULT '',
@@ -1024,6 +1027,94 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertTrue(processed);
         assertTrue(termCode == 409 || termCode == 400, "终止应被 409/400 拒绝，实际=" + termCode);
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(instWb).getStatus());
+
+        // 6. P0-2：失败分支并发锁顺序验证 —— 终止流程 vs (Outbox 重试耗尽 / 外部核对确认拒绝 / 人工裁决拒绝) 零死锁！
+        // 6a) 终止 vs recordOutboxFailure（第 5 次重试耗尽触发失败续跑）
+        UUID instFail1 = insertWaitingActionInstance(normalDefId, "act1", false);
+        UUID execFail1 = insertNodeExecution(instFail1, "act1", "WAITING_ACTION");
+        UUID actFail1 = insertApprovedAction(instFail1, execFail1, Map.of("orderId", "SO-FAIL-CONC-1"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'CONFIRMED', external_receipt_id = 'ERP-F1' WHERE id = ?", actFail1);
+        WfOutboxEventEntity failOutbox = new WfOutboxEventEntity();
+        failOutbox.setId(UUID.randomUUID());
+        failOutbox.setTenantId(TENANT);
+        failOutbox.setActionId(actFail1);
+        failOutbox.setInstanceId(instFail1);
+        failOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failOutbox.setDedupKey("wb:failconc:" + actFail1);
+        failOutbox.setPayloadJson("{}");
+        failOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        failOutbox.setRetryCount(WorkflowControlledActionCoordinator.MAX_OUTBOX_RETRIES - 1);
+        failOutbox.setNextRetryAt(OffsetDateTime.now());
+        failOutbox.setCreatedAt(OffsetDateTime.now());
+        failOutbox.setUpdatedAt(OffsetDateTime.now());
+        outboxMapper.insert(failOutbox);
+
+        CountDownLatch f1Ready = new CountDownLatch(2);
+        CountDownLatch f1Go = new CountDownLatch(1);
+        ExecutorService f1Pool = Executors.newFixedThreadPool(2);
+        Future<Integer> f1Term = f1Pool.submit(() -> {
+            UserContextHolder.set(starter);
+            f1Ready.countDown();
+            f1Go.await();
+            try {
+                runtimeService.terminateInstance(starter, instFail1, "并发终止-重试耗尽");
+                return 200;
+            } catch (BusinessException ex) {
+                return ex.getCode();
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+        Future<Boolean> f1Exhaust = f1Pool.submit(() -> {
+            f1Ready.countDown();
+            f1Go.await();
+            coordinator.recordOutboxFailure(failOutbox.getId(), "模拟回写持久失败");
+            return true;
+        });
+        f1Ready.await();
+        f1Go.countDown();
+        int f1TermCode = f1Term.get();
+        assertTrue(f1Exhaust.get());
+        f1Pool.shutdown();
+        assertTrue(f1TermCode == 409 || f1TermCode == 400);
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instanceMapper.selectById(instFail1).getStatus());
+
+        // 6b) 终止 vs 人工裁决拒绝（reconcileAction CONFIRMED_REJECTED）零死锁
+        UUID instFail2 = insertWaitingActionInstance(normalDefId, "act1", false);
+        UUID execFail2 = insertNodeExecution(instFail2, "act1", "WAITING_ACTION");
+        UUID actFail2 = insertApprovedAction(instFail2, execFail2, Map.of("orderId", "SO-FAIL-CONC-2"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'RESULT_UNKNOWN', reconcile_assignee = 'reconcile-admin' WHERE id = ?", actFail2);
+
+        CountDownLatch f2Ready = new CountDownLatch(2);
+        CountDownLatch f2Go = new CountDownLatch(1);
+        ExecutorService f2Pool = Executors.newFixedThreadPool(2);
+        Future<Integer> f2Term = f2Pool.submit(() -> {
+            UserContextHolder.set(starter);
+            f2Ready.countDown();
+            f2Go.await();
+            try {
+                runtimeService.terminateInstance(starter, instFail2, "并发终止-人工拒绝");
+                return 200;
+            } catch (BusinessException ex) {
+                return ex.getCode();
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+        Future<WfControlledActionEntity> f2Reconcile = f2Pool.submit(() -> {
+            f2Ready.countDown();
+            f2Go.await();
+            return coordinator.reconcileAction(actFail2,
+                    new ReconcileActionRequest("CONFIRMED_REJECTED", "", "外部未落账"), "reconcile-admin");
+        });
+        f2Ready.await();
+        f2Go.countDown();
+        int f2TermCode = f2Term.get();
+        WfControlledActionEntity f2Act = f2Reconcile.get();
+        f2Pool.shutdown();
+        assertTrue(f2TermCode == 409 || f2TermCode == 400);
+        assertEquals(ControlledActionStatus.RECONCILED_FAILED.name(), f2Act.getStatus());
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instanceMapper.selectById(instFail2).getStatus());
     }
 
     private UUID insertPublishedSimpleFlow(String graphJson) {

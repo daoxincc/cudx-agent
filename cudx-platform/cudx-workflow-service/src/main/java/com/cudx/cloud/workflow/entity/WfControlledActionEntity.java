@@ -27,6 +27,12 @@ public class WfControlledActionEntity {
     private UUID instanceId;
     private UUID nodeExecutionId;
     private String runId;
+    /** 提出该受控动作的来源 Agent 应用 ID（创建动作时固化，杜绝并行多 Agent 串权） */
+    private UUID sourceAgentAppId;
+    /** 提出该受控动作的来源 Agent 应用编码（创建动作时固化） */
+    private String sourceAgentAppCode;
+    /** 提出该受控动作的来源 AI_AGENT 节点执行 ID（创建动作时固化） */
+    private UUID sourceAgentNodeExecId;
     private String actionCode;
     private String actionVersion;
     private String endpointCode;

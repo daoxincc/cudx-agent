@@ -22,6 +22,7 @@ public interface WfControlledActionMapper extends BaseMapper<WfControlledActionE
      */
     @Select("""
             SELECT id, tenant_id, org_id, instance_id, node_execution_id, run_id,
+                   source_agent_app_id, source_agent_app_code, source_agent_node_exec_id,
                    action_code, action_version, endpoint_code, biz_object_id, biz_object_version,
                    normalized_params::text AS normalized_params, params_hash,
                    starter_id, approver_id, approved_at, status,
@@ -42,6 +43,7 @@ public interface WfControlledActionMapper extends BaseMapper<WfControlledActionE
      */
     @Select("""
             SELECT id, tenant_id, org_id, instance_id, node_execution_id, run_id,
+                   source_agent_app_id, source_agent_app_code, source_agent_node_exec_id,
                    action_code, action_version, endpoint_code, biz_object_id, biz_object_version,
                    normalized_params::text AS normalized_params, params_hash,
                    starter_id, approver_id, approved_at, status,

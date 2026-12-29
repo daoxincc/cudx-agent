@@ -255,6 +255,8 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         action.setOrgId(instance.getOrgId());
         action.setInstanceId(instance.getId());
         action.setNodeExecutionId(context.nodeExecution().getId());
+        // P0：创建受控动作时固化提出该动作的来源 Agent 与节点执行 ID，避免并行分支中后续其他 Agent 覆盖归属
+        bindSourceAgentFromUpstream(context, config, vars, action);
         action.setActionCode(actionCode);
         action.setActionVersion(actionVersion);
         action.setEndpointCode(endpointCode);
@@ -270,6 +272,69 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         action.setUpdatedAt(now);
         controlledActionMapper.insert(action);
         return actionId;
+    }
+
+    /**
+     * 在创建受控动作时固化提出该动作的来源 Agent 应用 ID、编码与节点执行 ID（Wave 1 G1 P0）：
+     * 优先按审批节点配置的 {@code sourceAgentNodeId} 读取节点输出；其次按图入边查找唯一上游 {@code AI_AGENT} 节点。
+     */
+    private void bindSourceAgentFromUpstream(
+            NodeExecutionContext context,
+            Map<String, Object> config,
+            Map<String, Object> vars,
+            WfControlledActionEntity action
+    ) {
+        String sourceNodeId = config.get("sourceAgentNodeId") != null
+                ? String.valueOf(config.get("sourceAgentNodeId")).trim() : "";
+        if (sourceNodeId.isEmpty() && context.graph() != null && context.graph().edges() != null
+                && context.node() != null) {
+            List<String> upstreamAgentIds = new ArrayList<>();
+            for (var edge : context.graph().edges()) {
+                if (context.node().id().equals(edge.target()) && edge.source() != null) {
+                    var srcNode = context.graph().findNode(edge.source());
+                    if (srcNode != null && WorkflowNodeType.AI_AGENT.name().equalsIgnoreCase(srcNode.type())) {
+                        upstreamAgentIds.add(srcNode.id());
+                    }
+                }
+            }
+            if (upstreamAgentIds.size() == 1) {
+                sourceNodeId = upstreamAgentIds.getFirst();
+            }
+        }
+        if (sourceNodeId.isEmpty()) {
+            return;
+        }
+        if (vars.get(sourceNodeId) instanceof Map<?, ?> nodeOut) {
+            action.setSourceAgentAppId(parseUuidSafe(nodeOut.get("agentAppId")));
+            if (nodeOut.get("agentAppCode") != null && !String.valueOf(nodeOut.get("agentAppCode")).isBlank()) {
+                action.setSourceAgentAppCode(String.valueOf(nodeOut.get("agentAppCode")).trim());
+            }
+            action.setSourceAgentNodeExecId(parseUuidSafe(nodeOut.get("nodeExecutionId")));
+        }
+        // 若节点输出未包含（如测试直接构图），回退读取上游 AI_AGENT 节点静态配置
+        if (action.getSourceAgentAppId() == null
+                && (action.getSourceAgentAppCode() == null || action.getSourceAgentAppCode().isBlank())
+                && context.graph() != null) {
+            var srcNode = context.graph().findNode(sourceNodeId);
+            if (srcNode != null) {
+                Map<String, Object> srcCfg = srcNode.safeConfig();
+                action.setSourceAgentAppId(parseUuidSafe(srcCfg.get("agentAppId")));
+                if (srcCfg.get("agentAppCode") != null && !String.valueOf(srcCfg.get("agentAppCode")).isBlank()) {
+                    action.setSourceAgentAppCode(String.valueOf(srcCfg.get("agentAppCode")).trim());
+                }
+            }
+        }
+    }
+
+    private UUID parseUuidSafe(Object raw) {
+        if (raw == null || String.valueOf(raw).isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(String.valueOf(raw).trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     private Integer parsePositiveInt(Object raw) {

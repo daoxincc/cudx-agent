@@ -153,12 +153,22 @@ public class ReleaseBundleGateService {
 
     /**
      * 单条服务端评测用例定义。
+     *
+     * @param caseId          用例标识
+     * @param promptInput     用户输入文本
+     * @param expectedKeyword 期望输出断言关键词（非空）
+     * @param variables       可选模板渲染变量（与生产运行时 {@code {{var}}} 变量渲染保持同源）
      */
     public record EvalCaseInput(
             String caseId,
             String promptInput,
-            String expectedKeyword
+            String expectedKeyword,
+            Map<String, Object> variables
     ) {
+        /** 兼容 3 参数构造器。 */
+        public EvalCaseInput(String caseId, String promptInput, String expectedKeyword) {
+            this(caseId, promptInput, expectedKeyword, Map.of());
+        }
     }
 
     /**
@@ -432,8 +442,15 @@ public class ReleaseBundleGateService {
         ReleaseCandidateBundleEntity bundle = requireBundleLockedForTenant(bundleId, tenantId);
         ModelRuntimeConfig modelCfg = resolveRuntimeConfigBySnapshot(bundle.getModelSnapshotId(), bundle.getTenantId());
 
-        // P0-2：优先加载服务端按 pilotCode 托管的黄金评测套件；调用方补充用例须满足非空断言与最低用例数约束
+        // P0-2：优先加载服务端按 pilotCode 托管的黄金评测套件；托管必测用例与调用方追加用例分开独立判定，防止稀释通过率
+        List<EvalCaseInput> managedCases = bundle.getPilotCode() != null
+                ? MANAGED_PILOT_SUITES.getOrDefault(bundle.getPilotCode().trim(), List.of())
+                : List.of();
         List<EvalCaseInput> effectiveCases = resolveEffectiveEvalCases(bundle.getPilotCode(), cmd);
+        java.util.Set<String> managedCaseIds = new java.util.HashSet<>();
+        for (EvalCaseInput mc : managedCases) {
+            managedCaseIds.add(mc.caseId());
+        }
         double effectiveThreshold = Math.max(MIN_GATE_THRESHOLD, cmd != null ? cmd.threshold() : MIN_GATE_THRESHOLD);
 
         // P0-2：若候选包绑定了冻结 Agent 版本，强制解析同一份不可变 Agent 运行时配置（解析失败直接 409 阻断，严禁退回包内静态 Prompt）
@@ -441,24 +458,38 @@ public class ReleaseBundleGateService {
 
         int total = effectiveCases.size();
         int passedCount = 0;
+        int managedTotal = 0;
+        int managedPassed = 0;
         List<Map<String, Object>> details = new ArrayList<>(total);
         for (EvalCaseInput evalCase : effectiveCases) {
+            boolean isManaged = managedCaseIds.contains(evalCase.caseId());
+            if (isManaged) {
+                managedTotal++;
+            }
             EvalCaseOutcome outcome = evalCaseExecutor.executeCaseWithRuntimeConfig(
                     bundle, modelCfg, frozenAgentConfig, evalCase);
-            if (outcome != null && outcome.passed()) {
+            boolean casePassed = outcome != null && outcome.passed();
+            if (casePassed) {
                 passedCount++;
+                if (isManaged) {
+                    managedPassed++;
+                }
             }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("evalSource", "SERVER_EXECUTED");
+            item.put("managedSuite", isManaged);
             item.put("suiteThreshold", effectiveThreshold);
             item.put("caseId", evalCase.caseId());
-            item.put("passed", outcome != null && outcome.passed());
+            item.put("passed", casePassed);
             item.put("actualOutput", outcome != null ? safe(outcome.actualOutput()) : "");
             item.put("reason", outcome != null ? safe(outcome.reason()) : "无执行结果");
             details.add(item);
         }
+        // 双重独立门禁：托管必测套件自身通过率也必须 >= effectiveThreshold，严禁靠追加容易通过的用例稀释通过率！
+        boolean managedSuitePassed = managedTotal == 0
+                || (((double) managedPassed / managedTotal) >= effectiveThreshold);
         String detailJson = toSimpleJsonArray(details);
-        return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold, detailJson, operator);
+        return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold, managedSuitePassed, detailJson, operator);
     }
 
     private List<EvalCaseInput> resolveEffectiveEvalCases(String pilotCode, ExecuteEvalCommand cmd) {
@@ -541,8 +572,20 @@ public class ReleaseBundleGateService {
             String detailJson,
             String operator
     ) {
+        return persistEvalRunLocked(bundle, totalCases, passedCases, threshold, true, detailJson, operator);
+    }
+
+    private EvalRunEntity persistEvalRunLocked(
+            ReleaseCandidateBundleEntity bundle,
+            int totalCases,
+            int passedCases,
+            double threshold,
+            boolean managedSuitePassed,
+            String detailJson,
+            String operator
+    ) {
         double passRate = totalCases > 0 ? ((double) passedCases / totalCases) : 0.0;
-        boolean passed = totalCases > 0 && passRate >= threshold;
+        boolean passed = totalCases > 0 && passRate >= threshold && managedSuitePassed;
 
         EvalRunEntity evalRun = new EvalRunEntity();
         evalRun.setId(UuidV7Util.nextId());
