@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictItemEntity, type DictTypeItem } from '@/api/dict'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -14,6 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   create: [nextSort: number]
+  createType: []
   edit: [row: DictItemEntity]
   delete: [row: DictItemEntity]
 }>()
@@ -23,6 +25,7 @@ const tableRef = ref<CudxTableInstance<DictItemEntity> | null>(null)
 const query = reactive({ keyword: '', status: '' })
 
 const loading = computed(() => Boolean(tableRef.value?.loading))
+const hasActiveFilter = computed(() => Boolean(query.keyword.trim() || query.status))
 
 async function fetchItems(params: { keyword?: string; status?: string }) {
   if (!props.selectedType) return []
@@ -39,6 +42,12 @@ function handleCreate() {
       ? Math.max(...currentItems.map((i) => i.sortOrder || 0)) + 10
       : 10
   emit('create', nextSort)
+}
+
+function clearFilters() {
+  query.keyword = ''
+  query.status = ''
+  void tableRef.value?.reload()
 }
 
 function resolveTagType(val?: string) {
@@ -62,19 +71,26 @@ defineExpose({ reload, loading })
 <template>
   <section class="dict-right-pane cudx-pane-card">
     <div class="cudx-pane-header">
-      <div class="right-title-group cudx-row">
-        <span class="cudx-pane-title">
-          <!-- {name} — 字典数据项 / 字典数据项 -->
-          {{
-            selectedType
-              ? t('system.dict.itemListTitleWithDict', { name: selectedType.dictName })
-              : t('system.dict.itemListTitle')
-          }}
-        </span>
-        <el-tag v-if="selectedType" size="small" type="info" effect="plain">
-          {{ selectedType.dictCode }}
-        </el-tag>
-        <BizDictTag v-if="selectedType" code="sys_common_status" :value="selectedType.status" />
+      <div class="right-title-group">
+        <div class="cudx-row">
+          <span class="cudx-pane-title">
+            <!-- {name} · 字典项 / 字典数据项 -->
+            {{
+              selectedType
+                ? `${selectedType.dictName} · 字典项`
+                : t('system.dict.itemListTitle')
+            }}
+          </span>
+          <BizDictTag v-if="selectedType" code="sys_common_status" :value="selectedType.status" />
+          <el-tag v-if="selectedType?.systemBuiltIn" size="small" type="info" effect="plain">
+            <!-- 内置 -->
+            {{ t('system.dict.builtInTag') }}
+          </el-tag>
+        </div>
+        <div v-if="selectedType" class="right-subtitle">
+          <CudxCopyText :text="selectedType.dictCode" label="字典编码" :code-badge="true" />
+          <span v-if="selectedType.systemBuiltIn" class="built-in-hint">内置类型编码不可修改或删除</span>
+        </div>
       </div>
       <AuthPermission perm="sys:dict:create">
         <el-button
@@ -92,6 +108,7 @@ defineExpose({ reload, loading })
     <!-- 加载字典项列表失败 -->
     <CudxTable
       ref="tableRef"
+      class="dict-item-table"
       :request="fetchItems"
       :query="query"
       :pagination="false"
@@ -123,15 +140,38 @@ defineExpose({ reload, loading })
       </template>
 
       <template #empty>
-        <!-- 当前字典暂无数据项 / 请在左侧选择一个字典类型 -->
         <el-empty
-          :description="selectedType ? t('system.dict.itemEmptyNoData') : t('system.dict.itemEmptySelectHint')"
+          v-if="!selectedType"
+          :description="t('system.dict.itemEmptySelectHint')"
           :image-size="72"
-        />
+        >
+          <AuthPermission perm="sys:dict:create">
+            <el-button type="primary" :icon="Plus" @click="emit('createType')">
+              <!-- 新增类型 -->
+              {{ t('system.dict.createType') }}
+            </el-button>
+          </AuthPermission>
+        </el-empty>
+        <el-empty
+          v-else-if="hasActiveFilter"
+          description="当前筛选条件下暂无匹配的字典项"
+          :image-size="72"
+        >
+          <el-button @click="clearFilters">清除筛选</el-button>
+        </el-empty>
+        <el-empty
+          v-else
+          :description="t('system.dict.itemEmptyNoData')"
+          :image-size="72"
+        >
+          <AuthPermission perm="sys:dict:create">
+            <el-button type="primary" :icon="Plus" @click="handleCreate">
+              <!-- 新增字典项 -->
+              {{ t('system.dict.createItem') }}
+            </el-button>
+          </AuthPermission>
+        </el-empty>
       </template>
-
-      <!-- 排序 -->
-      <el-table-column prop="sortOrder" :label="t('system.menu.sortOrder')" width="75" align="center" />
 
       <!-- 字典标签 -->
       <el-table-column prop="itemLabel" :label="t('system.dict.itemLabel')" min-width="140">
@@ -149,11 +189,21 @@ defineExpose({ reload, loading })
       </el-table-column>
 
       <!-- 字典键值 -->
-      <el-table-column prop="itemValue" :label="t('system.dict.itemValue')" min-width="130">
+      <el-table-column prop="itemValue" :label="t('system.dict.itemValue')" min-width="145">
         <template #default="{ row }">
-          <code>{{ row.itemValue }}</code>
+          <CudxCopyText :text="row.itemValue" label="字典键值" :ellipsis="true" max-width="140px" />
         </template>
       </el-table-column>
+
+      <!-- 状态 -->
+      <el-table-column prop="status" :label="t('common.status')" width="88" align="center">
+        <template #default="{ row }">
+          <BizDictTag code="sys_common_status" :value="row.status" />
+        </template>
+      </el-table-column>
+
+      <!-- 排序 -->
+      <el-table-column prop="sortOrder" :label="t('system.menu.sortOrder')" width="75" align="right" />
 
       <!-- 默认项 -->
       <el-table-column prop="isDefault" :label="t('system.dict.isDefault')" width="85" align="center">
@@ -166,15 +216,8 @@ defineExpose({ reload, loading })
         </template>
       </el-table-column>
 
-      <!-- 状态 -->
-      <el-table-column prop="status" :label="t('common.status')" width="85" align="center">
-        <template #default="{ row }">
-          <BizDictTag code="sys_common_status" :value="row.status" />
-        </template>
-      </el-table-column>
-
       <!-- 备注 -->
-      <el-table-column prop="remark" :label="t('common.remark')" min-width="160" show-overflow-tooltip>
+      <el-table-column prop="remark" :label="t('common.remark')" min-width="150" show-overflow-tooltip>
         <template #default="{ row }">{{ row.remark || '-' }}</template>
       </el-table-column>
 
@@ -182,13 +225,13 @@ defineExpose({ reload, loading })
       <el-table-column :label="t('common.actions')" width="145" fixed="right" align="center">
         <template #default="{ row }">
           <AuthPermission perm="sys:dict:edit">
-            <el-button link size="small" type="primary" :icon="Edit" @click="emit('edit', row)">
+            <el-button link size="small" type="primary" :icon="Edit" :disabled="loading" @click="emit('edit', row)">
               <!-- 编辑 -->
               {{ t('common.edit') }}
             </el-button>
           </AuthPermission>
           <AuthPermission perm="sys:dict:delete">
-            <el-button link size="small" type="danger" :icon="Delete" @click="emit('delete', row)">
+            <el-button link size="small" type="danger" :icon="Delete" :disabled="loading" @click="emit('delete', row)">
               <!-- 删除 -->
               {{ t('common.delete') }}
             </el-button>
@@ -206,6 +249,31 @@ defineExpose({ reload, loading })
 }
 
 .right-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
+}
+
+.right-subtitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--el-text-color-secondary);
+}
+
+.built-in-hint {
+  color: var(--el-text-color-secondary);
+}
+
+.dict-item-table :deep(.el-table__row) {
+  height: 46px;
+}
+
+.dict-item-table :deep(.el-table__cell) {
+  font-size: 14px;
 }
 </style>

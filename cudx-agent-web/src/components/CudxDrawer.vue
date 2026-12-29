@@ -69,18 +69,23 @@ const visible = computed({
 <style>
 .cudx-drawer {
   max-width: 96vw;
+  background-color: var(--el-bg-color-overlay);
 }
 
 .cudx-drawer .el-drawer__header {
   margin-bottom: 0;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--cudx-border-lighter);
-  color: var(--cudx-text-primary);
+  border-bottom: 1px solid var(--el-border-color);
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
 }
 
 .cudx-drawer .el-drawer__body {
   padding: 18px 20px;
+  color: var(--el-text-color-regular);
+  overflow-y: auto;
 }
 
 .cudx-drawer .el-descriptions__label {
@@ -96,7 +101,7 @@ const visible = computed({
 
 .cudx-drawer .el-drawer__footer {
   padding: 12px 20px;
-  border-top: 1px solid var(--cudx-border-lighter);
+  border-top: 1px solid var(--el-border-color);
 }
 
 .cudx-drawer__footer {
@@ -104,5 +109,20 @@ const visible = computed({
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .cudx-drawer .el-form-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cudx-drawer .el-form-item__label {
+    justify-content: flex-start;
+    width: auto !important;
+    text-align: left;
+    margin-bottom: 4px;
+  }
 }
 </style>

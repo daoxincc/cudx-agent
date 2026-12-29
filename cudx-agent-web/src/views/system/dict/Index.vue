@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
+import { useWindowSize } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
@@ -16,7 +17,10 @@ import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'SystemDictsView' })
 
+const { t } = useI18n()
 const dictStore = useDictStore()
+const { width: viewportWidth } = useWindowSize()
+const isNarrow = computed(() => viewportWidth.value <= 960)
 
 const typePaneRef = ref<InstanceType<typeof DictTypePane> | null>(null)
 const itemPaneRef = ref<InstanceType<typeof DictItemPane> | null>(null)
@@ -24,13 +28,16 @@ const typeFormRef = ref<InstanceType<typeof TypeForm> | null>(null)
 const itemFormRef = ref<InstanceType<typeof ItemForm> | null>(null)
 
 const refreshingCache = shallowRef(false)
+const refreshingList = shallowRef(false)
+const loadedTypes = ref<DictTypeItem[]>([])
 const selectedType = ref<DictTypeItem | null>(null)
 const pendingSelectCode = shallowRef<string | undefined>(undefined)
 
 function handleTypesLoaded(rows: DictTypeItem[]) {
+  loadedTypes.value = rows
   const targetCode = pendingSelectCode.value ?? selectedType.value?.dictCode
   pendingSelectCode.value = undefined
-  const matched = targetCode ? rows.find((t) => t.dictCode === targetCode) : undefined
+  const matched = targetCode ? rows.find((item) => item.dictCode === targetCode) : undefined
   if (matched) {
     selectedType.value = matched
   } else if (rows.length > 0) {
@@ -45,6 +52,11 @@ function onSelectType(row: DictTypeItem | null) {
   if (!row || selectedType.value?.id === row.id) return
   selectedType.value = row
   void itemPaneRef.value?.reload(true)
+}
+
+function onSelectTypeById(typeId: string) {
+  const target = loadedTypes.value.find((item) => item.id === typeId) ?? null
+  onSelectType(target)
 }
 
 function onSubmitted(dictCode: string) {
@@ -70,22 +82,29 @@ async function onDeleteType(row: DictTypeItem) {
     ElMessage.warning('系统内置字典禁止删除')
     return
   }
-  const hasItems = (row.itemCount || 0) > 0
-  const message = hasItems
-    ? `字典「${row.dictName} (${row.dictCode})」下共有 ${row.itemCount} 个字典项，删除该字典类型将同时级联逻辑删除其下全部 ${row.itemCount} 个字典项，确认继续吗？`
-    : `确认删除字典类型「${row.dictName} (${row.dictCode})」吗？`
+  const itemCount = typeof row.itemCount === 'number' ? row.itemCount : null
+  const hasKnownItems = itemCount !== null && itemCount > 0
+  const title = `删除字典类型「${row.dictName}」？`
+  const message = hasKnownItems
+    ? `将同时删除此类型下的 ${itemCount} 个字典项，删除后不可恢复。`
+    : itemCount === 0
+      ? `确认删除字典类型「${row.dictName} (${row.dictCode})」？`
+      : `将同时删除此类型下的关联字典项，删除后不可恢复。`
+  const confirmText = hasKnownItems ? `删除类型及 ${itemCount} 个字典项` : '确认删除'
   try {
-    await ElMessageBox.confirm(message, '级联删除确认', {
+    await ElMessageBox.confirm(message, title, {
       type: 'warning',
-      confirmButtonText: hasItems ? '确认级联删除' : '确认删除',
-      cancelButtonText: '取消'
+      confirmButtonText: confirmText,
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger',
+      autofocus: false
     })
     const deletedItems = await dictApi.deleteType(row.id)
     dictStore.invalidate(row.dictCode)
     ElMessage.success(
       deletedItems > 0
-        ? `已删除字典「${row.dictName}」，并级联删除 ${deletedItems} 个字典项`
-        : `已删除字典「${row.dictName}」`
+        ? `已删除字典类型「${row.dictName}」，并同步删除 ${deletedItems} 个字典项`
+        : `已删除字典类型「${row.dictName}」`
     )
     if (selectedType.value?.id === row.id) {
       selectedType.value = null
@@ -98,18 +117,34 @@ async function onDeleteType(row: DictTypeItem) {
 
 async function onDeleteItem(row: DictItemEntity) {
   try {
-    await ElMessageBox.confirm(`确认删除字典项「${row.itemLabel} (${row.itemValue})」吗？`, '删除确认', {
-      type: 'warning',
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      `确认删除字典项「${row.itemLabel} (${row.itemValue})」？`,
+      '删除字典项',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+        autofocus: false
+      }
+    )
     await dictApi.deleteItem(row.id)
     dictStore.invalidate(row.dictCode)
-    ElMessage.success('字典项删除成功')
+    ElMessage.success(`已删除字典项「${row.itemLabel}」`)
     pendingSelectCode.value = selectedType.value?.dictCode
     await typePaneRef.value?.reload()
   } catch (e: unknown) {
     if (e !== 'cancel' && e !== 'close') showApiError(e, '删除字典项失败')
+  }
+}
+
+async function onRefreshList() {
+  refreshingList.value = true
+  try {
+    await typePaneRef.value?.reload()
+    ElMessage.success('字典列表已刷新')
+  } finally {
+    refreshingList.value = false
   }
 }
 
@@ -125,7 +160,6 @@ async function onRefreshCache() {
     refreshingCache.value = false
   }
 }
-const { t } = useI18n()
 </script>
 
 <template>
@@ -134,37 +168,64 @@ const { t } = useI18n()
     <template #actions>
       <AuthPermission perm="sys:dict:refresh">
         <el-button :icon="Refresh" :loading="refreshingCache" @click="onRefreshCache">
-          <!-- 刷新缓存 -->
+          <!-- 刷新字典缓存 -->
           {{ t('system.dict.refreshCache') }}
         </el-button>
       </AuthPermission>
       <el-button
         :icon="Refresh"
-        :loading="typePaneRef?.loading || itemPaneRef?.loading"
-        @click="typePaneRef?.reload()"
+        :loading="refreshingList || typePaneRef?.loading || itemPaneRef?.loading"
+        @click="onRefreshList"
       >
-        <!-- 刷新 -->
+        <!-- 刷新列表 -->
         {{ t('common.refresh') }}
       </el-button>
     </template>
 
+    <!-- 窄屏下将左栏收为顶部字典类型选择器，优先保证右表关键列可读 -->
+    <div v-if="isNarrow" class="dict-narrow-selector">
+      <el-select
+        :model-value="selectedType?.id"
+        filterable
+        placeholder="选择字典类型"
+        style="flex: 1; min-width: 0"
+        @update:model-value="onSelectTypeById"
+      >
+        <el-option
+          v-for="item in loadedTypes"
+          :key="item.id"
+          :label="`${item.dictName} (${item.dictCode})`"
+          :value="item.id"
+        />
+      </el-select>
+      <AuthPermission perm="sys:dict:create">
+        <el-button type="primary" :icon="Plus" @click="typeFormRef?.openCreate()">
+          <!-- 新增类型 -->
+          {{ t('system.dict.createType') }}
+        </el-button>
+      </AuthPermission>
+    </div>
+
     <CudxSplitLayout gap="16px">
       <template #aside>
-        <DictTypePane
-          ref="typePaneRef"
-          :selected-type-id="selectedType?.id"
-          @loaded="handleTypesLoaded"
-          @select="onSelectType"
-          @create="typeFormRef?.openCreate()"
-          @edit="(row) => typeFormRef?.openEdit(row)"
-          @delete="onDeleteType"
-        />
+        <div v-show="!isNarrow" class="dict-aside-wrap">
+          <DictTypePane
+            ref="typePaneRef"
+            :selected-type-id="selectedType?.id"
+            @loaded="handleTypesLoaded"
+            @select="onSelectType"
+            @create="typeFormRef?.openCreate()"
+            @edit="(row) => typeFormRef?.openEdit(row)"
+            @delete="onDeleteType"
+          />
+        </div>
       </template>
 
       <DictItemPane
         ref="itemPaneRef"
         :selected-type="selectedType"
         @create="openCreateItem"
+        @create-type="typeFormRef?.openCreate()"
         @edit="openEditItem"
         @delete="onDeleteItem"
       />
@@ -174,3 +235,19 @@ const { t } = useI18n()
     <ItemForm ref="itemFormRef" @submitted="onSubmitted" />
   </CudxPage>
 </template>
+
+<style scoped>
+.dict-aside-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.dict-narrow-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+</style>

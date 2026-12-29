@@ -194,40 +194,40 @@ const summaryText = computed(() => {
 .wf-node-card {
   width: 210px;
   background: var(--cudx-bg-surface);
-  border: 1.5px solid var(--node-border);
-  border-radius: 10px;
+  border: 1px solid var(--cudx-border-color);
+  border-radius: var(--cudx-radius-card, 10px);
   padding: 10px 12px;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  box-shadow: 0 2px 8px rgba(11, 25, 46, 0.06);
+  transition: box-shadow var(--cudx-transition-fast, 150ms) ease, border-color var(--cudx-transition-fast, 150ms) ease;
 }
 
 .wf-node-card.is-selected {
-  border-color: var(--node-color);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--node-color) 20%, transparent);
+  border-color: var(--cudx-interactive-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cudx-interactive-primary) 24%, transparent);
 }
 
 .wf-node-card.is-exec-completed {
-  border-color: #10b981;
+  border-color: var(--cudx-success-text);
   background: var(--cudx-success-bg);
 }
 
 .wf-node-card.is-exec-waiting,
 .wf-node-card.is-exec-waiting_join {
-  border-color: #f59e0b;
+  border-color: var(--cudx-warning-text);
   background: var(--cudx-warning-bg);
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cudx-warning-text) 20%, transparent);
 }
 
 .wf-node-card.is-exec-running {
-  border-color: #3b82f6;
+  border-color: var(--cudx-interactive-primary);
   background: var(--cudx-accent-bg);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cudx-interactive-primary) 20%, transparent);
 }
 
 .wf-node-card.is-exec-failed,
 .wf-node-card.is-exec-rejected,
 .wf-node-card.is-exec-returned {
-  border-color: #ef4444;
+  border-color: var(--cudx-danger-text);
   background: var(--cudx-danger-bg);
 }
 

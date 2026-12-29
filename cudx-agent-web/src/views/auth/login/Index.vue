@@ -160,11 +160,11 @@ function fillDemo(username: string, password: string) {
   width: 100%;
   max-width: 420px;
   background: var(--cudx-bg-surface);
-  border-radius: 16px;
-  padding: 36px 32px 28px;
+  border-radius: var(--cudx-radius-dialog, 12px);
+  padding: 32px 32px 28px;
   box-shadow: var(--cudx-shadow-card);
   border: 1px solid var(--cudx-border-color);
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  transition: background-color var(--cudx-transition-fast, 150ms) ease, border-color var(--cudx-transition-fast, 150ms) ease;
 }
 
 .login-header {
@@ -176,7 +176,8 @@ function fillDemo(username: string, password: string) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 14px;
+  padding: 12px;
+  margin-bottom: 8px;
 }
 
 .login-logo-img {
@@ -184,36 +185,38 @@ function fillDemo(username: string, password: string) {
   width: auto;
   display: block;
   object-fit: contain;
-  filter: drop-shadow(0 6px 14px rgba(2, 117, 246, 0.2));
 }
 
 .login-submit-btn {
   width: 100%;
   margin-top: 8px;
   border: none;
-  background: var(--cudx-brand-gradient);
-  box-shadow: var(--cudx-brand-shadow);
-  transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  border-radius: var(--cudx-radius-control, 6px);
+  background: var(--cudx-interactive-primary);
+  color: #ffffff;
+  font-weight: 500;
+  transition: background-color var(--cudx-transition-fast, 150ms) ease;
 }
 
 .login-submit-btn:hover,
 .login-submit-btn:focus {
-  background: var(--cudx-brand-gradient-hover);
-  box-shadow: var(--cudx-brand-shadow-hover);
+  background: var(--cudx-interactive-hover);
+  color: #ffffff;
 }
 
 .login-title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--cudx-text-primary);
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 600;
+  color: var(--cudx-text-heading);
 }
 
 .login-subtitle {
   margin: 8px 0 0;
-  font-size: 13px;
-  color: var(--cudx-text-muted);
-  line-height: 1.5;
+  font-size: 14px;
+  color: var(--cudx-text-secondary);
+  line-height: 22px;
 }
 
 .demo-box {

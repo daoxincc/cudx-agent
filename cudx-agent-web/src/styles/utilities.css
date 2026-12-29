@@ -102,17 +102,17 @@
   display: flex;
   flex-direction: column;
   background: var(--cudx-bg-surface);
-  border: 1px solid var(--cudx-border-lighter);
-  border-radius: 8px;
-  padding: 12px;
+  border: 1px solid var(--cudx-border-color);
+  border-radius: var(--cudx-radius-card, 10px);
+  padding: 16px;
   overflow: hidden;
 }
 
 .cudx-card {
   background: var(--cudx-bg-surface);
-  border: 1px solid var(--cudx-border-lighter);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border: 1px solid var(--cudx-border-color);
+  border-radius: var(--cudx-radius-card, 10px);
+  padding: 16px;
 }
 
 .cudx-scroll-body {
@@ -159,13 +159,15 @@
 }
 
 .cudx-pane-title {
-  font-size: 14px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
-  color: var(--cudx-text-primary);
+  color: var(--cudx-text-heading);
 }
 
 .cudx-section-title {
-  font-size: 13px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
   color: var(--cudx-text-heading);
 }
@@ -173,7 +175,8 @@
 /* ---- 4. 文本层级、表单提示与等宽代码字体 ---- */
 .cudx-text-muted {
   font-size: 12px;
-  color: var(--cudx-text-muted);
+  line-height: 18px;
+  color: var(--cudx-text-secondary);
 }
 
 .cudx-text-placeholder {

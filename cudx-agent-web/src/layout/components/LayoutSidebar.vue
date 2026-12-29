@@ -18,7 +18,8 @@ const themeStore = useThemeStore()
 
 const menuBgColor = computed(() => (themeStore.isDark ? '#091324' : '#0b192e'))
 const menuTextColor = computed(() => (themeStore.isDark ? '#c2d4ea' : '#b9cde6'))
-const menuActiveTextColor = computed(() => '#18c8ff')
+const menuActiveTextColor = computed(() => '#00d4fa')
+const compactLogoUrl = '/favicon-32x32.png'
 
 function findMenuByPermCode(nodes: MenuTreeNode[], permCode: string): MenuTreeNode | null {
   for (const node of nodes) {
@@ -50,9 +51,9 @@ function handleMenuSelect(index: string) {
 
 <template>
   <aside class="sidebar-container" :class="{ 'is-collapsed': collapsed }">
-    <div class="sidebar-logo-container">
+    <div class="sidebar-logo-container" :class="{ 'is-collapsed': collapsed }">
       <img
-        :src="brandLogoUrl"
+        :src="collapsed ? compactLogoUrl : brandLogoUrl"
         alt="CUDX"
         class="sidebar-logo-img"
         :class="{ 'is-collapsed': collapsed }"
@@ -96,41 +97,44 @@ function handleMenuSelect(index: string) {
 }
 
 .sidebar-logo-container {
-  height: 50px;
+  height: 60px;
   background: var(--cudx-sidebar-header-bg);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 12px;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 12px 20px;
   flex-shrink: 0;
   overflow: hidden;
-  transition: background-color 0.2s ease;
+  transition: background-color var(--cudx-transition-fast, 150ms) ease;
+}
+
+.sidebar-logo-container.is-collapsed {
+  justify-content: center;
+  padding: 12px 0;
 }
 
 .sidebar-logo-img {
-  height: 22px;
-  width: auto;
+  width: 92px;
+  height: auto;
   display: block;
   object-fit: contain;
   flex-shrink: 0;
-  filter: drop-shadow(0 0 8px rgba(0, 212, 250, 0.22));
-  transition: height 0.2s ease;
+  transition: width var(--cudx-transition-fast, 150ms) ease;
 }
 
 .sidebar-logo-img.is-collapsed {
-  height: 16px;
+  width: 32px;
+  height: 32px;
 }
 
 .sidebar-logo-subtitle {
   color: #e2f1ff;
-  font-weight: 600;
-  font-size: 13.5px;
-  letter-spacing: 0.05em;
+  font-weight: 500;
+  font-size: 14px;
+  letter-spacing: 0.04em;
   white-space: nowrap;
-  padding-left: 8px;
-  border-left: 1px solid rgba(185, 205, 230, 0.25);
   line-height: 1;
 }
 
@@ -167,9 +171,34 @@ function handleMenuSelect(index: string) {
   border-right: none !important;
 }
 
+.sidebar-menu :deep(.el-menu-item) {
+  position: relative;
+  transition: background-color var(--cudx-transition-fast, 150ms) ease, color var(--cudx-transition-fast, 150ms) ease;
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active) {
+  background-color: var(--cudx-sidebar-active-bg) !important;
+  font-weight: 500;
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active::before) {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background-color: var(--cudx-sidebar-active);
+}
+
 .sidebar-menu :deep(.el-sub-menu .el-menu-item) {
   background-color: var(--cudx-sidebar-sub-bg) !important;
   min-width: 0;
+}
+
+.sidebar-menu :deep(.el-sub-menu .el-menu-item.is-active) {
+  background-color: var(--cudx-sidebar-active-bg) !important;
 }
 
 .sidebar-menu :deep(.el-sub-menu .el-menu-item:hover) {

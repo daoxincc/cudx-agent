@@ -57,14 +57,14 @@ const slots = useSlots()
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   overflow: hidden;
   background: var(--cudx-bg-surface);
-  border-radius: 6px;
+  border-radius: var(--cudx-radius-card, 10px);
   box-shadow: var(--cudx-shadow-sm);
-  border: 1px solid var(--cudx-border-lighter);
+  border: 1px solid var(--cudx-border-color);
   box-sizing: border-box;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  transition: background-color var(--cudx-transition-fast, 150ms) ease, border-color var(--cudx-transition-fast, 150ms) ease;
 }
 
 .cudx-page.is-plain {
@@ -96,17 +96,17 @@ const slots = useSlots()
 
 .cudx-page__title {
   margin: 0;
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.35;
-  color: var(--cudx-text-primary);
+  line-height: 32px;
+  color: var(--cudx-text-heading);
 }
 
 .cudx-page__subtitle {
   margin-top: 4px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--cudx-text-muted);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--cudx-text-secondary);
 }
 
 .cudx-page__actions {
@@ -115,5 +115,14 @@ const slots = useSlots()
   gap: 8px;
   flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .cudx-page {
+    margin: 8px;
+    height: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    padding: 16px;
+  }
 }
 </style>

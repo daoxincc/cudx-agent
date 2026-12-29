@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type InputInstance } from 'element-plus'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictRadio from '@/components/BizDictRadio.vue'
 import BizI18nLabelsInput from '@/components/BizI18nLabelsInput.vue'
@@ -27,6 +27,8 @@ const editingId = ref('')
 const currentType = ref<DictTypeItem | null>(null)
 const submitting = ref(false)
 const formRef = ref<FormInstance | null>(null)
+const labelInputRef = ref<InputInstance | null>(null)
+const initialSnapshot = ref('')
 
 const form = reactive<DictItemSavePayload>({
   itemLabel: '',
@@ -39,6 +41,50 @@ const form = reactive<DictItemSavePayload>({
   status: 'ACTIVE',
   remark: ''
 })
+
+function buildSnapshot(): string {
+  return JSON.stringify({
+    itemLabel: form.itemLabel,
+    i18nLabels: form.i18nLabels,
+    itemValue: form.itemValue,
+    tagType: form.tagType,
+    cssClass: form.cssClass,
+    isDefault: form.isDefault,
+    sortOrder: form.sortOrder,
+    status: form.status,
+    remark: form.remark
+  })
+}
+
+function isDirty(): boolean {
+  return buildSnapshot() !== initialSnapshot.value
+}
+
+async function confirmDiscardIfDirty(done: () => void) {
+  if (submitting.value) return
+  if (!isDirty()) {
+    done()
+    return
+  }
+  try {
+    await ElMessageBox.confirm('当前表单有未保存的修改，放弃后内容将丢失。', '放弃未保存的修改？', {
+      type: 'warning',
+      confirmButtonText: '放弃修改',
+      cancelButtonText: '继续编辑',
+      confirmButtonClass: 'el-button--danger',
+      autofocus: false
+    })
+    done()
+  } catch {
+    // 用户选择继续编辑
+  }
+}
+
+function requestClose() {
+  void confirmDiscardIfDirty(() => {
+    visible.value = false
+  })
+}
 
 function parseI18nLabels(raw?: Record<string, string> | string | null): Record<string, string> {
   if (!raw) return {}
@@ -98,8 +144,12 @@ function openCreate(dictType: DictTypeItem, nextSort = 10) {
     status: 'ACTIVE',
     remark: ''
   })
+  initialSnapshot.value = buildSnapshot()
   visible.value = true
-  void nextTick(() => formRef.value?.clearValidate())
+  void nextTick(() => {
+    formRef.value?.clearValidate()
+    labelInputRef.value?.focus()
+  })
 }
 
 function openEdit(dictType: DictTypeItem, row: DictItemEntity) {
@@ -117,8 +167,12 @@ function openEdit(dictType: DictTypeItem, row: DictItemEntity) {
     status: row.status || 'ACTIVE',
     remark: row.remark || ''
   })
+  initialSnapshot.value = buildSnapshot()
   visible.value = true
-  void nextTick(() => formRef.value?.clearValidate())
+  void nextTick(() => {
+    formRef.value?.clearValidate()
+    labelInputRef.value?.focus()
+  })
 }
 
 async function handleSubmit() {
@@ -130,14 +184,13 @@ async function handleSubmit() {
   try {
     if (isEdit.value) {
       await dictApi.updateItem(editingId.value, { ...form })
-      // 字典项更新成功
-      ElMessage.success(t('system.dict.updateItemSuccess'))
+      ElMessage.success(`已保存字典项「${form.itemLabel}」`)
     } else {
       await dictApi.createItem(currentType.value.dictCode, { ...form })
-      // 字典项新增成功
-      ElMessage.success(t('system.dict.createItemSuccess'))
+      ElMessage.success(`已新增字典项「${form.itemLabel}」`)
     }
     dictStore.invalidate(currentType.value.dictCode)
+    initialSnapshot.value = buildSnapshot()
     visible.value = false
     emit('submitted', currentType.value.dictCode)
   } catch (e: any) {
@@ -157,8 +210,9 @@ defineExpose({ openCreate, openEdit })
     v-model="visible"
     :title="isEdit ? t('system.dict.editItemTitle') : t('system.dict.createItemTitle')"
     width="520px"
+    :before-close="confirmDiscardIfDirty"
   >
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="115px">
+    <el-form ref="formRef" :model="form" :rules="rules" label-width="115px" scroll-to-error>
       <!-- 所属字典 -->
       <el-form-item :label="t('system.dict.belongDict')">
         <el-input
@@ -169,7 +223,7 @@ defineExpose({ openCreate, openEdit })
       <!-- 字典标签 -->
       <el-form-item :label="t('system.dict.itemLabel')" prop="itemLabel">
         <!-- 前端展示名称，例如：启用 -->
-        <el-input v-model="form.itemLabel" :placeholder="t('system.dict.itemLabelPlaceholder')" />
+        <el-input ref="labelInputRef" v-model="form.itemLabel" :placeholder="t('system.dict.itemLabelPlaceholder')" />
       </el-form-item>
       <BizI18nLabelsInput v-model="form.i18nLabels" />
       <!-- 字典键值 -->
@@ -226,9 +280,11 @@ defineExpose({ openCreate, openEdit })
     </el-form>
     <template #footer>
       <!-- 取消 -->
-      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
+      <el-button :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</el-button>
       <!-- 保存 -->
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('common.save') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">
+        {{ submitting ? '保存中' : t('common.save') }}
+      </el-button>
     </template>
   </CudxDialog>
 </template>

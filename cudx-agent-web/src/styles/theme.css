@@ -8,26 +8,67 @@
 :root {
   color-scheme: light;
 
-  /* 字体栈 */
+  /* 字体栈（中文优先微软雅黑 / 苹方，英文随系统，代码与 ID 使用等宽字体） */
+  --cudx-font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --cudx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+
+  /* 圆角与动效尺度（4px 基数；控件 6px、卡片 10px、弹窗 12px；悬停/选中 120-180ms） */
+  --cudx-radius-control: 6px;
+  --cudx-radius-card: 10px;
+  --cudx-radius-dialog: 12px;
+  --cudx-transition-fast: 150ms;
 
   /* 品牌主色带（源自 CUDX 图标蓝青渐变） */
   --cudx-brand-start: #0155f8;
   --cudx-brand-mid: #0275f6;
   --cudx-brand-end: #00d4fa;
-  --cudx-brand-gradient: linear-gradient(135deg, #0155f8 0%, #0284f6 54%, #00d4fa 100%);
-  --cudx-brand-gradient-hover: linear-gradient(135deg, #014ce0 0%, #0275f6 52%, #00c4eb 100%);
-  --cudx-brand-shadow: 0 10px 24px -6px rgba(2, 117, 246, 0.45), 0 4px 10px -2px rgba(1, 85, 248, 0.16);
-  --cudx-brand-shadow-hover: 0 14px 28px -6px rgba(2, 117, 246, 0.56), 0 6px 14px -2px rgba(0, 212, 250, 0.22);
+  --cudx-brand-gradient: linear-gradient(135deg, #0155f8 0%, #0275f6 54%, #00d4fa 100%);
+  --cudx-brand-gradient-hover: linear-gradient(135deg, #014ce0 0%, #015cd1 52%, #00c4eb 100%);
+  --cudx-brand-shadow: 0 10px 24px -6px rgba(1, 92, 209, 0.38), 0 4px 10px -2px rgba(1, 85, 248, 0.14);
+  --cudx-brand-shadow-hover: 0 14px 28px -6px rgba(1, 92, 209, 0.48), 0 6px 14px -2px rgba(0, 212, 250, 0.18);
 
-  /* Element Plus 亮色主色覆盖（统一为 CUDX 科技蓝系） */
-  --el-color-primary: #0275f6;
-  --el-color-primary-light-3: #3b9eff;
-  --el-color-primary-light-5: #6bb8ff;
-  --el-color-primary-light-7: #a3d4ff;
-  --el-color-primary-light-8: #c4e4ff;
-  --el-color-primary-light-9: #eaf5ff;
-  --el-color-primary-dark-2: #015cd1;
+  /* 交互蓝与焦点环（亮色实心主按钮 / 链接 / 键盘焦点环，与纯白对比度约 6.08:1） */
+  --cudx-interactive-primary: #015cd1;
+  --cudx-interactive-hover: #014bb0;
+  --cudx-primary-pressed: #003d93;
+  --cudx-primary-on-fill: #ffffff;
+  --cudx-danger-on-fill: #ffffff;
+  --cudx-focus-ring: #015cd1;
+
+  /* Element Plus 亮色全局基础变量（严格对齐 CUDX 视觉规范 v1.2 第 8 节） */
+  --el-font-family: var(--cudx-font-sans);
+  --el-font-size-base: 14px;
+  --el-color-primary: #015cd1;
+  --el-color-primary-light-3: #3b82e0;
+  --el-color-primary-light-5: #6ba3eb;
+  --el-color-primary-light-7: #a3c7f5;
+  --el-color-primary-light-8: #c4dcf9;
+  --el-color-primary-light-9: #eaf3ff;
+  --el-color-primary-dark-2: #014bb0;
+
+  --el-color-success: #15803d;
+  --el-color-warning: #b45309;
+  --el-color-danger: #dc2626;
+  --el-color-error: #dc2626;
+  --el-color-info: #485b75;
+
+  --el-bg-color-page: #f2f6fb;
+  --el-bg-color: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-fill-color-light: #f6faff;
+  --el-disabled-bg-color: #edf3fa;
+  --el-overlay-color-lighter: rgba(11, 25, 46, 0.42);
+
+  --el-text-color-primary: #0c1a2e;
+  --el-text-color-regular: #304159;
+  --el-text-color-secondary: #485b75;
+  --el-border-color: #dce6f2;
+  --el-border-color-lighter: #ebf1f8;
+
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-dialog-border-radius: 12px;
 
   /* 表面层级 */
   --cudx-bg-canvas: #f2f6fb;
@@ -38,13 +79,14 @@
   --cudx-bg-hover: #eef6ff;
   --cudx-bg-code: #f5f9ff;
 
-  /* 侧边栏（亮色模式下采用深海科技蓝侧栏，衬托蓝青渐变品牌标识） */
+  /* 侧边栏（深海蓝 #0B192E + 亮青 #00D4FA 当前项指示，对比度约 9.89:1） */
   --cudx-sidebar-bg: #0b192e;
   --cudx-sidebar-header-bg: #081325;
   --cudx-sidebar-sub-bg: #071222;
   --cudx-sidebar-sub-hover: #102542;
   --cudx-sidebar-text: #b9cde6;
-  --cudx-sidebar-active: #18c8ff;
+  --cudx-sidebar-active: #00d4fa;
+  --cudx-sidebar-active-bg: rgba(0, 212, 250, 0.12);
   --cudx-sidebar-border: #132845;
 
   /* 边框 */
@@ -122,8 +164,17 @@ html.dark {
   --cudx-sidebar-sub-bg: #050c18;
   --cudx-sidebar-sub-hover: #112440;
   --cudx-sidebar-text: #c2d4ea;
-  --cudx-sidebar-active: #18c8ff;
+  --cudx-sidebar-active: #00d4fa;
+  --cudx-sidebar-active-bg: rgba(0, 212, 250, 0.14);
   --cudx-sidebar-border: #162844;
+
+  /* 暗色交互蓝与焦点环（实心主按钮用亮蓝 #1A94FF 配深海蓝字 #0B192E） */
+  --cudx-interactive-primary: #1a94ff;
+  --cudx-interactive-hover: #4db0ff;
+  --cudx-primary-pressed: #38c0ff;
+  --cudx-primary-on-fill: #0b192e;
+  --cudx-danger-on-fill: #0b192e;
+  --cudx-focus-ring: #00d4fa;
 
   /* 边框 */
   --cudx-border-color: #1f324d;
@@ -180,6 +231,14 @@ html.dark {
   --el-color-primary-light-8: rgba(2, 132, 246, 0.24);
   --el-color-primary-light-9: rgba(2, 132, 246, 0.14);
   --el-color-primary-dark-2: #38c0ff;
+
+  --el-color-success: #86efac;
+  --el-color-warning: #fcd34d;
+  --el-color-danger: #fca5a5;
+  --el-color-error: #fca5a5;
+  --el-color-info: #c6d6ea;
+  --el-disabled-bg-color: #1a2d4a;
+  --el-overlay-color-lighter: rgba(3, 8, 16, 0.68);
 
   --el-bg-color: #0d182b;
   --el-bg-color-page: #07101f;
@@ -297,6 +356,85 @@ html.dark .vue-flow__controls-button:hover {
 html.dark .vue-flow__minimap {
   background-color: #0d182b;
   border: 1px solid #1f324d;
+}
+
+/* =========================================================================
+ * Element Plus 组件级亮暗主题变量映射（对齐视觉规范 v1.2 第 8.3 节）
+ * ========================================================================= */
+.el-button--primary:not(.is-link, .is-text, .is-plain, .is-disabled) {
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-border-color: var(--el-color-primary);
+  --el-button-text-color: var(--cudx-primary-on-fill);
+  --el-button-hover-bg-color: var(--cudx-interactive-hover);
+  --el-button-hover-border-color: var(--cudx-interactive-hover);
+  --el-button-hover-text-color: var(--cudx-primary-on-fill);
+  --el-button-active-bg-color: var(--cudx-primary-pressed);
+  --el-button-active-border-color: var(--cudx-primary-pressed);
+  --el-button-active-text-color: var(--cudx-primary-on-fill);
+}
+
+.el-button--danger:not(.is-link, .is-text, .is-plain, .is-disabled) {
+  --el-button-bg-color: var(--el-color-danger);
+  --el-button-border-color: var(--el-color-danger);
+  --el-button-text-color: var(--cudx-danger-on-fill);
+  --el-button-hover-text-color: var(--cudx-danger-on-fill);
+  --el-button-active-text-color: var(--cudx-danger-on-fill);
+}
+
+.el-table {
+  --el-table-header-bg-color: #f6faff;
+  --el-table-row-hover-bg-color: #eef6ff;
+  --el-table-current-row-bg-color: #eaf3ff;
+  --el-table-border-color: var(--el-border-color-lighter);
+}
+
+html.dark .el-table {
+  --el-table-header-bg-color: #13223b;
+  --el-table-row-hover-bg-color: #1f3557;
+  --el-table-current-row-bg-color: #153d63;
+  --el-table-border-color: #16243a;
+}
+
+.el-input,
+.el-textarea,
+.el-select {
+  --el-input-bg-color: var(--el-fill-color-blank);
+  --el-input-focus-border-color: var(--cudx-focus-ring);
+  --el-select-input-focus-border-color: var(--cudx-focus-ring);
+}
+
+.el-tag--success:not(.el-tag--dark) {
+  --el-tag-text-color: var(--cudx-success-text);
+  --el-tag-bg-color: var(--cudx-success-bg);
+  --el-tag-border-color: var(--cudx-success-border);
+}
+
+.el-tag--warning:not(.el-tag--dark) {
+  --el-tag-text-color: var(--cudx-warning-text);
+  --el-tag-bg-color: var(--cudx-warning-bg);
+  --el-tag-border-color: var(--cudx-warning-border);
+}
+
+.el-tag--danger:not(.el-tag--dark) {
+  --el-tag-text-color: var(--cudx-danger-text);
+  --el-tag-bg-color: var(--cudx-danger-bg);
+  --el-tag-border-color: var(--cudx-danger-border);
+}
+
+.el-dialog {
+  --el-dialog-bg-color: var(--el-bg-color-overlay);
+  --el-dialog-border-radius: var(--cudx-radius-dialog);
+}
+
+.el-drawer {
+  --el-drawer-bg-color: var(--el-bg-color-overlay);
+}
+
+.el-message-box {
+  --el-messagebox-title-color: var(--el-text-color-primary);
+  --el-messagebox-content-color: var(--el-text-color-regular);
+  border-radius: var(--cudx-radius-dialog);
+  max-width: calc(100vw - 24px);
 }
 
 /* 暗色模式 Markdown / 表格 / 代码微调 */

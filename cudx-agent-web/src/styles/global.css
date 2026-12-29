@@ -13,6 +13,10 @@ body,
   height: 100%;
   max-height: 100vh;
   overflow: hidden;
+  font-family: var(--cudx-font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--cudx-text-heading);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -22,8 +26,32 @@ body,
 }
 
 /* =========================================================================
- * CUDX Agent 全站表单与控件视觉统一基线
+ * CUDX Agent 视觉规范基线：焦点环、圆角、按钮字重与无障碍动效降级
  * ========================================================================= */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible,
+.el-button:focus-visible,
+.el-menu-item:focus-visible,
+.el-sub-menu__title:focus-visible,
+.el-tabs__item:focus-visible {
+  outline: 2px solid var(--cudx-focus-ring);
+  outline-offset: 2px;
+}
+
+/* 主按钮与实心操作按钮使用 500 字重，提高与普通正文的区分度 */
+.el-button--primary:not(.is-link):not(.is-text),
+.el-button--danger:not(.is-link):not(.is-text) {
+  font-weight: 500;
+}
+
+/* 弹窗、抽屉与卡片圆角及遮挡阴影 */
+.el-dialog {
+  border-radius: var(--cudx-radius-dialog, 12px);
+}
+
+.el-card {
+  border-radius: var(--cudx-radius-card, 10px);
+}
+
 /* 常规非行内表单内，下拉/级联/日期选择器默认撑满所在列宽，与输入框保持整齐右对齐 */
 .el-form:not(.el-form--inline) .el-select,
 .el-form:not(.el-form--inline) .el-cascader,
@@ -46,4 +74,16 @@ body,
 
 .cudx-drawer__footer .el-button + .el-button {
   margin-left: 0;
+}
+
+/* 尊重系统减少动态效果偏好：开启时直接呈现终态 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

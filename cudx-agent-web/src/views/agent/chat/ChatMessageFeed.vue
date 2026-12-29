@@ -228,16 +228,16 @@ function getThinkingTriggerLabel(item: ChatMessageItem): string {
 
 .thinking-trigger.is-thinking .thinking-dot,
 .thinking-trigger.is-start .thinking-dot {
-  background: #3b82f6;
+  background: var(--el-color-primary);
   animation: pulse 1.2s infinite;
 }
 
 .thinking-trigger.is-end .thinking-dot {
-  background: #10b981;
+  background: var(--cudx-success-text);
 }
 
 .thinking-trigger.is-error .thinking-dot {
-  background: #ef4444;
+  background: var(--cudx-danger-text);
 }
 
 .thinking-dot {
