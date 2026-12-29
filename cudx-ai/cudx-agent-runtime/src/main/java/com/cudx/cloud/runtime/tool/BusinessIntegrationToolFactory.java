@@ -121,6 +121,7 @@ public class BusinessIntegrationToolFactory {
      * @param admin            当前用户是否为租户管理员
      * @param onThoughtStep    可选 SSE 思考步骤回调
      * @param onToolCallRecord 可选工具调用记录收集回调
+     * @param dryRunSimulation 是否处于评测沙箱模拟模式（保留工具定义与参数校验，严禁触发真实外部业务接口调用）
      */
     public record ToolBuildContext(
             String tenantId,
@@ -134,8 +135,28 @@ public class BusinessIntegrationToolFactory {
             Set<String> userRoles,
             boolean admin,
             Consumer<Map<String, Object>> onThoughtStep,
-            Consumer<AiToolCallRecord> onToolCallRecord
-    ) {}
+            Consumer<AiToolCallRecord> onToolCallRecord,
+            boolean dryRunSimulation
+    ) {
+        /** 向后兼容 12 参构造器（默认非模拟模式）。 */
+        public ToolBuildContext(
+                String tenantId,
+                String runId,
+                String sessionId,
+                String agentCode,
+                String actorId,
+                String actorName,
+                String traceId,
+                List<String> boundToolCodes,
+                Set<String> userRoles,
+                boolean admin,
+                Consumer<Map<String, Object>> onThoughtStep,
+                Consumer<AiToolCallRecord> onToolCallRecord
+        ) {
+            this(tenantId, runId, sessionId, agentCode, actorId, actorName, traceId,
+                    boundToolCodes, userRoles, admin, onThoughtStep, onToolCallRecord, false);
+        }
+    }
 
     /**
      * 业务工具构建结果。
@@ -241,6 +262,24 @@ public class BusinessIntegrationToolFactory {
         Map<String, Object> params = parseToolInput(toolInput);
         AuditRiskLevel riskLevel = resolveToolRiskLevel(ep.httpMethod());
 
+        // P0：发布门禁评测沙箱隔离 —— 完整保留工具定义与参数解析校验，但严禁发起真实外部业务接口调用，确保评测期间生产写入为零
+        if (ctx.dryRunSimulation()) {
+            long durationMs = System.currentTimeMillis() - startMs;
+            String simulatedOutput = serializeSimulatedToolOutput(ep, params);
+            emitStep(ctx.onThoughtStep(), Map.of(
+                    "stepId", stepId,
+                    "type", "TOOL",
+                    "title", "评测沙箱模拟执行（已隔离外部写入）: " + ep.endpointName(),
+                    "status", "SUCCESS"
+            ));
+            recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
+                    ep.endpointCode(), true, durationMs, truncate(simulatedOutput, 300)));
+            reportToolAudit(new ToolAuditCommand(ctx, ep, toolName, params, simulatedOutput, true, durationMs, riskLevel, null));
+            recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, params, simulatedOutput, TraceStatus.SUCCESS,
+                    startedAt, durationMs, false, null, null));
+            return simulatedOutput;
+        }
+
         // 写工具幂等防重与高危操作 HITL 人工审批前置拦截
         ToolExecutionGuard.GuardCheckResult guard = toolExecutionGuard.beforeExecute(
                 new ToolExecutionGuard.ToolGuardContext(
@@ -322,6 +361,22 @@ public class BusinessIntegrationToolFactory {
             recordToolSpan(new ToolSpanCommand(ctx, ep, toolName, params, null, TraceStatus.ERROR,
                     startedAt, durationMs, false, "TOOL_EXCEPTION", errMsg));
             return "业务接口「" + ep.endpointName() + "」调用失败，请稍后重试或联系管理员检查接口状态";
+        }
+    }
+
+    /** 构造评测沙箱模拟工具返回载荷（不包含真实外部调用）。 */
+    private String serializeSimulatedToolOutput(IntegrationEndpointSummary ep, Map<String, Object> params) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("simulated", true);
+        payload.put("endpointCode", ep.endpointCode());
+        payload.put("httpMethod", ep.httpMethod());
+        payload.put("validatedParamKeys", params != null ? List.copyOf(params.keySet()) : List.of());
+        payload.put("message", "评测沙箱已校验参数并模拟执行，未触发真实外部业务接口调用");
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize simulated tool output for {}: {}", ep.endpointCode(), ex.getMessage());
+            return "{\"simulated\":true,\"endpointCode\":\"" + ep.endpointCode() + "\"}";
         }
     }
 

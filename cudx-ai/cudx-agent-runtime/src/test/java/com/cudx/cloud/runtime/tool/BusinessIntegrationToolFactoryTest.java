@@ -21,7 +21,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -86,5 +89,31 @@ class BusinessIntegrationToolFactoryTest {
         assertTrue(factory.isRoleAuthorized(ep, grants, Set.of("FINANCE_LEAD"), false));
         assertFalse(factory.isRoleAuthorized(ep, null, Set.of("FINANCE_LEAD"), false));
         assertTrue(factory.isRoleAuthorized(ep, null, Set.of(), true));
+    }
+
+    @Test
+    @DisplayName("P0：评测沙箱模拟模式（dryRunSimulation=true）保留工具定义与参数校验且确保真实外部写入为零")
+    void dryRunSimulation_preservesToolSchemaAndParamsButProducesZeroExternalWrites() {
+        BusinessIntegrationToolFactory factory = new BusinessIntegrationToolFactory(
+                integrationClient, agentAppInternalClient, auditReporter, new ObjectMapper());
+        IntegrationEndpointSummary writeEp = new IntegrationEndpointSummary(
+                UUID.randomUUID(), UUID.randomUUID(), "erp", "ERP", "erp.order.modify", "修改订单",
+                IntegrationProtocol.REST, "POST", "/orders/modify", "修改销售订单金额", List.of("orderNo", "amount"));
+        when(integrationClient.listEnabledEndpoints("tenant-eval")).thenReturn(R.ok(List.of(writeEp)));
+        when(agentAppInternalClient.listAssetGrantMap("TOOL", "tenant-eval"))
+                .thenReturn(R.ok(Map.of("erp.order.modify", List.of("ORDER_OPERATOR"))));
+
+        BusinessIntegrationToolFactory.ToolBuildContext evalCtx = new BusinessIntegrationToolFactory.ToolBuildContext(
+                "tenant-eval", "run-eval-1", "bundle-1", "order-agent", "eval-gate", "eval-gate", "trace-eval-1",
+                List.of("erp.order.modify"), Set.of("ORDER_OPERATOR"), false, null, null, true);
+
+        BusinessIntegrationToolFactory.ToolBuildResult result = factory.buildTools(evalCtx);
+        assertEquals(1, result.callbacks().size(), "评测沙箱仍应完整保留工具定义与参数 Schema");
+        String output = result.callbacks().get(0).call("{\"orderNo\":\"SO-999\",\"amount\":1280}");
+        assertTrue(output.contains("\"simulated\":true"));
+        assertTrue(output.contains("\"erp.order.modify\""));
+        assertTrue(output.contains("\"orderNo\""));
+        assertTrue(output.contains("\"amount\""));
+        verify(integrationClient, never()).invoke(any());
     }
 }

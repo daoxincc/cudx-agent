@@ -234,9 +234,11 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         if (enableTools && modelCfg.supportsToolCalling() && !plan.toolCodes().isEmpty()) {
             Set<String> userRoles = userCtx != null && userCtx.roles() != null ? userCtx.roles() : Set.of();
             boolean isAdmin = userCtx != null && userCtx.admin();
+            // P0：发布门禁评测（EVAL_GATE）强制开启工具沙箱模拟模式，保留工具定义与参数校验但零外部写入
+            boolean dryRunSimulation = "EVAL_GATE".equalsIgnoreCase(callerModule);
             bizTools = businessToolFactory.buildTools(new BusinessIntegrationToolFactory.ToolBuildContext(
                     tenantId, runId, refId, plan.agentCode(), actorId, actorName, traceId,
-                    plan.toolCodes(), userRoles, isAdmin, null, toolCalls::add));
+                    plan.toolCodes(), userRoles, isAdmin, null, toolCalls::add, dryRunSimulation));
         }
 
         String finalSystemPrompt = buildFinalSystemPrompt(plan, bizTools.endpoints(), Boolean.TRUE.equals(req.outputJson()));

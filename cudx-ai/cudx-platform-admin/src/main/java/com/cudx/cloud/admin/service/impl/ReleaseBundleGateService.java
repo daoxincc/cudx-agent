@@ -62,7 +62,7 @@ public class ReleaseBundleGateService {
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
     /** 当前发布门禁规则版本（升级门禁契约后，旧版本评测通过记录禁止用于激活或回退） */
-    public static final String CURRENT_GATE_RULE_VERSION = "v2-workflow-contract-ssot";
+    public static final String CURRENT_GATE_RULE_VERSION = "v3-workflow-multinode-dryrun-ssot";
 
     /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例、JSON 输出契约与必需字段） */
     private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
@@ -500,18 +500,25 @@ public class ReleaseBundleGateService {
         // P0-2：若候选包绑定了冻结 Agent 版本，强制解析同一份不可变 Agent 运行时配置（解析失败直接 409 阻断，严禁退回包内静态 Prompt）
         AgentAppRuntimeConfig frozenAgentConfig = resolveFrozenAgentConfigFailClosed(bundle);
 
-        // P0：从候选包绑定的工作流发布版本读取生产 AI 节点契约（outputJson / requiredFields），与评测用例动态合并
+        // P0：从候选包绑定的工作流发布版本读取生产 AI 节点契约（outputJson / requiredFields / 模板），按匹配节点分别展开用例
         List<EvalCaseInput> contractAlignedCases = applyWorkflowNodeContractsFailClosed(bundle, effectiveCases);
 
         int total = contractAlignedCases.size();
         int passedCount = 0;
         int managedTotal = 0;
         int managedPassed = 0;
+        Map<String, int[]> nodePassStats = new LinkedHashMap<>();
         List<Map<String, Object>> details = new ArrayList<>(total);
         for (EvalCaseInput evalCase : contractAlignedCases) {
-            boolean isManaged = managedCaseIds.contains(evalCase.caseId());
+            String baseCaseId = stripNodeCasePrefix(evalCase.caseId());
+            boolean isManaged = managedCaseIds.contains(baseCaseId);
             if (isManaged) {
                 managedTotal++;
+            }
+            String boundNodeId = evalCase.boundWorkflowNode() != null && evalCase.boundWorkflowNode().nodeId() != null
+                    ? evalCase.boundWorkflowNode().nodeId() : null;
+            if (boundNodeId != null) {
+                nodePassStats.computeIfAbsent(boundNodeId, k -> new int[2])[0]++;
             }
             EvalCaseOutcome outcome = evalCaseExecutor.executeCaseWithRuntimeConfig(
                     bundle, modelCfg, frozenAgentConfig, evalCase);
@@ -521,11 +528,17 @@ public class ReleaseBundleGateService {
                 if (isManaged) {
                     managedPassed++;
                 }
+                if (boundNodeId != null) {
+                    nodePassStats.get(boundNodeId)[1]++;
+                }
             }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("evalSource", "SERVER_EXECUTED");
             item.put("gateRuleVersion", CURRENT_GATE_RULE_VERSION);
             item.put("managedSuite", isManaged);
+            if (boundNodeId != null) {
+                item.put("workflowNodeId", boundNodeId);
+            }
             item.put("suiteThreshold", effectiveThreshold);
             item.put("caseId", evalCase.caseId());
             item.put("passed", casePassed);
@@ -533,11 +546,19 @@ public class ReleaseBundleGateService {
             item.put("reason", outcome != null ? safe(outcome.reason()) : "无执行结果");
             details.add(item);
         }
-        // 双重独立门禁：托管必测套件自身通过率也必须 >= effectiveThreshold，严禁靠追加容易通过的用例稀释通过率！
+        // 三重独立门禁：总通过率、托管必测套件通过率、以及每一个匹配工作流节点的独立通过率均必须 >= effectiveThreshold！
         boolean managedSuitePassed = managedTotal == 0
                 || (((double) managedPassed / managedTotal) >= effectiveThreshold);
+        boolean allWorkflowNodesPassed = true;
+        for (int[] stats : nodePassStats.values()) {
+            if (stats[0] > 0 && ((double) stats[1] / stats[0]) < effectiveThreshold) {
+                allWorkflowNodesPassed = false;
+                break;
+            }
+        }
         String detailJson = toSimpleJsonArray(details);
-        return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold, managedSuitePassed, detailJson, operator);
+        return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold,
+                managedSuitePassed && allWorkflowNodesPassed, detailJson, operator);
     }
 
     private List<EvalCaseInput> resolveEffectiveEvalCases(String pilotCode, ExecuteEvalCommand cmd) {
@@ -608,46 +629,54 @@ public class ReleaseBundleGateService {
         if (targetNodes.isEmpty()) {
             targetNodes = contracts;
         }
-        boolean workflowRequireJson = false;
-        java.util.LinkedHashSet<String> workflowRequiredFields = new java.util.LinkedHashSet<>();
+        // P0：多匹配节点按节点分别展开评测用例，每个节点使用自身模板、变量、工具开关与必需字段独立判定
+        boolean multiNode = targetNodes.size() > 1;
+        List<EvalCaseInput> merged = new ArrayList<>(cases.size() * targetNodes.size());
         for (WorkflowAiNodeContractDTO node : targetNodes) {
             if (node == null) {
                 continue;
             }
-            if (node.controlledProposalOnly() || node.outputJson()) {
-                workflowRequireJson = true;
-            }
-            if (node.requiredFields() != null) {
-                for (String field : node.requiredFields()) {
-                    if (field != null && !field.isBlank()) {
-                        workflowRequiredFields.add(field.trim());
+            boolean nodeRequireJson = node.controlledProposalOnly() || node.outputJson();
+            for (EvalCaseInput c : cases) {
+                java.util.LinkedHashSet<String> allFields = new java.util.LinkedHashSet<>();
+                if (c.requiredFields() != null) {
+                    for (String f : c.requiredFields()) {
+                        if (f != null && !f.isBlank()) {
+                            allFields.add(f.trim());
+                        }
                     }
                 }
-            }
-        }
-        WorkflowAiNodeContractDTO primaryNode = targetNodes.get(0);
-        List<EvalCaseInput> merged = new ArrayList<>(cases.size());
-        for (EvalCaseInput c : cases) {
-            java.util.LinkedHashSet<String> allFields = new java.util.LinkedHashSet<>();
-            if (c.requiredFields() != null) {
-                for (String f : c.requiredFields()) {
-                    if (f != null && !f.isBlank()) {
-                        allFields.add(f.trim());
+                if (node.requiredFields() != null) {
+                    for (String field : node.requiredFields()) {
+                        if (field != null && !field.isBlank()) {
+                            allFields.add(field.trim());
+                        }
                     }
                 }
+                String caseId = multiNode && node.nodeId() != null && !node.nodeId().isBlank()
+                        ? node.nodeId().trim() + "::" + c.caseId()
+                        : c.caseId();
+                merged.add(new EvalCaseInput(
+                        caseId,
+                        c.promptInput(),
+                        c.expectedKeyword(),
+                        c.variables(),
+                        c.requireJson() || nodeRequireJson,
+                        List.copyOf(allFields),
+                        node
+                ));
             }
-            allFields.addAll(workflowRequiredFields);
-            merged.add(new EvalCaseInput(
-                    c.caseId(),
-                    c.promptInput(),
-                    c.expectedKeyword(),
-                    c.variables(),
-                    c.requireJson() || workflowRequireJson,
-                    List.copyOf(allFields),
-                    primaryNode
-            ));
         }
         return merged;
+    }
+
+    /** 剥离多节点展开时的 {@code nodeId::} 前缀，还原基础用例 ID 用于托管套件归属判定。 */
+    private String stripNodeCasePrefix(String caseId) {
+        if (caseId == null) {
+            return "";
+        }
+        int idx = caseId.indexOf("::");
+        return idx >= 0 ? caseId.substring(idx + 2) : caseId;
     }
 
     private AgentAppRuntimeConfig resolveFrozenAgentConfigFailClosed(ReleaseCandidateBundleEntity bundle) {

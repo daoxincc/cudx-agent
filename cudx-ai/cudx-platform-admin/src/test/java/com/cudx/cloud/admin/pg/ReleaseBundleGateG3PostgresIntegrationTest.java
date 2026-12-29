@@ -749,7 +749,64 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                 () -> parityGate.rollbackToBundle(TENANT, parityBundle.getId(), "admin")).getCode(),
                 "旧版门禁评测通过记录禁止用于回退");
 
-        // 5. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
+        // 5. P0 多匹配工作流节点按节点分别评测：Node-1 通过但 Node-2 因自身模板缺失 expectedVersion 失败 -> 必须阻断激活
+        WorkflowAiNodeContractDTO multiNode1 = new WorkflowAiNodeContractDTO(
+                "ai-node-1", "提案初审节点", agentId, "order-change-agent",
+                true, true, false,
+                List.of("actionCode", "bizObjectId", "status", "expectedVersion"),
+                "NODE1::{{input}}", Map.of("nodeTag", "N1"));
+        WorkflowAiNodeContractDTO multiNode2 = new WorkflowAiNodeContractDTO(
+                "ai-node-2", "提案复核节点", agentId, "order-change-agent",
+                true, true, false,
+                List.of("actionCode", "bizObjectId", "status", "expectedVersion"),
+                "NODE2::{{input}}", Map.of("nodeTag", "N2"));
+        java.util.concurrent.atomic.AtomicBoolean fixNode2Output = new java.util.concurrent.atomic.AtomicBoolean(false);
+        AiExecutionClient multiNodeRuntimeClient = req -> {
+            boolean isNode2 = req.userPrompt() != null && req.userPrompt().startsWith("NODE2::");
+            if (isNode2 && !fixNode2Output.get()) {
+                return R.ok(new AiInvokeResponse(
+                        "run-n2-bad", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                        "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-4002\",\"status\":\"APPROVED_OK\"}",
+                        Map.of("actionCode", "erp.order.modify", "bizObjectId", "SO-4002", "status", "APPROVED_OK"),
+                        List.of(), List.of(), 80L, 40L, 0L, 120L, BigDecimal.ZERO, 90L,
+                        agentId, "order-change-agent", agentVerId));
+            }
+            return R.ok(new AiInvokeResponse(
+                    "run-ok", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                    "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-4002\",\"status\":\"APPROVED_OK\",\"expectedVersion\":9}",
+                    Map.of("actionCode", "erp.order.modify", "bizObjectId", "SO-4002", "status", "APPROVED_OK", "expectedVersion", 9),
+                    List.of(), List.of(), 80L, 40L, 0L, 120L, BigDecimal.ZERO, 90L,
+                    agentId, "order-change-agent", agentVerId));
+        };
+        ReleaseBundleGateService multiNodeGate = new ReleaseBundleGateService(
+                definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper,
+                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), multiNodeRuntimeClient), MASTER_KEY);
+        multiNodeGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(multiNode1, multiNode2)));
+        ReleaseCandidateBundleEntity multiBundle = multiNodeGate.createCandidateBundle(
+                new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "pilot_order_change", agentId, agentVerId, wfDefId, 3,
+                        modelId, "多节点提示词", "contract-multi"),
+                "admin");
+        EvalRunEntity multiFailEval = multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+        assertEquals(6, multiFailEval.getTotalCases(), "2 个匹配节点 × 3 条必测用例必须分别全部执行");
+        assertEquals(3, multiFailEval.getPassedCases());
+        assertFalse(multiFailEval.getPassed(), "第 2 个节点未通过时整体门禁必须判失败");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> multiNodeGate.activateBundle(TENANT, multiBundle.getId(), true, "admin")).getCode(),
+                "多节点中存在失败节点时禁止激活");
+
+        fixNode2Output.set(true);
+        EvalRunEntity multiPassEval = multiNodeGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+        assertEquals(6, multiPassEval.getTotalCases());
+        assertEquals(6, multiPassEval.getPassedCases());
+        assertTrue(multiPassEval.getPassed());
+        assertEquals(ReleaseBundleGateService.STATUS_ACTIVE,
+                multiNodeGate.activateBundle(TENANT, multiBundle.getId(), true, "admin").getStatus());
+
+        // 6. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
         runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> {
             throw new IllegalStateException("workflow service unavailable");
         });
