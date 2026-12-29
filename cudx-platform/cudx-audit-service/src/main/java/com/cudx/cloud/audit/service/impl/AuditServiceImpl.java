@@ -19,6 +19,7 @@ import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditAlertStatus;
+import com.cudx.cloud.audit.enums.AuditErrorCode;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditDataChangeMapper;
@@ -131,7 +132,8 @@ public class AuditServiceImpl implements AuditService {
     @Transactional(rollbackFor = Exception.class)
     public UUID recordDataChange(DataChangeAuditRequest request) {
         if (request == null || !hasText(request.bizModule()) || !hasText(request.bizTable()) || request.action() == null) {
-            throw BusinessException.badRequest("数据变更审计缺少必填字段（bizModule / bizTable / action）");
+            // 数据变更审计缺少必填字段（bizModule / bizTable / action）
+            throw BusinessException.of(AuditErrorCode.DATA_CHANGE_REQUIRED_FIELDS);
         }
 
         Map<String, Object> beforeMap = AuditSanitizer.sanitizeMap(request.beforeData());
@@ -174,7 +176,8 @@ public class AuditServiceImpl implements AuditService {
     @Transactional(rollbackFor = Exception.class)
     public UUID recordAgentEvent(AgentAuditEventRequest request) {
         if (request == null || !hasText(request.stepType())) {
-            throw BusinessException.badRequest("Agent 审计事件缺少必填字段（stepType）");
+            // Agent 审计事件缺少必填字段（stepType）
+            throw BusinessException.of(AuditErrorCode.AGENT_EVENT_REQUIRED_FIELDS);
         }
 
         String toolArgsJson = toJson(AuditSanitizer.sanitizeMap(request.toolArgs()));
@@ -257,7 +260,8 @@ public class AuditServiceImpl implements AuditService {
     @Override
     public List<AgentTraceView> getSessionTimeline(String sessionId) {
         if (!hasText(sessionId)) {
-            throw BusinessException.badRequest("sessionId 不能为空");
+            // sessionId 不能为空
+            throw BusinessException.of(AuditErrorCode.SESSION_ID_REQUIRED);
         }
         UserContext user = UserContextHolder.requireUser();
         String tenantId = resolveTenantId(user);
@@ -446,7 +450,8 @@ public class AuditServiceImpl implements AuditService {
     @Transactional(rollbackFor = Exception.class)
     public UUID recordLoginEvent(LoginAuditEventRequest request) {
         if (request == null) {
-            throw BusinessException.badRequest("登录审计事件请求不能为空");
+            // 登录审计事件请求不能为空
+            throw BusinessException.of(AuditErrorCode.LOGIN_EVENT_REQUIRED);
         }
         UserAgentParser.ClientInfo clientInfo = UserAgentParser.parse(request.userAgent());
         AuditLoginLogEntity entity = new AuditLoginLogEntity();

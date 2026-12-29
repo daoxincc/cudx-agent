@@ -7,6 +7,7 @@ import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditAlertStatus;
+import com.cudx.cloud.audit.enums.AuditErrorCode;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
@@ -138,11 +139,13 @@ public class AuditAlertSupport {
     public AuditAlertEntity handleAlert(UUID alertId, String status, String comment, String handledBy) {
         AuditAlertEntity alert = alertMapper.selectById(alertId);
         if (alert == null) {
-            throw BusinessException.notFound("告警记录不存在");
+            // 告警记录不存在
+            throw BusinessException.of(AuditErrorCode.ALERT_NOT_FOUND);
         }
         String normalized = defaultIfBlank(status, AuditAlertStatus.ACKNOWLEDGED.name()).toUpperCase(Locale.ROOT);
         if (!AuditAlertStatus.isValidHandleTarget(normalized)) {
-            throw BusinessException.badRequest("无效的告警处理状态：" + status);
+            // 无效的告警处理状态：{0}
+            throw BusinessException.of(AuditErrorCode.ALERT_INVALID_STATUS, status);
         }
         alert.setStatus(normalized);
         alert.setHandledBy(defaultIfBlank(handledBy, BuiltInRoleConstants.USERNAME_ADMIN));
