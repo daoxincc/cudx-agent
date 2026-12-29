@@ -31,6 +31,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -59,6 +61,8 @@ public class ReleaseBundleGateService {
     public static final double MIN_GATE_THRESHOLD = 0.9;
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
+    /** 当前发布门禁规则版本（升级门禁契约后，旧版本评测通过记录禁止用于激活或回退） */
+    public static final String CURRENT_GATE_RULE_VERSION = "v2-workflow-contract-ssot";
 
     /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例、JSON 输出契约与必需字段） */
     private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
@@ -81,6 +85,7 @@ public class ReleaseBundleGateService {
     private final EvalCaseExecutor evalCaseExecutor;
     private final AgentAppService agentAppService;
     private final String secretMasterKey;
+    private final ObjectMapper jsonMapper = new ObjectMapper();
     private WorkflowInternalClient workflowInternalClient;
 
     /**
@@ -184,16 +189,29 @@ public class ReleaseBundleGateService {
             String expectedKeyword,
             Map<String, Object> variables,
             boolean requireJson,
-            List<String> requiredFields
+            List<String> requiredFields,
+            WorkflowAiNodeContractDTO boundWorkflowNode
     ) {
         /** 兼容 3 参数构造器。 */
         public EvalCaseInput(String caseId, String promptInput, String expectedKeyword) {
-            this(caseId, promptInput, expectedKeyword, Map.of(), false, List.of());
+            this(caseId, promptInput, expectedKeyword, Map.of(), false, List.of(), null);
         }
 
         /** 兼容 4 参数构造器。 */
         public EvalCaseInput(String caseId, String promptInput, String expectedKeyword, Map<String, Object> variables) {
-            this(caseId, promptInput, expectedKeyword, variables != null ? variables : Map.of(), false, List.of());
+            this(caseId, promptInput, expectedKeyword, variables != null ? variables : Map.of(), false, List.of(), null);
+        }
+
+        /** 兼容 6 参数构造器。 */
+        public EvalCaseInput(
+                String caseId,
+                String promptInput,
+                String expectedKeyword,
+                Map<String, Object> variables,
+                boolean requireJson,
+                List<String> requiredFields
+        ) {
+            this(caseId, promptInput, expectedKeyword, variables, requireJson, requiredFields, null);
         }
     }
 
@@ -506,6 +524,7 @@ public class ReleaseBundleGateService {
             }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("evalSource", "SERVER_EXECUTED");
+            item.put("gateRuleVersion", CURRENT_GATE_RULE_VERSION);
             item.put("managedSuite", isManaged);
             item.put("suiteThreshold", effectiveThreshold);
             item.put("caseId", evalCase.caseId());
@@ -606,9 +625,7 @@ public class ReleaseBundleGateService {
                 }
             }
         }
-        if (!workflowRequireJson && workflowRequiredFields.isEmpty()) {
-            return cases;
-        }
+        WorkflowAiNodeContractDTO primaryNode = targetNodes.get(0);
         List<EvalCaseInput> merged = new ArrayList<>(cases.size());
         for (EvalCaseInput c : cases) {
             java.util.LinkedHashSet<String> allFields = new java.util.LinkedHashSet<>();
@@ -626,7 +643,8 @@ public class ReleaseBundleGateService {
                     c.expectedKeyword(),
                     c.variables(),
                     c.requireJson() || workflowRequireJson,
-                    List.copyOf(allFields)
+                    List.copyOf(allFields),
+                    primaryNode
             ));
         }
         return merged;
@@ -762,9 +780,7 @@ public class ReleaseBundleGateService {
                 || !bundle.getBundleFingerprint().equals(passedEval.getBundleFingerprint())) {
             throw new BusinessException(409, "候选发布包未通过匹配的评测门禁，禁止激活生效");
         }
-        if (passedEval.getDetailJson() == null || !passedEval.getDetailJson().contains("\"SERVER_EXECUTED\"")) {
-            throw new BusinessException(409, "仅认可服务端真实模型评测执行器生成的门禁记录，禁止使用自报评测激活发布包");
-        }
+        verifyEvalRecordAuthenticityAndGateVersion(passedEval);
 
         // 2. 校验历史模型配置快照完整可加载
         ModelConfigSnapshotEntity snapshot = modelSnapshotMapper.selectById(bundle.getModelSnapshotId());
@@ -829,6 +845,38 @@ public class ReleaseBundleGateService {
     @Transactional(rollbackFor = Exception.class)
     public ReleaseCandidateBundleEntity rollbackToBundle(String tenantId, UUID targetBundleId, String operator) {
         return activateBundle(tenantId, targetBundleId, false, operator);
+    }
+
+    /**
+     * 结构化解析评测明细 JSONB，强校验每条记录均来自服务端真实评测执行器且门禁规则版本匹配当前基线
+     * （避免字符串子串匹配受 PostgreSQL JSONB 空格格式化影响，或被模型输出文本伪造绕过）。
+     */
+    private void verifyEvalRecordAuthenticityAndGateVersion(EvalRunEntity passedEval) {
+        if (passedEval.getDetailJson() == null || passedEval.getDetailJson().isBlank()) {
+            throw new BusinessException(409, "评测记录缺少服务端执行明细，禁止激活或回退");
+        }
+        try {
+            JsonNode root = jsonMapper.readTree(passedEval.getDetailJson());
+            if (!root.isArray() || root.isEmpty()) {
+                throw new BusinessException(409, "评测记录明细格式非法，禁止激活或回退");
+            }
+            for (JsonNode item : root) {
+                String source = item.path("evalSource").asText("");
+                if (!"SERVER_EXECUTED".equals(source)) {
+                    throw new BusinessException(409, "仅认可服务端真实模型评测执行器生成的门禁记录，禁止使用自报评测激活发布包");
+                }
+                String ruleVersion = item.path("gateRuleVersion").asText("");
+                if (!CURRENT_GATE_RULE_VERSION.equals(ruleVersion)) {
+                    throw new BusinessException(409,
+                            "历史评测记录的门禁规则版本已过期（当前=" + ruleVersion + "，要求="
+                                    + CURRENT_GATE_RULE_VERSION + "），请按最新工作流契约重新评测后再激活或回退");
+                }
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BusinessException(409, "评测记录明细解析失败，禁止激活或回退：" + ex.getMessage());
+        }
     }
 
     private ReleaseCandidateBundleEntity requireBundleLockedForTenant(UUID bundleId, String tenantId) {

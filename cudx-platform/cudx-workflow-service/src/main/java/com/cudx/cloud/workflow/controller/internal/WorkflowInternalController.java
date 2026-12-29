@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.controller.internal;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -82,64 +83,10 @@ public class WorkflowInternalController {
                 if (node == null || !WorkflowNodeType.AI_AGENT.name().equalsIgnoreCase(node.type())) {
                     continue;
                 }
-                Map<String, Object> cfg = node.safeConfig();
-                boolean controlledProposalOnly = Boolean.TRUE.equals(cfg.get("controlledProposalOnly"));
-                boolean outputJson = controlledProposalOnly || Boolean.TRUE.equals(cfg.get("outputJson"));
-                boolean enableTools = !controlledProposalOnly && !Boolean.FALSE.equals(cfg.get("enableTools"));
-                List<String> requiredFields = extractRequiredFields(cfg.get("requiredFields"));
-                contracts.add(new WorkflowAiNodeContractDTO(
-                        node.id(),
-                        node.label(),
-                        parseUuid(cfg.get("agentAppId")),
-                        asTrimmedString(cfg.get("agentAppCode")),
-                        controlledProposalOnly,
-                        outputJson,
-                        enableTools,
-                        requiredFields,
-                        asTrimmedString(cfg.get("inputTemplate"))
-                ));
+                contracts.add(WorkflowAiNodeRequestBuilder.fromNodeConfig(
+                        node.id(), node.label(), node.safeConfig()));
             }
         }
         return R.ok(contracts);
-    }
-
-    /** 从节点配置中提取去空白的必需字段列表。 */
-    private List<String> extractRequiredFields(Object raw) {
-        if (!(raw instanceof List<?> list) || list.isEmpty()) {
-            return List.of();
-        }
-        List<String> fields = new ArrayList<>();
-        for (Object item : list) {
-            if (item == null) {
-                continue;
-            }
-            String f = String.valueOf(item).trim();
-            if (!f.isEmpty() && !fields.contains(f)) {
-                fields.add(f);
-            }
-        }
-        return List.copyOf(fields);
-    }
-
-    /** 安全解析 UUID 字段，无效值返回 null。 */
-    private UUID parseUuid(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        String text = String.valueOf(raw).trim();
-        if (text.isEmpty()) {
-            return null;
-        }
-        try {
-            return UUID.fromString(text);
-        } catch (IllegalArgumentException ex) {
-            log.debug("Ignore invalid UUID '{}' in workflow AI node config", text);
-            return null;
-        }
-    }
-
-    /** 将对象安全转换为去首尾空白的字符串。 */
-    private String asTrimmedString(Object raw) {
-        return raw == null ? "" : String.valueOf(raw).trim();
     }
 }

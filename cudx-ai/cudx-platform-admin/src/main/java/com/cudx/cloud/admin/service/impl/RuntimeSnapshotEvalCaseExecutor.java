@@ -8,6 +8,8 @@ import com.cudx.cloud.api.runtime.client.AiExecutionClient;
 import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
 import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
 import com.cudx.cloud.api.runtime.enums.AiInvokeMode;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiOutputContractValidator;
 import com.cudx.cloud.common.api.R;
 import lombok.extern.slf4j.Slf4j;
@@ -208,13 +210,38 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                     evalCase.caseId(), false, "", "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
         }
         String rawInput = evalCase.promptInput() != null ? evalCase.promptInput() : "";
-        Map<String, Object> vars = new LinkedHashMap<>();
+        Map<String, Object> contextVars = new LinkedHashMap<>();
         if (evalCase.variables() != null && !evalCase.variables().isEmpty()) {
-            vars.putAll(evalCase.variables());
+            contextVars.putAll(evalCase.variables());
         }
         if (!rawInput.isBlank()) {
-            vars.putIfAbsent("input", rawInput);
+            contextVars.putIfAbsent("input", rawInput);
         }
+
+        // P0：当绑定工作流节点契约时，与生产 AiAgentNodeExecutor 共用 WorkflowAiNodeRequestBuilder（SSOT），
+        // 渲染节点 inputTemplate / variableTemplates、按节点配置决定 enableTools，且绝不额外追加 bundle.promptSnapshot
+        String effectiveSystemPrompt;
+        String effectiveUserPrompt;
+        Map<String, Object> effectiveVariables;
+        boolean effectiveEnableTools;
+        boolean effectiveOutputJson;
+        WorkflowAiNodeContractDTO boundNode = evalCase.boundWorkflowNode();
+        if (boundNode != null) {
+            WorkflowAiNodeRequestBuilder.BuiltNodeRequest built =
+                    WorkflowAiNodeRequestBuilder.buildFromNodeContract(boundNode, contextVars);
+            effectiveSystemPrompt = built.systemPrompt();
+            effectiveUserPrompt = built.userPrompt();
+            effectiveVariables = built.variables();
+            effectiveEnableTools = built.enableTools();
+            effectiveOutputJson = built.outputJson() || evalCase.requireJson();
+        } else {
+            effectiveSystemPrompt = bundle.getPromptSnapshot();
+            effectiveUserPrompt = rawInput;
+            effectiveVariables = contextVars;
+            effectiveEnableTools = false;
+            effectiveOutputJson = evalCase.requireJson();
+        }
+
         String agentCode = frozenAgentConfig != null ? frozenAgentConfig.appCode() : null;
         AiInvokeRequest req = new AiInvokeRequest(
                 AiInvokeMode.AGENT_APP,
@@ -226,14 +253,14 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                 null,
                 null,
                 null,
-                bundle.getPromptSnapshot(),
-                rawInput,
-                vars,
+                effectiveSystemPrompt,
+                effectiveUserPrompt,
+                effectiveVariables,
                 bundle.getModelDefinitionId(),
                 List.of(),
                 List.of(),
-                false,
-                evalCase.requireJson(),
+                effectiveEnableTools,
+                effectiveOutputJson,
                 null,
                 null,
                 "release-bundle-eval:" + bundle.getPilotCode(),

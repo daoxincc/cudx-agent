@@ -1,13 +1,15 @@
 package com.cudx.cloud.api.workflow.ai;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
  * 工作流发布版本内单个 AI 节点的生产执行与输出契约快照 DTO。
  * <p>
  * 供发布门禁（{@code cudx-platform-admin}）在评测阶段按候选包绑定的工作流版本读取生产节点配置，
- * 确保评测与生产执行使用完全一致的 {@code outputJson}、{@code controlledProposalOnly} 与 {@code requiredFields}。
+ * 确保评测与生产执行使用完全一致的 {@code inputTemplate}、{@code variableTemplates}、
+ * {@code enableTools}、{@code outputJson}、{@code controlledProposalOnly} 与 {@code requiredFields}。
  *
  * @param nodeId                 节点 ID
  * @param nodeName               节点名称
@@ -18,6 +20,7 @@ import java.util.UUID;
  * @param enableTools            是否允许调用工具
  * @param requiredFields         生产节点强制校验的 JSON 必需字段列表
  * @param inputTemplate          节点输入模板（可为空）
+ * @param variableTemplates      节点变量模板映射（可为空）
  */
 public record WorkflowAiNodeContractDTO(
         String nodeId,
@@ -28,6 +31,24 @@ public record WorkflowAiNodeContractDTO(
         boolean outputJson,
         boolean enableTools,
         List<String> requiredFields,
-        String inputTemplate
+        String inputTemplate,
+        Map<String, String> variableTemplates
 ) {
+    /**
+     * 向后兼容 9 参构造器（无节点变量模板映射时置空）。
+     */
+    public WorkflowAiNodeContractDTO(
+            String nodeId,
+            String nodeName,
+            UUID agentAppId,
+            String agentAppCode,
+            boolean controlledProposalOnly,
+            boolean outputJson,
+            boolean enableTools,
+            List<String> requiredFields,
+            String inputTemplate
+    ) {
+        this(nodeId, nodeName, agentAppId, agentAppCode, controlledProposalOnly,
+                outputJson, enableTools, requiredFields, inputTemplate, Map.of());
+    }
 }

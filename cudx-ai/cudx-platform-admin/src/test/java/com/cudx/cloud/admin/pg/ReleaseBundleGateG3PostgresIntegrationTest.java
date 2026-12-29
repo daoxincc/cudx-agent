@@ -20,6 +20,7 @@ import com.cudx.cloud.api.runtime.client.AiExecutionClient;
 import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
 import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.client.WorkflowInternalClient;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -675,7 +676,80 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         ReleaseCandidateBundleEntity activated = runtimeGate.activateBundle(TENANT, bundle.getId(), true, "admin");
         assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, activated.getStatus());
 
-        // 3. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
+        // 3. P0 双路径实际请求逐字段一致性回归：评测与生产共用 WorkflowAiNodeRequestBuilder，
+        // 节点配置 inputTemplate / variableTemplates / enableTools=true，且绝不注入 bundle.promptSnapshot
+        Map<String, Object> rawNodeConfig = Map.of(
+                "agentAppId", agentId.toString(),
+                "agentAppCode", "order-change-agent",
+                "controlledProposalOnly", false,
+                "outputJson", true,
+                "enableTools", true,
+                "inputTemplate", "订单={{start.orderNo}}，指令={{input}}",
+                "variables", Map.of("orderId", "{{start.orderNo}}", "scene", "order_change"),
+                "requiredFields", List.of("actionCode", "bizObjectId", "status", "expectedVersion")
+        );
+        WorkflowAiNodeContractDTO nonControlledNode = WorkflowAiNodeRequestBuilder.fromNodeConfig(
+                "ai-node-2", "通用业务分析节点", rawNodeConfig);
+        runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(nonControlledNode)));
+        Map<String, Object> caseVars = Map.of("start", Map.of("orderNo", "SO-8888"));
+        String caseInput = "核对版本号并变更金额";
+        Map<String, Object> prodContextVars = Map.of("start", Map.of("orderNo", "SO-8888"), "input", caseInput);
+        WorkflowAiNodeRequestBuilder.BuiltNodeRequest prodBuilt =
+                WorkflowAiNodeRequestBuilder.buildFromNodeContract(nonControlledNode, prodContextVars);
+
+        List<AiInvokeRequest> evalCapturedAll = new java.util.ArrayList<>();
+        AiExecutionClient captureAllRuntimeClient = req -> {
+            evalCapturedAll.add(req);
+            return R.ok(new AiInvokeResponse(
+                    "run-eval-parity", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                    runtimeTextReply.get(), runtimeStructuredReply.get(),
+                    List.of(), List.of(), 100L, 50L, 0L, 150L, BigDecimal.ZERO, 120L,
+                    agentId, "order-change-agent", agentVerId));
+        };
+        ReleaseBundleGateService parityGate = new ReleaseBundleGateService(
+                definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper,
+                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), captureAllRuntimeClient), MASTER_KEY);
+        parityGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(nonControlledNode)));
+
+        ReleaseCandidateBundleEntity parityBundle = parityGate.createCandidateBundle(
+                new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "custom_parity_pilot", agentId, agentVerId, wfDefId, 3,
+                        modelId, "不应泄漏到工作流节点的额外提示词", "contract-parity"),
+                "admin");
+        EvalRunEntity parityEval = parityGate.executeEvalSuite(TENANT, parityBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
+                        new ReleaseBundleGateService.EvalCaseInput("p1", caseInput, "APPROVED_OK", caseVars),
+                        new ReleaseBundleGateService.EvalCaseInput("p2", caseInput, "APPROVED_OK", caseVars),
+                        new ReleaseBundleGateService.EvalCaseInput("p3", caseInput, "APPROVED_OK", caseVars)
+                ), 0.9), "admin");
+        assertTrue(parityEval.getPassed());
+        assertEquals(3, evalCapturedAll.size());
+        AiInvokeRequest actualEvalReq = evalCapturedAll.get(0);
+        // 逐字段对比：评测发给 Runtime 的请求与生产节点构造完全一致
+        assertNull(actualEvalReq.systemPrompt(), "绑定工作流节点时评测绝不能追加 bundle.promptSnapshot");
+        assertEquals(prodBuilt.systemPrompt(), actualEvalReq.systemPrompt());
+        assertEquals(prodBuilt.userPrompt(), actualEvalReq.userPrompt());
+        assertEquals("订单=SO-8888，指令=核对版本号并变更金额", actualEvalReq.userPrompt());
+        assertEquals(prodBuilt.variables(), actualEvalReq.variables());
+        assertEquals(Map.of("orderId", "SO-8888", "scene", "order_change"), actualEvalReq.variables());
+        assertEquals(prodBuilt.enableTools(), actualEvalReq.enableTools());
+        assertEquals(Boolean.TRUE, actualEvalReq.enableTools());
+        assertEquals(prodBuilt.outputJson(), actualEvalReq.outputJson());
+
+        // 4. P1 旧版门禁通过记录（有 SERVER_EXECUTED 但缺少当前 gateRuleVersion）禁止用于激活与回退
+        jdbcTemplate.update(
+                "UPDATE platform_admin.eval_run SET detail_json = ?::jsonb WHERE id = ?",
+                "[{\"evalSource\":\"SERVER_EXECUTED\",\"caseId\":\"legacy-1\",\"passed\":true}]",
+                parityEval.getId());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> parityGate.activateBundle(TENANT, parityBundle.getId(), false, "admin")).getCode(),
+                "旧版门禁评测通过记录禁止用于激活");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> parityGate.rollbackToBundle(TENANT, parityBundle.getId(), "admin")).getCode(),
+                "旧版门禁评测通过记录禁止用于回退");
+
+        // 5. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
         runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> {
             throw new IllegalStateException("workflow service unavailable");
         });

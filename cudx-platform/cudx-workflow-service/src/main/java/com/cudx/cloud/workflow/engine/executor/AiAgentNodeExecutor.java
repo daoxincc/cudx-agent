@@ -1,5 +1,7 @@
 package com.cudx.cloud.workflow.engine.executor;
 
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiOutputContractValidator;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.constant.TenantConstants;
@@ -53,19 +55,19 @@ public class AiAgentNodeExecutor implements NodeExecutor {
     @Override
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
-        UUID agentAppId = parseUuid(config.get("agentAppId"));
-        String agentAppCode = asString(config.get("agentAppCode")).trim();
+        WorkflowAiNodeContractDTO nodeContract = WorkflowAiNodeRequestBuilder.fromNodeConfig(
+                context.node().id(), context.node().label(), config);
+        UUID agentAppId = nodeContract.agentAppId();
+        String agentAppCode = nodeContract.agentAppCode() != null ? nodeContract.agentAppCode().trim() : "";
         if (agentAppId == null && agentAppCode.isBlank()) {
             throw new IllegalArgumentException("AI 智能体节点未选择关联的已发布 Agent 应用");
         }
-        String inputTpl = asString(config.get("inputTemplate"));
-        String renderedInput = expressionResolver.render(inputTpl, context.variables());
-        Map<String, Object> renderedVars = renderVariablesMap(config.get("variables"), context.variables());
+        // 与发布门禁评测共用 WorkflowAiNodeRequestBuilder（SSOT），确保请求参数逐字段一致
+        WorkflowAiNodeRequestBuilder.BuiltNodeRequest builtReq =
+                WorkflowAiNodeRequestBuilder.buildFromNodeContract(nodeContract, context.variables());
         UUID modelOverrideId = parseUuid(config.get("modelDefinitionId"));
-        boolean controlledProposalOnly = Boolean.TRUE.equals(config.get("controlledProposalOnly"));
-        // 受控建议模式下强制关闭外部写工具，AI 节点仅产出候选动作建议
-        boolean enableTools = !controlledProposalOnly && !Boolean.FALSE.equals(config.get("enableTools"));
-        boolean outputJson = controlledProposalOnly || Boolean.TRUE.equals(config.get("outputJson"));
+        boolean enableTools = builtReq.enableTools();
+        boolean outputJson = builtReq.outputJson();
 
         String tenantId = resolveTenantId(context);
         String instanceId = context.instance() != null && context.instance().getId() != null
@@ -74,15 +76,14 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         WorkflowAiInvoker.WorkflowAiCommand cmd = new WorkflowAiInvoker.WorkflowAiCommand(
                 MODE_AGENT_APP, tenantId, instanceId,
                 agentAppId, agentAppCode, null, null, null,
-                null, renderedInput, renderedVars, modelOverrideId,
+                builtReq.systemPrompt(), builtReq.userPrompt(), builtReq.variables(), modelOverrideId,
                 List.of(), List.of(), enableTools, outputJson
         );
         WorkflowAiInvoker.WorkflowAiResult result = aiInvoker.invoke(cmd);
 
         // JSON 契约强校验：与发布门禁评测共用 WorkflowAiOutputContractValidator（SSOT），消除双轨漂移
-        List<?> requiredFields = config.get("requiredFields") instanceof List<?> reqList ? reqList : List.of();
         WorkflowAiOutputContractValidator.ValidationResult contractResult =
-                WorkflowAiOutputContractValidator.validate(outputJson, result.structuredData(), requiredFields);
+                WorkflowAiOutputContractValidator.validate(outputJson, result.structuredData(), builtReq.requiredFields());
         if (!contractResult.valid()) {
             return NodeExecutionResult.failed(contractResult.message());
         }
