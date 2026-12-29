@@ -25,12 +25,8 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Guard against wildcard imports in Java sources
-        run: |
-          if grep -rnE '^import[[:space:]]+[^;]+\.\*;' cudx-framework cudx-gateway cudx-platform cudx-ai cudx-biz --include='*.java'; then
-            echo "::error::禁止在 Java 源码中使用通配符导入（import *），请改为显式导入。"
-            exit 1
-          fi
+      - name: Run backend guardrail checks
+        run: sh scripts/check-backend-guardrails.sh
 
       - name: Run Maven compile and unit tests
         run: mvn -B test
@@ -178,3 +174,33 @@ jobs:
             cudx-agent-web/playwright-report/
             cudx-agent-web/test-results/
           retention-days: 7
+
+  postgres-ddl:
+    name: PostgreSQL 18 Clean Init & Idempotent Migration Check
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: cudx_agent_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cudx_agent_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify clean init.sql and idempotent migrate.sql
+        env:
+          PGPASSWORD: ci_password
+        run: |
+          psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/init.sql
+          psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/init.sql
+          psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/migrate.sql
+          psql -h 127.0.0.1 -p 5432 -U postgres -d cudx_agent_ci -v ON_ERROR_STOP=1 -f deploy/postgres/migrate.sql
