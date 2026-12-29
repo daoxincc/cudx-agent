@@ -40,6 +40,7 @@ import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
@@ -47,6 +48,7 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
 import lombok.extern.slf4j.Slf4j;
@@ -86,6 +88,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     private final WorkflowCcSupport ccSupport;
     private final WfControlledActionMapper controlledActionMapper;
     private final WorkflowReleaseBundleClient releaseBundleClient;
+    private final WfOutboxEventMapper outboxMapper;
 
     /**
      * 兼容 11 参构造方法（用于既有单元测试）。
@@ -105,11 +108,34 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     ) {
         this(definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
                 workflowEngine, workflowFormService, objectMapper, detailViewSupport,
-                taskActionSupport, ccSupport, null, null);
+                taskActionSupport, ccSupport, null, null, null);
     }
 
     /**
-     * 完整构造方法，注入受控动作 Mapper 与试点发布包内部客户端（Wave 1 G2/G3）。
+     * 兼容 13 参构造方法（用于既有集成测试）。
+     */
+    public WorkflowRuntimeServiceImpl(
+            WfDefinitionMapper definitionMapper,
+            WfDefinitionVersionMapper versionMapper,
+            WfInstanceMapper instanceMapper,
+            WfNodeExecutionMapper nodeExecutionMapper,
+            WfTaskMapper taskMapper,
+            WorkflowEngine workflowEngine,
+            WorkflowFormService workflowFormService,
+            ObjectMapper objectMapper,
+            WorkflowDetailViewSupport detailViewSupport,
+            WorkflowTaskActionSupport taskActionSupport,
+            WorkflowCcSupport ccSupport,
+            WfControlledActionMapper controlledActionMapper,
+            WorkflowReleaseBundleClient releaseBundleClient
+    ) {
+        this(definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, workflowFormService, objectMapper, detailViewSupport,
+                taskActionSupport, ccSupport, controlledActionMapper, releaseBundleClient, null);
+    }
+
+    /**
+     * 完整构造方法，注入受控动作 Mapper、试点发布包内部客户端与 Outbox 持久化重试 Mapper（Wave 1 G2/G3）。
      */
     @Autowired
     public WorkflowRuntimeServiceImpl(
@@ -125,7 +151,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             WorkflowTaskActionSupport taskActionSupport,
             WorkflowCcSupport ccSupport,
             @Autowired(required = false) WfControlledActionMapper controlledActionMapper,
-            @Autowired(required = false) WorkflowReleaseBundleClient releaseBundleClient
+            @Autowired(required = false) WorkflowReleaseBundleClient releaseBundleClient,
+            @Autowired(required = false) WfOutboxEventMapper outboxMapper
     ) {
         this.definitionMapper = definitionMapper;
         this.versionMapper = versionMapper;
@@ -140,6 +167,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         this.ccSupport = ccSupport;
         this.controlledActionMapper = controlledActionMapper;
         this.releaseBundleClient = releaseBundleClient;
+        this.outboxMapper = outboxMapper;
     }
 
     @Override
@@ -156,13 +184,21 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         if (!"PUBLISHED".equals(def.getStatus()) || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
             throw new BusinessException(400, "该流程尚未发布或已停用，无法发起");
         }
-        // Wave 1 G3：服务端按试点编码（flowCode）自动解析当前唯一生效发布包并锁定整套版本（不信任请求体覆盖）
-        WorkflowActiveBundleSnapshot activeBundle = resolveServerActiveBundle(tenantId, def.getFlowCode());
-        int targetVersion = (activeBundle != null && activeBundle.workflowVersion() != null && activeBundle.workflowVersion() > 0)
-                ? activeBundle.workflowVersion()
-                : def.getCurrentVersion();
-        WfDefinitionVersionEntity version = loadVersion(def.getId(), targetVersion);
-        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        // Wave 1 G3/P0-1：识别是否属于必须走发布门禁的试点流程（含受控外部写动作节点或 pilot_ 试点前缀）
+        WfDefinitionVersionEntity defaultVersion = loadVersion(def.getId(), def.getCurrentVersion());
+        WorkflowGraph defaultGraph = workflowEngine.parseGraph(defaultVersion.getGraphJson());
+        boolean releaseGatedPilot = requiresReleaseGate(def, defaultGraph);
+        WorkflowActiveBundleSnapshot activeBundle = resolveServerActiveBundle(
+                tenantId, def.getFlowCode(), releaseGatedPilot);
+        WfDefinitionVersionEntity version = (activeBundle != null
+                && activeBundle.workflowVersion() != null
+                && activeBundle.workflowVersion() > 0
+                && !activeBundle.workflowVersion().equals(defaultVersion.getVersion()))
+                ? loadVersion(def.getId(), activeBundle.workflowVersion())
+                : defaultVersion;
+        WorkflowGraph graph = version == defaultVersion
+                ? defaultGraph
+                : workflowEngine.parseGraph(version.getGraphJson());
         Map<String, String> startPerms = workflowFormService.resolveStartPermissionNames(version.getFormSchema(), graph);
         return new WorkflowStartMetaVO(
                 def.getId(),
@@ -195,13 +231,21 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             throw new BusinessException(400, "该流程尚未发布或已停用，无法发起");
         }
 
-        // Wave 1 G3：服务端按试点编码（flowCode）自动解析当前唯一生效发布包并锁定整套版本（不信任请求体覆盖）
-        WorkflowActiveBundleSnapshot activeBundle = resolveServerActiveBundle(tenantId, def.getFlowCode());
-        int targetVersion = (activeBundle != null && activeBundle.workflowVersion() != null && activeBundle.workflowVersion() > 0)
-                ? activeBundle.workflowVersion()
-                : def.getCurrentVersion();
-        WfDefinitionVersionEntity version = loadVersion(def.getId(), targetVersion);
-        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        // Wave 1 G3/P0-1：识别是否属于必须走发布门禁的试点流程（含受控外部写动作节点或 pilot_ 试点前缀）
+        WfDefinitionVersionEntity defaultVersion = loadVersion(def.getId(), def.getCurrentVersion());
+        WorkflowGraph defaultGraph = workflowEngine.parseGraph(defaultVersion.getGraphJson());
+        boolean releaseGatedPilot = requiresReleaseGate(def, defaultGraph);
+        WorkflowActiveBundleSnapshot activeBundle = resolveServerActiveBundle(
+                tenantId, def.getFlowCode(), releaseGatedPilot);
+        WfDefinitionVersionEntity version = (activeBundle != null
+                && activeBundle.workflowVersion() != null
+                && activeBundle.workflowVersion() > 0
+                && !activeBundle.workflowVersion().equals(defaultVersion.getVersion()))
+                ? loadVersion(def.getId(), activeBundle.workflowVersion())
+                : defaultVersion;
+        WorkflowGraph graph = version == defaultVersion
+                ? defaultGraph
+                : workflowEngine.parseGraph(version.getGraphJson());
         Map<String, Object> formMap = workflowFormService.filterAndValidateForStart(
                 version.getFormSchema(), graph, req.formData());
         String normalizedBizKey = req.bizKey() != null ? req.bizKey().trim() : "";
@@ -244,14 +288,11 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         instance.setCurrentNodeIds("[]");
         instance.setFormData(writeJsonSafe(formMap));
         instance.setVariables(writeJsonSafe(rootVariables));
+        // P0-1：禁止采信请求体中的版本冻结指针（bundleId/agentAppVersionId/modelSnapshotId 等仅可由服务端生效包写入）
         Map<String, Object> frozenDeps = new LinkedHashMap<>();
-        if (req.frozenDependencies() != null && !req.frozenDependencies().isEmpty()) {
-            frozenDeps.putAll(req.frozenDependencies());
-        }
         String traceId = resolveCurrentTraceId(instance.getId());
         frozenDeps.put("traceId", traceId);
         if (activeBundle != null) {
-            // 服务端生效包强制覆盖关键版本指针，确保激活或回退后新发起流程自动切换到唯一生效组合
             frozenDeps.put("bundleId", activeBundle.bundleId().toString());
             frozenDeps.put("releaseBundleId", activeBundle.bundleId().toString());
             frozenDeps.put("pilotCode", activeBundle.pilotCode());
@@ -291,50 +332,129 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
 
         if (activeBundle != null) {
-            registerTraceStartSafe(tenantId, traceId, instance.getId().toString(), activeBundle);
+            registerTraceStartWithOutboxFallback(tenantId, traceId, instance.getId(), activeBundle);
         }
 
         workflowEngine.start(instance, graph);
         return instanceMapper.selectById(instance.getId());
     }
 
-    private WorkflowActiveBundleSnapshot resolveServerActiveBundle(String tenantId, String pilotCode) {
-        if (releaseBundleClient == null || pilotCode == null || pilotCode.isBlank()) {
+    /**
+     * 判断流程是否必须受发布门禁管控：包含受控外部写动作审批节点或 {@code flowCode} 以 {@code pilot_} 开头。
+     */
+    private boolean requiresReleaseGate(WfDefinitionEntity def, WorkflowGraph graph) {
+        if (graph != null && graph.nodes() != null) {
+            for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+                Map<String, Object> cfg = node.safeConfig();
+                Object rawCode = cfg.get("controlledActionCode");
+                if (rawCode != null && !String.valueOf(rawCode).isBlank()) {
+                    return true;
+                }
+            }
+        }
+        return def.getFlowCode() != null && def.getFlowCode().trim().toLowerCase(Locale.ROOT).startsWith("pilot_");
+    }
+
+    private WorkflowActiveBundleSnapshot resolveServerActiveBundle(
+            String tenantId,
+            String pilotCode,
+            boolean releaseGatedPilot
+    ) {
+        if (pilotCode == null || pilotCode.isBlank()) {
+            if (releaseGatedPilot) {
+                throw new BusinessException(409, "受控试点流程缺少试点编码，禁止绕过发布门禁发起");
+            }
+            return null;
+        }
+        if (releaseBundleClient == null) {
+            if (releaseGatedPilot) {
+                throw new BusinessException(503, "发布门禁服务未就绪，受控试点流程按 fail-closed 拒绝发起");
+            }
             return null;
         }
         try {
             R<WorkflowActiveBundleSnapshot> resp = releaseBundleClient.getActiveBundle(tenantId, pilotCode.trim());
-            if (resp != null && resp.code() == 0 && resp.data() != null && resp.data().bundleId() != null) {
-                return resp.data();
+            if (resp == null || resp.code() != 0) {
+                if (releaseGatedPilot) {
+                    throw new BusinessException(503, "发布门禁查询返回异常，受控试点流程拒绝降级发起");
+                }
+                return null;
             }
+            if (resp.data() == null || resp.data().bundleId() == null) {
+                if (releaseGatedPilot) {
+                    throw new BusinessException(409, "当前试点【" + pilotCode.trim() + "】尚未激活通过评测的生效发布包，禁止发起");
+                }
+                return null;
+            }
+            return resp.data();
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (Exception ex) {
-            log.warn("Failed to resolve active release bundle for pilot {}: {}", pilotCode, ex.getMessage());
+            if (releaseGatedPilot) {
+                log.error("Release gate lookup failed for gated pilot {}: {}", pilotCode, ex.getMessage());
+                throw new BusinessException(503, "发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起");
+            }
+            log.warn("Failed to resolve active release bundle for non-gated flow {}: {}", pilotCode, ex.getMessage());
+            return null;
         }
-        return null;
     }
 
-    private void registerTraceStartSafe(
+    private void registerTraceStartWithOutboxFallback(
             String tenantId,
             String traceId,
-            String runId,
+            UUID instanceId,
             WorkflowActiveBundleSnapshot activeBundle
     ) {
         if (releaseBundleClient == null || activeBundle == null) {
             return;
         }
+        WorkflowTraceStartRequest traceReq = new WorkflowTraceStartRequest(
+                tenantId,
+                traceId,
+                instanceId.toString(),
+                activeBundle.bundleId(),
+                activeBundle.agentAppVersionId(),
+                activeBundle.modelSnapshotId()
+        );
         try {
-            releaseBundleClient.registerTraceStart(new WorkflowTraceStartRequest(
-                    tenantId,
-                    traceId,
-                    runId,
-                    activeBundle.bundleId(),
-                    activeBundle.agentAppVersionId(),
-                    activeBundle.modelSnapshotId()
-            ));
+            R<Void> resp = releaseBundleClient.registerTraceStart(traceReq);
+            if (resp != null && resp.code() == 0) {
+                return;
+            }
+            enqueueTraceStartOutbox(tenantId, instanceId, traceReq,
+                    resp != null && resp.message() != null ? resp.message() : "远程 Trace 登记返回非 0 响应");
         } catch (Exception ex) {
-            log.warn("Failed to register trace start for instance {} bundle {}: {}",
-                    runId, activeBundle.bundleId(), ex.getMessage());
+            log.warn("Failed to register trace start for instance {} bundle {}, enqueueing outbox retry: {}",
+                    instanceId, activeBundle.bundleId(), ex.getMessage());
+            enqueueTraceStartOutbox(tenantId, instanceId, traceReq, ex.getMessage());
         }
+    }
+
+    private void enqueueTraceStartOutbox(
+            String tenantId,
+            UUID instanceId,
+            WorkflowTraceStartRequest traceReq,
+            String errorMsg
+    ) {
+        if (outboxMapper == null) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        WfOutboxEventEntity outbox = new WfOutboxEventEntity();
+        outbox.setId(UuidV7Util.nextId());
+        outbox.setTenantId(tenantId);
+        outbox.setActionId(instanceId);
+        outbox.setInstanceId(instanceId);
+        outbox.setEventType(WorkflowControlledActionCoordinator.EVENT_TRACE_START_SYNC);
+        outbox.setDedupKey("trace:start:" + instanceId);
+        outbox.setPayloadJson(writeJsonSafe(traceReq));
+        outbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        outbox.setRetryCount(0);
+        outbox.setNextRetryAt(now.plusSeconds(10));
+        outbox.setLastError(errorMsg);
+        outbox.setCreatedAt(now);
+        outbox.setUpdatedAt(now);
+        outboxMapper.insertIgnoreConflict(outbox);
     }
 
     private String resolveCurrentTraceId(UUID instanceId) {
@@ -472,34 +592,35 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
 
         OffsetDateTime now = OffsetDateTime.now();
-        // Wave 1 G2/P1：混合等待时终止流程必须保护/取消关联受控外部动作，防止恢复任务认领已批准动作继续写入
+        // Wave 1 G2/P0-3：固定加锁顺序 wf_instance -> wf_controlled_action（FOR UPDATE），彻底消除与后台认领的并发竞态
         if (controlledActionMapper != null) {
-            Long inFlightOrConfirmed = controlledActionMapper.selectCount(
-                    new LambdaQueryWrapper<WfControlledActionEntity>()
-                            .eq(WfControlledActionEntity::getInstanceId, instanceId)
-                            .in(WfControlledActionEntity::getStatus, List.of(
-                                    ControlledActionStatus.EXECUTING.name(),
-                                    ControlledActionStatus.ACCEPTED.name(),
-                                    ControlledActionStatus.CONFIRMED.name(),
-                                    ControlledActionStatus.RECONCILED_CONFIRMED.name(),
-                                    ControlledActionStatus.RESULT_UNKNOWN.name()
-                            )));
-            if (inFlightOrConfirmed != null && inFlightOrConfirmed > 0) {
-                throw new BusinessException(409, "当前流程存在执行中或已确认生效的外部受控动作，禁止直接终止，请先完成核对或人工对账");
+            List<WfControlledActionEntity> lockedActions =
+                    controlledActionMapper.lockAllByInstanceIdForUpdate(instanceId);
+            for (WfControlledActionEntity act : lockedActions) {
+                String st = act.getStatus();
+                if (ControlledActionStatus.EXECUTING.name().equals(st)
+                        || ControlledActionStatus.ACCEPTED.name().equals(st)
+                        || ControlledActionStatus.CONFIRMED.name().equals(st)
+                        || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)
+                        || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)) {
+                    throw new BusinessException(409, "当前流程存在执行中或已确认生效的外部受控动作，禁止直接终止，请先完成核对或人工对账");
+                }
             }
-            controlledActionMapper.update(
-                    new LambdaUpdateWrapper<WfControlledActionEntity>()
-                            .eq(WfControlledActionEntity::getInstanceId, instanceId)
-                            .in(WfControlledActionEntity::getStatus, List.of(
-                                    ControlledActionStatus.PENDING_APPROVAL.name(),
-                                    ControlledActionStatus.APPROVED.name()
-                            ))
-                            .set(WfControlledActionEntity::getStatus, ControlledActionStatus.CANCELLED.name())
-                            .set(WfControlledActionEntity::getExternalMessage,
-                                    "流程实例已终止，取消尚未执行的受控外部动作"
-                                            + (reason != null && !reason.isBlank() ? "：" + reason.trim() : ""))
-                            .set(WfControlledActionEntity::getUpdatedAt, now)
-            );
+            for (WfControlledActionEntity act : lockedActions) {
+                String st = act.getStatus();
+                if (ControlledActionStatus.PENDING_APPROVAL.name().equals(st)
+                        || ControlledActionStatus.APPROVED.name().equals(st)) {
+                    controlledActionMapper.update(
+                            new LambdaUpdateWrapper<WfControlledActionEntity>()
+                                    .eq(WfControlledActionEntity::getId, act.getId())
+                                    .set(WfControlledActionEntity::getStatus, ControlledActionStatus.CANCELLED.name())
+                                    .set(WfControlledActionEntity::getExternalMessage,
+                                            "流程实例已终止，取消尚未执行的受控外部动作"
+                                                    + (reason != null && !reason.isBlank() ? "：" + reason.trim() : ""))
+                                    .set(WfControlledActionEntity::getUpdatedAt, now)
+                    );
+                }
+            }
         }
 
         taskMapper.update(

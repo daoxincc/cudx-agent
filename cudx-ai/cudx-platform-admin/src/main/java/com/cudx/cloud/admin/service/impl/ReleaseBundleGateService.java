@@ -14,6 +14,8 @@ import com.cudx.cloud.admin.mapper.ModelConfigSnapshotMapper;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.mapper.ReleaseCandidateBundleMapper;
+import com.cudx.cloud.admin.service.AgentAppService;
+import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
@@ -50,6 +52,8 @@ public class ReleaseBundleGateService {
     public static final String STATUS_EVAL_FAILED = "EVAL_FAILED";
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_ROLLED_BACK = "ROLLED_BACK";
+    /** 服务端强制门禁最低通过率（禁止调用方传低阈值绕过门禁） */
+    public static final double MIN_GATE_THRESHOLD = 0.9;
 
     private final ModelDefinitionMapper modelDefinitionMapper;
     private final ModelProviderMapper modelProviderMapper;
@@ -58,6 +62,7 @@ public class ReleaseBundleGateService {
     private final EvalRunMapper evalRunMapper;
     private final AgentTraceReceiptMapper traceReceiptMapper;
     private final EvalCaseExecutor evalCaseExecutor;
+    private final AgentAppService agentAppService;
     private final String secretMasterKey;
 
     public ReleaseBundleGateService(
@@ -70,7 +75,21 @@ public class ReleaseBundleGateService {
             String secretMasterKey
     ) {
         this(modelDefinitionMapper, modelProviderMapper, modelSnapshotMapper, bundleMapper,
-                evalRunMapper, traceReceiptMapper, null, secretMasterKey);
+                evalRunMapper, traceReceiptMapper, null, null, secretMasterKey);
+    }
+
+    public ReleaseBundleGateService(
+            ModelDefinitionMapper modelDefinitionMapper,
+            ModelProviderMapper modelProviderMapper,
+            ModelConfigSnapshotMapper modelSnapshotMapper,
+            ReleaseCandidateBundleMapper bundleMapper,
+            EvalRunMapper evalRunMapper,
+            AgentTraceReceiptMapper traceReceiptMapper,
+            EvalCaseExecutor evalCaseExecutor,
+            String secretMasterKey
+    ) {
+        this(modelDefinitionMapper, modelProviderMapper, modelSnapshotMapper, bundleMapper,
+                evalRunMapper, traceReceiptMapper, evalCaseExecutor, null, secretMasterKey);
     }
 
     @Autowired
@@ -82,6 +101,7 @@ public class ReleaseBundleGateService {
             EvalRunMapper evalRunMapper,
             AgentTraceReceiptMapper traceReceiptMapper,
             @Autowired(required = false) EvalCaseExecutor evalCaseExecutor,
+            @Autowired(required = false) AgentAppService agentAppService,
             @Value("${cudx.security.secret-master-key:cudx-agent-platform-secret-key-2026-please-override-in-prod}")
             String secretMasterKey
     ) {
@@ -92,6 +112,7 @@ public class ReleaseBundleGateService {
         this.evalRunMapper = evalRunMapper;
         this.traceReceiptMapper = traceReceiptMapper;
         this.evalCaseExecutor = evalCaseExecutor != null ? evalCaseExecutor : EvalCaseExecutor.FAIL_CLOSED_UNCONFIGURED;
+        this.agentAppService = agentAppService;
         this.secretMasterKey = secretMasterKey;
     }
 
@@ -387,28 +408,64 @@ public class ReleaseBundleGateService {
         if (cmd == null || cmd.cases() == null || cmd.cases().isEmpty()) {
             throw BusinessException.badRequest("评测用例集不能为空");
         }
+        // P0-2：强制校验门禁通过门槛不得低于服务端基线，且每条用例必须具备明确期望断言（禁止空关键词蒙混通过）
+        double effectiveThreshold = Math.max(MIN_GATE_THRESHOLD, cmd.threshold());
+        for (EvalCaseInput evalCase : cmd.cases()) {
+            if (evalCase == null || evalCase.expectedKeyword() == null || evalCase.expectedKeyword().isBlank()) {
+                throw BusinessException.badRequest("评测用例缺少明确的期望断言关键词（expectedKeyword），禁止空断言通过门禁");
+            }
+        }
         ReleaseCandidateBundleEntity bundle = requireBundleLockedForTenant(bundleId, tenantId);
         ModelRuntimeConfig modelCfg = resolveRuntimeConfigBySnapshot(bundle.getModelSnapshotId(), bundle.getTenantId());
+
+        // P0-2：当候选包绑定了冻结 Agent 版本且控制面服务可用时，评测直接加载与运行时完全一致的冻结 Agent 系统提示词
+        ReleaseCandidateBundleEntity evalBundleView = resolveRuntimeAlignedEvalBundle(bundle);
 
         int total = cmd.cases().size();
         int passedCount = 0;
         List<Map<String, Object>> details = new ArrayList<>(total);
         for (EvalCaseInput evalCase : cmd.cases()) {
-            EvalCaseOutcome outcome = evalCaseExecutor.executeCase(bundle, modelCfg, evalCase);
+            EvalCaseOutcome outcome = evalCaseExecutor.executeCase(evalBundleView, modelCfg, evalCase);
             if (outcome != null && outcome.passed()) {
                 passedCount++;
             }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("evalSource", "SERVER_EXECUTED");
+            item.put("suiteThreshold", effectiveThreshold);
             item.put("caseId", evalCase.caseId());
             item.put("passed", outcome != null && outcome.passed());
             item.put("actualOutput", outcome != null ? safe(outcome.actualOutput()) : "");
             item.put("reason", outcome != null ? safe(outcome.reason()) : "无执行结果");
             details.add(item);
         }
-        double threshold = cmd.threshold() > 0 ? cmd.threshold() : 0.9;
         String detailJson = toSimpleJsonArray(details);
-        return persistEvalRunLocked(bundle, total, passedCount, threshold, detailJson, operator);
+        return persistEvalRunLocked(bundle, total, passedCount, effectiveThreshold, detailJson, operator);
+    }
+
+    private ReleaseCandidateBundleEntity resolveRuntimeAlignedEvalBundle(ReleaseCandidateBundleEntity bundle) {
+        if (agentAppService == null || bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
+            return bundle;
+        }
+        try {
+            AgentAppRuntimeConfig agentCfg = agentAppService.resolveRuntimeConfigByVersion(
+                    bundle.getAgentAppId(), bundle.getAgentAppVersionId(), bundle.getTenantId());
+            if (agentCfg != null && agentCfg.systemPrompt() != null && !agentCfg.systemPrompt().isBlank()) {
+                ReleaseCandidateBundleEntity copy = new ReleaseCandidateBundleEntity();
+                copy.setId(bundle.getId());
+                copy.setTenantId(bundle.getTenantId());
+                copy.setPilotCode(bundle.getPilotCode());
+                copy.setAgentAppId(bundle.getAgentAppId());
+                copy.setAgentAppVersionId(bundle.getAgentAppVersionId());
+                copy.setModelDefinitionId(bundle.getModelDefinitionId());
+                copy.setModelSnapshotId(bundle.getModelSnapshotId());
+                copy.setPromptSnapshot(agentCfg.systemPrompt());
+                return copy;
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to align eval prompt with frozen agent version {} for bundle {}: {}",
+                    bundle.getAgentAppVersionId(), bundle.getId(), ex.getMessage());
+        }
+        return bundle;
     }
 
     /**
@@ -455,12 +512,16 @@ public class ReleaseBundleGateService {
         evalRun.setCreatedAt(OffsetDateTime.now());
         evalRunMapper.insertWithJsonb(evalRun);
 
-        bundleMapper.update(new LambdaUpdateWrapper<ReleaseCandidateBundleEntity>()
+        // P0-1：评测记录与生效状态独立更新！已处于 ACTIVE 的生效包重新评测时绝不覆盖其 ACTIVE 状态，避免试点瞬间查不到生效包
+        LambdaUpdateWrapper<ReleaseCandidateBundleEntity> bundleUpdate = new LambdaUpdateWrapper<ReleaseCandidateBundleEntity>()
                 .eq(ReleaseCandidateBundleEntity::getId, bundle.getId())
-                .set(ReleaseCandidateBundleEntity::getStatus, passed ? STATUS_EVAL_PASSED : STATUS_EVAL_FAILED)
                 .set(ReleaseCandidateBundleEntity::getLastEvalRunId, evalRun.getId())
                 .set(ReleaseCandidateBundleEntity::getEvalPassRate, passRate)
-                .set(ReleaseCandidateBundleEntity::getUpdatedAt, OffsetDateTime.now()));
+                .set(ReleaseCandidateBundleEntity::getUpdatedAt, OffsetDateTime.now());
+        if (!STATUS_ACTIVE.equals(bundle.getStatus())) {
+            bundleUpdate.set(ReleaseCandidateBundleEntity::getStatus, passed ? STATUS_EVAL_PASSED : STATUS_EVAL_FAILED);
+        }
+        bundleMapper.update(bundleUpdate);
         return evalRun;
     }
 

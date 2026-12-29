@@ -46,4 +46,21 @@ public interface WorkflowReleaseBundleClient {
      */
     @PostExchange("/traces/receipt")
     R<Void> patchTraceReceipt(@RequestBody WorkflowTraceReceiptPatchRequest request);
+
+    /**
+     * 实时校验指定 Agent 应用当前是否启用且仍授权执行目标受控动作与写端点（Wave 1 G1 P0）。
+     *
+     * @param tenantId     租户 ID
+     * @param agentAppId   Agent 应用 ID
+     * @param actionCode   受控动作编码
+     * @param endpointCode 受控写端点编码
+     * @return {@code true} 表示 Agent 当前启用且已授权执行该动作；否则 {@code false}
+     */
+    @GetExchange("/agent-action-auth")
+    R<Boolean> isAgentActionAuthorized(
+            @RequestParam("tenantId") String tenantId,
+            @RequestParam("agentAppId") java.util.UUID agentAppId,
+            @RequestParam("actionCode") String actionCode,
+            @RequestParam("endpointCode") String endpointCode
+    );
 }

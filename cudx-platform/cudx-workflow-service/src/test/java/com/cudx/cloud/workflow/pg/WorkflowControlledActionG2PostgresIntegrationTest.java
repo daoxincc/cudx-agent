@@ -534,9 +534,9 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(ControlledActionStatus.RESULT_UNKNOWN, coordinator.recoverByExternalVerification(actionId, "w1"));
         assertNotNull(actionMapper.selectById(actionId).getReconcileAssignee());
 
-        // 2. 人工对账裁决 CONFIRMED_EFFECTIVE -> 落库 RECONCILED_CONFIRMED
+        // 2. 指定对账人（reconcile-admin）人工对账裁决 CONFIRMED_EFFECTIVE -> 落库 RECONCILED_CONFIRMED
         WfControlledActionEntity reconciled = coordinator.reconcileAction(
-                actionId, new ReconcileActionRequest("CONFIRMED_EFFECTIVE", "ERP-MANUAL-999", "财务人工核实已入账"), "fin-auditor");
+                actionId, new ReconcileActionRequest("CONFIRMED_EFFECTIVE", "ERP-MANUAL-999", "财务人工核实已入账"), "reconcile-admin");
         assertEquals(ControlledActionStatus.RECONCILED_CONFIRMED.name(), reconciled.getStatus());
 
         // 3. 晚到冲突回调（CONFIRMED_REJECTED）被单调终态保护忽略，绝不覆盖已确认终态！
@@ -826,12 +826,150 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 () -> runtimeService.terminateInstance(starter, instC, "强行终止")).getCode());
     }
 
+    @Test
+    @DisplayName("G2-7: 试点门禁 fail-closed + 终止与认领双线程并发互斥 + 人工对账状态与对账人校验 + Trace Outbox 持久化补偿")
+    void releaseGateFailClosed_concurrentTerminateVsClaim_reconcileGuardAndTraceOutboxRetry() throws Exception {
+        // 1. P0-1：受控试点流程（pilot_ 前缀）在发布门禁查询异常或无 ACTIVE 包时，必须 fail-closed 拒绝发起，绝不降级
+        UUID pilotDefId = insertPublishedFlowWithCode("pilot_order_gated_01", """
+                {"nodes":[{"id":"start","type":"START","label":"开始"},{"id":"end","type":"END","label":"结束"}],
+                 "edges":[{"source":"start","target":"end"}]}
+                """);
+        WorkflowReleaseBundleClient brokenGateClient = mock(WorkflowReleaseBundleClient.class);
+        when(brokenGateClient.getActiveBundle(any(), any())).thenThrow(new RuntimeException("admin service timeout"));
+        WorkflowRuntimeServiceImpl gatedRuntime = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, new WorkflowFormService(objectMapper), objectMapper,
+                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
+                actionMapper, brokenGateClient, outboxMapper);
+        UserContext starter = new UserContext("starter-1", "starter", TENANT, Set.of("USER"), Set.of("*"),
+                false, null, null, DataScopeType.ALL, Set.of());
+        UserContextHolder.set(starter);
+        assertEquals(503, assertThrows(BusinessException.class, () ->
+                gatedRuntime.startInstance(starter, new StartInstanceRequest(
+                        pilotDefId, "试点单", "SO-PILOT-1", Map.of(), null,
+                        Map.of("bundleId", UUID.randomUUID().toString())))).getCode());
+
+        // 2. P1：Trace 启动登记失败时自动落库 TRACE_START_SYNC Outbox，远程恢复后通过 processOutboxEvent 补偿成功
+        WorkflowReleaseBundleClient flakyTraceClient = mock(WorkflowReleaseBundleClient.class);
+        UUID activeBundleId = UUID.randomUUID();
+        when(flakyTraceClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
+                activeBundleId, "pilot_order_gated_01", 1, UUID.randomUUID(), UUID.randomUUID(),
+                pilotDefId, 1, UUID.randomUUID(), UUID.randomUUID(), "fp-gated")));
+        AtomicInteger traceStartCalls = new AtomicInteger(0);
+        when(flakyTraceClient.registerTraceStart(any())).thenAnswer(inv -> {
+            if (traceStartCalls.incrementAndGet() == 1) {
+                throw new RuntimeException("transient trace network error");
+            }
+            return R.ok();
+        });
+        WorkflowRuntimeServiceImpl traceRetryRuntime = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, new WorkflowFormService(objectMapper), objectMapper,
+                mock(WorkflowDetailViewSupport.class), mock(WorkflowTaskActionSupport.class), mock(WorkflowCcSupport.class),
+                actionMapper, flakyTraceClient, outboxMapper);
+        traceRetryRuntime.startInstance(starter, new StartInstanceRequest(pilotDefId, "试点单", "SO-PILOT-2", Map.of()));
+        List<WfOutboxEventEntity> traceOutboxes = outboxMapper.selectList(null).stream()
+                .filter(e -> WorkflowControlledActionCoordinator.EVENT_TRACE_START_SYNC.equals(e.getEventType())).toList();
+        assertEquals(1, traceOutboxes.size());
+
+        ControlledActionExecutionGuard.PreExecutionVerifier allowAll = new ControlledActionExecutionGuard.PreExecutionVerifier() {
+            @Override
+            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                return true;
+            }
+
+            @Override
+            public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
+                return null;
+            }
+        };
+        IntegrationClient erpClient = mock(IntegrationClient.class);
+        when(erpClient.invoke(any(IntegrationInvokeRequest.class))).thenReturn(R.ok(
+                new IntegrationInvokeResponse(UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 10L,
+                        "{\"status\":\"CONFIRMED_EFFECTIVE\",\"receiptId\":\"ERP-CONC-1\"}",
+                        Map.of("status", "CONFIRMED_EFFECTIVE", "receiptId", "ERP-CONC-1"), "")));
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, new ControlledActionExecutionGuard(actionMapper, erpClient, objectMapper, allowAll, SECRET),
+                ExternalResultQueryPort.DEFAULT_UNKNOWN,
+                new WorkflowBusinessWritebackHandler(instanceMapper, bizDocumentStatusMapper, objectMapper),
+                transactionManager, flakyTraceClient, objectMapper);
+        assertTrue(coordinator.processOutboxEvent(traceOutboxes.getFirst().getId()));
+        assertEquals(WorkflowControlledActionCoordinator.OUTBOX_DONE,
+                outboxMapper.selectById(traceOutboxes.getFirst().getId()).getStatus());
+
+        // 3. P1：人工对账边界校验 —— 禁止对 PENDING_APPROVAL/APPROVED 对账(409)，且非指定对账人被拒绝(403)
+        UUID normalDefId = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START","label":"开始"},{"id":"act1","type":"HTTP","label":"写入"},{"id":"end","type":"END","label":"结束"}],
+                 "edges":[{"source":"start","target":"act1"},{"source":"act1","target":"end"}]}
+                """);
+        UUID instRec = insertWaitingActionInstance(normalDefId, "act1", false);
+        UUID execRec = insertNodeExecution(instRec, "act1", "WAITING_ACTION");
+        UUID actRec = insertApprovedAction(instRec, execRec, Map.of("orderId", "SO-REC-1"));
+        assertEquals(409, assertThrows(BusinessException.class, () ->
+                coordinator.reconcileAction(actRec,
+                        new ReconcileActionRequest("CONFIRMED_EFFECTIVE", "RCPT-1", "跳过审批"), "admin")).getCode());
+
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'RESULT_UNKNOWN', reconcile_assignee = 'finance-auditor' WHERE id = ?", actRec);
+        assertEquals(403, assertThrows(BusinessException.class, () ->
+                coordinator.reconcileAction(actRec,
+                        new ReconcileActionRequest("CONFIRMED_REJECTED", "", "越权对账"), "random-user")).getCode());
+
+        // 4. P0-3：终止流程 vs 后台认领 真实双线程并发互斥（绝不允许出现「实例 CANCELLED 且动作 EXECUTING/CONFIRMED」）
+        UUID instConc = insertWaitingActionInstance(normalDefId, "act1", true);
+        UUID execConc = insertNodeExecution(instConc, "act1", "WAITING_ACTION");
+        UUID actConc = insertApprovedAction(instConc, execConc, Map.of("orderId", "SO-CONC-1"));
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        Future<Boolean> terminateOutcome = pool.submit(() -> {
+            UserContextHolder.set(starter);
+            ready.countDown();
+            go.await();
+            try {
+                runtimeService.terminateInstance(starter, instConc, "并发撤销");
+                return true;
+            } catch (BusinessException ex) {
+                return false;
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+        Future<Boolean> claimOutcome = pool.submit(() -> {
+            ready.countDown();
+            go.await();
+            return coordinator.claimAndExecuteApproved(actConc, "worker-concurrent");
+        });
+        ready.await();
+        go.countDown();
+        boolean terminated = terminateOutcome.get();
+        boolean claimed = claimOutcome.get();
+        pool.shutdown();
+
+        // 严格互斥：二者绝不能同时成功！
+        assertTrue(terminated ^ claimed, "终止与认领必须严格互斥，terminated=" + terminated + ", claimed=" + claimed);
+        WfInstanceEntity finalConcInst = instanceMapper.selectById(instConc);
+        WfControlledActionEntity finalConcAct = actionMapper.selectById(actConc);
+        if (terminated) {
+            assertEquals(WorkflowInstanceStatus.CANCELLED.name(), finalConcInst.getStatus());
+            assertEquals(ControlledActionStatus.CANCELLED.name(), finalConcAct.getStatus());
+        } else {
+            assertTrue(!WorkflowInstanceStatus.CANCELLED.name().equals(finalConcInst.getStatus()));
+            assertEquals(ControlledActionStatus.CONFIRMED.name(), finalConcAct.getStatus());
+        }
+    }
+
     private UUID insertPublishedSimpleFlow(String graphJson) {
+        return insertPublishedFlowWithCode("normal_order_flow_" + UUID.randomUUID().toString().substring(0, 6), graphJson);
+    }
+
+    private UUID insertPublishedFlowWithCode(String flowCode, String graphJson) {
         UUID defId = UUID.randomUUID();
         WfDefinitionEntity def = new WfDefinitionEntity();
         def.setId(defId);
         def.setTenantId(TENANT);
-        def.setFlowCode("pilot_order_change_" + defId.toString().substring(0, 6));
+        def.setFlowCode(flowCode);
         def.setFlowName("试点订单变更流程");
         def.setCategory("APPROVAL");
         def.setIcon("Share");

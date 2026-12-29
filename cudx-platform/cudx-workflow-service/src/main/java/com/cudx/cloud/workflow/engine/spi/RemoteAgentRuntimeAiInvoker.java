@@ -61,12 +61,15 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         UUID effectivePromptVersionId = cmd.promptVersionId() != null
                 ? cmd.promptVersionId()
                 : attribution.frozenPromptVersionId();
+        UUID effectiveAgentAppId = cmd.agentAppId() != null
+                ? cmd.agentAppId()
+                : attribution.frozenAgentAppId();
         WorkflowAiInvokeRequest req = new WorkflowAiInvokeRequest(
                 WorkflowAiInvokeMode.parseOrDefault(cmd.mode()),
                 cmd.tenantId(),
                 CALLER_WORKFLOW,
                 cmd.instanceId(),
-                cmd.agentAppId(),
+                effectiveAgentAppId,
                 cmd.agentAppCode(),
                 cmd.promptCode(),
                 effectivePromptVersionId,
@@ -152,11 +155,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
             String starterId,
             String starterName,
             UUID releaseBundleId,
+            UUID frozenAgentAppId,
             UUID agentAppVersionId,
             UUID modelSnapshotId,
             UUID frozenPromptVersionId
     ) {
-        static final CostAttribution EMPTY = new CostAttribution(null, "", null, null, null, null, null, null);
+        static final CostAttribution EMPTY = new CostAttribution(null, "", null, null, null, null, null, null, null);
     }
 
     /**
@@ -188,6 +192,7 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
             if (releaseBundleId == null) {
                 releaseBundleId = parseUuid(frozen.get("bundleId"));
             }
+            UUID frozenAgentAppId = parseUuid(frozen.get("agentAppId"));
             UUID agentAppVersionId = parseUuid(frozen.get("agentAppVersionId"));
             UUID modelSnapshotId = parseUuid(frozen.get("modelSnapshotId"));
             UUID frozenPromptVersionId = parseUuid(frozen.get("promptVersionId"));
@@ -197,6 +202,7 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                     instance.getStarterId(),
                     instance.getStarterName(),
                     releaseBundleId,
+                    frozenAgentAppId,
                     agentAppVersionId,
                     modelSnapshotId,
                     frozenPromptVersionId

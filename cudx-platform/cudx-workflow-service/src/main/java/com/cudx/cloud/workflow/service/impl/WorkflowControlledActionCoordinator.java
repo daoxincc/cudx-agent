@@ -5,8 +5,13 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceReceiptPatchRequest;
+import com.cudx.cloud.api.workflow.ai.WorkflowTraceStartRequest;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
@@ -67,6 +72,9 @@ public class WorkflowControlledActionCoordinator {
     public static final String WRITEBACK_PENDING = "PENDING";
     public static final String WRITEBACK_DONE = "DONE";
     public static final String WRITEBACK_FAILED = "FAILED";
+    public static final String EVENT_ACTION_CONFIRMED_WRITEBACK = "ACTION_CONFIRMED_WRITEBACK";
+    public static final String EVENT_TRACE_START_SYNC = "TRACE_START_SYNC";
+    public static final String EVENT_TRACE_RECEIPT_PATCH = "TRACE_RECEIPT_PATCH";
 
     private final WfControlledActionMapper actionMapper;
     private final WfOutboxEventMapper outboxMapper;
@@ -161,8 +169,19 @@ public class WorkflowControlledActionCoordinator {
      * @return 是否成功认领并推进
      */
     public boolean claimAndExecuteApproved(UUID actionId, String workerId) {
-        // 阶段 1：独立事务立即提交 EXECUTING 执行意图，绝不在同一事务内调用外部 HTTP
+        // 阶段 1：固定加锁顺序 wf_instance -> wf_controlled_action，与 terminateInstance 严格互斥，独立事务立即提交 EXECUTING
         WfControlledActionEntity claimed = runInNewTx(() -> {
+            WfControlledActionEntity pre = actionMapper.selectById(actionId);
+            if (pre == null) {
+                return null;
+            }
+            if (pre.getInstanceId() != null) {
+                instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+                WfInstanceEntity inst = instanceMapper.selectById(pre.getInstanceId());
+                if (inst != null && isInstanceClosedForExecution(inst.getStatus())) {
+                    return null;
+                }
+            }
             WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
             if (action == null || !ControlledActionStatus.APPROVED.name().equals(action.getStatus())) {
                 return null;
@@ -330,7 +349,7 @@ public class WorkflowControlledActionCoordinator {
     }
 
     /**
-     * 人工对账裁决接口（仅允许对非终态动作裁决为 CONFIRMED_EFFECTIVE 或 CONFIRMED_REJECTED）。
+     * 人工对账裁决接口（P1 收紧：仅允许对已进入外部执行链路且未终结的动作裁决，并校验指定对账人身份）。
      *
      * @param actionId 受控动作 ID
      * @param req      裁决请求
@@ -346,6 +365,22 @@ public class WorkflowControlledActionCoordinator {
         ControlledActionStatus current = parseStatus(action.getStatus());
         if (current.isTerminal()) {
             throw new BusinessException(409, "受控动作已处于终态（" + current.name() + "），禁止重复对账覆写");
+        }
+        if (current != ControlledActionStatus.RESULT_UNKNOWN
+                && current != ControlledActionStatus.ACCEPTED
+                && current != ControlledActionStatus.EXECUTING) {
+            throw new BusinessException(409, "仅允许对已进入外部执行链路（RESULT_UNKNOWN/ACCEPTED/EXECUTING）的动作进行人工对账，当前状态=" + current.name());
+        }
+        String assigned = action.getReconcileAssignee() != null ? action.getReconcileAssignee().trim() : "";
+        if (!assigned.isEmpty()) {
+            UserContext currentUser = UserContextHolder.get();
+            boolean isAdmin = currentUser != null && currentUser.admin();
+            boolean matchesOperator = operator != null && assigned.equals(operator.trim());
+            boolean matchesUserId = currentUser != null && currentUser.userId() != null
+                    && assigned.equals(currentUser.userId().trim());
+            if (!isAdmin && !matchesOperator && !matchesUserId) {
+                throw new BusinessException(403, "仅指定对账人（" + assigned + "）或管理员有权裁决该受控动作");
+            }
         }
         String decision = req.decision().trim().toUpperCase(Locale.ROOT);
         if ("CONFIRMED_EFFECTIVE".equals(decision)
@@ -379,6 +414,11 @@ public class WorkflowControlledActionCoordinator {
         WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
         if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
             return false;
+        }
+        // P1：支持 Trace 启动登记与回执补写的持久化补偿重试，确保审计记录最终完整落库
+        if (EVENT_TRACE_START_SYNC.equals(event.getEventType())
+                || EVENT_TRACE_RECEIPT_PATCH.equals(event.getEventType())) {
+            return processTraceSyncOutboxEvent(event);
         }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(event.getActionId());
         if (action == null) {
@@ -613,16 +653,105 @@ public class WorkflowControlledActionCoordinator {
                 traceId = "wf-" + action.getInstanceId();
             }
             if (!traceId.isBlank()) {
-                releaseBundleClient.patchTraceReceipt(new WorkflowTraceReceiptPatchRequest(
+                WorkflowTraceReceiptPatchRequest patchReq = new WorkflowTraceReceiptPatchRequest(
                         action.getTenantId(),
                         traceId,
                         action.getId(),
                         receiptId
-                ));
+                );
+                R<Void> resp = releaseBundleClient.patchTraceReceipt(patchReq);
+                if (resp == null || resp.code() != 0) {
+                    enqueueTraceReceiptOutbox(action, patchReq,
+                            resp != null && resp.message() != null ? resp.message() : "远程补写 Trace 回执返回非 0 响应");
+                }
             }
         } catch (Exception ex) {
-            log.warn("Failed to patch trace external receipt for action {}: {}", action.getId(), ex.getMessage());
+            log.warn("Failed to patch trace external receipt for action {}, enqueueing outbox retry: {}",
+                    action.getId(), ex.getMessage());
+            String fallbackTraceId = action.getInstanceId() != null ? "wf-" + action.getInstanceId() : action.getId().toString();
+            enqueueTraceReceiptOutbox(action,
+                    new WorkflowTraceReceiptPatchRequest(action.getTenantId(), fallbackTraceId, action.getId(), receiptId),
+                    ex.getMessage());
         }
+    }
+
+    private void enqueueTraceReceiptOutbox(
+            WfControlledActionEntity action,
+            WorkflowTraceReceiptPatchRequest patchReq,
+            String errorMsg
+    ) {
+        OffsetDateTime now = OffsetDateTime.now();
+        WfOutboxEventEntity traceOutbox = new WfOutboxEventEntity();
+        traceOutbox.setId(UuidV7Util.nextId());
+        traceOutbox.setTenantId(action.getTenantId());
+        traceOutbox.setActionId(action.getId());
+        traceOutbox.setInstanceId(action.getInstanceId());
+        traceOutbox.setEventType(EVENT_TRACE_RECEIPT_PATCH);
+        traceOutbox.setDedupKey("trace:receipt:" + action.getId());
+        traceOutbox.setPayloadJson(writeJsonSafe(patchReq));
+        traceOutbox.setStatus(OUTBOX_PENDING);
+        traceOutbox.setRetryCount(0);
+        traceOutbox.setNextRetryAt(now.plusSeconds(10));
+        traceOutbox.setLastError(errorMsg);
+        traceOutbox.setCreatedAt(now);
+        traceOutbox.setUpdatedAt(now);
+        outboxMapper.insertIgnoreConflict(traceOutbox);
+    }
+
+    private boolean processTraceSyncOutboxEvent(WfOutboxEventEntity event) {
+        OffsetDateTime now = OffsetDateTime.now();
+        if (releaseBundleClient == null) {
+            scheduleTraceOutboxRetry(event, "WorkflowReleaseBundleClient 未装配", now);
+            return false;
+        }
+        try {
+            R<Void> resp;
+            if (EVENT_TRACE_START_SYNC.equals(event.getEventType())) {
+                WorkflowTraceStartRequest req = objectMapper.readValue(
+                        event.getPayloadJson(), WorkflowTraceStartRequest.class);
+                resp = releaseBundleClient.registerTraceStart(req);
+            } else {
+                WorkflowTraceReceiptPatchRequest req = objectMapper.readValue(
+                        event.getPayloadJson(), WorkflowTraceReceiptPatchRequest.class);
+                resp = releaseBundleClient.patchTraceReceipt(req);
+            }
+            if (resp != null && resp.code() == 0) {
+                outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                        .eq(WfOutboxEventEntity::getId, event.getId())
+                        .set(WfOutboxEventEntity::getStatus, OUTBOX_DONE)
+                        .set(WfOutboxEventEntity::getLastError, null)
+                        .set(WfOutboxEventEntity::getUpdatedAt, now));
+                return true;
+            }
+            scheduleTraceOutboxRetry(event,
+                    resp != null && resp.message() != null ? resp.message() : "远程 Trace 同步返回非 0 响应", now);
+            return false;
+        } catch (Exception ex) {
+            scheduleTraceOutboxRetry(event, ex.getMessage(), now);
+            return false;
+        }
+    }
+
+    private void scheduleTraceOutboxRetry(WfOutboxEventEntity event, String errorMsg, OffsetDateTime now) {
+        int nextRetry = (event.getRetryCount() != null ? event.getRetryCount() : 0) + 1;
+        if (nextRetry >= MAX_OUTBOX_RETRIES) {
+            markOutboxFailed(event, errorMsg);
+            return;
+        }
+        long backoffSec = Math.min(300L, 10L * (1L << Math.min(nextRetry, 5)));
+        outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                .eq(WfOutboxEventEntity::getId, event.getId())
+                .set(WfOutboxEventEntity::getRetryCount, nextRetry)
+                .set(WfOutboxEventEntity::getNextRetryAt, now.plusSeconds(backoffSec))
+                .set(WfOutboxEventEntity::getLastError, errorMsg)
+                .set(WfOutboxEventEntity::getUpdatedAt, now));
+    }
+
+    private boolean isInstanceClosedForExecution(String status) {
+        return WorkflowInstanceStatus.CANCELLED.name().equals(status)
+                || WorkflowInstanceStatus.REJECTED.name().equals(status)
+                || WorkflowInstanceStatus.FAILED.name().equals(status)
+                || WorkflowInstanceStatus.COMPLETED.name().equals(status);
     }
 
     private void confirmRejectedAndFailFlow(

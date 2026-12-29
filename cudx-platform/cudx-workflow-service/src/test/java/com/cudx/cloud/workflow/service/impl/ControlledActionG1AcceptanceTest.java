@@ -259,29 +259,66 @@ class ControlledActionG1AcceptanceTest {
     }
 
     @Test
-    @DisplayName("G1: SystemAuthPreExecutionVerifier 校验 wf:instance:start / wf:action:execute，拒绝旧误写权限码")
+    @DisplayName("G1/P0-4: 执行前权限严格要求 wf:action:execute（拒绝普通 wf:instance:start），且实时校验 Agent 动作授权撤销")
     void systemAuthVerifier_checksOfficialWorkflowPermissionCodes() {
         com.cudx.cloud.api.system.client.SystemAuthClient authClient =
                 mock(com.cudx.cloud.api.system.client.SystemAuthClient.class);
-        UUID uid = UUID.randomUUID();
-        when(authClient.loadUserByIdAndOrg(uid, null, false)).thenReturn(R.ok(
+
+        // 1. 仅持有普通发起权限 wf:instance:start 时必须拒绝执行受控外部写动作
+        UUID uidStartOnly = UUID.randomUUID();
+        when(authClient.loadUserByIdAndOrg(uidStartOnly, null, false)).thenReturn(R.ok(
                 new com.cudx.cloud.api.system.dto.SystemUserAuthDTO(
-                        uid, "tenant-pilot", "u1", "用户1", "", "", "ACTIVE", false,
+                        uidStartOnly, "tenant-pilot", "u-start", "普通发起人", "", "", "ACTIVE", false,
                         null, null, null, null, List.of(), List.of("USER"), List.of("wf:instance:start"))));
 
-        SystemAuthPreExecutionVerifier verifier = new SystemAuthPreExecutionVerifier(authClient);
-        assertTrue(verifier.hasRequiredPermission("tenant-pilot", uid.toString(), "erp.order.modify"));
-
-        // 仅持有误写的旧权限码 workflow:instance:start 时必须拒绝
-        UUID uidWrong = UUID.randomUUID();
-        when(authClient.loadUserByIdAndOrg(uidWrong, null, false)).thenReturn(R.ok(
+        // 2. 持有受控动作专属执行权限 wf:action:execute 时允许通过
+        UUID uidExec = UUID.randomUUID();
+        when(authClient.loadUserByIdAndOrg(uidExec, null, false)).thenReturn(R.ok(
                 new com.cudx.cloud.api.system.dto.SystemUserAuthDTO(
-                        uidWrong, "tenant-pilot", "u2", "用户2", "", "", "ACTIVE", false,
-                        null, null, null, null, List.of(), List.of("USER"), List.of("workflow:instance:start"))));
-        assertEquals(false, verifier.hasRequiredPermission("tenant-pilot", uidWrong.toString(), "erp.order.modify"));
+                        uidExec, "tenant-pilot", "u-exec", "受控执行人", "", "", "ACTIVE", false,
+                        null, null, null, null, List.of(), List.of("DEVELOPER"), List.of("wf:action:execute"))));
 
-        // 未装配实例/版本 Mapper 时 Agent 授权校验必须 fail-closed 拒绝
-        assertEquals(false, verifier.isAgentAuthorizedForAction(
-                "tenant-pilot", UUID.randomUUID(), "erp.order.modify", "erp.order.modify"));
+        SystemAuthPreExecutionVerifier verifier = new SystemAuthPreExecutionVerifier(authClient);
+        assertEquals(false, verifier.hasRequiredPermission("tenant-pilot", uidStartOnly.toString(), "erp.order.modify"));
+        assertTrue(verifier.hasRequiredPermission("tenant-pilot", uidExec.toString(), "erp.order.modify"));
+
+        // 3. 实时 Agent 动作授权校验：绑定 Agent 授权被撤销后立即阻断在途受控动作
+        com.cudx.cloud.workflow.mapper.WfInstanceMapper instMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
+        com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper verMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper.class);
+        com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient bundleClient =
+                mock(com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient.class);
+
+        UUID instId = UUID.randomUUID();
+        UUID defId = UUID.randomUUID();
+        UUID agentId = UUID.randomUUID();
+        com.cudx.cloud.workflow.entity.WfInstanceEntity inst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("tenant-pilot");
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setFrozenDependencies("{\"agentAppId\":\"" + agentId + "\"}");
+        when(instMapper.selectById(instId)).thenReturn(inst);
+
+        com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity ver = new com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity();
+        ver.setDefinitionId(defId);
+        ver.setVersion(1);
+        ver.setGraphJson("{\"nodes\":[{\"id\":\"appr1\",\"type\":\"APPROVAL\",\"label\":\"审批\","
+                + "\"config\":{\"controlledActionCode\":\"erp.order.modify\",\"controlledEndpointCode\":\"erp.order.modify\"}}],\"edges\":[]}");
+        when(verMapper.selectOne(any())).thenReturn(ver);
+
+        SystemAuthPreExecutionVerifier fullVerifier = new SystemAuthPreExecutionVerifier(
+                authClient, instMapper, verMapper, bundleClient, objectMapper);
+
+        // Agent 授权生效 -> 通过
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, "erp.order.modify", "erp.order.modify"))
+                .thenReturn(R.ok(true));
+        assertTrue(fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
+
+        // Agent 授权被撤销 -> 立即 fail-closed 拦截
+        when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, "erp.order.modify", "erp.order.modify"))
+                .thenReturn(R.ok(false));
+        assertEquals(false, fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
     }
 }

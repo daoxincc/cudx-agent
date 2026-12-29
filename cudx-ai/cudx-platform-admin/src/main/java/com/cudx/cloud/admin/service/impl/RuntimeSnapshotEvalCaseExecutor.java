@@ -74,7 +74,11 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                         evalCase.caseId(), false, "", "真实模型推理返回空内容");
             }
             String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
-            boolean ok = expected.isEmpty() || actualOutput.contains(expected);
+            if (expected.isEmpty()) {
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), false, actualOutput, "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
+            }
+            boolean ok = actualOutput.contains(expected);
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(),
                     ok,

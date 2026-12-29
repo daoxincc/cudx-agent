@@ -32,4 +32,25 @@ public interface WfControlledActionMapper extends BaseMapper<WfControlledActionE
             FOR UPDATE
             """)
     WfControlledActionEntity lockByIdForUpdate(@Param("actionId") UUID actionId);
+
+    /**
+     * 按流程实例 ID 以固定主键顺序加行级排他锁（{@code FOR UPDATE}），
+     * 用于流程终止与后台认领并发互斥（固定加锁顺序：{@code wf_instance -> wf_controlled_action}）。
+     *
+     * @param instanceId 流程实例 ID
+     * @return 已加锁的受控动作列表
+     */
+    @Select("""
+            SELECT id, tenant_id, org_id, instance_id, node_execution_id, run_id,
+                   action_code, action_version, endpoint_code, biz_object_id, biz_object_version,
+                   normalized_params::text AS normalized_params, params_hash,
+                   starter_id, approver_id, approved_at, status,
+                   external_receipt_id, external_message, writeback_status, reconcile_assignee,
+                   attempt_count, lease_owner, lease_until, created_at, updated_at
+            FROM workflow_center.wf_controlled_action
+            WHERE instance_id = #{instanceId}
+            ORDER BY id ASC
+            FOR UPDATE
+            """)
+    java.util.List<WfControlledActionEntity> lockAllByInstanceIdForUpdate(@Param("instanceId") UUID instanceId);
 }

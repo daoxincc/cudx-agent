@@ -431,7 +431,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         );
     }
 
-    /** 解析 AGENT_APP 模式：优先按冻结历史版本 ID 加载，未指定时回退至最新已发布版本。 */
+    /** 解析 AGENT_APP 模式：优先按冻结历史版本 ID 加载（按 agentAppCode 调用时同样强制绑定冻结版本），未指定时回退至最新已发布版本。 */
     private ExecutionPlan resolveAgentAppMode(AiInvokeRequest req, String tenantId) {
         R<AgentAppRuntimeConfig> resp;
         if (req.agentAppId() != null && req.agentAppVersionId() != null) {
@@ -440,7 +440,15 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         } else if (req.agentAppId() != null) {
             resp = agentAppInternalClient.getRuntimeConfig(req.agentAppId(), tenantId, false);
         } else if (req.agentAppCode() != null && !req.agentAppCode().isBlank()) {
-            resp = agentAppInternalClient.getRuntimeConfigByCode(req.agentAppCode().trim(), tenantId);
+            R<AgentAppRuntimeConfig> byCode = agentAppInternalClient.getRuntimeConfigByCode(
+                    req.agentAppCode().trim(), tenantId);
+            if (req.agentAppVersionId() != null && byCode != null && byCode.data() != null
+                    && byCode.data().appId() != null) {
+                resp = agentAppInternalClient.getRuntimeConfigByVersion(
+                        byCode.data().appId(), req.agentAppVersionId(), tenantId);
+            } else {
+                resp = byCode;
+            }
         } else {
             throw BusinessException.badRequest("AGENT_APP 模式必须指定 agentAppId 或 agentAppCode");
         }

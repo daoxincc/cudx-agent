@@ -376,6 +376,23 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                     () -> gateService.activateBundle(TENANT, b2.getId(), true, "admin")).getCode());
 
             mockReplyText.set("v2 合规变更方案：APPROVED_OK");
+            // P0-2：空期望关键词用例必须被 400 拒绝
+            assertEquals(400, assertThrows(BusinessException.class,
+                    () -> gateService.executeEvalSuite(TENANT, b2.getId(),
+                            new ReleaseBundleGateService.ExecuteEvalCommand(
+                                    List.of(new ReleaseBundleGateService.EvalCaseInput("c-empty", "订单变更", "")), 0.9),
+                            "admin")).getCode());
+
+            // P0-2：即使调用方提交低阈值 0.1，服务端也强制按基线 0.9 判定（1/2 = 0.5 < 0.9 -> 仍不通过）
+            EvalRunEntity lowThresholdEval = gateService.executeEvalSuite(TENANT, b2.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(
+                            List.of(
+                                    new ReleaseBundleGateService.EvalCaseInput("c-pass", "订单变更", "APPROVED_OK"),
+                                    new ReleaseBundleGateService.EvalCaseInput("c-fail", "订单变更", "NON_EXISTENT_KEY")
+                            ), 0.1),
+                    "admin");
+            assertFalse(lowThresholdEval.getPassed());
+
             EvalRunEntity passedEvalB2 = gateService.executeEvalSuite(TENANT, b2.getId(),
                     new ReleaseBundleGateService.ExecuteEvalCommand(
                             List.of(new ReleaseBundleGateService.EvalCaseInput("c2", "请生成订单变更建议", "APPROVED_OK")), 1.0),
@@ -394,6 +411,16 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                     oldEncKey, providerId);
             ReleaseCandidateBundleEntity activeB2 = gateService.activateBundle(TENANT, b2.getId(), true, "admin");
             assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, activeB2.getStatus());
+
+            // P0-1：对已 ACTIVE 的发布包 B2 重新评测（即使本次评测失败），绝不覆盖其 ACTIVE 生效态，试点持续可查到生效包
+            EvalRunEntity reEvalActive = gateService.executeEvalSuite(TENANT, b2.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(
+                            List.of(new ReleaseBundleGateService.EvalCaseInput("c-reeval", "订单变更", "MISS_KEYWORD")), 1.0),
+                    "admin");
+            assertFalse(reEvalActive.getPassed());
+            assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, bundleMapper.selectById(b2.getId()).getStatus());
+            assertNotNull(gateService.getActiveBundle(TENANT, "pilot_order_change"));
+            assertEquals(b2.getId(), gateService.getActiveBundle(TENANT, "pilot_order_change").getId());
 
             // 通过 updateProvider 修改供应商 baseUrl 与 apiKey（rev 2 -> 3），并验证重新冻结产生全新快照、历史快照仍完整还原
             modelAdminService.updateProvider(providerId, new ModelAdminService.SaveProviderCommand(

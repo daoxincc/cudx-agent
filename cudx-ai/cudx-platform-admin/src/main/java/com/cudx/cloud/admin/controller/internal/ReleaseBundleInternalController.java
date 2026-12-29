@@ -1,9 +1,12 @@
 package com.cudx.cloud.admin.controller.internal;
 
 import com.cudx.cloud.admin.entity.ReleaseCandidateBundleEntity;
+import com.cudx.cloud.admin.service.AgentAppService;
 import com.cudx.cloud.admin.service.impl.ReleaseBundleGateService;
+import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.common.api.R;
 import io.swagger.v3.oas.annotations.Hidden;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * 候选发布包生效快照与 Trace 回执内部控制器（仅供内网 {@code @HttpExchange} 调用，网关已阻断外部访问）。
+ * 候选发布包生效快照、Agent 动作实时授权校验与 Trace 回执内部控制器（仅供内网 {@code @HttpExchange} 调用，网关已阻断外部访问）。
  */
 @Hidden
 @RestController
@@ -22,9 +25,15 @@ import java.util.UUID;
 public class ReleaseBundleInternalController {
 
     private final ReleaseBundleGateService gateService;
+    private final AgentAppService agentAppService;
 
-    public ReleaseBundleInternalController(ReleaseBundleGateService gateService) {
+    @Autowired
+    public ReleaseBundleInternalController(
+            ReleaseBundleGateService gateService,
+            @Autowired(required = false) AgentAppService agentAppService
+    ) {
         this.gateService = gateService;
+        this.agentAppService = agentAppService;
     }
 
     /**
@@ -115,5 +124,39 @@ public class ReleaseBundleInternalController {
         gateService.patchTraceExternalReceipt(
                 req.tenantId(), req.traceId(), req.actionId(), req.externalReceiptId());
         return R.ok();
+    }
+
+    /**
+     * 实时校验指定 Agent 应用当前是否启用且仍授权执行目标受控动作与写端点（Wave 1 G1 P0）。
+     * <p>
+     * 一旦管理员停用该 Agent 或撤销其对应工具/动作授权，立即返回 {@code false} 阻断在途受控写入。
+     */
+    @GetMapping("/agent-action-auth")
+    public R<Boolean> isAgentActionAuthorized(
+            @RequestParam("tenantId") String tenantId,
+            @RequestParam("agentAppId") UUID agentAppId,
+            @RequestParam("actionCode") String actionCode,
+            @RequestParam("endpointCode") String endpointCode
+    ) {
+        if (agentAppService == null || agentAppId == null
+                || (actionCode == null || actionCode.isBlank()) && (endpointCode == null || endpointCode.isBlank())) {
+            return R.ok(false);
+        }
+        try {
+            AgentAppRuntimeConfig cfg = agentAppService.resolveRuntimeConfig(agentAppId, tenantId, false);
+            if (cfg == null || cfg.toolCodes() == null || cfg.toolCodes().isEmpty()) {
+                return R.ok(false);
+            }
+            String normAction = actionCode != null ? actionCode.trim() : "";
+            String normEndpoint = endpointCode != null ? endpointCode.trim() : "";
+            boolean authorized = cfg.toolCodes().stream()
+                    .filter(code -> code != null && !code.isBlank())
+                    .map(String::trim)
+                    .anyMatch(code -> (!normAction.isEmpty() && normAction.equals(code))
+                            || (!normEndpoint.isEmpty() && normEndpoint.equals(code)));
+            return R.ok(authorized);
+        } catch (Exception ex) {
+            return R.ok(false);
+        }
     }
 }
