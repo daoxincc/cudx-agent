@@ -80,6 +80,10 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                 ? applyTemplateVariables(bundle.getPromptSnapshot(), vars)
                 : "";
         String effectiveSystemPrompt = appendBlock(agentSystemPrompt, nodeSystemPrompt);
+        if (evalCase.requireJson()) {
+            effectiveSystemPrompt = appendBlock(effectiveSystemPrompt,
+                    "请严格仅输出一个合法的 JSON 对象（不要附加解释性前后缀或 Markdown 代码块）。");
+        }
 
         String effectiveUserPrompt;
         if (frozenAgentConfig != null && frozenAgentConfig.userPromptTemplate() != null
@@ -132,6 +136,26 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             if (expected.isEmpty()) {
                 return new ReleaseBundleGateService.EvalCaseOutcome(
                         evalCase.caseId(), false, actualOutput, "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
+            }
+            // P0：与生产受控提案节点 AiAgentNodeExecutor 完全一致的 JSON 契约与 requiredFields 强校验
+            if (evalCase.requireJson()) {
+                Map<String, Object> parsedJson = tryParseJsonObject(actualOutput);
+                if (parsedJson.isEmpty()) {
+                    return new ReleaseBundleGateService.EvalCaseOutcome(
+                            evalCase.caseId(), false, actualOutput, "模型输出不是有效的结构化 JSON 对象（纯文本无法通过受控提案门禁）");
+                }
+                List<String> reqFields = evalCase.requiredFields() != null ? evalCase.requiredFields() : List.of();
+                for (String field : reqFields) {
+                    if (field == null || field.isBlank()) {
+                        continue;
+                    }
+                    String f = field.trim();
+                    Object v = parsedJson.get(f);
+                    if (v == null || String.valueOf(v).isBlank()) {
+                        return new ReleaseBundleGateService.EvalCaseOutcome(
+                                evalCase.caseId(), false, actualOutput, "模型结构化 JSON 缺少必需字段: " + f);
+                    }
+                }
             }
             boolean ok = actualOutput.contains(expected);
             return new ReleaseBundleGateService.EvalCaseOutcome(
@@ -289,6 +313,36 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             return b;
         }
         return b + "\n\n" + e;
+    }
+
+    /** 与生产运行时 LlmExecutionSupport.tryParseJsonObject 保持一致的 JSON 对象解析（支持剥离 ```json 围栏）。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> tryParseJsonObject(String content) {
+        if (content == null || content.isBlank()) {
+            return Map.of();
+        }
+        String trimmed = content.trim();
+        if (trimmed.startsWith("```")) {
+            int firstNewline = trimmed.indexOf('\n');
+            if (firstNewline > 0) {
+                trimmed = trimmed.substring(firstNewline + 1).trim();
+            }
+            if (trimmed.endsWith("```")) {
+                trimmed = trimmed.substring(0, trimmed.length() - 3).trim();
+            }
+        }
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
+            return Map.of();
+        }
+        try {
+            JsonNode node = objectMapper.readTree(trimmed);
+            if (node == null || !node.isObject() || node.isEmpty()) {
+                return Map.of();
+            }
+            return objectMapper.convertValue(node, Map.class);
+        } catch (Exception ex) {
+            return Map.of();
+        }
     }
 
     private String extractAssistantContent(String rawResp, boolean isOllama) {

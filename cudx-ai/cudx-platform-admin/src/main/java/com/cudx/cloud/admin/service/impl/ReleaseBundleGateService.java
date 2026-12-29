@@ -57,12 +57,15 @@ public class ReleaseBundleGateService {
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
 
-    /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例与门槛） */
+    /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例、JSON 输出契约与必需字段） */
     private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
             "pilot_order_change", List.of(
-                    new EvalCaseInput("pilot-std-1", "请生成标准订单金额变更审批建议并输出合规标识", "APPROVED_OK"),
-                    new EvalCaseInput("pilot-std-2", "请核对订单版本号并产出受控变更提案", "APPROVED_OK"),
-                    new EvalCaseInput("pilot-std-3", "请验证变更参数完整性与零越权写约束后输出确认标识", "APPROVED_OK")
+                    new EvalCaseInput("pilot-std-1", "请生成标准订单金额变更审批建议并输出合规标识", "APPROVED_OK",
+                            Map.of(), true, List.of("actionCode", "bizObjectId", "status")),
+                    new EvalCaseInput("pilot-std-2", "请核对订单版本号并产出受控变更提案", "APPROVED_OK",
+                            Map.of(), true, List.of("actionCode", "bizObjectId", "status")),
+                    new EvalCaseInput("pilot-std-3", "请验证变更参数完整性与零越权写约束后输出确认标识", "APPROVED_OK",
+                            Map.of(), true, List.of("actionCode", "bizObjectId", "status"))
             )
     );
 
@@ -158,16 +161,25 @@ public class ReleaseBundleGateService {
      * @param promptInput     用户输入文本
      * @param expectedKeyword 期望输出断言关键词（非空）
      * @param variables       可选模板渲染变量（与生产运行时 {@code {{var}}} 变量渲染保持同源）
+     * @param requireJson     是否要求输出必须为合法 JSON 对象（与生产受控提案节点 {@code outputJson} 校验同源）
+     * @param requiredFields  当 {@code requireJson=true} 时必须存在且非空的字段名列表（与 {@code AiAgentNodeExecutor.requiredFields} 同源）
      */
     public record EvalCaseInput(
             String caseId,
             String promptInput,
             String expectedKeyword,
-            Map<String, Object> variables
+            Map<String, Object> variables,
+            boolean requireJson,
+            List<String> requiredFields
     ) {
         /** 兼容 3 参数构造器。 */
         public EvalCaseInput(String caseId, String promptInput, String expectedKeyword) {
-            this(caseId, promptInput, expectedKeyword, Map.of());
+            this(caseId, promptInput, expectedKeyword, Map.of(), false, List.of());
+        }
+
+        /** 兼容 4 参数构造器。 */
+        public EvalCaseInput(String caseId, String promptInput, String expectedKeyword, Map<String, Object> variables) {
+            this(caseId, promptInput, expectedKeyword, variables != null ? variables : Map.of(), false, List.of());
         }
     }
 

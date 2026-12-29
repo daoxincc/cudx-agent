@@ -281,7 +281,8 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         // 启动本地 Mock 候选模型 HTTP 服务，验证 RuntimeSnapshotEvalCaseExecutor 发出真实 /chat/completions 推理请求
         AtomicInteger llmRequests = new AtomicInteger(0);
         AtomicInteger ollamaRequests = new AtomicInteger(0);
-        AtomicReference<String> mockReplyText = new AtomicReference<>("已生成合规订单变更方案：APPROVED_OK");
+        AtomicReference<String> mockReplyText = new AtomicReference<>(
+                "{\\\"actionCode\\\":\\\"erp.order.modify\\\",\\\"bizObjectId\\\":\\\"SO-1001\\\",\\\"status\\\":\\\"APPROVED_OK\\\"}");
         AtomicReference<String> lastAuthHeader = new AtomicReference<>("");
         AtomicReference<String> lastOpenAiBody = new AtomicReference<>("");
         AtomicReference<String> lastOllamaBody = new AtomicReference<>("");
@@ -352,7 +353,19 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
                     "admin");
             assertFalse(unconfiguredEval.getPassed());
 
-            // 通过服务端真实模型执行器评测 B1 -> 真实调用 Mock LLM 端点并通过
+            // P0-2：验证与生产受控提案节点同源的 JSON 契约校验 —— 纯文本包含 APPROVED_OK 或缺必需字段均无法通过门禁！
+            mockReplyText.set("已生成合规订单变更方案：APPROVED_OK");
+            EvalRunEntity plainTextEval = gateService.executeEvalSuite(TENANT, b1.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+            assertFalse(plainTextEval.getPassed(), "纯文本输出包含 APPROVED_OK 但非合法 JSON，必须被门禁拦截");
+
+            mockReplyText.set("{\\\"actionCode\\\":\\\"erp.order.modify\\\",\\\"status\\\":\\\"APPROVED_OK\\\"}");
+            EvalRunEntity missingFieldEval = gateService.executeEvalSuite(TENANT, b1.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+            assertFalse(missingFieldEval.getPassed(), "合法 JSON 但缺少必需字段 bizObjectId，必须被门禁拦截");
+
+            // 恢复符合生产 JSON 契约与全部必需字段的输出，方可通过门禁
+            mockReplyText.set("{\\\"actionCode\\\":\\\"erp.order.modify\\\",\\\"bizObjectId\\\":\\\"SO-1001\\\",\\\"status\\\":\\\"APPROVED_OK\\\"}");
             EvalRunEntity evalB1 = gateService.executeEvalSuite(TENANT, b1.getId(),
                     new ReleaseBundleGateService.ExecuteEvalCommand(
                             List.of(new ReleaseBundleGateService.EvalCaseInput("c1", "请生成订单变更建议", "APPROVED_OK")), 1.0),
@@ -411,7 +424,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
             assertEquals(409, assertThrows(BusinessException.class,
                     () -> gateService.activateBundle(TENANT, b2.getId(), true, "admin")).getCode());
 
-            mockReplyText.set("v2 合规变更方案：APPROVED_OK");
+            mockReplyText.set("{\\\"actionCode\\\":\\\"erp.order.modify\\\",\\\"bizObjectId\\\":\\\"SO-1002\\\",\\\"status\\\":\\\"APPROVED_OK\\\"}");
             // P0-2：空期望关键词用例必须被 400 拒绝
             assertEquals(400, assertThrows(BusinessException.class,
                     () -> gateService.executeEvalSuite(TENANT, b2.getId(),

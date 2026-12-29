@@ -104,11 +104,21 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         }
         String nodeExecIdStr = context.nodeExecution() != null && context.nodeExecution().getId() != null
                 ? context.nodeExecution().getId().toString() : "";
-        String safeAgentAppId = agentAppId != null ? agentAppId.toString() : "";
+        // P0：优先使用运行时实际解析执行的 Agent 身份（防止发布包冻结 Agent A 而节点仅配 Agent B 编码导致审批固化错对象）
+        UUID effectiveAgentId = result.resolvedAgentAppId() != null ? result.resolvedAgentAppId() : agentAppId;
+        String safeAgentAppId = effectiveAgentId != null ? effectiveAgentId.toString() : "";
+        String safeAgentAppCode = (result.resolvedAgentAppCode() != null && !result.resolvedAgentAppCode().isBlank())
+                ? result.resolvedAgentAppCode().trim()
+                : (result.resolvedAgentAppId() != null ? "" : agentAppCode);
+        String safeAgentVersionId = result.resolvedAgentAppVersionId() != null
+                ? result.resolvedAgentAppVersionId().toString() : "";
         output.put("runId", result.runId());
         output.put("nodeExecutionId", nodeExecIdStr);
         output.put("agentAppId", safeAgentAppId);
-        output.put("agentAppCode", agentAppCode);
+        output.put("agentAppCode", safeAgentAppCode);
+        if (!safeAgentVersionId.isBlank()) {
+            output.put("agentAppVersionId", safeAgentVersionId);
+        }
         output.put("modelName", result.modelName());
         if (result.promptVersion() != null && !result.promptVersion().isBlank()) {
             output.put("promptVersion", result.promptVersion());
@@ -121,7 +131,8 @@ public class AiAgentNodeExecutor implements NodeExecutor {
 
         Map<String, Object> serverMeta = new LinkedHashMap<>();
         serverMeta.put("agentAppId", safeAgentAppId);
-        serverMeta.put("agentAppCode", agentAppCode);
+        serverMeta.put("agentAppCode", safeAgentAppCode);
+        serverMeta.put("agentAppVersionId", safeAgentVersionId);
         serverMeta.put("nodeExecutionId", nodeExecIdStr);
         output.put("_serverMeta", serverMeta);
         return NodeExecutionResult.continueWith(output, result.tokenUsage());

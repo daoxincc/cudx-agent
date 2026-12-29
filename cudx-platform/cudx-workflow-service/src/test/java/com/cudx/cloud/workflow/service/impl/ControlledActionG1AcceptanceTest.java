@@ -411,4 +411,44 @@ class ControlledActionG1AcceptanceTest {
         assertEquals("real-low-priv-agent", serverMeta.get("agentAppCode"));
         assertEquals(realExecId.toString(), serverMeta.get("nodeExecutionId"));
     }
+
+    @Test
+    @DisplayName("G1/P0: 节点仅配 Agent B 编码但运行时实际执行冻结的 Agent A -> _serverMeta 必须固化运行时真实 Agent A 与版本")
+    void aiAgentNodeExecutor_prefersRuntimeResolvedAgentIdentityOverNodeConfig() {
+        UUID frozenAgentAId = UUID.randomUUID();
+        UUID frozenAgentAVerId = UUID.randomUUID();
+        UUID execId = UUID.randomUUID();
+        com.cudx.cloud.workflow.engine.spi.WorkflowAiInvoker invokerReturningAgentA = cmd ->
+                new com.cudx.cloud.workflow.engine.spi.WorkflowAiInvoker.WorkflowAiResult(
+                        "run-frozen-a", "qwen", "v1", "{\"ok\":true}",
+                        Map.of("ok", true),
+                        List.of(), List.of(), Map.of(), java.math.BigDecimal.ZERO,
+                        frozenAgentAId, "agent-a-frozen", frozenAgentAVerId);
+
+        com.cudx.cloud.workflow.engine.executor.AiAgentNodeExecutor executor =
+                new com.cudx.cloud.workflow.engine.executor.AiAgentNodeExecutor(
+                        invokerReturningAgentA, new com.cudx.cloud.workflow.engine.TemplateExpressionResolver());
+
+        com.cudx.cloud.workflow.entity.WfInstanceEntity inst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("tenant-pilot");
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity exec = new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        exec.setId(execId);
+        // 节点配置里只写了 agent-b-node，但运行时实际解析执行了冻结包里的 Agent A
+        com.cudx.cloud.workflow.engine.model.WorkflowGraph.WorkflowNode node =
+                new com.cudx.cloud.workflow.engine.model.WorkflowGraph.WorkflowNode(
+                        "agent1", "AI_AGENT", "订单助手",
+                        Map.of(),
+                        Map.of("agentAppCode", "agent-b-node", "outputJson", true));
+
+        var result = executor.execute(new com.cudx.cloud.workflow.engine.NodeExecutionContext(
+                inst, new com.cudx.cloud.workflow.engine.model.WorkflowGraph(List.of(node), List.of()),
+                node, exec, Map.of()));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serverMeta = (Map<String, Object>) result.output().get("_serverMeta");
+        assertNotNull(serverMeta);
+        assertEquals(frozenAgentAId.toString(), serverMeta.get("agentAppId"));
+        assertEquals("agent-a-frozen", serverMeta.get("agentAppCode"));
+        assertEquals(frozenAgentAVerId.toString(), serverMeta.get("agentAppVersionId"));
+    }
 }

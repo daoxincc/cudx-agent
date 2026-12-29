@@ -102,6 +102,15 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         tokenUsage.put("cachedTokens", data.cachedTokens());
         tokenUsage.put("totalTokens", data.totalTokens());
 
+        // 优先使用运行时实际解析并执行的 Agent 身份（如发布包冻结了 Agent A，而节点配置了 Agent B 编码时，权威来源为 A）
+        UUID resolvedAgentId = data.resolvedAgentAppId() != null ? data.resolvedAgentAppId() : effectiveAgentAppId;
+        String resolvedAgentCode = (data.resolvedAgentAppCode() != null && !data.resolvedAgentAppCode().isBlank())
+                ? data.resolvedAgentAppCode().trim()
+                : (effectiveAgentAppId != null ? "" : cmd.agentAppCode());
+        UUID resolvedAgentVersionId = data.resolvedAgentAppVersionId() != null
+                ? data.resolvedAgentAppVersionId()
+                : attribution.agentAppVersionId();
+
         return new WorkflowAiResult(
                 data.runId(),
                 data.modelName(),
@@ -111,7 +120,10 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                 toCitationMaps(data.citations()),
                 toToolCallMaps(data.toolCalls()),
                 tokenUsage,
-                data.estimatedCost()
+                data.estimatedCost(),
+                resolvedAgentId,
+                resolvedAgentCode,
+                resolvedAgentVersionId
         );
     }
 

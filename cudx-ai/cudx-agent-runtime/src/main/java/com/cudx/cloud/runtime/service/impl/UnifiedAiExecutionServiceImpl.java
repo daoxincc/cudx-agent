@@ -138,8 +138,24 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
             String userPrompt,
             Map<String, Object> modelParams,
             List<UUID> kbIds,
-            List<String> toolCodes
-    ) {}
+            List<String> toolCodes,
+            UUID resolvedAgentAppId,
+            UUID resolvedAgentAppVersionId
+    ) {
+        ExecutionPlan(
+                String agentCode,
+                UUID modelDefinitionId,
+                String promptVersion,
+                String systemPrompt,
+                String userPrompt,
+                Map<String, Object> modelParams,
+                List<UUID> kbIds,
+                List<String> toolCodes
+        ) {
+            this(agentCode, modelDefinitionId, promptVersion, systemPrompt, userPrompt,
+                    modelParams, kbIds, toolCodes, null, null);
+        }
+    }
 
     /** 执行一次无状态 AI 推理，自动串联模型路由、工具挂载、风险评估与审计上报。 */
     @Override
@@ -337,7 +353,10 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                     cachedTokens,
                     totalTokens,
                     estCost,
-                    durationMs
+                    durationMs,
+                    plan.resolvedAgentAppId(),
+                    plan.agentCode(),
+                    plan.resolvedAgentAppVersionId()
             );
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - startMs;
@@ -477,6 +496,9 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         mergedTools.addAll(safeStringList(req.toolCodes()));
 
         UUID modelId = req.modelDefinitionId() != null ? req.modelDefinitionId() : app.modelDefinitionId();
+        UUID effectiveResolvedVersionId = req.agentAppVersionId() != null
+                ? req.agentAppVersionId()
+                : app.versionId();
         return new ExecutionPlan(
                 app.appCode(),
                 modelId,
@@ -485,7 +507,9 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                 user,
                 app.modelParams(),
                 new ArrayList<>(mergedKbs),
-                new ArrayList<>(mergedTools)
+                new ArrayList<>(mergedTools),
+                app.appId(),
+                effectiveResolvedVersionId
         );
     }
 

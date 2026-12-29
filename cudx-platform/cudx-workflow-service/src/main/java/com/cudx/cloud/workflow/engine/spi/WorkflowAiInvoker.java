@@ -55,15 +55,18 @@ public interface WorkflowAiInvoker {
     /**
      * 工作流 AI 推理 SPI 标准化返回结果。
      *
-     * @param runId          运行追踪 ID
-     * @param modelName      实际执行模型标识
-     * @param promptVersion  实际生效的 Prompt 版本标签
-     * @param content        生成正文
-     * @param structuredData 解析后的结构化 JSON 字段
-     * @param citations      检索引用来源列表
-     * @param toolCalls      工具调用摘要列表
-     * @param tokenUsage     Token 消耗统计映射
-     * @param estimatedCost  预估费用
+     * @param runId                     运行追踪 ID
+     * @param modelName                 实际执行模型标识
+     * @param promptVersion             实际生效的 Prompt 版本标签
+     * @param content                   生成正文
+     * @param structuredData            解析后的结构化 JSON 字段
+     * @param citations                 检索引用来源列表
+     * @param toolCalls                 工具调用摘要列表
+     * @param tokenUsage                Token 消耗统计映射
+     * @param estimatedCost             预估费用
+     * @param resolvedAgentAppId        运行时实际解析执行的 Agent 应用 ID
+     * @param resolvedAgentAppCode      运行时实际解析执行的 Agent 应用编码
+     * @param resolvedAgentAppVersionId 运行时实际解析执行的 Agent 版本 ID
      */
     record WorkflowAiResult(
             String runId,
@@ -74,8 +77,27 @@ public interface WorkflowAiInvoker {
             List<Map<String, Object>> citations,
             List<Map<String, Object>> toolCalls,
             Map<String, Object> tokenUsage,
-            BigDecimal estimatedCost
-    ) {}
+            BigDecimal estimatedCost,
+            UUID resolvedAgentAppId,
+            String resolvedAgentAppCode,
+            UUID resolvedAgentAppVersionId
+    ) {
+        /** 兼容历史 9 参构造器。 */
+        public WorkflowAiResult(
+                String runId,
+                String modelName,
+                String promptVersion,
+                String content,
+                Map<String, Object> structuredData,
+                List<Map<String, Object>> citations,
+                List<Map<String, Object>> toolCalls,
+                Map<String, Object> tokenUsage,
+                BigDecimal estimatedCost
+        ) {
+            this(runId, modelName, promptVersion, content, structuredData, citations, toolCalls,
+                    tokenUsage, estimatedCost, null, null, null);
+        }
+    }
 
     /**
      * 同步执行一次工作流 AI 推理任务。
