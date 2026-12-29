@@ -5,6 +5,7 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import org.springframework.ai.chat.model.ChatModel;
@@ -49,7 +50,8 @@ public class DynamicChatModelFactory {
      */
     public ModelRuntimeConfig fetchRuntimeConfig(UUID modelDefinitionId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.unauthorized("缺少租户上下文，无法解析模型配置");
+            // 缺少租户上下文，无法解析模型配置
+            throw BusinessException.of(RuntimeErrorCode.MODEL_CONFIG_TENANT_REQUIRED);
         }
         R<ModelRuntimeConfig> resp = modelDefinitionId != null
                 ? adminClient.getRuntimeConfig(modelDefinitionId, tenantId.trim())
@@ -69,7 +71,8 @@ public class DynamicChatModelFactory {
      */
     public ModelRuntimeConfig fetchRuntimeConfigBySnapshot(UUID modelSnapshotId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.unauthorized("缺少租户上下文，无法解析模型配置快照");
+            // 缺少租户上下文，无法解析模型配置快照
+            throw BusinessException.of(RuntimeErrorCode.MODEL_SNAPSHOT_TENANT_REQUIRED);
         }
         if (modelSnapshotId == null) {
             return fetchRuntimeConfig(null, tenantId);

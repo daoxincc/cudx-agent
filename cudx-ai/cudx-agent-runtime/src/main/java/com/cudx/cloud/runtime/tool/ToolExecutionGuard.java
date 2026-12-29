@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.tool;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -232,7 +233,8 @@ public class ToolExecutionGuard {
      */
     public List<ToolExecutionRecordEntity> listPendingApprovals(UserContext user) {
         if (user == null || !user.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话上下文缺失");
+            // 未登录或会话上下文缺失
+            throw BusinessException.of(RuntimeErrorCode.SESSION_CONTEXT_MISSING);
         }
         if (recordMapper != null) {
             LambdaQueryWrapper<ToolExecutionRecordEntity> qw = new LambdaQueryWrapper<ToolExecutionRecordEntity>()
@@ -261,19 +263,23 @@ public class ToolExecutionGuard {
      */
     public void submitDecision(UUID approvalId, boolean approved, String reason, UserContext operator) {
         if (operator == null || !operator.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话上下文缺失");
+            // 未登录或会话上下文缺失
+            throw BusinessException.of(RuntimeErrorCode.SESSION_CONTEXT_MISSING);
         }
         ToolExecutionRecordEntity record = findById(approvalId);
         if (record == null) {
-            throw BusinessException.notFound("待审批工具调用记录不存在");
+            // 待审批工具调用记录不存在
+            throw BusinessException.of(RuntimeErrorCode.TOOL_APPROVAL_NOT_FOUND);
         }
         boolean sameTenant = Objects.equals(operator.tenantId(), record.getTenantId());
         boolean sameUser = sameTenant && Objects.equals(operator.userId(), record.getUserId());
         if (!sameUser && !(sameTenant && operator.admin())) {
-            throw BusinessException.forbidden("无权审批其他用户的工具调用请求");
+            // 无权审批其他用户的工具调用请求
+            throw BusinessException.of(RuntimeErrorCode.TOOL_APPROVAL_FORBIDDEN);
         }
         if (!ToolExecutionStatus.PENDING_APPROVAL.name().equals(record.getStatus())) {
-            throw BusinessException.badRequest("该工具调用已处理，无法重复审批");
+            // 该工具调用已处理，无法重复审批
+            throw BusinessException.of(RuntimeErrorCode.TOOL_APPROVAL_ALREADY_HANDLED);
         }
 
         String opName = operator.username() != null && !operator.username().isBlank()

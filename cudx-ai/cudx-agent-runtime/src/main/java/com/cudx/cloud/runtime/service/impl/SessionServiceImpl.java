@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -287,7 +288,8 @@ public class SessionServiceImpl implements SessionService {
     private UserContext requireUser() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+            // 未登录或缺少租户上下文
+            throw BusinessException.of(RuntimeErrorCode.TENANT_CONTEXT_MISSING);
         }
         return ctx;
     }
@@ -301,17 +303,20 @@ public class SessionServiceImpl implements SessionService {
      */
     private ChatSessionEntity requireOwnedSession(UUID sessionId, UserContext ctx) {
         if (sessionId == null) {
-            throw BusinessException.badRequest("会话 ID 不能为空");
+            // 会话 ID 不能为空
+            throw BusinessException.of(RuntimeErrorCode.SESSION_ID_REQUIRED);
         }
         ChatSessionEntity session = sessionMapper.selectById(sessionId);
         if (session == null
                 || !Objects.equals(ctx.tenantId(), session.getTenantId())
                 || !Objects.equals(ctx.userId(), session.getUserId())) {
-            throw BusinessException.forbidden("会话不存在或无权访问");
+            // 会话不存在或无权访问
+            throw BusinessException.of(RuntimeErrorCode.SESSION_NOT_FOUND_OR_FORBIDDEN);
         }
         UUID activeOrg = ctx.activeOrgUuid();
         if (activeOrg != null && session.getOrgId() != null && !activeOrg.equals(session.getOrgId())) {
-            throw BusinessException.forbidden("该会话不属于当前激活组织，请切换组织后访问");
+            // 该会话不属于当前激活组织，请切换组织后访问
+            throw BusinessException.of(RuntimeErrorCode.SESSION_ORG_MISMATCH);
         }
         return session;
     }

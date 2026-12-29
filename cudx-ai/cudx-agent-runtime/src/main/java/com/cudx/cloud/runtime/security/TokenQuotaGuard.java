@@ -7,6 +7,7 @@ import com.cudx.cloud.api.admin.enums.QuotaExceedAction;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import lombok.extern.slf4j.Slf4j;
@@ -105,9 +106,19 @@ public class TokenQuotaGuard {
                     subject, quota.matchedScope(), periodText);
             return;
         }
-        throw new BusinessException(
-                HTTP_TOO_MANY_REQUESTS,
-                "Token 配额已用尽（" + periodText + "），请联系管理员调整额度或等待下周期重置"
+        if (dailyExceeded) {
+            // Token 配额已用尽（今日已用 {0} / 上限 {1} Token），请联系管理员调整额度或等待下周期重置
+            throw BusinessException.of(
+                    RuntimeErrorCode.TOKEN_QUOTA_DAILY_EXCEEDED,
+                    quota.dailyUsedTokens(),
+                    quota.dailyTokenLimit()
+            );
+        }
+        // Token 配额已用尽（本月已用 {0} / 上限 {1} Token），请联系管理员调整额度或等待下周期重置
+        throw BusinessException.of(
+                RuntimeErrorCode.TOKEN_QUOTA_MONTHLY_EXCEEDED,
+                quota.monthlyUsedTokens(),
+                quota.monthlyTokenLimit()
         );
     }
 

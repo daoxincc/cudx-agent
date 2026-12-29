@@ -16,6 +16,7 @@ import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -218,7 +219,8 @@ public class AgentChatServiceImpl implements AgentChatService {
     public SseEmitter streamChat(ChatStreamRequest req) {
         final UserContext auditUser = UserContextHolder.get();
         if (auditUser == null || !auditUser.isAuthenticated() || auditUser.tenantId() == null || auditUser.tenantId().isBlank()) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+            // 未登录或缺少租户上下文
+            throw BusinessException.of(RuntimeErrorCode.TENANT_CONTEXT_MISSING);
         }
         tokenQuotaGuard.assertChatQuotaAvailable(auditUser);
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);

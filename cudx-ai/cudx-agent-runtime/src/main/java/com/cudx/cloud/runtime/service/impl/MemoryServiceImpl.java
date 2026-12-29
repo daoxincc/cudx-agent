@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -67,7 +68,8 @@ public class MemoryServiceImpl implements MemoryService {
     public UUID createMyMemory(SaveMemoryCommand cmd) {
         UserContext ctx = requireUser();
         if (cmd == null || cmd.content() == null || cmd.content().isBlank()) {
-            throw BusinessException.badRequest("记忆内容不能为空");
+            // 记忆内容不能为空
+            throw BusinessException.of(RuntimeErrorCode.MEMORY_CONTENT_REQUIRED);
         }
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
@@ -93,7 +95,8 @@ public class MemoryServiceImpl implements MemoryService {
     public void updateMyMemory(UUID memoryId, SaveMemoryCommand cmd) {
         UserContext ctx = requireUser();
         if (cmd == null || cmd.content() == null || cmd.content().isBlank()) {
-            throw BusinessException.badRequest("记忆内容不能为空");
+            // 记忆内容不能为空
+            throw BusinessException.of(RuntimeErrorCode.MEMORY_CONTENT_REQUIRED);
         }
         LongTermMemoryEntity existing = requireOwnedMemory(memoryId, ctx);
         existing.setCategory(normalizeCategory(cmd.category()));
@@ -228,7 +231,8 @@ public class MemoryServiceImpl implements MemoryService {
                 || !"ACTIVE".equals(entity.getStatus())
                 || !Objects.equals(ctx.tenantId(), entity.getTenantId())
                 || !Objects.equals(ctx.userId(), entity.getUserId())) {
-            throw BusinessException.notFound("记忆条目不存在或无权操作");
+            // 记忆条目不存在或无权操作
+            throw BusinessException.of(RuntimeErrorCode.MEMORY_NOT_FOUND);
         }
         return entity;
     }
@@ -237,7 +241,8 @@ public class MemoryServiceImpl implements MemoryService {
     private UserContext requireUser() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
-            throw BusinessException.unauthorized("未登录或缺少租户上下文");
+            // 未登录或缺少租户上下文
+            throw BusinessException.of(RuntimeErrorCode.TENANT_CONTEXT_MISSING);
         }
         return ctx;
     }

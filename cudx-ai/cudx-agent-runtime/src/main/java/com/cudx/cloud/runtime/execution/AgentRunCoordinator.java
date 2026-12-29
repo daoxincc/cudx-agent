@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.execution;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.runtime.entity.AgentRunEntity;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
@@ -194,7 +195,8 @@ public class AgentRunCoordinator {
             try {
                 Boolean locked = redisTemplate.opsForValue().setIfAbsent(key, runId, SESSION_LOCK_TTL);
                 if (!Boolean.TRUE.equals(locked)) {
-                    throw new BusinessException(409, "当前会话正在生成回复，请等待完成后再发送新消息");
+                    // 当前会话正在生成回复，请等待完成后再发送新消息
+                    throw BusinessException.of(RuntimeErrorCode.SESSION_GENERATING_CONFLICT);
                 }
                 return;
             } catch (BusinessException ex) {
@@ -206,7 +208,8 @@ public class AgentRunCoordinator {
         }
         String existing = localSessionLocks.putIfAbsent(key, runId);
         if (existing != null && !existing.equals(runId)) {
-            throw new BusinessException(409, "当前会话正在生成回复，请等待完成后再发送新消息");
+            // 当前会话正在生成回复，请等待完成后再发送新消息
+            throw BusinessException.of(RuntimeErrorCode.SESSION_GENERATING_CONFLICT);
         }
     }
 
@@ -426,7 +429,8 @@ public class AgentRunCoordinator {
      */
     public void requestCancel(String runId, UserContext requester) {
         if (requester == null || !requester.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话上下文缺失");
+            // 未登录或会话上下文缺失
+            throw BusinessException.of(RuntimeErrorCode.SESSION_CONTEXT_MISSING);
         }
         if (runId == null || runId.isBlank()) {
             return;
@@ -485,7 +489,8 @@ public class AgentRunCoordinator {
      */
     public SseEmitter reconnectStream(String runId, long lastEventId, UserContext requester) {
         if (requester == null || !requester.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话上下文缺失");
+            // 未登录或会话上下文缺失
+            throw BusinessException.of(RuntimeErrorCode.SESSION_CONTEXT_MISSING);
         }
         LocalRunState local = localRuns.get(runId);
         boolean isStillRunning = false;
@@ -495,12 +500,14 @@ public class AgentRunCoordinator {
         } else if (agentRunMapper != null) {
             AgentRunEntity entity = agentRunMapper.selectById(runId);
             if (entity == null) {
-                throw BusinessException.notFound("对话运行任务不存在或已过期");
+                // 对话运行任务不存在或已过期
+                throw BusinessException.of(RuntimeErrorCode.RUN_NOT_FOUND_OR_EXPIRED);
             }
             assertRunOwnership(requester, entity.getTenantId(), entity.getUserId());
             isStillRunning = AgentRunStatus.RUNNING.name().equals(entity.getStatus());
         } else if (!localEventBuffers.containsKey(runId)) {
-            throw BusinessException.notFound("对话运行任务不存在或已过期");
+            // 对话运行任务不存在或已过期
+            throw BusinessException.of(RuntimeErrorCode.RUN_NOT_FOUND_OR_EXPIRED);
         }
 
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
@@ -861,7 +868,8 @@ public class AgentRunCoordinator {
         boolean sameTenant = Objects.equals(requester.tenantId(), runTenantId);
         boolean sameUser = sameTenant && Objects.equals(requester.userId(), runUserId);
         if (!sameUser && !(sameTenant && requester.admin())) {
-            throw BusinessException.forbidden("无权操作或中止其他用户的对话生成任务");
+            // 无权操作或中止其他用户的对话生成任务
+            throw BusinessException.of(RuntimeErrorCode.RUN_OPERATION_FORBIDDEN);
         }
     }
 

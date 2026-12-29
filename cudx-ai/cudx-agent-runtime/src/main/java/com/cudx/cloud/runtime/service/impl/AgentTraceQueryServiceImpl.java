@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -264,16 +265,19 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
 
     private AgentTraceRunEntity findAuthorizedRun(String runId, UserContext user) {
         if (runId == null || runId.isBlank()) {
-            throw BusinessException.badRequest("runId 不能为空");
+            // runId 不能为空
+            throw BusinessException.of(RuntimeErrorCode.TRACE_RUN_ID_REQUIRED);
         }
         AgentTraceRunEntity run = runMapper.selectOne(new LambdaQueryWrapper<AgentTraceRunEntity>()
                 .eq(AgentTraceRunEntity::getRunId, runId.trim())
                 .eq(AgentTraceRunEntity::getTenantId, user.tenantId()));
         if (run == null) {
-            throw BusinessException.notFound("未找到对应的运行轨迹记录");
+            // 未找到对应的运行轨迹记录
+            throw BusinessException.of(RuntimeErrorCode.TRACE_RUN_NOT_FOUND);
         }
         if (!isRunAuthorized(run, user)) {
-            throw BusinessException.forbidden("无权查看该运行轨迹");
+            // 无权查看该运行轨迹
+            throw BusinessException.of(RuntimeErrorCode.TRACE_RUN_ACCESS_DENIED);
         }
         return run;
     }

@@ -24,6 +24,7 @@ import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -161,7 +162,8 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
     @Override
     public AiInvokeResponse invoke(AiInvokeRequest req) {
         if (req == null) {
-            throw BusinessException.badRequest("AI 执行请求不能为空");
+            // AI 执行请求不能为空
+            throw BusinessException.of(RuntimeErrorCode.AI_REQUEST_REQUIRED);
         }
         long startMs = System.currentTimeMillis();
         UserContext userCtx = UserContextHolder.get();
@@ -374,7 +376,8 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                     TraceStatus.ERROR, errMsg, null,
                     null, durationMs, 0L, 0L, 0L, BigDecimal.ZERO, OffsetDateTime.now()
             ));
-            throw new BusinessException(500, "AI 能力执行失败：" + errMsg);
+            // AI 能力执行失败：{0}
+            throw BusinessException.of(RuntimeErrorCode.AI_EXECUTION_FAILED, errMsg);
         }
     }
 
@@ -396,17 +399,21 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                 return future.get(timeoutSeconds, TimeUnit.SECONDS);
             } catch (TimeoutException ex) {
                 future.cancel(true);
-                throw new BusinessException(504, "AI 模型执行超时（超过 " + timeoutSeconds + " 秒）");
+                // AI 模型执行超时（超过 {0} 秒）
+                throw BusinessException.of(RuntimeErrorCode.AI_EXECUTION_TIMEOUT, timeoutSeconds);
             } catch (InterruptedException ex) {
                 future.cancel(true);
                 Thread.currentThread().interrupt();
-                throw new BusinessException(499, "AI 模型执行已中断");
+                // AI 模型执行已中断
+                throw BusinessException.of(RuntimeErrorCode.AI_EXECUTION_INTERRUPTED);
             } catch (ExecutionException ex) {
                 Throwable cause = ex.getCause();
                 if (cause instanceof RuntimeException re) {
                     throw re;
                 }
-                throw new BusinessException(500, cause != null ? cause.getMessage() : "AI 模型执行异常");
+                // AI 模型执行异常：{0}
+                throw BusinessException.of(RuntimeErrorCode.AI_EXECUTION_EXCEPTION,
+                        cause != null ? cause.getMessage() : "");
             }
         }
     }
@@ -427,7 +434,8 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         R<PromptRenderResult> resp = promptInternalClient.render(new PromptRenderRequest(
                 tenantId, req.promptCode(), req.promptVersionId(), req.variables()));
         if (resp == null || resp.data() == null) {
-            throw BusinessException.notFound("无法加载 Prompt 模板：" + req.promptCode());
+            // 无法加载 Prompt 模板：{0}
+            throw BusinessException.of(RuntimeErrorCode.PROMPT_TEMPLATE_LOAD_FAILED, req.promptCode());
         }
         PromptRenderResult rendered = resp.data();
         String sys = appendBlock(rendered.renderedSystemPrompt(), req.systemPrompt());
@@ -471,10 +479,12 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
                 resp = byCode;
             }
         } else {
-            throw BusinessException.badRequest("AGENT_APP 模式必须指定 agentAppId 或 agentAppCode");
+            // AGENT_APP 模式必须指定 agentAppId 或 agentAppCode
+            throw BusinessException.of(RuntimeErrorCode.AGENT_APP_IDENTIFIER_REQUIRED);
         }
         if (resp == null || resp.data() == null) {
-            throw BusinessException.notFound("指定的 Agent 应用不存在或尚未发布");
+            // 指定的 Agent 应用不存在或尚未发布
+            throw BusinessException.of(RuntimeErrorCode.AGENT_APP_NOT_FOUND_OR_UNPUBLISHED);
         }
         AgentAppRuntimeConfig app = resp.data();
         Map<String, Object> vars = new LinkedHashMap<>();
@@ -518,7 +528,8 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
     /** 解析 SKILL 模式：从技能注册目录读取已上线技能规范。 */
     private ExecutionPlan resolveSkillMode(AiInvokeRequest req, String callerModule) {
         if (req.skillName() == null || req.skillName().isBlank()) {
-            throw BusinessException.badRequest("SKILL 模式必须指定技能名称");
+            // SKILL 模式必须指定技能名称
+            throw BusinessException.of(RuntimeErrorCode.SKILL_NAME_REQUIRED);
         }
         String skillName = req.skillName().trim();
         String instruction;

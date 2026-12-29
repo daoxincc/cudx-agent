@@ -2,6 +2,7 @@ package com.cudx.cloud.runtime.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -77,7 +78,8 @@ public class NacosAiAssetController {
         RoleSkillAuthClient.SkillAccessScope scope = roleSkillAuthClient.resolveScope(joinRoles(ctx));
         boolean canGrant = ctx.admin() || ctx.hasAnyPermission("sys:skill:grant");
         if (!scope.canUseSkill(name) && !canGrant) {
-            throw BusinessException.forbidden("无权访问该技能");
+            // 无权访问该技能
+            throw BusinessException.of(RuntimeErrorCode.SKILL_ACCESS_DENIED);
         }
         return R.ok(registryClient.getSkillDetail(name));
     }
@@ -108,7 +110,8 @@ public class NacosAiAssetController {
     private UserContext requireUser() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话上下文缺失");
+            // 未登录或会话上下文缺失
+            throw BusinessException.of(RuntimeErrorCode.SESSION_CONTEXT_MISSING);
         }
         return ctx;
     }
