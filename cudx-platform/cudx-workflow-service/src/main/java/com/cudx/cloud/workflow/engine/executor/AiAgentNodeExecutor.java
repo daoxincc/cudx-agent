@@ -98,10 +98,16 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         }
 
         Map<String, Object> output = new LinkedHashMap<>();
+        // 先写入模型结构化输出，再由服务端权威字段与 _serverMeta 覆盖，彻底杜绝模型输出伪造或覆盖 Agent 身份
+        if (outputJson && result.structuredData() != null && !result.structuredData().isEmpty()) {
+            output.putAll(result.structuredData());
+        }
+        String nodeExecIdStr = context.nodeExecution() != null && context.nodeExecution().getId() != null
+                ? context.nodeExecution().getId().toString() : "";
+        String safeAgentAppId = agentAppId != null ? agentAppId.toString() : "";
         output.put("runId", result.runId());
-        output.put("nodeExecutionId", context.nodeExecution() != null && context.nodeExecution().getId() != null
-                ? context.nodeExecution().getId().toString() : "");
-        output.put("agentAppId", agentAppId != null ? agentAppId.toString() : "");
+        output.put("nodeExecutionId", nodeExecIdStr);
+        output.put("agentAppId", safeAgentAppId);
         output.put("agentAppCode", agentAppCode);
         output.put("modelName", result.modelName());
         if (result.promptVersion() != null && !result.promptVersion().isBlank()) {
@@ -112,9 +118,12 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         output.put("citations", result.citations());
         output.put("toolCalls", result.toolCalls());
         output.put("estimatedCost", result.estimatedCost());
-        if (outputJson && result.structuredData() != null && !result.structuredData().isEmpty()) {
-            output.putAll(result.structuredData());
-        }
+
+        Map<String, Object> serverMeta = new LinkedHashMap<>();
+        serverMeta.put("agentAppId", safeAgentAppId);
+        serverMeta.put("agentAppCode", agentAppCode);
+        serverMeta.put("nodeExecutionId", nodeExecIdStr);
+        output.put("_serverMeta", serverMeta);
         return NodeExecutionResult.continueWith(output, result.tokenUsage());
     }
 

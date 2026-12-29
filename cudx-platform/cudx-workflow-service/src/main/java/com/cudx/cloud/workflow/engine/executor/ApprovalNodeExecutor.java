@@ -304,12 +304,14 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         if (sourceNodeId.isEmpty()) {
             return;
         }
-        if (vars.get(sourceNodeId) instanceof Map<?, ?> nodeOut) {
-            action.setSourceAgentAppId(parseUuidSafe(nodeOut.get("agentAppId")));
-            if (nodeOut.get("agentAppCode") != null && !String.valueOf(nodeOut.get("agentAppCode")).isBlank()) {
-                action.setSourceAgentAppCode(String.valueOf(nodeOut.get("agentAppCode")).trim());
+        if (vars.get(sourceNodeId) instanceof Map<?, ?> nodeOut
+                && nodeOut.get("_serverMeta") instanceof Map<?, ?> serverMeta) {
+            // P0：仅信任服务端受保护的 _serverMeta，绝不读取可能被模型 structuredData 污染的顶层字段
+            action.setSourceAgentAppId(parseUuidSafe(serverMeta.get("agentAppId")));
+            if (serverMeta.get("agentAppCode") != null && !String.valueOf(serverMeta.get("agentAppCode")).isBlank()) {
+                action.setSourceAgentAppCode(String.valueOf(serverMeta.get("agentAppCode")).trim());
             }
-            action.setSourceAgentNodeExecId(parseUuidSafe(nodeOut.get("nodeExecutionId")));
+            action.setSourceAgentNodeExecId(parseUuidSafe(serverMeta.get("nodeExecutionId")));
         }
         // 若节点输出未包含（如测试直接构图），回退读取上游 AI_AGENT 节点静态配置
         if (action.getSourceAgentAppId() == null

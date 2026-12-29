@@ -280,13 +280,28 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
     void endToEnd_modelDriftInvalidatesEval_immutableSnapshotRollbackAndTracePatch() throws Exception {
         // 启动本地 Mock 候选模型 HTTP 服务，验证 RuntimeSnapshotEvalCaseExecutor 发出真实 /chat/completions 推理请求
         AtomicInteger llmRequests = new AtomicInteger(0);
+        AtomicInteger ollamaRequests = new AtomicInteger(0);
         AtomicReference<String> mockReplyText = new AtomicReference<>("已生成合规订单变更方案：APPROVED_OK");
         AtomicReference<String> lastAuthHeader = new AtomicReference<>("");
+        AtomicReference<String> lastOpenAiBody = new AtomicReference<>("");
+        AtomicReference<String> lastOllamaBody = new AtomicReference<>("");
         HttpServer mockLlmServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         mockLlmServer.createContext("/chat/completions", exchange -> {
             llmRequests.incrementAndGet();
             lastAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            lastOpenAiBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             String respJson = "{\"choices\":[{\"message\":{\"content\":\"" + mockReplyText.get() + "\"}}]}";
+            byte[] bytes = respJson.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        mockLlmServer.createContext("/api/chat", exchange -> {
+            ollamaRequests.incrementAndGet();
+            lastOllamaBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            String respJson = "{\"message\":{\"role\":\"assistant\",\"content\":\"" + mockReplyText.get() + "\"}}";
             byte[] bytes = respJson.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
@@ -345,6 +360,27 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
             assertTrue(evalB1.getPassed());
             assertTrue(llmRequests.get() >= 1);
             assertEquals("Bearer sk-v1-secret", lastAuthHeader.get());
+            // P0：缺省 temperature 不再硬编码 0.0，且自动下发快照的 maxOutputTokens=4096
+            assertFalse(lastOpenAiBody.get().contains("\"temperature\""), "未配置温度时不应强行下发 0.0");
+            assertTrue(lastOpenAiBody.get().contains("\"max_tokens\":4096"), "应应用快照的 maxOutputTokens");
+
+            // P0：原生 OLLAMA 协议快照走 /api/chat + options.num_predict，与生产 DynamicChatModelFactory 协议一致
+            UUID ollamaProviderId = modelAdminService.createProvider(new ModelAdminService.SaveProviderCommand(
+                    "Local-Ollama", "OLLAMA", mockBaseUrl, null, "", 30000, 1));
+            UUID ollamaModelId = modelAdminService.createModel(new ModelAdminService.SaveModelCommand(
+                    ollamaProviderId, "qwen2.5:14b", "Local Qwen", "CHAT", true, false, 32768, 2048,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, false));
+            ReleaseCandidateBundleEntity ollamaBundle = gateService.createCandidateBundle(
+                    new ReleaseBundleGateService.CreateBundleCommand(
+                            TENANT, "pilot_order_change", agentId, agentVer1, wfDefId, 1,
+                            ollamaModelId, "本地 Ollama 提示词", "contract-ollama"),
+                    "admin");
+            EvalRunEntity ollamaEval = gateService.executeEvalSuite(TENANT, ollamaBundle.getId(),
+                    new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+            assertTrue(ollamaEval.getPassed());
+            assertTrue(ollamaRequests.get() >= 3);
+            assertTrue(lastOllamaBody.get().contains("\"stream\":false"));
+            assertTrue(lastOllamaBody.get().contains("\"num_predict\":2048"));
 
             // 3. 激活前原地编辑同一 modelDefinitionId（qwen2.5-14b -> qwen2.5-72b，ID 未变但 config_revision 1 -> 2）
             modelAdminService.updateModel(modelId, new ModelAdminService.SaveModelCommand(

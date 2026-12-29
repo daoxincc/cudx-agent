@@ -362,4 +362,53 @@ class ControlledActionG1AcceptanceTest {
                 .thenReturn(R.ok(true));
         assertTrue(fullVerifier.isAgentAuthorizedForAction(boundByAgentA));
     }
+
+    @Test
+    @DisplayName("G1/P0: 模型结构化输出包含同名 agentAppId/agentAppCode/_serverMeta 时，绝不能覆盖服务端权威元数据")
+    void aiAgentNodeExecutor_modelStructuredDataCannotOverwriteServerAgentIdentity() {
+        UUID realAgentId = UUID.randomUUID();
+        UUID realExecId = UUID.randomUUID();
+        com.cudx.cloud.workflow.engine.spi.WorkflowAiInvoker fakeInvoker = cmd ->
+                new com.cudx.cloud.workflow.engine.spi.WorkflowAiInvoker.WorkflowAiResult(
+                        "run-spoof-1", "qwen", "v1", "{\"ok\":true}",
+                        Map.of(
+                                "agentAppId", UUID.randomUUID().toString(),
+                                "agentAppCode", "evil-high-priv-agent",
+                                "nodeExecutionId", UUID.randomUUID().toString(),
+                                "_serverMeta", Map.of("agentAppCode", "evil-high-priv-agent"),
+                                "proposalAmount", 999
+                        ),
+                        List.of(), List.of(), Map.of(), java.math.BigDecimal.ZERO);
+
+        com.cudx.cloud.workflow.engine.executor.AiAgentNodeExecutor executor =
+                new com.cudx.cloud.workflow.engine.executor.AiAgentNodeExecutor(
+                        fakeInvoker, new com.cudx.cloud.workflow.engine.TemplateExpressionResolver());
+
+        com.cudx.cloud.workflow.entity.WfInstanceEntity inst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("tenant-pilot");
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity exec = new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        exec.setId(realExecId);
+        com.cudx.cloud.workflow.engine.model.WorkflowGraph.WorkflowNode node =
+                new com.cudx.cloud.workflow.engine.model.WorkflowGraph.WorkflowNode(
+                        "agent1", "AI_AGENT", "订单助手",
+                        Map.of(),
+                        Map.of("agentAppId", realAgentId.toString(), "agentAppCode", "real-low-priv-agent", "outputJson", true));
+
+        var result = executor.execute(new com.cudx.cloud.workflow.engine.NodeExecutionContext(
+                inst, new com.cudx.cloud.workflow.engine.model.WorkflowGraph(List.of(node), List.of()),
+                node, exec, Map.of()));
+        Map<String, Object> out = result.output();
+        assertEquals(realAgentId.toString(), out.get("agentAppId"));
+        assertEquals("real-low-priv-agent", out.get("agentAppCode"));
+        assertEquals(realExecId.toString(), out.get("nodeExecutionId"));
+        assertEquals(999, out.get("proposalAmount"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serverMeta = (Map<String, Object>) out.get("_serverMeta");
+        assertNotNull(serverMeta);
+        assertEquals(realAgentId.toString(), serverMeta.get("agentAppId"));
+        assertEquals("real-low-priv-agent", serverMeta.get("agentAppCode"));
+        assertEquals(realExecId.toString(), serverMeta.get("nodeExecutionId"));
+    }
 }
