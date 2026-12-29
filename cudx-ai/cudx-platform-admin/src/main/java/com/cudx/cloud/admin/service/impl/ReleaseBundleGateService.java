@@ -62,7 +62,7 @@ public class ReleaseBundleGateService {
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
     /** 当前发布门禁规则版本（升级门禁契约后，旧版本评测通过记录禁止用于激活或回退） */
-    public static final String CURRENT_GATE_RULE_VERSION = "v4-workflow-fullnode-managed-origin-ssot";
+    public static final String CURRENT_GATE_RULE_VERSION = "v5-workflow-allnodes-frozen-versions-ssot";
 
     /** 服务端托管的试点黄金评测套件（按 pilotCode 固定必测用例、JSON 输出契约与必需字段） */
     private static final Map<String, List<EvalCaseInput>> MANAGED_PILOT_SUITES = Map.of(
@@ -442,6 +442,18 @@ public class ReleaseBundleGateService {
         }
         String tenantId = cmd.tenantId() != null && !cmd.tenantId().isBlank() ? cmd.tenantId().trim() : "default";
         String pilotCode = cmd.pilotCode().trim();
+        // P0：受控试点创建候选包时即强校验全部不可变冻结指针齐全，禁止创建缺冻结版本的不完整候选包
+        if (isControlledPilot(pilotCode)) {
+            if (cmd.agentAppId() == null || cmd.agentAppVersionId() == null) {
+                throw BusinessException.badRequest("受控试点候选发布包必须同时冻结 agentAppId 与 agentAppVersionId");
+            }
+            if (cmd.workflowDefinitionId() == null || cmd.workflowVersion() == null || cmd.workflowVersion() <= 0) {
+                throw BusinessException.badRequest("受控试点候选发布包必须同时冻结 workflowDefinitionId 与有效 workflowVersion");
+            }
+            if (cmd.modelDefinitionId() == null) {
+                throw BusinessException.badRequest("受控试点候选发布包必须指定 modelDefinitionId 以冻结不可变模型快照");
+            }
+        }
         ModelConfigSnapshotEntity modelSnap = freezeModelSnapshot(tenantId, cmd.modelDefinitionId());
 
         Integer maxVer = bundleMapper.selectMaxVersion(tenantId, pilotCode);
@@ -484,6 +496,7 @@ public class ReleaseBundleGateService {
     @Transactional(rollbackFor = Exception.class)
     public EvalRunEntity executeEvalSuite(String tenantId, UUID bundleId, ExecuteEvalCommand cmd, String operator) {
         ReleaseCandidateBundleEntity bundle = requireBundleLockedForTenant(bundleId, tenantId);
+        assertRequiredFrozenVersionsPresent(bundle);
         ModelRuntimeConfig modelCfg = resolveRuntimeConfigBySnapshot(bundle.getModelSnapshotId(), bundle.getTenantId());
 
         // P0-2：优先加载服务端按 pilotCode 托管的黄金评测套件，并显式固化服务端权威来源标记（managed=true/false），
@@ -665,26 +678,22 @@ public class ReleaseBundleGateService {
             }
         }
 
+        // P0：单冻结 Agent 一致性校验已覆盖 contracts 全集，因此工作流中全部 AI_AGENT 节点（含受控节点、配 ID 节点及仅配 agentAppCode 的普通节点）
+        // 在生产中均会使用该冻结版本，必须全部纳入逐节点评测，严禁过滤漏评！
         List<WorkflowAiNodeContractDTO> targetNodes = contracts.stream()
-                .filter(c -> c != null && (c.controlledProposalOnly()
-                        || (bundle.getAgentAppId() != null && bundle.getAgentAppId().equals(c.agentAppId()))))
+                .filter(c -> c != null)
                 .toList();
-        if (targetNodes.isEmpty()) {
-            targetNodes = contracts;
-        }
 
         // P0：多匹配节点按节点分别展开评测用例，每个节点使用自身模板、变量、工具开关与必需字段独立判定，并完整保留服务端 managed 标记
         boolean multiNode = targetNodes.size() > 1;
         List<ResolvedEvalCase> merged = new ArrayList<>(cases.size() * targetNodes.size());
         for (WorkflowAiNodeContractDTO node : targetNodes) {
-            if (node == null) {
-                continue;
-            }
             boolean nodeRequireJson = node.controlledProposalOnly() || node.outputJson();
             for (ResolvedEvalCase resolved : cases) {
                 EvalCaseInput c = resolved.input();
                 java.util.LinkedHashSet<String> allFields = new java.util.LinkedHashSet<>();
-                if (c.requiredFields() != null) {
+                // 受控提案节点叠加托管套件的受控提案必需字段；普通 AI_AGENT 节点严格以自身生产配置（outputJson + requiredFields）为准
+                if (node.controlledProposalOnly() && c.requiredFields() != null) {
                     for (String f : c.requiredFields()) {
                         if (f != null && !f.isBlank()) {
                             allFields.add(f.trim());
@@ -698,6 +707,9 @@ public class ReleaseBundleGateService {
                         }
                     }
                 }
+                boolean effectiveRequireJson = node.controlledProposalOnly()
+                        ? (c.requireJson() || nodeRequireJson)
+                        : node.outputJson();
                 String caseId = multiNode && node.nodeId() != null && !node.nodeId().isBlank()
                         ? node.nodeId().trim() + "::" + c.caseId()
                         : c.caseId();
@@ -707,7 +719,7 @@ public class ReleaseBundleGateService {
                                 c.promptInput(),
                                 c.expectedKeyword(),
                                 c.variables(),
-                                c.requireJson() || nodeRequireJson,
+                                effectiveRequireJson,
                                 List.copyOf(allFields),
                                 node
                         ),
@@ -716,6 +728,38 @@ public class ReleaseBundleGateService {
             }
         }
         return merged;
+    }
+
+    /** 判断试点编码是否属于受控试点（以 {@code pilot_} 开头或已登记托管黄金套件）。 */
+    private boolean isControlledPilot(String pilotCode) {
+        if (pilotCode == null || pilotCode.isBlank()) {
+            return false;
+        }
+        String trimmed = pilotCode.trim();
+        return trimmed.startsWith("pilot_") || MANAGED_PILOT_SUITES.containsKey(trimmed);
+    }
+
+    /**
+     * 受控试点在评测与激活/回退前强制校验所有不可变冻结指针（Agent 版本、工作流版本、模型快照）齐全，
+     * 防止缺冻结版本的候选包绕过契约校验或上线后因版本缺失返回 409 / 漂移到最新可变版本。
+     */
+    private void assertRequiredFrozenVersionsPresent(ReleaseCandidateBundleEntity bundle) {
+        if (bundle == null || !isControlledPilot(bundle.getPilotCode())) {
+            return;
+        }
+        if (bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
+            throw new BusinessException(409,
+                    "受控试点候选发布包缺少冻结的 agentAppId 或 agentAppVersionId，禁止评测、激活或回退");
+        }
+        if (bundle.getWorkflowDefinitionId() == null || bundle.getWorkflowVersion() == null
+                || bundle.getWorkflowVersion() <= 0) {
+            throw new BusinessException(409,
+                    "受控试点候选发布包缺少冻结的 workflowDefinitionId 或 workflowVersion，禁止评测、激活或回退");
+        }
+        if (bundle.getModelSnapshotId() == null) {
+            throw new BusinessException(409,
+                    "受控试点候选发布包缺少不可变模型配置快照 modelSnapshotId，禁止评测、激活或回退");
+        }
     }
 
     private AgentAppRuntimeConfig resolveFrozenAgentConfigFailClosed(ReleaseCandidateBundleEntity bundle) {
@@ -838,6 +882,7 @@ public class ReleaseBundleGateService {
             String operator
     ) {
         ReleaseCandidateBundleEntity bundle = requireBundleLockedForTenant(bundleId, tenantId);
+        assertRequiredFrozenVersionsPresent(bundle);
         // 1. 强校验必须有绑定该 bundleId + bundleFingerprint 的通过评测记录
         EvalRunEntity passedEval = bundle.getLastEvalRunId() != null
                 ? evalRunMapper.selectById(bundle.getLastEvalRunId())

@@ -1,12 +1,14 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/base.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/message-box/style/css'
+import 'element-plus/es/components/notification/style/css'
+import 'element-plus/es/components/loading/style/css'
 import './styles/theme.css'
 import './styles/global.css'
 import './styles/utilities.css'
-import ElementPlusX from 'vue-element-plus-x'
 import App from './App.vue'
 import { router } from './router'
 import { i18n, initAppLocale } from './locales'
@@ -20,8 +22,6 @@ async function bootstrap() {
   app.use(createPinia())
   app.use(i18n)
   app.use(router)
-  app.use(ElementPlus)
-  app.use(ElementPlusX)
   app.component('AuthPermission', AuthPermission)
   app.mount('#app')
 }

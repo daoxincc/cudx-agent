@@ -844,17 +844,110 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertEquals(9, spoofEval.getPassedCases());
         assertFalse(spoofEval.getPassed(), "带 :: 前缀的追加用例绝不能被误计为托管用例稀释真实托管失败");
 
-        // 6c. P1 回归：上一版 v3 门禁通过记录在升级到 v4 后禁止用于激活与回退
+        // 6c. P1 回归：上一版 v3/v4 门禁通过记录在升级到 v5 后均禁止用于激活与回退
         jdbcTemplate.update(
                 "UPDATE platform_admin.eval_run SET passed = TRUE, detail_json = ?::jsonb WHERE id = ?",
-                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v3-workflow-multinode-dryrun-ssot\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
+                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v4-workflow-fullnode-managed-origin-ssot\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
                 spoofEval.getId());
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> spoofGuardGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
-                "旧版 v3 门禁通过记录禁止用于激活");
+                "旧版 v4 门禁通过记录禁止用于激活");
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> spoofGuardGate.rollbackToBundle(TENANT, multiBundle.getId(), "admin")).getCode(),
-                "旧版 v3 门禁通过记录禁止用于回退");
+                "旧版 v4 门禁通过记录禁止用于回退");
+
+        // 6d. P0 回归：流程同时存在受控节点与仅配置正确 agentAppCode（未配 agentAppId）的普通 AI_AGENT 节点 ->
+        // 后者必须被纳入评测；当它失败时整体门禁失败且禁止激活！
+        WorkflowAiNodeContractDTO codeOnlyOrdinaryNode = new WorkflowAiNodeContractDTO(
+                "ai-pre-check-code-only", "审批前风控节点", null, "order-change-agent",
+                false, true, false,
+                List.of("riskLevel", "summary"),
+                "PRECHECK::{{input}}", Map.of());
+        java.util.concurrent.atomic.AtomicBoolean fixPrecheckNode = new java.util.concurrent.atomic.AtomicBoolean(false);
+        AiExecutionClient codeOnlyRuntimeClient = req -> {
+            boolean isPrecheck = req.userPrompt() != null && req.userPrompt().startsWith("PRECHECK::");
+            if (isPrecheck && !fixPrecheckNode.get()) {
+                return R.ok(new AiInvokeResponse(
+                        "run-pre-bad", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                        "{\"summary\":\"APPROVED_OK\"}",
+                        Map.of("summary", "APPROVED_OK"),
+                        List.of(), List.of(), 50L, 20L, 0L, 70L, BigDecimal.ZERO, 60L,
+                        agentId, "order-change-agent", agentVerId));
+            }
+            if (isPrecheck) {
+                return R.ok(new AiInvokeResponse(
+                        "run-pre-ok", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                        "{\"riskLevel\":\"LOW\",\"summary\":\"APPROVED_OK\"}",
+                        Map.of("riskLevel", "LOW", "summary", "APPROVED_OK"),
+                        List.of(), List.of(), 50L, 20L, 0L, 70L, BigDecimal.ZERO, 60L,
+                        agentId, "order-change-agent", agentVerId));
+            }
+            return R.ok(new AiInvokeResponse(
+                    "run-ctrl-ok", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                    "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-5001\",\"status\":\"APPROVED_OK\",\"expectedVersion\":11}",
+                    Map.of("actionCode", "erp.order.modify", "bizObjectId", "SO-5001", "status", "APPROVED_OK", "expectedVersion", 11),
+                    List.of(), List.of(), 80L, 40L, 0L, 120L, BigDecimal.ZERO, 80L,
+                    agentId, "order-change-agent", agentVerId));
+        };
+        ReleaseBundleGateService codeOnlyGate = new ReleaseBundleGateService(
+                definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper,
+                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), codeOnlyRuntimeClient), MASTER_KEY);
+        codeOnlyGate.setWorkflowInternalClient(
+                (defId, version, tenantId) -> R.ok(List.of(multiNode1, codeOnlyOrdinaryNode)));
+        EvalRunEntity codeOnlyFailEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+        assertEquals(6, codeOnlyFailEval.getTotalCases(), "仅配置 agentAppCode 的普通节点也必须被纳入评测");
+        assertEquals(3, codeOnlyFailEval.getPassedCases());
+        assertFalse(codeOnlyFailEval.getPassed(), "审批前仅配编码的普通节点缺必填字段 riskLevel 时必须阻断门禁");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.activateBundle(TENANT, multiBundle.getId(), true, "admin")).getCode());
+
+        fixPrecheckNode.set(true);
+        EvalRunEntity codeOnlyPassEval = codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+        assertEquals(6, codeOnlyPassEval.getTotalCases());
+        assertEquals(6, codeOnlyPassEval.getPassedCases());
+        assertTrue(codeOnlyPassEval.getPassed());
+
+        // 6e. P0 回归：受控试点缺少冻结 agentAppVersionId 或 workflowVersion 时，创建/评测/激活均必须拒绝
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "pilot_order_change", agentId, null, wfDefId, 3,
+                        modelId, "缺 Agent 版本", "c"), "admin")).getCode(),
+                "受控试点创建候选包缺少 agentAppVersionId 必须拒绝");
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.createCandidateBundle(new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "pilot_order_change", agentId, agentVerId, wfDefId, null,
+                        modelId, "缺工作流版本", "c"), "admin")).getCode(),
+                "受控试点创建候选包缺少 workflowVersion 必须拒绝");
+
+        // 模拟历史存量残缺包（缺 agent_app_version_id 或 workflow_version）：评测与激活前均必须返回 409
+        jdbcTemplate.update(
+                "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = NULL WHERE id = ?",
+                multiBundle.getId());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
+                "缺少冻结 agentAppVersionId 的存量包禁止评测");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
+                "缺少冻结 agentAppVersionId 的存量包禁止激活");
+
+        jdbcTemplate.update(
+                "UPDATE platform_admin.release_candidate_bundle SET agent_app_version_id = ?, workflow_version = NULL WHERE id = ?",
+                agentVerId, multiBundle.getId());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.executeEvalSuite(TENANT, multiBundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode(),
+                "缺少冻结 workflowVersion 的存量包禁止评测");
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> codeOnlyGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
+                "缺少冻结 workflowVersion 的存量包禁止激活");
+        // 恢复 multiBundle 的冻结字段供后续断言使用
+        jdbcTemplate.update(
+                "UPDATE platform_admin.release_candidate_bundle SET workflow_version = 3 WHERE id = ?",
+                multiBundle.getId());
 
         // 7. P0 回归：4 个节点中第 4 个节点托管用例 2/3（全局托管 11/12=91.7%>=90%），且追加 7 条通过用例将其总通过率拉到 9/10=90%，
         // 仍必须按第 4 个节点自身托管通过率（2/3 < 90%）判失败并阻断激活！

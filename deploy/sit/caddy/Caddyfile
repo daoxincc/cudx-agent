@@ -27,6 +27,17 @@
     # 前端 Vue SPA 静态托管
     handle {
         root * /srv/web
+
+        # 带内容哈希的构建产物启用一年不可变强缓存
+        @static_assets path /assets/*
+        header @static_assets Cache-Control "public, max-age=31536000, immutable"
+
+        # SPA 入口与路由回退使用协商缓存，确保发版后立即生效
+        @html_entry {
+            not path /assets/*
+        }
+        header @html_entry Cache-Control "no-cache"
+
         try_files {path} /index.html
         file_server
     }
