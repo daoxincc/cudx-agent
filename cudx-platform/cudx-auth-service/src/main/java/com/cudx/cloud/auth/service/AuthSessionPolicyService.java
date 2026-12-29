@@ -1,5 +1,6 @@
 package com.cudx.cloud.auth.service;
 
+import com.cudx.cloud.auth.enums.AuthErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
@@ -113,7 +114,8 @@ public class AuthSessionPolicyService {
     private RegisteredClient requireWebClient() {
         RegisteredClient client = registeredClientRepository.findByClientId(defaultWebClientId);
         if (client == null) {
-            throw BusinessException.notFound("未找到默认认证客户端配置：" + defaultWebClientId);
+            // 未找到默认认证客户端配置：{0}
+            throw BusinessException.of(AuthErrorCode.DEFAULT_CLIENT_NOT_FOUND, defaultWebClientId);
         }
         return client;
     }
