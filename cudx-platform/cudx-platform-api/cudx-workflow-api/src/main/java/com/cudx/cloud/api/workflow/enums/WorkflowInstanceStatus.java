@@ -8,6 +8,8 @@ public enum WorkflowInstanceStatus {
     RUNNING,
     /** 等待人工审批 */
     WAITING_HUMAN,
+    /** 等待受控外部动作执行结果或本地回写 */
+    WAITING_ACTION,
     /** 正常完成 */
     COMPLETED,
     /** 审批驳回结束 */

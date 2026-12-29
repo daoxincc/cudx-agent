@@ -252,6 +252,7 @@ class PlatformAdminPostgresIntegrationTest {
                     rate_limit_tpm        INT            NOT NULL DEFAULT 0,
                     is_default            BOOLEAN        NOT NULL DEFAULT FALSE,
                     enabled               BOOLEAN        NOT NULL DEFAULT TRUE,
+                    config_revision       INTEGER        NOT NULL DEFAULT 1,
                     created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
                     updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
                 );

@@ -62,6 +62,8 @@ public class ModelDefinitionEntity {
     private Boolean defaultModel;
     /** 是否启用 */
     private Boolean enabled;
+    /** 配置修订号（每次原地编辑递增，用于不可变模型快照与评测门禁防陈旧） */
+    private Integer configRevision;
     /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;

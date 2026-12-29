@@ -1,0 +1,235 @@
+package com.cudx.cloud.workflow.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.api.integration.client.IntegrationClient;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
+import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.ControlledActionTokenSigner;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 受控写动作执行前复核与一次性凭据签发守卫（Wave 1 G1）。
+ * <p>
+ * 在向外部集成中心发起真实写入前强制执行四重防线：
+ * <ol>
+ *   <li>数据库行锁校验受控动作必须处于 {@link ControlledActionStatus#APPROVED} 且未过期；</li>
+ *   <li>核对规范化请求参数哈希与审批快照 {@code params_hash} 完全一致，杜绝审批后参数篡改；</li>
+ *   <li>调用 {@link PreExecutionVerifier} 复核发起人有效权限未撤销、业务对象当前版本未发生变更；</li>
+ *   <li>注入远端 CAS 校验字段 {@code expectedVersion}，签发短有效期（60s）HMAC-SHA256 执行凭据并仅通过
+ *       {@link IntegrationCallerModule#CONTROLLED_ACTION} 通道调用外部集成中心。</li>
+ * </ol>
+ */
+@Slf4j
+@Component
+public class ControlledActionExecutionGuard {
+
+    /** 一次性执行凭据默认有效期（秒） */
+    private static final long DEFAULT_TOKEN_TTL_SECONDS = 60L;
+
+    private final WfControlledActionMapper actionMapper;
+    private final IntegrationClient integrationClient;
+    private final ObjectMapper objectMapper;
+    private final PreExecutionVerifier verifier;
+    private final String configuredSecret;
+
+    @Autowired
+    public ControlledActionExecutionGuard(
+            WfControlledActionMapper actionMapper,
+            IntegrationClient integrationClient,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) PreExecutionVerifier verifier,
+            @Value("${cudx.workflow.controlled-action.secret:}") String configuredSecret
+    ) {
+        this.actionMapper = actionMapper;
+        this.integrationClient = integrationClient;
+        this.objectMapper = objectMapper;
+        this.verifier = verifier != null ? verifier : PreExecutionVerifier.ALLOW_ALL;
+        this.configuredSecret = configuredSecret != null ? configuredSecret : "";
+    }
+
+    /**
+     * 受控动作执行请求载荷。
+     *
+     * @param actionId       受控动作 ID
+     * @param requesterId    原发起人 ID（用于执行前权限复核）
+     * @param actionParams   待提交的业务动作参数（必须与审批快照一致）
+     * @param expectedVersionOverride 可选显式指定期望对象版本（为空时取动作快照的 {@code bizObjectVersion}）
+     */
+    public record InvokeCommand(
+            UUID actionId,
+            String requesterId,
+            Map<String, Object> actionParams,
+            String expectedVersionOverride
+    ) {
+    }
+
+    /**
+     * 执行前权限与业务对象版本实时复核扩展点。
+     */
+    public interface PreExecutionVerifier {
+
+        /** 默认空实现（未接入外部业务系统查询时默认放行，生产试点与测试按业务契约注入真实实现） */
+        PreExecutionVerifier ALLOW_ALL = new PreExecutionVerifier() {
+            @Override
+            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                return true;
+            }
+
+            @Override
+            public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
+                return null;
+            }
+        };
+
+        /**
+         * 校验用户当前是否仍具备执行指定受控动作的权限。
+         */
+        boolean hasRequiredPermission(String tenantId, String userId, String actionCode);
+
+        /**
+         * 查询目标业务对象当前最新版本号（用于本地预检；返回 null 表示跳过本地版本比对，仅由远端 CAS 校验）。
+         */
+        String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId);
+    }
+
+    /**
+     * 执行前复核、签发一次性凭据并向集成中心发起受控写调用。
+     *
+     * @param command 执行命令
+     * @return 外部集成中心调用响应
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public IntegrationInvokeResponse verifyAndInvoke(InvokeCommand command) {
+        if (command == null || command.actionId() == null) {
+            throw new BusinessException(400, "受控动作 ID 不能为空");
+        }
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(command.actionId());
+        if (action == null) {
+            throw new BusinessException(404, "受控动作记录不存在");
+        }
+        if (!ControlledActionStatus.APPROVED.name().equals(action.getStatus())
+                && !ControlledActionStatus.EXECUTING.name().equals(action.getStatus())) {
+            throw new BusinessException(409, "受控动作当前状态为 " + action.getStatus() + "，仅允许审批通过（APPROVED）或已认领（EXECUTING）后执行");
+        }
+        if (action.getEndpointCode() == null || action.getEndpointCode().isBlank()) {
+            markPrecheckFailed(action.getId(), "受控动作未绑定目标写端点编码");
+            throw new BusinessException(400, "受控动作未绑定目标写端点编码");
+        }
+
+        Map<String, Object> safeParams = command.actionParams() != null ? command.actionParams() : Map.of();
+        String computedApprovalHash = computeParamsHash(safeParams);
+        if (!computedApprovalHash.equalsIgnoreCase(action.getParamsHash())) {
+            markPrecheckFailed(action.getId(), "执行参数哈希与审批快照不一致");
+            throw new BusinessException(403, "受控动作参数与审批快照不一致，已拒绝执行外部写入");
+        }
+
+        if (!verifier.hasRequiredPermission(action.getTenantId(), command.requesterId(), action.getActionCode())) {
+            markPrecheckFailed(action.getId(), "发起人执行权限已被撤销");
+            throw new BusinessException(403, "发起人已不具备该受控动作的执行权限，已拒绝执行外部写入");
+        }
+
+        String expectedVersion = command.expectedVersionOverride() != null && !command.expectedVersionOverride().isBlank()
+                ? command.expectedVersionOverride().trim()
+                : (action.getBizObjectVersion() != null ? action.getBizObjectVersion().trim() : "");
+        if (!expectedVersion.isBlank() && action.getBizObjectId() != null && !action.getBizObjectId().isBlank()) {
+            String currentVersion = verifier.fetchCurrentBizObjectVersion(
+                    action.getTenantId(), action.getActionCode(), action.getBizObjectId());
+            if (currentVersion != null && !currentVersion.isBlank() && !expectedVersion.equals(currentVersion.trim())) {
+                markPrecheckFailed(action.getId(),
+                        "目标业务对象版本已变更（审批快照=" + expectedVersion + "，当前=" + currentVersion + "）");
+                throw new BusinessException(409, "目标业务对象在审批后已发生变更，请重新发起审批后再执行");
+            }
+        }
+
+        String secret = resolveSecret();
+        if (secret.isBlank()) {
+            markPrecheckFailed(action.getId(), "受控动作签发密钥未配置");
+            throw new BusinessException(403, "受控动作执行凭据密钥未配置，已拒绝执行外部写入");
+        }
+
+        Map<String, Object> outboundParams = new LinkedHashMap<>(safeParams);
+        outboundParams.put("actionId", action.getId().toString());
+        if (!expectedVersion.isBlank()) {
+            outboundParams.put("expectedVersion", expectedVersion);
+        }
+        String outboundParamsHash = computeParamsHash(outboundParams);
+        long expiresAt = Instant.now().getEpochSecond() + DEFAULT_TOKEN_TTL_SECONDS;
+        ControlledActionTokenSigner.TokenPayload payload = new ControlledActionTokenSigner.TokenPayload(
+                action.getTenantId(),
+                action.getId().toString(),
+                action.getEndpointCode(),
+                outboundParamsHash,
+                expiresAt
+        );
+        String token = ControlledActionTokenSigner.sign(secret, payload);
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(ControlledActionTokenSigner.HEADER_ACTION_ID, action.getId().toString());
+        headers.put(ControlledActionTokenSigner.HEADER_ACTION_TOKEN, token);
+        headers.put(ControlledActionTokenSigner.HEADER_PARAMS_HASH, outboundParamsHash);
+        headers.put(ControlledActionTokenSigner.HEADER_EXPIRES_AT, String.valueOf(expiresAt));
+
+        IntegrationInvokeRequest invokeRequest = new IntegrationInvokeRequest(
+                action.getTenantId(),
+                action.getEndpointCode(),
+                IntegrationCallerModule.CONTROLLED_ACTION.name(),
+                action.getId().toString(),
+                outboundParams,
+                headers
+        );
+        R<IntegrationInvokeResponse> resp = integrationClient.invoke(invokeRequest);
+        if (resp == null || resp.code() != 0 || resp.data() == null) {
+            String msg = resp != null && resp.message() != null ? resp.message() : "外部集成服务调用失败";
+            throw new BusinessException(502, msg);
+        }
+        return resp.data();
+    }
+
+    private void markPrecheckFailed(UUID actionId, String reason) {
+        actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, actionId)
+                .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.APPROVED.name())
+                .set(WfControlledActionEntity::getStatus, ControlledActionStatus.PRECHECK_FAILED.name())
+                .set(WfControlledActionEntity::getExternalMessage, reason)
+                .set(WfControlledActionEntity::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    private String computeParamsHash(Map<String, Object> params) {
+        try {
+            String json = objectMapper.writeValueAsString(
+                    ControlledActionTokenSigner.canonicalizeValue(params));
+            return ControlledActionTokenSigner.sha256Hex(json);
+        } catch (Exception ex) {
+            throw new BusinessException(500, "受控动作参数序列化失败");
+        }
+    }
+
+    private String resolveSecret() {
+        if (configuredSecret != null && !configuredSecret.isBlank()) {
+            return configuredSecret.trim();
+        }
+        String envAction = System.getenv("CUDX_CONTROLLED_ACTION_SECRET");
+        if (envAction != null && !envAction.isBlank()) {
+            return envAction.trim();
+        }
+        String envInternal = System.getenv("CUDX_INTERNAL_AUTH_SECRET");
+        return envInternal != null ? envInternal.trim() : "";
+    }
+}

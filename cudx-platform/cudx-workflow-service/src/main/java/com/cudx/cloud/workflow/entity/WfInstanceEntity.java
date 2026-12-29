@@ -31,6 +31,8 @@ public class WfInstanceEntity {
     private String flowName;
     private String title;
     private String bizKey;
+    private String requestId;
+    private String requestDigest;
     private String starterId;
     private String starterName;
     private String status;
@@ -43,6 +45,9 @@ public class WfInstanceEntity {
 
     @TableField(typeHandler = PgJsonbStringTypeHandler.class)
     private String variables;
+
+    @TableField(typeHandler = PgJsonbStringTypeHandler.class)
+    private String frozenDependencies;
 
     private String errorMessage;
     private OffsetDateTime startedAt;

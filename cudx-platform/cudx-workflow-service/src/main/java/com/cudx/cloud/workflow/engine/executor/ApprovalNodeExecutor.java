@@ -6,26 +6,34 @@ import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
+import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
 
 /**
  * 人工审批节点执行器：按单签/或签/会签/依次审批策略创建待办任务，推送站内信并挂起流程等待审批。
@@ -38,6 +46,14 @@ public class ApprovalNodeExecutor implements NodeExecutor {
     private final NoticeSender noticeSender;
     private final WorkflowParticipantResolver participantResolver;
     private final WorkflowListenerDispatcher listenerDispatcher;
+    private WfControlledActionMapper controlledActionMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    /** 注入受控外部动作 Mapper（可选，兼容轻量单元测试）。 */
+    @Autowired(required = false)
+    public void setControlledActionMapper(WfControlledActionMapper controlledActionMapper) {
+        this.controlledActionMapper = controlledActionMapper;
+    }
 
     public ApprovalNodeExecutor(
             WfTaskMapper taskMapper,
@@ -72,15 +88,22 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         }
 
         if (assigneeIds.isEmpty()) {
-            assigneeIds = List.of(instance.getStarterId());
-            assigneeNames = List.of(instance.getStarterName() != null ? instance.getStarterName() : instance.getStarterId());
-            log.warn("Approval node [{}] resolved no assignees, fallback to starter {}",
-                    context.node().id(), instance.getStarterId());
+            // 严禁审批人解析为空时默认兜底回退给发起人自审，返回显式失败由引擎持久化 FAILED 状态（外部写入为零）
+            log.warn("Approval node [{}] resolved no assignees, failing node safely without starter fallback (instanceId={})",
+                    context.node().id(), instance.getId());
+            return NodeExecutionResult.failed("审批节点未解析到有效审批人，已阻断流程执行");
+        }
+
+        UUID boundActionId = bindControlledActionIfConfigured(context, config);
+        if (boundActionId != null && "AUTO_APPROVE".equalsIgnoreCase(String.valueOf(config.get("timeoutAction")))) {
+            return NodeExecutionResult.failed("受控写流程审批节点禁止配置超时自动通过（AUTO_APPROVE）");
         }
 
         Integer timeoutHours = parsePositiveInt(config.get("timeoutHours"));
+        Integer remindHours = parsePositiveInt(config.get("remindHours"));
         OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime dueAt = timeoutHours != null ? now.plusHours(timeoutHours) : null;
+        OffsetDateTime remindAt = remindHours != null ? now.plusHours(remindHours) : null;
 
         List<String> notifiedUserIds = new ArrayList<>();
         for (int i = 0; i < assigneeIds.size(); i++) {
@@ -108,6 +131,8 @@ public class ApprovalNodeExecutor implements NodeExecutor {
             task.setSequenceOrder(i + 1);
             task.setStatus(taskStatus);
             task.setComment("");
+            task.setActionId(boundActionId);
+            task.setRemindAt(remindAt);
             task.setDueAt(dueAt);
             task.setCreatedAt(now);
             taskMapper.insert(task);
@@ -180,6 +205,71 @@ public class ApprovalNodeExecutor implements NodeExecutor {
             }
         }
         return result;
+    }
+
+    /**
+     * 若审批节点声明了受控外部动作绑定（配置了 {@code controlledActionCode}），
+     * 在创建审批待办前落库最小受控动作记录并固化规范化参数哈希与对象版本快照。
+     */
+    @SuppressWarnings("unchecked")
+    private UUID bindControlledActionIfConfigured(NodeExecutionContext context, Map<String, Object> config) {
+        Object rawCode = config.get("controlledActionCode");
+        if (rawCode == null || String.valueOf(rawCode).isBlank() || controlledActionMapper == null) {
+            return null;
+        }
+        WfInstanceEntity instance = context.instance();
+        String actionCode = String.valueOf(rawCode).trim();
+        String actionVersion = config.get("controlledActionVersion") != null
+                && !String.valueOf(config.get("controlledActionVersion")).isBlank()
+                ? String.valueOf(config.get("controlledActionVersion")).trim()
+                : "v1";
+        String endpointCode = config.get("controlledEndpointCode") != null
+                ? String.valueOf(config.get("controlledEndpointCode")).trim()
+                : "";
+
+        Map<String, Object> vars = context.variables() != null ? context.variables() : Map.of();
+        Map<String, Object> actionDraft = vars.get("controlledAction") instanceof Map<?, ?> m
+                ? new TreeMap<>((Map<String, Object>) m)
+                : (vars.get("start") instanceof Map<?, ?> sm ? new TreeMap<>((Map<String, Object>) sm) : new TreeMap<>());
+
+        String bizObjectId = actionDraft.get("bizObjectId") != null
+                ? String.valueOf(actionDraft.get("bizObjectId")).trim()
+                : (instance.getBizKey() != null ? instance.getBizKey() : "");
+        String bizObjectVersion = actionDraft.get("bizObjectVersion") != null
+                ? String.valueOf(actionDraft.get("bizObjectVersion")).trim()
+                : "";
+        String normalizedJson;
+        try {
+            normalizedJson = objectMapper.writeValueAsString(
+                    ControlledActionTokenSigner.canonicalizeValue(actionDraft));
+        } catch (Exception ex) {
+            normalizedJson = "{}";
+        }
+        String paramsHash = ControlledActionTokenSigner.sha256Hex(normalizedJson);
+
+        OffsetDateTime now = OffsetDateTime.now();
+        UUID actionId = UuidV7Util.nextId();
+        WfControlledActionEntity action = new WfControlledActionEntity();
+        action.setId(actionId);
+        action.setTenantId(instance.getTenantId());
+        action.setOrgId(instance.getOrgId());
+        action.setInstanceId(instance.getId());
+        action.setNodeExecutionId(context.nodeExecution().getId());
+        action.setActionCode(actionCode);
+        action.setActionVersion(actionVersion);
+        action.setEndpointCode(endpointCode);
+        action.setBizObjectId(bizObjectId);
+        action.setBizObjectVersion(bizObjectVersion);
+        action.setNormalizedParams(normalizedJson);
+        action.setParamsHash(paramsHash);
+        action.setStarterId(instance.getStarterId() != null ? instance.getStarterId() : "");
+        action.setStatus(ControlledActionStatus.PENDING_APPROVAL.name());
+        action.setWritebackStatus("PENDING");
+        action.setAttemptCount(0);
+        action.setCreatedAt(now);
+        action.setUpdatedAt(now);
+        controlledActionMapper.insert(action);
+        return actionId;
     }
 
     private Integer parsePositiveInt(Object raw) {

@@ -131,6 +131,12 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
         existing.setUpdatedAt(OffsetDateTime.now());
         providerMapper.updateById(existing);
+        // 供应商配置变更（baseUrl / apiKey / timeout 等）同步递增下属模型修订号，使旧评测指纹失效
+        definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                .eq(ModelDefinitionEntity::getProviderId, providerId)
+                .setSql("config_revision = config_revision + 1")
+                .set(ModelDefinitionEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
     /**
@@ -257,6 +263,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setRateLimitRpm(normalizeNonNegative(cmd.rateLimitRpm(), 0));
         existing.setRateLimitTpm(normalizeNonNegative(cmd.rateLimitTpm(), 0));
         existing.setDefaultModel(cmd.isDefault());
+        existing.setConfigRevision((existing.getConfigRevision() != null ? existing.getConfigRevision() : 1) + 1);
         existing.setUpdatedAt(OffsetDateTime.now());
         definitionMapper.updateById(existing);
         if (maxOutputTokens == null) {
@@ -557,6 +564,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setRateLimitTpm(normalizeNonNegative(cmd.rateLimitTpm(), 0));
         entity.setDefaultModel(cmd.isDefault());
         entity.setEnabled(true);
+        entity.setConfigRevision(1);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         definitionMapper.insert(entity);

@@ -72,6 +72,9 @@ public class IntEndpointEntity {
 
     private String status;
 
+    /** 是否为受控外部写动作端点（为 true 时仅允许携带合法 HMAC 凭据的受控动作入口调用） */
+    private Boolean controlledWriteAction;
+
     @TableField(fill = FieldFill.INSERT)
     private String createdBy;
 

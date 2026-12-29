@@ -20,7 +20,10 @@ public enum IntegrationCallerModule {
     WORKFLOW,
 
     /** 智能体运行时或无状态 AI 引擎发起的调用。 */
-    AGENT;
+    AGENT,
+
+    /** 受控写动作执行器发起的带一次性凭据调用（Wave 1 G1 唯一写入口）。 */
+    CONTROLLED_ACTION;
 
     /**
      * 安全解析调用来源模块字符串，为空或非法时返回 {@link #INTERNAL}。

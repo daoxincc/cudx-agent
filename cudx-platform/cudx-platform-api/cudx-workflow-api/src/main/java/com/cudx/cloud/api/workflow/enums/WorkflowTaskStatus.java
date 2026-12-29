@@ -15,5 +15,7 @@ public enum WorkflowTaskStatus {
     /** 已转办 */
     TRANSFERRED,
     /** 因或签他人已通过/驳回/流程终止而作废 */
-    CANCELLED
+    CANCELLED,
+    /** 超时未办理已失效 */
+    EXPIRED
 }

@@ -1,11 +1,14 @@
 package com.cudx.cloud.workflow.job;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+import org.apache.ibatis.type.ObjectTypeHandler;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
@@ -16,6 +19,9 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
+import com.cudx.cloud.workflow.service.impl.WorkflowTaskActionSupport;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,12 +37,14 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link WorkflowTaskTimeoutJob} 审批超时自动催办、自动通过与自动驳回单元测试。
+ * {@link WorkflowTaskTimeoutJob} 审批催办与失效超时单元测试（覆盖 Wave 1 G1 受控动作禁用 AUTO_APPROVE 与催办不顺延 dueAt）。
  */
 @ExtendWith(MockitoExtension.class)
 class WorkflowTaskTimeoutJobTest {
@@ -57,25 +65,46 @@ class WorkflowTaskTimeoutJobTest {
     private WorkflowRuntimeService runtimeService;
 
     @Mock
+    private WorkflowTaskActionSupport taskActionSupport;
+
+    @Mock
     private NoticeSender noticeSender;
 
     private WorkflowTaskTimeoutJob job;
 
+    @BeforeAll
+    static void initTableInfo() {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), WfTaskEntity.class);
+    }
+
     @BeforeEach
     void setUp() {
         job = new WorkflowTaskTimeoutJob(
-                taskMapper, instanceMapper, versionMapper, workflowEngine, runtimeService, noticeSender);
+                taskMapper, instanceMapper, versionMapper, workflowEngine,
+                runtimeService, noticeSender);
+        job.setTaskActionSupport(taskActionSupport);
     }
 
     @Test
-    void handleTimeoutTasks_executesRemindAutoApproveAndAutoReject() {
+    void handleTimeoutTasks_splitsRemindAndDueAtAndForbidsAutoApproveOnControlledAction() {
+        OffsetDateTime fixedDueAt = OffsetDateTime.now().plusHours(12);
         WfTaskEntity remindTask = overdueTask("node_remind");
-        WfTaskEntity approveTask = overdueTask("node_approve");
+        remindTask.setDueAt(fixedDueAt);
+        remindTask.setRemindAt(OffsetDateTime.now().minusMinutes(10));
+
+        WfTaskEntity normalApproveTask = overdueTask("node_approve");
+        WfTaskEntity controlledApproveTask = overdueTask("node_controlled_approve");
+        controlledApproveTask.setActionId(UUID.randomUUID());
         WfTaskEntity rejectTask = overdueTask("node_reject");
 
-        Page<WfTaskEntity> page = new Page<>(1, 100);
-        page.setRecords(List.of(remindTask, approveTask, rejectTask));
-        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenReturn(page);
+        Page<WfTaskEntity> remindPage = new Page<>(1, 100);
+        remindPage.setRecords(List.of(remindTask));
+        Page<WfTaskEntity> overduePage = new Page<>(1, 100);
+        overduePage.setRecords(List.of(normalApproveTask, controlledApproveTask, rejectTask));
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class)))
+                .thenReturn(remindPage, overduePage);
 
         UUID defId = UUID.randomUUID();
         WfInstanceEntity inst = new WfInstanceEntity();
@@ -89,10 +118,15 @@ class WorkflowTaskTimeoutJobTest {
 
         WorkflowGraph graph = new WorkflowGraph(List.of(
                 new WorkflowGraph.WorkflowNode("node_remind", "APPROVAL", "催办节点", Map.of(), Map.of("timeoutAction", "REMIND")),
-                new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "自动通过节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE")),
+                new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "普通自动通过节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE")),
+                new WorkflowGraph.WorkflowNode("node_controlled_approve", "APPROVAL", "受控动作审批节点", Map.of(), Map.of(
+                        "timeoutAction", "AUTO_APPROVE",
+                        "controlledActionCode", "erp.order.modify"
+                )),
                 new WorkflowGraph.WorkflowNode("node_reject", "APPROVAL", "自动驳回节点", Map.of(), Map.of("timeoutAction", "AUTO_REJECT"))
         ), List.of());
         when(workflowEngine.parseGraph("{}")).thenReturn(graph);
+        when(taskActionSupport.expireAndRejectTask(any(), anyString())).thenReturn(true);
 
         JobContext ctx = new JobContext(
                 UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-1");
@@ -101,18 +135,22 @@ class WorkflowTaskTimeoutJobTest {
         assertTrue(res.ok());
         assertTrue(res.message().contains("催办 1"));
         assertTrue(res.message().contains("自动通过 1"));
-        assertTrue(res.message().contains("自动驳回 1"));
+        assertTrue(res.message().contains("自动驳回 2"));
 
+        // 催办只顺延 remindAt，绝不修改 dueAt
         verify(noticeSender).send(any());
-        verify(taskMapper).updateById(remindTask);
+        verify(taskMapper).update(any());
+        assertEquals(fixedDueAt, remindTask.getDueAt());
 
+        // 普通非受控节点仍可按策略 AUTO_APPROVE
         ArgumentCaptor<HandleTaskRequest> approveCaptor = ArgumentCaptor.forClass(HandleTaskRequest.class);
-        verify(runtimeService).handleTask(any(), eq(approveTask.getId()), approveCaptor.capture());
+        verify(runtimeService).handleTask(any(), eq(normalApproveTask.getId()), approveCaptor.capture());
         assertEquals(TaskHandleAction.APPROVE, approveCaptor.getValue().action());
 
-        ArgumentCaptor<HandleTaskRequest> rejectCaptor = ArgumentCaptor.forClass(HandleTaskRequest.class);
-        verify(runtimeService).handleTask(any(), eq(rejectTask.getId()), rejectCaptor.capture());
-        assertEquals(TaskHandleAction.REJECT, rejectCaptor.getValue().action());
+        // 受控写动作节点禁用 AUTO_APPROVE，强制走 expireAndRejectTask
+        verify(runtimeService, never()).handleTask(any(), eq(controlledApproveTask.getId()), any());
+        verify(taskActionSupport).expireAndRejectTask(eq(controlledApproveTask.getId()), anyString());
+        verify(taskActionSupport).expireAndRejectTask(eq(rejectTask.getId()), anyString());
     }
 
     private WfTaskEntity overdueTask(String nodeId) {
@@ -123,8 +161,8 @@ class WorkflowTaskTimeoutJobTest {
         task.setAssigneeId("user-1");
         task.setNodeId(nodeId);
         task.setNodeName("审批节点");
-        task.setFlowName("报销流程");
-        task.setInstanceTitle("差旅报销单");
+        task.setFlowName("订单变更流程");
+        task.setInstanceTitle("订单变更审批");
         task.setDueAt(OffsetDateTime.now().minusHours(2));
         return task;
     }

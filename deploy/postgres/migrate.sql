@@ -142,3 +142,192 @@ ALTER TABLE integration_center.int_invoke_log
     ADD COLUMN IF NOT EXISTS sanitized_flag BOOLEAN;
 ALTER TABLE integration_center.int_invoke_log
     ADD COLUMN IF NOT EXISTS has_extra_headers BOOLEAN;
+
+-- 7. Wave 1 G1：审批待办绑定受控动作与催办时间、受控动作主表、受控写端点标记
+ALTER TABLE workflow_center.wf_task
+    ADD COLUMN IF NOT EXISTS action_id UUID;
+ALTER TABLE workflow_center.wf_task
+    ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_controlled_action (
+    id                  UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id           VARCHAR(64)  NOT NULL DEFAULT 'default',
+    org_id              UUID,
+    instance_id         UUID         NOT NULL,
+    node_execution_id   UUID,
+    run_id              VARCHAR(64),
+    action_code         VARCHAR(128) NOT NULL,
+    action_version      VARCHAR(32)  NOT NULL DEFAULT 'v1',
+    endpoint_code       VARCHAR(100) NOT NULL DEFAULT '',
+    biz_object_id       VARCHAR(128) NOT NULL DEFAULT '',
+    biz_object_version  VARCHAR(64)  NOT NULL DEFAULT '',
+    normalized_params   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    params_hash         VARCHAR(64)  NOT NULL DEFAULT '',
+    starter_id          VARCHAR(64)  NOT NULL DEFAULT '',
+    approver_id         VARCHAR(64),
+    approved_at         TIMESTAMPTZ,
+    status              VARCHAR(32)  NOT NULL DEFAULT 'PENDING_APPROVAL',
+    external_receipt_id VARCHAR(128),
+    external_message    TEXT,
+    writeback_status    VARCHAR(32)  NOT NULL DEFAULT 'PENDING',
+    reconcile_assignee  VARCHAR(64),
+    attempt_count       INT          NOT NULL DEFAULT 0,
+    lease_owner         VARCHAR(128),
+    lease_until         TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_controlled_action_inst
+    ON workflow_center.wf_controlled_action (tenant_id, instance_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wf_controlled_action_status
+    ON workflow_center.wf_controlled_action (status, updated_at ASC);
+
+ALTER TABLE integration_center.int_endpoint
+    ADD COLUMN IF NOT EXISTS controlled_write_action BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- 8. Wave 1 G2：流程发起跨 Run 幂等键、Outbox 回写补偿表与回写防重账本表
+ALTER TABLE workflow_center.wf_instance
+    ADD COLUMN IF NOT EXISTS request_id VARCHAR(128);
+ALTER TABLE workflow_center.wf_instance
+    ADD COLUMN IF NOT EXISTS request_digest VARCHAR(64);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_instance_tenant_request_id
+    ON workflow_center.wf_instance (tenant_id, request_id)
+    WHERE request_id IS NOT NULL AND request_id <> '';
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_outbox_event (
+    id            UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
+    action_id     UUID         NOT NULL,
+    instance_id   UUID         NOT NULL,
+    event_type    VARCHAR(64)  NOT NULL DEFAULT 'ACTION_CONFIRMED_WRITEBACK',
+    dedup_key     VARCHAR(128) NOT NULL,
+    payload_json  JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    status        VARCHAR(32)  NOT NULL DEFAULT 'PENDING',
+    retry_count   INT          NOT NULL DEFAULT 0,
+    next_retry_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    last_error    TEXT,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_outbox_tenant_dedup
+    ON workflow_center.wf_outbox_event (tenant_id, dedup_key);
+
+CREATE INDEX IF NOT EXISTS idx_wf_outbox_pending
+    ON workflow_center.wf_outbox_event (status, next_retry_at ASC)
+    WHERE status IN ('PENDING', 'PROCESSING');
+
+CREATE TABLE IF NOT EXISTS workflow_center.wf_action_writeback_ledger (
+    id                  UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id           VARCHAR(64)  NOT NULL DEFAULT 'default',
+    dedup_key           VARCHAR(128) NOT NULL,
+    action_id           UUID         NOT NULL,
+    instance_id         UUID         NOT NULL,
+    external_receipt_id VARCHAR(128) NOT NULL DEFAULT '',
+    payload_json        JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_writeback_ledger_dedup
+    ON workflow_center.wf_action_writeback_ledger (tenant_id, dedup_key);
+
+-- 9. Wave 1 G3：模型修订号、不可变模型配置快照、候选发布包门禁、Trace 回执关联与在途实例版本冻结
+ALTER TABLE platform_admin.model_definition
+    ADD COLUMN IF NOT EXISTS config_revision INTEGER NOT NULL DEFAULT 1;
+
+ALTER TABLE workflow_center.wf_instance
+    ADD COLUMN IF NOT EXISTS frozen_dependencies JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS platform_admin.model_config_snapshot (
+    id                    UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id             VARCHAR(64)  NOT NULL DEFAULT 'default',
+    model_definition_id   UUID         NOT NULL,
+    config_revision       INTEGER      NOT NULL,
+    provider_id           UUID         NOT NULL,
+    provider_type         VARCHAR(32)  NOT NULL DEFAULT 'OPENAI_COMPATIBLE',
+    base_url              VARCHAR(512) NOT NULL DEFAULT '',
+    api_key_enc           TEXT         NOT NULL DEFAULT '',
+    model_name            VARCHAR(128) NOT NULL,
+    model_type            VARCHAR(32)  NOT NULL DEFAULT 'CHAT',
+    supports_tool_calling BOOLEAN      NOT NULL DEFAULT TRUE,
+    supports_thinking     BOOLEAN      NOT NULL DEFAULT FALSE,
+    context_window        INT          NOT NULL DEFAULT 32768,
+    max_output_tokens     INT,
+    timeout_ms            INT          NOT NULL DEFAULT 30000,
+    max_retries           INT          NOT NULL DEFAULT 2,
+    config_digest         VARCHAR(64)  NOT NULL DEFAULT '',
+    created_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_model_config_snapshot_rev
+    ON platform_admin.model_config_snapshot (model_definition_id, config_revision);
+
+CREATE TABLE IF NOT EXISTS platform_admin.release_candidate_bundle (
+    id                     UUID             PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id              VARCHAR(64)      NOT NULL DEFAULT 'default',
+    pilot_code             VARCHAR(100)     NOT NULL,
+    bundle_version         INTEGER          NOT NULL,
+    agent_app_id           UUID,
+    agent_app_version_id   UUID,
+    workflow_definition_id UUID,
+    workflow_version       INTEGER,
+    model_definition_id    UUID,
+    model_snapshot_id      UUID,
+    model_config_revision  INTEGER,
+    prompt_snapshot        TEXT             NOT NULL DEFAULT '',
+    action_contract_digest VARCHAR(64)      NOT NULL DEFAULT '',
+    bundle_fingerprint     VARCHAR(64)      NOT NULL,
+    status                 VARCHAR(32)      NOT NULL DEFAULT 'CANDIDATE',
+    last_eval_run_id       UUID,
+    eval_pass_rate         DOUBLE PRECISION,
+    activated_at           TIMESTAMPTZ,
+    activated_by           VARCHAR(64),
+    created_by             VARCHAR(64)      NOT NULL DEFAULT 'system',
+    created_at             TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
+    updated_at             TIMESTAMPTZ      NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_release_bundle_pilot_version
+    ON platform_admin.release_candidate_bundle (tenant_id, pilot_code, bundle_version);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_release_bundle_active_pilot
+    ON platform_admin.release_candidate_bundle (tenant_id, pilot_code)
+    WHERE status = 'ACTIVE';
+
+CREATE TABLE IF NOT EXISTS platform_admin.eval_run (
+    id                 UUID             PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id          VARCHAR(64)      NOT NULL DEFAULT 'default',
+    bundle_id          UUID             NOT NULL,
+    bundle_fingerprint VARCHAR(64)      NOT NULL,
+    total_cases        INTEGER          NOT NULL DEFAULT 0,
+    passed_cases       INTEGER          NOT NULL DEFAULT 0,
+    pass_rate          DOUBLE PRECISION NOT NULL DEFAULT 0,
+    threshold          DOUBLE PRECISION NOT NULL DEFAULT 0.9,
+    passed             BOOLEAN          NOT NULL DEFAULT FALSE,
+    detail_json        JSONB            NOT NULL DEFAULT '[]'::jsonb,
+    created_by         VARCHAR(64)      NOT NULL DEFAULT 'system',
+    created_at         TIMESTAMPTZ      NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_run_bundle
+    ON platform_admin.eval_run (tenant_id, bundle_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS platform_admin.agent_trace_receipt (
+    id                  UUID        PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id           VARCHAR(64) NOT NULL DEFAULT 'default',
+    trace_id            VARCHAR(64) NOT NULL,
+    run_id              VARCHAR(64) NOT NULL DEFAULT '',
+    bundle_id           UUID,
+    agent_version_id    UUID,
+    model_snapshot_id   UUID,
+    action_id           UUID,
+    external_receipt_id VARCHAR(128),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_trace_receipt_trace
+    ON platform_admin.agent_trace_receipt (tenant_id, trace_id);

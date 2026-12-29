@@ -1,0 +1,584 @@
+package com.cudx.cloud.workflow.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
+import com.cudx.cloud.workflow.engine.WorkflowEngine;
+import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfActionWritebackLedgerEntity;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
+import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
+import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
+import com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
+import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 受控外部动作全生命周期状态机协调器与 Outbox 补偿处理器（Wave 1 G2）。
+ * <p>
+ * 覆盖四类核心可靠性保证：
+ * <ol>
+ *   <li><b>租约认领与防重执行</b>：认领 {@code APPROVED} 动作进入 {@code EXECUTING}，外部超时/断连后严禁盲目重发写请求；</li>
+ *   <li><b>外部结果核对与保守转人工</b>：租约过期或 {@code ACCEPTED} 回调丢失时先查外部结果，普通 404/超时不判拒绝，超限转 {@code RESULT_UNKNOWN} 移交对账人；</li>
+ *   <li><b>单调终态保护</b>：一旦进入 {@code CONFIRMED_EFFECTIVE} 或 {@code CONFIRMED_REJECTED}，晚到回调、旧执行者恢复或重复裁决均无法覆写；</li>
+ *   <li><b>同事务防重回写 + 幂等续跑</b>：通过 {@code wf_action_writeback_ledger} 唯一去重键与 Outbox 同事务提交，并按 {@code action_id} 幂等唤醒引擎。</li>
+ * </ol>
+ */
+@Slf4j
+@Service
+public class WorkflowControlledActionCoordinator {
+
+    /** 认领执行默认租约时长（秒） */
+    public static final long DEFAULT_LEASE_SECONDS = 30L;
+    /** 外部结果核对连续 UNKNOWN 转人工对账阈值 */
+    public static final int MAX_VERIFY_UNKNOWN_ATTEMPTS = 3;
+    /** Outbox 回写最大重试次数，耗尽后收敛流程为 FAILED */
+    public static final int MAX_OUTBOX_RETRIES = 5;
+
+    public static final String OUTBOX_PENDING = "PENDING";
+    public static final String OUTBOX_DONE = "DONE";
+    public static final String OUTBOX_FAILED = "FAILED";
+    public static final String WRITEBACK_PENDING = "PENDING";
+    public static final String WRITEBACK_DONE = "DONE";
+    public static final String WRITEBACK_FAILED = "FAILED";
+
+    private final WfControlledActionMapper actionMapper;
+    private final WfOutboxEventMapper outboxMapper;
+    private final WfActionWritebackLedgerMapper writebackLedgerMapper;
+    private final WfInstanceMapper instanceMapper;
+    private final WfDefinitionVersionMapper versionMapper;
+    private final WorkflowEngine workflowEngine;
+    private final ControlledActionExecutionGuard executionGuard;
+    private final ExternalResultQueryPort resultQueryPort;
+    private final ObjectMapper objectMapper;
+
+    @Autowired
+    public WorkflowControlledActionCoordinator(
+            WfControlledActionMapper actionMapper,
+            WfOutboxEventMapper outboxMapper,
+            WfActionWritebackLedgerMapper writebackLedgerMapper,
+            WfInstanceMapper instanceMapper,
+            WfDefinitionVersionMapper versionMapper,
+            WorkflowEngine workflowEngine,
+            ControlledActionExecutionGuard executionGuard,
+            @Autowired(required = false) ExternalResultQueryPort resultQueryPort,
+            ObjectMapper objectMapper
+    ) {
+        this.actionMapper = actionMapper;
+        this.outboxMapper = outboxMapper;
+        this.writebackLedgerMapper = writebackLedgerMapper;
+        this.instanceMapper = instanceMapper;
+        this.versionMapper = versionMapper;
+        this.workflowEngine = workflowEngine;
+        this.executionGuard = executionGuard;
+        this.resultQueryPort = resultQueryPort != null ? resultQueryPort : ExternalResultQueryPort.DEFAULT_UNKNOWN;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 认领并执行一条已审批通过（APPROVED）的受控动作。
+     *
+     * @param actionId 受控动作 ID
+     * @param workerId 当前执行实例标识
+     * @return 是否成功认领并推进
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean claimAndExecuteApproved(UUID actionId, String workerId) {
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
+        if (action == null || !ControlledActionStatus.APPROVED.name().equals(action.getStatus())) {
+            return false;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        int nextAttempt = (action.getAttemptCount() != null ? action.getAttemptCount() : 0) + 1;
+        actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, actionId)
+                .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.APPROVED.name())
+                .set(WfControlledActionEntity::getStatus, ControlledActionStatus.EXECUTING.name())
+                .set(WfControlledActionEntity::getLeaseOwner, workerId)
+                .set(WfControlledActionEntity::getLeaseUntil, now.plusSeconds(DEFAULT_LEASE_SECONDS))
+                .set(WfControlledActionEntity::getAttemptCount, nextAttempt)
+                .set(WfControlledActionEntity::getUpdatedAt, now));
+
+        Map<String, Object> params = parseJsonMap(action.getNormalizedParams());
+        IntegrationInvokeResponse resp;
+        try {
+            resp = executionGuard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
+                    actionId, action.getStarterId(), params, action.getBizObjectVersion()));
+        } catch (BusinessException ex) {
+            if (ex.getCode() == 403 || ex.getCode() == 409) {
+                // 本地复核未通过，已由 executionGuard 置为 PRECHECK_FAILED，收敛流程失败
+                resumeWorkflowForAction(action, false, ex.getMessage(), Map.of());
+                return true;
+            }
+            // 网络超时/502 等未知异常：保留 EXECUTING 等待租约过期后先核对外部结果，绝不盲目重发！
+            log.warn("Controlled action {} invoke uncertain ({}), keeping EXECUTING for external verification",
+                    actionId, ex.getMessage());
+            return true;
+        } catch (Exception ex) {
+            log.warn("Controlled action {} invoke threw unexpected error ({}), keeping EXECUTING for verification",
+                    actionId, ex.getMessage());
+            return true;
+        }
+
+        if (resp.success() && resp.statusCode() >= 200 && resp.statusCode() < 300) {
+            Map<String, Object> extracted = resp.extractedData() != null ? resp.extractedData() : Map.of();
+            String receiptId = extractReceiptId(extracted, resp.rawBody());
+            if (resp.statusCode() == 202 || receiptId.isBlank()) {
+                // 异步受理，等待回调或轮询核对
+                actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                        .eq(WfControlledActionEntity::getId, actionId)
+                        .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.EXECUTING.name())
+                        .set(WfControlledActionEntity::getStatus, ControlledActionStatus.ACCEPTED.name())
+                        .set(WfControlledActionEntity::getExternalMessage, "外部系统已受理，等待最终结果确认")
+                        .set(WfControlledActionEntity::getUpdatedAt, OffsetDateTime.now()));
+                return true;
+            }
+            confirmEffectiveAndEnqueueOutbox(action, ControlledActionStatus.CONFIRMED, receiptId, "外部系统同步确认生效");
+            return true;
+        }
+
+        if (resp.statusCode() == 409 || resp.statusCode() == 422 || resp.statusCode() == 400) {
+            // 明确业务拒绝或远端 expectedVersion CAS 冲突
+            confirmRejectedAndFailFlow(action, ControlledActionStatus.REJECTED,
+                    resp.errorMessage() != null && !resp.errorMessage().isBlank()
+                            ? resp.errorMessage()
+                            : "外部系统明确拒绝（HTTP " + resp.statusCode() + "）");
+            return true;
+        }
+
+        // 5xx / 0（超时断连）：严禁判失败或重发，保留 EXECUTING 待租约过期后核对外部真实结果
+        return true;
+    }
+
+    /**
+     * 恢复租约过期的 {@code EXECUTING} 或回调丢失的 {@code ACCEPTED} 动作：
+     * 先查外部真实结果，不盲目重发，普通 404/超时计入 UNKNOWN 超限转 {@code RESULT_UNKNOWN} 移交人工对账。
+     *
+     * @param actionId 受控动作 ID
+     * @param workerId 当前恢复实例标识
+     * @return 恢复后的最新状态
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ControlledActionStatus recoverByExternalVerification(UUID actionId, String workerId) {
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
+        if (action == null) {
+            throw new BusinessException(404, "受控动作不存在");
+        }
+        ControlledActionStatus current = parseStatus(action.getStatus());
+        if (current.isTerminal() || current == ControlledActionStatus.RESULT_UNKNOWN) {
+            return current;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        if (current == ControlledActionStatus.EXECUTING
+                && action.getLeaseUntil() != null
+                && action.getLeaseUntil().isAfter(now)) {
+            // 租约未过期，不抢占正在执行中的实例
+            return current;
+        }
+
+        ExternalResultQueryPort.QueryResult queryResult = resultQueryPort.queryResult(action);
+        if (queryResult == null) {
+            queryResult = ExternalResultQueryPort.QueryResult.unknown("外部结果核对返回空响应");
+        }
+        return applyExternalOutcomeLocked(action, queryResult, workerId);
+    }
+
+    /**
+     * 处理外部系统异步回调（带行锁单调终态保护，晚到旧回调无法覆盖已确认终态）。
+     *
+     * @param actionId       受控动作 ID
+     * @param callbackResult 回调结果
+     * @return 处理后的最新状态
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ControlledActionStatus handleExternalCallback(
+            UUID actionId,
+            ExternalResultQueryPort.QueryResult callbackResult
+    ) {
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
+        if (action == null) {
+            throw new BusinessException(404, "受控动作不存在");
+        }
+        ControlledActionStatus current = parseStatus(action.getStatus());
+        if (current.isTerminal()) {
+            log.info("Ignoring late callback for terminal controlled action {} (status={})", actionId, current);
+            return current;
+        }
+        return applyExternalOutcomeLocked(action, callbackResult, "callback");
+    }
+
+    /**
+     * 人工对账裁决接口（仅允许对非终态动作裁决为 CONFIRMED_EFFECTIVE 或 CONFIRMED_REJECTED）。
+     *
+     * @param actionId 受控动作 ID
+     * @param req      裁决请求
+     * @param operator 对账人标识
+     * @return 裁决后的动作实体
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WfControlledActionEntity reconcileAction(UUID actionId, ReconcileActionRequest req, String operator) {
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
+        if (action == null) {
+            throw new BusinessException(404, "受控动作不存在");
+        }
+        ControlledActionStatus current = parseStatus(action.getStatus());
+        if (current.isTerminal()) {
+            throw new BusinessException(409, "受控动作已处于终态（" + current.name() + "），禁止重复对账覆写");
+        }
+        String decision = req.decision().trim().toUpperCase(Locale.ROOT);
+        if ("CONFIRMED_EFFECTIVE".equals(decision)
+                || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(decision)
+                || ControlledActionStatus.CONFIRMED.name().equals(decision)) {
+            if (req.externalReceiptId() == null || req.externalReceiptId().isBlank()) {
+                throw new BusinessException(400, "裁决为外部已生效时必须提供外部回执号");
+            }
+            confirmEffectiveAndEnqueueOutbox(action, ControlledActionStatus.RECONCILED_CONFIRMED,
+                    req.externalReceiptId().trim(),
+                    "人工对账裁决生效（operator=" + operator + "）：" + safeStr(req.comment()));
+        } else if ("CONFIRMED_REJECTED".equals(decision)
+                || ControlledActionStatus.RECONCILED_FAILED.name().equals(decision)
+                || ControlledActionStatus.REJECTED.name().equals(decision)) {
+            confirmRejectedAndFailFlow(action, ControlledActionStatus.RECONCILED_FAILED,
+                    "人工对账裁决未生效（operator=" + operator + "）：" + safeStr(req.comment()));
+        } else {
+            throw new BusinessException(400, "不支持的对账裁决结论：" + decision);
+        }
+        return actionMapper.selectById(actionId);
+    }
+
+    /**
+     * 执行单条 Outbox 本地回写并在同事务内按 {@code dedup_key} 幂等落库账本，随后触发引擎幂等续跑。
+     *
+     * @param outboxId Outbox 事件 ID
+     * @return 是否已完成处理
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean processOutboxEvent(UUID outboxId) {
+        WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
+        if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
+            return false;
+        }
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(event.getActionId());
+        if (action == null) {
+            markOutboxFailed(event, "关联受控动作记录不存在");
+            return false;
+        }
+        if (!parseStatus(action.getStatus()).isConfirmedEffective()) {
+            markOutboxFailed(event, "受控动作未处于已确认生效态，拒绝回写");
+            return false;
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        // 1. 同一事务内按 (tenant_id, dedup_key) 幂等落库本地回写防重账本
+        WfActionWritebackLedgerEntity ledger = new WfActionWritebackLedgerEntity();
+        ledger.setId(UuidV7Util.nextId());
+        ledger.setTenantId(event.getTenantId());
+        ledger.setDedupKey(event.getDedupKey());
+        ledger.setActionId(action.getId());
+        ledger.setInstanceId(action.getInstanceId());
+        ledger.setExternalReceiptId(safeStr(action.getExternalReceiptId()));
+        ledger.setPayloadJson(event.getPayloadJson() != null ? event.getPayloadJson() : "{}");
+        ledger.setCreatedAt(now);
+        writebackLedgerMapper.insertIgnoreConflict(ledger);
+
+        // 2. 同事务标记 Outbox 完成与动作 writeback_status = DONE
+        outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                .eq(WfOutboxEventEntity::getId, event.getId())
+                .set(WfOutboxEventEntity::getStatus, OUTBOX_DONE)
+                .set(WfOutboxEventEntity::getLastError, null)
+                .set(WfOutboxEventEntity::getUpdatedAt, now));
+
+        actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, action.getId())
+                .set(WfControlledActionEntity::getWritebackStatus, WRITEBACK_DONE)
+                .set(WfControlledActionEntity::getUpdatedAt, now));
+
+        // 3. 仅在外部确认生效且本地回写完成后，按 action 绑定节点原子续跑流程引擎
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("actionId", action.getId().toString());
+        output.put("externalReceiptId", safeStr(action.getExternalReceiptId()));
+        output.put("writebackStatus", WRITEBACK_DONE);
+        resumeWorkflowForAction(action, true, "外部已确认生效且本地回写成功", output);
+        return true;
+    }
+
+    /**
+     * 记录 Outbox 回写失败并在重试耗尽时收敛动作与流程实例为 FAILED。
+     *
+     * @param outboxId Outbox 事件 ID
+     * @param errorMsg 失败原因
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void recordOutboxFailure(UUID outboxId, String errorMsg) {
+        WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
+        if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
+            return;
+        }
+        int nextRetry = (event.getRetryCount() != null ? event.getRetryCount() : 0) + 1;
+        OffsetDateTime now = OffsetDateTime.now();
+        if (nextRetry >= MAX_OUTBOX_RETRIES) {
+            markOutboxFailed(event, errorMsg);
+            WfControlledActionEntity action = actionMapper.lockByIdForUpdate(event.getActionId());
+            if (action != null) {
+                actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                        .eq(WfControlledActionEntity::getId, action.getId())
+                        .set(WfControlledActionEntity::getWritebackStatus, WRITEBACK_FAILED)
+                        .set(WfControlledActionEntity::getUpdatedAt, now));
+                resumeWorkflowForAction(action, false, "本地回写重试耗尽: " + safeStr(errorMsg), Map.of());
+            }
+            return;
+        }
+        outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                .eq(WfOutboxEventEntity::getId, event.getId())
+                .set(WfOutboxEventEntity::getStatus, OUTBOX_PENDING)
+                .set(WfOutboxEventEntity::getRetryCount, nextRetry)
+                .set(WfOutboxEventEntity::getNextRetryAt, now.plusSeconds(10L * nextRetry))
+                .set(WfOutboxEventEntity::getLastError, errorMsg)
+                .set(WfOutboxEventEntity::getUpdatedAt, now));
+    }
+
+    /**
+     * 幂等续跑已完成回写但尚未推进的受控动作（覆盖“续跑已认领、引擎未推进前宕机”恢复窗口）。
+     *
+     * @param actionId 受控动作 ID
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void resumeActionIfWritebackDone(UUID actionId) {
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
+        if (action == null) {
+            return;
+        }
+        if (parseStatus(action.getStatus()).isConfirmedEffective()
+                && WRITEBACK_DONE.equals(action.getWritebackStatus())) {
+            Map<String, Object> output = new LinkedHashMap<>();
+            output.put("actionId", action.getId().toString());
+            output.put("externalReceiptId", safeStr(action.getExternalReceiptId()));
+            output.put("writebackStatus", WRITEBACK_DONE);
+            resumeWorkflowForAction(action, true, "回写完成补偿续跑", output);
+        }
+    }
+
+    private ControlledActionStatus applyExternalOutcomeLocked(
+            WfControlledActionEntity action,
+            ExternalResultQueryPort.QueryResult result,
+            String workerId
+    ) {
+        OffsetDateTime now = OffsetDateTime.now();
+        switch (result.outcome()) {
+            case CONFIRMED_EFFECTIVE -> {
+                String receiptId = result.externalReceiptId() != null && !result.externalReceiptId().isBlank()
+                        ? result.externalReceiptId().trim()
+                        : "EXT-" + action.getId();
+                confirmEffectiveAndEnqueueOutbox(action, ControlledActionStatus.CONFIRMED, receiptId,
+                        result.message() != null ? result.message() : "外部核对确认生效");
+                return ControlledActionStatus.CONFIRMED;
+            }
+            case CONFIRMED_REJECTED -> {
+                confirmRejectedAndFailFlow(action, ControlledActionStatus.REJECTED,
+                        result.message() != null ? result.message() : "外部核对明确确认未生效");
+                return ControlledActionStatus.REJECTED;
+            }
+            case ACCEPTED_PENDING -> {
+                actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                        .eq(WfControlledActionEntity::getId, action.getId())
+                        .set(WfControlledActionEntity::getStatus, ControlledActionStatus.ACCEPTED.name())
+                        .set(WfControlledActionEntity::getLeaseOwner, workerId)
+                        .set(WfControlledActionEntity::getLeaseUntil, now.plusSeconds(DEFAULT_LEASE_SECONDS))
+                        .set(WfControlledActionEntity::getExternalMessage, safeStr(result.message()))
+                        .set(WfControlledActionEntity::getUpdatedAt, now));
+                return ControlledActionStatus.ACCEPTED;
+            }
+            default -> {
+                int attempts = (action.getAttemptCount() != null ? action.getAttemptCount() : 0) + 1;
+                if (attempts >= MAX_VERIFY_UNKNOWN_ATTEMPTS) {
+                    String assignee = action.getReconcileAssignee() != null && !action.getReconcileAssignee().isBlank()
+                            ? action.getReconcileAssignee()
+                            : "reconcile-admin";
+                    actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                            .eq(WfControlledActionEntity::getId, action.getId())
+                            .set(WfControlledActionEntity::getStatus, ControlledActionStatus.RESULT_UNKNOWN.name())
+                            .set(WfControlledActionEntity::getAttemptCount, attempts)
+                            .set(WfControlledActionEntity::getReconcileAssignee, assignee)
+                            .set(WfControlledActionEntity::getExternalMessage,
+                                    "连续查证外部结果未知，已停止自动重试并移交对账：" + safeStr(result.message()))
+                            .set(WfControlledActionEntity::getUpdatedAt, now));
+                    return ControlledActionStatus.RESULT_UNKNOWN;
+                }
+                actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                        .eq(WfControlledActionEntity::getId, action.getId())
+                        .set(WfControlledActionEntity::getAttemptCount, attempts)
+                        .set(WfControlledActionEntity::getLeaseOwner, workerId)
+                        .set(WfControlledActionEntity::getLeaseUntil, now.plusSeconds(DEFAULT_LEASE_SECONDS))
+                        .set(WfControlledActionEntity::getExternalMessage, safeStr(result.message()))
+                        .set(WfControlledActionEntity::getUpdatedAt, now));
+                return parseStatus(action.getStatus());
+            }
+        }
+    }
+
+    private void confirmEffectiveAndEnqueueOutbox(
+            WfControlledActionEntity action,
+            ControlledActionStatus targetStatus,
+            String receiptId,
+            String message
+    ) {
+        OffsetDateTime now = OffsetDateTime.now();
+        actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, action.getId())
+                .notIn(WfControlledActionEntity::getStatus, List.of(
+                        ControlledActionStatus.CONFIRMED.name(),
+                        ControlledActionStatus.RECONCILED_CONFIRMED.name(),
+                        ControlledActionStatus.REJECTED.name(),
+                        ControlledActionStatus.RECONCILED_FAILED.name()))
+                .set(WfControlledActionEntity::getStatus, targetStatus.name())
+                .set(WfControlledActionEntity::getExternalReceiptId, receiptId)
+                .set(WfControlledActionEntity::getExternalMessage, message)
+                .set(WfControlledActionEntity::getUpdatedAt, now));
+
+        WfOutboxEventEntity outbox = new WfOutboxEventEntity();
+        outbox.setId(UuidV7Util.nextId());
+        outbox.setTenantId(action.getTenantId());
+        outbox.setActionId(action.getId());
+        outbox.setInstanceId(action.getInstanceId());
+        outbox.setEventType("ACTION_CONFIRMED_WRITEBACK");
+        outbox.setDedupKey("wb:" + action.getId());
+        outbox.setPayloadJson(writeJsonSafe(Map.of(
+                "actionId", action.getId().toString(),
+                "actionCode", safeStr(action.getActionCode()),
+                "bizObjectId", safeStr(action.getBizObjectId()),
+                "externalReceiptId", receiptId
+        )));
+        outbox.setStatus(OUTBOX_PENDING);
+        outbox.setRetryCount(0);
+        outbox.setNextRetryAt(now);
+        outbox.setCreatedAt(now);
+        outbox.setUpdatedAt(now);
+        outboxMapper.insertIgnoreConflict(outbox);
+    }
+
+    private void confirmRejectedAndFailFlow(
+            WfControlledActionEntity action,
+            ControlledActionStatus targetStatus,
+            String reason
+    ) {
+        OffsetDateTime now = OffsetDateTime.now();
+        actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, action.getId())
+                .notIn(WfControlledActionEntity::getStatus, List.of(
+                        ControlledActionStatus.CONFIRMED.name(),
+                        ControlledActionStatus.RECONCILED_CONFIRMED.name(),
+                        ControlledActionStatus.REJECTED.name(),
+                        ControlledActionStatus.RECONCILED_FAILED.name()))
+                .set(WfControlledActionEntity::getStatus, targetStatus.name())
+                .set(WfControlledActionEntity::getExternalMessage, reason)
+                .set(WfControlledActionEntity::getUpdatedAt, now));
+        resumeWorkflowForAction(action, false, reason, Map.of());
+    }
+
+    private void resumeWorkflowForAction(
+            WfControlledActionEntity action,
+            boolean succeeded,
+            String message,
+            Map<String, Object> output
+    ) {
+        if (action.getInstanceId() == null || action.getNodeExecutionId() == null) {
+            return;
+        }
+        instanceMapper.lockInstanceExclusive(action.getInstanceId());
+        WfInstanceEntity instance = instanceMapper.selectById(action.getInstanceId());
+        if (instance == null) {
+            return;
+        }
+        WfDefinitionVersionEntity version = versionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, instance.getDefinitionId())
+                        .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion())
+        );
+        if (version == null) {
+            return;
+        }
+        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        workflowEngine.resumeFromControlledAction(
+                instance, graph, action.getNodeExecutionId(),
+                new WorkflowEngine.ControlledActionResumeResult(succeeded, message, output));
+    }
+
+    private void markOutboxFailed(WfOutboxEventEntity event, String errorMsg) {
+        outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                .eq(WfOutboxEventEntity::getId, event.getId())
+                .set(WfOutboxEventEntity::getStatus, OUTBOX_FAILED)
+                .set(WfOutboxEventEntity::getLastError, errorMsg)
+                .set(WfOutboxEventEntity::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    private ControlledActionStatus parseStatus(String raw) {
+        try {
+            return ControlledActionStatus.valueOf(raw);
+        } catch (Exception ex) {
+            return ControlledActionStatus.PENDING_APPROVAL;
+        }
+    }
+
+    private String extractReceiptId(Map<String, Object> extracted, String rawBody) {
+        for (String key : List.of("receiptId", "externalReceiptId", "orderChangeId", "txId", "id")) {
+            Object val = extracted.get(key);
+            if (val != null && !String.valueOf(val).isBlank()) {
+                return String.valueOf(val).trim();
+            }
+        }
+        if (rawBody != null && !rawBody.isBlank()) {
+            Map<String, Object> bodyMap = parseJsonMap(rawBody);
+            for (String key : List.of("receiptId", "externalReceiptId", "orderChangeId", "txId")) {
+                Object val = bodyMap.get(key);
+                if (val != null && !String.valueOf(val).isBlank()) {
+                    return String.valueOf(val).trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private Map<String, Object> parseJsonMap(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
+            return parsed != null ? parsed : Map.of();
+        } catch (Exception ex) {
+            return Map.of();
+        }
+    }
+
+    private String writeJsonSafe(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return "{}";
+        }
+    }
+
+    private String safeStr(String s) {
+        return s != null ? s : "";
+    }
+}

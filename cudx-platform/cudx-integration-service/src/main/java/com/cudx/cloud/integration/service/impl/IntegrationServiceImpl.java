@@ -13,6 +13,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.SafeOutboundHttpClient;
@@ -536,6 +537,9 @@ public class IntegrationServiceImpl implements IntegrationService {
             IntegrationInvokeRequest request,
             String operator
     ) {
+        // Wave 1 G1 服务端唯一写入口收口：在发送任何真实外部请求前统一校验受控写凭据（覆盖调试/重放/内部调用）
+        Map<String, String> outboundExtraHeaders = verifyAndSanitizeControlledWriteAction(system, endpoint, request);
+
         guardService.checkAllowed(system.getTenantId(), system.getId(), system.getSystemName());
 
         IntegrationProtocol protocol = IntegrationProtocol.parseOrDefault(endpoint.getProtocol());
@@ -552,7 +556,7 @@ public class IntegrationServiceImpl implements IntegrationService {
             ProtocolExecutionContext ctx = new ProtocolExecutionContext(
                     system, endpoint, auth,
                     request.params() != null ? request.params() : Map.of(),
-                    request.extraHeaders() != null ? request.extraHeaders() : Map.of()
+                    outboundExtraHeaders
             );
             execResult = adapter.execute(ctx);
             boolean transportHealthy = execResult.statusCode() > 0 && execResult.statusCode() < 500;
@@ -656,6 +660,89 @@ public class IntegrationServiceImpl implements IntegrationService {
         entity.setTimeoutMs(req.timeoutMs() != null && req.timeoutMs() > 0 ? clampTimeoutMs(req.timeoutMs(), 0) : 0);
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setStatus(normalizeStatus(req.status()));
+        entity.setControlledWriteAction(Boolean.TRUE.equals(req.controlledWriteAction()));
+    }
+
+    /**
+     * 校验受控写端点的执行凭据（覆盖调试、日志重放、内部调用等全部写路径），
+     * 并在校验通过后剔除内部签名请求头，防止泄露给外部系统。
+     */
+    private Map<String, String> verifyAndSanitizeControlledWriteAction(
+            IntSystemEntity system,
+            IntEndpointEntity endpoint,
+            IntegrationInvokeRequest request
+    ) {
+        Map<String, String> rawHeaders = request.extraHeaders() != null ? request.extraHeaders() : Map.of();
+        if (!Boolean.TRUE.equals(endpoint.getControlledWriteAction())) {
+            return rawHeaders;
+        }
+        String callerModule = request.callerModule() != null
+                ? request.callerModule().trim().toUpperCase(Locale.ROOT)
+                : "";
+        if (!IntegrationCallerModule.CONTROLLED_ACTION.name().equals(callerModule)) {
+            throw new BusinessException(403, "受控写端点禁止通过调试、重放或普通内部通道直接调用，必须走受控审批动作执行入口");
+        }
+        String secret = securityProperties.resolveControlledActionSecret();
+        if (secret.isBlank()) {
+            throw new BusinessException(403, "受控写端点验签密钥未配置，已默认拒绝执行");
+        }
+        String actionId = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_ACTION_ID);
+        String token = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_ACTION_TOKEN);
+        String headerParamsHash = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_PARAMS_HASH);
+        String expiresAtRaw = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_EXPIRES_AT);
+        if (actionId == null || token == null || headerParamsHash == null || expiresAtRaw == null) {
+            throw new BusinessException(403, "缺少受控写动作执行凭据头，拒绝执行外部写入");
+        }
+        long expiresAtEpochSec;
+        try {
+            expiresAtEpochSec = Long.parseLong(expiresAtRaw.trim());
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(403, "受控写动作执行凭据过期时间格式非法，拒绝执行外部写入");
+        }
+        Map<String, Object> safeParams = request.params() != null ? request.params() : Map.of();
+        String canonicalJson = writeJsonSafe(ControlledActionTokenSigner.canonicalizeValue(safeParams));
+        String computedParamsHash = ControlledActionTokenSigner.sha256Hex(canonicalJson);
+        if (!computedParamsHash.equalsIgnoreCase(headerParamsHash.trim())) {
+            throw new BusinessException(403, "受控写动作参数摘要不匹配（参数可能被篡改），拒绝执行外部写入");
+        }
+        ControlledActionTokenSigner.TokenPayload payload = new ControlledActionTokenSigner.TokenPayload(
+                system.getTenantId(),
+                actionId.trim(),
+                endpoint.getEndpointCode(),
+                computedParamsHash,
+                expiresAtEpochSec
+        );
+        if (!ControlledActionTokenSigner.verifyNow(secret, payload, token)) {
+            throw new BusinessException(403, "受控写动作执行凭据验签失败或已过期，拒绝执行外部写入");
+        }
+        Map<String, String> sanitized = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : rawHeaders.entrySet()) {
+            String key = entry.getKey();
+            if (key == null) {
+                continue;
+            }
+            if (key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_ACTION_ID)
+                    || key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_ACTION_TOKEN)
+                    || key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_PARAMS_HASH)
+                    || key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_EXPIRES_AT)) {
+                continue;
+            }
+            sanitized.put(key, entry.getValue());
+        }
+        return sanitized;
+    }
+
+    private String findHeaderIgnoreCase(Map<String, String> headers, String targetKey) {
+        if (headers == null || headers.isEmpty()) {
+            return null;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(targetKey)
+                    && entry.getValue() != null && !entry.getValue().isBlank()) {
+                return entry.getValue().trim();
+            }
+        }
+        return null;
     }
 
     private void validateSystemRequest(IntegrationSystemSaveRequest req) {

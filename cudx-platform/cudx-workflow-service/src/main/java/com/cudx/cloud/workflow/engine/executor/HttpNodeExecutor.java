@@ -100,14 +100,31 @@ public class HttpNodeExecutor implements NodeExecutor {
         output.put("method", method.name());
         output.put("body", responseBody);
 
+        Map<String, Object> parsedJson = null;
         try {
             if (responseBody.trim().startsWith("{")) {
-                Map<String, Object> jsonMap = objectMapper.readValue(
+                parsedJson = objectMapper.readValue(
                         responseBody, new TypeReference<LinkedHashMap<String, Object>>() {});
-                output.put("data", jsonMap);
+                output.put("data", parsedJson);
             }
         } catch (Exception ex) {
             log.debug("HTTP node response body is not a JSON object: {}", ex.getMessage());
+        }
+
+        // 严格 HTTP 状态码判定（默认开启，防止 4xx/5xx 伪装成流程成功）
+        boolean failOnHttpError = !Boolean.FALSE.equals(config.get("failOnHttpError"));
+        if (failOnHttpError && (statusCode < 200 || statusCode >= 300)) {
+            return NodeExecutionResult.failed("HTTP 节点返回非成功状态码: " + statusCode);
+        }
+
+        // 可选业务成功字段校验（防止 HTTP 200 携带业务失败码伪装成功）
+        String bizField = asString(config.get("businessSuccessField")).trim();
+        if (!bizField.isBlank()) {
+            String expectedVal = asString(config.get("businessSuccessValue")).trim();
+            Object actualVal = parsedJson != null ? parsedJson.get(bizField) : null;
+            if (actualVal == null || (!expectedVal.isBlank() && !expectedVal.equals(String.valueOf(actualVal)))) {
+                return NodeExecutionResult.failed("HTTP 节点业务结果校验未通过: " + bizField + "=" + actualVal);
+            }
         }
 
         return NodeExecutionResult.continueWith(output);

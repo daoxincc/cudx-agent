@@ -35,4 +35,28 @@ public class IntegrationSecurityProperties {
 
     /** 熔断器打开后的冷却恢复时间（单位：秒，默认 30 秒）。 */
     private int circuitOpenSeconds = 30;
+
+    /**
+     * 受控写动作 HMAC-SHA256 验签共享密钥（Wave 1 G1）。
+     * 未显式配置时自动回退读取环境变量 {@code CUDX_CONTROLLED_ACTION_SECRET} 或 {@code CUDX_INTERNAL_AUTH_SECRET}；
+     * 若均为空则默认 fail-closed 拒绝所有受控写端点调用。
+     */
+    private String controlledActionSecret = "";
+
+    /**
+     * 解析当前生效的受控写动作 HMAC 共享密钥。
+     *
+     * @return 密钥字符串；未配置时返回空字符串
+     */
+    public String resolveControlledActionSecret() {
+        if (controlledActionSecret != null && !controlledActionSecret.isBlank()) {
+            return controlledActionSecret.trim();
+        }
+        String envAction = System.getenv("CUDX_CONTROLLED_ACTION_SECRET");
+        if (envAction != null && !envAction.isBlank()) {
+            return envAction.trim();
+        }
+        String envInternal = System.getenv("CUDX_INTERNAL_AUTH_SECRET");
+        return envInternal != null ? envInternal.trim() : "";
+    }
 }

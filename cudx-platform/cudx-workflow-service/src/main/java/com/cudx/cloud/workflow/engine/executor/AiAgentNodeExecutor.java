@@ -61,8 +61,10 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         String renderedInput = expressionResolver.render(inputTpl, context.variables());
         Map<String, Object> renderedVars = renderVariablesMap(config.get("variables"), context.variables());
         UUID modelOverrideId = parseUuid(config.get("modelDefinitionId"));
-        boolean enableTools = !Boolean.FALSE.equals(config.get("enableTools"));
-        boolean outputJson = Boolean.TRUE.equals(config.get("outputJson"));
+        boolean controlledProposalOnly = Boolean.TRUE.equals(config.get("controlledProposalOnly"));
+        // 受控建议模式下强制关闭外部写工具，AI 节点仅产出候选动作建议
+        boolean enableTools = !controlledProposalOnly && !Boolean.FALSE.equals(config.get("enableTools"));
+        boolean outputJson = controlledProposalOnly || Boolean.TRUE.equals(config.get("outputJson"));
 
         String tenantId = resolveTenantId(context);
         String instanceId = context.instance() != null && context.instance().getId() != null
@@ -75,6 +77,25 @@ public class AiAgentNodeExecutor implements NodeExecutor {
                 List.of(), List.of(), enableTools, outputJson
         );
         WorkflowAiInvoker.WorkflowAiResult result = aiInvoker.invoke(cmd);
+
+        // JSON 契约强校验：开启 outputJson 时解析为空或缺少必需字段则阻断流程，避免伪装成功
+        if (outputJson) {
+            Map<String, Object> structured = result.structuredData();
+            if (structured == null || structured.isEmpty()) {
+                return NodeExecutionResult.failed("AI 节点未返回有效的结构化 JSON 结果");
+            }
+            if (config.get("requiredFields") instanceof List<?> reqFields) {
+                for (Object f : reqFields) {
+                    if (f == null) {
+                        continue;
+                    }
+                    String field = String.valueOf(f).trim();
+                    if (!field.isEmpty() && (!structured.containsKey(field) || structured.get(field) == null)) {
+                        return NodeExecutionResult.failed("AI 节点结构化结果缺少必需字段: " + field);
+                    }
+                }
+            }
+        }
 
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("runId", result.runId());

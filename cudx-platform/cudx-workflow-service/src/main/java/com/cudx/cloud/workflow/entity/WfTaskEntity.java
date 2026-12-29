@@ -37,6 +37,10 @@ public class WfTaskEntity {
     private Integer sequenceOrder;
     private String status;
     private String comment;
+    /** 关联的受控外部动作 ID（仅受控写流程审批待办有值） */
+    private UUID actionId;
+    /** 下次催办提醒时间（催办不会推迟 dueAt 审批失效硬截止时间） */
+    private OffsetDateTime remindAt;
     private OffsetDateTime dueAt;
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;

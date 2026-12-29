@@ -24,5 +24,5 @@ public interface WfInstanceMapper extends BaseMapper<WfInstanceEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock(hashtext('wf_inst:' || CAST(#{instanceId} AS text)))")
-    Void lockInstanceExclusive(@Param("instanceId") UUID instanceId);
+    String lockInstanceExclusive(@Param("instanceId") UUID instanceId);
 }

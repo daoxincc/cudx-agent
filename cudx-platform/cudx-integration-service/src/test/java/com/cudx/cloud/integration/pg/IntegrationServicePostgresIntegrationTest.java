@@ -170,6 +170,7 @@ class IntegrationServicePostgresIntegrationTest {
                     timeout_ms INT NOT NULL DEFAULT 0,
                     description VARCHAR(512) NOT NULL DEFAULT '',
                     status VARCHAR(16) NOT NULL DEFAULT 'ENABLED',
+                    controlled_write_action BOOLEAN NOT NULL DEFAULT FALSE,
                     created_by VARCHAR(64) NOT NULL DEFAULT 'system',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     updated_by VARCHAR(64) NOT NULL DEFAULT 'system',

@@ -11,6 +11,7 @@ import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
+import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -40,6 +41,7 @@ import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -154,6 +156,19 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
         Map<String, Object> formMap = workflowFormService.filterAndValidateForStart(
                 version.getFormSchema(), graph, req.formData());
+        String normalizedBizKey = req.bizKey() != null ? req.bizKey().trim() : "";
+        String normalizedRequestId = req.requestId() != null && !req.requestId().isBlank()
+                ? req.requestId().trim()
+                : null;
+        String requestDigest = normalizedRequestId != null
+                ? computeStartRequestDigest(def.getId(), normalizedBizKey, formMap)
+                : null;
+        if (normalizedRequestId != null) {
+            WfInstanceEntity existing = findInstanceByRequestId(tenantId, normalizedRequestId);
+            if (existing != null) {
+                return verifyAndReturnIdempotentInstance(existing, requestDigest);
+            }
+        }
         Map<String, Object> rootVariables = new LinkedHashMap<>();
         rootVariables.put("start", formMap);
 
@@ -172,19 +187,62 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         instance.setFlowCode(def.getFlowCode());
         instance.setFlowName(def.getFlowName());
         instance.setTitle(title);
-        instance.setBizKey(req.bizKey() != null ? req.bizKey().trim() : "");
+        instance.setBizKey(normalizedBizKey);
+        instance.setRequestId(normalizedRequestId);
+        instance.setRequestDigest(requestDigest);
         instance.setStarterId(user.userId());
         instance.setStarterName(starterName);
         instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
         instance.setCurrentNodeIds("[]");
         instance.setFormData(writeJsonSafe(formMap));
         instance.setVariables(writeJsonSafe(rootVariables));
+        Map<String, Object> frozenDeps = new LinkedHashMap<>();
+        if (req.frozenDependencies() != null && !req.frozenDependencies().isEmpty()) {
+            frozenDeps.putAll(req.frozenDependencies());
+        }
+        frozenDeps.putIfAbsent("workflowDefinitionId", def.getId().toString());
+        frozenDeps.putIfAbsent("workflowVersion", version.getVersion());
+        instance.setFrozenDependencies(writeJsonSafe(frozenDeps));
         instance.setStartedAt(now);
         instance.setUpdatedAt(now);
-        instanceMapper.insert(instance);
+        try {
+            instanceMapper.insert(instance);
+        } catch (DataIntegrityViolationException ex) {
+            if (normalizedRequestId != null) {
+                WfInstanceEntity concurrentExisting = findInstanceByRequestId(tenantId, normalizedRequestId);
+                if (concurrentExisting != null) {
+                    return verifyAndReturnIdempotentInstance(concurrentExisting, requestDigest);
+                }
+            }
+            throw ex;
+        }
 
         workflowEngine.start(instance, graph);
         return instanceMapper.selectById(instance.getId());
+    }
+
+    private WfInstanceEntity findInstanceByRequestId(String tenantId, String requestId) {
+        return instanceMapper.selectOne(
+                new LambdaQueryWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getTenantId, tenantId)
+                        .eq(WfInstanceEntity::getRequestId, requestId)
+        );
+    }
+
+    private WfInstanceEntity verifyAndReturnIdempotentInstance(WfInstanceEntity existing, String expectedDigest) {
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
+        if (existing.getRequestDigest() == null || !existing.getRequestDigest().equalsIgnoreCase(expectedDigest)) {
+            throw new BusinessException(409, "同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用");
+        }
+        return existing;
+    }
+
+    private String computeStartRequestDigest(UUID definitionId, String bizKey, Map<String, Object> formMap) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("definitionId", definitionId.toString());
+        payload.put("bizKey", bizKey != null ? bizKey : "");
+        payload.put("formData", ControlledActionTokenSigner.canonicalizeValue(formMap != null ? formMap : Map.of()));
+        return ControlledActionTokenSigner.sha256Hex(writeJsonSafe(payload));
     }
 
     @Override

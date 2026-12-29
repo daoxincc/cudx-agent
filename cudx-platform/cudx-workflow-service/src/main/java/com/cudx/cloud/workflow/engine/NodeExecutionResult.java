@@ -24,8 +24,12 @@ public record NodeExecutionResult(
         CONTINUE,
         /** 挂起等待人工审批任务完成 */
         WAIT_HUMAN,
+        /** 挂起等待受控外部动作执行结果与本地回写 */
+        WAIT_ACTION,
         /** 并行汇聚网关暂未收齐上游分支，静默等待其他分支到达 */
         WAIT_JOIN,
+        /** 节点显式业务失败（持久化记录失败节点与实例，不回滚事务） */
+        FAILED,
         /** 结束当前流程实例并标记为 COMPLETED */
         COMPLETE_WORKFLOW
     }
@@ -49,6 +53,15 @@ public record NodeExecutionResult(
 
     public static NodeExecutionResult waitHuman(Map<String, Object> output) {
         return new NodeExecutionResult(Action.WAIT_HUMAN, null, output != null ? output : Map.of(), Map.of());
+    }
+
+    public static NodeExecutionResult waitAction(Map<String, Object> output) {
+        return new NodeExecutionResult(Action.WAIT_ACTION, null, output != null ? output : Map.of(), Map.of());
+    }
+
+    public static NodeExecutionResult failed(String errorMessage) {
+        String safeMsg = errorMessage != null && !errorMessage.isBlank() ? errorMessage : "节点执行失败";
+        return new NodeExecutionResult(Action.FAILED, null, Map.of("error", safeMsg), Map.of());
     }
 
     public static NodeExecutionResult waitJoin(Map<String, Object> output) {

@@ -44,6 +44,7 @@ public class WorkflowEngine {
     private static final int MAX_EXECUTION_STEPS = 50;
     private static final String STATUS_RUNNING = "RUNNING";
     private static final String STATUS_WAITING = "WAITING";
+    private static final String STATUS_WAITING_ACTION = "WAITING_ACTION";
     private static final String STATUS_WAITING_JOIN = "WAITING_JOIN";
     private static final String JSONB_TYPE_HANDLER_MAPPING =
             "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
@@ -306,9 +307,25 @@ public class WorkflowEngine {
                 execution.setOutputData(writeJsonSafe(output));
                 execution.setTokenUsage(writeJsonSafe(result.tokenUsage()));
 
-                if (result.action() == NodeExecutionResult.Action.WAIT_HUMAN) {
+                if (result.action() == NodeExecutionResult.Action.FAILED) {
+                    String errMsg = String.valueOf(output.getOrDefault("error", "节点执行失败"));
+                    execution.setStatus(STATUS_FAILED);
+                    execution.setDurationMs(durationMs);
+                    execution.setErrorMessage(errMsg);
+                    execution.setFinishedAt(now);
+                    persistExecutionState(execution, isJoinNode && !reusedExecution);
+                    failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + errMsg);
+                    return;
+                } else if (result.action() == NodeExecutionResult.Action.WAIT_HUMAN) {
                     // 人工节点尚未完成，不写入引擎派单毫秒耗时，待审批完成时统一计算真实停留时长
                     execution.setStatus(STATUS_WAITING);
+                    execution.setDurationMs(0L);
+                    execution.setFinishedAt(null);
+                    persistExecutionState(execution, false);
+                    waitingNodes.add(node.id());
+                } else if (result.action() == NodeExecutionResult.Action.WAIT_ACTION) {
+                    // 受控外部动作已提交待确认/回写，挂起等待动作完成与回写后再推进下游（Wave 1 G2）
+                    execution.setStatus(STATUS_WAITING_ACTION);
                     execution.setDurationMs(0L);
                     execution.setFinishedAt(null);
                     persistExecutionState(execution, false);
@@ -413,12 +430,130 @@ public class WorkflowEngine {
         );
     }
 
+    /**
+     * 受控动作确认生效并完成本地回写后（或确认失败收敛后），按动作绑定节点幂等续跑流程（Wave 1 G2）。
+     *
+     * @param instance       已加行锁的流程实例
+     * @param graph          实例启动时绑定的流程版本 DAG 图
+     * @param nodeExecutionId 挂起等待的节点执行记录 ID
+     * @param actionResult   动作收敛结果（含是否成功、消息与回执输出）
+     */
+    public void resumeFromControlledAction(
+            WfInstanceEntity instance,
+            WorkflowGraph graph,
+            UUID nodeExecutionId,
+            ControlledActionResumeResult actionResult
+    ) {
+        if (instance == null || graph == null || nodeExecutionId == null || actionResult == null) {
+            return;
+        }
+        String currentStatus = instance.getStatus();
+        if (WorkflowInstanceStatus.COMPLETED.name().equals(currentStatus)
+                || WorkflowInstanceStatus.FAILED.name().equals(currentStatus)
+                || WorkflowInstanceStatus.REJECTED.name().equals(currentStatus)
+                || WorkflowInstanceStatus.CANCELLED.name().equals(currentStatus)) {
+            return;
+        }
+        WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(nodeExecutionId);
+        if (nodeExec == null || STATUS_COMPLETED.equals(nodeExec.getStatus())
+                || STATUS_FAILED.equals(nodeExec.getStatus())) {
+            // 幂等保护：若节点已由先前尝试完成或失败（如续跑已认领后宕机重入），直接跳过
+            return;
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        long durationMs = nodeExec.getStartedAt() != null
+                ? Math.max(0L, now.toInstant().toEpochMilli() - nodeExec.getStartedAt().toInstant().toEpochMilli())
+                : 0L;
+        Set<String> remainingWaiting = readCurrentNodeIds(instance.getCurrentNodeIds());
+        remainingWaiting.remove(nodeExec.getNodeId());
+        Map<String, Object> variables = readVariables(instance.getVariables());
+
+        if (!actionResult.succeeded()) {
+            String errMsg = actionResult.message() != null && !actionResult.message().isBlank()
+                    ? actionResult.message()
+                    : "受控外部动作执行或回写失败";
+            nodeExec.setStatus(STATUS_FAILED);
+            nodeExec.setErrorMessage(errMsg);
+            nodeExec.setDurationMs(durationMs);
+            nodeExec.setFinishedAt(now);
+            persistExecutionState(nodeExec, false);
+            failInstance(instance, "受控动作节点[" + nodeExec.getNodeName() + "]收敛失败: " + errMsg);
+            return;
+        }
+
+        Map<String, Object> output = actionResult.output() != null ? actionResult.output() : Map.of();
+        if (!output.isEmpty()) {
+            variables.put(nodeExec.getNodeId(), output);
+        }
+        nodeExec.setStatus(STATUS_COMPLETED);
+        nodeExec.setOutputData(writeJsonSafe(output));
+        nodeExec.setDurationMs(durationMs);
+        nodeExec.setFinishedAt(now);
+        persistExecutionState(nodeExec, false);
+
+        List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(nodeExec.getNodeId(), null);
+        if (nextEdges.isEmpty()) {
+            if (remainingWaiting.isEmpty()) {
+                completeInstance(instance, variables);
+            } else {
+                saveWaitingState(instance, remainingWaiting, variables);
+            }
+            return;
+        }
+
+        instance.setVariables(writeJsonSafe(variables));
+        List<String> nextNodeIds = nextEdges.stream().map(WorkflowGraph.WorkflowEdge::target).toList();
+        advance(instance, graph, new ArrayDeque<>(nextNodeIds), remainingWaiting);
+    }
+
+    /**
+     * 受控动作回写续跑载荷。
+     *
+     * @param succeeded 是否确认生效且本地回写成功
+     * @param message   状态或失败说明
+     * @param output    写入节点输出与流程变量的回执数据
+     */
+    public record ControlledActionResumeResult(
+            boolean succeeded,
+            String message,
+            Map<String, Object> output
+    ) {
+    }
+
     private void saveWaitingState(WfInstanceEntity instance, Set<String> waitingNodes, Map<String, Object> variables) {
-        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        WorkflowInstanceStatus resolvedStatus = resolveWaitingInstanceStatus(instance.getId(), waitingNodes);
+        instance.setStatus(resolvedStatus.name());
         instance.setCurrentNodeIds(writeJsonSafe(waitingNodes));
         instance.setVariables(writeJsonSafe(variables));
         instance.setUpdatedAt(OffsetDateTime.now());
         instanceMapper.updateById(instance);
+    }
+
+    /**
+     * 根据剩余活跃挂起节点精确推导实例等待状态：
+     * 并行场景下若仍有人工审批节点处于 WAITING，保留 WAITING_HUMAN（同时在 currentNodeIds 中保留 WAITING_ACTION 节点）；
+     * 若仅剩受控动作等待节点，则标记为 WAITING_ACTION，避免把动作等待错误覆写为 WAITING_HUMAN。
+     */
+    private WorkflowInstanceStatus resolveWaitingInstanceStatus(UUID instanceId, Set<String> waitingNodes) {
+        if (instanceId == null || waitingNodes == null || waitingNodes.isEmpty()) {
+            return WorkflowInstanceStatus.WAITING_HUMAN;
+        }
+        List<WfNodeExecutionEntity> activeWaiting = nodeExecutionMapper.selectList(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .in(WfNodeExecutionEntity::getNodeId, waitingNodes)
+                        .in(WfNodeExecutionEntity::getStatus, List.of(STATUS_WAITING, STATUS_WAITING_ACTION))
+        );
+        if (activeWaiting == null || activeWaiting.isEmpty()) {
+            return WorkflowInstanceStatus.WAITING_HUMAN;
+        }
+        boolean hasHumanWaiting = activeWaiting.stream().anyMatch(e -> STATUS_WAITING.equals(e.getStatus()));
+        boolean hasActionWaiting = activeWaiting.stream().anyMatch(e -> STATUS_WAITING_ACTION.equals(e.getStatus()));
+        if (!hasHumanWaiting && hasActionWaiting) {
+            return WorkflowInstanceStatus.WAITING_ACTION;
+        }
+        return WorkflowInstanceStatus.WAITING_HUMAN;
     }
 
     private Set<String> readCurrentNodeIds(String json) {

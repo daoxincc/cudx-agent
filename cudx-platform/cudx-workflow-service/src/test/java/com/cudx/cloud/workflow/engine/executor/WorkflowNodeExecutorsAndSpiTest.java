@@ -272,12 +272,19 @@ class WorkflowNodeExecutorsAndSpiTest {
         assertEquals("WAITING_TURN", taskCaptor.getAllValues().get(1).getStatus());
         assertNotNull(taskCaptor.getAllValues().get(0).getDueAt());
 
-        // 无审批人时兜底发起人，且通知发送失败不阻断流程
+        // 无审批人时安全失败，绝不静默兜底发起人（Wave 1 G1）
         when(participantResolver.resolve(inst, appNode.safeConfig(), WorkflowParticipantResolver.TargetKeys.APPROVAL))
                 .thenReturn(List.of());
+        NodeExecutionResult missingAssigneeRes = approvalExec.execute(new NodeExecutionContext(inst, graph, appNode, nodeExec, new LinkedHashMap<>()));
+        assertEquals(NodeExecutionResult.Action.FAILED, missingAssigneeRes.action());
+        assertNotNull(missingAssigneeRes.output().get("error"));
+
+        // 通知发送失败不阻断正常审批任务创建
+        when(participantResolver.resolve(inst, appNode.safeConfig(), WorkflowParticipantResolver.TargetKeys.APPROVAL))
+                .thenReturn(List.of(new WorkflowParticipantResolver.ResolvedParticipant("u1", "王一")));
         doThrow(new RuntimeException("notify down")).when(noticeSender).send(any());
-        NodeExecutionResult fallbackRes = approvalExec.execute(new NodeExecutionContext(inst, graph, appNode, nodeExec, new LinkedHashMap<>()));
-        assertEquals(1, fallbackRes.output().get("assigneeCount"));
+        NodeExecutionResult notifyFailRes = approvalExec.execute(new NodeExecutionContext(inst, graph, appNode, nodeExec, new LinkedHashMap<>()));
+        assertEquals(1, notifyFailRes.output().get("assigneeCount"));
 
         // 抄送节点：写记录 + 发送通知（容忍通知异常）
         WorkflowGraph.WorkflowNode ccNode = new WorkflowGraph.WorkflowNode("c1", "CC", "抄送财务", Map.of(), Map.of());

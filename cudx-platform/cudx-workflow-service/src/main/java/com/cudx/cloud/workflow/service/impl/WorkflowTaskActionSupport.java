@@ -10,6 +10,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.AddSignMode;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.RejectStrategy;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
@@ -32,12 +33,14 @@ import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.form.FormFieldChange;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
@@ -76,6 +79,13 @@ public class WorkflowTaskActionSupport {
     private final WorkflowListenerDispatcher listenerDispatcher;
     private final NoticeSender noticeSender;
     private final ObjectMapper objectMapper;
+    private WfControlledActionMapper controlledActionMapper;
+
+    /** 注入受控外部动作 Mapper（可选，兼容轻量单元测试）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setControlledActionMapper(WfControlledActionMapper controlledActionMapper) {
+        this.controlledActionMapper = controlledActionMapper;
+    }
 
     /**
      * 构造方法，注入任务与实例数据访问组件、工作流引擎、表单服务、监听器与通知发送器。
@@ -269,6 +279,7 @@ public class WorkflowTaskActionSupport {
         if (nodeCompleted) {
             // 仅当原子抢占节点执行完结权成功后，才触发节点完成监听器并推进下游，防止并发审批重复推进
             if (finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now)) {
+                markControlledActionApprovedIfBound(task, user, now);
                 if (currentNode != null) {
                     triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
                             new TaskListenerInput(task.getId(), user, comment));
@@ -453,6 +464,7 @@ public class WorkflowTaskActionSupport {
                         .set(WfTaskEntity::getHandledAt, now)
         );
         finishNodeExecution(task.getNodeExecutionId(), "RETURNED", now);
+        markControlledActionStatusIfBound(task.getActionId(), ControlledActionStatus.REJECTED, now);
         // 关闭同实例下其它尚未完结的并行审批或汇聚网关执行记录，避免跨轮次残留 WAITING / WAITING_JOIN
         cancelOtherActiveExecutions(instance.getId(), task.getNodeExecutionId(), now);
         clearJoinVariables(instance, graph, now);
@@ -463,6 +475,94 @@ public class WorkflowTaskActionSupport {
             workflowEngine.jumpToNode(instance, graph, targetNode.id());
         }
         return instanceMapper.selectById(instance.getId());
+    }
+
+    /**
+     * 系统超时自动驳回并失效指定待办任务（由 {@code WorkflowTaskTimeoutJob} 调用，不依赖 {@code handleTask(REJECT)}）。
+     *
+     * @param taskId 超时待办 ID
+     * @param reason 超时失效说明
+     * @return 若成功收敛返回 {@code true}；若任务已被处理或尚未到期返回 {@code false}
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean expireAndRejectTask(UUID taskId, String reason) {
+        WfTaskEntity preTask = taskMapper.selectById(taskId);
+        if (preTask == null || !WorkflowTaskStatus.PENDING.name().equals(preTask.getStatus())) {
+            return false;
+        }
+        instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
+        WfTaskEntity task = taskMapper.selectById(taskId);
+        OffsetDateTime now = OffsetDateTime.now();
+        if (task == null || !WorkflowTaskStatus.PENDING.name().equals(task.getStatus())) {
+            return false;
+        }
+        if (task.getDueAt() == null || now.isBefore(task.getDueAt())) {
+            return false;
+        }
+        String safeReason = (reason != null && !reason.isBlank()) ? reason.trim() : "审批超时，系统自动驳回";
+        int updated = taskMapper.update(
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getId, task.getId())
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.EXPIRED.name())
+                        .set(WfTaskEntity::getComment, safeReason)
+                        .set(WfTaskEntity::getHandledAt, now)
+        );
+        if (updated == 0) {
+            return false;
+        }
+        taskMapper.update(
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getInstanceId, task.getInstanceId())
+                        .in(WfTaskEntity::getStatus, List.of(
+                                WorkflowTaskStatus.PENDING.name(),
+                                WorkflowTaskStatus.WAITING_TURN.name()))
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                        .set(WfTaskEntity::getHandledAt, now)
+        );
+        nodeExecutionMapper.update(
+                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, task.getInstanceId())
+                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN"))
+                        .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.EXPIRED.name())
+                        .set(WfNodeExecutionEntity::getFinishedAt, now)
+        );
+        markControlledActionStatusIfBound(task.getActionId(), ControlledActionStatus.EXPIRED, now);
+
+        instanceMapper.update(
+                new LambdaUpdateWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getId, task.getInstanceId())
+                        .set(WfInstanceEntity::getStatus, WorkflowInstanceStatus.REJECTED.name())
+                        .set(WfInstanceEntity::getCurrentNodeIds, "[]")
+                        .set(WfInstanceEntity::getErrorMessage, safeReason)
+                        .set(WfInstanceEntity::getFinishedAt, now)
+                        .set(WfInstanceEntity::getUpdatedAt, now)
+        );
+        return true;
+    }
+
+    private void markControlledActionApprovedIfBound(WfTaskEntity task, UserContext user, OffsetDateTime now) {
+        if (controlledActionMapper == null || task.getActionId() == null) {
+            return;
+        }
+        controlledActionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, task.getActionId())
+                .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.PENDING_APPROVAL.name())
+                .set(WfControlledActionEntity::getStatus, ControlledActionStatus.APPROVED.name())
+                .set(WfControlledActionEntity::getApproverId, user != null ? user.userId() : null)
+                .set(WfControlledActionEntity::getApprovedAt, now)
+                .set(WfControlledActionEntity::getUpdatedAt, now));
+    }
+
+    private void markControlledActionStatusIfBound(UUID actionId, ControlledActionStatus targetStatus, OffsetDateTime now) {
+        if (controlledActionMapper == null || actionId == null) {
+            return;
+        }
+        controlledActionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, actionId)
+                .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.PENDING_APPROVAL.name())
+                .set(WfControlledActionEntity::getStatus, targetStatus.name())
+                .set(WfControlledActionEntity::getUpdatedAt, now));
     }
 
     private WfTaskEntity requirePendingTask(UserContext user, UUID taskId) {
@@ -476,6 +576,9 @@ public class WorkflowTaskActionSupport {
         }
         if (!WorkflowTaskStatus.PENDING.name().equals(task.getStatus())) {
             throw new BusinessException(400, "该任务已处理或已失效");
+        }
+        if (task.getDueAt() != null && OffsetDateTime.now().isAfter(task.getDueAt())) {
+            throw new BusinessException(409, "该审批任务已超时失效，禁止继续办理");
         }
         if (!user.userId().equals(task.getAssigneeId()) && !isAdmin(user)) {
             throw new BusinessException(403, "您不是该任务的指定审批人");
