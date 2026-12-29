@@ -16,6 +16,7 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.notify.dto.AdminSendNoticeRequest;
 import com.cudx.cloud.notify.dto.NoticeInboxQuery;
+import com.cudx.cloud.notify.enums.NotifyErrorCode;
 import com.cudx.cloud.notify.push.NotifySseHub;
 import com.cudx.cloud.notify.service.NotifyService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -147,7 +148,8 @@ public class NotifyController {
     public R<Map<String, Object>> sendNotice(@RequestBody AdminSendNoticeRequest request) {
         UserContext user = requireUser();
         if (request == null || request.title() == null || request.title().isBlank()) {
-            throw new BusinessException(400, "通知标题不能为空");
+            // 通知标题不能为空
+            throw BusinessException.of(NotifyErrorCode.TITLE_REQUIRED);
         }
         List<String> targets = resolveRecipientIds(user, request);
         UUID activeOrgId = null;
@@ -207,7 +209,8 @@ public class NotifyController {
                     ? res.data().stream().filter(id -> id != null && !id.isBlank()).distinct().toList()
                     : List.of();
             if (allIds.isEmpty()) {
-                throw new BusinessException(400, "当前租户下暂无可接收通知的启用状态用户");
+                // 当前租户下暂无可接收通知的启用状态用户
+                throw BusinessException.of(NotifyErrorCode.NO_ACTIVE_RECIPIENTS);
             }
             return allIds;
         }
@@ -215,7 +218,8 @@ public class NotifyController {
                 ? request.recipientIds().stream().filter(id -> id != null && !id.isBlank()).map(String::trim).distinct().toList()
                 : List.of();
         if (specified.isEmpty()) {
-            throw new BusinessException(400, "请至少选择一位接收用户");
+            // 请至少选择一位接收用户
+            throw BusinessException.of(NotifyErrorCode.SELECT_AT_LEAST_ONE_RECIPIENT);
         }
         return specified;
     }
@@ -228,7 +232,8 @@ public class NotifyController {
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated() || user.userId() == null) {
-            throw new BusinessException(401, "未登录或登录已失效");
+            // 未登录或登录已失效
+            throw BusinessException.of(NotifyErrorCode.SESSION_EXPIRED);
         }
         return user;
     }

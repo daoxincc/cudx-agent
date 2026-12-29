@@ -18,6 +18,7 @@ import com.cudx.cloud.notify.dto.NoticeInboxQuery;
 import com.cudx.cloud.notify.dto.NoticePushEvent;
 import com.cudx.cloud.notify.entity.NotifyMessageEntity;
 import com.cudx.cloud.notify.entity.NotifyRecipientEntity;
+import com.cudx.cloud.notify.enums.NotifyErrorCode;
 import com.cudx.cloud.notify.mapper.NotifyMessageMapper;
 import com.cudx.cloud.notify.mapper.NotifyRecipientMapper;
 import com.cudx.cloud.notify.push.NotifySseHub;
@@ -92,11 +93,13 @@ public class NotifyServiceImpl implements NotifyService {
     @Transactional(rollbackFor = Exception.class)
     public UUID persistAndDispatch(NoticeSendCommand command) {
         if (command == null || StrUtil.isBlank(command.title())) {
-            throw new BusinessException(400, "通知标题不能为空");
+            // 通知标题不能为空
+            throw BusinessException.of(NotifyErrorCode.TITLE_REQUIRED);
         }
         Set<String> recipients = normalizeRecipients(command.recipientIds());
         if (recipients.isEmpty()) {
-            throw new BusinessException(400, "通知接收人不能为空");
+            // 通知接收人不能为空
+            throw BusinessException.of(NotifyErrorCode.RECIPIENTS_REQUIRED);
         }
 
         String tenantId = StrUtil.blankToDefault(command.tenantId(), TenantConstants.DEFAULT_TENANT);
