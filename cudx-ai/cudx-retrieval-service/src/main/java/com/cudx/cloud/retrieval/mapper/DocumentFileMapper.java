@@ -36,7 +36,7 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock_shared(hashtext('kb_parent:' || CAST(#{kbId} AS text)))")
-    Void lockKbShared(@Param("kbId") UUID kbId);
+    String lockKbShared(@Param("kbId") UUID kbId);
 
     /**
      * 获取知识库级排他事务锁（删除知识库时阻止并发创建新文档）。
@@ -45,7 +45,7 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock(hashtext('kb_parent:' || CAST(#{kbId} AS text)))")
-    Void lockKbExclusive(@Param("kbId") UUID kbId);
+    String lockKbExclusive(@Param("kbId") UUID kbId);
 
     /**
      * 获取文档级排他事务锁（串行化文档删除与后台摄取写切片，防止残留无归属切片）。
@@ -54,5 +54,5 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock(hashtext('kb_doc:' || CAST(#{docId} AS text)))")
-    Void lockDocExclusive(@Param("docId") UUID docId);
+    String lockDocExclusive(@Param("docId") UUID docId);
 }

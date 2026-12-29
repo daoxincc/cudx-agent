@@ -19,5 +19,5 @@ public interface AuditDataChangeMapper extends BaseMapper<AuditDataChangeEntity>
      * @return 空结果
      */
     @Select("SELECT pg_advisory_xact_lock(#{lockKey})")
-    Void acquireChainLock(@Param("lockKey") long lockKey);
+    String acquireChainLock(@Param("lockKey") long lockKey);
 }

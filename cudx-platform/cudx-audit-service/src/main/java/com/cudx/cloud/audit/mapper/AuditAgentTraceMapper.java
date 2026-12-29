@@ -30,7 +30,7 @@ public interface AuditAgentTraceMapper extends BaseMapper<AuditAgentTraceEntity>
      * @return 空结果
      */
     @Select("SELECT pg_advisory_xact_lock(#{lockKey})")
-    Void acquireChainLock(@Param("lockKey") long lockKey);
+    String acquireChainLock(@Param("lockKey") long lockKey);
 
     /**
      * 统计指定租户 Agent 轨迹累计 Token 消耗总量。

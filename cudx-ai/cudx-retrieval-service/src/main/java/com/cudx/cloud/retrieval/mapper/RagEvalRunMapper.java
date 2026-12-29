@@ -21,7 +21,7 @@ public interface RagEvalRunMapper extends BaseMapper<RagEvalRunEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock_shared(hashtext('rag_dataset:' || CAST(#{datasetId} AS text)))")
-    Void lockDatasetShared(@Param("datasetId") UUID datasetId);
+    String lockDatasetShared(@Param("datasetId") UUID datasetId);
 
     /**
      * 获取评测集级排他事务锁（删除评测集时阻止并发创建新实验）。
@@ -30,7 +30,7 @@ public interface RagEvalRunMapper extends BaseMapper<RagEvalRunEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock(hashtext('rag_dataset:' || CAST(#{datasetId} AS text)))")
-    Void lockDatasetExclusive(@Param("datasetId") UUID datasetId);
+    String lockDatasetExclusive(@Param("datasetId") UUID datasetId);
 
     /**
      * 获取单次实验级排他事务锁（串行化实验删除与评测结果落库，消除孤立结果窗口）。
@@ -39,5 +39,5 @@ public interface RagEvalRunMapper extends BaseMapper<RagEvalRunEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock(hashtext('rag_eval_run:' || CAST(#{runId} AS text)))")
-    Void lockRunExclusive(@Param("runId") UUID runId);
+    String lockRunExclusive(@Param("runId") UUID runId);
 }

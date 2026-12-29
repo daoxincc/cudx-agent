@@ -17,5 +17,5 @@ public interface AgentAppMapper extends BaseMapper<AgentAppEntity> {
      * @return 空结果
      */
     @Select("SELECT pg_advisory_xact_lock(hashtextextended(#{lockKey}, 0))")
-    Void acquirePublishLock(@Param("lockKey") String lockKey);
+    String acquirePublishLock(@Param("lockKey") String lockKey);
 }

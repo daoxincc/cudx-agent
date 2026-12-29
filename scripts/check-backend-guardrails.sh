@@ -174,6 +174,18 @@ else
   pass "业务微服务 BusinessException 国际化 ErrorCode 强约束检查"
 fi
 
+# 7. 禁止 MyBatis Mapper 方法返回装箱类型 Void（Java 21 下反射实例化 private Void() 会抛 InaccessibleObjectException）
+MAPPER_VOID_HITS=$(find cudx-platform cudx-ai cudx-biz \
+  -path '*/src/main/java/*Mapper.java' \
+  -type f -print0 2>/dev/null \
+  | xargs -0 grep -nE '^[[:space:]]*Void[[:space:]]+[a-zA-Z0-9_]+[[:space:]]*\(' 2>/dev/null || true)
+if [ -n "$MAPPER_VOID_HITS" ]; then
+  fail "检测到 MyBatis Mapper 方法返回装箱类型 java.lang.Void（Java 21 运行时会因无法反射实例化 private Void() 报 500），请改为 String（如 pg_advisory_xact_lock）："
+  echo "$MAPPER_VOID_HITS" >&2
+else
+  pass "MyBatis Mapper 禁止返回装箱类型 Void 检查"
+fi
+
 if [ "$FAILED" -ne 0 ]; then
   echo "[guardrail] 后端静态红线检查未通过，请修复上述问题后重试。" >&2
   exit 1

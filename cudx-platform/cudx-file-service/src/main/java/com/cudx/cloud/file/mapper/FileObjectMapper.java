@@ -22,5 +22,5 @@ public interface FileObjectMapper extends BaseMapper<FileObjectEntity> {
      * @return 占位返回值
      */
     @Select("SELECT pg_advisory_xact_lock(hashtext('file_obj:' || #{bucketName} || '/' || #{objectKey}))")
-    Void lockObjectKeyExclusive(@Param("bucketName") String bucketName, @Param("objectKey") String objectKey);
+    String lockObjectKeyExclusive(@Param("bucketName") String bucketName, @Param("objectKey") String objectKey);
 }
