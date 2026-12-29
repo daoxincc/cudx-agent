@@ -16,6 +16,12 @@ import com.cudx.cloud.admin.service.impl.ModelAdminServiceImpl;
 import com.cudx.cloud.admin.service.impl.ReleaseBundleGateService;
 import com.cudx.cloud.admin.service.impl.RuntimeSnapshotEvalCaseExecutor;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
+import com.cudx.cloud.api.runtime.client.AiExecutionClient;
+import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
+import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.client.WorkflowInternalClient;
+import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
@@ -43,6 +49,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -580,6 +587,101 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         } finally {
             mockLlmServer.stop(0);
         }
+    }
+
+    @Test
+    @DisplayName("G3：评测动态读取绑定工作流版本 requiredFields 并复用 Runtime 请求与共享校验器，缺 expectedVersion 禁止激活")
+    void shouldBlockActivationWhenOutputMissesWorkflowRequiredFieldAndReuseRuntimeExecutor() {
+        UUID providerId = modelAdminService.createProvider(new ModelAdminService.SaveProviderCommand(
+                "Pilot-Runtime-LLM", "OPENAI_COMPATIBLE", "https://runtime.local/v1", null, "sk-rt", 10000, 1));
+        UUID modelId = modelAdminService.createModel(new ModelAdminService.SaveModelCommand(
+                providerId, "qwen2.5-32b", "Qwen 32B", "CHAT", true, true, 32768, 4096,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, true));
+        UUID wfDefId = UUID.randomUUID();
+        UUID agentId = UUID.randomUUID();
+        UUID agentVerId = UUID.randomUUID();
+
+        // 模拟工作流服务返回该绑定版本 AI 节点的生产配置：额外要求 expectedVersion 必填
+        WorkflowInternalClient workflowClient = (defId, version, tenantId) -> {
+            assertEquals(wfDefId, defId);
+            assertEquals(3, version);
+            assertEquals(TENANT, tenantId);
+            return R.ok(List.of(new WorkflowAiNodeContractDTO(
+                    "ai-proposal-1", "受控变更提案节点", agentId, "order-change-agent",
+                    true, true, false,
+                    List.of("actionCode", "bizObjectId", "status", "expectedVersion"),
+                    "{{input}}"
+            )));
+        };
+
+        AtomicReference<AiInvokeRequest> capturedReq = new AtomicReference<>();
+        AtomicReference<Map<String, Object>> runtimeStructuredReply = new AtomicReference<>(Map.of(
+                "actionCode", "erp.order.modify",
+                "bizObjectId", "SO-3001",
+                "status", "APPROVED_OK"
+        ));
+        AtomicReference<String> runtimeTextReply = new AtomicReference<>(
+                "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-3001\",\"status\":\"APPROVED_OK\"}");
+
+        AiExecutionClient runtimeClient = req -> {
+            capturedReq.set(req);
+            return R.ok(new AiInvokeResponse(
+                    "run-eval-1", "qwen2.5-32b", "OPENAI_COMPATIBLE", "v1",
+                    runtimeTextReply.get(), runtimeStructuredReply.get(),
+                    List.of(), List.of(), 100L, 50L, 0L, 150L, BigDecimal.ZERO, 120L,
+                    agentId, "order-change-agent", agentVerId));
+        };
+
+        RuntimeSnapshotEvalCaseExecutor runtimeAlignedExecutor =
+                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper(), runtimeClient);
+        ReleaseBundleGateService runtimeGate = new ReleaseBundleGateService(
+                definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper, runtimeAlignedExecutor, MASTER_KEY);
+        runtimeGate.setWorkflowInternalClient(workflowClient);
+
+        ReleaseCandidateBundleEntity bundle = runtimeGate.createCandidateBundle(
+                new ReleaseBundleGateService.CreateBundleCommand(
+                        TENANT, "pilot_order_change", agentId, agentVerId, wfDefId, 3,
+                        modelId, "工作流对齐提示词", "contract-wf-v3"),
+                "admin");
+
+        // 1. 输出满足评测默认 3 字段（actionCode/bizObjectId/status）但缺少工作流额外要求的 expectedVersion -> 评测必须失败且禁止激活！
+        EvalRunEntity missingWfFieldEval = runtimeGate.executeEvalSuite(TENANT, bundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+        assertFalse(missingWfFieldEval.getPassed(), "缺少工作流版本必填字段 expectedVersion 时绝不能通过门禁");
+        assertEquals(0, missingWfFieldEval.getPassedCases());
+        assertNotNull(capturedReq.get());
+        assertEquals(bundle.getId(), capturedReq.get().releaseBundleId());
+        assertEquals(agentVerId, capturedReq.get().agentAppVersionId());
+        assertEquals(bundle.getModelSnapshotId(), capturedReq.get().modelSnapshotId());
+        assertEquals(Boolean.TRUE, capturedReq.get().outputJson());
+        assertEquals(Boolean.FALSE, capturedReq.get().enableTools());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> runtimeGate.activateBundle(TENANT, bundle.getId(), true, "admin")).getCode(),
+                "缺少工作流必填字段的候选包禁止激活");
+
+        // 2. 补齐工作流必填字段 expectedVersion 后 -> 评测通过且允许激活
+        runtimeStructuredReply.set(Map.of(
+                "actionCode", "erp.order.modify",
+                "bizObjectId", "SO-3001",
+                "status", "APPROVED_OK",
+                "expectedVersion", 7
+        ));
+        runtimeTextReply.set(
+                "{\"actionCode\":\"erp.order.modify\",\"bizObjectId\":\"SO-3001\",\"status\":\"APPROVED_OK\",\"expectedVersion\":7}");
+        EvalRunEntity alignedPassedEval = runtimeGate.executeEvalSuite(TENANT, bundle.getId(),
+                new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin");
+        assertTrue(alignedPassedEval.getPassed(), "补齐工作流必填字段 expectedVersion 后应通过门禁");
+        ReleaseCandidateBundleEntity activated = runtimeGate.activateBundle(TENANT, bundle.getId(), true, "admin");
+        assertEquals(ReleaseBundleGateService.STATUS_ACTIVE, activated.getStatus());
+
+        // 3. 工作流节点契约查询失败时按 Fail-Closed 阻断评测（禁止忽略工作流必填字段放行）
+        runtimeGate.setWorkflowInternalClient((defId, version, tenantId) -> {
+            throw new IllegalStateException("workflow service unavailable");
+        });
+        assertEquals(503, assertThrows(BusinessException.class,
+                () -> runtimeGate.executeEvalSuite(TENANT, bundle.getId(),
+                        new ReleaseBundleGateService.ExecuteEvalCommand(List.of(), 0.9), "admin")).getCode());
     }
 
     private void cleanData() {

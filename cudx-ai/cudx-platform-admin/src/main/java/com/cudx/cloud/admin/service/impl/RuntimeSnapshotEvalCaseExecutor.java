@@ -4,7 +4,14 @@ import com.cudx.cloud.admin.entity.ReleaseCandidateBundleEntity;
 import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
+import com.cudx.cloud.api.runtime.client.AiExecutionClient;
+import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
+import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
+import com.cudx.cloud.api.runtime.enums.AiInvokeMode;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiOutputContractValidator;
+import com.cudx.cloud.common.api.R;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -36,10 +43,31 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final AiExecutionClient aiExecutionClient;
 
+    /**
+     * 构造本地快照评测执行器（供无 Runtime 服务的独立测试构造使用）。
+     *
+     * @param objectMapper Jackson 3 对象映射器
+     */
     public RuntimeSnapshotEvalCaseExecutor(ObjectMapper objectMapper) {
+        this(objectMapper, null);
+    }
+
+    /**
+     * 构造服务端评测执行器（生产环境自动注入 {@link AiExecutionClient} 复用 Runtime 真实请求构造与推理路径）。
+     *
+     * @param objectMapper      Jackson 3 对象映射器
+     * @param aiExecutionClient 智能体运行时统一内部执行客户端（可选）
+     */
+    @Autowired
+    public RuntimeSnapshotEvalCaseExecutor(
+            ObjectMapper objectMapper,
+            @Autowired(required = false) AiExecutionClient aiExecutionClient
+    ) {
         this.restClient = RestClient.builder().build();
         this.objectMapper = objectMapper;
+        this.aiExecutionClient = aiExecutionClient;
     }
 
     @Override
@@ -58,6 +86,10 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             AgentAppRuntimeConfig frozenAgentConfig,
             ReleaseBundleGateService.EvalCaseInput evalCase
     ) {
+        if (aiExecutionClient != null) {
+            return executeViaRuntimeClient(bundle, frozenAgentConfig, evalCase);
+        }
+
         if (snapshotModelConfig == null
                 || snapshotModelConfig.baseUrl() == null || snapshotModelConfig.baseUrl().isBlank()
                 || snapshotModelConfig.modelName() == null || snapshotModelConfig.modelName().isBlank()) {
@@ -137,24 +169,14 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                 return new ReleaseBundleGateService.EvalCaseOutcome(
                         evalCase.caseId(), false, actualOutput, "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
             }
-            // P0：与生产受控提案节点 AiAgentNodeExecutor 完全一致的 JSON 契约与 requiredFields 强校验
+            // P0：与生产受控提案节点 AiAgentNodeExecutor 共用 WorkflowAiOutputContractValidator（SSOT）
             if (evalCase.requireJson()) {
                 Map<String, Object> parsedJson = tryParseJsonObject(actualOutput);
-                if (parsedJson.isEmpty()) {
+                WorkflowAiOutputContractValidator.ValidationResult contractResult =
+                        WorkflowAiOutputContractValidator.validate(true, parsedJson, evalCase.requiredFields());
+                if (!contractResult.valid()) {
                     return new ReleaseBundleGateService.EvalCaseOutcome(
-                            evalCase.caseId(), false, actualOutput, "模型输出不是有效的结构化 JSON 对象（纯文本无法通过受控提案门禁）");
-                }
-                List<String> reqFields = evalCase.requiredFields() != null ? evalCase.requiredFields() : List.of();
-                for (String field : reqFields) {
-                    if (field == null || field.isBlank()) {
-                        continue;
-                    }
-                    String f = field.trim();
-                    Object v = parsedJson.get(f);
-                    if (v == null || String.valueOf(v).isBlank()) {
-                        return new ReleaseBundleGateService.EvalCaseOutcome(
-                                evalCase.caseId(), false, actualOutput, "模型结构化 JSON 缺少必需字段: " + f);
-                    }
+                            evalCase.caseId(), false, actualOutput, contractResult.message());
                 }
             }
             boolean ok = actualOutput.contains(expected);
@@ -168,6 +190,93 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             log.warn("Real model eval case {} failed against {}: {}", evalCase.caseId(), endpoint, ex.getMessage());
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), false, "", "真实模型推理调用失败: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * 通过 {@link AiExecutionClient} 直接复用 {@code cudx-agent-runtime} 生产推理请求构造、
+     * 不可变快照加载与结构化数据提取，并调用生产同源 {@link WorkflowAiOutputContractValidator} 校验输出。
+     */
+    private ReleaseBundleGateService.EvalCaseOutcome executeViaRuntimeClient(
+            ReleaseCandidateBundleEntity bundle,
+            AgentAppRuntimeConfig frozenAgentConfig,
+            ReleaseBundleGateService.EvalCaseInput evalCase
+    ) {
+        String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
+        if (expected.isEmpty()) {
+            return new ReleaseBundleGateService.EvalCaseOutcome(
+                    evalCase.caseId(), false, "", "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
+        }
+        String rawInput = evalCase.promptInput() != null ? evalCase.promptInput() : "";
+        Map<String, Object> vars = new LinkedHashMap<>();
+        if (evalCase.variables() != null && !evalCase.variables().isEmpty()) {
+            vars.putAll(evalCase.variables());
+        }
+        if (!rawInput.isBlank()) {
+            vars.putIfAbsent("input", rawInput);
+        }
+        String agentCode = frozenAgentConfig != null ? frozenAgentConfig.appCode() : null;
+        AiInvokeRequest req = new AiInvokeRequest(
+                AiInvokeMode.AGENT_APP,
+                bundle.getTenantId(),
+                "EVAL_GATE",
+                bundle.getId() != null ? bundle.getId().toString() : evalCase.caseId(),
+                bundle.getAgentAppId(),
+                agentCode,
+                null,
+                null,
+                null,
+                bundle.getPromptSnapshot(),
+                rawInput,
+                vars,
+                bundle.getModelDefinitionId(),
+                List.of(),
+                List.of(),
+                false,
+                evalCase.requireJson(),
+                null,
+                null,
+                "release-bundle-eval:" + bundle.getPilotCode(),
+                "eval-gate",
+                "eval-gate",
+                bundle.getId(),
+                bundle.getAgentAppVersionId(),
+                bundle.getModelSnapshotId()
+        );
+        try {
+            R<AiInvokeResponse> resp = aiExecutionClient.invoke(req);
+            if (resp == null || resp.code() != 0 || resp.data() == null) {
+                String msg = resp != null && resp.message() != null ? resp.message() : "Runtime 返回空响应";
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), false, "", "Runtime 生产评测调用失败: " + msg);
+            }
+            AiInvokeResponse data = resp.data();
+            String actualOutput = data.content() != null ? data.content() : "";
+            if (actualOutput.isBlank()) {
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), false, "", "Runtime 生产评测返回空内容");
+            }
+            Map<String, Object> structured = (data.structuredData() != null && !data.structuredData().isEmpty())
+                    ? data.structuredData()
+                    : tryParseJsonObject(actualOutput);
+            WorkflowAiOutputContractValidator.ValidationResult contractResult =
+                    WorkflowAiOutputContractValidator.validate(
+                            evalCase.requireJson(), structured, evalCase.requiredFields());
+            if (!contractResult.valid()) {
+                return new ReleaseBundleGateService.EvalCaseOutcome(
+                        evalCase.caseId(), false, actualOutput, contractResult.message());
+            }
+            boolean ok = actualOutput.contains(expected);
+            return new ReleaseBundleGateService.EvalCaseOutcome(
+                    evalCase.caseId(),
+                    ok,
+                    actualOutput,
+                    ok ? "Runtime 生产同源评测校验通过" : "模型实际输出未命中期望关键字: " + expected
+            );
+        } catch (Exception ex) {
+            log.warn("Runtime eval case {} failed for bundle {}: {}", evalCase.caseId(), bundle.getId(), ex.getMessage());
+            return new ReleaseBundleGateService.EvalCaseOutcome(
+                    evalCase.caseId(), false, "", "Runtime 生产评测调用异常: " + ex.getMessage());
         }
     }
 

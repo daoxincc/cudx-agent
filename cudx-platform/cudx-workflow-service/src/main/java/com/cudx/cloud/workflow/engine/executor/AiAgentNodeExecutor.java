@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.engine.executor;
 
+import com.cudx.cloud.api.workflow.ai.WorkflowAiOutputContractValidator;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -78,23 +79,12 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         );
         WorkflowAiInvoker.WorkflowAiResult result = aiInvoker.invoke(cmd);
 
-        // JSON 契约强校验：开启 outputJson 时解析为空或缺少必需字段则阻断流程，避免伪装成功
-        if (outputJson) {
-            Map<String, Object> structured = result.structuredData();
-            if (structured == null || structured.isEmpty()) {
-                return NodeExecutionResult.failed("AI 节点未返回有效的结构化 JSON 结果");
-            }
-            if (config.get("requiredFields") instanceof List<?> reqFields) {
-                for (Object f : reqFields) {
-                    if (f == null) {
-                        continue;
-                    }
-                    String field = String.valueOf(f).trim();
-                    if (!field.isEmpty() && (!structured.containsKey(field) || structured.get(field) == null)) {
-                        return NodeExecutionResult.failed("AI 节点结构化结果缺少必需字段: " + field);
-                    }
-                }
-            }
+        // JSON 契约强校验：与发布门禁评测共用 WorkflowAiOutputContractValidator（SSOT），消除双轨漂移
+        List<?> requiredFields = config.get("requiredFields") instanceof List<?> reqList ? reqList : List.of();
+        WorkflowAiOutputContractValidator.ValidationResult contractResult =
+                WorkflowAiOutputContractValidator.validate(outputJson, result.structuredData(), requiredFields);
+        if (!contractResult.valid()) {
+            return NodeExecutionResult.failed(contractResult.message());
         }
 
         Map<String, Object> output = new LinkedHashMap<>();

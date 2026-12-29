@@ -19,6 +19,9 @@ import com.cudx.cloud.api.admin.dto.AgentAppRuntimeConfig;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.client.WorkflowInternalClient;
+import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
@@ -78,6 +81,17 @@ public class ReleaseBundleGateService {
     private final EvalCaseExecutor evalCaseExecutor;
     private final AgentAppService agentAppService;
     private final String secretMasterKey;
+    private WorkflowInternalClient workflowInternalClient;
+
+    /**
+     * 注入工作流内部契约客户端（用于在评测阶段读取候选包绑定工作流版本的 AI 节点必填字段与输出契约）。
+     *
+     * @param workflowInternalClient 工作流内部契约客户端
+     */
+    @Autowired(required = false)
+    public void setWorkflowInternalClient(WorkflowInternalClient workflowInternalClient) {
+        this.workflowInternalClient = workflowInternalClient;
+    }
 
     public ReleaseBundleGateService(
             ModelDefinitionMapper modelDefinitionMapper,
@@ -468,12 +482,15 @@ public class ReleaseBundleGateService {
         // P0-2：若候选包绑定了冻结 Agent 版本，强制解析同一份不可变 Agent 运行时配置（解析失败直接 409 阻断，严禁退回包内静态 Prompt）
         AgentAppRuntimeConfig frozenAgentConfig = resolveFrozenAgentConfigFailClosed(bundle);
 
-        int total = effectiveCases.size();
+        // P0：从候选包绑定的工作流发布版本读取生产 AI 节点契约（outputJson / requiredFields），与评测用例动态合并
+        List<EvalCaseInput> contractAlignedCases = applyWorkflowNodeContractsFailClosed(bundle, effectiveCases);
+
+        int total = contractAlignedCases.size();
         int passedCount = 0;
         int managedTotal = 0;
         int managedPassed = 0;
         List<Map<String, Object>> details = new ArrayList<>(total);
-        for (EvalCaseInput evalCase : effectiveCases) {
+        for (EvalCaseInput evalCase : contractAlignedCases) {
             boolean isManaged = managedCaseIds.contains(evalCase.caseId());
             if (isManaged) {
                 managedTotal++;
@@ -531,6 +548,88 @@ public class ReleaseBundleGateService {
                     "评测门禁至少需要 " + MIN_GATE_CASES + " 条有效用例（当前仅 " + combined.size() + " 条），禁止单条简单用例通过门禁");
         }
         return combined;
+    }
+
+    /**
+     * 读取候选包绑定工作流版本的 AI 节点契约，并将生产节点要求的 {@code outputJson} 与 {@code requiredFields}
+     * 合并到全部评测用例中；工作流契约查询失败时按 fail-closed 阻断评测。
+     */
+    private List<EvalCaseInput> applyWorkflowNodeContractsFailClosed(
+            ReleaseCandidateBundleEntity bundle,
+            List<EvalCaseInput> cases
+    ) {
+        if (bundle.getWorkflowDefinitionId() == null || bundle.getWorkflowVersion() == null
+                || workflowInternalClient == null) {
+            return cases;
+        }
+        List<WorkflowAiNodeContractDTO> contracts;
+        try {
+            R<List<WorkflowAiNodeContractDTO>> resp = workflowInternalClient.listAiNodeContracts(
+                    bundle.getWorkflowDefinitionId(), bundle.getWorkflowVersion(), bundle.getTenantId());
+            if (resp == null || resp.code() != 0 || resp.data() == null) {
+                String msg = resp != null && resp.message() != null ? resp.message() : "返回为空";
+                throw new BusinessException(409,
+                        "无法加载候选包绑定工作流版本（" + bundle.getWorkflowDefinitionId() + " v"
+                                + bundle.getWorkflowVersion() + "）的 AI 节点契约，按 fail-closed 阻断评测：" + msg);
+            }
+            contracts = resp.data();
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BusinessException(503,
+                    "查询工作流版本 AI 节点契约服务不可用，按 fail-closed 阻断评测：" + ex.getMessage());
+        }
+        if (contracts.isEmpty()) {
+            return cases;
+        }
+        List<WorkflowAiNodeContractDTO> targetNodes = contracts.stream()
+                .filter(c -> c != null && (c.controlledProposalOnly()
+                        || (bundle.getAgentAppId() != null && bundle.getAgentAppId().equals(c.agentAppId()))))
+                .toList();
+        if (targetNodes.isEmpty()) {
+            targetNodes = contracts;
+        }
+        boolean workflowRequireJson = false;
+        java.util.LinkedHashSet<String> workflowRequiredFields = new java.util.LinkedHashSet<>();
+        for (WorkflowAiNodeContractDTO node : targetNodes) {
+            if (node == null) {
+                continue;
+            }
+            if (node.controlledProposalOnly() || node.outputJson()) {
+                workflowRequireJson = true;
+            }
+            if (node.requiredFields() != null) {
+                for (String field : node.requiredFields()) {
+                    if (field != null && !field.isBlank()) {
+                        workflowRequiredFields.add(field.trim());
+                    }
+                }
+            }
+        }
+        if (!workflowRequireJson && workflowRequiredFields.isEmpty()) {
+            return cases;
+        }
+        List<EvalCaseInput> merged = new ArrayList<>(cases.size());
+        for (EvalCaseInput c : cases) {
+            java.util.LinkedHashSet<String> allFields = new java.util.LinkedHashSet<>();
+            if (c.requiredFields() != null) {
+                for (String f : c.requiredFields()) {
+                    if (f != null && !f.isBlank()) {
+                        allFields.add(f.trim());
+                    }
+                }
+            }
+            allFields.addAll(workflowRequiredFields);
+            merged.add(new EvalCaseInput(
+                    c.caseId(),
+                    c.promptInput(),
+                    c.expectedKeyword(),
+                    c.variables(),
+                    c.requireJson() || workflowRequireJson,
+                    List.copyOf(allFields)
+            ));
+        }
+        return merged;
     }
 
     private AgentAppRuntimeConfig resolveFrozenAgentConfigFailClosed(ReleaseCandidateBundleEntity bundle) {
