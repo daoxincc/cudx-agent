@@ -45,6 +45,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.OutputStream;
@@ -989,13 +990,26 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         assertFalse(dedicatedNodeFailEval.getPassed(), "风控节点专属用例未命中自身预期关键词时必须拦截门禁");
 
         // P1 回归：调用方显式追加通用断言（managed=false，如要求输出 HIGH）展开到普通 JSON 节点时绝不能被清空；
-        // 节点仅返回 LOW 虽然 JSON 字段齐全，但未命中调用方显式断言 HIGH，必须判失败！
+        // 节点仅返回 LOW 虽然 JSON 字段齐全，但未命中调用方显式断言 HIGH，必须直接判该普通节点的这条用例失败！
         EvalRunEntity explicitGeneralKeywordEval = runtimeGateService.executeEvalSuite(TENANT, multiBundle.getId(),
                 new ReleaseBundleGateService.ExecuteEvalCommand(List.of(
                         new ReleaseBundleGateService.EvalCaseInput("custom-risk-high", "高风险测试", "HIGH")
                 ), 0.9), "admin");
         assertEquals(8, explicitGeneralKeywordEval.getTotalCases(), "(3 托管 + 1 追加) * 2 节点 = 8");
+        assertEquals(6, explicitGeneralKeywordEval.getPassedCases(), "2 个节点的 3 条托管用例均通过，2 个节点的追加通用断言 HIGH 均应失败（共 6/8）");
         assertFalse(explicitGeneralKeywordEval.getPassed(), "调用方显式设置的通用断言 HIGH 未命中时必须拦截，禁止清空断言");
+        JsonNode detailArray = new ObjectMapper().readTree(explicitGeneralKeywordEval.getDetailJson());
+        JsonNode ordinaryCustomCase = null;
+        for (JsonNode item : detailArray) {
+            if ("ai-pre-check-code-only".equals(item.path("workflowNodeId").asText())
+                    && "ai-pre-check-code-only::custom-risk-high".equals(item.path("caseId").asText())) {
+                ordinaryCustomCase = item;
+                break;
+            }
+        }
+        assertNotNull(ordinaryCustomCase, "评测明细中必须包含普通风控节点的 custom-risk-high 用例记录");
+        assertFalse(ordinaryCustomCase.path("managedSuite").asBoolean(), "调用方追加通用用例必须标记 managedSuite=false");
+        assertFalse(ordinaryCustomCase.path("passed").asBoolean(), "普通风控节点输出 LOW 未命中调用方显式通用断言 HIGH 时，该条用例必须直接判失败");
 
         // 6e. P0 回归：工作流中存在完全未配置 agentAppId 和 agentAppCode 的 AI_AGENT 节点时，门禁必须 409 拒绝
         WorkflowAiNodeContractDTO unconfiguredAgentNode = new WorkflowAiNodeContractDTO(

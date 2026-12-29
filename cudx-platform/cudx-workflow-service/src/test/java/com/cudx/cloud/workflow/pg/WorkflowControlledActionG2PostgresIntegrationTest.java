@@ -55,6 +55,7 @@ import com.cudx.cloud.workflow.service.impl.WorkflowDetailViewSupport;
 import com.cudx.cloud.workflow.service.impl.WorkflowRuntimeServiceImpl;
 import com.cudx.cloud.workflow.service.impl.WorkflowTaskActionSupport;
 import com.cudx.cloud.api.notify.NoticeSender;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -65,16 +66,25 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.client.support.HttpRequestWrapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+import org.springframework.web.util.UriComponentsBuilder;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -917,6 +927,80 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(409, assertThrows(BusinessException.class, () ->
                 runtimeService.startInstance(starter, new StartInstanceRequest(
                         pilotDefId, "试点单", "SO-PILOT-MISSING-VER", Map.of()))).getCode());
+
+        // 1d. P1：真实 HTTP 409（控制面拒绝残缺生效包）必须作为 409 业务冲突透传，不能被吞成 503，
+        // 且普通非受控编码流程同样必须 409 阻断（绝不降级回退默认版本继续启动）；对比真实 HTTP 503 则按既有故障分支处理
+        UUID regularNonGatedDefId = insertPublishedFlowWithCode("regular_order_non_gated_01", """
+                {"nodes":[{"id":"start","type":"START","label":"开始"},{"id":"end","type":"END","label":"结束"}],
+                 "edges":[{"source":"start","target":"end"}]}
+                """);
+        AtomicInteger mockAdminHttpStatus = new AtomicInteger(409);
+        HttpServer mockAdminServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mockAdminServer.createContext("/api/v1/admin/internal/release-bundles/active", exchange -> {
+            int status = mockAdminHttpStatus.get();
+            String body = status == 409
+                    ? "{\"code\":409,\"messageCode\":\"admin.bundle.incomplete\",\"message\":\"历史生效发布包缺少冻结版本，禁止启动\"}"
+                    : "{\"code\":503,\"messageCode\":\"common.service.unavailable\",\"message\":\"控制面服务暂不可用\"}";
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json;charset=UTF-8");
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        mockAdminServer.start();
+        try {
+            int mockPort = mockAdminServer.getAddress().getPort();
+            RestClient realRestClient = RestClient.builder()
+                    .requestInterceptor((request, body, execution) -> {
+                        URI rewritten = UriComponentsBuilder.fromUri(request.getURI())
+                                .scheme("http")
+                                .host("127.0.0.1")
+                                .port(mockPort)
+                                .build(true)
+                                .toUri();
+                        return execution.execute(new HttpRequestWrapper(request) {
+                            @Override
+                            public URI getURI() {
+                                return rewritten;
+                            }
+                        }, body);
+                    })
+                    .build();
+            WorkflowReleaseBundleClient realHttpBundleClient = HttpServiceProxyFactory
+                    .builderFor(RestClientAdapter.create(realRestClient))
+                    .build()
+                    .createClient(WorkflowReleaseBundleClient.class);
+
+            reset(releaseBundleClient);
+            when(releaseBundleClient.getActiveBundle(any(), any()))
+                    .thenAnswer(inv -> realHttpBundleClient.getActiveBundle(inv.getArgument(0), inv.getArgument(1)));
+
+            // 真实 HTTP 409：受控试点流程必须返回 409（而非 503）
+            BusinessException gatedConflict = assertThrows(BusinessException.class, () ->
+                    runtimeService.startInstance(starter, new StartInstanceRequest(
+                            pilotDefId, "试点单-真实409", "SO-PILOT-HTTP-409", Map.of())));
+            assertEquals(409, gatedConflict.getCode(), "受控流程收到真实 HTTP 409 必须透传 409 而非误报 503");
+            assertTrue(gatedConflict.getMessage().contains("历史生效发布包缺少冻结版本"));
+
+            // 真实 HTTP 409：普通非受控编码流程同样必须 409 阻断，绝不降级回默认版本
+            BusinessException regularConflict = assertThrows(BusinessException.class, () ->
+                    runtimeService.startInstance(starter, new StartInstanceRequest(
+                            regularNonGatedDefId, "普通单-真实409", "SO-REG-HTTP-409", Map.of())));
+            assertEquals(409, regularConflict.getCode(), "普通编码流程收到真实 HTTP 409 必须阻断，禁止回退默认版本");
+            assertTrue(regularConflict.getMessage().contains("历史生效发布包缺少冻结版本"));
+
+            // 真实 HTTP 503：受控试点流程仍按 fail-closed 抛 503，普通非受控流程可降级启动
+            mockAdminHttpStatus.set(503);
+            assertEquals(503, assertThrows(BusinessException.class, () ->
+                    runtimeService.startInstance(starter, new StartInstanceRequest(
+                            pilotDefId, "试点单-真实503", "SO-PILOT-HTTP-503", Map.of()))).getCode());
+            WfInstanceEntity regularFallbackInst = runtimeService.startInstance(starter, new StartInstanceRequest(
+                    regularNonGatedDefId, "普通单-真实503降级", "SO-REG-HTTP-503", Map.of()));
+            assertEquals(WorkflowInstanceStatus.COMPLETED.name(), regularFallbackInst.getStatus());
+        } finally {
+            mockAdminServer.stop(0);
+        }
 
         // 2. P1：Trace 启动登记失败时自动落库 TRACE_START_SYNC Outbox，远程恢复后通过 processOutboxEvent 补偿成功
         reset(releaseBundleClient);

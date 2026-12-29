@@ -56,7 +56,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
@@ -410,6 +412,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
         try {
             R<WorkflowActiveBundleSnapshot> resp = releaseBundleClient.getActiveBundle(tenantId, pilotCode.trim());
+            if (resp != null && resp.code() == 409) {
+                String msg = (resp.message() != null && !resp.message().isBlank())
+                        ? resp.message()
+                        : "当前试点生效发布包不完整或存在冲突，禁止发起流程";
+                throw new BusinessException(409, msg);
+            }
             if (resp == null || resp.code() != 0) {
                 if (releaseGatedPilot) {
                     throw new BusinessException(503, "发布门禁查询返回异常，受控试点流程拒绝降级发起");
@@ -425,6 +433,21 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             return resp.data();
         } catch (BusinessException ex) {
             throw ex;
+        } catch (RestClientResponseException ex) {
+            if (ex.getStatusCode().value() == 409) {
+                String msg = extractRemoteErrorMessage(ex.getResponseBodyAsString(),
+                        "当前试点生效发布包不完整或存在冲突，禁止发起流程");
+                log.warn("Release gate explicitly rejected active bundle for flow {} with HTTP 409: {}", pilotCode, msg);
+                throw new BusinessException(409, msg);
+            }
+            if (releaseGatedPilot) {
+                log.error("Release gate HTTP {} for gated pilot {}: {}",
+                        ex.getStatusCode().value(), pilotCode, ex.getMessage());
+                throw new BusinessException(503, "发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起");
+            }
+            log.warn("Failed to resolve active release bundle for non-gated flow {} (HTTP {}): {}",
+                    pilotCode, ex.getStatusCode().value(), ex.getMessage());
+            return null;
         } catch (Exception ex) {
             if (releaseGatedPilot) {
                 log.error("Release gate lookup failed for gated pilot {}: {}", pilotCode, ex.getMessage());
@@ -433,6 +456,22 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             log.warn("Failed to resolve active release bundle for non-gated flow {}: {}", pilotCode, ex.getMessage());
             return null;
         }
+    }
+
+    private String extractRemoteErrorMessage(String responseBody, String fallbackMessage) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return fallbackMessage;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(responseBody);
+            String msg = root.path("message").asText("");
+            if (!msg.isBlank()) {
+                return msg;
+            }
+        } catch (Exception ex) {
+            log.debug("Failed to parse remote error response body: {}", ex.getMessage());
+        }
+        return fallbackMessage;
     }
 
     private void registerTraceStartWithOutboxFallback(
