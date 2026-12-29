@@ -8,6 +8,7 @@ import com.cudx.cloud.api.admin.enums.QuotaScopeType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
@@ -51,7 +52,8 @@ public class TokenQuotaController {
     public R<TokenQuotaService.MyQuotaOverview> myQuota() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated()) {
-            throw BusinessException.unauthorized("未登录或会话已失效");
+            // 未登录或会话已失效
+            throw BusinessException.of(PlatformAdminErrorCode.SESSION_INVALID);
         }
         return R.ok(quotaService.getMyQuota(
                 ctx.tenantId(),

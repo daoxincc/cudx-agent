@@ -20,6 +20,7 @@ import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.enums.VisibilityScope;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -194,7 +195,8 @@ public class AgentAppServiceImpl implements AgentAppService {
                 .eq(AgentAppEntity::getTenantId, ctx.tenantId())
                 .eq(AgentAppEntity::getAppCode, code));
         if (dup != null && dup > 0) {
-            throw BusinessException.badRequest("Agent 应用编码已存在：" + code);
+            // Agent 应用编码已存在：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_CODE_EXISTS, code);
         }
         UUID appId = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
@@ -224,7 +226,8 @@ public class AgentAppServiceImpl implements AgentAppService {
     public void updateAppMeta(UUID appId, SaveAppCommand cmd) {
         UserContext ctx = requireUser();
         if (cmd == null || cmd.name() == null || cmd.name().isBlank()) {
-            throw BusinessException.badRequest("应用名称不能为空");
+            // 应用名称不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_NAME_REQUIRED);
         }
         AgentAppEntity app = requireManageableApp(appId, ctx);
         app.setName(cmd.name().trim());
@@ -398,7 +401,8 @@ public class AgentAppServiceImpl implements AgentAppService {
             try {
                 requireManageableApp(UUID.fromString(assetId.trim()), ctx);
             } catch (IllegalArgumentException ex) {
-                throw BusinessException.badRequest("无效的 Agent 应用 ID");
+                // 无效的 Agent 应用 ID
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_ID_INVALID);
             }
         }
         grantMapper.delete(new LambdaQueryWrapper<RoleAssetGrantEntity>()
@@ -426,12 +430,14 @@ public class AgentAppServiceImpl implements AgentAppService {
     @Override
     public AgentAppRuntimeConfig resolveRuntimeConfig(UUID appId, String tenantId, boolean useDraft) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
+            // 租户标识不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.TENANT_ID_REQUIRED);
         }
         AgentAppEntity app = requireApp(appId, tenantId.trim());
         assertCallerCanAccessApp(app, useDraft);
         if (!useDraft && !EnableStatus.ACTIVE.name().equalsIgnoreCase(app.getStatus())) {
-            throw BusinessException.forbidden("该 Agent 应用已停用，无法运行");
+            // 该 Agent 应用已停用，无法运行
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_DISABLED);
         }
         AgentAppVersionEntity version = null;
         if (useDraft) {
@@ -444,7 +450,8 @@ public class AgentAppServiceImpl implements AgentAppService {
             version = versionMapper.selectById(app.getPublishedVersionId());
         }
         if (version == null) {
-            throw BusinessException.notFound("该 Agent 应用尚未发布可用版本");
+            // 该 Agent 应用尚未发布可用版本
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_UNPUBLISHED);
         }
         return toRuntimeConfig(app, version);
     }
@@ -453,7 +460,8 @@ public class AgentAppServiceImpl implements AgentAppService {
     @Override
     public AgentAppRuntimeConfig resolveRuntimeConfigByVersion(UUID appId, UUID versionId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
+            // 租户标识不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.TENANT_ID_REQUIRED);
         }
         if (versionId == null) {
             return resolveRuntimeConfig(appId, tenantId, false);
@@ -465,7 +473,8 @@ public class AgentAppServiceImpl implements AgentAppService {
                 .eq(AgentAppVersionEntity::getAppId, appId)
                 .eq(AgentAppVersionEntity::getTenantId, tenantId.trim()));
         if (version == null) {
-            throw BusinessException.notFound("指定的 Agent 历史版本不存在或不属于该应用");
+            // 指定的 Agent 历史版本不存在或不属于该应用
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_VERSION_NOT_FOUND);
         }
         return toRuntimeConfig(app, version);
     }
@@ -474,27 +483,33 @@ public class AgentAppServiceImpl implements AgentAppService {
     @Override
     public AgentAppRuntimeConfig resolveRuntimeConfigByCode(String appCode, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
+            // 租户标识不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.TENANT_ID_REQUIRED);
         }
         if (appCode == null || appCode.isBlank()) {
-            throw BusinessException.badRequest("应用编码不能为空");
+            // 应用编码不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_CODE_REQUIRED);
         }
         AgentAppEntity app = appMapper.selectOne(new LambdaQueryWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getTenantId, tenantId.trim())
                 .eq(AgentAppEntity::getAppCode, appCode.trim()));
         if (app == null) {
-            throw BusinessException.notFound("Agent 应用不存在：" + appCode);
+            // Agent 应用不存在：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_NOT_FOUND_BY_CODE, appCode);
         }
         assertCallerCanAccessApp(app, false);
         if (!EnableStatus.ACTIVE.name().equalsIgnoreCase(app.getStatus())) {
-            throw BusinessException.forbidden("该 Agent 应用已停用，无法运行：" + appCode);
+            // 该 Agent 应用已停用，无法运行：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_DISABLED_WITH_CODE, appCode);
         }
         if (app.getPublishedVersionId() == null) {
-            throw BusinessException.notFound("该 Agent 应用尚未发布可用版本：" + appCode);
+            // 该 Agent 应用尚未发布可用版本：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_UNPUBLISHED_WITH_CODE, appCode);
         }
         AgentAppVersionEntity pub = versionMapper.selectById(app.getPublishedVersionId());
         if (pub == null) {
-            throw BusinessException.notFound("Agent 应用已发布版本不存在：" + appCode);
+            // Agent 应用已发布版本不存在：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_PUBLISHED_VERSION_NOT_FOUND, appCode);
         }
         return toRuntimeConfig(app, pub);
     }
@@ -511,15 +526,18 @@ public class AgentAppServiceImpl implements AgentAppService {
             return;
         }
         if (!Objects.equals(ctx.tenantId(), app.getTenantId())) {
-            throw BusinessException.forbidden("无权跨租户访问该 Agent 应用");
+            // 无权跨租户访问该 Agent 应用
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_CROSS_TENANT_FORBIDDEN);
         }
         Set<String> userRoles = ctx.roles() != null ? ctx.roles() : Set.of();
         if (!canAccessApp(ctx, userRoles, app)) {
-            throw BusinessException.forbidden("无权访问该 Agent 应用");
+            // 无权访问该 Agent 应用
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_ACCESS_DENIED);
         }
         if (useDraft && !ctx.admin() && !Objects.equals(ctx.userId(), app.getCreatedBy())
                 && !ctx.hasAnyPermission("agent:app:manage", "agent:app:edit", "ai:app:manage")) {
-            throw BusinessException.forbidden("无权调试该 Agent 应用的草稿版本");
+            // 无权调试该 Agent 应用的草稿版本
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_DRAFT_DEBUG_FORBIDDEN);
         }
     }
 
@@ -754,10 +772,12 @@ public class AgentAppServiceImpl implements AgentAppService {
     /** 校验创建应用命令参数。 */
     private void validateAppCommand(SaveAppCommand cmd) {
         if (cmd == null || cmd.appCode() == null || cmd.appCode().isBlank()) {
-            throw BusinessException.badRequest("应用编码不能为空");
+            // 应用编码不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_CODE_REQUIRED);
         }
         if (cmd.name() == null || cmd.name().isBlank()) {
-            throw BusinessException.badRequest("应用名称不能为空");
+            // 应用名称不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_NAME_REQUIRED);
         }
     }
 
@@ -774,7 +794,8 @@ public class AgentAppServiceImpl implements AgentAppService {
                 .eq(AgentAppEntity::getId, appId)
                 .eq(AgentAppEntity::getTenantId, tenantId));
         if (app == null) {
-            throw BusinessException.notFound("Agent 应用不存在或无权操作");
+            // Agent 应用不存在或无权操作
+            throw BusinessException.of(PlatformAdminErrorCode.AGENT_NOT_FOUND);
         }
         return app;
     }

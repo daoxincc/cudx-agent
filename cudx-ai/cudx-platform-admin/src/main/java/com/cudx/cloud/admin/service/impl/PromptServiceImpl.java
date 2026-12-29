@@ -12,6 +12,7 @@ import com.cudx.cloud.api.admin.dto.PromptRenderResult;
 import com.cudx.cloud.api.admin.dto.PromptRuntimeConfig;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -118,7 +119,8 @@ public class PromptServiceImpl implements PromptService {
                 .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
                 .eq(PromptTemplateEntity::getCode, code));
         if (dup != null && dup > 0) {
-            throw BusinessException.badRequest("Prompt 模板编码已存在：" + code);
+            // Prompt 模板编码已存在：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_CODE_EXISTS, code);
         }
         UUID id = UuidV7Util.nextId();
         OffsetDateTime now = OffsetDateTime.now();
@@ -273,7 +275,8 @@ public class PromptServiceImpl implements PromptService {
                 .eq(PromptVersionEntity::getTemplateId, templateId)
                 .eq(PromptVersionEntity::getTenantId, ctx.tenantId()));
         if (version == null) {
-            throw BusinessException.notFound("目标 Prompt 版本不存在");
+            // 目标 Prompt 版本不存在
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_TARGET_VERSION_NOT_FOUND);
         }
         OffsetDateTime now = OffsetDateTime.now();
         versionMapper.update(new LambdaUpdateWrapper<PromptVersionEntity>()
@@ -306,20 +309,24 @@ public class PromptServiceImpl implements PromptService {
     public PromptRuntimeConfig getPublishedByCode(String code, String tenantId) {
         String safeTenant = requireTenant(tenantId);
         if (code == null || code.isBlank()) {
-            throw BusinessException.badRequest("Prompt 模板编码不能为空");
+            // Prompt 模板编码不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_CODE_REQUIRED);
         }
         PromptTemplateEntity tpl = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getTenantId, safeTenant)
                 .eq(PromptTemplateEntity::getCode, code.trim()));
         if (tpl == null) {
-            throw BusinessException.notFound("Prompt 模板不存在：" + code);
+            // Prompt 模板不存在：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_NOT_FOUND_BY_CODE, code);
         }
         if (tpl.getPublishedVersionId() == null) {
-            throw BusinessException.notFound("Prompt 模板尚未发布可用版本：" + code);
+            // Prompt 模板尚未发布可用版本：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_UNPUBLISHED_BY_CODE, code);
         }
         PromptVersionEntity version = versionMapper.selectById(tpl.getPublishedVersionId());
         if (version == null) {
-            throw BusinessException.notFound("Prompt 已发布版本不存在：" + code);
+            // Prompt 已发布版本不存在：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_PUBLISHED_VERSION_NOT_FOUND, code);
         }
         return toRuntimeConfig(tpl, version);
     }
@@ -329,17 +336,20 @@ public class PromptServiceImpl implements PromptService {
     public PromptRuntimeConfig getByVersionId(UUID versionId, String tenantId) {
         String safeTenant = requireTenant(tenantId);
         if (versionId == null) {
-            throw BusinessException.badRequest("Prompt 版本 ID 不能为空");
+            // Prompt 版本 ID 不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_VERSION_ID_REQUIRED);
         }
         PromptVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<PromptVersionEntity>()
                 .eq(PromptVersionEntity::getId, versionId)
                 .eq(PromptVersionEntity::getTenantId, safeTenant));
         if (version == null) {
-            throw BusinessException.notFound("Prompt 版本不存在");
+            // Prompt 版本不存在
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_VERSION_NOT_FOUND);
         }
         PromptTemplateEntity tpl = templateMapper.selectById(version.getTemplateId());
         if (tpl == null) {
-            throw BusinessException.notFound("所属 Prompt 模板不存在");
+            // 所属 Prompt 模板不存在
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_OWNER_TEMPLATE_NOT_FOUND);
         }
         return toRuntimeConfig(tpl, version);
     }
@@ -348,7 +358,8 @@ public class PromptServiceImpl implements PromptService {
     @Override
     public PromptRenderResult render(PromptRenderRequest request) {
         if (request == null) {
-            throw BusinessException.badRequest("渲染请求不能为空");
+            // 渲染请求不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_RENDER_REQUEST_REQUIRED);
         }
         PromptRuntimeConfig cfg = request.versionId() != null
                 ? getByVersionId(request.versionId(), request.tenantId())
@@ -410,7 +421,8 @@ public class PromptServiceImpl implements PromptService {
     /** 校验并返回规范化租户标识。 */
     private String requireTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
+            // 租户标识不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.TENANT_ID_REQUIRED);
         }
         return tenantId.trim();
     }
@@ -468,10 +480,12 @@ public class PromptServiceImpl implements PromptService {
     /** 校验模板创建/编辑入参。 */
     private void validateTemplateCommand(SaveTemplateCommand cmd) {
         if (cmd == null || cmd.code() == null || cmd.code().isBlank()) {
-            throw BusinessException.badRequest("模板编码不能为空");
+            // 模板编码不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_TEMPLATE_CODE_REQUIRED);
         }
         if (cmd.name() == null || cmd.name().isBlank()) {
-            throw BusinessException.badRequest("模板名称不能为空");
+            // 模板名称不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_TEMPLATE_NAME_REQUIRED);
         }
     }
 
@@ -481,7 +495,8 @@ public class PromptServiceImpl implements PromptService {
                 .eq(PromptTemplateEntity::getId, templateId)
                 .eq(PromptTemplateEntity::getTenantId, tenantId));
         if (entity == null) {
-            throw BusinessException.notFound("Prompt 模板不存在或无权操作");
+            // Prompt 模板不存在或无权操作
+            throw BusinessException.of(PlatformAdminErrorCode.PROMPT_TEMPLATE_NOT_FOUND);
         }
         DataScopeValidator.assertCanAccess(entity.getOrgId(), entity.getCreatedBy());
         return entity;

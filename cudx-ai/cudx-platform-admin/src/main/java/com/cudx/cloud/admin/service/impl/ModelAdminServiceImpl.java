@@ -11,6 +11,7 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.SafeRestClientFactory;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
@@ -319,7 +320,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .eq(ModelDefinitionEntity::getId, modelId)
                 .eq(ModelDefinitionEntity::getTenantId, tenantId));
         if (deleted == 0) {
-            throw BusinessException.notFound("模型定义不存在或无权操作");
+            // 模型定义不存在或无权操作
+            throw BusinessException.of(PlatformAdminErrorCode.MODEL_NOT_FOUND_OR_FORBIDDEN);
         }
     }
 
@@ -337,7 +339,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .eq(ModelProviderEntity::getTenantId, tenantId)
                 .eq(ModelProviderEntity::getProviderType, ModelProviderType.OLLAMA.name()));
         if (provider == null || provider.getBaseUrl() == null || provider.getBaseUrl().isBlank()) {
-            throw BusinessException.notFound("未找到当前租户下对应的本地模型供应商");
+            // 未找到当前租户下对应的本地模型供应商
+            throw BusinessException.of(PlatformAdminErrorCode.LOCAL_PROVIDER_NOT_FOUND);
         }
         String baseUrl = provider.getBaseUrl().trim();
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
@@ -401,7 +404,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         String tenantId = requireTenantId();
         ModelProviderEntity provider = requireProvider(providerId, tenantId);
         if (provider.getBaseUrl() == null || provider.getBaseUrl().isBlank()) {
-            throw BusinessException.badRequest("模型供应商未配置服务地址");
+            // 模型供应商未配置服务地址
+            throw BusinessException.of(PlatformAdminErrorCode.PROVIDER_BASE_URL_MISSING);
         }
         String baseUrl = provider.getBaseUrl().trim();
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
@@ -419,7 +423,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         } catch (Exception ex) {
             log.warn("拉取模型供应商远程模型列表失败: providerId={}, url={}, reason={}",
                     providerId, endpointUrl, ex.getMessage());
-            throw BusinessException.badRequest("拉取远程模型列表失败：" + ex.getMessage());
+            // 拉取远程模型列表失败：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.REMOTE_MODEL_LIST_FETCH_FAILED, ex.getMessage());
         }
 
         Set<String> existingNames = definitionMapper.selectList(new LambdaQueryWrapper<ModelDefinitionEntity>()
@@ -455,7 +460,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         String tenantId = requireTenantId();
         requireProvider(providerId, tenantId);
         if (models == null || models.isEmpty()) {
-            throw BusinessException.badRequest("请至少勾选一个要导入的模型");
+            // 请至少勾选一个要导入的模型
+            throw BusinessException.of(PlatformAdminErrorCode.IMPORT_MODEL_REQUIRED);
         }
         Set<String> existingNames = definitionMapper.selectList(new LambdaQueryWrapper<ModelDefinitionEntity>()
                         .select(ModelDefinitionEntity::getModelName)
@@ -504,7 +510,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     @Override
     public ModelRuntimeConfig resolveRuntimeConfig(UUID modelDefinitionId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
+            // 租户标识不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.TENANT_ID_REQUIRED);
         }
         String normalizedTenant = tenantId.trim();
         List<Map<String, Object>> rows = modelDefinitionId != null
@@ -522,13 +529,15 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     @Override
     public ModelRuntimeConfig resolveDefaultRuntimeConfigByType(ModelType modelType, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw BusinessException.badRequest("租户标识不能为空");
+            // 租户标识不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.TENANT_ID_REQUIRED);
         }
         ModelType targetType = modelType != null ? modelType : ModelType.CHAT;
         String normalizedTenant = tenantId.trim();
         List<Map<String, Object>> rows = definitionMapper.selectDefaultRuntimeConfigByType(normalizedTenant, targetType.name());
         if (rows == null || rows.isEmpty()) {
-            throw BusinessException.notFound("未找到当前租户下已启用的 " + targetType.name() + " 模型");
+            // 未找到当前租户下已启用的 {0} 模型
+            throw BusinessException.of(PlatformAdminErrorCode.ENABLED_MODEL_NOT_FOUND_BY_TYPE, targetType.name());
         }
         return toRuntimeConfig(rows.getFirst());
     }
@@ -586,10 +595,12 @@ public class ModelAdminServiceImpl implements ModelAdminService {
      */
     private void validateProviderCommand(SaveProviderCommand cmd) {
         if (cmd == null || cmd.name() == null || cmd.name().isBlank()) {
-            throw BusinessException.badRequest("供应商名称不能为空");
+            // 供应商名称不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROVIDER_NAME_REQUIRED);
         }
         if (cmd.baseUrl() == null || cmd.baseUrl().isBlank()) {
-            throw BusinessException.badRequest("服务基础地址不能为空");
+            // 服务基础地址不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.PROVIDER_BASE_URL_REQUIRED);
         }
         UrlSafetyValidator.validateControlledEndpointUrl(cmd.baseUrl());
         normalizeHealthCheckPath(cmd.healthCheckPath());
@@ -605,7 +616,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         String trimmed = rawPath.trim();
         if (trimmed.contains("://") || trimmed.startsWith("//") || trimmed.contains("..")
                 || trimmed.contains(" ") || trimmed.contains("\r") || trimmed.contains("\n")) {
-            throw BusinessException.badRequest("自定义探活路径必须为合法相对路径，例如 /health 或 /v1/models");
+            // 自定义探活路径必须为合法相对路径，例如 /health 或 /v1/models
+            throw BusinessException.of(PlatformAdminErrorCode.PROVIDER_HEALTH_PATH_INVALID);
         }
         return trimmed.startsWith("/") ? trimmed : "/" + trimmed;
     }
@@ -664,7 +676,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId));
         if (entity == null) {
-            throw BusinessException.notFound("模型供应商不存在或无权操作");
+            // 模型供应商不存在或无权操作
+            throw BusinessException.of(PlatformAdminErrorCode.PROVIDER_NOT_FOUND_OR_FORBIDDEN);
         }
         return entity;
     }
@@ -677,7 +690,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .eq(ModelDefinitionEntity::getId, modelId)
                 .eq(ModelDefinitionEntity::getTenantId, tenantId));
         if (entity == null) {
-            throw BusinessException.notFound("模型定义不存在或无权操作");
+            // 模型定义不存在或无权操作
+            throw BusinessException.of(PlatformAdminErrorCode.MODEL_NOT_FOUND_OR_FORBIDDEN);
         }
         return entity;
     }

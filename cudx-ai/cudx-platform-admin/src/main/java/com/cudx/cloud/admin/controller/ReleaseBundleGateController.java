@@ -4,6 +4,7 @@ import com.cudx.cloud.admin.entity.EvalRunEntity;
 import com.cudx.cloud.admin.entity.ReleaseCandidateBundleEntity;
 import com.cudx.cloud.admin.service.impl.ReleaseBundleGateService;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
@@ -114,7 +115,8 @@ public class ReleaseBundleGateController {
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated()) {
-            throw new BusinessException(401, "未登录或会话已过期");
+            // 未登录或会话已过期
+            throw BusinessException.of(PlatformAdminErrorCode.SESSION_EXPIRED);
         }
         return user;
     }

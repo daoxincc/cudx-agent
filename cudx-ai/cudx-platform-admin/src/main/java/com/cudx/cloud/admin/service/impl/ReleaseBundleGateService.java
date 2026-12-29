@@ -22,6 +22,7 @@ import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
 import com.cudx.cloud.api.workflow.client.WorkflowInternalClient;
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
@@ -341,11 +342,13 @@ public class ReleaseBundleGateService {
                         .eq(ModelDefinitionEntity::getTenantId, tenantId)
                         .eq(ModelDefinitionEntity::getId, modelDefinitionId));
         if (model == null) {
-            throw BusinessException.notFound("模型定义不存在");
+            // 模型定义不存在
+            throw BusinessException.of(PlatformAdminErrorCode.MODEL_NOT_FOUND);
         }
         ModelProviderEntity provider = modelProviderMapper.selectById(model.getProviderId());
         if (provider == null) {
-            throw BusinessException.notFound("模型所属供应商不存在");
+            // 模型所属供应商不存在
+            throw BusinessException.of(PlatformAdminErrorCode.MODEL_PROVIDER_NOT_FOUND);
         }
         String configDigest = computeModelAndProviderDigest(model, provider);
         int rev = model.getConfigRevision() != null ? model.getConfigRevision() : 1;
@@ -401,7 +404,8 @@ public class ReleaseBundleGateService {
                         .eq(ModelConfigSnapshotEntity::getId, snapshotId)
                         .eq(ModelConfigSnapshotEntity::getTenantId, tenantId));
         if (snap == null) {
-            throw BusinessException.notFound("模型配置快照不存在");
+            // 模型配置快照不存在
+            throw BusinessException.of(PlatformAdminErrorCode.MODEL_SNAPSHOT_NOT_FOUND);
         }
         return new ModelConfigSnapshotSummaryVO(
                 snap.getId(),
@@ -437,7 +441,8 @@ public class ReleaseBundleGateService {
                         .eq(ModelConfigSnapshotEntity::getId, snapshotId)
                         .eq(ModelConfigSnapshotEntity::getTenantId, tenantId));
         if (snap == null) {
-            throw BusinessException.notFound("模型配置快照不存在");
+            // 模型配置快照不存在
+            throw BusinessException.of(PlatformAdminErrorCode.MODEL_SNAPSHOT_NOT_FOUND);
         }
         String plainApiKey = SecretCryptoUtil.decrypt(snap.getApiKeyEnc(), secretMasterKey);
         return new ModelRuntimeConfig(
@@ -464,20 +469,24 @@ public class ReleaseBundleGateService {
     @Transactional(rollbackFor = Exception.class)
     public ReleaseCandidateBundleEntity createCandidateBundle(CreateBundleCommand cmd, String operator) {
         if (cmd == null || cmd.pilotCode() == null || cmd.pilotCode().isBlank()) {
-            throw BusinessException.badRequest("试点编码 pilotCode 不能为空");
+            // 试点编码 pilotCode 不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_PILOT_CODE_REQUIRED);
         }
         String tenantId = cmd.tenantId() != null && !cmd.tenantId().isBlank() ? cmd.tenantId().trim() : "default";
         String pilotCode = cmd.pilotCode().trim();
         // P0：所有通过发布门禁创建的候选发布包（不以 pilot_ 前缀豁免，彻底消除与工作流侧受控动作判定的双轨漂移）
         // 一律强制冻结完整不可变版本指针，禁止创建缺少 Agent 版本、工作流版本或模型定义的残缺包
         if (cmd.agentAppId() == null || cmd.agentAppVersionId() == null) {
-            throw BusinessException.badRequest("候选发布包必须同时冻结 agentAppId 与 agentAppVersionId");
+            // 候选发布包必须同时冻结 agentAppId 与 agentAppVersionId
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_AGENT_FROZEN_REQUIRED);
         }
         if (cmd.workflowDefinitionId() == null || cmd.workflowVersion() == null || cmd.workflowVersion() <= 0) {
-            throw BusinessException.badRequest("候选发布包必须同时冻结 workflowDefinitionId 与有效 workflowVersion");
+            // 候选发布包必须同时冻结 workflowDefinitionId 与有效 workflowVersion
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_WORKFLOW_FROZEN_REQUIRED);
         }
         if (cmd.modelDefinitionId() == null) {
-            throw BusinessException.badRequest("候选发布包必须指定 modelDefinitionId 以冻结不可变模型快照");
+            // 候选发布包必须指定 modelDefinitionId 以冻结不可变模型快照
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MODEL_REQUIRED);
         }
         ModelConfigSnapshotEntity modelSnap = freezeModelSnapshot(tenantId, cmd.modelDefinitionId());
 
@@ -618,7 +627,8 @@ public class ReleaseBundleGateService {
         for (EvalCaseInput c : requested) {
             if (c == null || c.promptInput() == null || c.promptInput().isBlank()
                     || c.expectedKeyword() == null || c.expectedKeyword().isBlank()) {
-                throw BusinessException.badRequest("评测用例缺少输入内容或期望断言关键词（expectedKeyword），禁止空断言通过门禁");
+                // 评测用例缺少输入内容或期望断言关键词（expectedKeyword），禁止空断言通过门禁
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_CASE_FIELDS_REQUIRED);
             }
         }
         List<ResolvedEvalCase> combined = new ArrayList<>();
@@ -639,8 +649,9 @@ public class ReleaseBundleGateService {
             }
         }
         if (combined.size() < MIN_GATE_CASES) {
-            throw BusinessException.badRequest(
-                    "评测门禁至少需要 " + MIN_GATE_CASES + " 条有效用例（当前仅 " + combined.size() + " 条），禁止单条简单用例通过门禁");
+            // 评测门禁至少需要 {0} 条有效用例（当前仅 {1} 条），禁止单条简单用例通过门禁
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_MIN_CASES_REQUIRED,
+                    MIN_GATE_CASES, combined.size());
         }
         return combined;
     }
@@ -664,16 +675,16 @@ public class ReleaseBundleGateService {
                     bundle.getWorkflowDefinitionId(), bundle.getWorkflowVersion(), bundle.getTenantId());
             if (resp == null || resp.code() != 0 || resp.data() == null) {
                 String msg = resp != null && resp.message() != null ? resp.message() : "返回为空";
-                throw new BusinessException(409,
-                        "无法加载候选包绑定工作流版本（" + bundle.getWorkflowDefinitionId() + " v"
-                                + bundle.getWorkflowVersion() + "）的 AI 节点契约，按 fail-closed 阻断评测：" + msg);
+                // 无法加载候选包绑定工作流版本（{0} v{1}）的 AI 节点契约，按 fail-closed 阻断评测：{2}
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_LOAD_FAILED,
+                        bundle.getWorkflowDefinitionId(), bundle.getWorkflowVersion(), msg);
             }
             contracts = resp.data();
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new BusinessException(503,
-                    "查询工作流版本 AI 节点契约服务不可用，按 fail-closed 阻断评测：" + ex.getMessage());
+            // 查询工作流版本 AI 节点契约服务不可用，按 fail-closed 阻断评测：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_UNAVAILABLE, ex.getMessage());
         }
         if (contracts.isEmpty()) {
             return cases;
@@ -689,24 +700,22 @@ public class ReleaseBundleGateService {
             boolean hasAgentId = node.agentAppId() != null;
             boolean hasAgentCode = node.agentAppCode() != null && !node.agentAppCode().isBlank();
             if (!hasAgentId && !hasAgentCode) {
-                throw new BusinessException(409,
-                        "工作流节点（" + safe(node.nodeId()) + "）未配置关联的 agentAppId 或 agentAppCode，生产执行将失败，拒绝评测");
+                // 工作流节点（{0}）未配置关联的 agentAppId 或 agentAppCode，生产执行将失败，拒绝评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_NODE_AGENT_UNCONFIGURED, safe(node.nodeId()));
             }
             if (bundle.getAgentAppId() != null && hasAgentId
                     && !bundle.getAgentAppId().equals(node.agentAppId())) {
-                throw new BusinessException(409,
-                        "工作流节点（" + safe(node.nodeId()) + "）配置的 agentAppId=" + node.agentAppId()
-                                + " 与候选发布包冻结的 agentAppId=" + bundle.getAgentAppId()
-                                + " 不一致，拒绝评测以防上线后版本归属校验失败");
+                // 工作流节点（{0}）配置的 agentAppId={1} 与候选发布包冻结的 agentAppId={2} 不一致，拒绝评测以防上线后版本归属校验失败
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_NODE_AGENT_ID_MISMATCH,
+                        safe(node.nodeId()), node.agentAppId(), bundle.getAgentAppId());
             }
             if (frozenAgentConfig != null && frozenAgentConfig.appCode() != null
                     && !frozenAgentConfig.appCode().isBlank()
                     && hasAgentCode
                     && !frozenAgentConfig.appCode().trim().equalsIgnoreCase(node.agentAppCode().trim())) {
-                throw new BusinessException(409,
-                        "工作流节点（" + safe(node.nodeId()) + "）配置的 agentAppCode=" + node.agentAppCode()
-                                + " 与候选发布包冻结的 agentAppCode=" + frozenAgentConfig.appCode()
-                                + " 不一致，拒绝评测");
+                // 工作流节点（{0}）配置的 agentAppCode={1} 与候选发布包冻结的 agentAppCode={2} 不一致，拒绝评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_NODE_AGENT_CODE_MISMATCH,
+                        safe(node.nodeId()), node.agentAppCode(), frozenAgentConfig.appCode());
             }
         }
 
@@ -730,9 +739,9 @@ public class ReleaseBundleGateService {
             if (targetId != null && !targetId.isBlank()) {
                 String trimmedId = targetId.trim();
                 if (!validNodeIds.contains(trimmedId)) {
-                    throw BusinessException.badRequest(
-                            "评测用例（" + safe(resolved.input().caseId()) + "）指定的目标节点 targetNodeId="
-                                    + trimmedId + " 不存在于绑定工作流版本的 AI_AGENT 节点中");
+                    // 评测用例（{0}）指定的目标节点 targetNodeId={1} 不存在于绑定工作流版本的 AI_AGENT 节点中
+                    throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_TARGET_NODE_NOT_FOUND,
+                            safe(resolved.input().caseId()), trimmedId);
                 }
                 nodeSpecificCases.computeIfAbsent(trimmedId, k -> new ArrayList<>()).add(resolved);
             } else {
@@ -762,8 +771,8 @@ public class ReleaseBundleGateService {
                 nodeCases = generalCases;
             }
             if (nodeCases.isEmpty()) {
-                throw BusinessException.badRequest(
-                        "工作流节点（" + safe(node.nodeId()) + "）未分配任何评测用例，禁止跳过节点通过发布门禁");
+                // 工作流节点（{0}）未分配任何评测用例，禁止跳过节点通过发布门禁
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_NODE_NO_EVAL_CASES, safe(node.nodeId()));
             }
 
             boolean nodeRequireJson = node.controlledProposalOnly() || node.outputJson();
@@ -828,17 +837,17 @@ public class ReleaseBundleGateService {
             return;
         }
         if (bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
-            throw new BusinessException(409,
-                    "候选发布包缺少冻结的 agentAppId 或 agentAppVersionId，禁止评测、激活或回退");
+            // 候选发布包缺少冻结的 agentAppId 或 agentAppVersionId，禁止评测、激活或回退
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MISSING_FROZEN_AGENT);
         }
         if (bundle.getWorkflowDefinitionId() == null || bundle.getWorkflowVersion() == null
                 || bundle.getWorkflowVersion() <= 0) {
-            throw new BusinessException(409,
-                    "候选发布包缺少冻结的 workflowDefinitionId 或 workflowVersion，禁止评测、激活或回退");
+            // 候选发布包缺少冻结的 workflowDefinitionId 或 workflowVersion，禁止评测、激活或回退
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MISSING_FROZEN_WORKFLOW);
         }
         if (bundle.getModelSnapshotId() == null) {
-            throw new BusinessException(409,
-                    "候选发布包缺少不可变模型配置快照 modelSnapshotId，禁止评测、激活或回退");
+            // 候选发布包缺少不可变模型配置快照 modelSnapshotId，禁止评测、激活或回退
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MISSING_FROZEN_MODEL_SNAPSHOT);
         }
     }
 
@@ -854,16 +863,17 @@ public class ReleaseBundleGateService {
             AgentAppRuntimeConfig agentCfg = agentAppService.resolveRuntimeConfigByVersion(
                     bundle.getAgentAppId(), bundle.getAgentAppVersionId(), bundle.getTenantId());
             if (agentCfg == null) {
-                throw new BusinessException(409,
-                        "候选包绑定的冻结 Agent 版本（" + bundle.getAgentAppVersionId() + "）不存在，拒绝退回静态 Prompt 执行评测");
+                // 候选包绑定的冻结 Agent 版本（{0}）不存在，拒绝退回静态 Prompt 执行评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_FROZEN_AGENT_VERSION_MISSING,
+                        bundle.getAgentAppVersionId());
             }
             return agentCfg;
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new BusinessException(409,
-                    "无法加载候选包绑定的冻结 Agent 版本（" + bundle.getAgentAppVersionId()
-                            + "），按 fail-closed 阻断评测：" + ex.getMessage());
+            // 无法加载候选包绑定的冻结 Agent 版本（{0}），按 fail-closed 阻断评测：{1}
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_FROZEN_AGENT_VERSION_LOAD_FAILED,
+                    bundle.getAgentAppVersionId(), ex.getMessage());
         }
     }
 
@@ -971,36 +981,40 @@ public class ReleaseBundleGateService {
                 || !Boolean.TRUE.equals(passedEval.getPassed())
                 || !bundle.getId().equals(passedEval.getBundleId())
                 || !bundle.getBundleFingerprint().equals(passedEval.getBundleFingerprint())) {
-            throw new BusinessException(409, "候选发布包未通过匹配的评测门禁，禁止激活生效");
+            // 候选发布包未通过匹配的评测门禁，禁止激活生效
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_GATE_NOT_PASSED);
         }
         verifyEvalRecordAuthenticityAndGateVersion(passedEval);
 
         // 2. 校验历史模型配置快照完整可加载
         ModelConfigSnapshotEntity snapshot = modelSnapshotMapper.selectById(bundle.getModelSnapshotId());
         if (snapshot == null) {
-            throw new BusinessException(409, "候选发布包引用的不可变模型配置快照缺失，禁止激活");
+            // 候选发布包引用的不可变模型配置快照缺失，禁止激活
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MODEL_SNAPSHOT_MISSING);
         }
 
         // 3. 新版本发布时校验模型与供应商配置均未发生原地漂移（防止改完模型或供应商地址/密钥却拿着旧评测发布）
         if (enforceNoDrift && bundle.getModelDefinitionId() != null) {
             ModelDefinitionEntity currentModel = modelDefinitionMapper.selectById(bundle.getModelDefinitionId());
             if (currentModel == null) {
-                throw new BusinessException(409, "关联模型定义已删除，请重新冻结候选包并评测");
+                // 关联模型定义已删除，请重新冻结候选包并评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MODEL_DELETED);
             }
             int currentRev = currentModel.getConfigRevision() != null ? currentModel.getConfigRevision() : 1;
             if (bundle.getModelConfigRevision() == null || currentRev != bundle.getModelConfigRevision()) {
-                throw new BusinessException(409,
-                        "关联模型配置已发生变更（候选包修订=" + bundle.getModelConfigRevision()
-                                + "，当前最新修订=" + currentRev + "），旧评测已失效，请重新冻结候选包并完成评测");
+                // 关联模型配置已发生变更（候选包修订={0}，当前最新修订={1}），旧评测已失效，请重新冻结候选包并完成评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MODEL_REVISION_DRIFT,
+                        bundle.getModelConfigRevision(), currentRev);
             }
             ModelProviderEntity currentProvider = modelProviderMapper.selectById(currentModel.getProviderId());
             if (currentProvider == null) {
-                throw new BusinessException(409, "关联模型供应商已删除，请重新冻结候选包并评测");
+                // 关联模型供应商已删除，请重新冻结候选包并评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_PROVIDER_DELETED);
             }
             String currentDigest = computeModelAndProviderDigest(currentModel, currentProvider);
             if (!currentDigest.equalsIgnoreCase(safe(snapshot.getConfigDigest()))) {
-                throw new BusinessException(409,
-                        "关联模型或供应商配置（地址/密钥/参数）已发生变更，旧评测已失效，请重新冻结候选包并完成评测");
+                // 关联模型或供应商配置（地址/密钥/参数）已发生变更，旧评测已失效，请重新冻结候选包并完成评测
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_PROVIDER_CONFIG_DRIFT);
             }
         }
 
@@ -1046,40 +1060,46 @@ public class ReleaseBundleGateService {
      */
     private void verifyEvalRecordAuthenticityAndGateVersion(EvalRunEntity passedEval) {
         if (passedEval.getDetailJson() == null || passedEval.getDetailJson().isBlank()) {
-            throw new BusinessException(409, "评测记录缺少服务端执行明细，禁止激活或回退");
+            // 评测记录缺少服务端执行明细，禁止激活或回退
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_DETAIL_MISSING);
         }
         try {
             JsonNode root = jsonMapper.readTree(passedEval.getDetailJson());
             if (!root.isArray() || root.isEmpty()) {
-                throw new BusinessException(409, "评测记录明细格式非法，禁止激活或回退");
+                // 评测记录明细格式非法，禁止激活或回退
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_DETAIL_INVALID);
             }
             for (JsonNode item : root) {
                 String source = item.path("evalSource").asText("");
                 if (!"SERVER_EXECUTED".equals(source)) {
-                    throw new BusinessException(409, "仅认可服务端真实模型评测执行器生成的门禁记录，禁止使用自报评测激活发布包");
+                    // 仅认可服务端真实模型评测执行器生成的门禁记录，禁止使用自报评测激活发布包
+                    throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_SOURCE_UNTRUSTED);
                 }
                 String ruleVersion = item.path("gateRuleVersion").asText("");
                 if (!CURRENT_GATE_RULE_VERSION.equals(ruleVersion)) {
-                    throw new BusinessException(409,
-                            "历史评测记录的门禁规则版本已过期（当前=" + ruleVersion + "，要求="
-                                    + CURRENT_GATE_RULE_VERSION + "），请按最新工作流契约重新评测后再激活或回退");
+                    // 历史评测记录的门禁规则版本已过期（当前={0}，要求={1}），请按最新工作流契约重新评测后再激活或回退
+                    throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_GATE_VERSION_EXPIRED,
+                            ruleVersion, CURRENT_GATE_RULE_VERSION);
                 }
             }
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new BusinessException(409, "评测记录明细解析失败，禁止激活或回退：" + ex.getMessage());
+            // 评测记录明细解析失败，禁止激活或回退：{0}
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_DETAIL_PARSE_FAILED, ex.getMessage());
         }
     }
 
     private ReleaseCandidateBundleEntity requireBundleLockedForTenant(UUID bundleId, String tenantId) {
         ReleaseCandidateBundleEntity bundle = bundleMapper.lockByIdForUpdate(bundleId);
         if (bundle == null) {
-            throw BusinessException.notFound("候选发布包不存在");
+            // 候选发布包不存在
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_NOT_FOUND);
         }
         if (tenantId != null && !tenantId.isBlank()
                 && !tenantId.trim().equals(bundle.getTenantId())) {
-            throw BusinessException.forbidden("无权跨租户操作该候选发布包");
+            // 无权跨租户操作该候选发布包
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_CROSS_TENANT_FORBIDDEN);
         }
         return bundle;
     }

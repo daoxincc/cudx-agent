@@ -19,6 +19,7 @@ import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -113,7 +114,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                 .eq(AiTokenQuotaPolicyEntity::getScopeType, req.scopeType().name())
                 .eq(AiTokenQuotaPolicyEntity::getTargetId, targetId));
         if (existing != null && existing > 0) {
-            throw BusinessException.badRequest("该生效维度与目标已存在配额规则，请直接编辑");
+            // 该生效维度与目标已存在配额规则，请直接编辑
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_RULE_EXISTS);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -151,7 +153,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                 .eq(AiTokenQuotaPolicyEntity::getTenantId, tid)
                 .eq(AiTokenQuotaPolicyEntity::getId, id));
         if (existing == null) {
-            throw BusinessException.notFound("配额规则不存在");
+            // 配额规则不存在
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_RULE_NOT_FOUND);
         }
         String targetId = normalizeTargetId(req.scopeType(), req.targetId());
         Long dup = policyMapper.selectCount(new LambdaQueryWrapper<AiTokenQuotaPolicyEntity>()
@@ -160,7 +163,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                 .eq(AiTokenQuotaPolicyEntity::getTargetId, targetId)
                 .ne(AiTokenQuotaPolicyEntity::getId, id));
         if (dup != null && dup > 0) {
-            throw BusinessException.badRequest("目标配额规则已存在冲突，请检查维度与对象");
+            // 目标配额规则已存在冲突，请检查维度与对象
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_RULE_CONFLICT);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -206,7 +210,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                 .set(AiTokenQuotaPolicyEntity::getStatus, normalizedStatus)
                 .set(AiTokenQuotaPolicyEntity::getUpdatedAt, OffsetDateTime.now()));
         if (updated == 0) {
-            throw BusinessException.notFound("配额规则不存在");
+            // 配额规则不存在
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_RULE_NOT_FOUND);
         }
     }
 
@@ -222,7 +227,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                 .eq(AiTokenQuotaPolicyEntity::getTenantId, tid)
                 .eq(AiTokenQuotaPolicyEntity::getId, id));
         if (deleted == 0) {
-            throw BusinessException.notFound("配额规则不存在");
+            // 配额规则不存在
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_RULE_NOT_FOUND);
         }
     }
 
@@ -624,10 +630,12 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
 
     private void validateSaveRequest(QuotaPolicySaveRequest req) {
         if (req == null || req.scopeType() == null) {
-            throw BusinessException.badRequest("配额生效维度不能为空");
+            // 配额生效维度不能为空
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_SCOPE_REQUIRED);
         }
         if (req.scopeType() != QuotaScopeType.TENANT_DEFAULT && !hasText(req.targetId())) {
-            throw BusinessException.badRequest("请选择配额目标对象");
+            // 请选择配额目标对象
+            throw BusinessException.of(PlatformAdminErrorCode.QUOTA_TARGET_REQUIRED);
         }
     }
 
