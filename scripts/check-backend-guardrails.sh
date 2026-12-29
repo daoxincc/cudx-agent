@@ -7,6 +7,7 @@
 #   3. 主源码禁止裸 @Transactional（必须显式声明 rollbackFor）
 #   4. deploy/postgres/init.sql 禁止物理外键（FOREIGN KEY / REFERENCES）
 #   5. controller/internal/*InternalController 路径必须被网关 blocked-internal-paths 覆盖
+#   6. 业务微服务主源码禁止硬编码 BusinessException（必须走 ErrorCode + BusinessException.of）
 # =============================================================================
 set -eu
 
@@ -156,6 +157,21 @@ if [ -f "$GATEWAY_YML" ]; then
   else
     pass "内部 Controller 网关 blocked-internal-paths 全覆盖检查"
   fi
+fi
+
+# 6. 业务微服务主源码禁止硬编码 BusinessException（必须走 ErrorCode + BusinessException.of 保障国际化生效）
+HARDCODED_BIZ_EX_HITS=$(find cudx-platform cudx-ai cudx-biz \
+  -path '*/src/main/java/*.java' \
+  ! -path '*/cudx-platform-api/*' \
+  ! -path '*/cudx-ai-api/*' \
+  ! -path '*/cudx-biz-api/*' \
+  -type f -print0 2>/dev/null \
+  | xargs -0 grep -nE '(new[[:space:]]+BusinessException[[:space:]]*\(|BusinessException\.(badRequest|conflict|notFound|forbidden|unauthorized)[[:space:]]*\()' 2>/dev/null || true)
+if [ -n "$HARDCODED_BIZ_EX_HITS" ]; then
+  fail "检测到业务微服务主源码直接硬编码 BusinessException（会导致国际化失效），请改用模块 *ErrorCode + BusinessException.of(...)："
+  echo "$HARDCODED_BIZ_EX_HITS" >&2
+else
+  pass "业务微服务 BusinessException 国际化 ErrorCode 强约束检查"
 fi
 
 if [ "$FAILED" -ne 0 ]; then
