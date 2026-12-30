@@ -1031,4 +1031,43 @@ class WorkflowListenerAndParticipantTest {
                 () -> dispatcher.retryLog("t1", ambiguousLog.getId()));
         assertEquals("workflow.listener.payload_parse_failed", ambiguousEx.getMessageCode());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void businessWritebackHandler_overwritesPreviousReceiptWhenSameDocumentWrittenTwiceInSameInstance() {
+        Map<String, Object> vars = new LinkedHashMap<>();
+        UUID instId = UUID.randomUUID();
+
+        com.cudx.cloud.workflow.entity.WfControlledActionEntity firstAction = new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
+        firstAction.setId(UUID.randomUUID());
+        firstAction.setInstanceId(instId);
+        firstAction.setActionCode("order.modify");
+        firstAction.setBizObjectId("ORD-SAME-01");
+        firstAction.setBizObjectVersion("v1");
+        firstAction.setExternalReceiptId("RCPT-FIRST");
+        Map<String, Object> firstRecord = com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+                .buildWritebackRecord(firstAction, java.time.OffsetDateTime.now());
+        com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+                .applyWritebackToVariables(vars, firstAction, firstRecord);
+
+        com.cudx.cloud.workflow.entity.WfControlledActionEntity secondAction = new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
+        secondAction.setId(UUID.randomUUID());
+        secondAction.setInstanceId(instId);
+        secondAction.setActionCode("order.modify");
+        secondAction.setBizObjectId("ORD-SAME-01");
+        secondAction.setBizObjectVersion("v2");
+        secondAction.setExternalReceiptId("RCPT-SECOND");
+        Map<String, Object> secondRecord = com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+                .buildWritebackRecord(secondAction, java.time.OffsetDateTime.now());
+        com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+                .applyWritebackToVariables(vars, secondAction, secondRecord);
+
+        assertEquals("RCPT-SECOND", vars.get("lastExternalReceiptId"));
+        assertEquals("CONFIRMED_EFFECTIVE", vars.get("lastBusinessWritebackStatus"));
+        Map<String, Object> writebacks = (Map<String, Object>) vars.get("businessWriteback");
+        Map<String, Object> latestDoc = (Map<String, Object>) writebacks.get("ORD-SAME-01");
+        assertEquals(secondAction.getId().toString(), latestDoc.get("actionId"));
+        assertEquals("RCPT-SECOND", latestDoc.get("externalReceiptId"));
+        assertEquals("v2", latestDoc.get("bizObjectVersion"));
+    }
 }

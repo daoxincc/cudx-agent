@@ -152,7 +152,7 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
     }
 
     /**
-     * 将业务回写摘要按统一契约并入流程实例变量映射。
+     * 将业务回写摘要按统一契约并入流程实例变量映射（覆盖更新为最新回执，供实时回写与重放复用）。
      *
      * @param vars   流程实例变量映射
      * @param action 受控动作记录
@@ -165,10 +165,10 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
     ) {
         String bizObjectId = resolveBizObjectId(action);
         Map<String, Object> writebacks = extractMapStatic(vars.get("businessWriteback"));
-        writebacks.putIfAbsent(bizObjectId, record);
+        writebacks.put(bizObjectId, record);
         vars.put("businessWriteback", writebacks);
-        vars.putIfAbsent("lastExternalReceiptId", safeValue(action.getExternalReceiptId()));
-        vars.putIfAbsent("lastBusinessWritebackStatus", STATUS_CONFIRMED_EFFECTIVE);
+        vars.put("lastExternalReceiptId", safeValue(action.getExternalReceiptId()));
+        vars.put("lastBusinessWritebackStatus", STATUS_CONFIRMED_EFFECTIVE);
     }
 
     private static String resolveBizObjectType(String actionCode) {

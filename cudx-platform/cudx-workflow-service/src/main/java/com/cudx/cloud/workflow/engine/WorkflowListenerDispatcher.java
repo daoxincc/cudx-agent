@@ -1061,7 +1061,9 @@ public class WorkflowListenerDispatcher {
                     : OffsetDateTime.now();
             Map<String, Object> bizWritebackRecord =
                     WorkflowBusinessWritebackHandler.buildWritebackRecord(confirmedAction, writebackAt);
-            WorkflowBusinessWritebackHandler.applyWritebackToVariables(variables, confirmedAction, bizWritebackRecord);
+            if (!hasSameActionWriteback(variables, confirmedAction)) {
+                WorkflowBusinessWritebackHandler.applyWritebackToVariables(variables, confirmedAction, bizWritebackRecord);
+            }
 
             Map<String, Object> nodeOutput = new LinkedHashMap<>();
             Object existing = variables.get(oldLog.getNodeId());
@@ -1098,6 +1100,19 @@ public class WorkflowListenerDispatcher {
             }
         }
         return variables;
+    }
+
+    private boolean hasSameActionWriteback(Map<String, Object> variables, WfControlledActionEntity action) {
+        Object writebacksObj = variables.get("businessWriteback");
+        if (!(writebacksObj instanceof Map<?, ?> writebacks)) {
+            return false;
+        }
+        String bizObjectId = WorkflowBusinessWritebackHandler.resolveBizObjectId(action);
+        Object entryObj = writebacks.get(bizObjectId);
+        if (!(entryObj instanceof Map<?, ?> entry)) {
+            return false;
+        }
+        return Objects.equals(action.getId().toString(), entry.get("actionId"));
     }
 
     private WfControlledActionEntity resolveConfirmedActionForNode(
