@@ -6,6 +6,8 @@ import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerExecMode;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerFailurePolicy;
@@ -23,12 +25,16 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfListenerLogMapper;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.client.ServiceInstance;
@@ -50,8 +56,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -74,6 +83,8 @@ public class WorkflowListenerDispatcher {
     private final ObjectMapper objectMapper;
     private final WfInstanceMapper instanceMapper;
     private final WfDefinitionVersionMapper definitionVersionMapper;
+    private final WfNodeExecutionMapper nodeExecutionMapper;
+    private final WfControlledActionMapper controlledActionMapper;
 
     public WorkflowListenerDispatcher(
             @LoadBalanced RestClient.Builder loadBalancedRestClientBuilder,
@@ -84,7 +95,21 @@ public class WorkflowListenerDispatcher {
             ObjectMapper objectMapper
     ) {
         this(loadBalancedRestClientBuilder, discoveryClient, integrationClient,
-                logMapper, logService, objectMapper, null, null);
+                logMapper, logService, objectMapper, null, null, null, null);
+    }
+
+    public WorkflowListenerDispatcher(
+            @LoadBalanced RestClient.Builder loadBalancedRestClientBuilder,
+            DiscoveryClient discoveryClient,
+            IntegrationClient integrationClient,
+            WfListenerLogMapper logMapper,
+            WorkflowListenerLogService logService,
+            ObjectMapper objectMapper,
+            WfInstanceMapper instanceMapper,
+            WfDefinitionVersionMapper definitionVersionMapper
+    ) {
+        this(loadBalancedRestClientBuilder, discoveryClient, integrationClient,
+                logMapper, logService, objectMapper, instanceMapper, definitionVersionMapper, null, null);
     }
 
     @Autowired
@@ -96,7 +121,9 @@ public class WorkflowListenerDispatcher {
             WorkflowListenerLogService logService,
             ObjectMapper objectMapper,
             WfInstanceMapper instanceMapper,
-            WfDefinitionVersionMapper definitionVersionMapper
+            WfDefinitionVersionMapper definitionVersionMapper,
+            WfNodeExecutionMapper nodeExecutionMapper,
+            WfControlledActionMapper controlledActionMapper
     ) {
         this.loadBalancedRestClientBuilder = loadBalancedRestClientBuilder;
         this.discoveryClient = discoveryClient;
@@ -106,6 +133,8 @@ public class WorkflowListenerDispatcher {
         this.objectMapper = objectMapper;
         this.instanceMapper = instanceMapper;
         this.definitionVersionMapper = definitionVersionMapper;
+        this.nodeExecutionMapper = nodeExecutionMapper;
+        this.controlledActionMapper = controlledActionMapper;
     }
 
     /**
@@ -616,12 +645,28 @@ public class WorkflowListenerDispatcher {
         String tenantId = inst.getTenantId() != null && !inst.getTenantId().isBlank()
                 ? inst.getTenantId()
                 : TenantConstants.DEFAULT_TENANT;
+        return computeDeterministicEventId(
+                new DeterministicEventScope(tenantId, inst.getId(), ctx.node().id(), ctx.executionKey().trim()),
+                ctx.eventType(),
+                spec,
+                specIndex
+        );
+    }
+
+    private record DeterministicEventScope(String tenantId, UUID instanceId, String nodeId, String executionKey) {}
+
+    private String computeDeterministicEventId(
+            DeterministicEventScope scope,
+            WorkflowListenerEventType eventType,
+            ListenerSpec spec,
+            int specIndex
+    ) {
         String seed = String.join("|",
-                tenantId,
-                inst.getId() != null ? inst.getId().toString() : "",
-                ctx.node().id() != null ? ctx.node().id() : "",
-                ctx.executionKey().trim(),
-                ctx.eventType().name(),
+                scope.tenantId(),
+                scope.instanceId() != null ? scope.instanceId().toString() : "",
+                scope.nodeId() != null ? scope.nodeId() : "",
+                scope.executionKey(),
+                eventType.name(),
                 spec.targetType().name(),
                 spec.targetService() != null ? spec.targetService() : "",
                 spec.handlerCode() != null ? spec.handlerCode() : "",
@@ -805,7 +850,8 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 当历史日志的 {@code request_payload} 因旧版截断损坏时，结合 {@code wf_instance}、
-     * {@code wf_definition_version} 快照及截断前缀中的标量字段重建权威 {@link WorkflowListenerEvent}。
+     * {@code wf_definition_version} 快照、{@code wf_node_execution}、{@code wf_controlled_action}
+     * 及截断前缀中的标量字段重建权威 {@link WorkflowListenerEvent}。
      */
     private WorkflowListenerEvent rebuildEventFromInstanceSnapshot(String tenantId, WfListenerLogEntity oldLog) {
         if (instanceMapper == null || oldLog.getInstanceId() == null) {
@@ -821,13 +867,37 @@ public class WorkflowListenerDispatcher {
         }
         Map<String, String> prefixFields = extractScalarPrefixFields(oldLog.getRequestPayload());
         WorkflowGraph.WorkflowNode node = loadNodeFromVersionSnapshot(tenantId, inst, oldLog.getNodeId());
+        WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
+        List<ListenerSpec> allSpecs = (node != null && eventType != null)
+                ? extractListeners(node, eventType)
+                : List.of();
+        List<WfNodeExecutionEntity> nodeExecutions = loadNodeExecutions(tenantId, inst.getId(), oldLog.getNodeId());
+
+        SpecMatchResult specMatch = matchListenerSpecForReplay(
+                new ReplayMatchInput(tenantId, inst, oldLog, allSpecs),
+                nodeExecutions,
+                prefixFields
+        );
+        if (specMatch.ambiguous()) {
+            log.warn("Ambiguous listener spec for truncated log replay: logId={}, eventId={}, nodeId={}",
+                    oldLog.getId(), oldLog.getEventId(), oldLog.getNodeId());
+            return null;
+        }
+
         String nodeType = (node != null && node.type() != null)
                 ? node.type()
                 : prefixFields.getOrDefault("nodeType", "");
         String nodeName = (oldLog.getNodeName() != null && !oldLog.getNodeName().isBlank())
                 ? oldLog.getNodeName()
                 : (node != null && node.label() != null ? node.label() : asString(oldLog.getNodeId()));
-        Map<String, Object> extraParams = findMatchingExtraParams(node, oldLog);
+        Map<String, Object> extraParams = (specMatch.spec() != null && specMatch.spec().extraParams() != null)
+                ? specMatch.spec().extraParams()
+                : Map.of();
+        Map<String, Object> variables = enrichVariablesForReplay(
+                new ReplayMatchInput(tenantId, inst, oldLog, allSpecs),
+                specMatch,
+                nodeExecutions
+        );
 
         return new WorkflowListenerEvent(
                 oldLog.getEventId(),
@@ -846,9 +916,229 @@ public class WorkflowListenerDispatcher {
                 prefixFields.getOrDefault("operatorName", ""),
                 prefixFields.getOrDefault("comment", ""),
                 readJsonMap(inst.getFormData()),
-                readJsonMap(inst.getVariables()),
+                variables,
                 extraParams
         );
+    }
+
+    private record ReplayMatchInput(
+            String tenantId,
+            WfInstanceEntity instance,
+            WfListenerLogEntity oldLog,
+            List<ListenerSpec> allSpecs
+    ) {}
+
+    private record SpecMatchResult(
+            ListenerSpec spec,
+            int specIndex,
+            String executionKey,
+            boolean ambiguous
+    ) {}
+
+    private List<WfNodeExecutionEntity> loadNodeExecutions(String tenantId, UUID instanceId, String nodeId) {
+        if (nodeExecutionMapper == null || instanceId == null || nodeId == null || nodeId.isBlank()) {
+            return List.of();
+        }
+        List<WfNodeExecutionEntity> list = nodeExecutionMapper.selectList(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getTenantId, tenantId)
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .eq(WfNodeExecutionEntity::getNodeId, nodeId)
+                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+        );
+        return list != null ? list : List.of();
+    }
+
+    /**
+     * 通过确定性 {@code eventId} 反向精确匹配节点上的监听器配置及下标 {@code specIndex}，
+     * 避免同节点配置多个同目标接口的监听器时拿错 {@code extraParams}；存在歧义且无法定位时按 fail-closed 拒绝。
+     */
+    private SpecMatchResult matchListenerSpecForReplay(
+            ReplayMatchInput input,
+            List<WfNodeExecutionEntity> nodeExecutions,
+            Map<String, String> prefixFields
+    ) {
+        List<ListenerSpec> allSpecs = input.allSpecs();
+        if (allSpecs.isEmpty()) {
+            return new SpecMatchResult(null, -1, null, false);
+        }
+        WfListenerLogEntity oldLog = input.oldLog();
+        WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
+        if (eventType == null) {
+            return new SpecMatchResult(null, -1, null, false);
+        }
+        WorkflowListenerTargetType targetType = WorkflowListenerTargetType.parseOrDefault(oldLog.getTargetType());
+        String targetService = asString(oldLog.getTargetService());
+        String handlerCode = asString(oldLog.getHandlerCode());
+        String endpointCode = asString(oldLog.getEndpointCode());
+
+        List<Integer> matchingIndices = new ArrayList<>();
+        for (int i = 0; i < allSpecs.size(); i++) {
+            ListenerSpec spec = allSpecs.get(i);
+            if (spec.targetType() == targetType
+                    && targetService.equals(asString(spec.targetService()))
+                    && handlerCode.equals(asString(spec.handlerCode()))
+                    && endpointCode.equals(asString(spec.endpointCode()))) {
+                matchingIndices.add(i);
+            }
+        }
+        if (matchingIndices.isEmpty()) {
+            return new SpecMatchResult(null, -1, null, false);
+        }
+
+        // 1. 优先用候选 executionKey（节点执行 ID / 任务 ID）与 specIndex 反向精确匹配确定性 eventId
+        Set<String> candidateKeys = new LinkedHashSet<>();
+        for (WfNodeExecutionEntity exec : nodeExecutions) {
+            if (exec.getId() != null) {
+                candidateKeys.add(exec.getId().toString());
+            }
+        }
+        String taskId = prefixFields.getOrDefault("taskId", "");
+        if (!taskId.isBlank()) {
+            candidateKeys.add(taskId.trim());
+        }
+        String targetEventId = asString(oldLog.getEventId());
+        if (!targetEventId.isBlank()) {
+            for (String execKey : candidateKeys) {
+                DeterministicEventScope scope = new DeterministicEventScope(
+                        input.tenantId(), input.instance().getId(), oldLog.getNodeId(), execKey);
+                for (int idx : matchingIndices) {
+                    String computed = computeDeterministicEventId(scope, eventType, allSpecs.get(idx), idx);
+                    if (targetEventId.equals(computed)) {
+                        return new SpecMatchResult(allSpecs.get(idx), idx, execKey, false);
+                    }
+                }
+            }
+        }
+
+        // 2. 无法通过确定性 eventId 命中时，仅在唯一匹配或所有匹配项 extraParams 完全一致时放行
+        if (matchingIndices.size() == 1) {
+            int onlyIdx = matchingIndices.getFirst();
+            return new SpecMatchResult(allSpecs.get(onlyIdx), onlyIdx, null, false);
+        }
+        Map<String, Object> firstExtra = allSpecs.get(matchingIndices.getFirst()).extraParams();
+        boolean allIdentical = true;
+        for (int i = 1; i < matchingIndices.size(); i++) {
+            if (!Objects.equals(firstExtra, allSpecs.get(matchingIndices.get(i)).extraParams())) {
+                allIdentical = false;
+                break;
+            }
+        }
+        if (!allIdentical) {
+            return new SpecMatchResult(null, -1, null, true);
+        }
+        int firstIdx = matchingIndices.getFirst();
+        return new SpecMatchResult(allSpecs.get(firstIdx), firstIdx, null, false);
+    }
+
+    /**
+     * 补齐因外层事务回滚尚未落库到 {@code wf_instance.variables} 的节点受控动作回执与前序已成功同步监听器回写变量。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> enrichVariablesForReplay(
+            ReplayMatchInput input,
+            SpecMatchResult specMatch,
+            List<WfNodeExecutionEntity> nodeExecutions
+    ) {
+        Map<String, Object> variables = readJsonMap(input.instance().getVariables());
+        WfListenerLogEntity oldLog = input.oldLog();
+        WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
+
+        // 1. 若为 NODE_COMPLETE，补齐受控动作确认回执（externalReceiptId / writebackStatus / actionId）
+        if (eventType == WorkflowListenerEventType.NODE_COMPLETE && controlledActionMapper != null) {
+            WfControlledActionEntity confirmedAction = resolveConfirmedActionForNode(
+                    input.tenantId(), input.instance().getId(), specMatch.executionKey(), nodeExecutions);
+            if (confirmedAction != null && oldLog.getNodeId() != null && !oldLog.getNodeId().isBlank()) {
+                Map<String, Object> nodeOutput = new LinkedHashMap<>();
+                Object existing = variables.get(oldLog.getNodeId());
+                if (existing instanceof Map<?, ?> existingMap) {
+                    nodeOutput.putAll((Map<String, Object>) existingMap);
+                }
+                nodeOutput.putIfAbsent("actionId", confirmedAction.getId().toString());
+                nodeOutput.putIfAbsent("externalReceiptId",
+                        confirmedAction.getExternalReceiptId() != null ? confirmedAction.getExternalReceiptId() : "");
+                nodeOutput.putIfAbsent("writebackStatus", ControlledActionWritebackStatus.DONE.name());
+                variables.put(oldLog.getNodeId(), nodeOutput);
+            }
+        }
+
+        // 2. 若精确命中了 specIndex > 0，按顺序合并前序已成功同步监听器尚未落库的回写变量
+        if (eventType != null && specMatch.specIndex() > 0
+                && specMatch.executionKey() != null && !specMatch.executionKey().isBlank()) {
+            DeterministicEventScope scope = new DeterministicEventScope(
+                    input.tenantId(), input.instance().getId(), oldLog.getNodeId(), specMatch.executionKey());
+            for (int i = 0; i < specMatch.specIndex(); i++) {
+                ListenerSpec prevSpec = input.allSpecs().get(i);
+                if (prevSpec.execMode() == WorkflowListenerExecMode.ASYNC) {
+                    continue;
+                }
+                String prevEventId = computeDeterministicEventId(scope, eventType, prevSpec, i);
+                WfListenerLogEntity prevLog = findUsableSucceededListenerLog(input.tenantId(), prevEventId);
+                if (prevLog != null) {
+                    Map<String, Object> prevVars = extractResultVariables(prevEventId, prevLog.getResponsePayload());
+                    if (!prevVars.isEmpty()) {
+                        variables.putAll(prevVars);
+                    }
+                }
+            }
+        }
+        return variables;
+    }
+
+    private WfControlledActionEntity resolveConfirmedActionForNode(
+            String tenantId,
+            UUID instanceId,
+            String executionKey,
+            List<WfNodeExecutionEntity> nodeExecutions
+    ) {
+        UUID exactExecId = parseUuidOrNull(executionKey);
+        if (exactExecId != null) {
+            List<WfControlledActionEntity> byExec = controlledActionMapper.selectList(
+                    new LambdaQueryWrapper<WfControlledActionEntity>()
+                            .eq(WfControlledActionEntity::getTenantId, tenantId)
+                            .eq(WfControlledActionEntity::getInstanceId, instanceId)
+                            .eq(WfControlledActionEntity::getNodeExecutionId, exactExecId)
+                            .in(WfControlledActionEntity::getStatus, List.of(
+                                    ControlledActionStatus.CONFIRMED.name(),
+                                    ControlledActionStatus.RECONCILED_CONFIRMED.name()))
+                            .orderByDesc(WfControlledActionEntity::getUpdatedAt)
+            );
+            if (byExec != null && !byExec.isEmpty()) {
+                return byExec.getFirst();
+            }
+        }
+        if (nodeExecutions == null || nodeExecutions.isEmpty()) {
+            return null;
+        }
+        List<UUID> execIds = nodeExecutions.stream()
+                .map(WfNodeExecutionEntity::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (execIds.isEmpty()) {
+            return null;
+        }
+        List<WfControlledActionEntity> byNode = controlledActionMapper.selectList(
+                new LambdaQueryWrapper<WfControlledActionEntity>()
+                        .eq(WfControlledActionEntity::getTenantId, tenantId)
+                        .eq(WfControlledActionEntity::getInstanceId, instanceId)
+                        .in(WfControlledActionEntity::getNodeExecutionId, execIds)
+                        .in(WfControlledActionEntity::getStatus, List.of(
+                                ControlledActionStatus.CONFIRMED.name(),
+                                ControlledActionStatus.RECONCILED_CONFIRMED.name()))
+                        .orderByDesc(WfControlledActionEntity::getUpdatedAt)
+        );
+        return (byNode != null && !byNode.isEmpty()) ? byNode.getFirst() : null;
+    }
+
+    private UUID parseUuidOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     private WorkflowGraph.WorkflowNode loadNodeFromVersionSnapshot(
@@ -877,29 +1167,6 @@ public class WorkflowListenerDispatcher {
                     inst.getDefinitionId(), inst.getVersion(), ex.getMessage());
             return null;
         }
-    }
-
-    private Map<String, Object> findMatchingExtraParams(WorkflowGraph.WorkflowNode node, WfListenerLogEntity oldLog) {
-        if (node == null) {
-            return Map.of();
-        }
-        WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
-        if (eventType == null) {
-            return Map.of();
-        }
-        WorkflowListenerTargetType targetType = WorkflowListenerTargetType.parseOrDefault(oldLog.getTargetType());
-        String targetService = asString(oldLog.getTargetService());
-        String handlerCode = asString(oldLog.getHandlerCode());
-        String endpointCode = asString(oldLog.getEndpointCode());
-        for (ListenerSpec spec : extractListeners(node, eventType)) {
-            if (spec.targetType() == targetType
-                    && targetService.equals(asString(spec.targetService()))
-                    && handlerCode.equals(asString(spec.handlerCode()))
-                    && endpointCode.equals(asString(spec.endpointCode()))) {
-                return spec.extraParams() != null ? spec.extraParams() : Map.of();
-            }
-        }
-        return Map.of();
     }
 
     /**
