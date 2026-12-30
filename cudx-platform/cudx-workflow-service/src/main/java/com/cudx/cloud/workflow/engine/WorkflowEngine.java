@@ -369,6 +369,21 @@ public class WorkflowEngine {
                         return;
                     }
                 } else {
+                    List<WorkflowGraph.WorkflowEdge> nextEdges =
+                            graph.findOutgoingEdges(node.id(), result.branchHandle());
+                    if (nextEdges.isEmpty() && nodeType == WorkflowNodeType.CONDITION) {
+                        String branchHint = result.branchHandle() != null && !result.branchHandle().isBlank()
+                                ? result.branchHandle()
+                                : "默认分支";
+                        String errMsg = "条件节点[" + execution.getNodeName() + "]命中的分支[" + branchHint + "]未连接下游节点";
+                        execution.setStatus(STATUS_FAILED);
+                        execution.setDurationMs(durationMs);
+                        execution.setErrorMessage(errMsg);
+                        execution.setFinishedAt(now);
+                        persistExecutionState(execution, isJoinNode && !reusedExecution);
+                        failInstance(instance, errMsg);
+                        return;
+                    }
                     execution.setStatus(STATUS_COMPLETED);
                     execution.setDurationMs(durationMs);
                     execution.setFinishedAt(now);
@@ -376,16 +391,7 @@ public class WorkflowEngine {
                     listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
                             instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
                             instance.getStarterId(), instance.getStarterName(), "", variables));
-                    List<WorkflowGraph.WorkflowEdge> nextEdges =
-                            graph.findOutgoingEdges(node.id(), result.branchHandle());
                     if (nextEdges.isEmpty()) {
-                        if (nodeType == WorkflowNodeType.CONDITION) {
-                            String branchHint = result.branchHandle() != null && !result.branchHandle().isBlank()
-                                    ? result.branchHandle()
-                                    : "默认分支";
-                            failInstance(instance, "条件节点[" + execution.getNodeName() + "]命中的分支[" + branchHint + "]未连接下游节点");
-                            return;
-                        }
                         if (queue.isEmpty() && waitingNodes.isEmpty()) {
                             completeOrFailIfUnjoined(instance, variables);
                             return;
@@ -485,9 +491,9 @@ public class WorkflowEngine {
             return;
         }
         WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(nodeExecutionId);
-        if (nodeExec == null || STATUS_COMPLETED.equals(nodeExec.getStatus())
-                || STATUS_FAILED.equals(nodeExec.getStatus())) {
-            // 幂等保护：若节点已由先前尝试完成或失败（如续跑已认领后宕机重入），直接跳过
+        if (nodeExec == null || !STATUS_WAITING_ACTION.equals(nodeExec.getStatus())) {
+            // 幂等与驳回/取消保护：仅允许处于 WAITING_ACTION 的挂起节点被受控动作回写续跑，
+            // 若节点已被驳回/失败/终止取消（CANCELLED/RETURNED/EXPIRED）或已完成/失败，直接跳过绝不推进旧分支
             return;
         }
 
@@ -496,7 +502,10 @@ public class WorkflowEngine {
                 ? Math.max(0L, now.toInstant().toEpochMilli() - nodeExec.getStartedAt().toInstant().toEpochMilli())
                 : 0L;
         Set<String> remainingWaiting = readCurrentNodeIds(instance.getCurrentNodeIds());
-        remainingWaiting.remove(nodeExec.getNodeId());
+        if (!remainingWaiting.remove(nodeExec.getNodeId())) {
+            // 实例当前活跃挂起节点已不再包含该动作节点（例如已退回发起人重提），拒绝推进旧分支
+            return;
+        }
         Map<String, Object> variables = readVariables(instance.getVariables());
 
         if (!actionResult.succeeded()) {
@@ -616,11 +625,22 @@ public class WorkflowEngine {
 
     /**
      * 完结前校验是否存在未收敛的并行汇聚节点（WAITING_JOIN）：
-     * 若无任何剩余活跃待办/队列可再触发汇聚，则属于并行汇聚死锁/漏汇，必须收敛为 FAILED 而非错误 COMPLETED。
+     * 若无任何剩余活跃待办/队列可再触发汇聚，则属于并行汇聚死锁/漏汇，必须将未收敛的汇聚节点标记为 FAILED
+     * （确保失败重试入口可定位失败节点）并将实例收敛为 FAILED，而非错误 COMPLETED。
      */
     private void completeOrFailIfUnjoined(WfInstanceEntity instance, Map<String, Object> variables) {
         if (hasActiveWaitingJoinExecution(instance.getId())) {
-            failInstance(instance, "流程存在未收敛的并行汇聚节点（WAITING_JOIN），无法正常完结");
+            String errMsg = "流程存在未收敛的并行汇聚节点（WAITING_JOIN），无法正常完结";
+            OffsetDateTime now = OffsetDateTime.now();
+            nodeExecutionMapper.update(
+                    new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                            .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
+                            .eq(WfNodeExecutionEntity::getStatus, STATUS_WAITING_JOIN)
+                            .set(WfNodeExecutionEntity::getStatus, STATUS_FAILED)
+                            .set(WfNodeExecutionEntity::getErrorMessage, errMsg)
+                            .set(WfNodeExecutionEntity::getFinishedAt, now)
+            );
+            failInstance(instance, errMsg);
             return;
         }
         completeInstance(instance, variables);

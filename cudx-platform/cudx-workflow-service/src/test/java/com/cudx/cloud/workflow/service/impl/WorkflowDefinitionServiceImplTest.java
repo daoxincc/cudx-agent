@@ -243,6 +243,33 @@ class WorkflowDefinitionServiceImplTest {
         when(workflowEngine.parseGraph(any())).thenReturn(unreachableJoinGraph);
         BusinessException joinEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
         assertEquals("workflow.definition.graph_join_incoming_unreachable", joinEx.getMessageCode());
+
+        // 4. 画布存在孤立 END，但 START 连向不存在节点（END 不可达）
+        WorkflowGraph isolatedEndGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "孤立结束", Map.of(), Map.of())
+                ),
+                List.of(new WorkflowGraph.WorkflowEdge("e1", "start_1", "ghost_node", null, ""))
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(isolatedEndGraph);
+        BusinessException isolatedEndEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_end_node_required", isolatedEndEx.getMessageCode());
+
+        // 5. END 可达，但存在另一条出边指向不存在的目标节点
+        WorkflowGraph missingTargetEdgeGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "end_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "start_1", "ghost_node", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(missingTargetEdgeGraph);
+        BusinessException missingTargetEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_edge_target_missing", missingTargetEx.getMessageCode());
     }
 
     private UserContext sampleUser() {

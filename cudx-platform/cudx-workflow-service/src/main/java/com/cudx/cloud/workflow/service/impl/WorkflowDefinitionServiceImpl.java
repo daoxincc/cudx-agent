@@ -315,20 +315,30 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     }
 
     /**
-     * 发布版本前的严格图结构校验：禁止缺少结束节点、断头节点、未接线的条件分支以及存在不可达入边的并行汇聚节点。
+     * 发布版本前的严格图结构校验：禁止缺少可达结束节点、出边指向不存在节点、断头节点、未接线的条件分支以及存在不可达入边的并行汇聚节点。
      */
     private void validateGraphForPublish(String graphJson) {
         WorkflowGraph graph = validateGraph(graphJson);
         WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
 
-        boolean hasEndNode = graph.nodes().stream()
-                .anyMatch(n -> n != null && WorkflowNodeType.END.name().equalsIgnoreCase(n.type()));
-        if (!hasEndNode) {
+        Set<String> validNodeIds = new LinkedHashSet<>();
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (node != null && node.id() != null && !node.id().isBlank()) {
+                validNodeIds.add(node.id());
+            }
+        }
+
+        Set<String> reachable = collectReachableNodeIds(graph, startNode.id(), validNodeIds);
+        boolean hasReachableEndNode = graph.nodes().stream()
+                .anyMatch(n -> n != null
+                        && n.id() != null
+                        && reachable.contains(n.id())
+                        && WorkflowNodeType.END.name().equalsIgnoreCase(n.type()));
+        if (!hasReachableEndNode) {
             // 流程画布必须包含至少一个结束节点（END）
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_END_NODE_REQUIRED);
         }
 
-        Set<String> reachable = collectReachableNodeIds(graph, startNode.id());
         for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
             if (node == null || node.id() == null || !reachable.contains(node.id())) {
                 continue;
@@ -337,14 +347,22 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 continue;
             }
             String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();
+            List<WorkflowGraph.WorkflowEdge> outgoing = graph.findOutgoingEdges(node.id(), null);
+            for (WorkflowGraph.WorkflowEdge edge : outgoing) {
+                if (edge.target() == null || edge.target().isBlank() || !validNodeIds.contains(edge.target())) {
+                    // 流程节点【{0}】的下游连线指向了不存在的目标节点【{1}】
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_EDGE_TARGET_MISSING,
+                            nodeDisplay,
+                            edge.target() != null ? edge.target() : ""
+                    );
+                }
+            }
             if (WorkflowNodeType.CONDITION.name().equalsIgnoreCase(node.type())) {
                 validateConditionNodeBranches(graph, node, nodeDisplay);
-            } else {
-                List<WorkflowGraph.WorkflowEdge> outgoing = graph.findOutgoingEdges(node.id(), null);
-                if (outgoing.isEmpty()) {
-                    // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
-                    throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
-                }
+            } else if (outgoing.isEmpty()) {
+                // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
             }
             if (isAllJoinNode(node)) {
                 validateAllJoinReachability(graph, node, reachable, nodeDisplay);
@@ -408,7 +426,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         }
     }
 
-    private Set<String> collectReachableNodeIds(WorkflowGraph graph, String startNodeId) {
+    private Set<String> collectReachableNodeIds(WorkflowGraph graph, String startNodeId, Set<String> validNodeIds) {
         Set<String> visited = new LinkedHashSet<>();
         Deque<String> queue = new ArrayDeque<>();
         queue.add(startNodeId);
@@ -416,7 +434,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         while (!queue.isEmpty()) {
             String current = queue.poll();
             for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(current, null)) {
-                if (edge.target() != null && visited.add(edge.target())) {
+                if (edge.target() != null && validNodeIds.contains(edge.target()) && visited.add(edge.target())) {
                     queue.add(edge.target());
                 }
             }

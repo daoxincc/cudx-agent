@@ -29,6 +29,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     DEFINITION_GRAPH_START_NODE_REQUIRED(400, "workflow.definition.graph_start_node_required", "流程画布必须包含一个开始节点（START）"),
     DEFINITION_GRAPH_END_NODE_REQUIRED(400, "workflow.definition.graph_end_node_required", "流程画布必须包含至少一个结束节点（END）"),
     DEFINITION_GRAPH_DANGLING_NODE(400, "workflow.definition.graph_dangling_node", "流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点"),
+    DEFINITION_GRAPH_EDGE_TARGET_MISSING(400, "workflow.definition.graph_edge_target_missing", "流程节点【{0}】的下游连线指向了不存在的目标节点【{1}】"),
     DEFINITION_GRAPH_CONDITION_BRANCH_UNCONNECTED(400, "workflow.definition.graph_condition_branch_unconnected", "条件分支节点【{0}】的分支【{1}】未连接下游节点"),
     DEFINITION_GRAPH_JOIN_INCOMING_UNREACHABLE(400, "workflow.definition.graph_join_incoming_unreachable", "并行汇聚节点【{0}】存在不可达的上游分支，无法完成汇聚"),
     DEFINITION_START_NODE_MISSING(400, "workflow.definition.start_node_missing", "流程定义中未找到起始节点"),

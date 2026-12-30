@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -279,6 +280,47 @@ class WorkflowEngineTest {
 
         assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
         assertTrue(instance.getErrorMessage().contains("WAITING_JOIN"));
+        verify(nodeExecutionMapper, atLeastOnce()).update(any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    @DisplayName("并行驳回取消旧分支后，已认领外部动作迟到回写不会把 CANCELLED 节点改成 COMPLETED 或推进下游")
+    void resumeFromControlledAction_ignoresCancelledNodeAfterParallelReturn() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("approve-action", WorkflowNodeType.APPROVAL, "受控动作审批"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "approve-action", null),
+                        edge("e2", "approve-action", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds("[\"start\"]");
+
+        UUID cancelledNodeExecId = UUID.randomUUID();
+        WfNodeExecutionEntity cancelledExec = new WfNodeExecutionEntity();
+        cancelledExec.setId(cancelledNodeExecId);
+        cancelledExec.setInstanceId(instance.getId());
+        cancelledExec.setNodeId("approve-action");
+        cancelledExec.setNodeName("受控动作审批");
+        cancelledExec.setStatus("CANCELLED");
+        when(nodeExecutionMapper.selectById(cancelledNodeExecId)).thenReturn(cancelledExec);
+
+        engine.resumeFromControlledAction(
+                instance,
+                graph,
+                cancelledNodeExecId,
+                new WorkflowEngine.ControlledActionResumeResult(true, "confirmed", Map.of("receiptId", "R-1"))
+        );
+
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        assertEquals("[\"start\"]", instance.getCurrentNodeIds());
+        verify(nodeExecutionMapper, never()).update(any(LambdaUpdateWrapper.class));
+        verify(instanceMapper, never()).updateById(any(WfInstanceEntity.class));
     }
 
     private NodeExecutor stubExecutor(
