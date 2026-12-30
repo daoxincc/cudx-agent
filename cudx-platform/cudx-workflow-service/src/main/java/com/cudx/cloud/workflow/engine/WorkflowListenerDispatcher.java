@@ -165,7 +165,7 @@ public class WorkflowListenerDispatcher {
                 if (hasDeterministicScope) {
                     WfListenerLogEntity succeededLog = findSucceededListenerLog(safeTenant, eventId);
                     if (succeededLog != null) {
-                        Map<String, Object> cachedVars = extractResultVariables(succeededLog.getResponsePayload());
+                        Map<String, Object> cachedVars = extractResultVariables(eventId, succeededLog.getResponsePayload());
                         if (!cachedVars.isEmpty()) {
                             writeBackVariables.putAll(cachedVars);
                             varsSnapshot.putAll(cachedVars);
@@ -353,6 +353,11 @@ public class WorkflowListenerDispatcher {
             // 监听器执行日志不存在
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
+        if ("SUCCESS".equalsIgnoreCase(oldLog.getStatus())
+                || findSucceededListenerLog(safeTenant, oldLog.getEventId()) != null) {
+            // 该监听器日志已执行成功，无需重复重试
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
+        }
         WorkflowListenerEvent event;
         try {
             event = objectMapper.readValue(oldLog.getRequestPayload(), WorkflowListenerEvent.class);
@@ -405,8 +410,9 @@ public class WorkflowListenerDispatcher {
         logEntity.setExecMode(sync ? WorkflowListenerExecMode.SYNC.name() : WorkflowListenerExecMode.ASYNC.name());
         logEntity.setFailurePolicy(spec.failurePolicy().name());
         logEntity.setStatus(result.success() ? "SUCCESS" : "FAILED");
-        logEntity.setRequestPayload(truncate(writeJsonSafe(event), 20000));
-        logEntity.setResponsePayload(truncate(writeJsonSafe(result), 20000));
+        // request_payload / response_payload 在数据库中均为 TEXT 列，保留完整 JSON 避免截断破坏结构导致重试丢失回写变量
+        logEntity.setRequestPayload(writeJsonSafe(event));
+        logEntity.setResponsePayload(writeJsonSafe(result));
         logEntity.setErrorMessage(result.success() ? "" : truncate(result.message(), 2000));
         logEntity.setDurationMs(durationMs);
         logEntity.setRetryCount(0);
@@ -591,9 +597,9 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 从已成功监听器日志的响应载荷中恢复同步回写变量。
+     * 从已成功监听器日志的响应载荷中恢复同步回写变量；若非空载荷损坏无法解析，按 fail-closed 阻断推进，防止静默丢变量。
      */
-    private Map<String, Object> extractResultVariables(String responsePayload) {
+    private Map<String, Object> extractResultVariables(String eventId, String responsePayload) {
         if (responsePayload == null || responsePayload.isBlank()) {
             return Map.of();
         }
@@ -602,10 +608,12 @@ public class WorkflowListenerDispatcher {
             if (cached != null && cached.success() && cached.variables() != null && !cached.variables().isEmpty()) {
                 return cached.variables();
             }
+            return Map.of();
         } catch (Exception ex) {
-            log.debug("Failed to deserialize cached listener result payload: {}", ex.getMessage());
+            log.error("Corrupted response payload for succeeded listener log eventId={}: {}", eventId, ex.getMessage());
+            // 已成功监听器日志（{0}）的响应载荷已损坏，无法安全恢复回写变量
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_RESULT_PAYLOAD_CORRUPTED, eventId);
         }
-        return Map.of();
     }
 
     private record EventDataSnapshot(Map<String, Object> formData, Map<String, Object> variables) {}

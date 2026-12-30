@@ -425,4 +425,112 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("ok-1", writeBack.get("fromFirst"), "跳过第一个监听器时必须恢复其已回写变量");
         assertEquals("ok-2", writeBack.get("fromSecond"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_preservesLargeVariableOnRetryAndFailClosesOnCorruptedLog() {
+        List<WfListenerLogEntity> persistedLogs = new java.util.concurrent.CopyOnWriteArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> params = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(l -> "SUCCESS".equals(l.getStatus()) && params.contains(l.getEventId()))
+                    .toList();
+        });
+
+        String largeValue = "X".repeat(24000);
+        java.util.concurrent.atomic.AtomicInteger firstCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicInteger secondCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            if ("ep-large".equals(req.endpointCode())) {
+                firstCalls.incrementAndGet();
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 8L,
+                        "{}", Map.of("largeVar", largeValue), null
+                ));
+            }
+            if (secondCalls.incrementAndGet() == 1) {
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 500, IntegrationProtocol.REST, 8L,
+                        "", Map.of(), "第二监听器阻断"
+                ));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 8L,
+                    "{}", Map.of("secondOk", true), null
+            ));
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setFormData("{}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_large", "APPROVAL", "大变量节点", Map.of(), Map.of(
+                "listeners", List.of(
+                        Map.of("enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-large", "execMode", "SYNC", "failurePolicy", "BLOCK"),
+                        Map.of("enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-block", "execMode", "SYNC", "failurePolicy", "BLOCK")
+                )
+        ));
+        String executionKey = UUID.randomUUID().toString();
+
+        // 1. 首次执行：24,000 字符大变量必须完整落库不被截断，第二监听器阻断
+        assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                        new LinkedHashMap<>(), executionKey)));
+
+        // 2. 重试：跳过第一监听器，24,000 字符变量完整恢复不丢失
+        Map<String, Object> retryResult = dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                        new LinkedHashMap<>(), executionKey));
+        assertEquals(1, firstCalls.get());
+        assertEquals(largeValue, retryResult.get("largeVar"));
+        assertEquals(true, retryResult.get("secondOk"));
+
+        // 3. 若历史成功日志响应载荷已损坏（如截断的非法 JSON），按 fail-closed 报错而非静默丢变量
+        persistedLogs.getFirst().setResponsePayload("{\"success\":true,\"variables\":{\"largeVar\":\"XXX...(truncated)");
+        BusinessException corruptedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                        new LinkedHashMap<>(), executionKey)));
+        assertEquals("workflow.listener.result_payload_corrupted", corruptedEx.getMessageCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryLog_rejectsAlreadySucceededLogWithoutReinvokingTarget() {
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        UUID logId = UUID.randomUUID();
+        WfListenerLogEntity succeededLog = new WfListenerLogEntity();
+        succeededLog.setId(logId);
+        succeededLog.setTenantId("t1");
+        succeededLog.setEventId("evt-ok-1");
+        succeededLog.setStatus("SUCCESS");
+        succeededLog.setTargetType("INTEGRATION");
+        succeededLog.setEndpointCode("ep-1");
+        succeededLog.setRequestPayload("{\"eventId\":\"evt-ok-1\"}");
+        when(logMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(succeededLog);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> dispatcher.retryLog("t1", logId));
+        assertEquals(409, ex.getCode());
+        assertEquals("workflow.listener.log_already_succeeded", ex.getMessageCode());
+        org.mockito.Mockito.verifyNoInteractions(integrationClient);
+    }
 }
