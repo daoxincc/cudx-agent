@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 工作流审批超时自动处理定时任务处理器。
@@ -48,6 +49,9 @@ public class WorkflowTaskTimeoutJob {
 
     private static final int BATCH_SIZE = 100;
     private static final int MAX_PAGES_PER_RUN = 50;
+
+    private final AtomicReference<UUID> remindCursor = new AtomicReference<>();
+    private final AtomicReference<UUID> overdueCursor = new AtomicReference<>();
 
     private final WfTaskMapper taskMapper;
     private final WfInstanceMapper instanceMapper;
@@ -94,8 +98,10 @@ public class WorkflowTaskTimeoutJob {
         int failed = 0;
         int scannedOverdue = 0;
 
-        // 1. 独立催办扫描（remind_at <= now 且尚未到达硬截止时间 due_at）：按主键 id 稳定游标分页，避免仅扫首页漏任务
-        UUID lastRemindId = null;
+        // 1. 独立催办扫描（remind_at <= now 且尚未到达硬截止时间 due_at）：
+        //    按主键 id 稳定游标分页，若本轮达到页数上限则保留断点游标供下轮接续，防止超量积压时饿死尾部任务
+        UUID lastRemindId = remindCursor.get();
+        boolean remindReachedEnd = false;
         for (int page = 0; page < MAX_PAGES_PER_RUN; page++) {
             LambdaQueryWrapper<WfTaskEntity> remindQuery = new LambdaQueryWrapper<WfTaskEntity>()
                     .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
@@ -109,6 +115,12 @@ public class WorkflowTaskTimeoutJob {
             List<WfTaskEntity> remindTasks = taskMapper.selectPage(
                     new Page<>(1, BATCH_SIZE, false), remindQuery).getRecords();
             if (remindTasks == null || remindTasks.isEmpty()) {
+                if (lastRemindId != null) {
+                    // 断点后已无剩余记录，回卷从头继续本轮扫描
+                    lastRemindId = null;
+                    continue;
+                }
+                remindReachedEnd = true;
                 break;
             }
             for (WfTaskEntity task : remindTasks) {
@@ -129,13 +141,18 @@ public class WorkflowTaskTimeoutJob {
             }
             UUID nextCursor = remindTasks.get(remindTasks.size() - 1).getId();
             if (remindTasks.size() < BATCH_SIZE || nextCursor == null || nextCursor.equals(lastRemindId)) {
+                remindReachedEnd = true;
                 break;
             }
             lastRemindId = nextCursor;
         }
+        remindCursor.set(remindReachedEnd ? null : lastRemindId);
 
-        // 2. 硬截止时间到期扫描（due_at <= now）：按主键 id 稳定游标分页，防止未到提醒间隔的 REMIND 任务占满首页饿死后续任务
-        UUID lastOverdueId = null;
+        // 2. 硬截止时间到期扫描（due_at <= now）：
+        //    按主键 id 稳定游标分页并跨轮次保留断点游标，即使积压超过 5000 条未到提醒间隔的 REMIND 任务，
+        //    后续轮次也会从断点继续推进，绝不饿死排在后面的 AUTO_APPROVE / AUTO_REJECT 任务
+        UUID lastOverdueId = overdueCursor.get();
+        boolean overdueReachedEnd = false;
         for (int page = 0; page < MAX_PAGES_PER_RUN; page++) {
             LambdaQueryWrapper<WfTaskEntity> overdueQuery = new LambdaQueryWrapper<WfTaskEntity>()
                     .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
@@ -148,6 +165,12 @@ public class WorkflowTaskTimeoutJob {
             List<WfTaskEntity> overdueTasks = taskMapper.selectPage(
                     new Page<>(1, BATCH_SIZE, false), overdueQuery).getRecords();
             if (overdueTasks == null || overdueTasks.isEmpty()) {
+                if (lastOverdueId != null) {
+                    // 断点后已无剩余记录，回卷从头继续本轮扫描
+                    lastOverdueId = null;
+                    continue;
+                }
+                overdueReachedEnd = true;
                 break;
             }
             scannedOverdue += overdueTasks.size();
@@ -196,10 +219,12 @@ public class WorkflowTaskTimeoutJob {
             }
             UUID nextCursor = overdueTasks.get(overdueTasks.size() - 1).getId();
             if (overdueTasks.size() < BATCH_SIZE || nextCursor == null || nextCursor.equals(lastOverdueId)) {
+                overdueReachedEnd = true;
                 break;
             }
             lastOverdueId = nextCursor;
         }
+        overdueCursor.set(overdueReachedEnd ? null : lastOverdueId);
 
         String summary = String.format("扫描超时任务 %d 条：催办 %d，自动通过 %d，自动驳回 %d，失败 %d",
                 scannedOverdue, reminded, autoApproved, autoRejected, failed);

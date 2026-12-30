@@ -587,6 +587,16 @@ class WorkflowTaskActionSupportTest {
                 new HandleTaskRequest(TaskHandleAction.APPROVE, "B同意", Map.of()));
         assertEquals(WorkflowTaskStatus.WAITING_TURN.name(), taskA.getStatus());
         verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
+
+        // 校验写回 output_data JSONB 列时显式绑定 PgJsonbStringTypeHandler，避免 PostgreSQL 42804 报错
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<WfNodeExecutionEntity>> wrapperCaptor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(nodeExecutionMapper, atLeastOnce()).update(wrapperCaptor.capture());
+        String sqlSet = wrapperCaptor.getValue().getSqlSet();
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqlSet != null && sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"),
+                "output_data 更新必须指定 PgJsonbStringTypeHandler，实际 sqlSet=" + sqlSet);
     }
 
     private void stubApprovalEnvironment(

@@ -235,6 +235,77 @@ class WorkflowTaskTimeoutJobTest {
         verify(taskActionSupport).expireAndRejectTask(eq(secondPageRejectTask.getId()), anyString());
     }
 
+    @Test
+    void handleTimeoutTasks_resumesFromCursorAcrossRunsWhenBacklogExceeds5000() {
+        List<Page<WfTaskEntity>> pages = new java.util.ArrayList<>();
+        // 第 1 轮：催办为空 + 50 页各 100 条 REMIND（共 5000 条）触达单轮上限
+        Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
+        emptyRemindPage.setRecords(List.of());
+        pages.add(emptyRemindPage);
+        UUID lastIdOf5000 = null;
+        for (int p = 0; p < 50; p++) {
+            List<WfTaskEntity> batch = new java.util.ArrayList<>();
+            for (int i = 0; i < 100; i++) {
+                WfTaskEntity t = overdueTask("node_remind");
+                t.setRemindAt(OffsetDateTime.now().plusHours(12));
+                batch.add(t);
+                lastIdOf5000 = t.getId();
+            }
+            Page<WfTaskEntity> page = new Page<>(1, 100);
+            page.setRecords(batch);
+            pages.add(page);
+        }
+        // 第 2 轮：催办为空 + 从断点游标继续返回第 5001 条 AUTO_APPROVE 任务
+        pages.add(emptyRemindPage);
+        WfTaskEntity task5001 = overdueTask("node_approve");
+        Page<WfTaskEntity> run2OverduePage = new Page<>(1, 100);
+        run2OverduePage.setRecords(List.of(task5001));
+        pages.add(run2OverduePage);
+
+        java.util.concurrent.atomic.AtomicInteger callIdx = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.List<LambdaQueryWrapper<WfTaskEntity>> capturedWrappers = new java.util.ArrayList<>();
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            LambdaQueryWrapper<WfTaskEntity> wrapper = inv.getArgument(1);
+            capturedWrappers.add(wrapper);
+            int idx = callIdx.getAndIncrement();
+            return idx < pages.size() ? pages.get(idx) : emptyRemindPage;
+        });
+
+        UUID defId = UUID.randomUUID();
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        when(instanceMapper.selectById(any())).thenReturn(inst);
+
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(version);
+        when(workflowEngine.parseGraph("{}")).thenReturn(new WorkflowGraph(List.of(
+                new WorkflowGraph.WorkflowNode("node_remind", "APPROVAL", "催办节点", Map.of(), Map.of("timeoutAction", "REMIND")),
+                new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "自动通过节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE"))
+        ), List.of()));
+
+        JobContext ctx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-4");
+        JobResult run1 = job.handleTimeoutTasks(ctx);
+        assertTrue(run1.ok());
+        assertTrue(run1.message().contains("扫描超时任务 5000 条"));
+
+        JobResult run2 = job.handleTimeoutTasks(ctx);
+        assertTrue(run2.ok());
+        assertTrue(run2.message().contains("扫描超时任务 1 条"));
+        assertTrue(run2.message().contains("自动通过 1"));
+        verify(taskActionSupport).autoApproveOverdueTask(any(), eq(task5001.getId()), anyString());
+
+        // 确认第 2 轮 overdue 查询带入了第 5000 条任务 ID 作为游标（索引 52：1 empty + 50 overdue + 1 empty + 1 run2 overdue）
+        LambdaQueryWrapper<WfTaskEntity> run2OverdueQuery = capturedWrappers.get(52);
+        String sqlSegment = run2OverdueQuery.getSqlSegment();
+        assertTrue(run2OverdueQuery.getParamNameValuePairs().containsValue(lastIdOf5000),
+                "sqlSegment=" + sqlSegment + ", params=" + run2OverdueQuery.getParamNameValuePairs()
+                        + ", expectedCursor=" + lastIdOf5000 + ", totalCaptured=" + capturedWrappers.size());
+    }
+
     private WfTaskEntity overdueTask(String nodeId) {
         WfTaskEntity task = new WfTaskEntity();
         task.setId(UUID.randomUUID());

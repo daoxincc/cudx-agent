@@ -25,6 +25,7 @@ import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
@@ -71,6 +72,8 @@ import java.util.UUID;
 public class WorkflowTaskActionSupport {
 
     private static final String ADD_SIGN_LINKS_KEY = "addSignLinks";
+    private static final String JSONB_TYPE_HANDLER_MAPPING =
+            "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
 
     private final WfDefinitionVersionMapper versionMapper;
     private final WfInstanceMapper instanceMapper;
@@ -926,7 +929,7 @@ public class WorkflowTaskActionSupport {
         nodeExecutionMapper.update(
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
-                        .set(WfNodeExecutionEntity::getOutputData, serialized)
+                        .set(WfNodeExecutionEntity::getOutputData, serialized, JSONB_TYPE_HANDLER_MAPPING)
         );
     }
 
@@ -969,7 +972,7 @@ public class WorkflowTaskActionSupport {
         nodeExecutionMapper.update(
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
-                        .set(WfNodeExecutionEntity::getOutputData, serialized)
+                        .set(WfNodeExecutionEntity::getOutputData, serialized, JSONB_TYPE_HANDLER_MAPPING)
         );
     }
 

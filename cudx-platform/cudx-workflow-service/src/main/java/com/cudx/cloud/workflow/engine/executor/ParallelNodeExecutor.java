@@ -14,6 +14,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -123,22 +124,37 @@ public class ParallelNodeExecutor implements NodeExecutor {
             latestBySource.putIfAbsent(exec.getNodeId(), exec);
         }
 
-        int arrivedBranches = 0;
+        // 按入边源节点分组：同一条件节点可能存在多条互斥出口连向同一 JOIN，
+        // 只要该源节点本轮完成且至少有一条指向当前 JOIN 的出口被命中，即视为该上游逻辑分支已到达
+        Map<String, List<WorkflowGraph.WorkflowEdge>> edgesBySource = new LinkedHashMap<>();
         for (WorkflowGraph.WorkflowEdge edge : incomingEdges) {
-            WfNodeExecutionEntity latestSrc = latestBySource.get(edge.source());
+            if (edge != null && edge.source() != null && !edge.source().isBlank()) {
+                edgesBySource.computeIfAbsent(edge.source(), k -> new ArrayList<>()).add(edge);
+            }
+        }
+
+        int arrivedBranches = 0;
+        for (Map.Entry<String, List<WorkflowGraph.WorkflowEdge>> entry : edgesBySource.entrySet()) {
+            WfNodeExecutionEntity latestSrc = latestBySource.get(entry.getKey());
             if (latestSrc == null || !STATUS_COMPLETED.equalsIgnoreCase(latestSrc.getStatus())) {
                 continue;
             }
             if (latestFork != null && !isNotBefore(latestSrc, latestFork)) {
                 continue;
             }
-            if (!isIncomingEdgeTraversed(context.graph(), edge, latestSrc)) {
-                continue;
+            boolean matchedAnyIncomingEdge = false;
+            for (WorkflowGraph.WorkflowEdge edge : entry.getValue()) {
+                if (isIncomingEdgeTraversed(context.graph(), edge, latestSrc)) {
+                    matchedAnyIncomingEdge = true;
+                    break;
+                }
             }
-            arrivedBranches++;
+            if (matchedAnyIncomingEdge) {
+                arrivedBranches++;
+            }
         }
 
-        int requiredBranches = incomingEdges.size();
+        int requiredBranches = edgesBySource.size();
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("mode", MODE_JOIN);
         output.put("joinStrategy", STRATEGY_ALL);
