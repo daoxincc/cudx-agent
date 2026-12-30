@@ -19,7 +19,6 @@ const themeStore = useThemeStore()
 const menuBgColor = computed(() => (themeStore.isDark ? '#091324' : '#0b192e'))
 const menuTextColor = computed(() => (themeStore.isDark ? '#c2d4ea' : '#b9cde6'))
 const menuActiveTextColor = computed(() => '#00d4fa')
-const compactLogoUrl = '/favicon-32x32.png'
 
 function findMenuByPermCode(nodes: MenuTreeNode[], permCode: string): MenuTreeNode | null {
   for (const node of nodes) {
@@ -53,7 +52,7 @@ function handleMenuSelect(index: string) {
   <aside class="sidebar-container" :class="{ 'is-collapsed': collapsed }">
     <div class="sidebar-logo-container" :class="{ 'is-collapsed': collapsed }">
       <img
-        :src="collapsed ? compactLogoUrl : brandLogoUrl"
+        :src="brandLogoUrl"
         alt="CUDX"
         class="sidebar-logo-img"
         :class="{ 'is-collapsed': collapsed }"
@@ -97,14 +96,14 @@ function handleMenuSelect(index: string) {
 }
 
 .sidebar-logo-container {
-  height: 60px;
+  height: 50px;
   background: var(--cudx-sidebar-header-bg);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 14px;
-  padding: 12px 20px;
+  gap: 8px;
+  padding: 0 16px;
   flex-shrink: 0;
   overflow: hidden;
   transition: background-color var(--cudx-transition-fast, 150ms) ease;
@@ -112,29 +111,30 @@ function handleMenuSelect(index: string) {
 
 .sidebar-logo-container.is-collapsed {
   justify-content: center;
-  padding: 12px 0;
+  padding: 0;
 }
 
 .sidebar-logo-img {
-  width: 92px;
-  height: auto;
+  height: 18px;
+  width: auto;
   display: block;
   object-fit: contain;
   flex-shrink: 0;
-  transition: width var(--cudx-transition-fast, 150ms) ease;
+  transition: height var(--cudx-transition-fast, 150ms) ease;
 }
 
 .sidebar-logo-img.is-collapsed {
-  width: 32px;
-  height: 32px;
+  height: 15px;
 }
 
 .sidebar-logo-subtitle {
   color: #e2f1ff;
   font-weight: 500;
-  font-size: 14px;
+  font-size: 13px;
   letter-spacing: 0.04em;
   white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid rgba(185, 205, 230, 0.25);
   line-height: 1;
 }
 
