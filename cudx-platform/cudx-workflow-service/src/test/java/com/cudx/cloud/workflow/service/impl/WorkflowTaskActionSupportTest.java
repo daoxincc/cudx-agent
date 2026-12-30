@@ -413,6 +413,50 @@ class WorkflowTaskActionSupportTest {
         verify(controlledActionMapper, atLeastOnce()).update(any());
     }
 
+    @Test
+    @DisplayName("存在在途 EXECUTING 受控外部动作时，并行驳回返回 409 阻断且不篡改任务与实例状态")
+    void returnTask_blockedWhenInflightControlledActionExists() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfInstanceEntity instance = buildWaitingInstance(task.getInstanceId());
+        WfControlledActionEntity inflight = new WfControlledActionEntity();
+        inflight.setId(UUID.randomUUID());
+        inflight.setInstanceId(instance.getId());
+        inflight.setStatus(ControlledActionStatus.EXECUTING.name());
+
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        when(instanceMapper.selectById(instance.getId())).thenReturn(instance);
+        when(controlledActionMapper.lockAllByInstanceIdForUpdate(instance.getId())).thenReturn(List.of(inflight));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> taskSupport.returnTask(approver, task.getId(), new ReturnTaskRequest("start", "退回")));
+        assertEquals(409, ex.getCode());
+        assertEquals("workflow.task.return_blocked_by_active_action", ex.getMessageCode());
+        verify(taskMapper, never()).update(any());
+    }
+
+    @Test
+    @DisplayName("存在在途 EXECUTING 受控外部动作时，超时任务跳过自动驳回，不覆写实例为 REJECTED")
+    void expireAndRejectTask_skipsWhenInflightControlledActionExists() {
+        WfTaskEntity dueTask = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        dueTask.setDueAt(java.time.OffsetDateTime.now().minusMinutes(5));
+        WfInstanceEntity waitingInstance = buildWaitingInstance(dueTask.getInstanceId());
+        WfControlledActionEntity inflight = new WfControlledActionEntity();
+        inflight.setId(UUID.randomUUID());
+        inflight.setInstanceId(waitingInstance.getId());
+        inflight.setStatus(ControlledActionStatus.EXECUTING.name());
+
+        when(taskMapper.selectById(dueTask.getId())).thenReturn(dueTask);
+        when(instanceMapper.selectById(dueTask.getInstanceId())).thenReturn(waitingInstance);
+        when(controlledActionMapper.lockAllByInstanceIdForUpdate(waitingInstance.getId())).thenReturn(List.of(inflight));
+
+        boolean expired = taskSupport.expireAndRejectTask(dueTask.getId(), "超时");
+
+        assertFalse(expired);
+        verify(instanceMapper, never()).update(any());
+        verify(taskMapper, never()).update(any());
+    }
+
     private void stubApprovalEnvironment(
             WfTaskEntity task,
             WfInstanceEntity instance,

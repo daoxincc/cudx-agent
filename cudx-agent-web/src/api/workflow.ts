@@ -227,6 +227,7 @@ export const workflowApi = {
     definitionId: string
     title?: string
     bizKey?: string
+    requestId?: string
     formData: Record<string, any>
   }) =>
     request<WorkflowInstance>('/api/v1/workflow/instances', {

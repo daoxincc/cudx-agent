@@ -184,6 +184,11 @@ public class WorkflowTaskActionSupport {
             // 对应流程实例当前不在待审批状态
             throw BusinessException.of(WorkflowErrorCode.TASK_INSTANCE_NOT_WAITING_HUMAN);
         }
+        // 严格遵守全局锁序 wf_instance -> wf_controlled_action：若同实例已有在途或已生效外部动作，禁止驳回退回
+        if (hasActiveControlledActionLocked(instance.getId())) {
+            // 当前流程存在执行中或已确认生效的外部受控动作，禁止驳回退回，请先完成核对或人工对账
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_BLOCKED_BY_ACTIVE_ACTION);
+        }
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
@@ -452,6 +457,11 @@ public class WorkflowTaskActionSupport {
             // 对应流程实例当前不在待审批状态
             throw BusinessException.of(WorkflowErrorCode.TASK_INSTANCE_NOT_WAITING_HUMAN);
         }
+        // 严格遵守全局锁序 wf_instance -> wf_controlled_action：若同实例已有在途或已生效外部动作，禁止驳回退回
+        if (hasActiveControlledActionLocked(instance.getId())) {
+            // 当前流程存在执行中或已确认生效的外部受控动作，禁止驳回退回，请先完成核对或人工对账
+            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_BLOCKED_BY_ACTIVE_ACTION);
+        }
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
@@ -552,6 +562,12 @@ public class WorkflowTaskActionSupport {
             );
             return false;
         }
+        // 若同实例已有在途或已确认生效的外部受控动作，禁止超时自动驳回覆写实例状态，避免外部已写入与流程已驳回不一致
+        if (hasActiveControlledActionLocked(task.getInstanceId())) {
+            log.warn("Skip auto-expire task {} for instance {}: active or confirmed controlled action exists",
+                    task.getId(), task.getInstanceId());
+            return false;
+        }
         String safeReason = (reason != null && !reason.isBlank()) ? reason.trim() : "审批超时，系统自动驳回";
         int updated = taskMapper.update(
                 new LambdaUpdateWrapper<WfTaskEntity>()
@@ -629,6 +645,31 @@ public class WorkflowTaskActionSupport {
             );
             trailing.setSequenceOrder(shiftedOrder);
         }
+    }
+
+    /**
+     * 在已持有 {@code wf_instance} 排他锁的前提下，按固定锁序加锁检查同实例是否存在在途或已确认生效的外部受控动作。
+     */
+    private boolean hasActiveControlledActionLocked(UUID instanceId) {
+        if (controlledActionMapper == null || instanceId == null) {
+            return false;
+        }
+        List<WfControlledActionEntity> lockedActions =
+                controlledActionMapper.lockAllByInstanceIdForUpdate(instanceId);
+        if (lockedActions == null || lockedActions.isEmpty()) {
+            return false;
+        }
+        for (WfControlledActionEntity act : lockedActions) {
+            String st = act != null ? act.getStatus() : null;
+            if (ControlledActionStatus.EXECUTING.name().equals(st)
+                    || ControlledActionStatus.ACCEPTED.name().equals(st)
+                    || ControlledActionStatus.CONFIRMED.name().equals(st)
+                    || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)
+                    || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

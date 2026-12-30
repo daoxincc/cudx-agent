@@ -262,6 +262,41 @@ class WorkflowRuntimeAndDetailViewTest {
         WfInstanceEntity retried = runtimeService.retryFailedInstance(user("u1", true), instId);
         assertNotNull(retried);
         verify(workflowEngine).jumpToNode(inst, graph, "n1");
+
+        // 并行分支存在已确认生效（CONFIRMED）外部动作时，禁止回退至上游 FORK 重跑以防重复写入
+        com.cudx.cloud.workflow.mapper.WfControlledActionMapper actionMapper =
+                org.mockito.Mockito.mock(com.cudx.cloud.workflow.mapper.WfControlledActionMapper.class);
+        WorkflowRuntimeServiceImpl runtimeWithActions = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, workflowFormService, objectMapper, detailViewSupport,
+                taskActionSupport, ccSupport, actionMapper, null
+        );
+        WorkflowGraph parallelGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", "APPROVAL", "分支A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("branch_b", "HTTP", "分支B", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "branch_b", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(ver.getGraphJson())).thenReturn(parallelGraph);
+        failedExec.setNodeId("branch_b");
+        com.cudx.cloud.workflow.entity.WfControlledActionEntity confirmedAction =
+                new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
+        confirmedAction.setId(UUID.randomUUID());
+        confirmedAction.setInstanceId(instId);
+        confirmedAction.setStatus(com.cudx.cloud.api.workflow.enums.ControlledActionStatus.CONFIRMED.name());
+        when(actionMapper.lockAllByInstanceIdForUpdate(instId)).thenReturn(List.of(confirmedAction));
+
+        BusinessException retryBlocked = assertThrows(BusinessException.class,
+                () -> runtimeWithActions.retryFailedInstance(user("u1", true), instId));
+        assertEquals(409, retryBlocked.getCode());
+        assertEquals("workflow.instance.retry_blocked_by_confirmed_action", retryBlocked.getMessageCode());
     }
 
     @Test

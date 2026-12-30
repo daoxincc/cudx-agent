@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
@@ -32,8 +32,23 @@ const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const title = ref('')
 const bizKey = ref('')
+const pendingRequestId = ref('')
 const formData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
+
+function generateRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `wf-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+// 业务单号或表单内容被修改后刷新幂等键，避免复用旧 requestId 触发参数摘要冲突；未修改直接重试则复用同一 requestId 去重
+watch([bizKey, () => formData], () => {
+  if (!loading.value && !submitting.value) {
+    pendingRequestId.value = ''
+  }
+}, { deep: true })
 
 const dialogTitle = computed(() =>
   activeDef.value
@@ -70,6 +85,7 @@ async function open(def: WorkflowDefinition) {
   activeDef.value = def
   title.value = ''
   bizKey.value = ''
+  pendingRequestId.value = ''
   visible.value = true
   await loadStartMeta(def)
 }
@@ -87,14 +103,19 @@ async function handleSubmit() {
     ElMessage.warning(t('workflow.start.fixFormErrors'))
     return
   }
+  if (!pendingRequestId.value) {
+    pendingRequestId.value = generateRequestId()
+  }
   submitting.value = true
   try {
     const instance = await workflowApi.startInstance({
       definitionId: activeDef.value.id,
       title: title.value.trim() || undefined,
       bizKey: bizKey.value.trim() || undefined,
+      requestId: pendingRequestId.value,
       formData: { ...formData }
     })
+    pendingRequestId.value = ''
     // 流程「{title}」已发起（当前状态：{status}）
     ElMessage.success(t('workflow.start.startedSuccess', { title: instance.title, status: instance.status }))
     visible.value = false

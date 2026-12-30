@@ -73,6 +73,8 @@ public enum WorkflowErrorCode implements ErrorCode {
     INSTANCE_ACTIVE_CONTROLLED_ACTION_BLOCKS_TERMINATE(409, "workflow.instance.active_controlled_action_blocks_terminate", "当前流程存在执行中或已确认生效的外部受控动作，禁止直接终止，请先完成核对或人工对账"),
     INSTANCE_RETRY_ONLY_FAILED(400, "workflow.instance.retry_only_failed", "仅执行失败（FAILED）状态的流程实例支持重试"),
     INSTANCE_NO_RETRYABLE_NODE(400, "workflow.instance.no_retryable_node", "未找到可重试的失败节点记录"),
+    INSTANCE_RETRY_BLOCKED_BY_INFLIGHT_ACTION(409, "workflow.instance.retry_blocked_by_inflight_action", "当前流程存在执行中或结果待核对的外部受控动作，禁止重试，请先完成核对或人工对账"),
+    INSTANCE_RETRY_BLOCKED_BY_CONFIRMED_ACTION(409, "workflow.instance.retry_blocked_by_confirmed_action", "当前并行分支存在已确认生效的外部受控动作，禁止回退分叉节点重跑以防重复写入"),
     INSTANCE_VIEW_FORBIDDEN(403, "workflow.instance.view_forbidden", "无权查看该流程实例详情"),
 
     // 受控外部动作与对账
@@ -106,6 +108,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     TASK_TRANSFER_TO_SELF_FORBIDDEN(400, "workflow.task.transfer_to_self_forbidden", "不能转办给当前处理人自己"),
     TASK_ADD_SIGN_TARGET_REQUIRED(400, "workflow.task.add_sign_target_required", "请选择被加签人"),
     TASK_RETURN_COMMENT_REQUIRED(400, "workflow.task.return_comment_required", "驳回时请填写驳回意见"),
+    TASK_RETURN_BLOCKED_BY_ACTIVE_ACTION(409, "workflow.task.return_blocked_by_active_action", "当前流程存在执行中或已确认生效的外部受控动作，禁止驳回退回，请先完成核对或人工对账"),
     TASK_NOT_FOUND(404, "workflow.task.not_found", "审批任务不存在"),
     TASK_EXPIRED(409, "workflow.task.expired", "该审批任务已超时失效，禁止继续办理"),
     TASK_NOT_ASSIGNED_APPROVER(403, "workflow.task.not_assigned_approver", "您不是该任务的指定审批人"),

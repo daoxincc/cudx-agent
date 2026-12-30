@@ -206,6 +206,62 @@ class ParallelNodeExecutorTest {
         assertEquals(2, res.output().get("arrivedBranches"));
     }
 
+    @Test
+    @DisplayName("嵌套并行场景：外层分支 A 先于内层 FORK 完成，内层汇聚完成后外层 JOIN(ALL) 仍准确计入 2/2 并放行")
+    void nestedParallel_outerJoinCountsBranchCompletedBeforeInnerFork() {
+        WorkflowGraph nestedGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("outer_fork", WorkflowNodeType.PARALLEL.name(), "外层分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", WorkflowNodeType.APPROVAL.name(), "外层分支A",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_fork", WorkflowNodeType.PARALLEL.name(), "内层分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("inner_b1", WorkflowNodeType.APPROVAL.name(), "内层分支B1",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_b2", WorkflowNodeType.APPROVAL.name(), "内层分支B2",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_join", WorkflowNodeType.PARALLEL.name(), "内层汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL")),
+                        new WorkflowGraph.WorkflowNode("outer_join", WorkflowNodeType.PARALLEL.name(), "外层汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "outer_fork", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "outer_fork", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "outer_fork", "inner_fork", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "inner_fork", "inner_b1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "inner_fork", "inner_b2", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "inner_b1", "inner_join", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e7", "inner_b2", "inner_join", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e8", "branch_a", "outer_join", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e9", "inner_join", "outer_join", null, "")
+                )
+        );
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(2);
+
+        // 外层分支 A 在 t0+20s 先完成，内层 FORK 在 t0+30s 才执行并完成内层汇聚
+        List<WfNodeExecutionEntity> history = List.of(
+                exec(instance.getId(), "inner_join", "COMPLETED", t0.plusSeconds(60)),
+                exec(instance.getId(), "inner_b2", "COMPLETED", t0.plusSeconds(50)),
+                exec(instance.getId(), "inner_b1", "COMPLETED", t0.plusSeconds(40)),
+                exec(instance.getId(), "inner_fork", "COMPLETED", t0.plusSeconds(30)),
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(20)),
+                exec(instance.getId(), "outer_fork", "COMPLETED", t0.plusSeconds(10))
+        );
+        when(nodeExecutionMapper.selectList(any())).thenReturn(history);
+
+        WfNodeExecutionEntity current = exec(instance.getId(), "outer_join", "RUNNING", t0.plusSeconds(61));
+        NodeExecutionResult res = executor.execute(new NodeExecutionContext(
+                instance, nestedGraph, nestedGraph.findNode("outer_join"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.CONTINUE, res.action());
+        assertEquals(2, res.output().get("arrivedBranches"));
+        assertEquals(2, res.output().get("requiredBranches"));
+    }
+
     private WorkflowGraph forkJoinGraph(String joinStrategy) {
         return new WorkflowGraph(
                 List.of(

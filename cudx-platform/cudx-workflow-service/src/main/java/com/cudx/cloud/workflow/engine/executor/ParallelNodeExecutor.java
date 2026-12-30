@@ -66,7 +66,14 @@ public class ParallelNodeExecutor implements NodeExecutor {
 
         UUID instanceId = context.instance().getId();
         String joinNodeId = context.node().id();
-        Set<String> upstreamForkNodeIds = findUpstreamForkNodeIds(context.graph(), joinNodeId);
+        String joinStrategy = asUpper(config.get("joinStrategy"), STRATEGY_ALL);
+        List<WorkflowGraph.WorkflowEdge> incomingEdges = context.graph().findIncomingEdges(joinNodeId);
+        Set<String> requiredSources = incomingEdges.stream()
+                .map(WorkflowGraph.WorkflowEdge::source)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        // 仅选取支配该 JOIN 所有入边分支的共同上游 FORK 作为本轮水位线，避免嵌套并行中的内层 FORK 误排除已完成的兄弟外层分支
+        Set<String> upstreamForkNodeIds = findCommonUpstreamForkNodeIds(context.graph(), requiredSources);
         List<WfNodeExecutionEntity> instanceExecutions = nodeExecutionMapper.selectList(
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
@@ -84,12 +91,6 @@ public class ParallelNodeExecutor implements NodeExecutor {
                 && (latestResetAnchor == null || isStrictlyAfter(latestJoinCompleted, latestResetAnchor))) {
             return NodeExecutionResult.waitJoin(Map.of("mode", MODE_JOIN, "status", JOIN_STATUS_ALREADY_JOINED));
         }
-
-        String joinStrategy = asUpper(config.get("joinStrategy"), STRATEGY_ALL);
-        List<WorkflowGraph.WorkflowEdge> incomingEdges = context.graph().findIncomingEdges(joinNodeId);
-        Set<String> requiredSources = incomingEdges.stream()
-                .map(WorkflowGraph.WorkflowEdge::source)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
 
         if (STRATEGY_ANY.equals(joinStrategy) || requiredSources.size() <= 1) {
             Map<String, Object> output = new LinkedHashMap<>();
@@ -136,15 +137,42 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output);
     }
 
-    private Set<String> findUpstreamForkNodeIds(WorkflowGraph graph, String joinNodeId) {
-        Set<String> forkNodeIds = new LinkedHashSet<>();
-        if (graph == null || joinNodeId == null) {
-            return forkNodeIds;
+    /**
+     * 计算所有入边源节点的共同上游 FORK 集合（各入边上游 FORK 集合的交集），
+     * 防止嵌套并行中某条子分支的内层 FORK 污染外层 JOIN 的轮次水位线。
+     */
+    private Set<String> findCommonUpstreamForkNodeIds(WorkflowGraph graph, Set<String> requiredSources) {
+        if (graph == null || requiredSources == null || requiredSources.isEmpty()) {
+            return Set.of();
         }
+        Set<String> commonForks = null;
+        for (String sourceId : requiredSources) {
+            if (sourceId == null || sourceId.isBlank()) {
+                continue;
+            }
+            Set<String> branchForks = findUpstreamForksForSource(graph, sourceId);
+            if (commonForks == null) {
+                commonForks = new LinkedHashSet<>(branchForks);
+            } else {
+                commonForks.retainAll(branchForks);
+            }
+            if (commonForks.isEmpty()) {
+                return Set.of();
+            }
+        }
+        return commonForks != null ? commonForks : Set.of();
+    }
+
+    private Set<String> findUpstreamForksForSource(WorkflowGraph graph, String startSourceId) {
+        Set<String> forkNodeIds = new LinkedHashSet<>();
         Set<String> visited = new LinkedHashSet<>();
         Deque<String> queue = new ArrayDeque<>();
-        queue.add(joinNodeId);
-        visited.add(joinNodeId);
+        queue.add(startSourceId);
+        visited.add(startSourceId);
+        WorkflowGraph.WorkflowNode startNode = graph.findNode(startSourceId);
+        if (isParallelForkNode(startNode)) {
+            forkNodeIds.add(startSourceId);
+        }
         while (!queue.isEmpty()) {
             String currentId = queue.poll();
             for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(currentId)) {

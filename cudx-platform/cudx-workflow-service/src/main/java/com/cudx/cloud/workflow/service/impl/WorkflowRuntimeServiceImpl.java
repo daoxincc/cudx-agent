@@ -830,8 +830,46 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
         String retryNodeId = resolveRetryStartNodeId(graph, failedExec.getNodeId());
+        boolean rollbackToUpstreamFork = !retryNodeId.equals(failedExec.getNodeId());
+        assertControlledActionsSafeForRetry(instanceId, rollbackToUpstreamFork);
         workflowEngine.jumpToNode(instance, graph, retryNodeId);
         return instanceMapper.selectById(instanceId);
+    }
+
+    /**
+     * 失败重试前按全局锁序检查同实例受控外部动作状态：
+     * <ul>
+     *   <li>若存在在途或结果未明动作（EXECUTING/ACCEPTED/RESULT_UNKNOWN），一律禁止重试；</li>
+     *   <li>若重试需回退至上游 FORK 且同实例已存在确认生效的外部动作，禁止整块重跑以防重复写入。</li>
+     * </ul>
+     */
+    private void assertControlledActionsSafeForRetry(UUID instanceId, boolean rollbackToUpstreamFork) {
+        if (controlledActionMapper == null || instanceId == null) {
+            return;
+        }
+        List<WfControlledActionEntity> lockedActions =
+                controlledActionMapper.lockAllByInstanceIdForUpdate(instanceId);
+        if (lockedActions == null || lockedActions.isEmpty()) {
+            return;
+        }
+        boolean hasConfirmed = false;
+        for (WfControlledActionEntity act : lockedActions) {
+            String st = act != null ? act.getStatus() : null;
+            if (ControlledActionStatus.EXECUTING.name().equals(st)
+                    || ControlledActionStatus.ACCEPTED.name().equals(st)
+                    || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)) {
+                // 当前流程存在执行中或结果待核对的外部受控动作，禁止重试，请先完成核对或人工对账
+                throw BusinessException.of(WorkflowErrorCode.INSTANCE_RETRY_BLOCKED_BY_INFLIGHT_ACTION);
+            }
+            if (ControlledActionStatus.CONFIRMED.name().equals(st)
+                    || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)) {
+                hasConfirmed = true;
+            }
+        }
+        if (rollbackToUpstreamFork && hasConfirmed) {
+            // 当前并行分支存在已确认生效的外部受控动作，禁止回退分叉节点重跑以防重复写入
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_RETRY_BLOCKED_BY_CONFIRMED_ACTION);
+        }
     }
 
     /**
