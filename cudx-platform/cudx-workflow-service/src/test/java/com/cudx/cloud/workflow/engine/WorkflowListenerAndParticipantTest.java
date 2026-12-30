@@ -533,4 +533,57 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("workflow.listener.log_already_succeeded", ex.getMessageCode());
         org.mockito.Mockito.verifyNoInteractions(integrationClient);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_integrationParamsPreventsFormDataFromSpoofingSystemFields() {
+        org.mockito.ArgumentCaptor<com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest> reqCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest.class);
+        when(integrationClient.invoke(reqCaptor.capture())).thenReturn(R.ok(
+                new IntegrationInvokeResponse(UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}", Map.of(), null)
+        ));
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        UUID instId = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("real-tenant");
+        inst.setOrgId(orgId);
+        inst.setBizKey("BIZ-REAL");
+        inst.setFlowCode("FLOW-REAL");
+        inst.setFlowName("真实流程");
+        inst.setFormData("{\"tenantId\":\"evil-tenant\",\"orgId\":\"evil-org\",\"taskId\":\"evil-task\","
+                + "\"nodeType\":\"EVIL\",\"endpointCode\":\"evil-ep\",\"callerModule\":\"EVIL\","
+                + "\"callerRefId\":\"evil-ref\",\"variables\":{\"hack\":true},\"orderAmount\":999}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_1", "APPROVAL", "审批节点", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "TASK_APPROVED", "targetType", "INTEGRATION",
+                        "endpointCode", "real-ep", "execMode", "SYNC", "failurePolicy", "BLOCK"
+                ))
+        ));
+        Map<String, Object> vars = new LinkedHashMap<>();
+        vars.put("receiptId", "RCPT-001");
+
+        dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.TASK_APPROVED, taskId, "u-real", "真实审批人", "同意", vars
+        ));
+
+        Map<String, Object> params = reqCaptor.getValue().params();
+        assertEquals("real-tenant", params.get("tenantId"));
+        assertEquals(orgId.toString(), params.get("orgId"));
+        assertEquals(taskId.toString(), params.get("taskId"));
+        assertEquals("APPROVAL", params.get("nodeType"));
+        assertEquals("real-ep", params.get("endpointCode"));
+        assertEquals("WORKFLOW", params.get("callerModule"));
+        assertEquals(instId.toString(), params.get("callerRefId"));
+        assertEquals("RCPT-001", ((Map<String, Object>) params.get("variables")).get("receiptId"));
+        assertEquals(999, params.get("orderAmount"));
+    }
 }

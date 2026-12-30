@@ -471,11 +471,19 @@ public class WorkflowListenerDispatcher {
             Map<String, Object> params = new LinkedHashMap<>();
             if (event.formData() != null) {
                 params.putAll(event.formData());
-                params.put("formData", event.formData());
             }
             if (event.extraParams() != null) {
                 params.putAll(event.extraParams());
             }
+            // 最后写入全部系统权威字段与命名空间，严禁用户表单（formData）或静态扩展参数覆盖/伪造系统语义键
+            String normalizedEndpoint = spec.endpointCode().trim();
+            params.put("formData", event.formData() != null ? event.formData() : Map.of());
+            params.put("variables", event.variables() != null ? event.variables() : Map.of());
+            params.put("tenantId", event.tenantId());
+            params.put("orgId", event.orgId());
+            params.put("endpointCode", normalizedEndpoint);
+            params.put("callerModule", IntegrationCallerModule.WORKFLOW.name());
+            params.put("callerRefId", event.instanceId());
             params.put("eventId", event.eventId());
             params.put("eventType", event.eventType());
             params.put("instanceId", event.instanceId());
@@ -484,13 +492,15 @@ public class WorkflowListenerDispatcher {
             params.put("flowName", event.flowName());
             params.put("nodeId", event.nodeId());
             params.put("nodeName", event.nodeName());
+            params.put("nodeType", event.nodeType());
+            params.put("taskId", event.taskId());
             params.put("operatorId", event.operatorId());
             params.put("operatorName", event.operatorName());
             params.put("comment", event.comment());
 
             IntegrationInvokeRequest invokeReq = new IntegrationInvokeRequest(
                     event.tenantId(),
-                    spec.endpointCode().trim(),
+                    normalizedEndpoint,
                     IntegrationCallerModule.WORKFLOW.name(),
                     event.instanceId(),
                     params,
