@@ -650,10 +650,22 @@ public class WorkflowControlledActionCoordinator {
             log.warn("Immediate writeback retry failed for action {} (rolled back cleanly), will be retried by recovery job: {}",
                     actionId, ex.getMessage());
         }
+        // 阶段 3：若存在在实例 FAILED 期间已完成本地回写（WRITEBACK_DONE）而被跳过续跑的并行兄弟动作，立即幂等补做续跑
+        for (UUID doneSiblingActionId : plan.resumeDoneSiblingActionIds()) {
+            try {
+                runInNewTx(() -> {
+                    resumeActionIfWritebackDone(doneSiblingActionId);
+                    return null;
+                });
+            } catch (Exception ex) {
+                log.warn("Immediate resume for already-written-back sibling action {} failed: {}",
+                        doneSiblingActionId, ex.getMessage());
+            }
+        }
         return actionMapper.selectById(actionId);
     }
 
-    private record WritebackRetryPlan(UUID outboxId, UUID instanceId) {}
+    private record WritebackRetryPlan(UUID outboxId, UUID instanceId, List<UUID> resumeDoneSiblingActionIds) {}
 
     private WritebackRetryPlan prepareWritebackRetryInTx(UUID actionId, String operator) {
         WfControlledActionEntity pre = actionMapper.selectById(actionId);
@@ -693,6 +705,7 @@ public class WorkflowControlledActionCoordinator {
         //    - 绑定在途/已生效受控动作的兄弟节点：严禁重派二次审批，仅将原节点恢复为 WAITING_ACTION 并纳入 currentNodeIds 等待原动作闭环；
         //    - 无在途外部动作的未完成兄弟节点：安全重新调度派单。
         List<String> redispatchSiblings = List.of();
+        List<UUID> resumeDoneSiblingActionIds = List.of();
         List<String> restoredWaitingActionNodeIds = new java.util.ArrayList<>();
         if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
             WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
@@ -702,6 +715,7 @@ public class WorkflowControlledActionCoordinator {
                     SiblingRecoveryPlan siblingPlan = classifyCancelledParallelSiblings(
                             action.getInstanceId(), action.getId(), nodeExec.getNodeId(), nodeExec.getFinishedAt());
                     redispatchSiblings = siblingPlan.redispatchNodeIds();
+                    resumeDoneSiblingActionIds = siblingPlan.resumeDoneActionIds();
                     for (WfNodeExecutionEntity inflightExec : siblingPlan.restoreWaitingActionExecs()) {
                         nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                                 .eq(WfNodeExecutionEntity::getId, inflightExec.getId())
@@ -781,12 +795,13 @@ public class WorkflowControlledActionCoordinator {
             newEvent.setUpdatedAt(now);
             outboxMapper.insert(newEvent);
         }
-        return new WritebackRetryPlan(outboxId, action.getInstanceId());
+        return new WritebackRetryPlan(outboxId, action.getInstanceId(), resumeDoneSiblingActionIds);
     }
 
     private record SiblingRecoveryPlan(
             List<String> redispatchNodeIds,
-            List<WfNodeExecutionEntity> restoreWaitingActionExecs
+            List<WfNodeExecutionEntity> restoreWaitingActionExecs,
+            List<UUID> resumeDoneActionIds
     ) {}
 
     /**
@@ -804,7 +819,7 @@ public class WorkflowControlledActionCoordinator {
             OffsetDateTime failedAt
     ) {
         if (nodeExecutionMapper == null || instanceId == null) {
-            return new SiblingRecoveryPlan(List.of(), List.of());
+            return new SiblingRecoveryPlan(List.of(), List.of(), List.of());
         }
         List<WfNodeExecutionEntity> execs = nodeExecutionMapper.selectList(
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
@@ -812,7 +827,7 @@ public class WorkflowControlledActionCoordinator {
                         .orderByDesc(WfNodeExecutionEntity::getStartedAt)
         );
         if (execs == null || execs.isEmpty()) {
-            return new SiblingRecoveryPlan(List.of(), List.of());
+            return new SiblingRecoveryPlan(List.of(), List.of(), List.of());
         }
 
         // 按全局锁序已持有 wf_instance 锁，查询同实例其他受控动作状态，防止为在途/已生效动作重派二次审批
@@ -836,6 +851,7 @@ public class WorkflowControlledActionCoordinator {
 
         java.util.LinkedHashSet<String> redispatch = new java.util.LinkedHashSet<>();
         List<WfNodeExecutionEntity> restoreWaiting = new java.util.ArrayList<>();
+        List<UUID> resumeDoneActionIds = new java.util.ArrayList<>();
         java.util.Set<String> seenNodeIds = new java.util.HashSet<>();
         for (WfNodeExecutionEntity exec : execs) {
             if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(actionNodeId)) {
@@ -856,15 +872,19 @@ public class WorkflowControlledActionCoordinator {
             }
             WfControlledActionEntity boundActiveAction = activeActionByNodeExecId.get(exec.getId());
             if (boundActiveAction != null) {
-                // 严禁重派二次审批：若原动作仍在途或尚未回写完成，仅恢复原节点为 WAITING_ACTION 等待其闭环续跑
-                if (!WRITEBACK_DONE.equals(boundActiveAction.getWritebackStatus())) {
-                    restoreWaiting.add(exec);
+                // 严禁重派二次审批：无论原动作仍在途还是已在实例 FAILED 期间提前完成 WRITEBACK_DONE，
+                // 只要原节点仍停在 CANCELLED，一律恢复为 WAITING_ACTION 并纳入 currentNodeIds；
+                // 若其已完成本地回写，还需触发幂等补偿续跑以防 JOIN(ALL) 缺分支。
+                restoreWaiting.add(exec);
+                if (parseStatus(boundActiveAction.getStatus()).isConfirmedEffective()
+                        && WRITEBACK_DONE.equals(boundActiveAction.getWritebackStatus())) {
+                    resumeDoneActionIds.add(boundActiveAction.getId());
                 }
                 continue;
             }
             redispatch.add(exec.getNodeId());
         }
-        return new SiblingRecoveryPlan(List.copyOf(redispatch), restoreWaiting);
+        return new SiblingRecoveryPlan(List.copyOf(redispatch), restoreWaiting, List.copyOf(resumeDoneActionIds));
     }
 
     private WorkflowGraph loadInstanceGraph(WfInstanceEntity instance) {
