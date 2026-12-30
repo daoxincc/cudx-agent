@@ -511,6 +511,81 @@ class WorkflowEngineTest {
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
     }
 
+    @Test
+    @DisplayName("嵌套并行下 A 分支先完成共享审批、B 分支随后经过内层 FORK 再到达时，内层 FORK 不误判整轮重置")
+    void resumeAfterNode_nestedParallelInnerForkDoesNotResetCompletedSharedApproval() {
+        java.util.concurrent.atomic.AtomicInteger sharedInvokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        WorkflowEngine nestedEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> NodeExecutionResult.continueWith(Map.of("mode", "FORK"))),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> {
+                            if ("approve-shared".equals(ctx.node().id())) {
+                                sharedInvokeCount.incrementAndGet();
+                            }
+                            return NodeExecutionResult.waitHuman(Map.of("pending", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph nestedGraph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("outer-fork", WorkflowNodeType.PARALLEL.name(), "外层分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        node("branch-a", WorkflowNodeType.APPROVAL, "外层分支A"),
+                        node("branch-b", WorkflowNodeType.APPROVAL, "外层分支B"),
+                        new WorkflowGraph.WorkflowNode("inner-fork", WorkflowNodeType.PARALLEL.name(), "内层分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        node("approve-shared", WorkflowNodeType.APPROVAL, "共享审批"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "outer-fork", null),
+                        edge("e2", "outer-fork", "branch-a", null),
+                        edge("e3", "outer-fork", "branch-b", null),
+                        edge("e4", "branch-a", "approve-shared", null),
+                        edge("e5", "branch-b", "inner-fork", null),
+                        edge("e6", "inner-fork", "approve-shared", null),
+                        edge("e7", "approve-shared", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds("[\"branch-b\"]");
+
+        java.time.OffsetDateTime t0 = java.time.OffsetDateTime.now().minusMinutes(1);
+        WfNodeExecutionEntity outerForkExec = new WfNodeExecutionEntity();
+        outerForkExec.setId(UUID.randomUUID());
+        outerForkExec.setInstanceId(instance.getId());
+        outerForkExec.setNodeId("outer-fork");
+        outerForkExec.setStatus("COMPLETED");
+        outerForkExec.setStartedAt(t0);
+
+        WfNodeExecutionEntity completedShared = new WfNodeExecutionEntity();
+        completedShared.setId(UUID.randomUUID());
+        completedShared.setInstanceId(instance.getId());
+        completedShared.setNodeId("approve-shared");
+        completedShared.setStatus("COMPLETED");
+        completedShared.setStartedAt(t0.plusSeconds(10));
+
+        WfNodeExecutionEntity innerForkExec = new WfNodeExecutionEntity();
+        innerForkExec.setId(UUID.randomUUID());
+        innerForkExec.setInstanceId(instance.getId());
+        innerForkExec.setNodeId("inner-fork");
+        innerForkExec.setStatus("COMPLETED");
+        innerForkExec.setStartedAt(t0.plusSeconds(20));
+
+        // 按 started_at DESC 返回：inner-fork(t0+20s) 晚于 approve-shared(t0+10s)，但不应触发整轮重置
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(innerForkExec, completedShared, outerForkExec));
+
+        nestedEngine.resumeAfterNode(instance, nestedGraph, "branch-b");
+
+        assertEquals(0, sharedInvokeCount.get());
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

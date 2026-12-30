@@ -775,7 +775,7 @@ public class WorkflowEngine {
         if (latestCompleted == null) {
             return false;
         }
-        Set<String> upstreamForkIds = findUpstreamForkNodeIds(graph, nodeId);
+        Set<String> upstreamForkIds = findCommonUpstreamForkNodeIds(graph, nodeId);
         WfNodeExecutionEntity latestResetAnchor = null;
         for (WfNodeExecutionEntity exec : executions) {
             if (exec == null) {
@@ -793,22 +793,68 @@ public class WorkflowEngine {
         return latestResetAnchor == null || compareExecutionOrder(latestCompleted, latestResetAnchor) > 0;
     }
 
-    private Set<String> findUpstreamForkNodeIds(WorkflowGraph graph, String nodeId) {
-        Set<String> forks = new LinkedHashSet<>();
+    /**
+     * 计算共享审批节点所有入边分支的共同上游 FORK 集合（各入边上游 FORK 集合的交集），
+     * 防止嵌套并行中某条子分支的内层 FORK 被误当作整轮重置水位线。
+     */
+    private Set<String> findCommonUpstreamForkNodeIds(WorkflowGraph graph, String nodeId) {
         if (graph == null || nodeId == null) {
-            return forks;
+            return Set.of();
         }
-        for (String ancestorId : graph.findAncestorNodeIds(nodeId)) {
-            WorkflowGraph.WorkflowNode ancestor = graph.findNode(ancestorId);
-            if (ancestor != null && WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(ancestor.type())) {
-                Object rawMode = ancestor.safeConfig().get("mode");
-                String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
-                if ("FORK".equals(mode)) {
-                    forks.add(ancestorId);
-                }
+        List<WorkflowGraph.WorkflowEdge> incomingEdges = graph.findIncomingEdges(nodeId);
+        if (incomingEdges.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> commonForks = null;
+        for (WorkflowGraph.WorkflowEdge edge : incomingEdges) {
+            if (edge == null || edge.source() == null || edge.source().isBlank()) {
+                continue;
+            }
+            Set<String> branchForks = findUpstreamForksForSource(graph, edge.source());
+            if (commonForks == null) {
+                commonForks = new LinkedHashSet<>(branchForks);
+            } else {
+                commonForks.retainAll(branchForks);
+            }
+            if (commonForks.isEmpty()) {
+                return Set.of();
             }
         }
-        return forks;
+        return commonForks != null ? commonForks : Set.of();
+    }
+
+    private Set<String> findUpstreamForksForSource(WorkflowGraph graph, String startSourceId) {
+        Set<String> forkNodeIds = new LinkedHashSet<>();
+        Set<String> visited = new LinkedHashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(startSourceId);
+        visited.add(startSourceId);
+        if (isParallelForkNode(graph.findNode(startSourceId))) {
+            forkNodeIds.add(startSourceId);
+        }
+        while (!queue.isEmpty()) {
+            String currentId = queue.poll();
+            for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(currentId)) {
+                String sourceId = edge.source();
+                if (sourceId == null || !visited.add(sourceId)) {
+                    continue;
+                }
+                if (isParallelForkNode(graph.findNode(sourceId))) {
+                    forkNodeIds.add(sourceId);
+                }
+                queue.add(sourceId);
+            }
+        }
+        return forkNodeIds;
+    }
+
+    private boolean isParallelForkNode(WorkflowGraph.WorkflowNode node) {
+        if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
+            return false;
+        }
+        Object rawMode = node.safeConfig().get("mode");
+        String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
+        return "FORK".equals(mode);
     }
 
     private int compareExecutionOrder(WfNodeExecutionEntity left, WfNodeExecutionEntity right) {
