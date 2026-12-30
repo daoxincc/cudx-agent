@@ -586,4 +586,129 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("RCPT-001", ((Map<String, Object>) params.get("variables")).get("receiptId"));
         assertEquals(999, params.get("orderAmount"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryLog_acquiresEventExclusiveLockAndRechecksLatestStatusToPreventConcurrentDoubleInvoke() {
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        UUID logId = UUID.randomUUID();
+        WfListenerLogEntity staleFailedLog = new WfListenerLogEntity();
+        staleFailedLog.setId(logId);
+        staleFailedLog.setTenantId("t1");
+        staleFailedLog.setEventId("evt-race-1");
+        staleFailedLog.setStatus("FAILED");
+        staleFailedLog.setTargetType("INTEGRATION");
+        staleFailedLog.setEndpointCode("ep-race");
+        staleFailedLog.setRequestPayload("{\"eventId\":\"evt-race-1\"}");
+
+        WfListenerLogEntity freshSucceededLog = new WfListenerLogEntity();
+        freshSucceededLog.setId(logId);
+        freshSucceededLog.setTenantId("t1");
+        freshSucceededLog.setEventId("evt-race-1");
+        freshSucceededLog.setStatus("SUCCESS");
+        freshSucceededLog.setTargetType("INTEGRATION");
+        freshSucceededLog.setEndpointCode("ep-race");
+        freshSucceededLog.setRequestPayload("{\"eventId\":\"evt-race-1\"}");
+        freshSucceededLog.setResponsePayload("{\"success\":true,\"variables\":{\"k\":\"v\"}}");
+
+        // 模拟拿锁前读到 FAILED，拿到 eventId 排他锁后重读发现自动续跑已提交 SUCCESS
+        when(logMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(staleFailedLog, freshSucceededLog);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> dispatcher.retryLog("t1", logId));
+        assertEquals(409, ex.getCode());
+        assertEquals("workflow.listener.log_already_succeeded", ex.getMessageCode());
+        org.mockito.Mockito.verify(logMapper).lockEventExclusive("t1", "evt-race-1");
+        org.mockito.Mockito.verifyNoInteractions(integrationClient);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryLog_allowsReplayingLegacyTruncatedSuccessLogAndUnblocksAutoResume() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger invokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        String largeValue = "L".repeat(24_000);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            invokeCount.incrementAndGet();
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 10L, "{}",
+                    Map.of("recoveredVar", largeValue), null));
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfListenerLogEntity updated = inv.getArgument(0);
+            persistedLogs.removeIf(e -> e.getId().equals(updated.getId()));
+            persistedLogs.add(updated);
+            return null;
+        }).when(logService).updateInNewTransaction(any(WfListenerLogEntity.class));
+
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> "SUCCESS".equals(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+        when(logMapper.selectOne(any(LambdaQueryWrapper.class))).thenAnswer(inv ->
+                persistedLogs.isEmpty() ? null : persistedLogs.getFirst());
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setFormData("{}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_legacy", "APPROVAL", "旧日志节点", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                        "endpointCode", "ep-legacy", "execMode", "SYNC", "failurePolicy", "BLOCK"
+                ))
+        ));
+        String executionKey = UUID.randomUUID().toString();
+
+        // 1. 先跑一次生成合法 requestPayload，再将其 responsePayload 模拟改为旧版本截断产物
+        dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                new LinkedHashMap<>(), executionKey));
+        assertEquals(1, invokeCount.get());
+        WfListenerLogEntity legacyLog = persistedLogs.getFirst();
+        legacyLog.setResponsePayload("{\"success\":true,\"variables\":{\"recoveredVar\":\"LLL...(truncated)");
+
+        // 2. 自动续跑遇到旧截断 SUCCESS 日志，保持 fail-closed 报错
+        BusinessException corruptedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                        new LinkedHashMap<>(), executionKey)));
+        assertEquals("workflow.listener.result_payload_corrupted", corruptedEx.getMessageCode());
+        assertEquals(1, invokeCount.get());
+
+        // 3. 运维通过手工重试重放该损坏的旧 SUCCESS 日志，应放行并覆写完整 responsePayload
+        WfListenerLogEntity repaired = dispatcher.retryLog("t1", legacyLog.getId());
+        assertEquals("SUCCESS", repaired.getStatus());
+        assertEquals(1, repaired.getRetryCount());
+        assertEquals(2, invokeCount.get());
+
+        // 4. 修复后，自动续跑直接命中完整 SUCCESS 日志恢复变量且不再重复调用外部接口
+        Map<String, Object> resumedVars = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                new LinkedHashMap<>(), executionKey));
+        assertEquals(largeValue, resumedVars.get("recoveredVar"));
+        assertEquals(2, invokeCount.get());
+
+        // 5. 修复后的完好 SUCCESS 日志再次手工重试应被 409 拦截
+        BusinessException alreadyOk = assertThrows(BusinessException.class,
+                () -> dispatcher.retryLog("t1", legacyLog.getId()));
+        assertEquals(409, alreadyOk.getCode());
+        assertEquals("workflow.listener.log_already_succeeded", alreadyOk.getMessageCode());
+        assertEquals(2, invokeCount.get());
+    }
 }

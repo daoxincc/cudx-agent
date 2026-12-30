@@ -33,6 +33,7 @@ import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
@@ -161,9 +162,11 @@ public class WorkflowListenerDispatcher {
                 WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
                 dispatchAsyncAfterCommit(spec, event);
             } else {
-                // 若具备确定性执行作用域且同 (tenantId, eventId) 已有独立事务落库的 SUCCESS 审计记录，
+                // 若具备确定性执行作用域，先按 (tenantId, eventId) 获取事务级排他锁串行化自动续跑与手工重试；
+                // 若同 (tenantId, eventId) 已有独立事务落库的 SUCCESS 审计记录，
                 // 说明前一次因后续监听器 BLOCK 回滚前已真实调用成功，直接短路跳过远程调用并复用已回写变量
                 if (hasDeterministicScope) {
+                    lockEventIfAvailable(safeTenant, eventId);
                     WfListenerLogEntity succeededLog = findSucceededListenerLog(safeTenant, eventId);
                     if (succeededLog != null) {
                         Map<String, Object> cachedVars = extractResultVariables(eventId, succeededLog.getResponsePayload());
@@ -338,13 +341,28 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 按原始事件载荷一键重试历史监听器调用记录。
+     * <p>
+     * 在事务内按 {@code (tenantId, eventId)} 获取排他咨询锁后二次校验最新状态，防止与自动续跑或其他手工重试并发双调；
+     * 仅当存在载荷完好可解析的 {@code SUCCESS} 记录时拒绝重试，允许对旧版本截断导致响应载荷损坏的历史 {@code SUCCESS} 日志手工重放恢复。
      *
      * @param tenantId 租户 ID
      * @param logId    历史日志 ID
      * @return 重试后的最新日志记录
      */
+    @Transactional(rollbackFor = Exception.class)
     public WfListenerLogEntity retryLog(String tenantId, UUID logId) {
         String safeTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
+        WfListenerLogEntity initialLog = logMapper.selectOne(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, safeTenant)
+                        .eq(WfListenerLogEntity::getId, logId)
+        );
+        if (initialLog == null) {
+            // 监听器执行日志不存在
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
+        }
+        lockEventIfAvailable(safeTenant, initialLog.getEventId());
+        // 拿锁后重新加载最新日志，防止并发自动续跑或并发手工重试已将其更新为完好 SUCCESS 或递增 retryCount
         WfListenerLogEntity oldLog = logMapper.selectOne(
                 new LambdaQueryWrapper<WfListenerLogEntity>()
                         .eq(WfListenerLogEntity::getTenantId, safeTenant)
@@ -354,8 +372,8 @@ public class WorkflowListenerDispatcher {
             // 监听器执行日志不存在
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
-        if (WorkflowListenerLogStatus.SUCCESS.name().equalsIgnoreCase(oldLog.getStatus())
-                || findSucceededListenerLog(safeTenant, oldLog.getEventId()) != null) {
+        if (isUsableSucceededLog(oldLog)
+                || findUsableSucceededListenerLog(safeTenant, oldLog.getEventId()) != null) {
             // 该监听器日志已执行成功，无需重复重试
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
         }
@@ -593,11 +611,49 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
+     * 对指定 {@code (tenantId, eventId)} 加事务级排他咨询锁。
+     */
+    private void lockEventIfAvailable(String tenantId, String eventId) {
+        if (logMapper != null && eventId != null && !eventId.isBlank()) {
+            logMapper.lockEventExclusive(tenantId, eventId);
+        }
+    }
+
+    /**
      * 查询同租户同确定性 {@code eventId} 是否已有独立事务落库的 {@code SUCCESS} 审计记录。
+     * <p>
+     * 若存在多条 {@code SUCCESS} 记录，优先返回响应载荷完好可解析的记录（兼容旧版截断日志手工重放修复后存在多条记录的场景）；
+     * 若全部 {@code SUCCESS} 记录的响应载荷均已损坏，则返回首条损坏记录交由 {@link #extractResultVariables} 按 fail-closed 阻断。
      */
     private WfListenerLogEntity findSucceededListenerLog(String tenantId, String eventId) {
-        if (logMapper == null || eventId == null || eventId.isBlank()) {
+        List<WfListenerLogEntity> logs = listSucceededListenerLogs(tenantId, eventId);
+        if (logs.isEmpty()) {
             return null;
+        }
+        for (WfListenerLogEntity candidate : logs) {
+            if (isResponsePayloadParsable(candidate.getResponsePayload())) {
+                return candidate;
+            }
+        }
+        return logs.getFirst();
+    }
+
+    /**
+     * 查询同租户同 {@code eventId} 是否存在响应载荷完好可解析的 {@code SUCCESS} 审计记录。
+     */
+    private WfListenerLogEntity findUsableSucceededListenerLog(String tenantId, String eventId) {
+        List<WfListenerLogEntity> logs = listSucceededListenerLogs(tenantId, eventId);
+        for (WfListenerLogEntity candidate : logs) {
+            if (isResponsePayloadParsable(candidate.getResponsePayload())) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private List<WfListenerLogEntity> listSucceededListenerLogs(String tenantId, String eventId) {
+        if (logMapper == null || eventId == null || eventId.isBlank()) {
+            return List.of();
         }
         List<WfListenerLogEntity> logs = logMapper.selectList(
                 new LambdaQueryWrapper<WfListenerLogEntity>()
@@ -605,10 +661,25 @@ public class WorkflowListenerDispatcher {
                         .eq(WfListenerLogEntity::getEventId, eventId)
                         .eq(WfListenerLogEntity::getStatus, WorkflowListenerLogStatus.SUCCESS.name())
         );
-        if (logs == null || logs.isEmpty()) {
-            return null;
+        return logs != null ? logs : List.of();
+    }
+
+    private boolean isUsableSucceededLog(WfListenerLogEntity logEntity) {
+        return logEntity != null
+                && WorkflowListenerLogStatus.SUCCESS.name().equalsIgnoreCase(logEntity.getStatus())
+                && isResponsePayloadParsable(logEntity.getResponsePayload());
+    }
+
+    private boolean isResponsePayloadParsable(String responsePayload) {
+        if (responsePayload == null || responsePayload.isBlank()) {
+            return true;
         }
-        return logs.getFirst();
+        try {
+            objectMapper.readValue(responsePayload, WorkflowListenerResult.class);
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     /**
