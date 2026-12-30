@@ -167,8 +167,6 @@ public class RagEvalServiceImpl implements RagEvalService {
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setQueryCount(0);
         entity.setOodCount(0);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         datasetMapper.insert(entity);
         return toDatasetView(entity, kb.getName());
     }
@@ -255,8 +253,6 @@ public class RagEvalServiceImpl implements RagEvalService {
             entity.setGoldChunkIds(toJson(cleanList(item.goldChunkIds())));
             entity.setTags(toJson(cleanList(item.tags())));
             entity.setRemark(item.remark() != null ? item.remark().trim() : "");
-            entity.setCreatedAt(now);
-            entity.setUpdatedAt(now);
             queryMapper.insert(entity);
             imported++;
         }
@@ -389,8 +385,6 @@ public class RagEvalServiceImpl implements RagEvalService {
         run.setConfigSnapshot(toJson(configSnapshot));
         run.setSummaryMetrics("{}");
         run.setErrorMessage("");
-        run.setCreatedAt(now);
-        run.setUpdatedAt(now);
         runMapper.insert(run);
 
         AtomicBoolean cancelFlag = new AtomicBoolean(false);
@@ -798,8 +792,6 @@ public class RagEvalServiceImpl implements RagEvalService {
         entity.setRouteMetrics(toJson(trace.metrics()));
         entity.setGoldTrace(toJson(outcome.goldTraces()));
         entity.setTopCandidates(toJson(outcome.labeledCandidates()));
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         return persistEvalResultAtomically(ctx, entity);
     }
 

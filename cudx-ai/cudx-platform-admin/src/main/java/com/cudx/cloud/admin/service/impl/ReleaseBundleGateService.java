@@ -386,7 +386,6 @@ public class ReleaseBundleGateService {
         snap.setTimeoutMs(provider.getTimeoutMs() != null ? provider.getTimeoutMs() : 30000);
         snap.setMaxRetries(provider.getMaxRetries() != null ? provider.getMaxRetries() : 2);
         snap.setConfigDigest(configDigest);
-        snap.setCreatedAt(OffsetDateTime.now());
         modelSnapshotMapper.insert(snap);
         return snap;
     }
@@ -511,9 +510,9 @@ public class ReleaseBundleGateService {
         bundle.setActionContractDigest(safe(cmd.actionContractDigest()));
         bundle.setBundleFingerprint(fingerprint);
         bundle.setStatus(STATUS_CANDIDATE);
-        bundle.setCreatedBy(operator);
-        bundle.setCreatedAt(now);
-        bundle.setUpdatedAt(now);
+        if (operator != null && !operator.isBlank()) {
+            bundle.setCreatedBy(operator.trim());
+        }
         bundleMapper.insert(bundle);
         return bundle;
     }

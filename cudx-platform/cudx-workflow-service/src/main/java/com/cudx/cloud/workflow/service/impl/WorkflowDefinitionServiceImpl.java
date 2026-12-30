@@ -180,10 +180,6 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         entity.setDraftGraph(DEFAULT_GRAPH_JSON);
         entity.setDraftForm(DEFAULT_FORM_JSON);
         entity.setStatus("DRAFT");
-        entity.setCreatedBy(user.userId() != null && !user.userId().isBlank() ? user.userId() : user.username());
-        entity.setCreatedAt(now);
-        entity.setUpdatedBy(user.username());
-        entity.setUpdatedAt(now);
         entity.setDeleted(false);
         definitionMapper.insert(entity);
         return entity;
@@ -203,6 +199,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         String description = req.description() != null ? req.description().trim() : "";
         OffsetDateTime now = OffsetDateTime.now();
 
+        String operatorId = resolveOperatorId(user);
         LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
                 .eq(WfDefinitionEntity::getId, existing.getId())
                 .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
@@ -210,7 +207,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 .set(WfDefinitionEntity::getCategory, category)
                 .set(WfDefinitionEntity::getDescription, description)
                 .set(WfDefinitionEntity::getCostOrgId, req.costOrgId())
-                .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                .set(WfDefinitionEntity::getUpdatedBy, operatorId)
                 .set(WfDefinitionEntity::getUpdatedAt, now);
         existing.setFlowName(flowName);
         existing.setCategory(category);
@@ -221,7 +218,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         }
         existing.setDescription(description);
         existing.setCostOrgId(req.costOrgId());
-        existing.setUpdatedBy(user.username());
+        existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
         definitionMapper.update(updateWrapper);
         return existing;
@@ -238,19 +235,20 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         }
         validateGraph(req.draftGraph());
         OffsetDateTime now = OffsetDateTime.now();
+        String operatorId = resolveOperatorId(user);
         // 严禁全实体 updateById 回写，防止并发保存草稿将发布态 status 与 current_version 覆写回旧值
         LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
                 .eq(WfDefinitionEntity::getId, existing.getId())
                 .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
                 .set(WfDefinitionEntity::getDraftGraph, req.draftGraph(), JSONB_TYPE_HANDLER_MAPPING)
-                .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                .set(WfDefinitionEntity::getUpdatedBy, operatorId)
                 .set(WfDefinitionEntity::getUpdatedAt, now);
         existing.setDraftGraph(req.draftGraph());
         if (req.draftForm() != null && !req.draftForm().isBlank()) {
             existing.setDraftForm(req.draftForm());
             updateWrapper.set(WfDefinitionEntity::getDraftForm, req.draftForm(), JSONB_TYPE_HANDLER_MAPPING);
         }
-        existing.setUpdatedBy(user.username());
+        existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
         definitionMapper.update(updateWrapper);
         return existing;
@@ -277,9 +275,10 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         snapshot.setPublishedAt(now);
         versionMapper.insert(snapshot);
 
+        String operatorId = resolveOperatorId(user);
         existing.setCurrentVersion(nextVersion);
         existing.setStatus("PUBLISHED");
-        existing.setUpdatedBy(user.username());
+        existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
         definitionMapper.update(
                 new LambdaUpdateWrapper<WfDefinitionEntity>()
@@ -287,7 +286,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                         .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
                         .set(WfDefinitionEntity::getCurrentVersion, nextVersion)
                         .set(WfDefinitionEntity::getStatus, "PUBLISHED")
-                        .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                        .set(WfDefinitionEntity::getUpdatedBy, operatorId)
                         .set(WfDefinitionEntity::getUpdatedAt, now)
         );
         return existing;
@@ -308,15 +307,16 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_PUBLISHED);
         }
         OffsetDateTime now = OffsetDateTime.now();
+        String operatorId = resolveOperatorId(user);
         existing.setStatus(target);
-        existing.setUpdatedBy(user.username());
+        existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
         definitionMapper.update(
                 new LambdaUpdateWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getId, existing.getId())
                         .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
                         .set(WfDefinitionEntity::getStatus, target)
-                        .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                        .set(WfDefinitionEntity::getUpdatedBy, operatorId)
                         .set(WfDefinitionEntity::getUpdatedAt, now)
         );
         return existing;
@@ -545,5 +545,15 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
 
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
+    }
+
+    private String resolveOperatorId(UserContext user) {
+        if (user == null) {
+            return "system";
+        }
+        if (user.userId() != null && !user.userId().isBlank()) {
+            return user.userId().trim();
+        }
+        return user.username() != null && !user.username().isBlank() ? user.username().trim() : "system";
     }
 }

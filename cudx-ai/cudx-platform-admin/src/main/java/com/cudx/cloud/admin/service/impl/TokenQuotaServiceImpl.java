@@ -133,9 +133,9 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         entity.setStatus(EnableStatus.DISABLED.name().equalsIgnoreCase(req.status())
                 ? EnableStatus.DISABLED.name() : EnableStatus.ACTIVE.name());
         entity.setRemark(req.remark() != null ? req.remark().trim() : "");
-        entity.setCreatedBy(hasText(operator) ? operator.trim() : "system");
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
+        if (hasText(operator)) {
+            entity.setCreatedBy(operator.trim());
+        }
         policyMapper.insert(entity);
         return entity;
     }
@@ -459,7 +459,6 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         logEntity.setTotalTokens(totalTokens);
         logEntity.setEstimatedCost(cost);
         logEntity.setLatencyMs(Math.max(0L, req.latencyMs()));
-        logEntity.setCreatedAt(OffsetDateTime.now());
         logMapper.insert(logEntity);
 
         String ownerType;

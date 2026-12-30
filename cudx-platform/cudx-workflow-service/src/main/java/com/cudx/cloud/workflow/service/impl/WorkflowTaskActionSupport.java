@@ -246,7 +246,6 @@ public class WorkflowTaskActionSupport {
             startVars.put("title", instance.getTitle());
             variables.put("start", startVars);
             instance.setVariables(writeJsonSafe(variables));
-            instance.setUpdatedAt(now);
             instanceMapper.updateById(instance);
             recordFormChanges(task.getNodeExecutionId(), user, mergeResult.changes(), now);
         }
@@ -851,7 +850,6 @@ public class WorkflowTaskActionSupport {
         copy.setActionId(origin.getActionId());
         copy.setRemindAt(origin.getRemindAt());
         copy.setDueAt(origin.getDueAt());
-        copy.setCreatedAt(spec.now());
         return copy;
     }
 
@@ -1131,7 +1129,6 @@ public class WorkflowTaskActionSupport {
         }
         if (removed) {
             instance.setVariables(writeJsonSafe(variables));
-            instance.setUpdatedAt(now);
             instanceMapper.updateById(instance);
         }
     }
@@ -1267,7 +1264,6 @@ public class WorkflowTaskActionSupport {
         starterTask.setApprovalMode(ApprovalMode.ANY.name());
         starterTask.setSequenceOrder(1);
         starterTask.setStatus(WorkflowTaskStatus.PENDING.name());
-        starterTask.setCreatedAt(now);
         taskMapper.insert(starterTask);
 
         String operatorName = (operator.username() != null && !operator.username().isBlank())
@@ -1431,7 +1427,6 @@ public class WorkflowTaskActionSupport {
         if (!writeBack.isEmpty()) {
             variables.putAll(writeBack);
             instance.setVariables(writeJsonSafe(variables));
-            instance.setUpdatedAt(OffsetDateTime.now());
             instanceMapper.updateById(instance);
         }
     }

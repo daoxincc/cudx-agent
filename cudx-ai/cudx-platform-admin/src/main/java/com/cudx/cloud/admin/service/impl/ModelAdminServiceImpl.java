@@ -106,8 +106,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
         entity.setEnabled(true);
         entity.setHealthStatus("UNKNOWN");
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         providerMapper.insert(entity);
         return id;
     }
@@ -130,7 +128,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         }
         existing.setTimeoutMs(normalizePositive(cmd.timeoutMs(), DEFAULT_TIMEOUT_MS));
         existing.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
-        existing.setUpdatedAt(OffsetDateTime.now());
         providerMapper.updateById(existing);
         // 供应商配置变更（baseUrl / apiKey / timeout 等）同步递增下属模型修订号，使旧评测指纹失效
         definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
@@ -265,7 +262,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         existing.setRateLimitTpm(normalizeNonNegative(cmd.rateLimitTpm(), 0));
         existing.setDefaultModel(cmd.isDefault());
         existing.setConfigRevision((existing.getConfigRevision() != null ? existing.getConfigRevision() : 1) + 1);
-        existing.setUpdatedAt(OffsetDateTime.now());
         definitionMapper.updateById(existing);
         if (maxOutputTokens == null) {
             // 显式清空最大输出 Token 限制，绕过 MyBatis-Plus 默认非空更新策略
@@ -574,8 +570,6 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setDefaultModel(cmd.isDefault());
         entity.setEnabled(true);
         entity.setConfigRevision(1);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         definitionMapper.insert(entity);
         return id;
     }

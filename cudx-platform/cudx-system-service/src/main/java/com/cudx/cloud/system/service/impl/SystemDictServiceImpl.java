@@ -158,10 +158,6 @@ public class SystemDictServiceImpl implements SystemDictService {
         entity.setStatus(normalizeStatus(request.getStatus()));
         entity.setSystemBuiltIn(false);
         entity.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
-        entity.setCreatedBy(operator);
-        entity.setUpdatedBy(operator);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         entity.setDeleted(false);
 
         dictTypeMapper.insert(entity);
@@ -204,8 +200,6 @@ public class SystemDictServiceImpl implements SystemDictService {
         existing.setDictName(request.getDictName().trim());
         existing.setStatus(normalizeStatus(request.getStatus()));
         existing.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
-        existing.setUpdatedBy(currentUsername());
-        existing.setUpdatedAt(OffsetDateTime.now());
         dictTypeMapper.updateById(existing);
 
         evictCache(tenantId, oldCode);
@@ -295,10 +289,6 @@ public class SystemDictServiceImpl implements SystemDictService {
         entity.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
         entity.setStatus(normalizeStatus(request.getStatus()));
         entity.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
-        entity.setCreatedBy(operator);
-        entity.setUpdatedBy(operator);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         entity.setDeleted(false);
 
         dictItemMapper.insert(entity);
@@ -347,8 +337,6 @@ public class SystemDictServiceImpl implements SystemDictService {
         existing.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
         existing.setStatus(normalizeStatus(request.getStatus()));
         existing.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
-        existing.setUpdatedBy(currentUsername());
-        existing.setUpdatedAt(OffsetDateTime.now());
 
         dictItemMapper.updateById(existing);
         evictCache(tenantId, code);

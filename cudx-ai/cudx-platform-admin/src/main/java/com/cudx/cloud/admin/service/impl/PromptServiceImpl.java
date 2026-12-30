@@ -133,9 +133,6 @@ public class PromptServiceImpl implements PromptService {
         entity.setCategory(normalizeCategory(cmd.category()));
         entity.setDescription(cmd.description() != null ? cmd.description().trim() : "");
         entity.setStatus(EnableStatus.ACTIVE.name());
-        entity.setCreatedBy(ctx.userId());
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         templateMapper.insert(entity);
 
         // 初始化一个初始 v1 模板版本
@@ -151,8 +148,6 @@ public class PromptServiceImpl implements PromptService {
         v1.setModelParams("{}");
         v1.setChangeLog("初始化 v1 版本");
         v1.setPublishedAt(now);
-        v1.setCreatedBy(ctx.userId());
-        v1.setCreatedAt(now);
         versionMapper.insert(v1);
 
         templateMapper.update(new LambdaUpdateWrapper<PromptTemplateEntity>()
@@ -171,7 +166,6 @@ public class PromptServiceImpl implements PromptService {
         existing.setName(cmd.name().trim());
         existing.setCategory(normalizeCategory(cmd.category()));
         existing.setDescription(cmd.description() != null ? cmd.description().trim() : "");
-        existing.setUpdatedAt(OffsetDateTime.now());
         templateMapper.updateById(existing);
     }
 
@@ -248,8 +242,6 @@ public class PromptServiceImpl implements PromptService {
         entity.setModelParams(toJson(cmd.modelParams() != null ? cmd.modelParams() : Map.of(), "{}"));
         entity.setChangeLog(cmd.changeLog() != null ? cmd.changeLog().trim() : "版本 v" + nextNo);
         entity.setPublishedAt(cmd.publishImmediately() ? now : null);
-        entity.setCreatedBy(ctx.userId());
-        entity.setCreatedAt(now);
         versionMapper.insert(entity);
 
         LambdaUpdateWrapper<PromptTemplateEntity> uw = new LambdaUpdateWrapper<PromptTemplateEntity>()

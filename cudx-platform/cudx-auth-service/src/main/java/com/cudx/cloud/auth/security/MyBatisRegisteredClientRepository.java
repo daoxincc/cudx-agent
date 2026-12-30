@@ -56,7 +56,6 @@ public class MyBatisRegisteredClientRepository implements RegisteredClientReposi
         OAuth2RegisteredClientEntity entity = existing != null ? existing : new OAuth2RegisteredClientEntity();
         if (entity.getId() == null) {
             entity.setId(parseOrGenerateUuid(registeredClient.getId()));
-            entity.setCreatedAt(now);
             entity.setEnabled(true);
         }
         entity.setClientId(registeredClient.getClientId());
@@ -77,7 +76,6 @@ public class MyBatisRegisteredClientRepository implements RegisteredClientReposi
         entity.setRefreshTokenTtlSeconds((int) registeredClient.getTokenSettings().getRefreshTokenTimeToLive().toSeconds());
         entity.setRequireProofKey(registeredClient.getClientSettings().isRequireProofKey());
         entity.setRequireAuthorizationConsent(registeredClient.getClientSettings().isRequireAuthorizationConsent());
-        entity.setUpdatedAt(now);
         if (existing == null) {
             clientMapper.insert(entity);
         } else {

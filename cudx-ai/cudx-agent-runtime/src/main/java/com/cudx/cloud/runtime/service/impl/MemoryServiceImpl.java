@@ -84,8 +84,6 @@ public class MemoryServiceImpl implements MemoryService {
         entity.setImportance(normalizeImportance(cmd.importance()));
         entity.setAccessCount(0);
         entity.setStatus("ACTIVE");
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         memoryMapper.insert(entity);
         return id;
     }
@@ -104,7 +102,6 @@ public class MemoryServiceImpl implements MemoryService {
         if (cmd.importance() != null) {
             existing.setImportance(normalizeImportance(cmd.importance()));
         }
-        existing.setUpdatedAt(OffsetDateTime.now());
         memoryMapper.updateById(existing);
     }
 
@@ -195,8 +192,6 @@ public class MemoryServiceImpl implements MemoryService {
                 entity.setSourceSessionId(sessionId);
                 entity.setAccessCount(0);
                 entity.setStatus("ACTIVE");
-                entity.setCreatedAt(now);
-                entity.setUpdatedAt(now);
                 memoryMapper.insert(entity);
             } catch (Exception ex) {
                 log.warn("异步提炼长期记忆失败: userId={}, reason={}", userId, ex.getMessage());

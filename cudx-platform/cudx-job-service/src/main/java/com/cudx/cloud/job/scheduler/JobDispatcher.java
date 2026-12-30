@@ -494,7 +494,6 @@ public class JobDispatcher {
         entity.setTriggerTime(OffsetDateTime.now());
         entity.setTriggerStatus("PENDING");
         entity.setHandleStatus(JobHandleStatus.WAITING.name());
-        entity.setCreatedAt(OffsetDateTime.now());
         return entity;
     }
 

@@ -157,7 +157,6 @@ public class NotifyServiceImpl implements NotifyService {
             rec.setRecipientId(recipientId);
             rec.setRead(Boolean.FALSE);
             rec.setDeleted(Boolean.FALSE);
-            rec.setCreatedAt(now);
             recipientMapper.insert(rec);
 
             long unreadCount = countUnread(tenantId, recipientId);

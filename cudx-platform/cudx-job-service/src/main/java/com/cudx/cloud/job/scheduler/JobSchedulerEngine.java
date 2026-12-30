@@ -529,7 +529,6 @@ public class JobSchedulerEngine {
         logEntity.setTriggerTime(now);
         logEntity.setTriggerStatus("DISPATCHING");
         logEntity.setHandleStatus(JobHandleStatus.WAITING.name());
-        logEntity.setCreatedAt(now);
         jobLogMapper.insert(logEntity);
         return new ClaimedDispatch(latest, logEntity);
     }

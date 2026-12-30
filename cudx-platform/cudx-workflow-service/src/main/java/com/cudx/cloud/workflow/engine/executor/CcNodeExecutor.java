@@ -76,7 +76,6 @@ public class CcNodeExecutor implements NodeExecutor {
             record.setUserId(uid);
             record.setUserName(uname);
             record.setRead(false);
-            record.setCreatedAt(now);
             ccRecordMapper.insert(record);
         }
 

@@ -216,8 +216,6 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         entity.setSortOrder(ObjectUtil.defaultIfNull(cmd.sortOrder(), 0));
         entity.setStatus(normalizeStatus(cmd.status()));
         entity.setRemark(safeTrim(cmd.remark()));
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         orgMapper.insert(entity);
         invalidateTenantAuthScope(tenantId);
 

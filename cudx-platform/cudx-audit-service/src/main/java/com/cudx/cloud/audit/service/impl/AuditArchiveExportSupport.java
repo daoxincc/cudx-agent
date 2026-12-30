@@ -360,7 +360,6 @@ public class AuditArchiveExportSupport {
         logEntity.setCutoffTime(job.cutoff());
         logEntity.setRecordCount((long) records.size());
         logEntity.setTriggeredBy(job.triggeredBy());
-        logEntity.setCreatedAt(OffsetDateTime.now());
 
         if (records.isEmpty()) {
             logEntity.setStatus("SKIPPED");

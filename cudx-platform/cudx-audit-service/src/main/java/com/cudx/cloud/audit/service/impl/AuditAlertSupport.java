@@ -342,7 +342,6 @@ public class AuditAlertSupport {
         alert.setId(UuidV7Util.nextId());
         alert.setTenantId(TenantConstants.DEFAULT_TENANT);
         alert.setStatus(AuditAlertStatus.OPEN.name());
-        alert.setCreatedAt(OffsetDateTime.now());
         alertMapper.insert(alert);
     }
 

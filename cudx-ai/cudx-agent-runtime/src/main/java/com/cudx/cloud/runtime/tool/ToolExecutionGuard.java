@@ -436,8 +436,6 @@ public class ToolExecutionGuard {
         entity.setHttpMethod(ctx.httpMethod() != null ? ctx.httpMethod() : "POST");
         entity.setParamsJson(writeJsonSafe(ctx.params()));
         entity.setStatus(initialStatus.name());
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
 
         if (recordMapper != null) {
             try {
@@ -453,6 +451,8 @@ public class ToolExecutionGuard {
                 log.warn("Failed to insert tool_execution_record: idemKey={}, reason={}", idemKey, ex.getMessage());
             }
         } else {
+            entity.setCreatedAt(now);
+            entity.setUpdatedAt(now);
             localRecordsByKey.put(ctx.tenantId() + ":" + idemKey, entity);
             localRecordsById.put(entity.getId(), entity);
         }

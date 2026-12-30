@@ -134,7 +134,6 @@ public class ApprovalNodeExecutor implements NodeExecutor {
             task.setActionId(boundActionId);
             task.setRemindAt(remindAt);
             task.setDueAt(dueAt);
-            task.setCreatedAt(now);
             taskMapper.insert(task);
 
             if (WorkflowTaskStatus.PENDING.name().equals(taskStatus)) {
@@ -268,8 +267,6 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         action.setStatus(ControlledActionStatus.PENDING_APPROVAL.name());
         action.setWritebackStatus("PENDING");
         action.setAttemptCount(0);
-        action.setCreatedAt(now);
-        action.setUpdatedAt(now);
         controlledActionMapper.insert(action);
         return actionId;
     }

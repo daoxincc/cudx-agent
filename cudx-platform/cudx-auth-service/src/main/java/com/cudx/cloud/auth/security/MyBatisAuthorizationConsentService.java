@@ -51,7 +51,6 @@ public class MyBatisAuthorizationConsentService implements OAuth2AuthorizationCo
             entity.setRegisteredClientId(authorizationConsent.getRegisteredClientId());
             entity.setPrincipalName(authorizationConsent.getPrincipalName());
             entity.setAuthorities(authoritiesCsv);
-            entity.setCreatedAt(OffsetDateTime.now());
             consentMapper.insert(entity);
         } else {
             existing.setAuthorities(authoritiesCsv);

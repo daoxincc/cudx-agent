@@ -361,8 +361,6 @@ public class SystemUserServiceImpl implements SystemUserService {
         entity.setNickname(nickname.trim());
         entity.setEmail(email != null ? email.trim() : "");
         entity.setStatus(EnableStatus.ACTIVE.name());
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         userMapper.insert(entity);
         userNameCacheService.putUserName(entity.getId(), entity.getNickname());
 
@@ -637,8 +635,6 @@ public class SystemUserServiceImpl implements SystemUserService {
             row.setPositionTitle(cmd.positionTitle());
             row.setPrimary(!preservedHasPrimary && primaryOrgId.equals(cmd.orgId()));
             row.setStatus(EnableStatus.ACTIVE.name());
-            row.setCreatedAt(now);
-            row.setUpdatedAt(now);
             userAssignmentMapper.insert(row);
             inserted.add(row);
         }

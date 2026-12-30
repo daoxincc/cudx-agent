@@ -165,10 +165,6 @@ public class IntegrationServiceImpl implements IntegrationService {
         entity.setTimeoutMs(clampTimeoutMs(req.timeoutMs(), 15_000));
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setStatus(normalizeStatus(req.status()));
-        entity.setCreatedBy(operatorName(user));
-        entity.setCreatedAt(now);
-        entity.setUpdatedBy(operatorName(user));
-        entity.setUpdatedAt(now);
         entity.setDeleted(false);
         systemMapper.insert(entity);
         return toSystemVO(entity, 0L);
@@ -207,8 +203,6 @@ public class IntegrationServiceImpl implements IntegrationService {
         existing.setTimeoutMs(clampTimeoutMs(req.timeoutMs(), 15_000));
         existing.setDescription(req.description() != null ? req.description().trim() : "");
         existing.setStatus(normalizeStatus(req.status()));
-        existing.setUpdatedBy(operatorName(user));
-        existing.setUpdatedAt(OffsetDateTime.now());
         systemMapper.updateById(existing);
         authResolver.evictToken(id);
 
@@ -382,10 +376,6 @@ public class IntegrationServiceImpl implements IntegrationService {
         entity.setTenantId(tenantId);
         entity.setOrgId(system.getOrgId() != null ? system.getOrgId() : DataScopeValidator.resolveWritableOrgId(null));
         applyEndpointFields(entity, req);
-        entity.setCreatedBy(operatorName(user));
-        entity.setCreatedAt(now);
-        entity.setUpdatedBy(operatorName(user));
-        entity.setUpdatedAt(now);
         entity.setDeleted(false);
         endpointMapper.insert(entity);
         return entity;
@@ -415,8 +405,6 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
 
         applyEndpointFields(existing, req);
-        existing.setUpdatedBy(operatorName(user));
-        existing.setUpdatedAt(OffsetDateTime.now());
         endpointMapper.updateById(existing);
         return existing;
     }
@@ -638,8 +626,9 @@ public class IntegrationServiceImpl implements IntegrationService {
         logEntity.setDurationMs(execResult.durationMs());
         logEntity.setSanitizedFlag(paramsSanitized);
         logEntity.setHasExtraHeaders(extraHeadersPresent);
-        logEntity.setCreatedBy(operator);
-        logEntity.setCreatedAt(OffsetDateTime.now());
+        if (operator != null && !operator.isBlank()) {
+            logEntity.setCreatedBy(operator);
+        }
         logMapper.insert(logEntity);
 
         String boundedReturnBody = truncate(execResult.responseBody(), securityProperties.getMaxReturnBodyChars());

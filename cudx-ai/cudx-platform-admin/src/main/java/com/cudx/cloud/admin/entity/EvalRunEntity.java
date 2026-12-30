@@ -1,6 +1,8 @@
 package com.cudx.cloud.admin.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -26,6 +28,8 @@ public class EvalRunEntity {
     private Double threshold;
     private Boolean passed;
     private String detailJson;
+    @TableField(fill = FieldFill.INSERT)
     private String createdBy;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

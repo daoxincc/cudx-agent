@@ -229,8 +229,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setUploaderName(user != null ? user.username() : "system");
         entity.setRemark(command != null ? StrUtil.trimToNull(command.getRemark()) : null);
         entity.setDeleted(false);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         fileObjectMapper.insert(entity);
 
         return toVO(entity);
@@ -298,8 +296,6 @@ public class FileStorageServiceImpl implements FileStorageService {
                     cloned.setUploaderName(user != null ? user.username() : "system");
                     cloned.setRemark(StrUtil.trimToNull(request.remark()));
                     cloned.setDeleted(false);
-                    cloned.setCreatedAt(now);
-                    cloned.setUpdatedAt(now);
                     fileObjectMapper.insert(cloned);
 
                     FileObjectVO clonedVO = toVO(cloned);
@@ -358,8 +354,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         entity.setUploaderName(user != null ? user.username() : "system");
         entity.setRemark(StrUtil.trimToNull(request.remark()));
         entity.setDeleted(false);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         fileObjectMapper.insert(entity);
 
         return new PresignUploadResponse(id, bucket, objectKey, uploadUrl, expiry, false, null);
@@ -389,7 +383,6 @@ public class FileStorageServiceImpl implements FileStorageService {
                 entity.setContentType(stat.contentType());
             }
             entity.setUploadStatus(STATUS_READY);
-            entity.setUpdatedAt(OffsetDateTime.now());
             fileObjectMapper.updateById(entity);
             return toVO(entity);
         } catch (Exception ex) {
@@ -608,7 +601,6 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         OffsetDateTime now = OffsetDateTime.now();
         entity.setDeleted(true);
-        entity.setUpdatedAt(now);
         fileObjectMapper.updateById(entity);
 
         // 同步清理已软删除文件在业务关联中间表中的残留引用
@@ -637,8 +629,6 @@ public class FileStorageServiceImpl implements FileStorageService {
             gcTask.setStatus("PENDING");
             gcTask.setRetryCount(0);
             gcTask.setNextRetryAt(now);
-            gcTask.setCreatedAt(now);
-            gcTask.setUpdatedAt(now);
             fileGcTaskMapper.insert(gcTask);
 
             UUID gcTaskId = gcTask.getId();

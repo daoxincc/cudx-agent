@@ -120,7 +120,8 @@ class JobInfoServiceImplTest {
 
         assertNotNull(created.getId());
         assertEquals("tenant-1", created.getTenantId());
-        assertEquals("alice", created.getCreatedBy());
+        // createdBy/updatedBy/createdAt/updatedAt 交由 MyBatis-Plus CudxAuditMetaObjectHandler 自动填充
+        assertNull(created.getCreatedBy());
         assertEquals(userId, created.getOwnerUserId());
         assertEquals(orgId, created.getOrgId());
         assertEquals(JobStatusConstants.STATUS_RUNNING, created.getStatus());

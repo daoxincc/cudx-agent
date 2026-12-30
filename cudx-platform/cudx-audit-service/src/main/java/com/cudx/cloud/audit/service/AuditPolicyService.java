@@ -164,8 +164,9 @@ public class AuditPolicyService {
         entity.setLoginFailureWindowMinutes(clampInt(cmd.loginFailureWindowMinutes(), 1, 1440, defaultLoginFailureWindowMinutes));
         entity.setLoginFailureThreshold(clampLong(cmd.loginFailureThreshold(), 1L, 1000L, defaultLoginFailureThreshold));
         entity.setHotRetentionDays(clampInt(cmd.hotRetentionDays(), 7, 3650, defaultHotRetentionDays));
-        entity.setUpdatedBy(actor);
-        entity.setUpdatedAt(now);
+        if (actor != null && !actor.isBlank()) {
+            entity.setUpdatedBy(actor.trim());
+        }
 
         if (isNew) {
             policyMapper.insert(entity);

@@ -191,8 +191,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 ? cmd.chunkOverlap() : RagConstants.DEFAULT_CHUNK_OVERLAP);
         entity.setIngestionConfig(serializeJson(cmd.ingestionConfig() != null ? cmd.ingestionConfig() : KbIngestionConfig.defaults()));
         entity.setRetrievalConfig(serializeJson(cmd.retrievalConfig() != null ? cmd.retrievalConfig() : KbRetrievalConfig.defaults()));
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         kbMapper.insert(entity);
         return id;
     }
@@ -549,8 +547,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docEntity.setContentHash(sha256Hex(bytes));
         docEntity.setParseStatus(runAsync ? DocumentParseStatus.PENDING.name() : DocumentParseStatus.PARSING.name());
         docEntity.setChunkCount(0);
-        docEntity.setCreatedAt(now);
-        docEntity.setUpdatedAt(now);
         if (transactionTemplate != null && kbId != null) {
             // 在短事务内持知识库共享锁校验父知识库存在并插入文档，防止与 deleteKnowledgeBase 并发产生孤立文档
             transactionTemplate.executeWithoutResult(status -> {

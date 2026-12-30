@@ -740,7 +740,6 @@ public class WorkflowControlledActionCoordinator {
                         instance.setCurrentNodeIds(writeJsonSafe(restoredWaitingActionNodeIds));
                         instance.setErrorMessage(null);
                         instance.setFinishedAt(null);
-                        instance.setUpdatedAt(now);
                         instanceMapper.updateById(instance);
                         if (!redispatchSiblings.isEmpty()) {
                             WorkflowGraph graph = loadInstanceGraph(instance);
@@ -791,8 +790,6 @@ public class WorkflowControlledActionCoordinator {
             newEvent.setStatus(OUTBOX_PENDING);
             newEvent.setRetryCount(0);
             newEvent.setNextRetryAt(now);
-            newEvent.setCreatedAt(now);
-            newEvent.setUpdatedAt(now);
             outboxMapper.insert(newEvent);
         }
         return new WritebackRetryPlan(outboxId, action.getInstanceId(), resumeDoneSiblingActionIds);

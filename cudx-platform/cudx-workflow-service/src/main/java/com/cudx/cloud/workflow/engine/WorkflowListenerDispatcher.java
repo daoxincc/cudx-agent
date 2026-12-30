@@ -365,7 +365,6 @@ public class WorkflowListenerDispatcher {
         logEntity.setErrorMessage(result.success() ? "" : truncate(result.message(), 2000));
         logEntity.setDurationMs(durationMs);
         logEntity.setRetryCount(0);
-        logEntity.setCreatedAt(OffsetDateTime.now());
         try {
             logService.saveInNewTransaction(logEntity);
         } catch (Exception ex) {

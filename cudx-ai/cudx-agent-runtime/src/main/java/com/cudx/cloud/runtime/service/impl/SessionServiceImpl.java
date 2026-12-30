@@ -127,8 +127,6 @@ public class SessionServiceImpl implements SessionService {
         entity.setModelDefinitionId(modelDefinitionId);
         entity.setWebSearchEnabled(false);
         entity.setPinned(false);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         sessionMapper.insert(entity);
         return id;
     }
@@ -369,7 +367,6 @@ public class SessionServiceImpl implements SessionService {
         entity.setRole(role);
         entity.setContent(content != null ? content : "");
         entity.setStatus(status);
-        entity.setCreatedAt(now);
         messageMapper.insert(entity);
 
         sessionMapper.update(new LambdaUpdateWrapper<ChatSessionEntity>()

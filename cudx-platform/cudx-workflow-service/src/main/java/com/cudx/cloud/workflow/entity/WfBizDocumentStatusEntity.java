@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -34,6 +35,8 @@ public class WfBizDocumentStatusEntity {
     private String lastExternalReceiptId;
     @TableField(typeHandler = PgJsonbStringTypeHandler.class)
     private String payloadSnapshot;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 }

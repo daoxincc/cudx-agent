@@ -233,7 +233,6 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         entity.setLinkUrl(resolvedLink.linkUrl());
         entity.setIcon(iconName);
         entity.setStatus(status);
-        entity.setCreatedAt(now);
         permissionMapper.insert(entity);
 
         // 自动赋权给内置 ADMIN 角色，方便管理员立即看到新建菜单
@@ -249,7 +248,6 @@ public class SystemMenuServiceImpl implements SystemMenuService {
             rp.setTenantId(DEFAULT_TENANT);
             rp.setRoleCode(BuiltInRoleConstants.ROLE_ADMIN);
             rp.setPermCode(permCode);
-            rp.setCreatedAt(now);
             rolePermissionMapper.insert(rp);
             rolePermissionCacheService.evictRole(DEFAULT_TENANT, BuiltInRoleConstants.ROLE_ADMIN);
         }

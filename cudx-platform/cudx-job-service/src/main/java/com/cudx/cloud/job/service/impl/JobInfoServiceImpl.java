@@ -141,11 +141,6 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setNextTriggerTime(entity.getStatus() == JobStatusConstants.STATUS_RUNNING
                 ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
                 : null);
-        String operator = currentUsername();
-        entity.setCreatedBy(operator);
-        entity.setUpdatedBy(operator);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         entity.setDeleted(false);
 
         jobInfoMapper.insert(entity);
@@ -182,8 +177,6 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setNextTriggerTime(entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING
                 ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
                 : null);
-        entity.setUpdatedBy(currentUsername());
-        entity.setUpdatedAt(now);
         entity.setScheduleVersion((entity.getScheduleVersion() != null ? entity.getScheduleVersion() : 0) + 1);
 
         jobInfoMapper.updateById(entity);
@@ -417,7 +410,7 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     private String currentUsername() {
         UserContext user = UserContextHolder.get();
-        return user != null && StringUtils.hasText(user.username()) ? user.username() : "system";
+        return user != null && StringUtils.hasText(user.userId()) ? user.userId().trim() : "system";
     }
 
     private UUID parseUuid(String raw) {

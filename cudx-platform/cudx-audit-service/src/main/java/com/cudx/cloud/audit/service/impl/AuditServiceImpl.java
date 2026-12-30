@@ -161,7 +161,6 @@ public class AuditServiceImpl implements AuditService {
         entity.setPrevHash(hashChainSupport.latestDataChangeHash());
         entity.setRecordHash(hashChainSupport.computeDataChangeHash(entity));
         entity.setArchived(false);
-        entity.setCreatedAt(OffsetDateTime.now());
         dataChangeMapper.insert(entity);
         return id;
     }
@@ -210,7 +209,6 @@ public class AuditServiceImpl implements AuditService {
         entity.setPrevHash(hashChainSupport.latestAgentTraceHash());
         entity.setRecordHash(hashChainSupport.computeAgentTraceHash(entity));
         entity.setArchived(false);
-        entity.setCreatedAt(OffsetDateTime.now());
         agentTraceMapper.insert(entity);
 
         alertSupport.evaluateRealtimeAlerts(entity);
@@ -471,7 +469,6 @@ public class AuditServiceImpl implements AuditService {
         entity.setOs(clientInfo.os());
         entity.setTraceId(StrUtil.blankToDefault(request.traceId(), "N/A"));
         entity.setArchived(false);
-        entity.setCreatedAt(OffsetDateTime.now());
         loginLogMapper.insert(entity);
 
         alertSupport.evaluateLoginAlerts(entity);

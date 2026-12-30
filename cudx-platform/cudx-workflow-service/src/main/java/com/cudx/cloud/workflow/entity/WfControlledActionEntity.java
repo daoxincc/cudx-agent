@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -54,6 +55,8 @@ public class WfControlledActionEntity {
     private Integer attemptCount;
     private String leaseOwner;
     private OffsetDateTime leaseUntil;
+    @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
+    @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 }

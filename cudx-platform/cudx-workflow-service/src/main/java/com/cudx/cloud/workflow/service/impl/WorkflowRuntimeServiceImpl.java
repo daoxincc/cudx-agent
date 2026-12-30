@@ -789,7 +789,6 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         instance.setCurrentNodeIds("[]");
         instance.setErrorMessage(reason != null && !reason.isBlank() ? reason.trim() : "已由 " + user.username() + " 终止");
         instance.setFinishedAt(now);
-        instance.setUpdatedAt(now);
         instanceMapper.updateById(instance);
     }
 

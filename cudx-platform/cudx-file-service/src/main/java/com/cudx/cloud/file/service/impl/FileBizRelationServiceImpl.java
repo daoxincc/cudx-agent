@@ -106,8 +106,9 @@ public class FileBizRelationServiceImpl implements FileBizRelationService {
             entity.setBizId(bizId);
             entity.setBizField(bizField);
             entity.setSortOrder(nextSort++);
-            entity.setCreatedBy(operator);
-            entity.setCreatedAt(now);
+            if (operator != null && !operator.isBlank()) {
+                entity.setCreatedBy(operator);
+            }
             relationMapper.insert(entity);
         }
         return listByBiz(new FileBizQueryRequest(tenantId, bizType, bizId, bizField));
@@ -148,8 +149,9 @@ public class FileBizRelationServiceImpl implements FileBizRelationService {
             entity.setBizId(bizId);
             entity.setBizField(bizField);
             entity.setSortOrder(sort++);
-            entity.setCreatedBy(operator);
-            entity.setCreatedAt(now);
+            if (operator != null && !operator.isBlank()) {
+                entity.setCreatedBy(operator);
+            }
             relationMapper.insert(entity);
         }
         return listByBiz(new FileBizQueryRequest(tenantId, bizType, bizId, bizField));

@@ -36,6 +36,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -107,7 +108,8 @@ class WorkflowDefinitionServiceImplTest {
         assertNotNull(created.getId());
         assertEquals("HYBRID", created.getCategory());
         assertEquals("DRAFT", created.getStatus());
-        assertEquals(user.userId(), created.getCreatedBy());
+        // createdBy/updatedBy/createdAt/updatedAt 交由 MyBatis-Plus CudxAuditMetaObjectHandler 自动填充
+        assertNull(created.getCreatedBy());
         verify(definitionMapper).insert(created);
     }
 

@@ -242,8 +242,6 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         entity.setDescription(description != null ? description.trim() : "");
         entity.setAdmin(false);
         entity.setDataScope(scope.name());
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
         roleMapper.insert(entity);
 
         List<UUID> savedCustomOrgs = persistRoleCustomOrgs(roleCode, scope, validatedCustomOrgs, now);
@@ -254,7 +252,6 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         defaultPerm.setTenantId(tenantId);
         defaultPerm.setRoleCode(roleCode);
         defaultPerm.setPermCode(DEFAULT_CHAT_MENU_CODE);
-        defaultPerm.setCreatedAt(now);
         rolePermissionMapper.insert(defaultPerm);
         rolePermissionCacheService.evictRole(tenantId, roleCode);
 
@@ -367,7 +364,6 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             rp.setTenantId(tenantId);
             rp.setRoleCode(roleCode);
             rp.setPermCode(perm);
-            rp.setCreatedAt(now);
             rolePermissionMapper.insert(rp);
         }
         rolePermissionCacheService.evictRole(tenantId, roleCode);
@@ -412,8 +408,6 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             grant.setTenantId(tenantId);
             grant.setRoleCode(roleCode);
             grant.setSkillName(skill);
-            grant.setCreatedBy(createdBy);
-            grant.setCreatedAt(now);
             roleSkillGrantMapper.insert(grant);
         }
         return new ArrayList<>(normalized);
@@ -786,7 +780,6 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             sc.setTenantId(tenantId);
             sc.setRoleCode(roleCode);
             sc.setOrgId(orgId);
-            sc.setCreatedAt(now);
             roleOrgScopeMapper.insert(sc);
         }
         return new ArrayList<>(validatedCustomOrgs);

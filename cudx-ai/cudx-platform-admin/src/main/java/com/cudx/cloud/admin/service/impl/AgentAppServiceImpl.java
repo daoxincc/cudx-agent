@@ -211,9 +211,6 @@ public class AgentAppServiceImpl implements AgentAppService {
         app.setMode(AgentMode.parseOrDefault(cmd.mode()).name());
         app.setVisibility(normalizeVisibility(cmd.visibility()));
         app.setStatus(EnableStatus.ACTIVE.name());
-        app.setCreatedBy(ctx.userId());
-        app.setCreatedAt(now);
-        app.setUpdatedAt(now);
         appMapper.insert(app);
 
         createEmptyDraft(app, ctx.userId());
@@ -245,7 +242,6 @@ public class AgentAppServiceImpl implements AgentAppService {
             app.setStatus(EnableStatus.DISABLED.name().equalsIgnoreCase(cmd.status())
                     ? EnableStatus.DISABLED.name() : EnableStatus.ACTIVE.name());
         }
-        app.setUpdatedAt(OffsetDateTime.now());
         appMapper.updateById(app);
     }
 
@@ -286,7 +282,6 @@ public class AgentAppServiceImpl implements AgentAppService {
         ), "{}"));
         draft.setOpeningStatement(cmd.openingStatement() != null ? cmd.openingStatement() : "");
         draft.setSuggestedQuestions(toJson(cmd.suggestedQuestions() != null ? cmd.suggestedQuestions() : List.of(), "[]"));
-        draft.setUpdatedAt(now);
         versionMapper.updateById(draft);
         // MyBatis-Plus 默认非空更新策略会忽略 null，显式同步可清空的模型与提示词绑定列
         versionMapper.update(new LambdaUpdateWrapper<AgentAppVersionEntity>()
@@ -340,9 +335,6 @@ public class AgentAppServiceImpl implements AgentAppService {
         snapshot.setOpeningStatement(draft.getOpeningStatement());
         snapshot.setSuggestedQuestions(draft.getSuggestedQuestions());
         snapshot.setPublishedAt(now);
-        snapshot.setCreatedBy(ctx.userId());
-        snapshot.setCreatedAt(now);
-        snapshot.setUpdatedAt(now);
         versionMapper.insert(snapshot);
         replaceVersionAssets(snapshot, loadVersionAssets(draft.getId()));
 
@@ -420,8 +412,6 @@ public class AgentAppServiceImpl implements AgentAppService {
             entity.setRoleCode(role);
             entity.setAssetType(normalizedType);
             entity.setAssetId(assetId);
-            entity.setCreatedBy(ctx.userId());
-            entity.setCreatedAt(now);
             grantMapper.insert(entity);
         }
     }
@@ -713,9 +703,6 @@ public class AgentAppServiceImpl implements AgentAppService {
         draft.setGraphDsl("{}");
         draft.setOpeningStatement("你好！我是" + app.getName() + "，请问有什么可以帮你？");
         draft.setSuggestedQuestions("[]");
-        draft.setCreatedBy(userId);
-        draft.setCreatedAt(now);
-        draft.setUpdatedAt(now);
         versionMapper.insert(draft);
         return draft;
     }
@@ -929,7 +916,6 @@ public class AgentAppServiceImpl implements AgentAppService {
             entity.setAssetType(assetType.name());
             entity.setAssetId(uniqueIds.get(i));
             entity.setSortOrder(i);
-            entity.setCreatedAt(now);
             versionAssetMapper.insert(entity);
         }
     }

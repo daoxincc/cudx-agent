@@ -641,7 +641,6 @@ public class WorkflowEngine {
         instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
         instance.setErrorMessage(null);
         instance.setFinishedAt(null);
-        instance.setUpdatedAt(OffsetDateTime.now());
         instanceMapper.updateById(instance);
         advance(instance, graph, queue, waitingNodes);
     }
@@ -680,7 +679,6 @@ public class WorkflowEngine {
         instance.setStatus(resolvedStatus.name());
         instance.setCurrentNodeIds(writeJsonSafe(waitingNodes));
         instance.setVariables(writeJsonSafe(variables));
-        instance.setUpdatedAt(OffsetDateTime.now());
         instanceMapper.updateById(instance);
     }
 
@@ -901,7 +899,6 @@ public class WorkflowEngine {
         instance.setCurrentNodeIds("[]");
         instance.setVariables(writeJsonSafe(variables));
         instance.setFinishedAt(now);
-        instance.setUpdatedAt(now);
         instanceMapper.updateById(instance);
     }
 
@@ -954,7 +951,6 @@ public class WorkflowEngine {
         }
         instance.setErrorMessage(errorMessage);
         instance.setFinishedAt(now);
-        instance.setUpdatedAt(now);
         instanceMapper.updateById(instance);
     }
 

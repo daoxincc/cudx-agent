@@ -157,8 +157,6 @@ public class AgentTraceRecorder {
         run.setRagHitCount(0);
         run.setMetadata(TracePayloadSanitizer.toSafeJson(cmd.metadata(), objectMapper));
         run.setStartedAt(now);
-        run.setCreatedAt(now);
-        run.setUpdatedAt(now);
 
         enqueue(new TraceWriteEvent.InsertRun(run));
 
@@ -280,7 +278,6 @@ public class AgentTraceRecorder {
         span.setInputPayload(TracePayloadSanitizer.toSafeJson(cmd.inputPayload(), objectMapper));
         span.setOutputPayload(TracePayloadSanitizer.toSafeJson(cmd.outputPayload(), objectMapper));
         span.setMetadata(TracePayloadSanitizer.toSafeJson(cmd.metadata(), objectMapper));
-        span.setCreatedAt(OffsetDateTime.now());
 
         enqueue(new TraceWriteEvent.InsertSpan(span));
         return spanId;
