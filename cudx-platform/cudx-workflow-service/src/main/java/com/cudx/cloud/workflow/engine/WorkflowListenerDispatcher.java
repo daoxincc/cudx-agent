@@ -235,14 +235,16 @@ public class WorkflowListenerDispatcher {
                 WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
                 dispatchAsyncAfterCommit(spec, event);
             } else {
-                // 若具备确定性执行作用域，先按 (tenantId, eventId) 获取事务级排他锁串行化自动续跑与手工重试；
-                // 若同 (tenantId, eventId) 已有独立事务落库的 SUCCESS 审计记录，
-                // 说明前一次因后续监听器 BLOCK 回滚前已真实调用成功，直接短路跳过远程调用并复用已回写变量
+                // 若具备确定性执行作用域，按固定序对新/旧 eventId 获取事务级排他锁串行化自动续跑与手工重试；
+                // 优先命中新格式 eventId 的 SUCCESS 日志，未命中时兼容查询升级前无输入指纹的旧格式 legacyEventId（校验输入一致）
                 if (hasDeterministicScope) {
-                    lockEventIfAvailable(safeTenant, eventId);
-                    WfListenerLogEntity succeededLog = findSucceededListenerLog(safeTenant, eventId);
+                    String legacyEventId = resolveEventId(ctx, spec, specIndex, "");
+                    lockEventsInOrder(safeTenant, eventId, legacyEventId);
+                    WfListenerLogEntity succeededLog = findReusableSucceededLog(
+                            new LegacyLogLookup(safeTenant, eventId, legacyEventId, inputDigest, ctx.eventType()));
                     if (succeededLog != null) {
-                        Map<String, Object> cachedVars = extractResultVariables(eventId, succeededLog.getResponsePayload());
+                        Map<String, Object> cachedVars = extractResultVariables(
+                                succeededLog.getEventId(), succeededLog.getResponsePayload());
                         if (!cachedVars.isEmpty()) {
                             writeBackVariables.putAll(cachedVars);
                             varsSnapshot.putAll(cachedVars);
@@ -827,6 +829,80 @@ public class WorkflowListenerDispatcher {
     private void lockEventIfAvailable(String tenantId, String eventId) {
         if (logMapper != null && eventId != null && !eventId.isBlank()) {
             logMapper.lockEventExclusive(tenantId, eventId);
+        }
+    }
+
+    /**
+     * 按固定字典序对新/旧两个事件 ID 依次加事务级排他咨询锁，消除自动续跑与手工重试旧日志并发双调及死锁风险。
+     *
+     * @param tenantId      租户 ID
+     * @param eventId       含输入指纹的新格式事件 ID
+     * @param legacyEventId 不含输入指纹的旧格式事件 ID
+     */
+    private void lockEventsInOrder(String tenantId, String eventId, String legacyEventId) {
+        if (legacyEventId == null || legacyEventId.isBlank() || legacyEventId.equals(eventId)) {
+            lockEventIfAvailable(tenantId, eventId);
+            return;
+        }
+        if (eventId.compareTo(legacyEventId) <= 0) {
+            lockEventIfAvailable(tenantId, eventId);
+            lockEventIfAvailable(tenantId, legacyEventId);
+        } else {
+            lockEventIfAvailable(tenantId, legacyEventId);
+            lockEventIfAvailable(tenantId, eventId);
+        }
+    }
+
+    /**
+     * 自动续跑查询可复用成功日志的参数封装（兼容新格式与升级前旧格式事件 ID）。
+     *
+     * @param tenantId      租户 ID
+     * @param eventId       含输入指纹的新格式事件 ID
+     * @param legacyEventId 不含输入指纹的旧格式事件 ID
+     * @param inputDigest   本次触发的规范化输入指纹
+     * @param eventType     监听事件类型
+     */
+    private record LegacyLogLookup(
+            String tenantId,
+            String eventId,
+            String legacyEventId,
+            String inputDigest,
+            WorkflowListenerEventType eventType
+    ) {}
+
+    /**
+     * 查询可安全复用的成功监听日志：优先匹配新格式 {@code eventId}，未命中时兼容查询升级前旧格式 {@code legacyEventId}，
+     * 并严格校验证据输入一致性，防止修改表单重提绕过校验，同时保持旧版截断损坏日志的 fail-closed 阻断语义。
+     *
+     * @param lookup 查询上下文参数
+     * @return 可复用（或需按 fail-closed 阻断）的成功日志，未命中或输入已变更时返回 null
+     */
+    private WfListenerLogEntity findReusableSucceededLog(LegacyLogLookup lookup) {
+        WfListenerLogEntity exact = findSucceededListenerLog(lookup.tenantId(), lookup.eventId());
+        if (exact != null) {
+            return exact;
+        }
+        if (lookup.legacyEventId() == null || lookup.legacyEventId().isBlank()
+                || lookup.legacyEventId().equals(lookup.eventId())) {
+            return null;
+        }
+        WfListenerLogEntity legacy = findSucceededListenerLog(lookup.tenantId(), lookup.legacyEventId());
+        if (legacy == null) {
+            return null;
+        }
+        try {
+            WorkflowListenerEvent legacyEvent = objectMapper.readValue(
+                    legacy.getRequestPayload(), WorkflowListenerEvent.class);
+            String legacyDigest = computeInputDigest(legacyEvent.formData(), legacyEvent.comment());
+            return Objects.equals(lookup.inputDigest(), legacyDigest) ? legacy : null;
+        } catch (Exception ex) {
+            // 旧版截断导致 requestPayload 无法解析：
+            // 1. 若 responsePayload 也损坏，返回该记录交由 extractResultVariables 按 fail-closed 阻断，避免重复调用；
+            // 2. 若 responsePayload 完好，仅对不修改表单的 NODE_COMPLETE 自动续跑放行复用，人工可改表单事件保守不复用
+            if (!isResponsePayloadParsable(legacy.getResponsePayload())) {
+                return legacy;
+            }
+            return lookup.eventType() == WorkflowListenerEventType.NODE_COMPLETE ? legacy : null;
         }
     }
 

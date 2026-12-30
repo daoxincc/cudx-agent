@@ -1167,4 +1167,105 @@ class WorkflowListenerAndParticipantTest {
         assertEquals(5, reused.get("qtyChecked"));
         assertEquals(true, reused.get("budgetOk"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_reusesLegacyPreUpgradeSucceededLogWhenInputUnchangedAndRejectsReuseWhenFormChanged() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger invokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            invokeCount.incrementAndGet();
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            Object qty = req.params().get("quantity");
+            int qtyVal = qty instanceof Number num ? num.intValue() : Integer.parseInt(String.valueOf(qty));
+            if (qtyVal > 10) {
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 400, IntegrationProtocol.REST, 5L, "{}",
+                        Map.of(), "数量超限：" + qtyVal));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                    Map.of("reinvoked", true), null));
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> "SUCCESS".equals(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        UUID instId = UUID.randomUUID();
+        UUID nodeExecId = UUID.randomUUID();
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setFormData("{\"quantity\":5}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_upgrade", "APPROVAL", "升级续跑节点", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                        "endpointCode", "ep-upgrade", "execMode", "SYNC", "failurePolicy", "BLOCK"
+                ))
+        ));
+
+        // 构造升级前旧版 10 段确定性 eventId（不含输入指纹）的 SUCCESS 日志
+        String legacySeed = String.join("|",
+                "t1", instId.toString(), "appr_upgrade", nodeExecId.toString(),
+                "NODE_COMPLETE", "INTEGRATION", "", "", "ep-upgrade", "0");
+        String legacyEventId = UUID.nameUUIDFromBytes(legacySeed.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+
+        WfListenerLogEntity legacyLog = new WfListenerLogEntity();
+        legacyLog.setId(UUID.randomUUID());
+        legacyLog.setTenantId("t1");
+        legacyLog.setInstanceId(instId);
+        legacyLog.setNodeId("appr_upgrade");
+        legacyLog.setEventId(legacyEventId);
+        legacyLog.setEventType("NODE_COMPLETE");
+        legacyLog.setTargetType("INTEGRATION");
+        legacyLog.setEndpointCode("ep-upgrade");
+        legacyLog.setStatus("SUCCESS");
+        legacyLog.setRequestPayload("{\"eventId\":\"" + legacyEventId + "\",\"comment\":\"\",\"formData\":{\"quantity\":5}}");
+        legacyLog.setResponsePayload("{\"success\":true,\"variables\":{\"fromLegacy\":\"ok\"}}");
+        persistedLogs.add(legacyLog);
+
+        // 1. 升级后表单未变自动续跑：必须命中旧格式 SUCCESS 日志并恢复变量，绝不重复调用外部接口
+        Map<String, Object> resumed = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                new LinkedHashMap<>(), nodeExecId.toString()));
+        assertEquals(0, invokeCount.get());
+        assertEquals("ok", resumed.get("fromLegacy"));
+        assertEquals(1, persistedLogs.size());
+
+        // 2. 若旧格式日志的响应载荷已截断损坏：自动续跑仍必须 fail-closed 阻断，绝不能绕过旧日志直接用新 eventId 重调
+        legacyLog.setRequestPayload("{\"eventId\":\"" + legacyEventId + "\",\"formData\":{\"quantity\":\"...(truncated)");
+        legacyLog.setResponsePayload("{\"success\":true,\"variables\":{\"fromLegacy\":\"ok...(truncated)");
+        BusinessException corruptedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                        new LinkedHashMap<>(), nodeExecId.toString())));
+        assertEquals("workflow.listener.result_payload_corrupted", corruptedEx.getMessageCode());
+        assertEquals(0, invokeCount.get());
+
+        // 3. 恢复完好旧日志，若升级后表单被修改为 quantity=99：不能复用旧日志，必须以新 eventId 重新调用并拦截
+        legacyLog.setRequestPayload("{\"eventId\":\"" + legacyEventId + "\",\"comment\":\"\",\"formData\":{\"quantity\":5}}");
+        legacyLog.setResponsePayload("{\"success\":true,\"variables\":{\"fromLegacy\":\"ok\"}}");
+        inst.setFormData("{\"quantity\":99}");
+        BusinessException blockedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                        new LinkedHashMap<>(), nodeExecId.toString())));
+        assertEquals("workflow.listener.blocked", blockedEx.getMessageCode());
+        assertEquals(1, invokeCount.get());
+    }
 }
