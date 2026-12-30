@@ -8,10 +8,15 @@ import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceReceiptPatchRequest;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceStartRequest;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxEventType;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -69,16 +74,6 @@ public class WorkflowControlledActionCoordinator {
     public static final int MAX_VERIFY_UNKNOWN_ATTEMPTS = 3;
     /** Outbox 回写最大重试次数，耗尽后收敛流程为 FAILED */
     public static final int MAX_OUTBOX_RETRIES = 5;
-
-    public static final String OUTBOX_PENDING = "PENDING";
-    public static final String OUTBOX_DONE = "DONE";
-    public static final String OUTBOX_FAILED = "FAILED";
-    public static final String WRITEBACK_PENDING = "PENDING";
-    public static final String WRITEBACK_DONE = "DONE";
-    public static final String WRITEBACK_FAILED = "FAILED";
-    public static final String EVENT_ACTION_CONFIRMED_WRITEBACK = "ACTION_CONFIRMED_WRITEBACK";
-    public static final String EVENT_TRACE_START_SYNC = "TRACE_START_SYNC";
-    public static final String EVENT_TRACE_RECEIPT_PATCH = "TRACE_RECEIPT_PATCH";
 
     private final WfControlledActionMapper actionMapper;
     private final WfOutboxEventMapper outboxMapper;
@@ -201,7 +196,7 @@ public class WorkflowControlledActionCoordinator {
             // 校验受控动作绑定的节点执行记录是否仍处于 WAITING_ACTION，防止并行驳回/失败后认领已取消分支的旧动作
             if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
                 WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
-                if (nodeExec == null || !"WAITING_ACTION".equals(nodeExec.getStatus())) {
+                if (nodeExec == null || !WorkflowNodeExecutionStatus.WAITING_ACTION.name().equals(nodeExec.getStatus())) {
                     actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                             .eq(WfControlledActionEntity::getId, actionId)
                             .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.APPROVED.name())
@@ -472,21 +467,23 @@ public class WorkflowControlledActionCoordinator {
     public boolean processOutboxEvent(UUID outboxId) {
         // P0-3：严格遵守全局锁顺序 wf_instance -> wf_outbox_event -> wf_controlled_action，消除与 terminateInstance 的并发死锁
         WfOutboxEventEntity pre = outboxMapper.selectById(outboxId);
-        if (pre == null || OUTBOX_DONE.equals(pre.getStatus()) || OUTBOX_FAILED.equals(pre.getStatus())) {
+        if (pre == null || WorkflowOutboxStatus.DONE.name().equals(pre.getStatus())
+                || WorkflowOutboxStatus.FAILED.name().equals(pre.getStatus())) {
             return false;
         }
-        boolean isTraceSync = EVENT_TRACE_START_SYNC.equals(pre.getEventType())
-                || EVENT_TRACE_RECEIPT_PATCH.equals(pre.getEventType());
+        boolean isTraceSync = WorkflowOutboxEventType.TRACE_START_SYNC.name().equals(pre.getEventType())
+                || WorkflowOutboxEventType.TRACE_RECEIPT_PATCH.name().equals(pre.getEventType());
         if (!isTraceSync && pre.getInstanceId() != null) {
             instanceMapper.lockInstanceExclusive(pre.getInstanceId());
         }
         WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
-        if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
+        if (event == null || WorkflowOutboxStatus.DONE.name().equals(event.getStatus())
+                || WorkflowOutboxStatus.FAILED.name().equals(event.getStatus())) {
             return false;
         }
         // P1：支持 Trace 启动登记与回执补写的持久化补偿重试，确保审计记录最终完整落库
-        if (EVENT_TRACE_START_SYNC.equals(event.getEventType())
-                || EVENT_TRACE_RECEIPT_PATCH.equals(event.getEventType())) {
+        if (WorkflowOutboxEventType.TRACE_START_SYNC.name().equals(event.getEventType())
+                || WorkflowOutboxEventType.TRACE_RECEIPT_PATCH.name().equals(event.getEventType())) {
             return processTraceSyncOutboxEvent(event);
         }
         WfControlledActionEntity action = actionMapper.lockByIdForUpdate(event.getActionId());
@@ -524,20 +521,20 @@ public class WorkflowControlledActionCoordinator {
         // 2. 同事务标记 Outbox 完成与动作 writeback_status = DONE
         outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
                 .eq(WfOutboxEventEntity::getId, event.getId())
-                .set(WfOutboxEventEntity::getStatus, OUTBOX_DONE)
+                .set(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.DONE.name())
                 .set(WfOutboxEventEntity::getLastError, null)
                 .set(WfOutboxEventEntity::getUpdatedAt, now));
 
         actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                 .eq(WfControlledActionEntity::getId, action.getId())
-                .set(WfControlledActionEntity::getWritebackStatus, WRITEBACK_DONE)
+                .set(WfControlledActionEntity::getWritebackStatus, ControlledActionWritebackStatus.DONE.name())
                 .set(WfControlledActionEntity::getUpdatedAt, now));
 
         // 3. 仅在外部确认生效且本地回写完成后，按 action 绑定节点原子续跑流程引擎
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("actionId", action.getId().toString());
         output.put("externalReceiptId", safeStr(action.getExternalReceiptId()));
-        output.put("writebackStatus", WRITEBACK_DONE);
+        output.put("writebackStatus", ControlledActionWritebackStatus.DONE.name());
         if (!bizWritebackResult.isEmpty()) {
             output.put("businessWriteback", bizWritebackResult);
         }
@@ -555,14 +552,16 @@ public class WorkflowControlledActionCoordinator {
     public void recordOutboxFailure(UUID outboxId, String errorMsg) {
         // P0-2：严格遵守全局锁顺序 wf_instance -> wf_outbox_event -> wf_controlled_action，消除重试耗尽续跑与终止的死锁
         WfOutboxEventEntity pre = outboxMapper.selectById(outboxId);
-        if (pre == null || OUTBOX_DONE.equals(pre.getStatus()) || OUTBOX_FAILED.equals(pre.getStatus())) {
+        if (pre == null || WorkflowOutboxStatus.DONE.name().equals(pre.getStatus())
+                || WorkflowOutboxStatus.FAILED.name().equals(pre.getStatus())) {
             return;
         }
         if (pre.getInstanceId() != null) {
             instanceMapper.lockInstanceExclusive(pre.getInstanceId());
         }
         WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
-        if (event == null || OUTBOX_DONE.equals(event.getStatus()) || OUTBOX_FAILED.equals(event.getStatus())) {
+        if (event == null || WorkflowOutboxStatus.DONE.name().equals(event.getStatus())
+                || WorkflowOutboxStatus.FAILED.name().equals(event.getStatus())) {
             return;
         }
         int nextRetry = (event.getRetryCount() != null ? event.getRetryCount() : 0) + 1;
@@ -573,7 +572,7 @@ public class WorkflowControlledActionCoordinator {
             if (action != null) {
                 actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                         .eq(WfControlledActionEntity::getId, action.getId())
-                        .set(WfControlledActionEntity::getWritebackStatus, WRITEBACK_FAILED)
+                        .set(WfControlledActionEntity::getWritebackStatus, ControlledActionWritebackStatus.FAILED.name())
                         .set(WfControlledActionEntity::getUpdatedAt, now));
                 resumeWorkflowForAction(action, false, "本地回写重试耗尽: " + safeStr(errorMsg), Map.of());
             }
@@ -581,7 +580,7 @@ public class WorkflowControlledActionCoordinator {
         }
         outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
                 .eq(WfOutboxEventEntity::getId, event.getId())
-                .set(WfOutboxEventEntity::getStatus, OUTBOX_PENDING)
+                .set(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.PENDING.name())
                 .set(WfOutboxEventEntity::getRetryCount, nextRetry)
                 .set(WfOutboxEventEntity::getNextRetryAt, now.plusSeconds(10L * nextRetry))
                 .set(WfOutboxEventEntity::getLastError, errorMsg)
@@ -608,11 +607,11 @@ public class WorkflowControlledActionCoordinator {
             return;
         }
         if (parseStatus(action.getStatus()).isConfirmedEffective()
-                && WRITEBACK_DONE.equals(action.getWritebackStatus())) {
+                && ControlledActionWritebackStatus.DONE.name().equals(action.getWritebackStatus())) {
             Map<String, Object> output = new LinkedHashMap<>();
             output.put("actionId", action.getId().toString());
             output.put("externalReceiptId", safeStr(action.getExternalReceiptId()));
-            output.put("writebackStatus", WRITEBACK_DONE);
+            output.put("writebackStatus", ControlledActionWritebackStatus.DONE.name());
             resumeWorkflowForAction(action, true, "回写完成补偿续跑", output);
         }
     }
@@ -683,7 +682,8 @@ public class WorkflowControlledActionCoordinator {
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECORD_NOT_FOUND);
         }
         ControlledActionStatus status = parseStatus(action.getStatus());
-        if (!status.isConfirmedEffective() || !WRITEBACK_FAILED.equals(action.getWritebackStatus())) {
+        if (!status.isConfirmedEffective()
+                || !ControlledActionWritebackStatus.FAILED.name().equals(action.getWritebackStatus())) {
             // 仅外部已确认生效且本地回写失败（WRITEBACK_FAILED）的受控动作支持补做本地回写
             throw BusinessException.of(
                     WorkflowErrorCode.CONTROLLED_ACTION_WRITEBACK_RETRY_NOT_ALLOWED,
@@ -696,7 +696,7 @@ public class WorkflowControlledActionCoordinator {
         // 1. 重置动作回写状态为 PENDING
         actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                 .eq(WfControlledActionEntity::getId, actionId)
-                .set(WfControlledActionEntity::getWritebackStatus, WRITEBACK_PENDING)
+                .set(WfControlledActionEntity::getWritebackStatus, ControlledActionWritebackStatus.PENDING.name())
                 .set(WfControlledActionEntity::getExternalMessage,
                         "人工触发本地回写恢复（操作人：" + safeStr(operator) + "）")
                 .set(WfControlledActionEntity::getUpdatedAt, now));
@@ -709,7 +709,7 @@ public class WorkflowControlledActionCoordinator {
         List<String> restoredWaitingActionNodeIds = new java.util.ArrayList<>();
         if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
             WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
-            if (nodeExec != null && "FAILED".equals(nodeExec.getStatus())) {
+            if (nodeExec != null && WorkflowNodeExecutionStatus.FAILED.name().equals(nodeExec.getStatus())) {
                 restoredWaitingActionNodeIds.add(nodeExec.getNodeId());
                 if (action.getInstanceId() != null) {
                     SiblingRecoveryPlan siblingPlan = classifyCancelledParallelSiblings(
@@ -719,8 +719,8 @@ public class WorkflowControlledActionCoordinator {
                     for (WfNodeExecutionEntity inflightExec : siblingPlan.restoreWaitingActionExecs()) {
                         nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                                 .eq(WfNodeExecutionEntity::getId, inflightExec.getId())
-                                .eq(WfNodeExecutionEntity::getStatus, "CANCELLED")
-                                .set(WfNodeExecutionEntity::getStatus, "WAITING_ACTION")
+                                .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.CANCELLED.name())
+                                .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.WAITING_ACTION.name())
                                 .set(WfNodeExecutionEntity::getFinishedAt, null));
                         if (inflightExec.getNodeId() != null && !restoredWaitingActionNodeIds.contains(inflightExec.getNodeId())) {
                             restoredWaitingActionNodeIds.add(inflightExec.getNodeId());
@@ -729,8 +729,8 @@ public class WorkflowControlledActionCoordinator {
                 }
                 nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, nodeExec.getId())
-                        .eq(WfNodeExecutionEntity::getStatus, "FAILED")
-                        .set(WfNodeExecutionEntity::getStatus, "WAITING_ACTION")
+                        .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.FAILED.name())
+                        .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.WAITING_ACTION.name())
                         .set(WfNodeExecutionEntity::getErrorMessage, null)
                         .set(WfNodeExecutionEntity::getFinishedAt, null));
                 if (action.getInstanceId() != null) {
@@ -757,7 +757,7 @@ public class WorkflowControlledActionCoordinator {
                 new Page<>(1, 1, false),
                 new LambdaQueryWrapper<WfOutboxEventEntity>()
                         .eq(WfOutboxEventEntity::getActionId, actionId)
-                        .eq(WfOutboxEventEntity::getEventType, EVENT_ACTION_CONFIRMED_WRITEBACK)
+                        .eq(WfOutboxEventEntity::getEventType, WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name())
                         .orderByDesc(WfOutboxEventEntity::getUpdatedAt)
         ).getRecords();
         WfOutboxEventEntity outbox = (existingOutboxes != null && !existingOutboxes.isEmpty())
@@ -768,7 +768,7 @@ public class WorkflowControlledActionCoordinator {
             outboxId = outbox.getId();
             outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
                     .eq(WfOutboxEventEntity::getId, outboxId)
-                    .set(WfOutboxEventEntity::getStatus, OUTBOX_PENDING)
+                    .set(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.PENDING.name())
                     .set(WfOutboxEventEntity::getRetryCount, 0)
                     .set(WfOutboxEventEntity::getNextRetryAt, now)
                     .set(WfOutboxEventEntity::getLastError, null)
@@ -780,14 +780,14 @@ public class WorkflowControlledActionCoordinator {
             newEvent.setTenantId(action.getTenantId());
             newEvent.setInstanceId(action.getInstanceId());
             newEvent.setActionId(action.getId());
-            newEvent.setEventType(EVENT_ACTION_CONFIRMED_WRITEBACK);
+            newEvent.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
             newEvent.setDedupKey("action-wb:" + action.getId());
             newEvent.setPayloadJson(writeJsonSafe(Map.of(
                     "actionId", action.getId().toString(),
                     "externalReceiptId", safeStr(action.getExternalReceiptId()),
                     "retriedBy", safeStr(operator)
             )));
-            newEvent.setStatus(OUTBOX_PENDING);
+            newEvent.setStatus(WorkflowOutboxStatus.PENDING.name());
             newEvent.setRetryCount(0);
             newEvent.setNextRetryAt(now);
             outboxMapper.insert(newEvent);
@@ -857,10 +857,10 @@ public class WorkflowControlledActionCoordinator {
             if (!seenNodeIds.add(exec.getNodeId())) {
                 continue;
             }
-            if (!"CANCELLED".equalsIgnoreCase(exec.getStatus())) {
+            if (!WorkflowNodeExecutionStatus.CANCELLED.name().equalsIgnoreCase(exec.getStatus())) {
                 continue;
             }
-            if ("PARALLEL".equalsIgnoreCase(exec.getNodeType())) {
+            if (WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(exec.getNodeType())) {
                 continue;
             }
             if (failedAt != null && exec.getFinishedAt() != null
@@ -874,7 +874,7 @@ public class WorkflowControlledActionCoordinator {
                 // 若其已完成本地回写，还需触发幂等补偿续跑以防 JOIN(ALL) 缺分支。
                 restoreWaiting.add(exec);
                 if (parseStatus(boundActiveAction.getStatus()).isConfirmedEffective()
-                        && WRITEBACK_DONE.equals(boundActiveAction.getWritebackStatus())) {
+                        && ControlledActionWritebackStatus.DONE.name().equals(boundActiveAction.getWritebackStatus())) {
                     resumeDoneActionIds.add(boundActiveAction.getId());
                 }
                 continue;
@@ -981,7 +981,7 @@ public class WorkflowControlledActionCoordinator {
         outbox.setTenantId(action.getTenantId());
         outbox.setActionId(action.getId());
         outbox.setInstanceId(action.getInstanceId());
-        outbox.setEventType("ACTION_CONFIRMED_WRITEBACK");
+        outbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         outbox.setDedupKey("wb:" + action.getId());
         outbox.setPayloadJson(writeJsonSafe(Map.of(
                 "actionId", action.getId().toString(),
@@ -989,7 +989,7 @@ public class WorkflowControlledActionCoordinator {
                 "bizObjectId", safeStr(action.getBizObjectId()),
                 "externalReceiptId", receiptId
         )));
-        outbox.setStatus(OUTBOX_PENDING);
+        outbox.setStatus(WorkflowOutboxStatus.PENDING.name());
         outbox.setRetryCount(0);
         outbox.setNextRetryAt(now);
         outbox.setCreatedAt(now);
@@ -1058,10 +1058,10 @@ public class WorkflowControlledActionCoordinator {
         traceOutbox.setTenantId(action.getTenantId());
         traceOutbox.setActionId(action.getId());
         traceOutbox.setInstanceId(action.getInstanceId());
-        traceOutbox.setEventType(EVENT_TRACE_RECEIPT_PATCH);
+        traceOutbox.setEventType(WorkflowOutboxEventType.TRACE_RECEIPT_PATCH.name());
         traceOutbox.setDedupKey("trace:receipt:" + action.getId());
         traceOutbox.setPayloadJson(writeJsonSafe(patchReq));
-        traceOutbox.setStatus(OUTBOX_PENDING);
+        traceOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
         traceOutbox.setRetryCount(0);
         traceOutbox.setNextRetryAt(now.plusSeconds(10));
         traceOutbox.setLastError(errorMsg);
@@ -1078,7 +1078,7 @@ public class WorkflowControlledActionCoordinator {
         }
         try {
             R<Void> resp;
-            if (EVENT_TRACE_START_SYNC.equals(event.getEventType())) {
+            if (WorkflowOutboxEventType.TRACE_START_SYNC.name().equals(event.getEventType())) {
                 WorkflowTraceStartRequest req = objectMapper.readValue(
                         event.getPayloadJson(), WorkflowTraceStartRequest.class);
                 resp = releaseBundleClient.registerTraceStart(req);
@@ -1090,7 +1090,7 @@ public class WorkflowControlledActionCoordinator {
             if (resp != null && resp.code() == 0) {
                 outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
                         .eq(WfOutboxEventEntity::getId, event.getId())
-                        .set(WfOutboxEventEntity::getStatus, OUTBOX_DONE)
+                        .set(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.DONE.name())
                         .set(WfOutboxEventEntity::getLastError, null)
                         .set(WfOutboxEventEntity::getUpdatedAt, now));
                 return true;
@@ -1176,7 +1176,7 @@ public class WorkflowControlledActionCoordinator {
     private void markOutboxFailed(WfOutboxEventEntity event, String errorMsg) {
         outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
                 .eq(WfOutboxEventEntity::getId, event.getId())
-                .set(WfOutboxEventEntity::getStatus, OUTBOX_FAILED)
+                .set(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.FAILED.name())
                 .set(WfOutboxEventEntity::getLastError, errorMsg)
                 .set(WfOutboxEventEntity::getUpdatedAt, OffsetDateTime.now()));
     }

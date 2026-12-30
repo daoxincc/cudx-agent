@@ -2,6 +2,7 @@ package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.ApiKeyLocation;
 import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
@@ -88,9 +89,9 @@ public class AuthResolver {
             case API_KEY -> {
                 String keyName = str(config.get("keyName"), "X-API-Key");
                 String apiKey = str(config.get("apiKey"), "");
-                String location = str(config.get("location"), "HEADER").toUpperCase();
+                ApiKeyLocation location = ApiKeyLocation.parseOrDefault(str(config.get("location"), ApiKeyLocation.HEADER.name()));
                 if (!apiKey.isBlank()) {
-                    if ("QUERY".equals(location)) {
+                    if (location == ApiKeyLocation.QUERY) {
                         queryParams.put(keyName, apiKey);
                     } else {
                         headers.put(keyName, apiKey);

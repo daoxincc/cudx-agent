@@ -3,6 +3,7 @@ package com.cudx.cloud.retrieval.chunker;
 import com.cudx.cloud.retrieval.enums.BlockType;
 import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.enums.ChunkType;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.ChunkDraft;
 import com.cudx.cloud.retrieval.model.DocumentBlock;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
@@ -157,7 +158,7 @@ public class StructureAwareChunkingStrategy implements ChunkingStrategy {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "CHUNKER",
+                RagPipelineStage.CHUNKER.name(),
                 code(),
                 "结构感知语义切片",
                 "按章节标题、表格边界与代码块原子边界切分，自动保留表格表头与页码元数据",

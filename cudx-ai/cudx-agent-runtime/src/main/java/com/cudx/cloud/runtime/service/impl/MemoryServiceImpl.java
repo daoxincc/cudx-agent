@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.MemoryCategory;
+import com.cudx.cloud.runtime.enums.MemoryStatus;
 import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -52,7 +54,7 @@ public class MemoryServiceImpl implements MemoryService {
         LambdaQueryWrapper<LongTermMemoryEntity> qw = new LambdaQueryWrapper<LongTermMemoryEntity>()
                 .eq(LongTermMemoryEntity::getTenantId, ctx.tenantId())
                 .eq(LongTermMemoryEntity::getUserId, ctx.userId())
-                .eq(LongTermMemoryEntity::getStatus, "ACTIVE")
+                .eq(LongTermMemoryEntity::getStatus, MemoryStatus.ACTIVE.name())
                 .orderByDesc(LongTermMemoryEntity::getUpdatedAt);
         if (category != null && !category.isBlank()) {
             qw.eq(LongTermMemoryEntity::getCategory, category.trim().toUpperCase(Locale.ROOT));
@@ -83,7 +85,7 @@ public class MemoryServiceImpl implements MemoryService {
         entity.setContent(cmd.content().trim());
         entity.setImportance(normalizeImportance(cmd.importance()));
         entity.setAccessCount(0);
-        entity.setStatus("ACTIVE");
+        entity.setStatus(MemoryStatus.ACTIVE.name());
         memoryMapper.insert(entity);
         return id;
     }
@@ -114,7 +116,7 @@ public class MemoryServiceImpl implements MemoryService {
                 .eq(LongTermMemoryEntity::getId, memoryId)
                 .eq(LongTermMemoryEntity::getTenantId, ctx.tenantId())
                 .eq(LongTermMemoryEntity::getUserId, ctx.userId())
-                .set(LongTermMemoryEntity::getStatus, "DELETED")
+                .set(LongTermMemoryEntity::getStatus, MemoryStatus.DELETED.name())
                 .set(LongTermMemoryEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
@@ -129,7 +131,7 @@ public class MemoryServiceImpl implements MemoryService {
         LambdaQueryWrapper<LongTermMemoryEntity> qw = new LambdaQueryWrapper<LongTermMemoryEntity>()
                 .eq(LongTermMemoryEntity::getTenantId, tenantId)
                 .eq(LongTermMemoryEntity::getUserId, userId)
-                .eq(LongTermMemoryEntity::getStatus, "ACTIVE")
+                .eq(LongTermMemoryEntity::getStatus, MemoryStatus.ACTIVE.name())
                 .and(w -> w.eq(LongTermMemoryEntity::getAgentId, "default_agent")
                         .or()
                         .eq(LongTermMemoryEntity::getAgentId, normalizedAgent))
@@ -172,13 +174,13 @@ public class MemoryServiceImpl implements MemoryService {
                 Long dup = memoryMapper.selectCount(new LambdaQueryWrapper<LongTermMemoryEntity>()
                         .eq(LongTermMemoryEntity::getTenantId, tenantId)
                         .eq(LongTermMemoryEntity::getUserId, userId)
-                        .eq(LongTermMemoryEntity::getStatus, "ACTIVE")
+                        .eq(LongTermMemoryEntity::getStatus, MemoryStatus.ACTIVE.name())
                         .eq(LongTermMemoryEntity::getContent, cleaned));
                 if (dup != null && dup > 0) {
                     return;
                 }
                 String category = (lower.contains("偏好") || lower.contains("喜欢") || lower.contains("以后请") || lower.contains("默认使用"))
-                        ? "PROFILE" : "FACT";
+                        ? MemoryCategory.PROFILE.name() : MemoryCategory.FACT.name();
                 OffsetDateTime now = OffsetDateTime.now();
                 LongTermMemoryEntity entity = new LongTermMemoryEntity();
                 entity.setId(UuidV7Util.nextId());
@@ -191,7 +193,7 @@ public class MemoryServiceImpl implements MemoryService {
                 entity.setImportance(0.75f);
                 entity.setSourceSessionId(sessionId);
                 entity.setAccessCount(0);
-                entity.setStatus("ACTIVE");
+                entity.setStatus(MemoryStatus.ACTIVE.name());
                 memoryMapper.insert(entity);
             } catch (Exception ex) {
                 log.warn("异步提炼长期记忆失败: userId={}, reason={}", userId, ex.getMessage());
@@ -202,7 +204,7 @@ public class MemoryServiceImpl implements MemoryService {
     /** 计算单条记忆与当前问句的相关性综合得分（偏好类记忆具备基础保底分）。 */
     private double scoreMemory(LongTermMemoryEntity m, String normalizedQuery) {
         double base = (m.getImportance() != null ? m.getImportance() : 0.5) * 0.6;
-        if ("PROFILE".equalsIgnoreCase(m.getCategory())) {
+        if (MemoryCategory.PROFILE.name().equalsIgnoreCase(m.getCategory())) {
             base += 0.3;
         }
         if (!normalizedQuery.isEmpty() && m.getContent() != null) {
@@ -223,7 +225,7 @@ public class MemoryServiceImpl implements MemoryService {
     private LongTermMemoryEntity requireOwnedMemory(UUID memoryId, UserContext ctx) {
         LongTermMemoryEntity entity = memoryMapper.selectById(memoryId);
         if (entity == null
-                || !"ACTIVE".equals(entity.getStatus())
+                || !MemoryStatus.ACTIVE.name().equals(entity.getStatus())
                 || !Objects.equals(ctx.tenantId(), entity.getTenantId())
                 || !Objects.equals(ctx.userId(), entity.getUserId())) {
             // 记忆条目不存在或无权操作
@@ -244,10 +246,13 @@ public class MemoryServiceImpl implements MemoryService {
 
     /** 规范化记忆类别。 */
     private String normalizeCategory(String category) {
-        if ("PROFILE".equalsIgnoreCase(category) || "EPISODIC".equalsIgnoreCase(category)) {
-            return category.toUpperCase(Locale.ROOT);
+        if (MemoryCategory.PROFILE.name().equalsIgnoreCase(category)) {
+            return MemoryCategory.PROFILE.name();
         }
-        return "FACT";
+        if (MemoryCategory.EPISODIC.name().equalsIgnoreCase(category)) {
+            return MemoryCategory.EPISODIC.name();
+        }
+        return MemoryCategory.FACT.name();
     }
 
     /** 规范化重要度区间至 [0.1, 1.0]。 */

@@ -7,12 +7,14 @@ import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditAlertStatus;
+import com.cudx.cloud.audit.enums.AuditAlertType;
 import com.cudx.cloud.audit.enums.AuditErrorCode;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.audit.service.AuditPolicyService;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.audit.AuditGuardrailType;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.audit.AuditStatus;
@@ -182,7 +184,7 @@ public class AuditAlertSupport {
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
                 if (failCount >= toolThreshold) {
-                    createAlertIfAbsent(new AlertCommand("TOOL_FAILURE_SPIKE", AuditRiskLevel.HIGH.name(),
+                    createAlertIfAbsent(new AlertCommand(AuditAlertType.TOOL_FAILURE_SPIKE.name(), AuditRiskLevel.HIGH.name(),
                             "高频工具调用失败告警",
                             String.format("近 %d 分钟内工具/MCP 调用累计失败 %d 次（最新工具：%s，错误：%s）",
                                     toolWin, failCount, event.getToolName(), event.getErrorMessage()),
@@ -195,7 +197,7 @@ public class AuditAlertSupport {
                 Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getTenantId(), event.getSessionId());
                 if (sessionTokens != null && sessionTokens >= tokenSpikeThreshold) {
                     OffsetDateTime recent = OffsetDateTime.now().minusHours(1);
-                    createAlertIfAbsent(new AlertCommand("TOKEN_SPIKE", AuditRiskLevel.MEDIUM.name(),
+                    createAlertIfAbsent(new AlertCommand(AuditAlertType.TOKEN_SPIKE.name(), AuditRiskLevel.MEDIUM.name(),
                             "单次会话 Token 消耗异常飙升",
                             String.format("会话 %s 累计 Token 消耗已达 %d（超过告警阈值 %d）",
                                     event.getSessionId(), sessionTokens, tokenSpikeThreshold),
@@ -214,7 +216,7 @@ public class AuditAlertSupport {
                 );
                 if (blockedCount >= guardThreshold
                         || AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
-                    createAlertIfAbsent(new AlertCommand("GUARDRAIL_VIOLATION", AuditRiskLevel.CRITICAL.name(),
+                    createAlertIfAbsent(new AlertCommand(AuditAlertType.GUARDRAIL_VIOLATION.name(), AuditRiskLevel.CRITICAL.name(),
                             "安全护栏 / 越权访问拦截告警",
                             String.format("操作人 %s 近 %d 分钟内触发安全拦截 %d 次（类型：%s，详情：%s）",
                                     event.getActorName(), guardWin, blockedCount,
@@ -230,17 +232,17 @@ public class AuditAlertSupport {
                     && AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardWin);
                 boolean isTool = !AgentAuditEventType.USER_INPUT.matches(event.getStepType());
-                createAlertIfAbsent(new AlertCommand("HIGH_RISK_INTENT", AuditRiskLevel.CRITICAL.name(),
+                createAlertIfAbsent(new AlertCommand(AuditAlertType.HIGH_RISK_INTENT.name(), AuditRiskLevel.CRITICAL.name(),
                         isTool ? "Agent 极高危工具调用告警" : "Agent 极高危操作意图告警",
                         isTool
                                 ? String.format("操作人 %s 触发极高危工具调用（工具：%s，类型：%s，详情：%s）",
                                         event.getActorName(),
                                         defaultIfBlank(event.getToolName(), "unknown"),
-                                        defaultIfBlank(event.getGuardrailType(), "TOOL_CRITICAL"),
+                                        defaultIfBlank(event.getGuardrailType(), AuditGuardrailType.TOOL_CRITICAL.name()),
                                         defaultIfBlank(event.getGuardrailDetail(), "命中工具极高危风险规则"))
                                 : String.format("操作人 %s 发起极高危指令（类型：%s，详情：%s，输入摘要：%s）",
                                         event.getActorName(),
-                                        defaultIfBlank(event.getGuardrailType(), "CRITICAL_INTENT"),
+                                        defaultIfBlank(event.getGuardrailType(), AuditGuardrailType.CRITICAL_INTENT.name()),
                                         defaultIfBlank(event.getGuardrailDetail(), "命中极高危风险规则"),
                                         AuditSanitizer.truncate(event.getInputSummary(), 120)),
                         event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
@@ -278,7 +280,7 @@ public class AuditAlertSupport {
                 );
                 if (userFailCount >= threshold) {
                     createAlertIfAbsent(new AlertCommand(
-                            "LOGIN_BRUTE_FORCE",
+                            AuditAlertType.LOGIN_BRUTE_FORCE.name(),
                             AuditRiskLevel.HIGH.name(),
                             "账号连续登录失败告警",
                             String.format("账号 %s 近 %d 分钟内连续登录失败 %d 次（来源 IP：%s，最新原因：%s）",
@@ -303,7 +305,7 @@ public class AuditAlertSupport {
                 );
                 if (ipFailCount >= threshold) {
                     createAlertIfAbsent(new AlertCommand(
-                            "LOGIN_BRUTE_FORCE",
+                            AuditAlertType.LOGIN_BRUTE_FORCE.name(),
                             AuditRiskLevel.HIGH.name(),
                             "来源 IP 连续登录失败告警",
                             String.format("客户端 IP %s 近 %d 分钟内累计登录失败 %d 次（最新尝试账号：%s）",

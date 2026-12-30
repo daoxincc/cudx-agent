@@ -20,6 +20,8 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
+import com.cudx.cloud.admin.enums.QuotaPeriodType;
+import com.cudx.cloud.admin.enums.UsageOwnerType;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -44,11 +46,6 @@ import java.util.UUID;
 public class TokenQuotaServiceImpl implements TokenQuotaService {
 
     private static final String DEFAULT_TARGET_ID = "DEFAULT";
-    private static final String PERIOD_DAILY = "DAILY";
-    private static final String PERIOD_MONTHLY = "MONTHLY";
-    private static final String OWNER_USER = "USER";
-    private static final String OWNER_ORG = "ORG";
-    private static final String OWNER_SYSTEM = "SYSTEM";
     private static final long UNLIMITED = -1L;
     private static final int DEFAULT_WARN_PCT = 80;
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
@@ -240,7 +237,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         String tid = normalizeTenant(tenantId);
         int pageNum = Math.max(1, query.pageNum());
         int pageSize = Math.min(Math.max(1, query.pageSize()), 100);
-        String periodType = PERIOD_MONTHLY.equalsIgnoreCase(query.periodType()) ? PERIOD_MONTHLY : PERIOD_DAILY;
+        String periodType = QuotaPeriodType.MONTHLY.name().equalsIgnoreCase(query.periodType())
+                ? QuotaPeriodType.MONTHLY.name() : QuotaPeriodType.DAILY.name();
         String periodKey = hasText(query.periodKey())
                 ? query.periodKey().trim()
                 : currentPeriodKey(periodType);
@@ -344,8 +342,10 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
                                 QuotaScopeType.TENANT_DEFAULT.name()))
         );
 
-        long dailyUsed = loadLedgerTokens(tid, AiUsageScene.CHAT.name(), OWNER_USER, userId, PERIOD_DAILY);
-        long monthlyUsed = loadLedgerTokens(tid, AiUsageScene.CHAT.name(), OWNER_USER, userId, PERIOD_MONTHLY);
+        long dailyUsed = loadLedgerTokens(tid, AiUsageScene.CHAT.name(),
+                UsageOwnerType.USER.name(), userId, QuotaPeriodType.DAILY.name());
+        long monthlyUsed = loadLedgerTokens(tid, AiUsageScene.CHAT.name(),
+                UsageOwnerType.USER.name(), userId, QuotaPeriodType.MONTHLY.name());
 
         if (activePolicies.isEmpty()) {
             return new EffectiveTokenQuota(null, UNLIMITED, UNLIMITED, QuotaExceedAction.BLOCK, DEFAULT_WARN_PCT, dailyUsed, monthlyUsed);
@@ -402,8 +402,10 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
     public EffectiveTokenQuota resolveEffectiveWorkflowQuota(String tenantId, UUID costOrgId) {
         String tid = normalizeTenant(tenantId);
         String ownerId = costOrgId != null ? costOrgId.toString() : DEFAULT_TARGET_ID;
-        long dailyUsed = loadLedgerTokens(tid, AiUsageScene.WORKFLOW.name(), OWNER_ORG, ownerId, PERIOD_DAILY);
-        long monthlyUsed = loadLedgerTokens(tid, AiUsageScene.WORKFLOW.name(), OWNER_ORG, ownerId, PERIOD_MONTHLY);
+        long dailyUsed = loadLedgerTokens(tid, AiUsageScene.WORKFLOW.name(),
+                UsageOwnerType.ORG.name(), ownerId, QuotaPeriodType.DAILY.name());
+        long monthlyUsed = loadLedgerTokens(tid, AiUsageScene.WORKFLOW.name(),
+                UsageOwnerType.ORG.name(), ownerId, QuotaPeriodType.MONTHLY.name());
 
         if (costOrgId != null) {
             AiTokenQuotaPolicyEntity orgPolicy = policyMapper.selectOne(
@@ -465,27 +467,27 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         String ownerId;
         String ownerName;
         if (scene == AiUsageScene.WORKFLOW) {
-            ownerType = OWNER_ORG;
+            ownerType = UsageOwnerType.ORG.name();
             ownerId = req.costOrgId() != null ? req.costOrgId().toString() : DEFAULT_TARGET_ID;
             ownerName = hasText(req.costOrgName()) ? req.costOrgName().trim() : ownerId;
         } else if (scene == AiUsageScene.SYSTEM) {
-            ownerType = OWNER_SYSTEM;
-            ownerId = OWNER_SYSTEM;
+            ownerType = UsageOwnerType.SYSTEM.name();
+            ownerId = UsageOwnerType.SYSTEM.name();
             ownerName = "后台系统任务";
         } else {
-            ownerType = OWNER_USER;
+            ownerType = UsageOwnerType.USER.name();
             ownerId = hasText(req.userId()) ? req.userId().trim() : "anonymous";
             ownerName = hasText(req.username()) ? req.username().trim() : ownerId;
         }
 
         upsertLedger(new LedgerDeltaSpec(
                 tid, scene.name(), ownerType, ownerId, ownerName,
-                PERIOD_DAILY, currentPeriodKey(PERIOD_DAILY),
+                QuotaPeriodType.DAILY.name(), currentPeriodKey(QuotaPeriodType.DAILY.name()),
                 promptTokens, completionTokens, cachedTokens, totalTokens, cost
         ));
         upsertLedger(new LedgerDeltaSpec(
                 tid, scene.name(), ownerType, ownerId, ownerName,
-                PERIOD_MONTHLY, currentPeriodKey(PERIOD_MONTHLY),
+                QuotaPeriodType.MONTHLY.name(), currentPeriodKey(QuotaPeriodType.MONTHLY.name()),
                 promptTokens, completionTokens, cachedTokens, totalTokens, cost
         ));
     }
@@ -673,7 +675,8 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
 
     private String currentPeriodKey(String periodType) {
         LocalDate today = LocalDate.now(DEFAULT_ZONE);
-        return PERIOD_MONTHLY.equals(periodType) ? today.format(MONTHLY_FMT) : today.format(DAILY_FMT);
+        return QuotaPeriodType.MONTHLY.name().equals(periodType)
+                ? today.format(MONTHLY_FMT) : today.format(DAILY_FMT);
     }
 
     private String normalizeTenant(String tenantId) {

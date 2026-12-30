@@ -8,10 +8,13 @@ import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxEventType;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -531,7 +534,7 @@ class ControlledActionG1AcceptanceTest {
         approvedAction.setInstanceId(instId);
         approvedAction.setNodeExecutionId(nodeExecId);
         approvedAction.setStatus(ControlledActionStatus.CONFIRMED.name());
-        approvedAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_FAILED);
+        approvedAction.setWritebackStatus(ControlledActionWritebackStatus.FAILED.name());
         approvedAction.setExternalReceiptId("EXT-RECEIPT-99");
 
         com.cudx.cloud.workflow.entity.WfNodeExecutionEntity failedNode =
@@ -551,9 +554,9 @@ class ControlledActionG1AcceptanceTest {
         failedOutbox.setId(outboxId);
         failedOutbox.setInstanceId(instId);
         failedOutbox.setActionId(actionId);
-        failedOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failedOutbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         failedOutbox.setDedupKey("action-wb:" + actionId);
-        failedOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        failedOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.cudx.cloud.workflow.entity.WfOutboxEventEntity> outboxPage =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 1);
@@ -618,7 +621,7 @@ class ControlledActionG1AcceptanceTest {
         approvedAction.setInstanceId(instId);
         approvedAction.setNodeExecutionId(nodeExecId);
         approvedAction.setStatus(ControlledActionStatus.CONFIRMED.name());
-        approvedAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_FAILED);
+        approvedAction.setWritebackStatus(ControlledActionWritebackStatus.FAILED.name());
         approvedAction.setExternalReceiptId("EXT-RECEIPT-100");
 
         com.cudx.cloud.workflow.entity.WfNodeExecutionEntity failedNode =
@@ -654,9 +657,9 @@ class ControlledActionG1AcceptanceTest {
         failedOutbox.setId(outboxId);
         failedOutbox.setInstanceId(instId);
         failedOutbox.setActionId(actionId);
-        failedOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failedOutbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         failedOutbox.setDedupKey("action-wb:" + actionId);
-        failedOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        failedOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.cudx.cloud.workflow.entity.WfOutboxEventEntity> outboxPage =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 1);
@@ -714,14 +717,14 @@ class ControlledActionG1AcceptanceTest {
         approvedAction.setInstanceId(instId);
         approvedAction.setNodeExecutionId(nodeAExecId);
         approvedAction.setStatus(ControlledActionStatus.CONFIRMED.name());
-        approvedAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_FAILED);
+        approvedAction.setWritebackStatus(ControlledActionWritebackStatus.FAILED.name());
 
         WfControlledActionEntity inflightBAction = new WfControlledActionEntity();
         inflightBAction.setId(UUID.randomUUID());
         inflightBAction.setInstanceId(instId);
         inflightBAction.setNodeExecutionId(nodeBExecId);
         inflightBAction.setStatus(ControlledActionStatus.EXECUTING.name());
-        inflightBAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_PENDING);
+        inflightBAction.setWritebackStatus(ControlledActionWritebackStatus.PENDING.name());
 
         com.cudx.cloud.workflow.entity.WfNodeExecutionEntity failedNodeA =
                 new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
@@ -750,9 +753,9 @@ class ControlledActionG1AcceptanceTest {
         failedOutbox.setId(outboxId);
         failedOutbox.setInstanceId(instId);
         failedOutbox.setActionId(actionId);
-        failedOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failedOutbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         failedOutbox.setDedupKey("action-wb:" + actionId);
-        failedOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        failedOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.cudx.cloud.workflow.entity.WfOutboxEventEntity> outboxPage =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 1);
@@ -810,14 +813,14 @@ class ControlledActionG1AcceptanceTest {
         approvedAction.setInstanceId(instId);
         approvedAction.setNodeExecutionId(nodeAExecId);
         approvedAction.setStatus(ControlledActionStatus.CONFIRMED.name());
-        approvedAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_FAILED);
+        approvedAction.setWritebackStatus(ControlledActionWritebackStatus.FAILED.name());
 
         WfControlledActionEntity doneBAction = new WfControlledActionEntity();
         doneBAction.setId(actionBId);
         doneBAction.setInstanceId(instId);
         doneBAction.setNodeExecutionId(nodeBExecId);
         doneBAction.setStatus(ControlledActionStatus.CONFIRMED.name());
-        doneBAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_DONE);
+        doneBAction.setWritebackStatus(ControlledActionWritebackStatus.DONE.name());
         doneBAction.setExternalReceiptId("EXT-B-DONE");
 
         com.cudx.cloud.workflow.entity.WfNodeExecutionEntity failedNodeA =
@@ -853,9 +856,9 @@ class ControlledActionG1AcceptanceTest {
         failedOutbox.setId(outboxId);
         failedOutbox.setInstanceId(instId);
         failedOutbox.setActionId(actionId);
-        failedOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failedOutbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         failedOutbox.setDedupKey("action-wb:" + actionId);
-        failedOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        failedOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.cudx.cloud.workflow.entity.WfOutboxEventEntity> outboxPage =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 1);

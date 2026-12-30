@@ -13,6 +13,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.integration.enums.IntegrationEnableStatus;
 import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -66,8 +67,6 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class IntegrationServiceImpl implements IntegrationService {
-
-    private static final String STATUS_ENABLED = "ENABLED";
 
     private final IntSystemMapper systemMapper;
     private final IntEndpointMapper endpointMapper;
@@ -318,7 +317,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         List<IntSystemEntity> systems = systemMapper.selectList(
                 new LambdaQueryWrapper<IntSystemEntity>()
                         .eq(IntSystemEntity::getTenantId, safeTenant)
-                        .eq(IntSystemEntity::getStatus, STATUS_ENABLED)
+                        .eq(IntSystemEntity::getStatus, IntegrationEnableStatus.ENABLED.name())
         );
         Map<UUID, IntSystemEntity> sysMap = new LinkedHashMap<>();
         for (IntSystemEntity sys : systems) {
@@ -330,7 +329,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         List<IntEndpointEntity> endpoints = endpointMapper.selectList(
                 new LambdaQueryWrapper<IntEndpointEntity>()
                         .eq(IntEndpointEntity::getTenantId, safeTenant)
-                        .eq(IntEndpointEntity::getStatus, STATUS_ENABLED)
+                        .eq(IntEndpointEntity::getStatus, IntegrationEnableStatus.ENABLED.name())
                         .in(IntEndpointEntity::getSystemId, sysMap.keySet())
                         .orderByAsc(IntEndpointEntity::getEndpointCode)
         );
@@ -452,12 +451,12 @@ public class IntegrationServiceImpl implements IntegrationService {
             // 外部接口不存在：{0}
             throw BusinessException.of(IntegrationErrorCode.ENDPOINT_NOT_FOUND_BY_CODE, request.endpointCode());
         }
-        if (!STATUS_ENABLED.equalsIgnoreCase(endpoint.getStatus())) {
+        if (!IntegrationEnableStatus.ENABLED.name().equalsIgnoreCase(endpoint.getStatus())) {
             // 外部接口已停用：{0}
             throw BusinessException.of(IntegrationErrorCode.ENDPOINT_DISABLED, endpoint.getEndpointCode());
         }
         IntSystemEntity system = requireSystem(tenantId, endpoint.getSystemId());
-        if (!STATUS_ENABLED.equalsIgnoreCase(system.getStatus())) {
+        if (!IntegrationEnableStatus.ENABLED.name().equalsIgnoreCase(system.getStatus())) {
             // 所属外部系统已停用：{0}
             throw BusinessException.of(IntegrationErrorCode.SYSTEM_DISABLED, system.getSystemCode());
         }
@@ -992,7 +991,9 @@ public class IntegrationServiceImpl implements IntegrationService {
     }
 
     private String normalizeStatus(String status) {
-        return "DISABLED".equalsIgnoreCase(status) ? "DISABLED" : STATUS_ENABLED;
+        return IntegrationEnableStatus.DISABLED.name().equalsIgnoreCase(status)
+                ? IntegrationEnableStatus.DISABLED.name()
+                : IntegrationEnableStatus.ENABLED.name();
     }
 
     private String normalizeTenant(String tenantId) {

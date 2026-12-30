@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.workflow.enums.AddSignMode;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
@@ -558,7 +559,7 @@ class WorkflowRuntimeAndDetailViewTest {
         doneAction.setNodeExecutionId(actionExecId);
         doneAction.setExternalReceiptId("EXT-RCPT-888");
         doneAction.setStatus(com.cudx.cloud.api.workflow.enums.ControlledActionStatus.CONFIRMED.name());
-        doneAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_DONE);
+        doneAction.setWritebackStatus(ControlledActionWritebackStatus.DONE.name());
 
         WorkflowRuntimeServiceImpl runtimeWithActions = new WorkflowRuntimeServiceImpl(
                 definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
@@ -590,7 +591,7 @@ class WorkflowRuntimeAndDetailViewTest {
                 "节点 output_data 必须包含 externalReceiptId");
         assertTrue(inst.getVariables().contains("EXT-RCPT-888"),
                 "实例变量中该节点输出必须同步更新 externalReceiptId");
-        assertTrue(inst.getVariables().contains(WorkflowControlledActionCoordinator.WRITEBACK_DONE),
+        assertTrue(inst.getVariables().contains(ControlledActionWritebackStatus.DONE.name()),
                 "实例变量中该节点输出必须包含 writebackStatus=DONE");
         verify(workflowEngine).dispatchNodeCompleteListener(
                 eq(inst), eq(parallelGraph.findNode("branch_b")), eq(cancelledActionExec.getId()), any());

@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.tokenizer;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.lucene.analysis.TokenStream;
@@ -148,7 +149,7 @@ public class IcuMultilingualTokenizer implements TextTokenizer {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "TOKENIZER",
+                RagPipelineStage.TOKENIZER.name(),
                 code(),
                 "多语言智能分词引擎",
                 "支持中/英/日/韩及欧洲多语种混排分词、全半角规范化与代码标识符拆分",

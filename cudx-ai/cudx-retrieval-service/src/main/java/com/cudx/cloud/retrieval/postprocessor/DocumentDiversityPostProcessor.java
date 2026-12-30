@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.postprocessor;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
@@ -76,7 +77,7 @@ public class DocumentDiversityPostProcessor implements RetrievalPostProcessor {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "POST_PROCESSOR",
+                RagPipelineStage.POST_PROCESSOR.name(),
                 code(),
                 "文档级多样性重排",
                 "软性控制单文档在 Top-K 中的主切片配额，避免单文档占坑挤掉多跳互补证据，同时在少文档场景自动顺延补齐",

@@ -1,5 +1,6 @@
 package com.cudx.cloud.audit.dto;
 
+import com.cudx.cloud.audit.enums.AuditExportFormat;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -40,6 +41,6 @@ public class LoginLogQuery {
     /** 每页条数 */
     private int pageSize = 20;
 
-    /** 导出格式（csv / json，默认 csv） */
-    private String format = "xlsx";
+    /** 导出格式（xlsx / json，默认 xlsx） */
+    private String format = AuditExportFormat.XLSX.code();
 }

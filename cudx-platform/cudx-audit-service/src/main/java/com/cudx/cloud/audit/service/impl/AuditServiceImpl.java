@@ -19,6 +19,7 @@ import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditAlertStatus;
+import com.cudx.cloud.audit.enums.AuditCategory;
 import com.cudx.cloud.audit.enums.AuditErrorCode;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
@@ -415,7 +416,7 @@ public class AuditServiceImpl implements AuditService {
         List<DataChangeView> rows = page.getRecords().stream().map(this::toDataChangeView).toList();
         return archiveExportSupport.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext(
-                        "data-changes", q.getFormat(), exporter, rows, AuditArchiveExportSupport.ExportCategory.DATA_CHANGE)
+                        "data-changes", q.getFormat(), exporter, rows, AuditCategory.DATA_CHANGE)
         );
     }
 
@@ -434,7 +435,7 @@ public class AuditServiceImpl implements AuditService {
         List<AgentTraceView> rows = page.getRecords().stream().map(this::toAgentTraceView).toList();
         return archiveExportSupport.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext(
-                        "agent-traces", q.getFormat(), exporter, rows, AuditArchiveExportSupport.ExportCategory.AGENT_TRACE)
+                        "agent-traces", q.getFormat(), exporter, rows, AuditCategory.AGENT_TRACE)
         );
     }
 
@@ -507,7 +508,7 @@ public class AuditServiceImpl implements AuditService {
         List<LoginLogView> rows = page.getRecords().stream().map(this::toLoginLogView).toList();
         return archiveExportSupport.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext(
-                        "login-logs", q.getFormat(), exporter, rows, AuditArchiveExportSupport.ExportCategory.LOGIN_LOG)
+                        "login-logs", q.getFormat(), exporter, rows, AuditCategory.LOGIN_LOG)
         );
     }
 

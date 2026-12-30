@@ -4,6 +4,7 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.enums.WorkflowTaskQueryMode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -116,7 +117,7 @@ public class WorkflowRuntimeController {
     @Operation(summary = "分页查询我的待办或已办任务")
     @GetMapping("/tasks/my")
     public R<PageResult<WfTaskEntity>> pageMyTasks(
-            @RequestParam(defaultValue = "TODO") String mode,
+            @RequestParam(defaultValue = WorkflowTaskQueryMode.DEFAULT_MODE) String mode,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "10") int pageSize

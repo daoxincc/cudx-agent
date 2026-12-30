@@ -21,6 +21,10 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.enums.AgentRunStatus;
+import com.cudx.cloud.runtime.enums.AgentSseEventType;
+import com.cudx.cloud.runtime.enums.ChatMessageRole;
+import com.cudx.cloud.runtime.enums.ChatMessageStatus;
+import com.cudx.cloud.runtime.enums.ThoughtStepType;
 import com.cudx.cloud.runtime.enums.TraceSourceScene;
 import com.cudx.cloud.runtime.enums.TraceSpanType;
 import com.cudx.cloud.runtime.enums.TraceStatus;
@@ -239,8 +243,10 @@ public class AgentChatServiceImpl implements AgentChatService {
         UUID userMsgId;
         UUID assistantMsgId;
         try {
-            userMsgId = sessionService.saveMessage(sessionId, "USER", req.message(), "DONE");
-            assistantMsgId = sessionService.saveMessage(sessionId, "ASSISTANT", "", "STREAMING");
+            userMsgId = sessionService.saveMessage(
+                    sessionId, ChatMessageRole.USER.name(), req.message(), ChatMessageStatus.DONE.name());
+            assistantMsgId = sessionService.saveMessage(
+                    sessionId, ChatMessageRole.ASSISTANT.name(), "", ChatMessageStatus.STREAMING.name());
         } catch (RuntimeException ex) {
             runCoordinator.releaseSessionLock(auditTenantId, sessionId, runId);
             throw ex;
@@ -293,7 +299,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             if (step != null && step.get("stepId") != null) {
                 collectedThoughtSteps.put(String.valueOf(step.get("stepId")), step);
             }
-            runCoordinator.publishEvent(runId, "thought_step", step);
+            runCoordinator.publishEvent(runId, AgentSseEventType.THOUGHT_STEP.eventName(), step);
         };
         Consumer<CitationItem> emitCitation = citation -> {
             if (citation != null) {
@@ -307,7 +313,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                     }
                 }
             }
-            runCoordinator.publishEvent(runId, "citation", citation);
+            runCoordinator.publishEvent(runId, AgentSseEventType.CITATION.eventName(), citation);
         };
 
         // 立即发送服务端签收回执（ack），在调用下游模型前即向前端证明消息已送达并开始处理
@@ -386,15 +392,17 @@ public class AgentChatServiceImpl implements AgentChatService {
                 return;
             }
             Thread.startVirtualThread(UserContextHolder.wrap(() -> {
-                sessionService.updateMessage(ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), "CANCELLED");
+                sessionService.updateMessage(
+                        ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), ChatMessageStatus.CANCELLED.name());
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
-                        "type", "LLM",
+                        "type", ThoughtStepType.LLM.name(),
                         "title", "已中止生成",
-                        "status", "CANCELLED"
+                        "status", TraceStatus.CANCELLED.name()
                 ));
                 persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
-                runCoordinator.publishEvent(ctx.runId(), "cancelled", Map.of("reason", "user_cancelled"));
+                runCoordinator.publishEvent(
+                        ctx.runId(), AgentSseEventType.CANCELLED.eventName(), Map.of("reason", "user_cancelled"));
                 runCoordinator.completeRun(ctx.runId(), AgentRunStatus.CANCELLED, "用户主动中止");
                 long elapsed = Math.max(0L, Instant.now().toEpochMilli() - ctx.receivedAt().toEpochMilli());
                 traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
@@ -419,7 +427,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                     : (appConfig != null ? appConfig.modelDefinitionId() : null);
 
             ModelRuntimeConfig cfg = modelFactory.fetchRuntimeConfig(effectiveModelId, ctx.tenantId());
-            runCoordinator.publishEvent(ctx.runId(), "meta", Map.of(
+            runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.META.eventName(), Map.of(
                     "runId", ctx.runId(),
                     "sessionId", ctx.sessionId().toString(),
                     "messageId", ctx.assistantMsgId().toString(),
@@ -427,15 +435,15 @@ public class AgentChatServiceImpl implements AgentChatService {
             ));
             ctx.emitThoughtStep().accept(Map.of(
                     "stepId", "model-route",
-                    "type", "MODEL",
+                    "type", ThoughtStepType.MODEL.name(),
                     "title", "已路由至模型: " + cfg.displayName() + " (" + cfg.providerType() + ")",
-                    "status", "SUCCESS"
+                    "status", TraceStatus.SUCCESS.name()
             ));
             ctx.emitThoughtStep().accept(Map.of(
                     "stepId", "llm-generate",
-                    "type", "LLM",
+                    "type", ThoughtStepType.LLM.name(),
                     "title", "模型正在思考并生成回复...",
-                    "status", "RUNNING"
+                    "status", TraceStatus.RUNNING.name()
             ));
 
             // 2. 召回长期语义记忆与会话摘要
@@ -535,15 +543,17 @@ public class AgentChatServiceImpl implements AgentChatService {
                 return;
             }
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            sessionService.updateMessage(ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), "ERROR");
+            sessionService.updateMessage(
+                    ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), ChatMessageStatus.ERROR.name());
             ctx.emitThoughtStep().accept(Map.of(
                     "stepId", "model-route",
-                    "type", "MODEL",
+                    "type", ThoughtStepType.MODEL.name(),
                     "title", "处理失败: " + errMsg,
-                    "status", "ERROR"
+                    "status", TraceStatus.ERROR.name()
             ));
             persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
-            runCoordinator.publishEvent(ctx.runId(), "error", Map.of("code", 500, "message", errMsg, "recoverable", true));
+            runCoordinator.publishEvent(
+                    ctx.runId(), AgentSseEventType.ERROR.eventName(), Map.of("code", 500, "message", errMsg, "recoverable", true));
             runCoordinator.completeRun(ctx.runId(), AgentRunStatus.ERROR, errMsg);
             long elapsed = Math.max(0L, Instant.now().toEpochMilli() - ctx.receivedAt().toEpochMilli());
             traceRecorder.finishRun(new AgentTraceRecorder.FinishRunCommand(
@@ -598,13 +608,13 @@ public class AgentChatServiceImpl implements AgentChatService {
                         thinkingStarted[0] = true;
                         ctx.emitThoughtStep().accept(Map.of(
                                 "stepId", "llm-generate",
-                                "type", "LLM",
+                                "type", ThoughtStepType.LLM.name(),
                                 "title", "模型正在深度思考...",
-                                "status", "RUNNING"
+                                "status", TraceStatus.RUNNING.name()
                         ));
                     }
                     subCtx.fullThinking().append(thinkingDelta);
-                    runCoordinator.publishEvent(ctx.runId(), "thinking", Map.of("delta", thinkingDelta));
+                    runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.THINKING.eventName(), Map.of("delta", thinkingDelta));
                 },
                 answerDelta -> {
                     if (firstTokenLatencyMs[0] < 0) {
@@ -614,13 +624,13 @@ public class AgentChatServiceImpl implements AgentChatService {
                         firstAnswerTokenReceived[0] = true;
                         ctx.emitThoughtStep().accept(Map.of(
                                 "stepId", "llm-generate",
-                                "type", "LLM",
+                                "type", ThoughtStepType.LLM.name(),
                                 "title", "模型正在流式输出回复...",
-                                "status", "RUNNING"
+                                "status", TraceStatus.RUNNING.name()
                         ));
                     }
                     subCtx.fullText().append(answerDelta);
-                    runCoordinator.publishEvent(ctx.runId(), "text_delta", Map.of("delta", answerDelta));
+                    runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.TEXT_DELTA.eventName(), Map.of("delta", answerDelta));
                 }
         );
 
@@ -696,15 +706,20 @@ public class AgentChatServiceImpl implements AgentChatService {
             );
 
             // 1. 持久化助手消息终态（DONE / CANCELLED / ERROR）
+            ChatMessageStatus msgStatus = switch (status) {
+                case DONE -> ChatMessageStatus.DONE;
+                case CANCELLED -> ChatMessageStatus.CANCELLED;
+                default -> ChatMessageStatus.ERROR;
+            };
             if (status == AgentRunStatus.DONE) {
                 sessionService.updateMessage(new SessionService.MessageUpdateCommand(
                         ctx.assistantMsgId(), subCtx.fullText().toString(),
-                        subCtx.fullThinking().toString(), turnUsage, AgentRunStatus.DONE.name()
+                        subCtx.fullThinking().toString(), turnUsage, ChatMessageStatus.DONE.name()
                 ));
             } else {
                 sessionService.updateMessage(
                         ctx.assistantMsgId(), subCtx.fullText().toString(),
-                        subCtx.fullThinking().toString(), status.name());
+                        subCtx.fullThinking().toString(), msgStatus.name());
             }
 
             // 2. 无论 DONE / CANCELLED / ERROR，只要消耗了 Token 一律记账扣配额，杜绝计费逃逸
@@ -760,9 +775,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                         ctx.runId(), ctx.sessionId(), durationMs, promptTk, completionTk, cachedTk);
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
-                        "type", "LLM",
+                        "type", ThoughtStepType.LLM.name(),
                         "title", String.format("回复生成完成（耗时 %.1fs）", durationMs / 1000.0),
-                        "status", "SUCCESS"
+                        "status", TraceStatus.SUCCESS.name()
                 ));
                 persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
                 if (subCtx.memoryEnabled()) {
@@ -771,7 +786,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                             ctx.sessionId(), ctx.req().message()
                     );
                 }
-                runCoordinator.publishEvent(ctx.runId(), "done", Map.of(
+                runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.DONE.eventName(), Map.of(
                         "finishReason", "stop",
                         "totalDurationMs", durationMs,
                         "promptTokens", promptTk,
@@ -784,12 +799,12 @@ public class AgentChatServiceImpl implements AgentChatService {
             } else if (status == AgentRunStatus.CANCELLED) {
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
-                        "type", "LLM",
+                        "type", ThoughtStepType.LLM.name(),
                         "title", "已中止生成",
-                        "status", "CANCELLED"
+                        "status", TraceStatus.CANCELLED.name()
                 ));
                 persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
-                runCoordinator.publishEvent(ctx.runId(), "cancelled", Map.of(
+                runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.CANCELLED.eventName(), Map.of(
                         "reason", "user_cancelled",
                         "totalDurationMs", durationMs,
                         "promptTokens", promptTk,
@@ -798,12 +813,12 @@ public class AgentChatServiceImpl implements AgentChatService {
             } else {
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
-                        "type", "LLM",
+                        "type", ThoughtStepType.LLM.name(),
                         "title", "回复生成异常: " + errorMessage,
-                        "status", "ERROR"
+                        "status", TraceStatus.ERROR.name()
                 ));
                 persistRichMetadataSafely(ctx.assistantMsgId(), ctx.collectedThoughtSteps(), ctx.collectedCitations());
-                runCoordinator.publishEvent(ctx.runId(), "error", Map.of(
+                runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.ERROR.eventName(), Map.of(
                         "code", 500,
                         "message", errorMessage != null ? errorMessage : "回复生成异常",
                         "recoverable", true
@@ -985,13 +1000,14 @@ public class AgentChatServiceImpl implements AgentChatService {
                 acc.thinkingStarted()[0] = true;
                 subCtx.runCtx().emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
-                        "type", "LLM",
+                        "type", ThoughtStepType.LLM.name(),
                         "title", "模型正在深度思考...",
-                        "status", "RUNNING"
+                        "status", TraceStatus.RUNNING.name()
                 ));
             }
             subCtx.fullThinking().append(nativeThinking);
-            runCoordinator.publishEvent(subCtx.runCtx().runId(), "thinking", Map.of("delta", nativeThinking));
+            runCoordinator.publishEvent(
+                    subCtx.runCtx().runId(), AgentSseEventType.THINKING.eventName(), Map.of("delta", nativeThinking));
         }
         String textChunk = output.getText();
         if (textChunk != null && !textChunk.isEmpty()) {
@@ -1024,7 +1040,7 @@ public class AgentChatServiceImpl implements AgentChatService {
      * 发送初始签收回执与路由中思考节点事件。
      */
     private void sendInitialAckEvents(InitialAckSpec spec) {
-        runCoordinator.publishEvent(spec.runId(), "ack", Map.of(
+        runCoordinator.publishEvent(spec.runId(), AgentSseEventType.ACK.eventName(), Map.of(
                 "runId", spec.runId(),
                 "sessionId", spec.sessionId().toString(),
                 "userMessageId", spec.userMsgId().toString(),
@@ -1035,15 +1051,15 @@ public class AgentChatServiceImpl implements AgentChatService {
         ));
         spec.emitThoughtStep().accept(Map.of(
                 "stepId", "server-ack",
-                "type", "SYSTEM",
+                "type", ThoughtStepType.SYSTEM.name(),
                 "title", "服务端已签收消息，开始调度处理",
-                "status", "SUCCESS"
+                "status", TraceStatus.SUCCESS.name()
         ));
         spec.emitThoughtStep().accept(Map.of(
                 "stepId", "model-route",
-                "type", "MODEL",
+                "type", ThoughtStepType.MODEL.name(),
                 "title", "正在解析模型配置与路由...",
-                "status", "RUNNING"
+                "status", TraceStatus.RUNNING.name()
         ));
     }
 
@@ -1068,9 +1084,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                 AgentAppRuntimeConfig appConfig = appResp.data();
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "agent-app",
-                        "type", "SYSTEM",
+                        "type", ThoughtStepType.SYSTEM.name(),
                         "title", "已加载 Agent 应用: " + appConfig.appName() + " (v" + appConfig.versionNo() + ")",
-                        "status", "SUCCESS"
+                        "status", TraceStatus.SUCCESS.name()
                 ));
                 return appConfig;
             }
@@ -1127,9 +1143,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                         rendered.templateCode(), rendered.versionNo());
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "prompt-template",
-                        "type", "SKILL",
+                        "type", ThoughtStepType.SKILL.name(),
                         "title", "已加载 Prompt 模板: " + rendered.templateCode() + " (v" + rendered.versionNo() + ")",
-                        "status", "SUCCESS"
+                        "status", TraceStatus.SUCCESS.name()
                 ));
             } else {
                 String fallbackPrompt = nacosAiRegistryClient.getPromptTemplate(req.promptKey());
@@ -1138,9 +1154,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                     effectivePromptVersion = req.promptKey();
                     ctx.emitThoughtStep().accept(Map.of(
                             "stepId", "prompt-template",
-                            "type", "SKILL",
+                            "type", ThoughtStepType.SKILL.name(),
                             "title", "已加载 Prompt 模板: " + req.promptKey(),
-                            "status", "SUCCESS"
+                            "status", TraceStatus.SUCCESS.name()
                     ));
                 }
             }
@@ -1208,9 +1224,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                     ));
                     ctx.emitThoughtStep().accept(Map.of(
                             "stepId", "skill-denied-" + trimmed,
-                            "type", "SKILL",
+                            "type", ThoughtStepType.SKILL.name(),
                             "title", "已拦截未授权技能: " + trimmed,
-                            "status", "ERROR"
+                            "status", TraceStatus.ERROR.name()
                     ));
                     traceRecorder.recordSpan(new AgentTraceRecorder.RecordSpanCommand(
                             null, null, ctx.runId(), ctx.traceId(), ctx.tenantId(), ctx.auditUser().activeOrgUuid(),
@@ -1230,9 +1246,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                             .append(detail.skillMdContent());
                     ctx.emitThoughtStep().accept(Map.of(
                             "stepId", "skill-" + trimmed,
-                            "type", "SKILL",
+                            "type", ThoughtStepType.SKILL.name(),
                             "title", "已激活技能: " + trimmed,
-                            "status", "SUCCESS"
+                            "status", TraceStatus.SUCCESS.name()
                     ));
                 } catch (Exception ex) {
                     log.warn("Failed to preload mentioned skill '{}': {}", trimmed, ex.getMessage());

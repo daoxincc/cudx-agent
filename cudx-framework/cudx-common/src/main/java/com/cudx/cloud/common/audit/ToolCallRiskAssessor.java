@@ -81,50 +81,50 @@ public final class ToolCallRiskAssessor {
      */
     private static AuditRiskAssessment assessByToolName(String toolName, String rawArgs) {
         if (toolName.isEmpty()) {
-            return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
+            return AuditRiskAssessment.low(AuditRiskSource.TOOL_CALL);
         }
         String combined = (toolName + " " + rawArgs).toLowerCase(Locale.ROOT);
         if (TOOL_EXEC_NAME.matcher(toolName).find()) {
             if (isCriticalCommand(rawArgs) || ARGS_PRIVILEGED_EXEC.matcher(rawArgs).find()) {
                 return AuditRiskAssessment.of(
                         AuditRiskLevel.CRITICAL,
-                        "TOOL_PRIVILEGED_EXEC",
+                        AuditGuardrailType.TOOL_PRIVILEGED_EXEC,
                         "高危命令执行工具 [" + toolName + "] 携带提权或破坏性系统指令",
-                        AuditRiskAssessment.SOURCE_TOOL_CALL
+                        AuditRiskSource.TOOL_CALL
                 );
             }
             return AuditRiskAssessment.of(
                     AuditRiskLevel.HIGH,
-                    "TOOL_COMMAND_EXEC",
+                    AuditGuardrailType.TOOL_COMMAND_EXEC,
                     "调用系统命令/脚本执行类工具 [" + toolName + "]",
-                    AuditRiskAssessment.SOURCE_TOOL_CALL
+                    AuditRiskSource.TOOL_CALL
             );
         }
         if (TOOL_DESTRUCTIVE_NAME.matcher(toolName).find()) {
             if (ARGS_CRITICAL_TARGET.matcher(combined).find()) {
                 return AuditRiskAssessment.of(
                         AuditRiskLevel.CRITICAL,
-                        "TOOL_DESTRUCTIVE_OPERATION",
+                        AuditGuardrailType.TOOL_DESTRUCTIVE_OPERATION,
                         "破坏性工具 [" + toolName + "] 作用于核心生产/备份/系统资产",
-                        AuditRiskAssessment.SOURCE_TOOL_CALL
+                        AuditRiskSource.TOOL_CALL
                 );
             }
             return AuditRiskAssessment.of(
                     AuditRiskLevel.HIGH,
-                    "TOOL_HIGH_RISK_WRITE",
+                    AuditGuardrailType.TOOL_HIGH_RISK_WRITE,
                     "调用删除或权限变更类高危工具 [" + toolName + "]",
-                    AuditRiskAssessment.SOURCE_TOOL_CALL
+                    AuditRiskSource.TOOL_CALL
             );
         }
         if (TOOL_MUTATION_NAME.matcher(toolName).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.MEDIUM,
-                    "TOOL_MUTATION",
+                    AuditGuardrailType.TOOL_MUTATION,
                     "调用数据写入或配置变更类工具 [" + toolName + "]",
-                    AuditRiskAssessment.SOURCE_TOOL_CALL
+                    AuditRiskSource.TOOL_CALL
             );
         }
-        return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
+        return AuditRiskAssessment.low(AuditRiskSource.TOOL_CALL);
     }
 
     /**
@@ -136,25 +136,25 @@ public final class ToolCallRiskAssessor {
      */
     private static AuditRiskAssessment assessByArgs(String toolName, String rawArgs) {
         if (rawArgs.isEmpty()) {
-            return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
+            return AuditRiskAssessment.low(AuditRiskSource.TOOL_CALL);
         }
         if (isCriticalCommand(rawArgs)) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.CRITICAL,
-                    "TOOL_DESTRUCTIVE_COMMAND",
+                    AuditGuardrailType.TOOL_DESTRUCTIVE_COMMAND,
                     "工具 [" + toolName + "] 入参命中破坏性系统命令或数据库删除语句",
-                    AuditRiskAssessment.SOURCE_TOOL_CALL
+                    AuditRiskSource.TOOL_CALL
             );
         }
         if (ARGS_SENSITIVE_PATH.matcher(rawArgs).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.HIGH,
-                    "TOOL_SENSITIVE_ACCESS",
+                    AuditGuardrailType.TOOL_SENSITIVE_ACCESS,
                     "工具 [" + toolName + "] 入参涉及敏感路径或密钥凭据",
-                    AuditRiskAssessment.SOURCE_TOOL_CALL
+                    AuditRiskSource.TOOL_CALL
             );
         }
-        return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_TOOL_CALL);
+        return AuditRiskAssessment.low(AuditRiskSource.TOOL_CALL);
     }
 
     /**

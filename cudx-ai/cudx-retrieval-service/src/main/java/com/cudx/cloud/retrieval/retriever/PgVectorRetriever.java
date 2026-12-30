@@ -5,6 +5,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.retrieval.client.EmbeddingClient;
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
@@ -111,7 +112,7 @@ public class PgVectorRetriever implements Retriever {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "RETRIEVER",
+                RagPipelineStage.RETRIEVER.name(),
                 channelCode(),
                 "语义向量召回",
                 "基于高维语义相似度召回候选片段，支持多知识库异构向量模型自动分组并行检索",

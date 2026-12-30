@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.engine.executor;
 
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeMode;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiOutputContractValidator;
@@ -27,8 +28,6 @@ import java.util.UUID;
 @Slf4j
 @Component
 public class AiAgentNodeExecutor implements NodeExecutor {
-
-    private static final String MODE_AGENT_APP = "AGENT_APP";
 
     private final WorkflowAiInvoker aiInvoker;
     private final TemplateExpressionResolver expressionResolver;
@@ -74,7 +73,7 @@ public class AiAgentNodeExecutor implements NodeExecutor {
                 ? context.instance().getId().toString() : "";
 
         WorkflowAiInvoker.WorkflowAiCommand cmd = new WorkflowAiInvoker.WorkflowAiCommand(
-                MODE_AGENT_APP, tenantId, instanceId,
+                WorkflowAiInvokeMode.AGENT_APP.name(), tenantId, instanceId,
                 agentAppId, agentAppCode, null, null, null,
                 builtReq.systemPrompt(), builtReq.userPrompt(), builtReq.variables(), modelOverrideId,
                 List.of(), List.of(), enableTools, outputJson

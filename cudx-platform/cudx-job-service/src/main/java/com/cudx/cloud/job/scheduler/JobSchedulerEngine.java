@@ -9,6 +9,7 @@ import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.enums.JobMisfireStrategy;
 import com.cudx.cloud.job.enums.JobScheduleType;
+import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import jakarta.annotation.PostConstruct;
@@ -380,11 +381,11 @@ public class JobSchedulerEngine {
         for (JobLogEntity item : staleLogs) {
             int updated = jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                     .eq(JobLogEntity::getId, item.getId())
-                    .eq(JobLogEntity::getTriggerStatus, "DISPATCHING")
-                    .set(JobLogEntity::getTriggerStatus, "UNKNOWN")
+                    .eq(JobLogEntity::getTriggerStatus, JobTriggerStatus.DISPATCHING.name())
+                    .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.UNKNOWN.name())
                     .set(JobLogEntity::getTriggerMsg, STALE_DISPATCHING_MSG));
             if (updated > 0) {
-                item.setTriggerStatus("UNKNOWN");
+                item.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
                 item.setTriggerMsg(STALE_DISPATCHING_MSG);
                 marked.add(item);
             }
@@ -527,7 +528,7 @@ public class JobSchedulerEngine {
         logEntity.setShardTotal(1);
         logEntity.setRetryAttempt(0);
         logEntity.setTriggerTime(now);
-        logEntity.setTriggerStatus("DISPATCHING");
+        logEntity.setTriggerStatus(JobTriggerStatus.DISPATCHING.name());
         logEntity.setHandleStatus(JobHandleStatus.WAITING.name());
         jobLogMapper.insert(logEntity);
         return new ClaimedDispatch(latest, logEntity);

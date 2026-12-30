@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.workflow.enums.WorkflowDefinitionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowDefinitionCategory;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.DataScopeValidator;
@@ -113,7 +115,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 new LambdaQueryWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getTenantId, normalizeTenant(tenantId))
                         .eq(WfDefinitionEntity::getDeleted, false)
-                        .eq(WfDefinitionEntity::getStatus, "PUBLISHED")
+                        .eq(WfDefinitionEntity::getStatus, WorkflowDefinitionStatus.PUBLISHED.name())
                         .orderByDesc(WfDefinitionEntity::getUpdatedAt)
         );
     }
@@ -182,7 +184,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         entity.setCurrentVersion(0);
         entity.setDraftGraph(DEFAULT_GRAPH_JSON);
         entity.setDraftForm(DEFAULT_FORM_JSON);
-        entity.setStatus("DRAFT");
+        entity.setStatus(WorkflowDefinitionStatus.DRAFT.name());
         entity.setDeleted(false);
         definitionMapper.insert(entity);
         return entity;
@@ -280,7 +282,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
 
         String operatorId = resolveOperatorId(user);
         existing.setCurrentVersion(nextVersion);
-        existing.setStatus("PUBLISHED");
+        existing.setStatus(WorkflowDefinitionStatus.PUBLISHED.name());
         existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
         definitionMapper.update(
@@ -288,7 +290,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                         .eq(WfDefinitionEntity::getId, existing.getId())
                         .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
                         .set(WfDefinitionEntity::getCurrentVersion, nextVersion)
-                        .set(WfDefinitionEntity::getStatus, "PUBLISHED")
+                        .set(WfDefinitionEntity::getStatus, WorkflowDefinitionStatus.PUBLISHED.name())
                         .set(WfDefinitionEntity::getUpdatedBy, operatorId)
                         .set(WfDefinitionEntity::getUpdatedAt, now)
         );
@@ -301,11 +303,13 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     public WfDefinitionEntity toggleStatus(UserContext user, UUID id, String status) {
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
         String target = status != null ? status.trim().toUpperCase(Locale.ROOT) : "";
-        if (!"PUBLISHED".equals(target) && !"DISABLED".equals(target)) {
+        if (!WorkflowDefinitionStatus.PUBLISHED.name().equals(target)
+                && !WorkflowDefinitionStatus.DISABLED.name().equals(target)) {
             // 仅支持切换为 PUBLISHED 或 DISABLED 状态
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_STATUS_UNSUPPORTED);
         }
-        if ("PUBLISHED".equals(target) && (existing.getCurrentVersion() == null || existing.getCurrentVersion() <= 0)) {
+        if (WorkflowDefinitionStatus.PUBLISHED.name().equals(target)
+                && (existing.getCurrentVersion() == null || existing.getCurrentVersion() <= 0)) {
             // 流程尚未发布过任何版本，请先点击发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_PUBLISHED);
         }
@@ -364,14 +368,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     }
 
     private String normalizeCategory(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "APPROVAL";
-        }
-        String val = raw.trim().toUpperCase(Locale.ROOT);
-        if ("AI_PIPELINE".equals(val) || "HYBRID".equals(val)) {
-            return val;
-        }
-        return "APPROVAL";
+        return WorkflowDefinitionCategory.parseOrDefault(raw).name();
     }
 
     private String normalizeTenant(String tenantId) {

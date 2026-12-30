@@ -9,6 +9,7 @@ import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
+import com.cudx.cloud.audit.enums.AuditCategory;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
@@ -136,14 +137,14 @@ class AuditArchiveAndAlertSupportTest {
         AuditService.ExportPayload jsonPayload = archiveSupport.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext("audit", "json", "auditor",
                         List.of(Map.of("seqNo", 1, "action", "UPDATE")),
-                        AuditArchiveExportSupport.ExportCategory.DATA_CHANGE));
+                        AuditCategory.DATA_CHANGE));
         assertTrue(jsonPayload.filename().endsWith(".json"));
         assertTrue(jsonPayload.content().length > 0);
 
         // 未注入 ExcelExporter 报 IllegalStateException
         assertThrows(IllegalStateException.class, () -> archiveSupport.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext("audit", "xlsx", "auditor", List.of(),
-                        AuditArchiveExportSupport.ExportCategory.DATA_CHANGE)));
+                        AuditCategory.DATA_CHANGE)));
 
         // 注入 ExcelExporter 后三类表格均正常导出
         archiveSupport.setExcelExporter(excelExporter);
@@ -151,11 +152,11 @@ class AuditArchiveAndAlertSupportTest {
                 .thenReturn(new ExportFile("audit.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", new byte[]{1, 2}));
 
         assertNotNull(archiveSupport.buildWatermarkedExport(new AuditArchiveExportSupport.ExportContext(
-                "dc", "xlsx", "auditor", List.of(), AuditArchiveExportSupport.ExportCategory.DATA_CHANGE)));
+                "dc", "xlsx", "auditor", List.of(), AuditCategory.DATA_CHANGE)));
         assertNotNull(archiveSupport.buildWatermarkedExport(new AuditArchiveExportSupport.ExportContext(
-                "trace", "xlsx", "auditor", List.of(), AuditArchiveExportSupport.ExportCategory.AGENT_TRACE)));
+                "trace", "xlsx", "auditor", List.of(), AuditCategory.AGENT_TRACE)));
         assertNotNull(archiveSupport.buildWatermarkedExport(new AuditArchiveExportSupport.ExportContext(
-                "login", "xlsx", "auditor", List.of(), AuditArchiveExportSupport.ExportCategory.LOGIN_LOG)));
+                "login", "xlsx", "auditor", List.of(), AuditCategory.LOGIN_LOG)));
     }
 
     @Test

@@ -8,6 +8,8 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.runtime.entity.AgentRunEntity;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.enums.AgentRunStatus;
+import com.cudx.cloud.runtime.enums.AgentSseEventType;
+import com.cudx.cloud.runtime.enums.ChatMessageStatus;
 import com.cudx.cloud.runtime.mapper.AgentRunMapper;
 import com.cudx.cloud.runtime.mapper.ChatMessageMapper;
 import jakarta.annotation.PreDestroy;
@@ -581,7 +583,7 @@ public class AgentRunCoordinator {
     private void sendResyncRequiredAndComplete(SseEmitter emitter, String runId) {
         try {
             emitter.send(SseEmitter.event()
-                    .name("resync_required")
+                    .name(AgentSseEventType.RESYNC_REQUIRED.eventName())
                     .data(Map.of("runId", runId, "reason", "BUFFER_EXPIRED_OR_UNAVAILABLE")));
         } catch (Exception ex) {
             log.debug("Failed to send resync_required event: runId={}, reason={}", runId, ex.getMessage());
@@ -594,10 +596,7 @@ public class AgentRunCoordinator {
     }
 
     private boolean isTerminalEventName(String eventName) {
-        return "done".equals(eventName)
-                || "cancelled".equals(eventName)
-                || "error".equals(eventName)
-                || "resync_required".equals(eventName);
+        return AgentSseEventType.isTerminalEventName(eventName);
     }
 
     private void followRemoteRunEvents(String runId, long startSeq, SseEmitter emitter) {
@@ -722,8 +721,8 @@ public class AgentRunCoordinator {
                 if (chatMessageMapper != null && run.getAssistantMsgId() != null) {
                     chatMessageMapper.update(new LambdaUpdateWrapper<ChatMessageEntity>()
                             .eq(ChatMessageEntity::getId, run.getAssistantMsgId())
-                            .eq(ChatMessageEntity::getStatus, "STREAMING")
-                            .set(ChatMessageEntity::getStatus, "ERROR"));
+                            .eq(ChatMessageEntity::getStatus, ChatMessageStatus.STREAMING.name())
+                            .set(ChatMessageEntity::getStatus, ChatMessageStatus.ERROR.name()));
                 }
             }
         }

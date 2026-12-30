@@ -1,5 +1,7 @@
 package com.cudx.cloud.runtime.tool;
 
+import com.cudx.cloud.runtime.enums.ThoughtStepType;
+import com.cudx.cloud.runtime.enums.TraceStatus;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -47,18 +49,18 @@ public class NacosSkillTools {
         String stepId = "skill-list-" + UUID.randomUUID().toString().substring(0, 6);
         onThoughtStep.accept(Map.of(
                 "stepId", stepId,
-                "type", "SKILL",
+                "type", ThoughtStepType.SKILL.name(),
                 "title", "正在查询当前已授权技能清单...",
-                "status", "RUNNING"
+                "status", TraceStatus.RUNNING.name()
         ));
         List<NacosAiRegistryClient.SkillSummary> skills = registryClient.listOnlineSkills().stream()
                 .filter(s -> allowedSkillNames.contains(s.name()))
                 .toList();
         onThoughtStep.accept(Map.of(
                 "stepId", stepId,
-                "type", "SKILL",
+                "type", ThoughtStepType.SKILL.name(),
                 "title", "已获取 " + skills.size() + " 个可用技能",
-                "status", "SUCCESS"
+                "status", TraceStatus.SUCCESS.name()
         ));
         if (skills.isEmpty()) {
             return "当前角色暂无已授权可用的技能。";
@@ -84,26 +86,26 @@ public class NacosSkillTools {
         if (!allowedSkillNames.contains(normalized)) {
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
-                    "type", "SKILL",
+                    "type", ThoughtStepType.SKILL.name(),
                     "title", "技能无使用权限: " + normalized,
-                    "status", "ERROR"
+                    "status", TraceStatus.ERROR.name()
             ));
             return "无权使用技能「" + normalized + "」，当前角色未获得该技能授权。";
         }
 
         onThoughtStep.accept(Map.of(
                 "stepId", stepId,
-                "type", "SKILL",
+                "type", ThoughtStepType.SKILL.name(),
                 "title", "正在加载技能: " + normalized,
-                "status", "RUNNING"
+                "status", TraceStatus.RUNNING.name()
         ));
         try {
             NacosAiRegistryClient.SkillDetail detail = registryClient.getSkillDetail(normalized);
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
-                    "type", "SKILL",
+                    "type", ThoughtStepType.SKILL.name(),
                     "title", "已加载技能: " + normalized + "（" + detail.skillMdContent().length() + " 字）",
-                    "status", "SUCCESS"
+                    "status", TraceStatus.SUCCESS.name()
             ));
             StringBuilder sb = new StringBuilder();
             sb.append("=== 技能规范: ").append(detail.name()).append(" ===\n")
@@ -118,9 +120,9 @@ public class NacosSkillTools {
         } catch (Exception ex) {
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
-                    "type", "SKILL",
+                    "type", ThoughtStepType.SKILL.name(),
                     "title", "加载技能失败",
-                    "status", "ERROR"
+                    "status", TraceStatus.ERROR.name()
             ));
             return "加载技能失败，请稍后重试。";
         }

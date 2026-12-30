@@ -20,6 +20,7 @@ import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
@@ -31,7 +32,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -177,13 +177,13 @@ public class WorkflowTaskTimeoutJob {
 
             for (WfTaskEntity task : overdueTasks) {
                 try {
-                    String action = resolveTimeoutAction(task);
+                    TaskTimeoutAction action = resolveTimeoutAction(task);
                     boolean controlledActionTask = task.getActionId() != null;
-                    if (controlledActionTask && "AUTO_APPROVE".equals(action)) {
+                    if (controlledActionTask && action == TaskTimeoutAction.AUTO_APPROVE) {
                         // 受控写动作任务强制关闭 AUTO_APPROVE，到期一律转入自动驳回失效
-                        action = "AUTO_REJECT";
+                        action = TaskTimeoutAction.AUTO_REJECT;
                     }
-                    if ("AUTO_APPROVE".equals(action)) {
+                    if (action == TaskTimeoutAction.AUTO_APPROVE) {
                         UserContext sysUser = buildSystemUser(task);
                         if (taskActionSupport != null) {
                             taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
@@ -192,7 +192,7 @@ public class WorkflowTaskTimeoutJob {
                                     new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
                         }
                         autoApproved++;
-                    } else if ("AUTO_REJECT".equals(action) || controlledActionTask) {
+                    } else if (action == TaskTimeoutAction.AUTO_REJECT || controlledActionTask) {
                         if (taskActionSupport != null) {
                             if (taskActionSupport.expireAndRejectTask(task.getId(), "审批超时，系统自动驳回失效")) {
                                 autoRejected++;
@@ -231,10 +231,10 @@ public class WorkflowTaskTimeoutJob {
         return JobResult.success(summary);
     }
 
-    private String resolveTimeoutAction(WfTaskEntity task) {
+    private TaskTimeoutAction resolveTimeoutAction(WfTaskEntity task) {
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
         if (instance == null) {
-            return "REMIND";
+            return TaskTimeoutAction.REMIND;
         }
         WfDefinitionVersionEntity version = versionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionVersionEntity>()
@@ -242,17 +242,14 @@ public class WorkflowTaskTimeoutJob {
                         .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion())
         );
         if (version == null) {
-            return "REMIND";
+            return TaskTimeoutAction.REMIND;
         }
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
         WorkflowGraph.WorkflowNode node = graph.findNode(task.getNodeId());
         if (node == null) {
-            return "REMIND";
+            return TaskTimeoutAction.REMIND;
         }
-        Object raw = node.safeConfig().get("timeoutAction");
-        return raw != null && !String.valueOf(raw).isBlank()
-                ? String.valueOf(raw).trim().toUpperCase(Locale.ROOT)
-                : "REMIND";
+        return TaskTimeoutAction.parseOrDefault(node.safeConfig().get("timeoutAction"));
     }
 
     private UserContext buildSystemUser(WfTaskEntity task) {

@@ -16,6 +16,7 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.runtime.enums.ThoughtStepType;
 import com.cudx.cloud.runtime.enums.TraceSpanType;
 import com.cudx.cloud.runtime.enums.TraceStatus;
 import com.cudx.cloud.runtime.trace.AgentTraceRecorder;
@@ -254,9 +255,9 @@ public class BusinessIntegrationToolFactory {
         long startMs = startedAt.toInstant().toEpochMilli();
         emitStep(ctx.onThoughtStep(), Map.of(
                 "stepId", stepId,
-                "type", "TOOL",
+                "type", ThoughtStepType.TOOL.name(),
                 "title", "正在调用业务接口: " + ep.endpointName(),
-                "status", "RUNNING"
+                "status", TraceStatus.RUNNING.name()
         ));
 
         AuditRiskLevel riskLevel = resolveToolRiskLevel(ep.httpMethod());
@@ -269,9 +270,9 @@ public class BusinessIntegrationToolFactory {
                 String errorOutput = serializeSimulatedValidationError(ep, validation.errorMessage());
                 emitStep(ctx.onThoughtStep(), Map.of(
                         "stepId", stepId,
-                        "type", "TOOL",
+                        "type", ThoughtStepType.TOOL.name(),
                         "title", "评测沙箱参数校验失败: " + ep.endpointName(),
-                        "status", "ERROR"
+                        "status", TraceStatus.ERROR.name()
                 ));
                 recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                         ep.endpointCode(), false, durationMs, truncate(errorOutput, 300)));
@@ -285,9 +286,9 @@ public class BusinessIntegrationToolFactory {
             String simulatedOutput = serializeSimulatedToolOutput(ep, validation.parsedParams());
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
-                    "type", "TOOL",
+                    "type", ThoughtStepType.TOOL.name(),
                     "title", "评测沙箱模拟执行（已隔离外部写入）: " + ep.endpointName(),
-                    "status", "SUCCESS"
+                    "status", TraceStatus.SUCCESS.name()
             ));
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), true, durationMs, truncate(simulatedOutput, 300)));
@@ -314,9 +315,9 @@ public class BusinessIntegrationToolFactory {
             String shortCircuit = guard.shortCircuitOutput();
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
-                    "type", "TOOL",
+                    "type", ThoughtStepType.TOOL.name(),
                     "title", "业务接口受控拦截/幂等复用: " + ep.endpointName(),
-                    "status", "SUCCESS"
+                    "status", TraceStatus.SUCCESS.name()
             ));
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), true, durationMs, truncate(shortCircuit, 300)));
@@ -349,11 +350,11 @@ public class BusinessIntegrationToolFactory {
 
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
-                    "type", "TOOL",
+                    "type", ThoughtStepType.TOOL.name(),
                     "title", ok
                             ? "业务接口调用成功: " + ep.endpointName() + "（" + durationMs + "ms）"
                             : "业务接口返回失败: " + ep.endpointName(),
-                    "status", ok ? "SUCCESS" : "ERROR"
+                    "status", ok ? TraceStatus.SUCCESS.name() : TraceStatus.ERROR.name()
             ));
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), ok, durationMs, truncate(formattedOutput, 300)));
@@ -370,9 +371,9 @@ public class BusinessIntegrationToolFactory {
             log.warn("Business tool '{}' execution failed: {}", ep.endpointCode(), errMsg);
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
-                    "type", "TOOL",
+                    "type", ThoughtStepType.TOOL.name(),
                     "title", "业务接口调用异常: " + ep.endpointName(),
-                    "status", "ERROR"
+                    "status", TraceStatus.ERROR.name()
             ));
             recordToolCall(ctx.onToolCallRecord(), new AiToolCallRecord(
                     ep.endpointCode(), false, durationMs, truncate(errMsg, 300)));

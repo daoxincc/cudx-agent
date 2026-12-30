@@ -8,6 +8,7 @@ import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
 import com.cudx.cloud.workflow.service.impl.WorkflowControlledActionCoordinator;
@@ -115,7 +116,7 @@ public class WorkflowControlledActionRecoveryJob {
         List<WfOutboxEventEntity> pendingOutbox = outboxMapper.selectPage(
                 new Page<>(1, BATCH_SIZE, false),
                 new LambdaQueryWrapper<WfOutboxEventEntity>()
-                        .eq(WfOutboxEventEntity::getStatus, WorkflowControlledActionCoordinator.OUTBOX_PENDING)
+                        .eq(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.PENDING.name())
                         .le(WfOutboxEventEntity::getNextRetryAt, now)
                         .orderByAsc(WfOutboxEventEntity::getNextRetryAt)
         ).getRecords();

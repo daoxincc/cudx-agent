@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.chunker;
 
 import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.enums.ChunkType;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.ChunkDraft;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
@@ -66,7 +67,7 @@ public class FixedWindowChunkingStrategy implements ChunkingStrategy {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "CHUNKER",
+                RagPipelineStage.CHUNKER.name(),
                 code(),
                 "固定字符滑窗切片",
                 "按固定窗口步长和重叠区间切分，适合高度均质的纯文本场景",

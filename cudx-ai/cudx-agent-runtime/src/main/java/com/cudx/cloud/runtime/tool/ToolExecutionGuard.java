@@ -3,6 +3,7 @@ package com.cudx.cloud.runtime.tool;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.AgentSseEventType;
 import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -359,7 +360,7 @@ public class ToolExecutionGuard {
         pendingFutures.put(record.getId(), future);
 
         if (runCoordinator != null) {
-            runCoordinator.publishEvent(ctx.runId(), "tool_approval_required", Map.of(
+            runCoordinator.publishEvent(ctx.runId(), AgentSseEventType.TOOL_APPROVAL_REQUIRED.eventName(), Map.of(
                     "approvalId", record.getId().toString(),
                     "runId", ctx.runId(),
                     "endpointCode", ctx.endpointCode(),

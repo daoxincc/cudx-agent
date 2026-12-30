@@ -7,6 +7,7 @@ import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.runtime.client.AiExecutionClient;
 import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
 import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
+import com.cudx.cloud.api.runtime.enums.AiCallerModule;
 import com.cudx.cloud.api.runtime.enums.AiInvokeMode;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
@@ -252,7 +253,7 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         AiInvokeRequest req = new AiInvokeRequest(
                 AiInvokeMode.AGENT_APP,
                 bundle.getTenantId(),
-                "EVAL_GATE",
+                AiCallerModule.EVAL_GATE.name(),
                 bundle.getId() != null ? bundle.getId().toString() : evalCase.caseId(),
                 bundle.getAgentAppId(),
                 agentCode,

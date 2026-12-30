@@ -621,7 +621,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
         if (parsingUpdated == 0) {
             log.info("Skip parsing because document was already deleted: docId={}", p.docId());
-            return Map.of("id", p.docId(), "parseStatus", "DELETED", "chunkCount", 0, "embeddedCount", 0);
+            return Map.of("id", p.docId(), "parseStatus", DocumentParseStatus.DELETED.name(), "chunkCount", 0, "embeddedCount", 0);
         }
         try {
             IngestionPipeline.IngestCommand ingestCmd = new IngestionPipeline.IngestCommand(
@@ -644,7 +644,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     return persisted;
                 });
                 if (result == null) {
-                    return Map.of("id", p.docId(), "parseStatus", "DELETED", "chunkCount", 0, "embeddedCount", 0);
+                    return Map.of("id", p.docId(), "parseStatus", DocumentParseStatus.DELETED.name(), "chunkCount", 0, "embeddedCount", 0);
                 }
             } else {
                 result = ingestionPipeline.execute(ingestCmd);

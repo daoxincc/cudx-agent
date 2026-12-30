@@ -1,5 +1,6 @@
 package com.cudx.cloud.retrieval.model;
 
+import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.enums.ChunkType;
 import lombok.Data;
 
@@ -23,7 +24,7 @@ public class ScoredChunk {
     /** 切片存储类型（STANDARD / PARENT / CHILD） */
     private ChunkType chunkType = ChunkType.STANDARD;
     /** 兼容旧版的切片模式标识（STANDARD / PARENT_CHILD） */
-    private String chunkMode = "STANDARD";
+    private String chunkMode = ChunkType.STANDARD.name();
     /** 父切片 ID（新表结构父子关联） */
     private String parentChunkId;
     /** 父切片序号（用于标题展示与同父去重） */
@@ -64,7 +65,7 @@ public class ScoredChunk {
         if (expandedContent != null && !expandedContent.isBlank()) {
             return expandedContent;
         }
-        if ((chunkType == ChunkType.CHILD || "PARENT_CHILD".equals(chunkMode))
+        if ((chunkType == ChunkType.CHILD || ChunkStrategy.PARENT_CHILD.name().equals(chunkMode))
                 && parentContent != null && !parentContent.isBlank()) {
             return parentContent;
         }
@@ -77,6 +78,6 @@ public class ScoredChunk {
      * @return 若为父子分块则返回 {@code true}
      */
     public boolean isParentChild() {
-        return chunkType == ChunkType.CHILD || "PARENT_CHILD".equals(chunkMode);
+        return chunkType == ChunkType.CHILD || ChunkStrategy.PARENT_CHILD.name().equals(chunkMode);
     }
 }

@@ -1,8 +1,10 @@
 package com.cudx.cloud.runtime.tool;
 
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
+import com.cudx.cloud.api.retrieval.enums.CitationSourceType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.runtime.enums.ThoughtStepType;
 import com.cudx.cloud.runtime.enums.TraceSpanType;
 import com.cudx.cloud.runtime.enums.TraceStatus;
 import com.cudx.cloud.runtime.trace.AgentTraceRecorder;
@@ -110,9 +112,9 @@ public final class AgentRetrievalTools {
             OffsetDateTime startedAt = OffsetDateTime.now();
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
-                    "type", "RAG",
+                    "type", ThoughtStepType.RAG.name(),
                     "title", "正在检索本地知识库: " + query,
-                    "status", "RUNNING"
+                    "status", TraceStatus.RUNNING.name()
             ));
             try {
                 List<CitationItem> hits = UserContextHolder.runWith(callerContext, () -> client.searchDocs(
@@ -121,9 +123,9 @@ public final class AgentRetrievalTools {
                 recordRagSpan(query, hits, startedAt, null);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
-                        "type", "RAG",
+                        "type", ThoughtStepType.RAG.name(),
                         "title", "知识库检索完成（命中 " + hits.size() + " 个片段）",
-                        "status", "SUCCESS"
+                        "status", TraceStatus.SUCCESS.name()
                 ));
                 if (hits.isEmpty()) {
                     return "未在当前知识库或附件中检索到与「" + query + "」相关的内容。";
@@ -134,9 +136,9 @@ public final class AgentRetrievalTools {
                 recordRagSpan(query, List.of(), startedAt, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
-                        "type", "RAG",
+                        "type", ThoughtStepType.RAG.name(),
                         "title", "知识库检索暂不可用，请稍后重试",
-                        "status", "ERROR"
+                        "status", TraceStatus.ERROR.name()
                 ));
                 return "知识库检索暂不可用，当前无法获取知识库文档内容，请勿基于猜测作答。";
             }
@@ -227,9 +229,9 @@ public final class AgentRetrievalTools {
             OffsetDateTime startedAt = OffsetDateTime.now();
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
-                    "type", "WEB",
+                    "type", ThoughtStepType.WEB.name(),
                     "title", "正在联网搜索: " + query,
-                    "status", "RUNNING"
+                    "status", TraceStatus.RUNNING.name()
             ));
             try {
                 List<CitationItem> hits = UserContextHolder.runWith(callerContext, () -> client.searchWeb(query, 5));
@@ -238,9 +240,9 @@ public final class AgentRetrievalTools {
                         Map.of("hitCount", hits.size()), startedAt, null);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
-                        "type", "WEB",
+                        "type", ThoughtStepType.WEB.name(),
                         "title", "联网搜索完成（获取 " + hits.size() + " 条网页结果）",
-                        "status", "SUCCESS"
+                        "status", TraceStatus.SUCCESS.name()
                 ));
                 if (hits.isEmpty()) {
                     return "联网搜索未找到与「" + query + "」相关的结果。";
@@ -252,9 +254,9 @@ public final class AgentRetrievalTools {
                         Map.of(), startedAt, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
-                        "type", "WEB",
+                        "type", ThoughtStepType.WEB.name(),
                         "title", "联网搜索暂不可用",
-                        "status", "ERROR"
+                        "status", TraceStatus.ERROR.name()
                 ));
                 return "联网搜索暂不可用，请稍后重试。";
             }
@@ -273,9 +275,9 @@ public final class AgentRetrievalTools {
             OffsetDateTime startedAt = OffsetDateTime.now();
             onThoughtStep.accept(Map.of(
                     "stepId", stepId,
-                    "type", "WEB",
+                    "type", ThoughtStepType.WEB.name(),
                     "title", "正在抓取网页正文: " + url,
-                    "status", "RUNNING"
+                    "status", TraceStatus.RUNNING.name()
             ));
             try {
                 Map<String, Object> result = UserContextHolder.runWith(callerContext, () -> client.fetchWeb(url, 4000));
@@ -284,9 +286,9 @@ public final class AgentRetrievalTools {
                         Map.of("contentLength", content.length()), startedAt, null);
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
-                        "type", "WEB",
+                        "type", ThoughtStepType.WEB.name(),
                         "title", "网页正文提取完成",
-                        "status", "SUCCESS"
+                        "status", TraceStatus.SUCCESS.name()
                 ));
                 return content;
             } catch (Exception ex) {
@@ -295,9 +297,9 @@ public final class AgentRetrievalTools {
                         Map.of(), startedAt, ex.getMessage());
                 onThoughtStep.accept(Map.of(
                         "stepId", stepId,
-                        "type", "WEB",
+                        "type", ThoughtStepType.WEB.name(),
                         "title", "网页正文提取暂不可用",
-                        "status", "ERROR"
+                        "status", TraceStatus.ERROR.name()
                 ));
                 return "网页正文提取暂不可用，请稍后重试。";
             }
@@ -320,7 +322,7 @@ public final class AgentRetrievalTools {
                     null, null, 0L, 0L, 0L, BigDecimal.ZERO,
                     toolName, false, null,
                     errorMsg != null ? "WEB_TOOL_ERROR" : null, errorMsg,
-                    input, output, Map.of("category", "WEB")
+                    input, output, Map.of("category", CitationSourceType.WEB.name())
             ));
         }
     }

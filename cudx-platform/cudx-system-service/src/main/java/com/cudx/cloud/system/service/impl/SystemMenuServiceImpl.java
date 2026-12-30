@@ -14,6 +14,7 @@ import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.system.entity.SysPermissionEntity;
 import com.cudx.cloud.system.entity.SysRolePermissionEntity;
+import com.cudx.cloud.system.enums.MenuLinkType;
 import com.cudx.cloud.system.enums.PermissionType;
 import com.cudx.cloud.system.mapper.SysPermissionMapper;
 import com.cudx.cloud.system.mapper.SysRolePermissionMapper;
@@ -47,9 +48,6 @@ import java.util.UUID;
 public class SystemMenuServiceImpl implements SystemMenuService {
 
     private static final String DEFAULT_TENANT = TenantConstants.DEFAULT_TENANT;
-    private static final String LINK_TYPE_INTERNAL = "INTERNAL";
-    private static final String LINK_TYPE_IFRAME = "IFRAME";
-    private static final String LINK_TYPE_EXTERNAL = "EXTERNAL";
     private static final String IFRAME_COMPONENT = "IframeView";
     private static final String CORE_SYSTEM_MENU_CODE = "menu:system";
     private static final String CORE_MENUS_MENU_CODE = "menu:system:menus";
@@ -506,16 +504,16 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         String path = cmd.routePath() != null ? cmd.routePath().trim() : "";
         String comp = cmd.component() != null ? cmd.component().trim() : "";
         if (!PermissionType.MENU.name().equals(permType)) {
-            return new ResolvedMenuLink(LINK_TYPE_INTERNAL, "", path, comp);
+            return new ResolvedMenuLink(MenuLinkType.INTERNAL.name(), "", path, comp);
         }
-        String linkType = normalizeLinkType(cmd.linkType());
+        MenuLinkType linkType = MenuLinkType.parseOrDefault(cmd.linkType());
         String linkUrl = cmd.linkUrl() != null ? cmd.linkUrl().trim() : "";
-        if (LINK_TYPE_INTERNAL.equals(linkType)) {
+        if (linkType == MenuLinkType.INTERNAL) {
             if (path.isBlank()) {
                 // 内部菜单必须填写路由路径（如 /analytics）
                 throw BusinessException.of(SystemErrorCode.MENU_INTERNAL_ROUTE_REQUIRED);
             }
-            return new ResolvedMenuLink(LINK_TYPE_INTERNAL, "", path, comp);
+            return new ResolvedMenuLink(MenuLinkType.INTERNAL.name(), "", path, comp);
         }
         if (linkUrl.isBlank()) {
             // 外链菜单必须填写目标地址（以 http:// 或 https:// 开头）
@@ -526,29 +524,12 @@ public class SystemMenuServiceImpl implements SystemMenuService {
             // 外链地址仅支持 http:// 或 https:// 协议
             throw BusinessException.of(SystemErrorCode.MENU_EXTERNAL_URL_SCHEME_INVALID);
         }
-        if (LINK_TYPE_IFRAME.equals(linkType)) {
+        if (linkType == MenuLinkType.IFRAME) {
             String effectivePath = path.isBlank()
                     ? "/ext/" + permCode.replaceAll("[^a-zA-Z0-9_-]", "-")
                     : (path.startsWith("/") ? path : "/" + path);
-            return new ResolvedMenuLink(LINK_TYPE_IFRAME, linkUrl, effectivePath, IFRAME_COMPONENT);
+            return new ResolvedMenuLink(MenuLinkType.IFRAME.name(), linkUrl, effectivePath, IFRAME_COMPONENT);
         }
-        return new ResolvedMenuLink(LINK_TYPE_EXTERNAL, linkUrl, "", "");
-    }
-
-    /**
-     * 规范化菜单链接类型，仅允许 {@code INTERNAL}、{@code IFRAME} 或 {@code EXTERNAL}。
-     *
-     * @param raw 原始链接类型字符串
-     * @return 规范化后的大写链接类型
-     */
-    private String normalizeLinkType(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return LINK_TYPE_INTERNAL;
-        }
-        String normalized = raw.trim().toUpperCase(Locale.ROOT);
-        if (LINK_TYPE_IFRAME.equals(normalized) || LINK_TYPE_EXTERNAL.equals(normalized)) {
-            return normalized;
-        }
-        return LINK_TYPE_INTERNAL;
+        return new ResolvedMenuLink(MenuLinkType.EXTERNAL.name(), linkUrl, "", "");
     }
 }

@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.router;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.enums.QueryIntent;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
@@ -115,7 +116,7 @@ public class LightweightQueryRouter implements QueryRouter {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "ROUTER",
+                RagPipelineStage.ROUTER.name(),
                 code(),
                 "轻量查询路由与复合拆解器",
                 "自动识别短词编码、非问答长段落与复合多跳问句，动态调整权重、精排开关与多路子查询拆解",

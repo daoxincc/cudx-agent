@@ -9,6 +9,7 @@ import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceReceiptPatchRequest;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceStartRequest;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -36,6 +37,8 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxEventType;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
 import com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper;
 import com.cudx.cloud.workflow.mapper.WfBizDocumentStatusMapper;
@@ -560,7 +563,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         Integer ledgerCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM workflow_center.wf_action_writeback_ledger WHERE tenant_id = ?", Integer.class, TENANT);
         assertEquals(1, ledgerCount);
-        assertEquals(WorkflowControlledActionCoordinator.OUTBOX_DONE, outboxMapper.selectById(outbox.getId()).getStatus());
+        assertEquals(WorkflowOutboxStatus.DONE.name(), outboxMapper.selectById(outbox.getId()).getStatus());
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(instId).getStatus());
 
         // 4. 重复补偿续跑幂等安全
@@ -1019,7 +1022,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         });
         runtimeService.startInstance(starter, new StartInstanceRequest(pilotDefId, "试点单", "SO-PILOT-2", Map.of()));
         List<WfOutboxEventEntity> traceOutboxes = outboxMapper.selectList(null).stream()
-                .filter(e -> WorkflowControlledActionCoordinator.EVENT_TRACE_START_SYNC.equals(e.getEventType())).toList();
+                .filter(e -> WorkflowOutboxEventType.TRACE_START_SYNC.name().equals(e.getEventType())).toList();
         assertEquals(1, traceOutboxes.size());
         WorkflowReleaseBundleClient flakyTraceClient = releaseBundleClient;
 
@@ -1046,7 +1049,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 new WorkflowBusinessWritebackHandler(instanceMapper, bizDocumentStatusMapper, objectMapper),
                 transactionManager, flakyTraceClient, objectMapper);
         assertTrue(coordinator.processOutboxEvent(traceOutboxes.getFirst().getId()));
-        assertEquals(WorkflowControlledActionCoordinator.OUTBOX_DONE,
+        assertEquals(WorkflowOutboxStatus.DONE.name(),
                 outboxMapper.selectById(traceOutboxes.getFirst().getId()).getStatus());
 
         // 3. P1：人工对账边界校验 —— 禁止对 PENDING_APPROVAL/APPROVED 对账(409)，且非指定对账人被拒绝(403)
@@ -1120,10 +1123,10 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         wbOutbox.setTenantId(TENANT);
         wbOutbox.setActionId(actWb);
         wbOutbox.setInstanceId(instWb);
-        wbOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        wbOutbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         wbOutbox.setDedupKey("wb:conc:" + actWb);
         wbOutbox.setPayloadJson("{}");
-        wbOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        wbOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
         wbOutbox.setRetryCount(0);
         wbOutbox.setNextRetryAt(OffsetDateTime.now());
         wbOutbox.setCreatedAt(OffsetDateTime.now());
@@ -1173,10 +1176,10 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         failOutbox.setTenantId(TENANT);
         failOutbox.setActionId(actFail1);
         failOutbox.setInstanceId(instFail1);
-        failOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failOutbox.setEventType(WorkflowOutboxEventType.ACTION_CONFIRMED_WRITEBACK.name());
         failOutbox.setDedupKey("wb:failconc:" + actFail1);
         failOutbox.setPayloadJson("{}");
-        failOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        failOutbox.setStatus(WorkflowOutboxStatus.PENDING.name());
         failOutbox.setRetryCount(WorkflowControlledActionCoordinator.MAX_OUTBOX_RETRIES - 1);
         failOutbox.setNextRetryAt(OffsetDateTime.now());
         failOutbox.setCreatedAt(OffsetDateTime.now());
@@ -1350,7 +1353,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         action.setApproverId("approver-1");
         action.setApprovedAt(OffsetDateTime.now());
         action.setStatus(ControlledActionStatus.APPROVED.name());
-        action.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_PENDING);
+        action.setWritebackStatus(ControlledActionWritebackStatus.PENDING.name());
         action.setAttemptCount(0);
         action.setCreatedAt(OffsetDateTime.now());
         action.setUpdatedAt(OffsetDateTime.now());

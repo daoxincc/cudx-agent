@@ -15,5 +15,8 @@ public enum DocumentParseStatus {
     READY,
 
     /** 解析或向量化失败。 */
-    FAILED
+    FAILED,
+
+    /** 文档在解析或建索过程中已被删除。 */
+    DELETED
 }

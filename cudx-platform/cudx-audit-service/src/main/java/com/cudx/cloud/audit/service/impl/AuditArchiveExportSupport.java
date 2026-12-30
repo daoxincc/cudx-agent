@@ -6,6 +6,9 @@ import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
+import com.cudx.cloud.audit.enums.AuditArchiveStatus;
+import com.cudx.cloud.audit.enums.AuditCategory;
+import com.cudx.cloud.audit.enums.AuditExportFormat;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
 import com.cudx.cloud.audit.mapper.AuditDataChangeMapper;
@@ -13,7 +16,6 @@ import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.audit.service.AuditPolicyService;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
-import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.export.core.ExcelExporter;
 import com.cudx.cloud.export.model.ExportColumnDef;
@@ -105,22 +107,10 @@ public class AuditArchiveExportSupport {
     }
 
     /**
-     * 合规导出审计分类枚举。
-     */
-    public enum ExportCategory {
-        /** 数据变更审计 */
-        DATA_CHANGE,
-        /** Agent 审计轨迹 */
-        AGENT_TRACE,
-        /** 登录审计日志 */
-        LOGIN_LOG
-    }
-
-    /**
      * 审计冷热分离归档作业上下文。
      */
     private record ArchiveJob(
-            String auditType,
+            AuditCategory category,
             OffsetDateTime cutoff,
             List<?> records,
             String triggeredBy,
@@ -131,7 +121,7 @@ public class AuditArchiveExportSupport {
      * 带水印合规导出上下文。
      *
      * @param prefix   文件名前缀
-     * @param format   导出格式（json / csv）
+     * @param format   导出格式（xlsx / json）
      * @param exporter 导出人
      * @param rows     待导出记录列表
      * @param category 审计导出分类
@@ -141,7 +131,7 @@ public class AuditArchiveExportSupport {
             String format,
             String exporter,
             List<?> rows,
-            ExportCategory category
+            AuditCategory category
     ) {}
 
     /**
@@ -197,11 +187,11 @@ public class AuditArchiveExportSupport {
         String format = ctx.format();
         String exporter = ctx.exporter();
         List<?> rows = ctx.rows();
-        ExportCategory category = ctx.category();
+        AuditCategory category = ctx.category();
         String safeExporter = (exporter != null && !exporter.isBlank()) ? exporter.trim() : "unknown";
         OffsetDateTime exportedAt = OffsetDateTime.now();
         String ts = FILE_TS.format(exportedAt);
-        boolean isJson = "json".equalsIgnoreCase(format);
+        boolean isJson = AuditExportFormat.isJson(format);
 
         if (isJson) {
             Map<String, Object> envelope = new LinkedHashMap<>();
@@ -232,8 +222,8 @@ public class AuditArchiveExportSupport {
     }
 
     @SuppressWarnings("unchecked")
-    private ExportSheetSpec<?> buildAuditSheetSpec(ExportCategory category, String banner, List<?> rows) {
-        if (category == ExportCategory.DATA_CHANGE) {
+    private ExportSheetSpec<?> buildAuditSheetSpec(AuditCategory category, String banner, List<?> rows) {
+        if (category == AuditCategory.DATA_CHANGE) {
             List<AuditService.DataChangeView> typedRows = (List<AuditService.DataChangeView>) rows;
             return ExportSheetSpec.withBanner("数据变更审计", banner, List.of(
                     ExportColumnDef.of("序号", 12, AuditService.DataChangeView::seqNo),
@@ -250,7 +240,7 @@ public class AuditArchiveExportSupport {
                     ExportColumnDef.of("记录哈希", 36, AuditService.DataChangeView::recordHash)
             ), typedRows);
         }
-        if (category == ExportCategory.AGENT_TRACE) {
+        if (category == AuditCategory.AGENT_TRACE) {
             List<AuditService.AgentTraceView> typedRows = (List<AuditService.AgentTraceView>) rows;
             return ExportSheetSpec.withBanner("Agent 审计轨迹", banner, List.of(
                     ExportColumnDef.of("序号", 12, AuditService.AgentTraceView::seqNo),
@@ -298,7 +288,7 @@ public class AuditArchiveExportSupport {
                         .lt(AuditDataChangeEntity::getCreatedAt, cutoff)
                         .orderByAsc(AuditDataChangeEntity::getSeqNo)
         );
-        return writeArchiveFile(new ArchiveJob("DATA_CHANGE", cutoff, candidates, triggeredBy, () -> {
+        return writeArchiveFile(new ArchiveJob(AuditCategory.DATA_CHANGE, cutoff, candidates, triggeredBy, () -> {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditDataChangeEntity::getId).toList();
                 dataChangeMapper.update(new LambdaUpdateWrapper<AuditDataChangeEntity>()
@@ -318,7 +308,7 @@ public class AuditArchiveExportSupport {
                         .lt(AuditAgentTraceEntity::getCreatedAt, cutoff)
                         .orderByAsc(AuditAgentTraceEntity::getSeqNo)
         );
-        return writeArchiveFile(new ArchiveJob("AGENT_TRACE", cutoff, candidates, triggeredBy, () -> {
+        return writeArchiveFile(new ArchiveJob(AuditCategory.AGENT_TRACE, cutoff, candidates, triggeredBy, () -> {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditAgentTraceEntity::getId).toList();
                 agentTraceMapper.update(new LambdaUpdateWrapper<AuditAgentTraceEntity>()
@@ -338,7 +328,7 @@ public class AuditArchiveExportSupport {
                         .lt(AuditLoginLogEntity::getCreatedAt, cutoff)
                         .orderByAsc(AuditLoginLogEntity::getCreatedAt)
         );
-        return writeArchiveFile(new ArchiveJob("LOGIN_LOG", cutoff, candidates, triggeredBy, () -> {
+        return writeArchiveFile(new ArchiveJob(AuditCategory.LOGIN_LOG, cutoff, candidates, triggeredBy, () -> {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditLoginLogEntity::getId).toList();
                 loginLogMapper.update(new LambdaUpdateWrapper<AuditLoginLogEntity>()
@@ -352,7 +342,7 @@ public class AuditArchiveExportSupport {
      * 将待归档记录序列化为 JSONL 文件写入本地归档目录，计算文件摘要并记录归档日志。
      */
     private AuditArchiveLogEntity writeArchiveFile(ArchiveJob job) {
-        String auditType = job.auditType();
+        String auditType = job.category().name();
         List<?> records = job.records();
         AuditArchiveLogEntity logEntity = new AuditArchiveLogEntity();
         logEntity.setId(UuidV7Util.nextId());
@@ -362,7 +352,7 @@ public class AuditArchiveExportSupport {
         logEntity.setTriggeredBy(job.triggeredBy());
 
         if (records.isEmpty()) {
-            logEntity.setStatus("SKIPPED");
+            logEntity.setStatus(AuditArchiveStatus.SKIPPED.name());
             logEntity.setArchivePath("-");
             logEntity.setFileSha256("-");
             archiveLogMapper.insert(logEntity);
@@ -385,10 +375,10 @@ public class AuditArchiveExportSupport {
 
             logEntity.setArchivePath(target.toString());
             logEntity.setFileSha256(sha256);
-            logEntity.setStatus(AuditStatus.SUCCESS.name());
+            logEntity.setStatus(AuditArchiveStatus.SUCCESS.name());
         } catch (Exception ex) {
             log.error("Archive {} failed: {}", auditType, ex.getMessage(), ex);
-            logEntity.setStatus(AuditStatus.FAILED.name());
+            logEntity.setStatus(AuditArchiveStatus.FAILED.name());
             logEntity.setArchivePath(ex.getMessage());
         }
         archiveLogMapper.insert(logEntity);

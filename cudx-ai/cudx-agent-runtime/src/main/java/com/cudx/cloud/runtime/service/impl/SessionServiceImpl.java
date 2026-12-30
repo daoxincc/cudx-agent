@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.runtime.enums.ChatMessageRole;
+import com.cudx.cloud.runtime.enums.ChatMessageStatus;
 import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
@@ -334,8 +336,9 @@ public class SessionServiceImpl implements SessionService {
         }
         LambdaQueryWrapper<ChatMessageEntity> query = new LambdaQueryWrapper<ChatMessageEntity>()
                 .eq(ChatMessageEntity::getSessionId, sessionId)
-                .eq(ChatMessageEntity::getStatus, "DONE")
-                .in(ChatMessageEntity::getRole, List.of("USER", "ASSISTANT"))
+                .eq(ChatMessageEntity::getStatus, ChatMessageStatus.DONE.name())
+                .in(ChatMessageEntity::getRole, List.of(
+                        ChatMessageRole.USER.name(), ChatMessageRole.ASSISTANT.name()))
                 .orderByDesc(ChatMessageEntity::getCreatedAt);
         if (excludeMessageId != null) {
             query.ne(ChatMessageEntity::getId, excludeMessageId);

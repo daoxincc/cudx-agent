@@ -53,11 +53,11 @@ public final class AuditDiffUtil {
             Object newVal = inAfter ? after.get(key) : null;
 
             if (!inBefore && inAfter && newVal != null) {
-                diffs.add(new FieldDiff(key, "ADDED", null, newVal));
+                diffs.add(new FieldDiff(key, AuditDiffChangeType.ADDED.name(), null, newVal));
             } else if (inBefore && !inAfter && oldVal != null) {
-                diffs.add(new FieldDiff(key, "REMOVED", oldVal, null));
+                diffs.add(new FieldDiff(key, AuditDiffChangeType.REMOVED.name(), oldVal, null));
             } else if (!Objects.equals(oldVal, newVal)) {
-                diffs.add(new FieldDiff(key, "MODIFIED", oldVal, newVal));
+                diffs.add(new FieldDiff(key, AuditDiffChangeType.MODIFIED.name(), oldVal, newVal));
             }
         }
         return diffs;

@@ -1,5 +1,6 @@
 package com.cudx.cloud.audit.dto;
 
+import com.cudx.cloud.audit.enums.AuditExportFormat;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -27,5 +28,5 @@ public class DataChangeQuery {
 
     private int pageNum = 1;
     private int pageSize = 20;
-    private String format = "xlsx";
+    private String format = AuditExportFormat.XLSX.code();
 }

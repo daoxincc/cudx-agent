@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.engine.executor;
 
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeMode;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -30,8 +31,6 @@ import java.util.UUID;
 @Component
 public class AiLlmNodeExecutor implements NodeExecutor {
 
-    private static final String MODE_PROMPT = "PROMPT";
-    private static final String MODE_DIRECT = "DIRECT";
     private static final String SOURCE_TEMPLATE = "TEMPLATE";
 
     private final WorkflowAiInvoker aiInvoker;
@@ -80,7 +79,7 @@ public class AiLlmNodeExecutor implements NodeExecutor {
             Map<String, Object> renderedVars = renderPromptVariables(config.get("promptVariables"), context.variables());
             String extraUserPrompt = expressionResolver.render(stringVal(config.get("userPrompt")), context.variables());
             command = new WorkflowAiInvoker.WorkflowAiCommand(
-                    MODE_PROMPT, tenantId, instanceId,
+                    WorkflowAiInvokeMode.PROMPT.name(), tenantId, instanceId,
                     null, null, promptCode, promptVersionId, null,
                     null, extraUserPrompt, renderedVars, modelId,
                     List.of(), List.of(), false, outputJson
@@ -92,7 +91,7 @@ public class AiLlmNodeExecutor implements NodeExecutor {
                 userPrompt = "请根据当前流程上下文给出处理意见：" + writeJsonSafe(context.variables());
             }
             command = new WorkflowAiInvoker.WorkflowAiCommand(
-                    MODE_DIRECT, tenantId, instanceId,
+                    WorkflowAiInvokeMode.DIRECT.name(), tenantId, instanceId,
                     null, null, null, null, null,
                     systemPrompt, userPrompt, Map.of(), modelId,
                     List.of(), List.of(), false, outputJson

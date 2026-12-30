@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.postprocessor;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
@@ -82,7 +83,7 @@ public class ScoreThresholdPostProcessor implements RetrievalPostProcessor {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "POST_PROCESSOR",
+                RagPipelineStage.POST_PROCESSOR.name(),
                 CODE,
                 "相关性阈值过滤",
                 "过滤综合得分低于阈值的低相关候选片段，并支持精排短词动态阈值防误杀",

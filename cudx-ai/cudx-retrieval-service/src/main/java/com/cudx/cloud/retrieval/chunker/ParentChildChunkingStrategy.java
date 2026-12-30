@@ -3,6 +3,7 @@ package com.cudx.cloud.retrieval.chunker;
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.enums.ChunkType;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.ChunkDraft;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
@@ -111,7 +112,7 @@ public class ParentChildChunkingStrategy implements ChunkingStrategy {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "CHUNKER",
+                RagPipelineStage.CHUNKER.name(),
                 code(),
                 "父子层级分块（小块检索·大块召回）",
                 "按大窗口保留完整父上下文，以细粒度子块建索，命中后自动关联回溯完整父块",

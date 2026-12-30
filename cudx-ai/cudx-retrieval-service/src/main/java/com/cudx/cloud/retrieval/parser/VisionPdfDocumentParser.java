@@ -4,6 +4,7 @@ import com.cudx.cloud.retrieval.client.VisionModelClient;
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.enums.BlockType;
 import com.cudx.cloud.retrieval.enums.ParseMode;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.DocumentBlock;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
@@ -163,7 +164,7 @@ public class VisionPdfDocumentParser implements DocumentParser {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "PARSER",
+                RagPipelineStage.PARSER.name(),
                 code(),
                 "多模态视觉增强 PDF 解析",
                 "结合本地结构化表格提取与平台视觉大模型，自动识别图表、复杂合并表与扫描页并还原高保真 Markdown",

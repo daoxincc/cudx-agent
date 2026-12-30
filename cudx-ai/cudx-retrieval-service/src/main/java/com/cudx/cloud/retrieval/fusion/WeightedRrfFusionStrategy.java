@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.fusion;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.ScoredChunk;
@@ -79,7 +80,7 @@ public class WeightedRrfFusionStrategy implements ScoreFusionStrategy {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "FUSION",
+                RagPipelineStage.FUSION.name(),
                 code(),
                 "置信度加权多路融合（Confidence-Modulated RRF）",
                 "融合多路召回排名与绝对相关性置信度，防止低质词法噪声挤压高分语义命中并保障阈值过滤有效性",

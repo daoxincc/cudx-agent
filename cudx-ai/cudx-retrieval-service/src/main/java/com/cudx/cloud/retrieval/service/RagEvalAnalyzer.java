@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.service;
 
 import com.cudx.cloud.retrieval.constant.RagEvalConstants;
 import com.cudx.cloud.retrieval.entity.RagEvalResultEntity;
+import com.cudx.cloud.retrieval.enums.EvalDiffChangeType;
 import com.cudx.cloud.retrieval.enums.EvalErrorType;
 import com.cudx.cloud.retrieval.model.CandidateTrace;
 import com.cudx.cloud.retrieval.model.ChannelRankEntry;
@@ -205,22 +206,24 @@ public class RagEvalAnalyzer {
             }
             double deltaMrr = round4(safeDouble(target.getMrrAt10()) - safeDouble(base.getMrrAt10()));
             double deltaRecall = round4(safeDouble(target.getRecallAt10()) - safeDouble(base.getRecallAt10()));
-            String changeType;
+            EvalDiffChangeType changeType;
             if (Boolean.TRUE.equals(target.getOod())) {
                 boolean baseOk = Boolean.TRUE.equals(base.getOodRejected());
                 boolean targetOk = Boolean.TRUE.equals(target.getOodRejected());
-                changeType = baseOk == targetOk ? "UNCHANGED" : (targetOk ? "IMPROVED" : "REGRESSED");
+                changeType = baseOk == targetOk
+                        ? EvalDiffChangeType.UNCHANGED
+                        : (targetOk ? EvalDiffChangeType.IMPROVED : EvalDiffChangeType.REGRESSED);
             } else if (deltaRecall > 0.0001D || (Math.abs(deltaRecall) <= 0.0001D && deltaMrr > 0.0001D)) {
-                changeType = "IMPROVED";
+                changeType = EvalDiffChangeType.IMPROVED;
             } else if (deltaRecall < -0.0001D || (Math.abs(deltaRecall) <= 0.0001D && deltaMrr < -0.0001D)) {
-                changeType = "REGRESSED";
+                changeType = EvalDiffChangeType.REGRESSED;
             } else {
-                changeType = "UNCHANGED";
+                changeType = EvalDiffChangeType.UNCHANGED;
             }
 
-            if ("IMPROVED".equals(changeType)) {
+            if (changeType == EvalDiffChangeType.IMPROVED) {
                 improved++;
-            } else if ("REGRESSED".equals(changeType)) {
+            } else if (changeType == EvalDiffChangeType.REGRESSED) {
                 regressed++;
             } else {
                 unchanged++;
@@ -232,7 +235,7 @@ public class RagEvalAnalyzer {
             row.put("targetResultId", target.getId());
             row.put("queryText", target.getQueryText());
             row.put("ood", Boolean.TRUE.equals(target.getOod()));
-            row.put("changeType", changeType);
+            row.put("changeType", changeType.name());
             row.put("baseErrorType", effectiveErrorType(base));
             row.put("targetErrorType", effectiveErrorType(target));
             row.put("baseRecallAt10", safeDouble(base.getRecallAt10()));
@@ -525,11 +528,13 @@ public class RagEvalAnalyzer {
     }
 
     private int changePriority(String changeType) {
-        return switch (changeType) {
-            case "REGRESSED" -> 0;
-            case "IMPROVED" -> 1;
-            default -> 2;
-        };
+        if (EvalDiffChangeType.REGRESSED.name().equals(changeType)) {
+            return 0;
+        }
+        if (EvalDiffChangeType.IMPROVED.name().equals(changeType)) {
+            return 1;
+        }
+        return 2;
     }
 
     private long percentile(List<Long> values, double p) {

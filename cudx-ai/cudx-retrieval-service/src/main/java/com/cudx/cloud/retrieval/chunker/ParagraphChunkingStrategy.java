@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.chunker;
 
 import com.cudx.cloud.retrieval.enums.ChunkStrategy;
 import com.cudx.cloud.retrieval.enums.ChunkType;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.ChunkDraft;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
@@ -86,7 +87,7 @@ public class ParagraphChunkingStrategy implements ChunkingStrategy {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "CHUNKER",
+                RagPipelineStage.CHUNKER.name(),
                 code(),
                 "段落 / 自定义分隔符切片",
                 "按空行或自定义分隔标记切分并自动合并过短段落",

@@ -3,6 +3,8 @@ package com.cudx.cloud.workflow.engine;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
+import com.cudx.cloud.workflow.enums.ParallelJoinStrategy;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 
 import java.util.ArrayDeque;
@@ -11,7 +13,6 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -377,9 +378,7 @@ public final class WorkflowGraphValidator {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
         }
-        Object rawMode = node.safeConfig().get("mode");
-        String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
-        return "JOIN".equals(mode);
+        return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN;
     }
 
     private static Set<String> collectReachableSkippingNode(
@@ -505,11 +504,9 @@ public final class WorkflowGraphValidator {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
         }
-        Object rawMode = node.safeConfig().get("mode");
-        if (rawMode == null || !"JOIN".equalsIgnoreCase(String.valueOf(rawMode).trim())) {
+        if (ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) != ParallelGatewayMode.JOIN) {
             return false;
         }
-        Object rawStrategy = node.safeConfig().get("joinStrategy");
-        return rawStrategy == null || !"ANY".equalsIgnoreCase(String.valueOf(rawStrategy).trim());
+        return ParallelJoinStrategy.parseOrDefault(node.safeConfig().get("joinStrategy")) != ParallelJoinStrategy.ANY;
     }
 }

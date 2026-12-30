@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.parser;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.retrieval.enums.ParseMode;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
@@ -107,7 +108,7 @@ public class LocalStructuredDocumentParser implements DocumentParser {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "PARSER",
+                RagPipelineStage.PARSER.name(),
                 code(),
                 "标准结构化文档解析",
                 "内置多格式结构化解析引擎，支持双栏 PDF 自适应分栏、章节层级、表格表头复写、代码块与奇偶页眉清洗",

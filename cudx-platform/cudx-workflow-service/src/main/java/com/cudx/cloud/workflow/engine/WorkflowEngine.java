@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -16,6 +17,7 @@ import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
@@ -51,18 +53,11 @@ public class WorkflowEngine {
 
     private static final int MAX_EXECUTION_STEPS = 50;
     private static final int MAX_EXECUTION_STEPS_HARD_CAP = 2000;
-    private static final String STATUS_RUNNING = "RUNNING";
-    private static final String STATUS_WAITING = "WAITING";
-    private static final String STATUS_WAITING_ACTION = "WAITING_ACTION";
-    private static final String STATUS_WAITING_JOIN = "WAITING_JOIN";
     private static final String JSONB_TYPE_HANDLER_MAPPING =
             "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
-    private static final String STATUS_COMPLETED = "COMPLETED";
-    private static final String STATUS_FAILED = "FAILED";
     /** 失败节点输出中记录“失败瞬间内存队列中尚未出队的节点 ID 列表”的受保护键名，供增量重试完整恢复前沿。 */
     public static final String OUTPUT_KEY_PENDING_QUEUE_NODES = "pendingQueueNodeIds";
 
-    private static final String PARALLEL_MODE_JOIN = "JOIN";
     private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final Map<WorkflowNodeType, NodeExecutor> executorMap = new EnumMap<>(WorkflowNodeType.class);
@@ -177,7 +172,7 @@ public class WorkflowEngine {
         execution.setNodeId(startNode.id());
         execution.setNodeName(startNode.label() != null && !startNode.label().isBlank() ? startNode.label() : "开始节点");
         execution.setNodeType(WorkflowNodeType.START.name());
-        execution.setStatus("WAITING");
+        execution.setStatus(WorkflowNodeExecutionStatus.WAITING.name());
         execution.setInputData(instance.getVariables() != null ? instance.getVariables() : "{}");
         execution.setOutputData("{}");
         execution.setTokenUsage("{}");
@@ -337,7 +332,7 @@ public class WorkflowEngine {
         WfNodeExecutionEntity latestJoinCompleted = null;
         for (WfNodeExecutionEntity exec : executions) {
             if (exec != null && joinNodeId.equals(exec.getNodeId())
-                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus())) {
+                    && WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus())) {
                 latestJoinCompleted = exec;
                 break;
             }
@@ -350,9 +345,9 @@ public class WorkflowEngine {
             if (exec == null) {
                 continue;
             }
-            boolean isReset = "RETURNED".equalsIgnoreCase(exec.getStatus())
+            boolean isReset = WorkflowNodeExecutionStatus.RETURNED.name().equalsIgnoreCase(exec.getStatus())
                     || (upstreamForkIds.contains(exec.getNodeId())
-                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus()));
+                    && WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus()));
             if (isReset) {
                 latestResetAnchor = exec;
                 break;
@@ -486,7 +481,7 @@ public class WorkflowEngine {
                 execution.setNodeId(node.id());
                 execution.setNodeName(node.label() != null ? node.label() : node.id());
                 execution.setNodeType(nodeType.name());
-                execution.setStatus(STATUS_RUNNING);
+                execution.setStatus(WorkflowNodeExecutionStatus.RUNNING.name());
                 execution.setInputData(writeJsonSafe(variables));
                 execution.setOutputData("{}");
                 execution.setTokenUsage("{}");
@@ -530,7 +525,7 @@ public class WorkflowEngine {
 
                 if (result.action() == NodeExecutionResult.Action.FAILED) {
                     String errMsg = String.valueOf(output.getOrDefault("error", "节点执行失败"));
-                    execution.setStatus(STATUS_FAILED);
+                    execution.setStatus(WorkflowNodeExecutionStatus.FAILED.name());
                     execution.setDurationMs(durationMs);
                     execution.setErrorMessage(errMsg);
                     execution.setFinishedAt(now);
@@ -540,25 +535,25 @@ public class WorkflowEngine {
                     return;
                 } else if (result.action() == NodeExecutionResult.Action.WAIT_HUMAN) {
                     // 人工节点尚未完成，不写入引擎派单毫秒耗时，待审批完成时统一计算真实停留时长
-                    execution.setStatus(STATUS_WAITING);
+                    execution.setStatus(WorkflowNodeExecutionStatus.WAITING.name());
                     execution.setDurationMs(0L);
                     execution.setFinishedAt(null);
                     persistExecutionState(execution, false);
                     waitingNodes.add(node.id());
                 } else if (result.action() == NodeExecutionResult.Action.WAIT_ACTION) {
                     // 受控外部动作已提交待确认/回写，挂起等待动作完成与回写后再推进下游（Wave 1 G2）
-                    execution.setStatus(STATUS_WAITING_ACTION);
+                    execution.setStatus(WorkflowNodeExecutionStatus.WAITING_ACTION.name());
                     execution.setDurationMs(0L);
                     execution.setFinishedAt(null);
                     persistExecutionState(execution, false);
                     waitingNodes.add(node.id());
                 } else if (result.action() == NodeExecutionResult.Action.WAIT_JOIN) {
-                    execution.setStatus(STATUS_WAITING_JOIN);
+                    execution.setStatus(WorkflowNodeExecutionStatus.WAITING_JOIN.name());
                     execution.setDurationMs(reusedExecution ? durationMs : 0L);
                     execution.setFinishedAt(null);
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
                 } else if (result.action() == NodeExecutionResult.Action.COMPLETE_WORKFLOW) {
-                    execution.setStatus(STATUS_COMPLETED);
+                    execution.setStatus(WorkflowNodeExecutionStatus.COMPLETED.name());
                     execution.setDurationMs(durationMs);
                     execution.setFinishedAt(now);
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
@@ -578,7 +573,7 @@ public class WorkflowEngine {
                                 ? result.branchHandle()
                                 : "默认分支";
                         String errMsg = "条件节点[" + execution.getNodeName() + "]命中的分支[" + branchHint + "]未连接下游节点";
-                        execution.setStatus(STATUS_FAILED);
+                        execution.setStatus(WorkflowNodeExecutionStatus.FAILED.name());
                         execution.setDurationMs(durationMs);
                         execution.setErrorMessage(errMsg);
                         execution.setFinishedAt(now);
@@ -587,7 +582,7 @@ public class WorkflowEngine {
                         failInstance(instance, errMsg, variables);
                         return;
                     }
-                    execution.setStatus(STATUS_COMPLETED);
+                    execution.setStatus(WorkflowNodeExecutionStatus.COMPLETED.name());
                     execution.setDurationMs(durationMs);
                     execution.setFinishedAt(now);
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
@@ -613,7 +608,7 @@ public class WorkflowEngine {
                 OffsetDateTime now = OffsetDateTime.now();
                 OffsetDateTime effectiveStart = execution.getStartedAt() != null ? execution.getStartedAt() : nodeStart;
                 long durationMs = Math.max(0L, now.toInstant().toEpochMilli() - effectiveStart.toInstant().toEpochMilli());
-                execution.setStatus(STATUS_FAILED);
+                execution.setStatus(WorkflowNodeExecutionStatus.FAILED.name());
                 execution.setDurationMs(durationMs);
                 execution.setErrorMessage(ex.getMessage());
                 execution.setFinishedAt(now);
@@ -635,8 +630,7 @@ public class WorkflowEngine {
         if (nodeType != WorkflowNodeType.PARALLEL || node == null) {
             return false;
         }
-        Object rawMode = node.safeConfig().get("mode");
-        return rawMode != null && PARALLEL_MODE_JOIN.equals(String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT));
+        return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN;
     }
 
     private WfNodeExecutionEntity findActiveWaitingJoinExecution(UUID instanceId, String nodeId) {
@@ -645,7 +639,7 @@ public class WorkflowEngine {
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
                         .eq(WfNodeExecutionEntity::getNodeId, nodeId)
-                        .eq(WfNodeExecutionEntity::getStatus, STATUS_WAITING_JOIN)
+                        .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.WAITING_JOIN.name())
                         .orderByDesc(WfNodeExecutionEntity::getStartedAt)
         );
         if (page == null || page.getRecords() == null || page.getRecords().isEmpty()) {
@@ -722,7 +716,7 @@ public class WorkflowEngine {
             return;
         }
         WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(nodeExecutionId);
-        if (nodeExec == null || !STATUS_WAITING_ACTION.equals(nodeExec.getStatus())) {
+        if (nodeExec == null || !WorkflowNodeExecutionStatus.WAITING_ACTION.name().equals(nodeExec.getStatus())) {
             // 幂等与驳回/取消保护：仅允许处于 WAITING_ACTION 的挂起节点被受控动作回写续跑，
             // 若节点已被驳回/失败/终止取消（CANCELLED/RETURNED/EXPIRED）或已完成/失败，直接跳过绝不推进旧分支
             return;
@@ -743,7 +737,7 @@ public class WorkflowEngine {
             String errMsg = actionResult.message() != null && !actionResult.message().isBlank()
                     ? actionResult.message()
                     : "受控外部动作执行或回写失败";
-            nodeExec.setStatus(STATUS_FAILED);
+            nodeExec.setStatus(WorkflowNodeExecutionStatus.FAILED.name());
             nodeExec.setErrorMessage(errMsg);
             nodeExec.setDurationMs(durationMs);
             nodeExec.setFinishedAt(now);
@@ -756,7 +750,7 @@ public class WorkflowEngine {
         if (!output.isEmpty()) {
             variables.put(nodeExec.getNodeId(), output);
         }
-        nodeExec.setStatus(STATUS_COMPLETED);
+        nodeExec.setStatus(WorkflowNodeExecutionStatus.COMPLETED.name());
         nodeExec.setOutputData(writeJsonSafe(output));
         nodeExec.setDurationMs(durationMs);
         nodeExec.setFinishedAt(now);
@@ -894,13 +888,17 @@ public class WorkflowEngine {
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
                         .in(WfNodeExecutionEntity::getNodeId, waitingNodes)
-                        .in(WfNodeExecutionEntity::getStatus, List.of(STATUS_WAITING, STATUS_WAITING_ACTION))
+                        .in(WfNodeExecutionEntity::getStatus, List.of(
+                                WorkflowNodeExecutionStatus.WAITING.name(),
+                                WorkflowNodeExecutionStatus.WAITING_ACTION.name()))
         );
         if (activeWaiting == null || activeWaiting.isEmpty()) {
             return WorkflowInstanceStatus.WAITING_HUMAN;
         }
-        boolean hasHumanWaiting = activeWaiting.stream().anyMatch(e -> STATUS_WAITING.equals(e.getStatus()));
-        boolean hasActionWaiting = activeWaiting.stream().anyMatch(e -> STATUS_WAITING_ACTION.equals(e.getStatus()));
+        boolean hasHumanWaiting = activeWaiting.stream()
+                .anyMatch(e -> WorkflowNodeExecutionStatus.WAITING.name().equals(e.getStatus()));
+        boolean hasActionWaiting = activeWaiting.stream()
+                .anyMatch(e -> WorkflowNodeExecutionStatus.WAITING_ACTION.name().equals(e.getStatus()));
         if (!hasHumanWaiting && hasActionWaiting) {
             return WorkflowInstanceStatus.WAITING_ACTION;
         }
@@ -932,8 +930,8 @@ public class WorkflowEngine {
             nodeExecutionMapper.update(
                     new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                             .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
-                            .eq(WfNodeExecutionEntity::getStatus, STATUS_WAITING_JOIN)
-                            .set(WfNodeExecutionEntity::getStatus, STATUS_FAILED)
+                            .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.WAITING_JOIN.name())
+                            .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.FAILED.name())
                             .set(WfNodeExecutionEntity::getErrorMessage, errMsg)
                             .set(WfNodeExecutionEntity::getFinishedAt, now)
             );
@@ -964,7 +962,7 @@ public class WorkflowEngine {
         WfNodeExecutionEntity latestCompleted = null;
         for (WfNodeExecutionEntity exec : executions) {
             if (exec != null && nodeId.equals(exec.getNodeId())
-                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus())) {
+                    && WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus())) {
                 latestCompleted = exec;
                 break;
             }
@@ -978,10 +976,10 @@ public class WorkflowEngine {
             if (exec == null) {
                 continue;
             }
-            boolean isReset = "RETURNED".equalsIgnoreCase(exec.getStatus())
-                    || STATUS_FAILED.equalsIgnoreCase(exec.getStatus())
+            boolean isReset = WorkflowNodeExecutionStatus.RETURNED.name().equalsIgnoreCase(exec.getStatus())
+                    || WorkflowNodeExecutionStatus.FAILED.name().equalsIgnoreCase(exec.getStatus())
                     || (upstreamForkIds.contains(exec.getNodeId())
-                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus()));
+                    && WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus()));
             if (isReset) {
                 latestResetAnchor = exec;
                 break;
@@ -1049,9 +1047,7 @@ public class WorkflowEngine {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
         }
-        Object rawMode = node.safeConfig().get("mode");
-        String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
-        return "FORK".equals(mode);
+        return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.FORK;
     }
 
     private int compareExecutionOrder(WfNodeExecutionEntity left, WfNodeExecutionEntity right) {
@@ -1075,7 +1071,9 @@ public class WorkflowEngine {
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
                         .eq(WfNodeExecutionEntity::getNodeId, nodeId)
-                        .in(WfNodeExecutionEntity::getStatus, List.of(STATUS_WAITING, STATUS_WAITING_ACTION))
+                        .in(WfNodeExecutionEntity::getStatus, List.of(
+                                WorkflowNodeExecutionStatus.WAITING.name(),
+                                WorkflowNodeExecutionStatus.WAITING_ACTION.name()))
         );
         return count != null && count > 0;
     }
@@ -1087,7 +1085,7 @@ public class WorkflowEngine {
         Long count = nodeExecutionMapper.selectCount(
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                        .eq(WfNodeExecutionEntity::getStatus, STATUS_WAITING_JOIN)
+                        .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.WAITING_JOIN.name())
         );
         return count != null && count > 0;
     }
@@ -1124,8 +1122,11 @@ public class WorkflowEngine {
                     new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                             .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
                             .in(WfNodeExecutionEntity::getStatus, List.of(
-                                    STATUS_RUNNING, STATUS_WAITING, STATUS_WAITING_JOIN, STATUS_WAITING_ACTION))
-                            .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                                    WorkflowNodeExecutionStatus.RUNNING.name(),
+                                    WorkflowNodeExecutionStatus.WAITING.name(),
+                                    WorkflowNodeExecutionStatus.WAITING_JOIN.name(),
+                                    WorkflowNodeExecutionStatus.WAITING_ACTION.name()))
+                            .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.CANCELLED.name())
                             .set(WfNodeExecutionEntity::getFinishedAt, now)
             );
         }

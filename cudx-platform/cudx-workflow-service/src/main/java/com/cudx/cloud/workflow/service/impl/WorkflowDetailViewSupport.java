@@ -1,6 +1,7 @@
 package com.cudx.cloud.workflow.service.impl;
 
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
@@ -10,6 +11,7 @@ import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -21,7 +23,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -33,9 +34,6 @@ import java.util.UUID;
 @Component
 public class WorkflowDetailViewSupport {
 
-    private static final String STATUS_WAITING_JOIN = "WAITING_JOIN";
-    private static final String STATUS_COMPLETED = "COMPLETED";
-    private static final String PARALLEL_MODE_JOIN = "JOIN";
     private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final WorkflowFormService workflowFormService;
@@ -209,14 +207,14 @@ public class WorkflowDetailViewSupport {
             String status = exec.getStatus();
             Map<String, Object> outputMap = readJsonMap(exec.getOutputData());
 
-            if (STATUS_WAITING_JOIN.equalsIgnoreCase(status)
+            if (WorkflowNodeExecutionStatus.WAITING_JOIN.name().equalsIgnoreCase(status)
                     && JOIN_STATUS_ALREADY_JOINED.equals(String.valueOf(outputMap.get("status")))
                     && completedJoinNodeIds.contains(nodeId)) {
                 continue;
             }
 
             WfNodeExecutionEntity existing = activeJoinByNodeId.get(nodeId);
-            if (STATUS_WAITING_JOIN.equalsIgnoreCase(status)) {
+            if (WorkflowNodeExecutionStatus.WAITING_JOIN.name().equalsIgnoreCase(status)) {
                 if (existing == null) {
                     WfNodeExecutionEntity copy = copyExecution(exec);
                     copy.setFinishedAt(null);
@@ -230,11 +228,11 @@ public class WorkflowDetailViewSupport {
                 continue;
             }
 
-            if (STATUS_COMPLETED.equalsIgnoreCase(status)) {
+            if (WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(status)) {
                 completedJoinNodeIds.add(nodeId);
                 if (existing != null) {
                     OffsetDateTime end = exec.getFinishedAt() != null ? exec.getFinishedAt() : exec.getStartedAt();
-                    existing.setStatus(STATUS_COMPLETED);
+                    existing.setStatus(WorkflowNodeExecutionStatus.COMPLETED.name());
                     existing.setOutputData(exec.getOutputData());
                     existing.setTokenUsage(exec.getTokenUsage());
                     existing.setErrorMessage(exec.getErrorMessage());
@@ -257,7 +255,7 @@ public class WorkflowDetailViewSupport {
         if (exec == null) {
             return false;
         }
-        if (STATUS_WAITING_JOIN.equalsIgnoreCase(exec.getStatus())) {
+        if (WorkflowNodeExecutionStatus.WAITING_JOIN.name().equalsIgnoreCase(exec.getStatus())) {
             return true;
         }
         if (!WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(exec.getNodeType())) {
@@ -265,15 +263,13 @@ public class WorkflowDetailViewSupport {
         }
         if (graph != null && exec.getNodeId() != null) {
             WorkflowGraph.WorkflowNode node = graph.findNode(exec.getNodeId());
-            if (node != null) {
-                Object mode = node.safeConfig().get("mode");
-                if (mode != null && PARALLEL_MODE_JOIN.equals(String.valueOf(mode).trim().toUpperCase(Locale.ROOT))) {
-                    return true;
-                }
+            if (node != null
+                    && ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN) {
+                return true;
             }
         }
         Map<String, Object> output = readJsonMap(exec.getOutputData());
-        return PARALLEL_MODE_JOIN.equalsIgnoreCase(String.valueOf(output.getOrDefault("mode", "")));
+        return ParallelGatewayMode.JOIN.name().equalsIgnoreCase(String.valueOf(output.getOrDefault("mode", "")));
     }
 
     private WfNodeExecutionEntity copyExecution(WfNodeExecutionEntity src) {
@@ -342,7 +338,7 @@ public class WorkflowDetailViewSupport {
         Set<String> completedFormNodeIds = new LinkedHashSet<>();
         if (ctx.executions() != null) {
             for (WfNodeExecutionEntity exec : ctx.executions()) {
-                if (!"COMPLETED".equalsIgnoreCase(exec.getStatus())) {
+                if (!WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus())) {
                     continue;
                 }
                 if (WorkflowNodeType.START.name().equalsIgnoreCase(exec.getNodeType())

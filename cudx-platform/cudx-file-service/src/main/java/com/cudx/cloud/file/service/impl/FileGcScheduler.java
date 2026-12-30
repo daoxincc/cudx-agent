@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.file.entity.FileGcTaskEntity;
 import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.enums.FileGcTaskStatus;
 import com.cudx.cloud.file.mapper.FileGcTaskMapper;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import io.minio.MinioClient;
@@ -82,8 +83,8 @@ public class FileGcScheduler {
             OffsetDateTime now = OffsetDateTime.now();
             int updated = gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
                     .eq(FileGcTaskEntity::getId, taskId)
-                    .eq(FileGcTaskEntity::getStatus, "PENDING")
-                    .set(FileGcTaskEntity::getStatus, "PROCESSING")
+                    .eq(FileGcTaskEntity::getStatus, FileGcTaskStatus.PENDING.name())
+                    .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.PROCESSING.name())
                     .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
                     .set(FileGcTaskEntity::getLeaseUntil, now.plusSeconds(LEASE_SECONDS))
                     .set(FileGcTaskEntity::getUpdatedAt, now));
@@ -105,11 +106,11 @@ public class FileGcScheduler {
             for (FileGcTaskEntity item : due) {
                 gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
                         .eq(FileGcTaskEntity::getId, item.getId())
-                        .set(FileGcTaskEntity::getStatus, "PROCESSING")
+                        .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.PROCESSING.name())
                         .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
                         .set(FileGcTaskEntity::getLeaseUntil, leaseUntil)
                         .set(FileGcTaskEntity::getUpdatedAt, now));
-                item.setStatus("PROCESSING");
+                item.setStatus(FileGcTaskStatus.PROCESSING.name());
                 item.setLeaseOwner(instanceOwner);
                 item.setLeaseUntil(leaseUntil);
             }
@@ -160,7 +161,7 @@ public class FileGcScheduler {
         OffsetDateTime now = OffsetDateTime.now();
         gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
                 .eq(FileGcTaskEntity::getId, taskId)
-                .set(FileGcTaskEntity::getStatus, "DONE")
+                .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.DONE.name())
                 .set(FileGcTaskEntity::getLeaseUntil, null)
                 .set(FileGcTaskEntity::getLastError, null)
                 .set(FileGcTaskEntity::getUpdatedAt, now));
@@ -175,7 +176,7 @@ public class FileGcScheduler {
                 ? errorMsg.substring(0, 1000) : errorMsg;
         gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
                 .eq(FileGcTaskEntity::getId, task.getId())
-                .set(FileGcTaskEntity::getStatus, exceeded ? "FAILED" : "PENDING")
+                .set(FileGcTaskEntity::getStatus, (exceeded ? FileGcTaskStatus.FAILED : FileGcTaskStatus.PENDING).name())
                 .set(FileGcTaskEntity::getRetryCount, nextRetry)
                 .set(FileGcTaskEntity::getNextRetryAt, now.plusSeconds(backoffSec))
                 .set(FileGcTaskEntity::getLeaseUntil, null)

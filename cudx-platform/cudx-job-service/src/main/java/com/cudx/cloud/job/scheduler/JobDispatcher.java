@@ -18,6 +18,7 @@ import com.cudx.cloud.api.job.enums.JobBlockStrategy;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
+import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -358,12 +359,12 @@ public class JobDispatcher {
      */
     private void updateTriggerUnknown(JobLogEntity logEntity, String executorAddress, String msg) {
         logEntity.setExecutorAddress(executorAddress);
-        logEntity.setTriggerStatus("UNKNOWN");
+        logEntity.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
         logEntity.setTriggerMsg(msg);
         jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, logEntity.getId())
                 .set(StringUtils.hasText(executorAddress), JobLogEntity::getExecutorAddress, executorAddress)
-                .set(JobLogEntity::getTriggerStatus, "UNKNOWN")
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.UNKNOWN.name())
                 .set(JobLogEntity::getTriggerMsg, msg));
     }
 
@@ -378,7 +379,7 @@ public class JobDispatcher {
         jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, logId)
                 .set(JobLogEntity::getExecutorAddress, executorAddress)
-                .set(JobLogEntity::getTriggerStatus, "SUCCESS")
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.SUCCESS.name())
                 .set(JobLogEntity::getTriggerMsg, triggerMsg));
     }
 
@@ -390,7 +391,7 @@ public class JobDispatcher {
      */
     private void updateTriggerFailure(JobLogEntity logEntity, String errorMsg) {
         OffsetDateTime now = OffsetDateTime.now();
-        logEntity.setTriggerStatus("FAILED");
+        logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
         logEntity.setTriggerMsg(errorMsg);
         logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
         logEntity.setHandleMsg(errorMsg);
@@ -398,7 +399,7 @@ public class JobDispatcher {
         logEntity.setDurationMs(0L);
         jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, logEntity.getId())
-                .set(JobLogEntity::getTriggerStatus, "FAILED")
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.FAILED.name())
                 .set(JobLogEntity::getTriggerMsg, errorMsg)
                 .set(JobLogEntity::getHandleStatus, JobHandleStatus.FAILED.name())
                 .set(JobLogEntity::getHandleMsg, errorMsg)
@@ -450,7 +451,7 @@ public class JobDispatcher {
                     .retrieve()
                     .body(String.class);
             OffsetDateTime end = OffsetDateTime.now();
-            logEntity.setTriggerStatus("SUCCESS");
+            logEntity.setTriggerStatus(JobTriggerStatus.SUCCESS.name());
             logEntity.setTriggerMsg("HTTP POST 调度成功");
             logEntity.setHandleStatus(JobHandleStatus.SUCCESS.name());
             logEntity.setHandleEndTime(end);
@@ -463,7 +464,7 @@ public class JobDispatcher {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
             log.warn("HTTP job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), ex.getMessage());
-            logEntity.setTriggerStatus("FAILED");
+            logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
             logEntity.setTriggerMsg(err);
             logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
             logEntity.setHandleEndTime(end);
@@ -492,7 +493,7 @@ public class JobDispatcher {
         entity.setShardTotal(shard.shardTotal());
         entity.setRetryAttempt(cmd.retryAttempt());
         entity.setTriggerTime(OffsetDateTime.now());
-        entity.setTriggerStatus("PENDING");
+        entity.setTriggerStatus(JobTriggerStatus.PENDING.name());
         entity.setHandleStatus(JobHandleStatus.WAITING.name());
         return entity;
     }

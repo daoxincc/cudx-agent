@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.enricher;
 
 import com.cudx.cloud.retrieval.enums.ChunkType;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.ChunkDraft;
 import com.cudx.cloud.retrieval.model.KbIngestionConfig;
 import com.cudx.cloud.retrieval.model.ParsedDocument;
@@ -76,7 +77,7 @@ public class BreadcrumbPrefixEnricher implements ChunkEnricher {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "ENRICHER",
+                RagPipelineStage.ENRICHER.name(),
                 CODE,
                 "上下文锚点增强",
                 "建索阶段自动注入文档名、章节路径与页码信息，同时保留展示原文纯净",

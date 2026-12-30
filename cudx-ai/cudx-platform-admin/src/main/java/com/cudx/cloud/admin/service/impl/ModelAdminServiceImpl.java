@@ -12,6 +12,7 @@ import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
+import com.cudx.cloud.admin.enums.ProviderHealthStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.SafeRestClientFactory;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
@@ -105,7 +106,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         entity.setTimeoutMs(normalizePositive(cmd.timeoutMs(), DEFAULT_TIMEOUT_MS));
         entity.setMaxRetries(normalizeNonNegative(cmd.maxRetries(), DEFAULT_MAX_RETRIES));
         entity.setEnabled(true);
-        entity.setHealthStatus("UNKNOWN");
+        entity.setHealthStatus(ProviderHealthStatus.UNKNOWN.name());
         providerMapper.insert(entity);
         return id;
     }
@@ -181,7 +182,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
             message = "连接失败: " + ex.getMessage();
         }
         long latencyMs = System.currentTimeMillis() - start;
-        String healthStatus = reachable ? "UP" : "DOWN";
+        String healthStatus = reachable ? ProviderHealthStatus.UP.name() : ProviderHealthStatus.DOWN.name();
         OffsetDateTime now = OffsetDateTime.now();
         providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
@@ -384,7 +385,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
-                .set(ModelProviderEntity::getHealthStatus, "UP")
+                .set(ModelProviderEntity::getHealthStatus, ProviderHealthStatus.UP.name())
                 .set(ModelProviderEntity::getLastCheckedAt, OffsetDateTime.now())
                 .set(ModelProviderEntity::getUpdatedAt, OffsetDateTime.now()));
         return synced;
@@ -436,7 +437,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
                 .eq(ModelProviderEntity::getId, providerId)
                 .eq(ModelProviderEntity::getTenantId, tenantId)
-                .set(ModelProviderEntity::getHealthStatus, "UP")
+                .set(ModelProviderEntity::getHealthStatus, ProviderHealthStatus.UP.name())
                 .set(ModelProviderEntity::getLastCheckedAt, OffsetDateTime.now())
                 .set(ModelProviderEntity::getUpdatedAt, OffsetDateTime.now()));
 

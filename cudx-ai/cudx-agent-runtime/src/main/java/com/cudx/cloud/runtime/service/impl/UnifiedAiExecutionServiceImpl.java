@@ -16,6 +16,7 @@ import com.cudx.cloud.api.retrieval.dto.CitationItem;
 import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
 import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
 import com.cudx.cloud.api.runtime.dto.AiToolCallRecord;
+import com.cudx.cloud.api.runtime.enums.AiCallerModule;
 import com.cudx.cloud.api.runtime.enums.AiInvokeMode;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
@@ -169,7 +170,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         UserContext userCtx = UserContextHolder.get();
         String tenantId = resolveTenantId(req, userCtx);
         String callerModule = (req.callerModule() != null && !req.callerModule().isBlank())
-                ? req.callerModule().trim() : "INTERNAL";
+                ? req.callerModule().trim() : AiCallerModule.INTERNAL.name();
         String refId = (req.callerRefId() != null && !req.callerRefId().isBlank())
                 ? req.callerRefId().trim() : UuidV7Util.nextIdString();
         String actorId = (req.actorUserId() != null && !req.actorUserId().isBlank())
@@ -183,7 +184,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         String runId = UuidV7Util.nextIdString();
         String traceId = AuditReporter.resolveCurrentTraceId();
 
-        AiUsageScene usageScene = "WORKFLOW".equalsIgnoreCase(callerModule)
+        AiUsageScene usageScene = AiCallerModule.WORKFLOW.name().equalsIgnoreCase(callerModule)
                 ? AiUsageScene.WORKFLOW
                 : AiUsageScene.SYSTEM;
         UUID effectiveCostOrgId = req.costOrgId() != null
@@ -237,7 +238,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
             Set<String> userRoles = userCtx != null && userCtx.roles() != null ? userCtx.roles() : Set.of();
             boolean isAdmin = userCtx != null && userCtx.admin();
             // P0：发布门禁评测（EVAL_GATE）强制开启工具沙箱模拟模式，保留工具定义与参数校验但零外部写入
-            boolean dryRunSimulation = "EVAL_GATE".equalsIgnoreCase(callerModule);
+            boolean dryRunSimulation = AiCallerModule.EVAL_GATE.name().equalsIgnoreCase(callerModule);
             bizTools = businessToolFactory.buildTools(new BusinessIntegrationToolFactory.ToolBuildContext(
                     tenantId, runId, refId, plan.agentCode(), actorId, actorName, traceId,
                     plan.toolCodes(), userRoles, isAdmin, null, toolCalls::add, dryRunSimulation));

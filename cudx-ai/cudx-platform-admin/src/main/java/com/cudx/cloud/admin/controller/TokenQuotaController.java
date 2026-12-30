@@ -9,6 +9,8 @@ import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
+import com.cudx.cloud.admin.enums.QuotaPeriodType;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
@@ -144,7 +146,8 @@ public class TokenQuotaController {
     @RequirePermission("ai:quota:manage")
     @PutMapping("/policies/{id}/status")
     public R<Void> toggleStatus(@PathVariable UUID id, @RequestBody Map<String, String> body) {
-        quotaService.togglePolicyStatus(resolveTenantId(), id, body != null ? body.get("status") : "ACTIVE");
+        quotaService.togglePolicyStatus(
+                resolveTenantId(), id, body != null ? body.get("status") : EnableStatus.ACTIVE.name());
         return R.ok();
     }
 
@@ -167,7 +170,7 @@ public class TokenQuotaController {
         int pageNum = param.pageNum() != null ? param.pageNum() : 1;
         int pageSize = param.pageSize() != null ? param.pageSize() : 20;
         String periodType = param.periodType() != null && !param.periodType().isBlank()
-                ? param.periodType() : "DAILY";
+                ? param.periodType() : QuotaPeriodType.DAILY.name();
         return R.ok(quotaService.pageLedger(
                 resolveTenantId(),
                 new TokenQuotaService.UsageLedgerQuery(

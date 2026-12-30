@@ -2,6 +2,7 @@ package com.cudx.cloud.audit;
 
 import com.cudx.cloud.audit.entity.AuditAlertEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
+import com.cudx.cloud.audit.enums.AuditCategory;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
@@ -125,7 +126,7 @@ class LoginAuditServiceTest {
         AuditService.ExportPayload payload = support.buildWatermarkedExport(
                 new AuditArchiveExportSupport.ExportContext(
                         "login-logs", "xlsx", "admin", List.of(row),
-                        AuditArchiveExportSupport.ExportCategory.LOGIN_LOG
+                        AuditCategory.LOGIN_LOG
                 )
         );
 

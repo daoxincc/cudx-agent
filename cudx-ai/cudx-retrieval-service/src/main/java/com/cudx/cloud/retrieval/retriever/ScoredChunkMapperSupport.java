@@ -28,7 +28,7 @@ final class ScoredChunkMapperSupport {
         chunk.setContent(asString(row.get("content")));
         chunk.setChunkType(ChunkType.parseOrDefault(asString(row.get("chunk_type"))));
         String mode = asString(row.get("chunk_mode"));
-        chunk.setChunkMode(mode != null && !mode.isBlank() ? mode : "STANDARD");
+        chunk.setChunkMode(mode != null && !mode.isBlank() ? mode : ChunkType.STANDARD.name());
         chunk.setParentChunkId(asString(row.get("parent_chunk_id")));
         chunk.setParentIndex(row.get("parent_index") instanceof Number n ? n.intValue() : null);
         chunk.setParentContent(asString(row.get("parent_content")));

@@ -7,6 +7,9 @@ import com.cudx.cloud.api.integration.dto.IntegrationEndpointSummary;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.entity.LongTermMemoryEntity;
+import com.cudx.cloud.runtime.enums.ChatMessageRole;
+import com.cudx.cloud.runtime.enums.ThoughtStepType;
+import com.cudx.cloud.runtime.enums.TraceStatus;
 import com.cudx.cloud.runtime.nacos.NacosAiRegistryClient;
 import com.cudx.cloud.runtime.service.MemoryService;
 import com.cudx.cloud.runtime.service.SessionService;
@@ -123,9 +126,9 @@ public class AgentChatContextBuilder {
             }
             emitThoughtStep.accept(Map.of(
                     "stepId", "memory-recall",
-                    "type", "SYSTEM",
+                    "type", ThoughtStepType.SYSTEM.name(),
                     "title", "已召回 " + recalled.size() + " 条个人长期记忆",
-                    "status", "SUCCESS"
+                    "status", TraceStatus.SUCCESS.name()
             ));
         }
         return memoryContext.toString();
@@ -291,9 +294,9 @@ public class AgentChatContextBuilder {
             if (totalChars + content.length() > effectiveMaxChars && !selectedReverse.isEmpty()) {
                 break;
             }
-            if ("USER".equalsIgnoreCase(msg.getRole())) {
+            if (ChatMessageRole.USER.name().equalsIgnoreCase(msg.getRole())) {
                 selectedReverse.add(new UserMessage(content));
-            } else if ("ASSISTANT".equalsIgnoreCase(msg.getRole())) {
+            } else if (ChatMessageRole.ASSISTANT.name().equalsIgnoreCase(msg.getRole())) {
                 selectedReverse.add(new AssistantMessage(content));
             } else {
                 continue;

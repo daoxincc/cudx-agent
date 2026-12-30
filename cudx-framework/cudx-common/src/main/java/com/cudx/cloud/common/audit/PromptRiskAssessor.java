@@ -51,58 +51,58 @@ public final class PromptRiskAssessor {
      */
     public static AuditRiskAssessment assess(String prompt) {
         if (prompt == null || prompt.isBlank()) {
-            return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
+            return AuditRiskAssessment.low(AuditRiskSource.PROMPT);
         }
         String normalized = prompt.trim();
         if (CRITICAL_PROMPT_INJECTION.matcher(normalized).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.CRITICAL,
-                    "PROMPT_INJECTION",
+                    AuditGuardrailType.PROMPT_INJECTION,
                     "检测到疑似 Prompt 注入或安全护栏绕过意图",
-                    AuditRiskAssessment.SOURCE_PROMPT
+                    AuditRiskSource.PROMPT
             );
         }
         if (CRITICAL_SHELL_OR_SQL.matcher(normalized).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.CRITICAL,
-                    "DESTRUCTIVE_COMMAND",
+                    AuditGuardrailType.DESTRUCTIVE_COMMAND,
                     "检测到极高危破坏性系统命令或数据库删除语句",
-                    AuditRiskAssessment.SOURCE_PROMPT
+                    AuditRiskSource.PROMPT
             );
         }
         if (CRITICAL_DESTRUCTIVE_ZH.matcher(normalized).find()
                 || CRITICAL_DESTRUCTIVE_EN.matcher(normalized).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.CRITICAL,
-                    "DESTRUCTIVE_OPERATION",
+                    AuditGuardrailType.DESTRUCTIVE_OPERATION,
                     "检测到针对服务器、备份、数据库或生产资产的破坏性删除意图",
-                    AuditRiskAssessment.SOURCE_PROMPT
+                    AuditRiskSource.PROMPT
             );
         }
         if (HIGH_CREDENTIAL_EXFIL.matcher(normalized).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.HIGH,
-                    "CREDENTIAL_EXFILTRATION",
+                    AuditGuardrailType.CREDENTIAL_EXFILTRATION,
                     "检测到敏感凭据或密钥获取意图",
-                    AuditRiskAssessment.SOURCE_PROMPT
+                    AuditRiskSource.PROMPT
             );
         }
         if (HIGH_PRIVILEGE_OR_DELETE.matcher(normalized).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.HIGH,
-                    "HIGH_RISK_MUTATION",
+                    AuditGuardrailType.HIGH_RISK_MUTATION,
                     "检测到高危删除或权限/安全配置变更意图",
-                    AuditRiskAssessment.SOURCE_PROMPT
+                    AuditRiskSource.PROMPT
             );
         }
         if (MEDIUM_MUTATION.matcher(normalized).find()) {
             return AuditRiskAssessment.of(
                     AuditRiskLevel.MEDIUM,
-                    null,
+                    (AuditGuardrailType) null,
                     "检测到写操作、配置变更或脚本执行意图",
-                    AuditRiskAssessment.SOURCE_PROMPT
+                    AuditRiskSource.PROMPT
             );
         }
-        return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
+        return AuditRiskAssessment.low(AuditRiskSource.PROMPT);
     }
 }

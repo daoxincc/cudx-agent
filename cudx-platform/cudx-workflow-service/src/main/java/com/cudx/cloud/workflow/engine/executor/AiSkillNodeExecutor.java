@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.engine.executor;
 
+import com.cudx.cloud.api.workflow.ai.WorkflowAiInvokeMode;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
@@ -24,8 +25,6 @@ import java.util.UUID;
 @Slf4j
 @Component
 public class AiSkillNodeExecutor implements NodeExecutor {
-
-    private static final String MODE_SKILL = "SKILL";
 
     private final WorkflowAiInvoker aiInvoker;
     private final TemplateExpressionResolver expressionResolver;
@@ -64,7 +63,7 @@ public class AiSkillNodeExecutor implements NodeExecutor {
                 ? context.instance().getId().toString() : "";
 
         WorkflowAiInvoker.WorkflowAiCommand cmd = new WorkflowAiInvoker.WorkflowAiCommand(
-                MODE_SKILL, tenantId, instanceId,
+                WorkflowAiInvokeMode.SKILL.name(), tenantId, instanceId,
                 null, null, null, null, skillName,
                 null, userInput, Map.of(), modelId,
                 List.of(), List.of(), false, false

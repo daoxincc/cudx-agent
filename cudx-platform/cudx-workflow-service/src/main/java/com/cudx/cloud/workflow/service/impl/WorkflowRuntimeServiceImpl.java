@@ -8,7 +8,10 @@ import com.cudx.cloud.api.workflow.ai.WorkflowActiveBundleSnapshot;
 import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceStartRequest;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowDefinitionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
@@ -17,7 +20,10 @@ import com.cudx.cloud.common.audit.AuditRequestContext;
 import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxEventType;
+import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.common.mybatis.datascope.DataScopeHelper;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
@@ -195,7 +201,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             // 流程定义不存在
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_FOUND);
         }
-        if (!"PUBLISHED".equals(def.getStatus()) || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
+        if (!WorkflowDefinitionStatus.PUBLISHED.name().equals(def.getStatus())
+                || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
             // 该流程尚未发布或已停用，无法发起
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_UNAVAILABLE_FOR_START);
         }
@@ -279,7 +286,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             // 流程定义不存在
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_FOUND);
         }
-        if (!"PUBLISHED".equals(def.getStatus()) || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
+        if (!WorkflowDefinitionStatus.PUBLISHED.name().equals(def.getStatus())
+                || def.getCurrentVersion() == null || def.getCurrentVersion() <= 0) {
             // 该流程尚未发布或已停用，无法发起
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_UNAVAILABLE_FOR_START);
         }
@@ -564,10 +572,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         outbox.setTenantId(tenantId);
         outbox.setActionId(instanceId);
         outbox.setInstanceId(instanceId);
-        outbox.setEventType(WorkflowControlledActionCoordinator.EVENT_TRACE_START_SYNC);
+        outbox.setEventType(WorkflowOutboxEventType.TRACE_START_SYNC.name());
         outbox.setDedupKey("trace:start:" + instanceId);
         outbox.setPayloadJson(writeJsonSafe(traceReq));
-        outbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+        outbox.setStatus(WorkflowOutboxStatus.PENDING.name());
         outbox.setRetryCount(0);
         outbox.setNextRetryAt(now.plusSeconds(10));
         outbox.setLastError(errorMsg);
@@ -838,8 +846,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         nodeExecutionMapper.update(
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN", "WAITING_ACTION"))
-                        .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                        .in(WfNodeExecutionEntity::getStatus, List.of(
+                                WorkflowNodeExecutionStatus.RUNNING.name(),
+                                WorkflowNodeExecutionStatus.WAITING.name(),
+                                WorkflowNodeExecutionStatus.WAITING_JOIN.name(),
+                                WorkflowNodeExecutionStatus.WAITING_ACTION.name()))
+                        .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.CANCELLED.name())
                         .set(WfNodeExecutionEntity::getFinishedAt, now)
         );
 
@@ -909,7 +921,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 new Page<>(1, 1, false),
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                        .eq(WfNodeExecutionEntity::getStatus, "FAILED")
+                        .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.FAILED.name())
                         .orderByDesc(WfNodeExecutionEntity::getStartedAt)
         ).getRecords();
         WfNodeExecutionEntity failedExec = failedExecs.isEmpty() ? null : failedExecs.get(0);
@@ -972,7 +984,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                     || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)) {
                 boolean isFailedNodeAction = failedNodeExecutionId != null
                         && failedNodeExecutionId.equals(act.getNodeExecutionId());
-                boolean writebackDone = WorkflowControlledActionCoordinator.WRITEBACK_DONE.equals(
+                boolean writebackDone = ControlledActionWritebackStatus.DONE.name().equals(
                         act.getWritebackStatus());
                 if (isFailedNodeAction || !writebackDone) {
                     // 当前并行分支存在已确认生效的外部受控动作，禁止回退分叉节点重跑以防重复写入
@@ -1018,7 +1030,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
             boolean confirmed = ControlledActionStatus.CONFIRMED.name().equals(act.getStatus())
                     || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(act.getStatus());
-            if (confirmed && WorkflowControlledActionCoordinator.WRITEBACK_DONE.equals(act.getWritebackStatus())) {
+            if (confirmed && ControlledActionWritebackStatus.DONE.name().equals(act.getWritebackStatus())) {
                 doneActionByExecId.put(act.getNodeExecutionId(), act);
             }
         }
@@ -1047,7 +1059,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                     if (latest.getNodeId().equals(failedExec.getNodeId())) {
                         continue;
                     }
-                    if (!WorkflowTaskStatus.CANCELLED.name().equals(latest.getStatus())) {
+                    if (!WorkflowNodeExecutionStatus.CANCELLED.name().equals(latest.getStatus())) {
                         continue;
                     }
                     OffsetDateTime cancelledAt = latest.getFinishedAt();
@@ -1075,13 +1087,13 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         actionOutput.put("actionId", doneAction.getId().toString());
                         actionOutput.put("externalReceiptId",
                                 doneAction.getExternalReceiptId() != null ? doneAction.getExternalReceiptId() : "");
-                        actionOutput.put("writebackStatus", WorkflowControlledActionCoordinator.WRITEBACK_DONE);
+                        actionOutput.put("writebackStatus", ControlledActionWritebackStatus.DONE.name());
                         String actionOutputJson = writeJsonSafe(actionOutput);
                         int restored = nodeExecutionMapper.update(
                                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                                         .eq(WfNodeExecutionEntity::getId, cancelled.getId())
-                                        .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
-                                        .set(WfNodeExecutionEntity::getStatus, "COMPLETED")
+                                        .eq(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.CANCELLED.name())
+                                        .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.COMPLETED.name())
                                         .set(WfNodeExecutionEntity::getOutputData, actionOutputJson,
                                                 JSONB_TYPE_HANDLER_MAPPING)
                                         .set(WfNodeExecutionEntity::getFinishedAt, now)
@@ -1171,9 +1183,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
         }
-        Object rawMode = node.safeConfig().get("mode");
-        String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
-        return "JOIN".equals(mode);
+        return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN;
     }
 
     @Override

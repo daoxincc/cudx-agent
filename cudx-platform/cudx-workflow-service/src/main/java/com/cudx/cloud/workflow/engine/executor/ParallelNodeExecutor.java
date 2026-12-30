@@ -1,12 +1,15 @@
 package com.cudx.cloud.workflow.engine.executor;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
+import com.cudx.cloud.workflow.enums.ParallelJoinStrategy;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -19,7 +22,6 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -36,13 +38,6 @@ import java.util.stream.Collectors;
 @Component
 public class ParallelNodeExecutor implements NodeExecutor {
 
-    private static final String MODE_FORK = "FORK";
-    private static final String MODE_JOIN = "JOIN";
-    private static final String STRATEGY_ALL = "ALL";
-    private static final String STRATEGY_ANY = "ANY";
-    private static final String STATUS_COMPLETED = "COMPLETED";
-    private static final String STATUS_RETURNED = "RETURNED";
-    private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final WfNodeExecutionMapper nodeExecutionMapper;
@@ -66,18 +61,18 @@ public class ParallelNodeExecutor implements NodeExecutor {
     @Override
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
-        String mode = asUpper(config.get("mode"), MODE_FORK);
-        if (!MODE_JOIN.equals(mode)) {
+        ParallelGatewayMode mode = ParallelGatewayMode.parseOrDefault(config.get("mode"));
+        if (mode != ParallelGatewayMode.JOIN) {
             List<WorkflowGraph.WorkflowEdge> outgoing = context.graph().findOutgoingEdges(context.node().id(), null);
             Map<String, Object> output = new LinkedHashMap<>();
-            output.put("mode", MODE_FORK);
+            output.put("mode", ParallelGatewayMode.FORK.name());
             output.put("branchCount", outgoing.size());
             return NodeExecutionResult.continueWith(output);
         }
 
         UUID instanceId = context.instance().getId();
         String joinNodeId = context.node().id();
-        String joinStrategy = asUpper(config.get("joinStrategy"), STRATEGY_ALL);
+        ParallelJoinStrategy joinStrategy = ParallelJoinStrategy.parseOrDefault(config.get("joinStrategy"));
         List<WorkflowGraph.WorkflowEdge> incomingEdges = context.graph().findIncomingEdges(joinNodeId);
         Set<String> requiredSources = incomingEdges.stream()
                 .map(WorkflowGraph.WorkflowEdge::source)
@@ -100,13 +95,15 @@ public class ParallelNodeExecutor implements NodeExecutor {
         WfNodeExecutionEntity latestJoinCompleted = findLatestCompletedExecution(instanceExecutions, Set.of(joinNodeId));
         if (latestJoinCompleted != null
                 && (latestResetAnchor == null || isStrictlyAfter(latestJoinCompleted, latestResetAnchor))) {
-            return NodeExecutionResult.waitJoin(Map.of("mode", MODE_JOIN, "status", JOIN_STATUS_ALREADY_JOINED));
+            return NodeExecutionResult.waitJoin(Map.of(
+                    "mode", ParallelGatewayMode.JOIN.name(),
+                    "status", JOIN_STATUS_ALREADY_JOINED));
         }
 
-        if (STRATEGY_ANY.equals(joinStrategy) || requiredSources.size() <= 1) {
+        if (joinStrategy == ParallelJoinStrategy.ANY || requiredSources.size() <= 1) {
             Map<String, Object> output = new LinkedHashMap<>();
-            output.put("mode", MODE_JOIN);
-            output.put("joinStrategy", joinStrategy);
+            output.put("mode", ParallelGatewayMode.JOIN.name());
+            output.put("joinStrategy", joinStrategy.name());
             output.put("arrivedBranches", 1);
             output.put("requiredBranches", requiredSources.size());
             return NodeExecutionResult.continueWith(output);
@@ -118,7 +115,7 @@ public class ParallelNodeExecutor implements NodeExecutor {
             if (exec == null || !requiredSources.contains(exec.getNodeId())) {
                 continue;
             }
-            if (STATUS_CANCELLED.equalsIgnoreCase(exec.getStatus())) {
+            if (WorkflowNodeExecutionStatus.CANCELLED.name().equalsIgnoreCase(exec.getStatus())) {
                 continue;
             }
             latestBySource.putIfAbsent(exec.getNodeId(), exec);
@@ -136,7 +133,8 @@ public class ParallelNodeExecutor implements NodeExecutor {
         int arrivedBranches = 0;
         for (Map.Entry<String, List<WorkflowGraph.WorkflowEdge>> entry : edgesBySource.entrySet()) {
             WfNodeExecutionEntity latestSrc = latestBySource.get(entry.getKey());
-            if (latestSrc == null || !STATUS_COMPLETED.equalsIgnoreCase(latestSrc.getStatus())) {
+            if (latestSrc == null
+                    || !WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(latestSrc.getStatus())) {
                 continue;
             }
             if (latestFork != null && !isNotBefore(latestSrc, latestFork)) {
@@ -156,8 +154,8 @@ public class ParallelNodeExecutor implements NodeExecutor {
 
         int requiredBranches = edgesBySource.size();
         Map<String, Object> output = new LinkedHashMap<>();
-        output.put("mode", MODE_JOIN);
-        output.put("joinStrategy", STRATEGY_ALL);
+        output.put("mode", ParallelGatewayMode.JOIN.name());
+        output.put("joinStrategy", ParallelJoinStrategy.ALL.name());
         output.put("arrivedBranches", arrivedBranches);
         output.put("requiredBranches", requiredBranches);
 
@@ -267,8 +265,7 @@ public class ParallelNodeExecutor implements NodeExecutor {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
         }
-        String mode = asUpper(node.safeConfig().get("mode"), MODE_FORK);
-        return MODE_FORK.equals(mode);
+        return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.FORK;
     }
 
     private WfNodeExecutionEntity findLatestCompletedExecution(
@@ -280,7 +277,7 @@ public class ParallelNodeExecutor implements NodeExecutor {
         }
         for (WfNodeExecutionEntity exec : executions) {
             if (exec != null && nodeIds.contains(exec.getNodeId())
-                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus())) {
+                    && WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus())) {
                 return exec;
             }
         }
@@ -292,7 +289,7 @@ public class ParallelNodeExecutor implements NodeExecutor {
             return null;
         }
         for (WfNodeExecutionEntity exec : executions) {
-            if (exec != null && STATUS_RETURNED.equalsIgnoreCase(exec.getStatus())) {
+            if (exec != null && WorkflowNodeExecutionStatus.RETURNED.name().equalsIgnoreCase(exec.getStatus())) {
                 return exec;
             }
         }
@@ -328,12 +325,5 @@ public class ParallelNodeExecutor implements NodeExecutor {
             return left.getId().compareTo(right.getId());
         }
         return 0;
-    }
-
-    private String asUpper(Object raw, String defaultVal) {
-        if (raw == null || String.valueOf(raw).isBlank()) {
-            return defaultVal;
-        }
-        return String.valueOf(raw).trim().toUpperCase(Locale.ROOT);
     }
 }

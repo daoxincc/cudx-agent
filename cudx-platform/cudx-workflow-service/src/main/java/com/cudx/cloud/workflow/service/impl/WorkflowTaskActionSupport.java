@@ -11,16 +11,21 @@ import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.AddSignMode;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.api.workflow.enums.RejectStrategy;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
+import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.enums.WorkflowTaskQueryMode;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.JsonSupport;
@@ -72,7 +77,6 @@ import java.util.UUID;
 public class WorkflowTaskActionSupport {
 
     private static final String ADD_SIGN_LINKS_KEY = "addSignLinks";
-    private static final String WRITEBACK_STATUS_DONE = "DONE";
     private static final String JSONB_TYPE_HANDLER_MAPPING =
             "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
 
@@ -130,7 +134,7 @@ public class WorkflowTaskActionSupport {
      * @return 审批任务分页结果
      */
     public PageResult<WfTaskEntity> pageMyTasks(UserContext user, String mode, WorkflowPageQuery query) {
-        boolean isDone = "DONE".equalsIgnoreCase(mode);
+        boolean isDone = WorkflowTaskQueryMode.DONE.name().equalsIgnoreCase(mode);
         LambdaQueryWrapper<WfTaskEntity> wrapper = new LambdaQueryWrapper<WfTaskEntity>()
                 .eq(WfTaskEntity::getTenantId, normalizeTenant(user.tenantId()))
                 .eq(WfTaskEntity::getAssigneeId, user.userId());
@@ -334,7 +338,7 @@ public class WorkflowTaskActionSupport {
                 return instanceMapper.selectById(instance.getId());
             }
             // 仅当原子抢占节点执行完结权成功后，才触发节点完成监听器并推进下游，防止并发审批重复推进
-            if (finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now)) {
+            if (finishNodeExecution(task.getNodeExecutionId(), WorkflowNodeExecutionStatus.COMPLETED.name(), now)) {
                 if (currentNode != null) {
                     triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
                             new TaskListenerInput(task.getId(), user, comment, task.getNodeExecutionId()));
@@ -538,7 +542,7 @@ public class WorkflowTaskActionSupport {
                         .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
                         .set(WfTaskEntity::getHandledAt, now)
         );
-        finishNodeExecution(task.getNodeExecutionId(), "RETURNED", now);
+        finishNodeExecution(task.getNodeExecutionId(), WorkflowNodeExecutionStatus.RETURNED.name(), now);
         markControlledActionStatusIfBound(task.getActionId(), ControlledActionStatus.REJECTED, now);
         // 关闭同实例下其它尚未完结的并行审批或汇聚网关执行记录，避免跨轮次残留 WAITING / WAITING_JOIN / WAITING_ACTION
         cancelOtherActiveExecutions(instance.getId(), task.getNodeExecutionId(), now);
@@ -584,7 +588,7 @@ public class WorkflowTaskActionSupport {
                 : null;
         boolean instanceWaitingHuman = instance != null
                 && WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus());
-        boolean nodeWaiting = nodeExec == null || "WAITING".equals(nodeExec.getStatus());
+        boolean nodeWaiting = nodeExec == null || WorkflowNodeExecutionStatus.WAITING.name().equals(nodeExec.getStatus());
         if (!instanceWaitingHuman || !nodeWaiting) {
             taskMapper.update(
                     new LambdaUpdateWrapper<WfTaskEntity>()
@@ -626,7 +630,11 @@ public class WorkflowTaskActionSupport {
         nodeExecutionMapper.update(
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, task.getInstanceId())
-                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN", "WAITING_ACTION"))
+                        .in(WfNodeExecutionEntity::getStatus, List.of(
+                                WorkflowNodeExecutionStatus.RUNNING.name(),
+                                WorkflowNodeExecutionStatus.WAITING.name(),
+                                WorkflowNodeExecutionStatus.WAITING_JOIN.name(),
+                                WorkflowNodeExecutionStatus.WAITING_ACTION.name()))
                         .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.EXPIRED.name())
                         .set(WfNodeExecutionEntity::getFinishedAt, now)
         );
@@ -735,7 +743,7 @@ public class WorkflowTaskActionSupport {
             }
             if ((ControlledActionStatus.CONFIRMED.name().equals(st)
                     || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st))
-                    && !WRITEBACK_STATUS_DONE.equalsIgnoreCase(act.getWritebackStatus())) {
+                    && !ControlledActionWritebackStatus.DONE.name().equalsIgnoreCase(act.getWritebackStatus())) {
                 return true;
             }
         }
@@ -848,11 +856,8 @@ public class WorkflowTaskActionSupport {
         if (node == null) {
             return false;
         }
-        Object raw = node.safeConfig().get("timeoutAction");
-        String timeoutAction = raw != null && !String.valueOf(raw).isBlank()
-                ? String.valueOf(raw).trim().toUpperCase(Locale.ROOT)
-                : "REMIND";
-        return "AUTO_REJECT".equals(timeoutAction) || "AUTO_APPROVE".equals(timeoutAction);
+        TaskTimeoutAction timeoutAction = TaskTimeoutAction.parseOrDefault(node.safeConfig().get("timeoutAction"));
+        return timeoutAction == TaskTimeoutAction.AUTO_REJECT || timeoutAction == TaskTimeoutAction.AUTO_APPROVE;
     }
 
     private record TaskCloneSpec(
@@ -1110,8 +1115,10 @@ public class WorkflowTaskActionSupport {
         return nodeExecutionMapper.update(
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
-                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING"))
-                        .set(WfNodeExecutionEntity::getStatus, "WAITING_ACTION")
+                        .in(WfNodeExecutionEntity::getStatus, List.of(
+                                WorkflowNodeExecutionStatus.RUNNING.name(),
+                                WorkflowNodeExecutionStatus.WAITING.name()))
+                        .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.WAITING_ACTION.name())
         ) > 0;
     }
 
@@ -1122,7 +1129,9 @@ public class WorkflowTaskActionSupport {
         WfNodeExecutionEntity exec = nodeExecutionMapper.selectById(nodeExecutionId);
         LambdaUpdateWrapper<WfNodeExecutionEntity> wrapper = new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                 .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
-                .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING"))
+                .in(WfNodeExecutionEntity::getStatus, List.of(
+                        WorkflowNodeExecutionStatus.RUNNING.name(),
+                        WorkflowNodeExecutionStatus.WAITING.name()))
                 .set(WfNodeExecutionEntity::getStatus, status)
                 .set(WfNodeExecutionEntity::getFinishedAt, now);
         if (exec != null && exec.getStartedAt() != null) {
@@ -1135,8 +1144,12 @@ public class WorkflowTaskActionSupport {
     private void cancelOtherActiveExecutions(UUID instanceId, UUID excludeExecutionId, OffsetDateTime now) {
         LambdaUpdateWrapper<WfNodeExecutionEntity> wrapper = new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                 .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN", "WAITING_ACTION"))
-                .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                .in(WfNodeExecutionEntity::getStatus, List.of(
+                        WorkflowNodeExecutionStatus.RUNNING.name(),
+                        WorkflowNodeExecutionStatus.WAITING.name(),
+                        WorkflowNodeExecutionStatus.WAITING_JOIN.name(),
+                        WorkflowNodeExecutionStatus.WAITING_ACTION.name()))
+                .set(WfNodeExecutionEntity::getStatus, WorkflowNodeExecutionStatus.CANCELLED.name())
                 .set(WfNodeExecutionEntity::getFinishedAt, now);
         if (excludeExecutionId != null) {
             wrapper.ne(WfNodeExecutionEntity::getId, excludeExecutionId);
@@ -1157,8 +1170,7 @@ public class WorkflowTaskActionSupport {
             if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
                 continue;
             }
-            Object rawMode = node.safeConfig().get("mode");
-            if (rawMode != null && "JOIN".equalsIgnoreCase(String.valueOf(rawMode).trim())
+            if (ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN
                     && variables.remove(node.id()) != null) {
                 removed = true;
             }

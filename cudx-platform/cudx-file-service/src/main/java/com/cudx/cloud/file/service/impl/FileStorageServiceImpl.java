@@ -28,6 +28,7 @@ import com.cudx.cloud.file.entity.FileBizRelationEntity;
 import com.cudx.cloud.file.entity.FileGcTaskEntity;
 import com.cudx.cloud.file.entity.FileObjectEntity;
 import com.cudx.cloud.file.enums.FileAccessLevel;
+import com.cudx.cloud.file.enums.FileGcTaskStatus;
 import com.cudx.cloud.file.enums.FileUploadStatus;
 import com.cudx.cloud.file.mapper.FileBizRelationMapper;
 import com.cudx.cloud.file.mapper.FileGcTaskMapper;
@@ -626,7 +627,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             gcTask.setId(UuidV7Util.nextId());
             gcTask.setBucketName(bucketName);
             gcTask.setObjectKey(objectKey);
-            gcTask.setStatus("PENDING");
+            gcTask.setStatus(FileGcTaskStatus.PENDING.name());
             gcTask.setRetryCount(0);
             gcTask.setNextRetryAt(now);
             fileGcTaskMapper.insert(gcTask);

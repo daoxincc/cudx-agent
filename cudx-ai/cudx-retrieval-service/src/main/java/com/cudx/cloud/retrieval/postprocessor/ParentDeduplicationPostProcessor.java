@@ -1,5 +1,6 @@
 package com.cudx.cloud.retrieval.postprocessor;
 
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
 import com.cudx.cloud.retrieval.model.ScoredChunk;
@@ -62,7 +63,7 @@ public class ParentDeduplicationPostProcessor implements RetrievalPostProcessor 
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "POST_PROCESSOR",
+                RagPipelineStage.POST_PROCESSOR.name(),
                 CODE,
                 "父子上下文去重",
                 "同一父块命中多个子块时保留最高分结果，避免上下文重复膨胀",

@@ -14,6 +14,7 @@ import com.cudx.cloud.common.audit.AuditRequestContextHolder;
 import com.cudx.cloud.common.audit.AuditRiskAssessment;
 import com.cudx.cloud.common.audit.AuditRiskAssessor;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
+import com.cudx.cloud.common.audit.AuditRiskSource;
 import com.cudx.cloud.common.audit.AuditSanitizer;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
@@ -264,7 +265,7 @@ public class AuditReporter implements AutoCloseable {
      */
     private AuditRiskAssessment resolveAutoRisk(AgentAuditEventRequest raw) {
         if (raw.riskLevel() != null) {
-            return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
+            return AuditRiskAssessment.low(AuditRiskSource.PROMPT);
         }
         AgentAuditEventType stepType = AgentAuditEventType.parseOrNull(raw.stepType());
         if (stepType == AgentAuditEventType.TOOL_CALL || stepType == AgentAuditEventType.MCP_CALL) {
@@ -273,7 +274,7 @@ public class AuditReporter implements AutoCloseable {
         if (stepType == AgentAuditEventType.USER_INPUT || stepType == AgentAuditEventType.LLM_CALL) {
             return AuditRiskAssessor.assessPrompt(raw.inputSummary());
         }
-        return AuditRiskAssessment.low(AuditRiskAssessment.SOURCE_PROMPT);
+        return AuditRiskAssessment.low(AuditRiskSource.PROMPT);
     }
 
     /**

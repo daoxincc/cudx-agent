@@ -2,6 +2,7 @@ package com.cudx.cloud.retrieval.retriever;
 
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
@@ -75,7 +76,7 @@ public class PgLexicalRetriever implements Retriever {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "RETRIEVER",
+                RagPipelineStage.RETRIEVER.name(),
                 channelCode(),
                 "多语言关键词召回",
                 "基于多语言混排分词与容错倒排匹配精准召回专有名词、编号、代码标识符与原文关键词",

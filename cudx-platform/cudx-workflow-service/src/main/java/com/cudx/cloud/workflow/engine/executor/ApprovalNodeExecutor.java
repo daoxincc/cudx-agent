@@ -7,6 +7,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
@@ -20,6 +21,7 @@ import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -95,7 +97,7 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         }
 
         UUID boundActionId = bindControlledActionIfConfigured(context, config);
-        if (boundActionId != null && "AUTO_APPROVE".equalsIgnoreCase(String.valueOf(config.get("timeoutAction")))) {
+        if (boundActionId != null && TaskTimeoutAction.parseOrDefault(config.get("timeoutAction")) == TaskTimeoutAction.AUTO_APPROVE) {
             return NodeExecutionResult.failed("受控写流程审批节点禁止配置超时自动通过（AUTO_APPROVE）");
         }
 
@@ -265,7 +267,7 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         action.setParamsHash(paramsHash);
         action.setStarterId(instance.getStarterId() != null ? instance.getStarterId() : "");
         action.setStatus(ControlledActionStatus.PENDING_APPROVAL.name());
-        action.setWritebackStatus("PENDING");
+        action.setWritebackStatus(ControlledActionWritebackStatus.PENDING.name());
         action.setAttemptCount(0);
         controlledActionMapper.insert(action);
         return actionId;

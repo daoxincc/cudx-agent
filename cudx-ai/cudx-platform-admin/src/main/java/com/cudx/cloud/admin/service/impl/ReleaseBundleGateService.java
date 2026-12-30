@@ -23,6 +23,7 @@ import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
 import com.cudx.cloud.api.workflow.client.WorkflowInternalClient;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
+import com.cudx.cloud.admin.enums.ReleaseBundleStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.SecretCryptoUtil;
@@ -53,11 +54,11 @@ import java.util.UUID;
 @Service
 public class ReleaseBundleGateService {
 
-    public static final String STATUS_CANDIDATE = "CANDIDATE";
-    public static final String STATUS_EVAL_PASSED = "EVAL_PASSED";
-    public static final String STATUS_EVAL_FAILED = "EVAL_FAILED";
-    public static final String STATUS_ACTIVE = "ACTIVE";
-    public static final String STATUS_ROLLED_BACK = "ROLLED_BACK";
+    public static final String STATUS_CANDIDATE = ReleaseBundleStatus.CANDIDATE.name();
+    public static final String STATUS_EVAL_PASSED = ReleaseBundleStatus.EVAL_PASSED.name();
+    public static final String STATUS_EVAL_FAILED = ReleaseBundleStatus.EVAL_FAILED.name();
+    public static final String STATUS_ACTIVE = ReleaseBundleStatus.ACTIVE.name();
+    public static final String STATUS_ROLLED_BACK = ReleaseBundleStatus.ROLLED_BACK.name();
     /** 服务端强制门禁最低通过率（禁止调用方传低阈值绕过门禁） */
     public static final double MIN_GATE_THRESHOLD = 0.9;
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
@@ -509,7 +510,7 @@ public class ReleaseBundleGateService {
         bundle.setPromptSnapshot(safe(cmd.promptSnapshot()));
         bundle.setActionContractDigest(safe(cmd.actionContractDigest()));
         bundle.setBundleFingerprint(fingerprint);
-        bundle.setStatus(STATUS_CANDIDATE);
+        bundle.setStatus(ReleaseBundleStatus.CANDIDATE.name());
         if (operator != null && !operator.isBlank()) {
             bundle.setCreatedBy(operator.trim());
         }
@@ -938,8 +939,9 @@ public class ReleaseBundleGateService {
                 .set(ReleaseCandidateBundleEntity::getLastEvalRunId, evalRun.getId())
                 .set(ReleaseCandidateBundleEntity::getEvalPassRate, passRate)
                 .set(ReleaseCandidateBundleEntity::getUpdatedAt, OffsetDateTime.now());
-        if (!STATUS_ACTIVE.equals(bundle.getStatus())) {
-            bundleUpdate.set(ReleaseCandidateBundleEntity::getStatus, passed ? STATUS_EVAL_PASSED : STATUS_EVAL_FAILED);
+        if (!ReleaseBundleStatus.ACTIVE.name().equals(bundle.getStatus())) {
+            bundleUpdate.set(ReleaseCandidateBundleEntity::getStatus,
+                    passed ? ReleaseBundleStatus.EVAL_PASSED.name() : ReleaseBundleStatus.EVAL_FAILED.name());
         }
         bundleMapper.update(bundleUpdate);
         return evalRun;
@@ -1022,14 +1024,14 @@ public class ReleaseBundleGateService {
         bundleMapper.update(new LambdaUpdateWrapper<ReleaseCandidateBundleEntity>()
                 .eq(ReleaseCandidateBundleEntity::getTenantId, bundle.getTenantId())
                 .eq(ReleaseCandidateBundleEntity::getPilotCode, bundle.getPilotCode())
-                .eq(ReleaseCandidateBundleEntity::getStatus, STATUS_ACTIVE)
+                .eq(ReleaseCandidateBundleEntity::getStatus, ReleaseBundleStatus.ACTIVE.name())
                 .ne(ReleaseCandidateBundleEntity::getId, bundle.getId())
-                .set(ReleaseCandidateBundleEntity::getStatus, STATUS_ROLLED_BACK)
+                .set(ReleaseCandidateBundleEntity::getStatus, ReleaseBundleStatus.ROLLED_BACK.name())
                 .set(ReleaseCandidateBundleEntity::getUpdatedAt, now));
 
         bundleMapper.update(new LambdaUpdateWrapper<ReleaseCandidateBundleEntity>()
                 .eq(ReleaseCandidateBundleEntity::getId, bundle.getId())
-                .set(ReleaseCandidateBundleEntity::getStatus, STATUS_ACTIVE)
+                .set(ReleaseCandidateBundleEntity::getStatus, ReleaseBundleStatus.ACTIVE.name())
                 .set(ReleaseCandidateBundleEntity::getActivatedAt, now)
                 .set(ReleaseCandidateBundleEntity::getActivatedBy, operator)
                 .set(ReleaseCandidateBundleEntity::getUpdatedAt, now));
@@ -1147,7 +1149,7 @@ public class ReleaseBundleGateService {
         return bundleMapper.selectOne(new LambdaQueryWrapper<ReleaseCandidateBundleEntity>()
                 .eq(ReleaseCandidateBundleEntity::getTenantId, tenantId)
                 .eq(ReleaseCandidateBundleEntity::getPilotCode, pilotCode)
-                .eq(ReleaseCandidateBundleEntity::getStatus, STATUS_ACTIVE));
+                .eq(ReleaseCandidateBundleEntity::getStatus, ReleaseBundleStatus.ACTIVE.name()));
     }
 
     /**

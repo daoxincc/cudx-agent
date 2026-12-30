@@ -18,6 +18,7 @@ import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.enums.WorkflowListenerLogStatus;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -353,7 +354,7 @@ public class WorkflowListenerDispatcher {
             // 监听器执行日志不存在
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
-        if ("SUCCESS".equalsIgnoreCase(oldLog.getStatus())
+        if (WorkflowListenerLogStatus.SUCCESS.name().equalsIgnoreCase(oldLog.getStatus())
                 || findSucceededListenerLog(safeTenant, oldLog.getEventId()) != null) {
             // 该监听器日志已执行成功，无需重复重试
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
@@ -382,7 +383,9 @@ public class WorkflowListenerDispatcher {
         long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
 
         oldLog.setRetryCount((oldLog.getRetryCount() != null ? oldLog.getRetryCount() : 0) + 1);
-        oldLog.setStatus(result.success() ? "SUCCESS" : "FAILED");
+        oldLog.setStatus(result.success()
+                ? WorkflowListenerLogStatus.SUCCESS.name()
+                : WorkflowListenerLogStatus.FAILED.name());
         oldLog.setResponsePayload(writeJsonSafe(result));
         oldLog.setErrorMessage(result.success() ? "" : (result.message() != null ? result.message() : "重试失败"));
         oldLog.setDurationMs(durationMs);
@@ -409,7 +412,9 @@ public class WorkflowListenerDispatcher {
         logEntity.setEndpointCode(spec.endpointCode() != null ? spec.endpointCode() : "");
         logEntity.setExecMode(sync ? WorkflowListenerExecMode.SYNC.name() : WorkflowListenerExecMode.ASYNC.name());
         logEntity.setFailurePolicy(spec.failurePolicy().name());
-        logEntity.setStatus(result.success() ? "SUCCESS" : "FAILED");
+        logEntity.setStatus(result.success()
+                ? WorkflowListenerLogStatus.SUCCESS.name()
+                : WorkflowListenerLogStatus.FAILED.name());
         // request_payload / response_payload 在数据库中均为 TEXT 列，保留完整 JSON 避免截断破坏结构导致重试丢失回写变量
         logEntity.setRequestPayload(writeJsonSafe(event));
         logEntity.setResponsePayload(writeJsonSafe(result));
@@ -598,7 +603,7 @@ public class WorkflowListenerDispatcher {
                 new LambdaQueryWrapper<WfListenerLogEntity>()
                         .eq(WfListenerLogEntity::getTenantId, tenantId)
                         .eq(WfListenerLogEntity::getEventId, eventId)
-                        .eq(WfListenerLogEntity::getStatus, "SUCCESS")
+                        .eq(WfListenerLogEntity::getStatus, WorkflowListenerLogStatus.SUCCESS.name())
         );
         if (logs == null || logs.isEmpty()) {
             return null;

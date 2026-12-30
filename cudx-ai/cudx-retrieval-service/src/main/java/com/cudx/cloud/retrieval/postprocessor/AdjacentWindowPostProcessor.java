@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.postprocessor;
 
 import com.cudx.cloud.retrieval.constant.RagConstants;
+import com.cudx.cloud.retrieval.enums.RagPipelineStage;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RagCapabilityDescriptor;
@@ -97,7 +98,7 @@ public class AdjacentWindowPostProcessor implements RetrievalPostProcessor {
     @Override
     public RagCapabilityDescriptor describe() {
         return new RagCapabilityDescriptor(
-                "POST_PROCESSOR",
+                RagPipelineStage.POST_PROCESSOR.name(),
                 CODE,
                 "邻接切片上下文扩展",
                 "对命中的标准切片自动拼接同文档前后相邻片段，减少跨块信息断裂",

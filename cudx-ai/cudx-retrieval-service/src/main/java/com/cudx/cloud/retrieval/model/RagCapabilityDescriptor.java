@@ -5,7 +5,7 @@ import java.util.Map;
 /**
  * RAG 扩展算子能力自描述对象（面向前端动态能力展示及后续统一工作流节点注册）。
  *
- * @param category    能力类别（PARSER / CHUNKER / ENRICHER / TOKENIZER / RETRIEVER / FUSION / POST_PROCESSOR）
+ * @param category    能力类别（见 {@link com.cudx.cloud.retrieval.enums.RagPipelineStage}）
  * @param code        算子唯一编码
  * @param displayName 面向业务用户的中文展示名称（严禁包含底层基础设施名称）
  * @param description 算子用途说明

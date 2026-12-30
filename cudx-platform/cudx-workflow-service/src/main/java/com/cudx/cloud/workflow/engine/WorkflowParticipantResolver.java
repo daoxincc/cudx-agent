@@ -3,6 +3,8 @@ package com.cudx.cloud.workflow.engine;
 import com.cudx.cloud.api.system.enums.StarterRuleType;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.enums.OrgParticipantMode;
+import com.cudx.cloud.workflow.enums.WorkflowParticipantType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.http.MediaType;
@@ -90,25 +92,25 @@ public class WorkflowParticipantResolver {
                 if (!(elem instanceof Map<?, ?> item)) {
                     continue;
                 }
-                String type = asString(item.get("type")).toUpperCase(Locale.ROOT);
+                WorkflowParticipantType participantType = WorkflowParticipantType.parseOrNull(asString(item.get("type")));
                 String id = asString(item.get("id"));
                 String name = asString(item.get("name"));
-                if (id.isBlank()) {
+                if (id.isBlank() || participantType == null) {
                     continue;
                 }
-                if ("USER".equals(type)) {
+                if (participantType == WorkflowParticipantType.USER) {
                     userIds.add(id);
                     fallbackUserNames.putIfAbsent(id, name.isBlank() ? id : name);
-                } else if ("ROLE".equals(type)) {
+                } else if (participantType == WorkflowParticipantType.ROLE) {
                     roleCodes.add(id);
-                } else if ("ORG".equals(type)) {
-                    String orgMode = extractOrgMode(item.get("extra"));
-                    if ("LEADER".equals(orgMode)) {
+                } else if (participantType == WorkflowParticipantType.ORG) {
+                    OrgParticipantMode orgMode = extractOrgMode(item.get("extra"));
+                    if (orgMode == OrgParticipantMode.LEADER) {
                         orgLeaderIds.add(id);
                     } else {
                         orgMemberIds.add(id);
                     }
-                } else if ("STARTER".equals(type)) {
+                } else if (participantType == WorkflowParticipantType.STARTER) {
                     String ruleType = id.toUpperCase(Locale.ROOT);
                     Map<String, Object> rule = new LinkedHashMap<>();
                     rule.put("ruleType", ruleType);
@@ -122,7 +124,7 @@ public class WorkflowParticipantResolver {
                                 : instance.getStarterId();
                         fallbackUserNames.putIfAbsent(instance.getStarterId(), starterName);
                     }
-                } else if ("FORM_USER".equals(type)) {
+                } else if (participantType == WorkflowParticipantType.FORM_USER) {
                     if (!formDataParsed) {
                         formDataNode = parseFormDataNode(instance.getFormData());
                         formDataParsed = true;
@@ -248,12 +250,11 @@ public class WorkflowParticipantResolver {
         return Map.of();
     }
 
-    private String extractOrgMode(Object rawExtra) {
+    private OrgParticipantMode extractOrgMode(Object rawExtra) {
         if (rawExtra instanceof Map<?, ?> map) {
-            String mode = asString(map.get("orgMode")).toUpperCase(Locale.ROOT);
-            return "LEADER".equals(mode) ? "LEADER" : "MEMBERS";
+            return OrgParticipantMode.parseOrDefault(map.get("orgMode"));
         }
-        return "MEMBERS";
+        return OrgParticipantMode.MEMBERS;
     }
 
     private Integer extractLevel(Object rawExtra) {
