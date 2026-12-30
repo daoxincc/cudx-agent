@@ -326,10 +326,8 @@ public class WorkflowTaskActionSupport {
                 // 必须挂起为 WAITING_ACTION，待外部写入确认生效且本地回写完成后由动作协调器续跑
                 if (transitionNodeToWaitingAction(task.getNodeExecutionId(), now)) {
                     markControlledActionApprovedIfBound(task, user, now);
-                    if (currentNode != null) {
-                        triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
-                                new TaskListenerInput(task.getId(), user, comment));
-                    }
+                    // 注意：节点此时刚进入 WAITING_ACTION（等待外部执行与本地回写），尚未真正完成，
+                    // 严禁在此提前派发 NODE_COMPLETE，需待 WorkflowEngine.resumeFromControlledAction 成功收敛后再触发
                     workflowEngine.refreshWaitingStateForControlledAction(instance);
                     return instanceMapper.selectById(instance.getId());
                 }

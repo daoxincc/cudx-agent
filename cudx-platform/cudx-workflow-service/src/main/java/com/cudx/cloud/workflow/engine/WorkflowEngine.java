@@ -457,11 +457,15 @@ public class WorkflowEngine {
             }
 
             // 存量在途并行多分支直连同一 END 节点兜底（仅针对多入边 END，避免误伤 JOIN(ANY) -> END 单入边放行）：
-            // 仍有其他分支在队列或等待中时，不提前落库 END 执行记录或派发 NODE_ENTER / NODE_COMPLETE 监听器
-            if (nodeType == WorkflowNodeType.END
-                    && graph.findIncomingEdges(node.id()).size() > 1
-                    && (!queue.isEmpty() || !waitingNodes.isEmpty())) {
-                continue;
+            // 仅检查当前 END 自身上游祖先中是否仍有在队列或等待中的活动节点，避免被通往其他 END 的无关分支误跳过；
+            // 同时叠加本轮已完成去重，确保同一 END 在本轮精确执行一次。
+            if (nodeType == WorkflowNodeType.END && graph.findIncomingEdges(node.id()).size() > 1) {
+                Set<String> endAncestors = graph.findAncestorNodeIds(node.id());
+                boolean hasPendingUpstream = queue.stream().anyMatch(endAncestors::contains)
+                        || waitingNodes.stream().anyMatch(endAncestors::contains);
+                if (hasPendingUpstream || hasCompletedInCurrentRound(instance, graph, node.id())) {
+                    continue;
+                }
             }
 
             OffsetDateTime nodeStart = OffsetDateTime.now();
@@ -754,6 +758,14 @@ public class WorkflowEngine {
         nodeExec.setDurationMs(durationMs);
         nodeExec.setFinishedAt(now);
         persistExecutionState(nodeExec, false);
+
+        // 受控动作确认生效且本地回写完成后，审批节点才真正完结，此时派发 NODE_COMPLETE 监听器
+        WorkflowGraph.WorkflowNode completedNode = graph.findNode(nodeExec.getNodeId());
+        if (completedNode != null) {
+            listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                    instance, completedNode, WorkflowListenerEventType.NODE_COMPLETE, null,
+                    instance.getStarterId(), instance.getStarterName(), "", variables));
+        }
 
         List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(nodeExec.getNodeId(), null);
         if (nextEdges.isEmpty()) {

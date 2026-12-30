@@ -689,6 +689,29 @@ class WorkflowTaskActionSupportTest {
                 "current_node_ids 更新必须指定 PgJsonbStringTypeHandler，实际 sqlSet=" + sqlSet);
     }
 
+    @Test
+    @DisplayName("绑定受控动作的审批节点：人工通过转入 WAITING_ACTION 时，仅触发 TASK_APPROVED，不提前触发 NODE_COMPLETE")
+    void handleTask_controlledActionApprovalDoesNotDispatchNodeCompleteBeforeActionFinishes() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        task.setActionId(UUID.randomUUID());
+        WfInstanceEntity instance = buildWaitingInstance(task.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of());
+        stubApprovalEnvironment(task, instance, graph, List.of(task));
+        when(nodeExecutionMapper.update(any())).thenReturn(1);
+
+        taskSupport.handleTask(approver, task.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "同意执行动作", Map.of()));
+
+        verify(workflowEngine).refreshWaitingStateForControlledAction(eq(instance));
+        verify(listenerDispatcher).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.TASK_APPROVED));
+        verify(listenerDispatcher, never()).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+    }
+
     private void stubApprovalEnvironment(
             WfTaskEntity task,
             WfInstanceEntity instance,

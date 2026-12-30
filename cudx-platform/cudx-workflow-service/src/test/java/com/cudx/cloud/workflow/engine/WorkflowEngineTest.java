@@ -909,6 +909,132 @@ class WorkflowEngineTest {
                         && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
     }
 
+    @Test
+    @DisplayName("存量多结束节点（A/B->END_1, C->END_2）按 A->B->C 审批时，END_1 仍在 B 完成时精确触发一次")
+    void resumeAfterNode_multipleEndNodesDispatchesSharedEndRegardlessOfApprovalOrder() {
+        WorkflowEngine endEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> NodeExecutionResult.continueWith(Map.of("mode", "FORK"))),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> NodeExecutionResult.waitHuman(Map.of())),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("fork-1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        node("appr-a", WorkflowNodeType.APPROVAL, "审批A"),
+                        node("appr-b", WorkflowNodeType.APPROVAL, "审批B"),
+                        node("appr-c", WorkflowNodeType.APPROVAL, "审批C"),
+                        node("end-1", WorkflowNodeType.END, "共用结束"),
+                        node("end-2", WorkflowNodeType.END, "独立结束")
+                ),
+                List.of(
+                        edge("e1", "start", "fork-1", null),
+                        edge("e2", "fork-1", "appr-a", null),
+                        edge("e3", "fork-1", "appr-b", null),
+                        edge("e4", "fork-1", "appr-c", null),
+                        edge("e5", "appr-a", "end-1", null),
+                        edge("e6", "appr-b", "end-1", null),
+                        edge("e7", "appr-c", "end-2", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds("[\"appr-a\",\"appr-b\",\"appr-c\"]");
+
+        // 1. A 通过：B 属于 end-1 上游仍在等待 -> 跳过 end-1
+        endEngine.resumeAfterNode(instance, graph, "appr-a");
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        verify(listenerDispatcher, never()).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "end-1".equals(ctx.node().id())));
+
+        // 2. B 通过：end-1 自身上游均已完成（C 不属于 end-1 上游）-> 触发 end-1 一次，实例仍等待 C
+        endEngine.resumeAfterNode(instance, graph, "appr-b");
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        verify(listenerDispatcher, org.mockito.Mockito.times(1)).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "end-1".equals(ctx.node().id())
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+
+        // 3. C 通过：触发 end-2 一次并完结实例，end-1 总计仍只触发 1 次
+        endEngine.resumeAfterNode(instance, graph, "appr-c");
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        verify(listenerDispatcher, org.mockito.Mockito.times(1)).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "end-1".equals(ctx.node().id())
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+        verify(listenerDispatcher, org.mockito.Mockito.times(1)).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "end-2".equals(ctx.node().id())
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+    }
+
+    @Test
+    @DisplayName("受控动作收敛续跑：外部拒绝失败时不触发 NODE_COMPLETE，确认回写成功时才触发一次 NODE_COMPLETE")
+    void completeControlledActionAndResume_dispatchesNodeCompleteOnlyOnSuccess() {
+        WorkflowEngine actionEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> NodeExecutionResult.waitHuman(Map.of())),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("appr-action", WorkflowNodeType.APPROVAL, "受控动作审批"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "appr-action", null),
+                        edge("e2", "appr-action", "end", null)
+                )
+        );
+
+        // 场景 1：外部拒绝回调 -> 节点与实例变为 FAILED，严禁触发 NODE_COMPLETE
+        WfInstanceEntity failInst = buildInstance();
+        failInst.setStatus(WorkflowInstanceStatus.WAITING_ACTION.name());
+        failInst.setCurrentNodeIds("[\"appr-action\"]");
+        WfNodeExecutionEntity failExec = new WfNodeExecutionEntity();
+        failExec.setId(UUID.randomUUID());
+        failExec.setInstanceId(failInst.getId());
+        failExec.setNodeId("appr-action");
+        failExec.setNodeName("受控动作审批");
+        failExec.setStatus("WAITING_ACTION");
+        failExec.setStartedAt(java.time.OffsetDateTime.now().minusSeconds(5));
+
+        when(nodeExecutionMapper.selectById(failExec.getId())).thenReturn(failExec);
+        actionEngine.resumeFromControlledAction(
+                failInst, graph, failExec.getId(),
+                new WorkflowEngine.ControlledActionResumeResult(false, "外部系统拒绝", Map.of()));
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), failInst.getStatus());
+        verify(listenerDispatcher, never()).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "appr-action".equals(ctx.node().id())
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+
+        // 场景 2：外部确认且回写成功 -> 触发 appr-action 的 NODE_COMPLETE 一次并推进至 END
+        WfInstanceEntity okInst = buildInstance();
+        okInst.setStatus(WorkflowInstanceStatus.WAITING_ACTION.name());
+        okInst.setCurrentNodeIds("[\"appr-action\"]");
+        WfNodeExecutionEntity okExec = new WfNodeExecutionEntity();
+        okExec.setId(UUID.randomUUID());
+        okExec.setInstanceId(okInst.getId());
+        okExec.setNodeId("appr-action");
+        okExec.setNodeName("受控动作审批");
+        okExec.setStatus("WAITING_ACTION");
+        okExec.setStartedAt(java.time.OffsetDateTime.now().minusSeconds(5));
+
+        when(nodeExecutionMapper.selectById(okExec.getId())).thenReturn(okExec);
+        actionEngine.resumeFromControlledAction(
+                okInst, graph, okExec.getId(),
+                new WorkflowEngine.ControlledActionResumeResult(true, "已回写", Map.of("externalReceiptId", "rcpt-1")));
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), okInst.getStatus());
+        verify(listenerDispatcher, org.mockito.Mockito.times(1)).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "appr-action".equals(ctx.node().id())
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn
