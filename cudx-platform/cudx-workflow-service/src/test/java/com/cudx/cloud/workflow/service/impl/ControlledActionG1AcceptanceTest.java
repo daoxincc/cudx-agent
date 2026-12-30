@@ -683,4 +683,98 @@ class ControlledActionG1AcceptanceTest {
         verify(txManager, never()).commit(tx2);
         verify(integrationClient, never()).invoke(any());
     }
+
+    @Test
+    @DisplayName("并行分支 B 的外部动作仍在 EXECUTING 时，A 补回写绝不为 B 重派第二次审批，仅恢复 B 原节点为 WAITING_ACTION")
+    void retryFailedWriteback_doesNotRedispatchSiblingWithInflightControlledAction() {
+        com.cudx.cloud.workflow.mapper.WfOutboxEventMapper outboxMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfOutboxEventMapper.class);
+        com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper ledgerMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper.class);
+        com.cudx.cloud.workflow.mapper.WfInstanceMapper instanceMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
+        com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper versionMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper.class);
+        com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper nodeExecMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper.class);
+        com.cudx.cloud.workflow.engine.WorkflowEngine workflowEngine =
+                mock(com.cudx.cloud.workflow.engine.WorkflowEngine.class);
+
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, guard, ExternalResultQueryPort.DEFAULT_UNKNOWN, objectMapper
+        );
+        coordinator.setNodeExecutionMapper(nodeExecMapper);
+
+        UUID instId = UUID.randomUUID();
+        UUID nodeAExecId = UUID.randomUUID();
+        UUID nodeBExecId = UUID.randomUUID();
+        UUID outboxId = UUID.randomUUID();
+        java.time.OffsetDateTime failedAt = java.time.OffsetDateTime.now().minusMinutes(1);
+        approvedAction.setInstanceId(instId);
+        approvedAction.setNodeExecutionId(nodeAExecId);
+        approvedAction.setStatus(ControlledActionStatus.CONFIRMED.name());
+        approvedAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_FAILED);
+
+        WfControlledActionEntity inflightBAction = new WfControlledActionEntity();
+        inflightBAction.setId(UUID.randomUUID());
+        inflightBAction.setInstanceId(instId);
+        inflightBAction.setNodeExecutionId(nodeBExecId);
+        inflightBAction.setStatus(ControlledActionStatus.EXECUTING.name());
+        inflightBAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_PENDING);
+
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity failedNodeA =
+                new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        failedNodeA.setId(nodeAExecId);
+        failedNodeA.setNodeId("branch-a");
+        failedNodeA.setNodeType("APPROVAL");
+        failedNodeA.setStatus("FAILED");
+        failedNodeA.setFinishedAt(failedAt);
+
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity cancelledNodeB =
+                new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        cancelledNodeB.setId(nodeBExecId);
+        cancelledNodeB.setNodeId("branch-b");
+        cancelledNodeB.setNodeType("APPROVAL");
+        cancelledNodeB.setStatus("CANCELLED");
+        cancelledNodeB.setFinishedAt(failedAt);
+
+        com.cudx.cloud.workflow.entity.WfInstanceEntity failedInst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
+        failedInst.setId(instId);
+        failedInst.setDefinitionId(UUID.randomUUID());
+        failedInst.setVersion(1);
+        failedInst.setStatus(com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus.FAILED.name());
+
+        com.cudx.cloud.workflow.entity.WfOutboxEventEntity failedOutbox =
+                new com.cudx.cloud.workflow.entity.WfOutboxEventEntity();
+        failedOutbox.setId(outboxId);
+        failedOutbox.setInstanceId(instId);
+        failedOutbox.setActionId(actionId);
+        failedOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failedOutbox.setDedupKey("action-wb:" + actionId);
+        failedOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.cudx.cloud.workflow.entity.WfOutboxEventEntity> outboxPage =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 1);
+        outboxPage.setRecords(List.of(failedOutbox));
+
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(actionMapper.lockAllByInstanceIdForUpdate(instId)).thenReturn(List.of(approvedAction, inflightBAction));
+        when(nodeExecMapper.selectById(nodeAExecId)).thenReturn(failedNodeA);
+        when(nodeExecMapper.selectList(any())).thenReturn(List.of(cancelledNodeB, failedNodeA));
+        when(instanceMapper.selectById(instId)).thenReturn(failedInst);
+        when(outboxMapper.selectPage(any(), any())).thenReturn(outboxPage);
+        when(outboxMapper.selectById(outboxId)).thenReturn(failedOutbox);
+        when(outboxMapper.lockByIdForUpdate(outboxId)).thenReturn(failedOutbox);
+        when(ledgerMapper.insertIgnoreConflict(any())).thenReturn(1);
+
+        coordinator.retryFailedWriteback(actionId, "admin");
+
+        // 绝不重派 branch-b（防止创建第二次审批与新动作 ID），且将 branch-b 原节点纳入 currentNodeIds 等待原在途动作闭环
+        verify(workflowEngine, never()).resumeCancelledSiblingNodes(any(), any(), any());
+        assertTrue(failedInst.getCurrentNodeIds().contains("branch-a"));
+        assertTrue(failedInst.getCurrentNodeIds().contains("branch-b"));
+        verify(nodeExecMapper, org.mockito.Mockito.times(2)).update(any());
+    }
 }

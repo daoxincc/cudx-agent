@@ -689,14 +689,29 @@ public class WorkflowControlledActionCoordinator {
                         "人工触发本地回写恢复（操作人：" + safeStr(operator) + "）")
                 .set(WfControlledActionEntity::getUpdatedAt, now));
 
-        // 2. 恢复节点执行记录与流程实例至 WAITING_ACTION，并识别因本次失败被连带取消的未完成并行兄弟节点
-        List<String> cancelledSiblings = List.of();
+        // 2. 恢复节点执行记录与流程实例至 WAITING_ACTION，并区分处理被本次失败连带取消的并行兄弟节点：
+        //    - 绑定在途/已生效受控动作的兄弟节点：严禁重派二次审批，仅将原节点恢复为 WAITING_ACTION 并纳入 currentNodeIds 等待原动作闭环；
+        //    - 无在途外部动作的未完成兄弟节点：安全重新调度派单。
+        List<String> redispatchSiblings = List.of();
+        List<String> restoredWaitingActionNodeIds = new java.util.ArrayList<>();
         if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
             WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
             if (nodeExec != null && "FAILED".equals(nodeExec.getStatus())) {
+                restoredWaitingActionNodeIds.add(nodeExec.getNodeId());
                 if (action.getInstanceId() != null) {
-                    cancelledSiblings = findCancelledParallelSiblingNodeIds(
-                            action.getInstanceId(), nodeExec.getNodeId(), nodeExec.getFinishedAt());
+                    SiblingRecoveryPlan siblingPlan = classifyCancelledParallelSiblings(
+                            action.getInstanceId(), action.getId(), nodeExec.getNodeId(), nodeExec.getFinishedAt());
+                    redispatchSiblings = siblingPlan.redispatchNodeIds();
+                    for (WfNodeExecutionEntity inflightExec : siblingPlan.restoreWaitingActionExecs()) {
+                        nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                                .eq(WfNodeExecutionEntity::getId, inflightExec.getId())
+                                .eq(WfNodeExecutionEntity::getStatus, "CANCELLED")
+                                .set(WfNodeExecutionEntity::getStatus, "WAITING_ACTION")
+                                .set(WfNodeExecutionEntity::getFinishedAt, null));
+                        if (inflightExec.getNodeId() != null && !restoredWaitingActionNodeIds.contains(inflightExec.getNodeId())) {
+                            restoredWaitingActionNodeIds.add(inflightExec.getNodeId());
+                        }
+                    }
                 }
                 nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, nodeExec.getId())
@@ -708,15 +723,15 @@ public class WorkflowControlledActionCoordinator {
                     WfInstanceEntity instance = instanceMapper.selectById(action.getInstanceId());
                     if (instance != null && WorkflowInstanceStatus.FAILED.name().equals(instance.getStatus())) {
                         instance.setStatus(WorkflowInstanceStatus.WAITING_ACTION.name());
-                        instance.setCurrentNodeIds(writeJsonSafe(List.of(nodeExec.getNodeId())));
+                        instance.setCurrentNodeIds(writeJsonSafe(restoredWaitingActionNodeIds));
                         instance.setErrorMessage(null);
                         instance.setFinishedAt(null);
                         instance.setUpdatedAt(now);
                         instanceMapper.updateById(instance);
-                        if (!cancelledSiblings.isEmpty()) {
+                        if (!redispatchSiblings.isEmpty()) {
                             WorkflowGraph graph = loadInstanceGraph(instance);
                             if (graph != null) {
-                                workflowEngine.resumeCancelledSiblingNodes(instance, graph, cancelledSiblings);
+                                workflowEngine.resumeCancelledSiblingNodes(instance, graph, redispatchSiblings);
                             }
                         }
                     }
@@ -769,17 +784,27 @@ public class WorkflowControlledActionCoordinator {
         return new WritebackRetryPlan(outboxId, action.getInstanceId());
     }
 
+    private record SiblingRecoveryPlan(
+            List<String> redispatchNodeIds,
+            List<WfNodeExecutionEntity> restoreWaitingActionExecs
+    ) {}
+
     /**
-     * 找出在本次失败收敛时被连带取消的未完成并行兄弟分支节点（排除当前动作节点与 PARALLEL 网关节点），
-     * 供补回写恢复阶段重新派发待办或续跑，防止 JOIN(ALL) 永久缺分支。
+     * 对本次失败收敛时被连带取消的并行兄弟节点进行安全分类：
+     * <ul>
+     *   <li>若该节点绑定的受控动作已进入外部执行期（EXECUTING/ACCEPTED/RESULT_UNKNOWN）或已确认生效（CONFIRMED/RECONCILED_CONFIRMED），
+     *       严禁重新派发第二次审批；其中尚未完成本地回写的动作节点恢复为 WAITING_ACTION 等待原动作自然闭环；</li>
+     *   <li>其余未完成且无在途外部副作用的节点，列入可安全重派清单。</li>
+     * </ul>
      */
-    private List<String> findCancelledParallelSiblingNodeIds(
+    private SiblingRecoveryPlan classifyCancelledParallelSiblings(
             UUID instanceId,
+            UUID currentActionId,
             String actionNodeId,
             OffsetDateTime failedAt
     ) {
         if (nodeExecutionMapper == null || instanceId == null) {
-            return List.of();
+            return new SiblingRecoveryPlan(List.of(), List.of());
         }
         List<WfNodeExecutionEntity> execs = nodeExecutionMapper.selectList(
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
@@ -787,9 +812,30 @@ public class WorkflowControlledActionCoordinator {
                         .orderByDesc(WfNodeExecutionEntity::getStartedAt)
         );
         if (execs == null || execs.isEmpty()) {
-            return List.of();
+            return new SiblingRecoveryPlan(List.of(), List.of());
         }
-        java.util.LinkedHashSet<String> siblings = new java.util.LinkedHashSet<>();
+
+        // 按全局锁序已持有 wf_instance 锁，查询同实例其他受控动作状态，防止为在途/已生效动作重派二次审批
+        List<WfControlledActionEntity> instanceActions = actionMapper.lockAllByInstanceIdForUpdate(instanceId);
+        Map<UUID, WfControlledActionEntity> activeActionByNodeExecId = new LinkedHashMap<>();
+        if (instanceActions != null) {
+            for (WfControlledActionEntity act : instanceActions) {
+                if (act == null || act.getNodeExecutionId() == null || act.getId().equals(currentActionId)) {
+                    continue;
+                }
+                String st = act.getStatus();
+                if (ControlledActionStatus.EXECUTING.name().equals(st)
+                        || ControlledActionStatus.ACCEPTED.name().equals(st)
+                        || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)
+                        || ControlledActionStatus.CONFIRMED.name().equals(st)
+                        || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)) {
+                    activeActionByNodeExecId.put(act.getNodeExecutionId(), act);
+                }
+            }
+        }
+
+        java.util.LinkedHashSet<String> redispatch = new java.util.LinkedHashSet<>();
+        List<WfNodeExecutionEntity> restoreWaiting = new java.util.ArrayList<>();
         java.util.Set<String> seenNodeIds = new java.util.HashSet<>();
         for (WfNodeExecutionEntity exec : execs) {
             if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(actionNodeId)) {
@@ -804,14 +850,21 @@ public class WorkflowControlledActionCoordinator {
             if ("PARALLEL".equalsIgnoreCase(exec.getNodeType())) {
                 continue;
             }
-            // 若已知失败时刻，仅恢复在失败前后 5 秒窗口内被本次失败收敛连带取消的节点，避免误捞历史轮次取消记录
             if (failedAt != null && exec.getFinishedAt() != null
                     && Math.abs(java.time.Duration.between(failedAt, exec.getFinishedAt()).getSeconds()) > 5L) {
                 continue;
             }
-            siblings.add(exec.getNodeId());
+            WfControlledActionEntity boundActiveAction = activeActionByNodeExecId.get(exec.getId());
+            if (boundActiveAction != null) {
+                // 严禁重派二次审批：若原动作仍在途或尚未回写完成，仅恢复原节点为 WAITING_ACTION 等待其闭环续跑
+                if (!WRITEBACK_DONE.equals(boundActiveAction.getWritebackStatus())) {
+                    restoreWaiting.add(exec);
+                }
+                continue;
+            }
+            redispatch.add(exec.getNodeId());
         }
-        return List.copyOf(siblings);
+        return new SiblingRecoveryPlan(List.copyOf(redispatch), restoreWaiting);
     }
 
     private WorkflowGraph loadInstanceGraph(WfInstanceEntity instance) {
