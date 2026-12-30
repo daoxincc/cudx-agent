@@ -3423,7 +3423,7 @@ COMMENT ON COLUMN workflow_center.wf_listener_log.handler_code IS '内部服务�
 COMMENT ON COLUMN workflow_center.wf_listener_log.endpoint_code IS '外部集成接口编码';
 COMMENT ON COLUMN workflow_center.wf_listener_log.exec_mode IS '执行模式（SYNC / ASYNC）';
 COMMENT ON COLUMN workflow_center.wf_listener_log.failure_policy IS '失败策略（IGNORE / FAIL_FLOW / RETRY）';
-COMMENT ON COLUMN workflow_center.wf_listener_log.status IS '执行结果状态（SUCCESS / FAILED）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.status IS '执行结果状态（IN_PROGRESS / SUCCESS / FAILED）';
 COMMENT ON COLUMN workflow_center.wf_listener_log.request_payload IS '请求载荷（JSON 文本）';
 COMMENT ON COLUMN workflow_center.wf_listener_log.response_payload IS '响应载荷（JSON 文本）';
 COMMENT ON COLUMN workflow_center.wf_listener_log.error_message IS '失败错误信息';

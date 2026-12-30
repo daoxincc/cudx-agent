@@ -226,10 +226,10 @@ public class WorkflowListenerDispatcher {
         boolean hasDeterministicScope = ctx.executionKey() != null && !ctx.executionKey().isBlank();
 
         EventDataSnapshot dataSnapshot = new EventDataSnapshot(formData, varsSnapshot);
-        String inputDigest = computeInputDigest(formData, ctx.comment());
 
         for (int specIndex = 0; specIndex < specs.size(); specIndex++) {
             ListenerSpec spec = specs.get(specIndex);
+            String inputDigest = computeInputDigest(formData, varsSnapshot, ctx.comment());
             String eventId = resolveEventId(ctx, spec, specIndex, inputDigest);
             if (spec.execMode() == WorkflowListenerExecMode.ASYNC) {
                 WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
@@ -240,8 +240,9 @@ public class WorkflowListenerDispatcher {
                 if (hasDeterministicScope) {
                     String legacyEventId = resolveEventId(ctx, spec, specIndex, "");
                     lockEventsInOrder(safeTenant, eventId, legacyEventId);
+                    WorkflowListenerEvent probeLegacyEvent = buildEvent(legacyEventId, ctx, spec, dataSnapshot);
                     WfListenerLogEntity succeededLog = findReusableSucceededLog(
-                            new LegacyLogLookup(safeTenant, eventId, legacyEventId, inputDigest, ctx.eventType()));
+                            new LegacyLogLookup(safeTenant, eventId, legacyEventId, inputDigest, ctx.eventType(), probeLegacyEvent));
                     if (succeededLog != null) {
                         Map<String, Object> cachedVars = extractResultVariables(
                                 succeededLog.getEventId(), succeededLog.getResponsePayload());
@@ -254,9 +255,16 @@ public class WorkflowListenerDispatcher {
                         }
                         continue;
                     }
+                    // 拿锁后若仍存在 IN_PROGRESS 预写日志，说明上次外部调用结果未确认落盘，按 fail-closed 阻断自动重调
+                    WfListenerLogEntity inProgressLog = findInProgressListenerLog(safeTenant, eventId, legacyEventId);
+                    if (inProgressLog != null) {
+                        // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
+                        throw BusinessException.of(
+                                WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, inProgressLog.getEventId());
+                    }
                 }
                 WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
-                WorkflowListenerResult result = invokeAndRecord(spec, event, true);
+                WorkflowListenerResult result = invokeAndRecord(spec, event, true, hasDeterministicScope);
                 if (result.success() && result.variables() != null && !result.variables().isEmpty()) {
                     writeBackVariables.putAll(result.variables());
                     varsSnapshot.putAll(result.variables());
@@ -284,7 +292,7 @@ public class WorkflowListenerDispatcher {
      * @param event 事件负载
      */
     private void dispatchAsyncAfterCommit(ListenerSpec spec, WorkflowListenerEvent event) {
-        Runnable task = UserContextHolder.wrap(() -> invokeAndRecord(spec, event, false));
+        Runnable task = UserContextHolder.wrap(() -> invokeAndRecord(spec, event, false, false));
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -436,7 +444,8 @@ public class WorkflowListenerDispatcher {
             // 监听器执行日志不存在
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
-        lockEventIfAvailable(safeTenant, initialLog.getEventId());
+        List<String> lockEventIds = resolveRelatedEventIdsForRetry(safeTenant, initialLog);
+        lockAllEventsInOrder(safeTenant, lockEventIds);
         // 拿锁后重新加载最新日志，防止并发自动续跑或并发手工重试已将其更新为完好 SUCCESS 或递增 retryCount
         WfListenerLogEntity oldLog = logMapper.selectOne(
                 new LambdaQueryWrapper<WfListenerLogEntity>()
@@ -448,7 +457,8 @@ public class WorkflowListenerDispatcher {
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
         if (isUsableSucceededLog(oldLog)
-                || findUsableSucceededListenerLog(safeTenant, oldLog.getEventId()) != null) {
+                || hasAnyUsableSucceededLog(safeTenant, lockEventIds)
+                || hasSucceededLogInSameExecutionScope(safeTenant, oldLog)) {
             // 该监听器日志已执行成功，无需重复重试
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
         }
@@ -483,17 +493,70 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 执行单个业务监听器目标并将调用请求、响应与耗时以独立事务写入监听审计日志。
+     * <p>
+     * 当 {@code requireWal} 为 {@code true}（同步且具备确定性执行作用域）时，采用预写意向日志（WAL）：
+     * 先在独立事务写入 {@code IN_PROGRESS}，预写失败直接中止不发起外部调用；调用结束后再更新为
+     * {@code SUCCESS} / {@code FAILED}，若更新失败则保留 {@code IN_PROGRESS}，后续自动续跑按 fail-closed 拦截防重调。
      *
-     * @param spec  监听器规格配置
-     * @param event 事件载荷
-     * @param sync  是否同步执行
+     * @param spec       监听器规格配置
+     * @param event      事件载荷
+     * @param sync       是否同步执行
+     * @param requireWal 是否启用预写意向日志（WAL）保护
      * @return 监听器执行结果
      */
-    private WorkflowListenerResult invokeAndRecord(ListenerSpec spec, WorkflowListenerEvent event, boolean sync) {
+    private WorkflowListenerResult invokeAndRecord(
+            ListenerSpec spec,
+            WorkflowListenerEvent event,
+            boolean sync,
+            boolean requireWal
+    ) {
+        WfListenerLogEntity logEntity = buildInitialLogEntity(spec, event, sync);
+        if (requireWal) {
+            logEntity.setStatus(WorkflowListenerLogStatus.IN_PROGRESS.name());
+            logEntity.setResponsePayload("");
+            logEntity.setErrorMessage("");
+            logEntity.setDurationMs(0L);
+            // 预写 WAL 失败直接向上抛出，绝不发起外部调用
+            logService.saveInNewTransaction(logEntity);
+        }
+
         long startMs = System.currentTimeMillis();
         WorkflowListenerResult result = executeTarget(spec, event);
         long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
 
+        logEntity.setStatus(result.success()
+                ? WorkflowListenerLogStatus.SUCCESS.name()
+                : WorkflowListenerLogStatus.FAILED.name());
+        logEntity.setResponsePayload(writeJsonSafe(result));
+        logEntity.setErrorMessage(result.success() ? "" : truncate(result.message(), 2000));
+        logEntity.setDurationMs(durationMs);
+
+        if (requireWal) {
+            try {
+                logService.updateInNewTransaction(logEntity);
+            } catch (Exception ex) {
+                log.error("更新工作流业务监听器执行结果日志失败（已保留 IN_PROGRESS 预写态防后续重调）: eventId={}, error={}",
+                        event.eventId(), ex.getMessage());
+            }
+        } else {
+            try {
+                logService.saveInNewTransaction(logEntity);
+            } catch (Exception ex) {
+                log.warn("持久化工作流业务监听器执行日志失败: eventId={}, error={}", event.eventId(), ex.getMessage());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 构造初始监听器审计日志实体（包含完整非截断的请求载荷）。
+     *
+     * @param spec  监听器规格配置
+     * @param event 事件载荷
+     * @param sync  是否同步执行
+     * @return 初始日志实体
+     */
+    private WfListenerLogEntity buildInitialLogEntity(ListenerSpec spec, WorkflowListenerEvent event, boolean sync) {
         WfListenerLogEntity logEntity = new WfListenerLogEntity();
         logEntity.setId(UuidV7Util.nextId());
         logEntity.setTenantId(event.tenantId());
@@ -508,21 +571,10 @@ public class WorkflowListenerDispatcher {
         logEntity.setEndpointCode(spec.endpointCode() != null ? spec.endpointCode() : "");
         logEntity.setExecMode(sync ? WorkflowListenerExecMode.SYNC.name() : WorkflowListenerExecMode.ASYNC.name());
         logEntity.setFailurePolicy(spec.failurePolicy().name());
-        logEntity.setStatus(result.success()
-                ? WorkflowListenerLogStatus.SUCCESS.name()
-                : WorkflowListenerLogStatus.FAILED.name());
         // request_payload / response_payload 在数据库中均为 TEXT 列，保留完整 JSON 避免截断破坏结构导致重试丢失回写变量
         logEntity.setRequestPayload(writeJsonSafe(event));
-        logEntity.setResponsePayload(writeJsonSafe(result));
-        logEntity.setErrorMessage(result.success() ? "" : truncate(result.message(), 2000));
-        logEntity.setDurationMs(durationMs);
         logEntity.setRetryCount(0);
-        try {
-            logService.saveInNewTransaction(logEntity);
-        } catch (Exception ex) {
-            log.warn("持久化工作流业务监听器执行日志失败: eventId={}, error={}", event.eventId(), ex.getMessage());
-        }
-        return result;
+        return logEntity;
     }
 
     /**
@@ -774,17 +826,51 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 对本次监听器触发的表单数据（递归按键排序规范化）与审批意见计算 SHA-256 指纹。
+     * 对本次监听器触发的表单数据、去噪后的流程变量与审批意见计算 SHA-256 指纹。
+     * <p>
+     * 流程变量在摘要前会剥离 {@code writebackAt} 等非业务语义时间戳，防止受控动作回写重试误判输入变化，
+     * 同时保证并行分支更新额度/余额等业务变量时能即时生成全新 {@code eventId} 重新校验。
      *
-     * @param formData 流程表单数据
-     * @param comment  审批意见（可为空）
+     * @param formData  流程表单数据
+     * @param variables 当前流程变量快照
+     * @param comment   审批意见（可为空）
      * @return 64 位小写十六进制 SHA-256 摘要
      */
-    private String computeInputDigest(Map<String, Object> formData, String comment) {
-        Object canonicalForm = canonicalizeForDigest(formData != null ? formData : Map.of());
+    private String computeInputDigest(
+            Map<String, Object> formData,
+            Map<String, Object> variables,
+            String comment
+    ) {
+        Object canonicalForm = canonicalizeForDigest(formData != null ? formData : Map.of(), false);
+        Object canonicalVars = canonicalizeForDigest(variables != null ? variables : Map.of(), true);
+        String canonicalFormJson = writeJsonSafe(canonicalForm);
+        String canonicalVarsJson = writeJsonSafe(canonicalVars);
+        String safeComment = comment != null ? comment : "";
+        String payload = canonicalFormJson + "\n" + canonicalVarsJson + "\n" + safeComment;
+        return sha256Hex(payload);
+    }
+
+    /**
+     * 计算过渡期旧两段输入指纹（仅表单 + 审批意见，用于兼容旧日志反查）。
+     *
+     * @param formData 流程表单数据
+     * @param comment  审批意见
+     * @return 64 位小写十六进制 SHA-256 摘要
+     */
+    private String computeLegacyFormCommentDigest(Map<String, Object> formData, String comment) {
+        Object canonicalForm = canonicalizeForDigest(formData != null ? formData : Map.of(), false);
         String canonicalJson = writeJsonSafe(canonicalForm);
         String safeComment = comment != null ? comment : "";
-        String payload = canonicalJson + "\n" + safeComment;
+        return sha256Hex(canonicalJson + "\n" + safeComment);
+    }
+
+    /**
+     * 计算 UTF-8 文本的 SHA-256 十六进制摘要。
+     *
+     * @param payload 待摘要文本
+     * @return 64 位小写十六进制 SHA-256 摘要
+     */
+    private String sha256Hex(String payload) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] hash = md.digest(payload.getBytes(StandardCharsets.UTF_8));
@@ -795,25 +881,32 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 递归规范化待摘要对象：Map 按键字典序排序，List 保持元素顺序并递归规范化，消除 JSON 键序差异。
+     * 递归规范化待摘要对象：Map 按键字典序排序，List 保持元素顺序并递归规范化，消除 JSON 键序差异；
+     * 可选剥离 {@code writebackAt} 等易变时间戳字段。
      *
-     * @param value 待规范化对象
+     * @param value         待规范化对象
+     * @param stripVolatile 是否剥离非业务语义时间戳字段
      * @return 规范化后的对象
      */
-    private Object canonicalizeForDigest(Object value) {
+    private Object canonicalizeForDigest(Object value, boolean stripVolatile) {
         if (value instanceof Map<?, ?> map) {
             TreeMap<String, Object> sorted = new TreeMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (entry.getKey() != null) {
-                    sorted.put(String.valueOf(entry.getKey()), canonicalizeForDigest(entry.getValue()));
+                if (entry.getKey() == null) {
+                    continue;
                 }
+                String key = String.valueOf(entry.getKey());
+                if (stripVolatile && "writebackAt".equals(key)) {
+                    continue;
+                }
+                sorted.put(key, canonicalizeForDigest(entry.getValue(), stripVolatile));
             }
             return sorted;
         }
         if (value instanceof List<?> list) {
             List<Object> normalized = new ArrayList<>(list.size());
             for (Object item : list) {
-                normalized.add(canonicalizeForDigest(item));
+                normalized.add(canonicalizeForDigest(item, stripVolatile));
             }
             return normalized;
         }
@@ -854,25 +947,47 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
+     * 按固定字典序对多个事件 ID 去重后依次加事务级排他咨询锁，防止并发重试间产生死锁。
+     *
+     * @param tenantId 租户 ID
+     * @param eventIds 待加锁的事件 ID 列表
+     */
+    private void lockAllEventsInOrder(String tenantId, List<String> eventIds) {
+        if (eventIds == null || eventIds.isEmpty()) {
+            return;
+        }
+        List<String> sorted = eventIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .sorted()
+                .toList();
+        for (String id : sorted) {
+            lockEventIfAvailable(tenantId, id);
+        }
+    }
+
+    /**
      * 自动续跑查询可复用成功日志的参数封装（兼容新格式与升级前旧格式事件 ID）。
      *
-     * @param tenantId      租户 ID
-     * @param eventId       含输入指纹的新格式事件 ID
-     * @param legacyEventId 不含输入指纹的旧格式事件 ID
-     * @param inputDigest   本次触发的规范化输入指纹
-     * @param eventType     监听事件类型
+     * @param tenantId         租户 ID
+     * @param eventId          含输入指纹的新格式事件 ID
+     * @param legacyEventId    不含输入指纹的旧格式事件 ID
+     * @param inputDigest      本次触发的规范化输入指纹
+     * @param eventType        监听事件类型
+     * @param probeLegacyEvent 用于截断前缀一致性比对的探针事件（eventId 为 legacyEventId）
      */
     private record LegacyLogLookup(
             String tenantId,
             String eventId,
             String legacyEventId,
             String inputDigest,
-            WorkflowListenerEventType eventType
+            WorkflowListenerEventType eventType,
+            WorkflowListenerEvent probeLegacyEvent
     ) {}
 
     /**
      * 查询可安全复用的成功监听日志：优先匹配新格式 {@code eventId}，未命中时兼容查询升级前旧格式 {@code legacyEventId}，
-     * 并严格校验证据输入一致性，防止修改表单重提绕过校验，同时保持旧版截断损坏日志的 fail-closed 阻断语义。
+     * 并严格校验证据输入一致性，防止修改表单或并行更新变量后重提绕过校验，同时保持旧版截断损坏日志的 fail-closed 阻断语义。
      *
      * @param lookup 查询上下文参数
      * @return 可复用（或需按 fail-closed 阻断）的成功日志，未命中或输入已变更时返回 null
@@ -893,17 +1008,194 @@ public class WorkflowListenerDispatcher {
         try {
             WorkflowListenerEvent legacyEvent = objectMapper.readValue(
                     legacy.getRequestPayload(), WorkflowListenerEvent.class);
-            String legacyDigest = computeInputDigest(legacyEvent.formData(), legacyEvent.comment());
+            String legacyDigest = computeInputDigest(
+                    legacyEvent.formData(), legacyEvent.variables(), legacyEvent.comment());
             return Objects.equals(lookup.inputDigest(), legacyDigest) ? legacy : null;
         } catch (Exception ex) {
             // 旧版截断导致 requestPayload 无法解析：
             // 1. 若 responsePayload 也损坏，返回该记录交由 extractResultVariables 按 fail-closed 阻断，避免重复调用；
-            // 2. 若 responsePayload 完好，仅对不修改表单的 NODE_COMPLETE 自动续跑放行复用，人工可改表单事件保守不复用
+            // 2. 若 responsePayload 完好：若本次序列化结果与旧日志截断前完整前缀一致（或为 NODE_COMPLETE 自动续跑），允许复用
             if (!isResponsePayloadParsable(legacy.getResponsePayload())) {
                 return legacy;
             }
-            return lookup.eventType() == WorkflowListenerEventType.NODE_COMPLETE ? legacy : null;
+            if (lookup.eventType() == WorkflowListenerEventType.NODE_COMPLETE) {
+                return legacy;
+            }
+            return matchesTruncatedRequestPrefix(legacy.getRequestPayload(), lookup.probeLegacyEvent())
+                    ? legacy
+                    : null;
         }
+    }
+
+    /**
+     * 判断当前探针事件的完整 JSON 序列化结果是否与旧版被截断的 {@code requestPayload} 前缀一致。
+     *
+     * @param truncatedPayload 旧版截断的请求载荷字符串
+     * @param probeLegacyEvent 将 eventId 设为旧 ID 的本次探针事件
+     * @return 前缀完全匹配返回 true
+     */
+    private boolean matchesTruncatedRequestPrefix(String truncatedPayload, WorkflowListenerEvent probeLegacyEvent) {
+        if (truncatedPayload == null || truncatedPayload.isBlank() || probeLegacyEvent == null) {
+            return false;
+        }
+        String suffix = "...(truncated)";
+        String prefix = truncatedPayload.endsWith(suffix)
+                ? truncatedPayload.substring(0, truncatedPayload.length() - suffix.length())
+                : truncatedPayload;
+        if (prefix.isBlank()) {
+            return false;
+        }
+        String currentJson = writeJsonSafe(probeLegacyEvent);
+        return currentJson != null && currentJson.startsWith(prefix);
+    }
+
+    /**
+     * 查询新/旧事件 ID 下是否存在未落盘结果的 {@code IN_PROGRESS} 预写日志（用于自动续跑 fail-closed 拦截）。
+     *
+     * @param tenantId      租户 ID
+     * @param eventId       新格式事件 ID
+     * @param legacyEventId 旧格式事件 ID
+     * @return 命中的预写态日志，不存在时返回 null
+     */
+    private WfListenerLogEntity findInProgressListenerLog(String tenantId, String eventId, String legacyEventId) {
+        if (logMapper == null) {
+            return null;
+        }
+        List<String> ids = new ArrayList<>(2);
+        if (eventId != null && !eventId.isBlank()) {
+            ids.add(eventId);
+        }
+        if (legacyEventId != null && !legacyEventId.isBlank() && !legacyEventId.equals(eventId)) {
+            ids.add(legacyEventId);
+        }
+        if (ids.isEmpty()) {
+            return null;
+        }
+        List<WfListenerLogEntity> logs = logMapper.selectList(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, tenantId)
+                        .in(WfListenerLogEntity::getEventId, ids)
+                        .eq(WfListenerLogEntity::getStatus, WorkflowListenerLogStatus.IN_PROGRESS.name())
+        );
+        return (logs != null && !logs.isEmpty()) ? logs.getFirst() : null;
+    }
+
+    /**
+     * 计算与手工重试目标日志关联的全部新/旧事件 ID（用于跨格式加锁与已成功校验）。
+     *
+     * @param tenantId 租户 ID
+     * @param oldLog   待重试的旧日志
+     * @return 关联事件 ID 列表
+     */
+    private List<String> resolveRelatedEventIdsForRetry(String tenantId, WfListenerLogEntity oldLog) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (oldLog.getEventId() != null && !oldLog.getEventId().isBlank()) {
+            ids.add(oldLog.getEventId());
+        }
+        if (instanceMapper == null || oldLog.getInstanceId() == null) {
+            return new ArrayList<>(ids);
+        }
+        WfInstanceEntity inst = instanceMapper.selectOne(
+                new LambdaQueryWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getTenantId, tenantId)
+                        .eq(WfInstanceEntity::getId, oldLog.getInstanceId())
+        );
+        if (inst == null) {
+            return new ArrayList<>(ids);
+        }
+        WorkflowGraph.WorkflowNode node = loadNodeFromVersionSnapshot(tenantId, inst, oldLog.getNodeId());
+        WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
+        if (node == null || eventType == null) {
+            return new ArrayList<>(ids);
+        }
+        List<ListenerSpec> allSpecs = extractListeners(node, eventType);
+        List<WfNodeExecutionEntity> nodeExecutions = loadNodeExecutions(tenantId, inst.getId(), oldLog.getNodeId());
+        Map<String, String> prefixFields = extractScalarPrefixFields(oldLog.getRequestPayload());
+        SpecMatchResult match = matchListenerSpecForReplay(
+                new ReplayMatchInput(tenantId, inst, oldLog, allSpecs), nodeExecutions, prefixFields);
+        if (match.spec() != null && match.specIndex() >= 0
+                && match.executionKey() != null && !match.executionKey().isBlank()) {
+            String legacyId = computeDeterministicEventId(
+                    new DeterministicEventScope(tenantId, inst.getId(), oldLog.getNodeId(), match.executionKey(), ""),
+                    eventType, match.spec(), match.specIndex());
+            ids.add(legacyId);
+            String comment = prefixFields.getOrDefault("comment", "");
+            Map<String, Object> formMap = readJsonMap(inst.getFormData());
+            Map<String, Object> varsMap = readJsonMap(inst.getVariables());
+            String currentDigest = computeInputDigest(formMap, varsMap, comment);
+            String currentId = computeDeterministicEventId(
+                    new DeterministicEventScope(tenantId, inst.getId(), oldLog.getNodeId(), match.executionKey(), currentDigest),
+                    eventType, match.spec(), match.specIndex());
+            ids.add(currentId);
+        }
+        return new ArrayList<>(ids);
+    }
+
+    /**
+     * 检查候选事件 ID 集合中是否已有任意一条响应载荷完好的 {@code SUCCESS} 日志。
+     *
+     * @param tenantId 租户 ID
+     * @param eventIds 候选事件 ID 列表
+     * @return 存在完好成功日志返回 true
+     */
+    private boolean hasAnyUsableSucceededLog(String tenantId, List<String> eventIds) {
+        for (String eid : eventIds) {
+            if (findUsableSucceededListenerLog(tenantId, eid) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 针对 {@code FAILED} 同步日志，检查同一流程实例、同一节点、同一事件类型、同一目标监听器在相同执行作用域下
+     * 是否已通过自动续跑以新 {@code eventId} 成功执行过，防止流程已推进后手工重试旧失败日志引发重复调用。
+     *
+     * @param tenantId 租户 ID
+     * @param oldLog   待重试的旧日志
+     * @return 同一作用域已存在完好成功日志返回 true
+     */
+    private boolean hasSucceededLogInSameExecutionScope(String tenantId, WfListenerLogEntity oldLog) {
+        if (logMapper == null || oldLog == null || oldLog.getInstanceId() == null
+                || !WorkflowListenerLogStatus.FAILED.name().equalsIgnoreCase(oldLog.getStatus())
+                || WorkflowListenerExecMode.ASYNC.name().equalsIgnoreCase(oldLog.getExecMode())) {
+            return false;
+        }
+        List<WfListenerLogEntity> sameTargetSucceeded = logMapper.selectList(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, tenantId)
+                        .eq(WfListenerLogEntity::getInstanceId, oldLog.getInstanceId())
+                        .eq(WfListenerLogEntity::getNodeId, oldLog.getNodeId())
+                        .eq(WfListenerLogEntity::getEventType, oldLog.getEventType())
+                        .eq(WfListenerLogEntity::getTargetType, oldLog.getTargetType())
+                        .eq(WfListenerLogEntity::getTargetService, asString(oldLog.getTargetService()))
+                        .eq(WfListenerLogEntity::getHandlerCode, asString(oldLog.getHandlerCode()))
+                        .eq(WfListenerLogEntity::getEndpointCode, asString(oldLog.getEndpointCode()))
+                        .eq(WfListenerLogEntity::getStatus, WorkflowListenerLogStatus.SUCCESS.name())
+        );
+        if (sameTargetSucceeded == null || sameTargetSucceeded.isEmpty()) {
+            return false;
+        }
+        String oldTaskId = extractScalarPrefixFields(oldLog.getRequestPayload()).getOrDefault("taskId", "");
+        for (WfListenerLogEntity candidate : sameTargetSucceeded) {
+            if (!isResponsePayloadParsable(candidate.getResponsePayload())) {
+                continue;
+            }
+            if (!oldTaskId.isBlank()) {
+                String candidateTaskId = extractScalarPrefixFields(candidate.getRequestPayload())
+                        .getOrDefault("taskId", "");
+                if (oldTaskId.equals(candidateTaskId)) {
+                    return true;
+                }
+            } else if (WorkflowListenerEventType.NODE_COMPLETE.name().equalsIgnoreCase(oldLog.getEventType())) {
+                // NODE_COMPLETE 无 taskId，若旧日志早于或等于该成功记录且同节点无多轮执行或同 nodeExecution 匹配，则视为已由续跑完成
+                if (oldLog.getCreatedAt() == null || candidate.getCreatedAt() == null
+                        || !candidate.getCreatedAt().isBefore(oldLog.getCreatedAt())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -1338,11 +1630,12 @@ public class WorkflowListenerDispatcher {
         }
         String targetEventId = asString(oldLog.getEventId());
         if (!targetEventId.isBlank()) {
-            String currentInputDigest = computeInputDigest(
-                    readJsonMap(input.instance().getFormData()),
-                    prefixFields.getOrDefault("comment", "")
-            );
-            List<String> candidateDigests = List.of(currentInputDigest, "");
+            Map<String, Object> instFormData = readJsonMap(input.instance().getFormData());
+            Map<String, Object> instVars = readJsonMap(input.instance().getVariables());
+            String comment = prefixFields.getOrDefault("comment", "");
+            String fullInputDigest = computeInputDigest(instFormData, instVars, comment);
+            String legacyFormCommentDigest = computeLegacyFormCommentDigest(instFormData, comment);
+            List<String> candidateDigests = List.of(fullInputDigest, legacyFormCommentDigest, "");
             for (String digest : candidateDigests) {
                 for (String execKey : candidateKeys) {
                     DeterministicEventScope scope = new DeterministicEventScope(

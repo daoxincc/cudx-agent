@@ -956,7 +956,7 @@ class WorkflowListenerAndParticipantTest {
                 instanceMapper, versionMapper, nodeExecMapper, actionMapper
         );
 
-        // 1. 首次在内存带着回执执行两个同 endpointCode 监听器，随后把两条日志都按旧版规则双截断
+        // 1. 首次在内存带着回执执行两个同 endpointCode 监听器，随后按升级前旧版规则（10 段 eventId + 双截断）构造存量日志
         Map<String, Object> runtimeVars = new LinkedHashMap<>();
         runtimeVars.put("base", "yes");
         runtimeVars.put("appr_same_ep", Map.of(
@@ -969,8 +969,17 @@ class WorkflowListenerAndParticipantTest {
                 runtimeVars, nodeExecId.toString()));
         assertEquals(2, persistedLogs.size());
 
+        String firstLegacyEventId = UUID.nameUUIDFromBytes(String.join("|",
+                "t1", instId.toString(), "appr_same_ep", nodeExecId.toString(),
+                "NODE_COMPLETE", "INTEGRATION", "", "", "ep-shared", "0").getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        String secondLegacyEventId = UUID.nameUUIDFromBytes(String.join("|",
+                "t1", instId.toString(), "appr_same_ep", nodeExecId.toString(),
+                "NODE_COMPLETE", "INTEGRATION", "", "", "ep-shared", "1").getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+
         WfListenerLogEntity firstLog = persistedLogs.get(0);
         WfListenerLogEntity secondLog = persistedLogs.get(1);
+        firstLog.setEventId(firstLegacyEventId);
+        secondLog.setEventId(secondLegacyEventId);
         String secondEventId = secondLog.getEventId();
         firstLog.setRequestPayload(firstLog.getRequestPayload().substring(0, 20_000) + "...(truncated)");
         firstLog.setResponsePayload("{\"success\":true,\"variables\":{\"firstToken\":\"TOK...(truncated)");
@@ -1197,7 +1206,7 @@ class WorkflowListenerAndParticipantTest {
             wrapper.getSqlSegment();
             java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
             return persistedLogs.stream()
-                    .filter(e -> "SUCCESS".equals(e.getStatus()) && values.contains(e.getEventId()))
+                    .filter(e -> values.contains(e.getStatus()) && values.contains(e.getEventId()))
                     .toList();
         });
 
@@ -1267,5 +1276,328 @@ class WorkflowListenerAndParticipantTest {
                         new LinkedHashMap<>(), nodeExecId.toString())));
         assertEquals("workflow.listener.blocked", blockedEx.getMessageCode());
         assertEquals(1, invokeCount.get());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_reinvokesSyncValidationListenerWhenParallelBranchUpdatesVariables() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger qtyCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicBoolean secondBlocker = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            if ("ep-quota-check".equals(req.endpointCode())) {
+                qtyCalls.incrementAndGet();
+                Map<String, Object> vars = (Map<String, Object>) req.params().get("variables");
+                int quota = ((Number) vars.get("quota")).intValue();
+                int qty = ((Number) req.params().get("quantity")).intValue();
+                if (qty > quota) {
+                    return R.ok(new IntegrationInvokeResponse(
+                            UUID.randomUUID(), false, 400, IntegrationProtocol.REST, 5L, "{}",
+                            Map.of(), "超出可用额度：" + qty + " > " + quota));
+                }
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                        Map.of("quotaPassed", true), null));
+            }
+            if (secondBlocker.get()) {
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 400, IntegrationProtocol.REST, 5L, "{}",
+                        Map.of(), "后置监听器阻断"));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                    Map.of("done", true), null));
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> values.contains(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setFormData("{\"quantity\":5}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_quota", "APPROVAL", "额度审批", Map.of(), Map.of(
+                "listeners", List.of(
+                        Map.of("enabled", true, "eventType", "TASK_APPROVED", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-quota-check", "execMode", "SYNC", "failurePolicy", "BLOCK"),
+                        Map.of("enabled", true, "eventType", "TASK_APPROVED", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-post-check", "execMode", "SYNC", "failurePolicy", "BLOCK")
+                )
+        ));
+        UUID taskId = UUID.randomUUID();
+
+        // 1. 首次提交：quota=10, quantity=5 -> 第一监听器通过，第二监听器拦截
+        Map<String, Object> vars1 = new LinkedHashMap<>();
+        vars1.put("quota", 10);
+        vars1.put("businessWriteback", Map.of("ORD-1", Map.of("writebackAt", "2026-12-30T10:00:00+08:00")));
+        assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.TASK_APPROVED, taskId, "u1", "审批人", "同意",
+                        vars1, taskId.toString())));
+        assertEquals(1, qtyCalls.get());
+
+        // 2. 仅 writebackAt 时间戳变化、quota 仍为 10：解除后置阻断后应命中缓存不重复调用
+        secondBlocker.set(false);
+        Map<String, Object> varsSameQuota = new LinkedHashMap<>();
+        varsSameQuota.put("quota", 10);
+        varsSameQuota.put("businessWriteback", Map.of("ORD-1", Map.of("writebackAt", "2026-12-30T10:05:00+08:00")));
+        Map<String, Object> reused = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.TASK_APPROVED, taskId, "u1", "审批人", "同意",
+                varsSameQuota, taskId.toString()));
+        assertEquals(1, qtyCalls.get());
+        assertEquals(true, reused.get("quotaPassed"));
+
+        // 3. 并行分支将 quota 从 10 降为 2：原审批重试绝不能复用旧校验，必须重新调用并拦截
+        Map<String, Object> varsLowerQuota = new LinkedHashMap<>();
+        varsLowerQuota.put("quota", 2);
+        BusinessException blocked = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.TASK_APPROVED, taskId, "u1", "审批人", "同意",
+                        varsLowerQuota, taskId.toString())));
+        assertEquals("workflow.listener.blocked", blocked.getMessageCode());
+        assertEquals(2, qtyCalls.get());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryLog_rejectsLegacyFailedLogAfterAutoResumeSucceededWithNewEventId() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        UUID instId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID failedLogId = UUID.randomUUID();
+
+        WfListenerLogEntity oldFailed = new WfListenerLogEntity();
+        oldFailed.setId(failedLogId);
+        oldFailed.setTenantId("t1");
+        oldFailed.setInstanceId(instId);
+        oldFailed.setNodeId("appr_1");
+        oldFailed.setEventId("legacy-event-id-old");
+        oldFailed.setEventType("TASK_APPROVED");
+        oldFailed.setTargetType("INTEGRATION");
+        oldFailed.setEndpointCode("ep-sync");
+        oldFailed.setExecMode("SYNC");
+        oldFailed.setStatus("FAILED");
+        oldFailed.setRequestPayload("{\"eventId\":\"legacy-event-id-old\",\"taskId\":\"" + taskId + "\"}");
+        persistedLogs.add(oldFailed);
+
+        WfListenerLogEntity newSucceeded = new WfListenerLogEntity();
+        newSucceeded.setId(UUID.randomUUID());
+        newSucceeded.setTenantId("t1");
+        newSucceeded.setInstanceId(instId);
+        newSucceeded.setNodeId("appr_1");
+        newSucceeded.setEventId("new-event-id-with-digest");
+        newSucceeded.setEventType("TASK_APPROVED");
+        newSucceeded.setTargetType("INTEGRATION");
+        newSucceeded.setEndpointCode("ep-sync");
+        newSucceeded.setExecMode("SYNC");
+        newSucceeded.setStatus("SUCCESS");
+        newSucceeded.setRequestPayload("{\"eventId\":\"new-event-id-with-digest\",\"taskId\":\"" + taskId + "\"}");
+        newSucceeded.setResponsePayload("{\"success\":true,\"variables\":{}}");
+        persistedLogs.add(newSucceeded);
+
+        when(logMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(oldFailed);
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            if (values.contains("legacy-event-id-old")) {
+                return List.of();
+            }
+            return persistedLogs.stream().filter(e -> "SUCCESS".equals(e.getStatus())).toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        BusinessException ex = assertThrows(BusinessException.class, () -> dispatcher.retryLog("t1", failedLogId));
+        assertEquals(409, ex.getCode());
+        assertEquals("workflow.listener.log_already_succeeded", ex.getMessageCode());
+        org.mockito.Mockito.verifyNoInteractions(integrationClient);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_reusesLegacyTaskApprovedLogWithTruncatedRequestWhenResubmittedUnchanged() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger invokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            invokeCount.incrementAndGet();
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                    Map.of("reinvoked", true), null));
+        });
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> values.contains(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        UUID instId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        String bigNote = "N".repeat(22_000);
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setBizKey("BIZ-1");
+        inst.setFlowCode("FLOW-1");
+        inst.setFlowName("流程1");
+        inst.setFormData("{\"quantity\":5,\"note\":\"" + bigNote + "\"}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_legacy_task", "APPROVAL", "审批", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "TASK_APPROVED", "targetType", "INTEGRATION",
+                        "endpointCode", "ep-task", "execMode", "SYNC", "failurePolicy", "BLOCK"
+                ))
+        ));
+        String legacySeed = String.join("|",
+                "t1", instId.toString(), "appr_legacy_task", taskId.toString(),
+                "TASK_APPROVED", "INTEGRATION", "", "", "ep-task", "0");
+        String legacyEventId = UUID.nameUUIDFromBytes(legacySeed.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+
+        // 构造与旧版完全一致的截断请求前缀（长度 20,000 + ...(truncated)）与完好响应
+        Map<String, Object> orderedForm = new LinkedHashMap<>();
+        orderedForm.put("quantity", 5);
+        orderedForm.put("note", bigNote);
+        com.cudx.cloud.api.workflow.listener.WorkflowListenerEvent fullLegacyEvent =
+                new com.cudx.cloud.api.workflow.listener.WorkflowListenerEvent(
+                        legacyEventId, "TASK_APPROVED", "t1", "", instId.toString(),
+                        "BIZ-1", "FLOW-1", "流程1", "appr_legacy_task", "审批", "APPROVAL",
+                        taskId.toString(), "u1", "审批人", "同意",
+                        orderedForm, Map.of(), Map.of()
+                );
+        String fullJson = objectMapper.writeValueAsString(fullLegacyEvent);
+        WfListenerLogEntity legacyLog = new WfListenerLogEntity();
+        legacyLog.setId(UUID.randomUUID());
+        legacyLog.setTenantId("t1");
+        legacyLog.setInstanceId(instId);
+        legacyLog.setNodeId("appr_legacy_task");
+        legacyLog.setEventId(legacyEventId);
+        legacyLog.setEventType("TASK_APPROVED");
+        legacyLog.setTargetType("INTEGRATION");
+        legacyLog.setEndpointCode("ep-task");
+        legacyLog.setStatus("SUCCESS");
+        legacyLog.setRequestPayload(fullJson.substring(0, 20_000) + "...(truncated)");
+        legacyLog.setResponsePayload("{\"success\":true,\"variables\":{\"fromLegacyTask\":\"yes\"}}");
+        persistedLogs.add(legacyLog);
+
+        // 1. 原样重提（表单和意见完全一致）：匹配截断前缀，直接复用不重复调用
+        Map<String, Object> reused = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.TASK_APPROVED, taskId, "u1", "审批人", "同意",
+                new LinkedHashMap<>(), taskId.toString()));
+        assertEquals(0, invokeCount.get());
+        assertEquals("yes", reused.get("fromLegacyTask"));
+
+        // 2. 修改审批意见或前部表单字段后重提：前缀不匹配，必须重新调用
+        inst.setFormData("{\"quantity\":99,\"note\":\"" + bigNote + "\"}");
+        Map<String, Object> reinvoked = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.TASK_APPROVED, taskId, "u1", "审批人", "同意",
+                new LinkedHashMap<>(), taskId.toString()));
+        assertEquals(1, invokeCount.get());
+        assertEquals(true, reinvoked.get("reinvoked"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_blocksAutoRetryFailClosedWhenWalUpdateFailedLeavingInProgressLog() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger firstCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            if ("ep-first".equals(req.endpointCode())) {
+                firstCalls.incrementAndGet();
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                        Map.of("ok", true), null));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), false, 400, IntegrationProtocol.REST, 5L, "{}",
+                    Map.of(), "第二个监听器拦截触发回滚"));
+        });
+        // 模拟 WAL 预写 IN_PROGRESS 成功落库，但调用完成后更新为 SUCCESS 时数据库异常失败
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfListenerLogEntity src = inv.getArgument(0);
+            WfListenerLogEntity copy = new WfListenerLogEntity();
+            copy.setId(src.getId());
+            copy.setTenantId(src.getTenantId());
+            copy.setEventId(src.getEventId());
+            copy.setInstanceId(src.getInstanceId());
+            copy.setNodeId(src.getNodeId());
+            copy.setStatus(src.getStatus());
+            copy.setRequestPayload(src.getRequestPayload());
+            copy.setResponsePayload(src.getResponsePayload());
+            persistedLogs.add(copy);
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated db failure on log update"))
+                .when(logService).updateInNewTransaction(any(WfListenerLogEntity.class));
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> values.contains(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setFormData("{\"amount\":100}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_wal", "APPROVAL", "WAL节点", Map.of(), Map.of(
+                "listeners", List.of(
+                        Map.of("enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-first", "execMode", "SYNC", "failurePolicy", "BLOCK"),
+                        Map.of("enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-second", "execMode", "SYNC", "failurePolicy", "BLOCK")
+                )
+        ));
+        String execKey = UUID.randomUUID().toString();
+
+        // 1. 首次执行：第一个监听器外部调用成功但更新 SUCCESS 日志失败（库中保留 IN_PROGRESS），随后第二个监听器阻断回滚
+        BusinessException firstEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                        new LinkedHashMap<>(), execKey)));
+        assertEquals("workflow.listener.blocked", firstEx.getMessageCode());
+        assertEquals(1, firstCalls.get());
+
+        // 2. 自动续跑：检测到 IN_PROGRESS 预写日志，必须按 fail-closed 抛出不确定异常，绝不重复调用第一个监听器
+        BusinessException uncertainEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                        new LinkedHashMap<>(), execKey)));
+        assertEquals(409, uncertainEx.getCode());
+        assertEquals("workflow.listener.execution_outcome_uncertain", uncertainEx.getMessageCode());
+        assertEquals(1, firstCalls.get());
     }
 }
