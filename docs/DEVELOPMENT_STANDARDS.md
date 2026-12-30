@@ -97,7 +97,9 @@ com.cudx.cloud.<module>
    - 表结构中表示记录创建/更新审计的列**必须**统一命名为 `created_at`、`updated_at`（`TIMESTAMPTZ`）与 `created_by`、`updated_by`（`VARCHAR(64)`，统一存 `userId`），严禁为通用创建人另造 `granted_by` 等同义别名；仅当业务角色与记录创建人语义不同（如流程发起人 `starter_id`、工具审批人 `approved_by`、通知发送人 `sender_id`、文件上传人 `uploader_id`、版本发布人 `published_by`）时才设独立业务列；
    - 所有包含上述通用审计字段的 Entity 必须标注 `@TableField(fill = FieldFill.INSERT)`（`createdAt` / `createdBy`）与 `@TableField(fill = FieldFill.INSERT_UPDATE)`（`updatedAt` / `updatedBy`），由 `cudx-mybatis-spring-boot-starter` 自动装配的 `CudxAuditMetaObjectHandler` 统一填充（`INSERT` 仅在字段为 `null` 时填充，避免覆盖显式传入值；无登录上下文时操作人兜底 `"system"`）；
    - 注意无实体的 `mapper.update(LambdaUpdateWrapper)` 定向局部更新不会触发 `MetaObjectHandler.updateFill`，此类场景仍须在 Wrapper 中显式 `.set(Entity::getUpdatedAt, OffsetDateTime.now())`。
-7. **开发环境 SQL 日志（P6Spy）**：
+8. **强制表注释与列注释**：
+   - 创建新表或通过 `ALTER TABLE` 新增列时，**必须**同步编写完整的中文表注释与列注释（PostgreSQL 使用 `COMMENT ON TABLE <schema>.<table> IS '...';` 与 `COMMENT ON COLUMN <schema>.<table>.<column> IS '...';`），清晰说明表的业务用途、各列含义及关键枚举/状态取值，并同步维护至 `deploy/postgres/init.sql`，**严禁**出现无注释的裸表或裸列。
+9. **开发环境 SQL 日志（P6Spy）**：
    - `cudx-mybatis-spring-boot-starter` 在非 `prod` 环境下自动通过 `CudxP6DataSource` 包装数据源并加载 `spy.properties` + `CudxP6SpyLogFormat`，经由 SLF4J/Logback 打印参数已替换的完整可执行 SQL 与执行耗时（保留 `[服务名]` 与 `[TID:<TraceId>]`），各服务无需改动 JDBC URL；
    - 开发环境可通过 `cudx.mybatis.p6spy.enabled=false` 按需关闭；`prod` 环境不装配 P6Spy 代理，零性能开销。
 
@@ -293,7 +295,7 @@ cudx-agent-web/src
 
 在提交任意新功能前，须逐项核对以下内容：
 
-- [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
+- [ ] **数据库与缓存**：无物理外键、使用时间有序 `UUIDv7`（PostgreSQL 18 原生 `DEFAULT uuidv7()`）、新建表/新增列均已补齐完整的中文表注释与列注释（`COMMENT ON TABLE / COLUMN`）、表结构与种子数据已同步至 `deploy/postgres/init.sql`（无启动期 Java DDL 补丁）、树形表维护 `parent_ids`、业务表落实 `tenant_id` 隔离；Redis Key 遵循 `cudx:<module>:<domain>:<tenantId>:<id>` 且配置 TTL。
 - [ ] **后端代码与安全**：包路径为 `com.cudx.cloud.<module>`（内网接口置于 `controller/internal/`）；引入 `cudx-mybatis-spring-boot-starter`；无通配符 `import *`；`@Transactional(rollbackFor = Exception.class)`；无 `isXxx` 布尔 Entity 字段；方法参数 ≤ 4 个；无散落的裸 `String` 状态/类型及 `0`/`1`/`2` 等数字魔法值（状态/类型已枚举化、数字编码已收敛至 `*Constants` 常量类）；业务异常已通过实现 `ErrorCode` 的模块枚举 + `BusinessException.of(...)` 抛出并同步补齐模块 `i18n/messages_{zh_CN,en_US}.properties` 与防漏翻单测（DTO 校验注解使用 `{key}`）；无空 `catch` 与无日志静默吞异常；SSE 具备三重清理回调；不盲目探测未声明元数据的服务；无全局禁用 CSRF / ReDoS 风险；关键写操作已接入 `AuditReporter`；全量补齐中文 Javadoc。
 - [ ] **权限与菜单**：后端接口标注 `@RequirePermission`；菜单与按钮权限已初始化至 `deploy/postgres/init.sql`；前端路由已登记至 `viewComponentMap.ts`；操作按钮已包裹 `<AuthPermission>`。
 - [ ] **前端页面**：符合 `views/<模块>/<功能>/Index.vue` 结构；优先复用成熟组件与 `Cudx*` / `Biz*` 标准组件、无冗余新依赖；业务枚举下拉/单选/Tag 均已接入平台数据字典（无硬编码 `<el-option>` / `<el-radio>` 及本地状态映射，且新增字典种子数据已同步 `deploy/postgres/init.sql`）；设计语言统一、无全局滚动条且支持响应式；完整覆盖加载/错误/空状态与交互反馈；表格 `link` 按钮均配语义化 `:icon`；日期格式化统一走 `src/utils/date.ts`；仅请求当前页面所需接口。
