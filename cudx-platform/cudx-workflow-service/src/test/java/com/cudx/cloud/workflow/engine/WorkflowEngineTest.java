@@ -64,6 +64,7 @@ class WorkflowEngineTest {
         MybatisConfiguration config = new MybatisConfiguration();
         config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(config, "");
+        TableInfoHelper.initTableInfo(assistant, WfInstanceEntity.class);
         TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
         TableInfoHelper.initTableInfo(assistant, WfTaskEntity.class);
         TableInfoHelper.initTableInfo(assistant, WfControlledActionEntity.class);
@@ -321,6 +322,57 @@ class WorkflowEngineTest {
         assertEquals("[\"start\"]", instance.getCurrentNodeIds());
         verify(nodeExecutionMapper, never()).update(any(LambdaUpdateWrapper.class));
         verify(instanceMapper, never()).updateById(any(WfInstanceEntity.class));
+    }
+
+    @Test
+    @DisplayName("51 个节点的合法无环流程可正常执行到 END 完成，不误触发 50 步死循环上限")
+    void start_executesAcyclic51NodeGraphToCompletion() {
+        List<WorkflowGraph.WorkflowNode> nodes = new java.util.ArrayList<>();
+        List<WorkflowGraph.WorkflowEdge> edges = new java.util.ArrayList<>();
+        nodes.add(node("n0", WorkflowNodeType.START, "开始"));
+        for (int i = 1; i <= 49; i++) {
+            nodes.add(node("n" + i, WorkflowNodeType.CONDITION, "步骤" + i));
+            edges.add(edge("e" + i, "n" + (i - 1), "n" + i, i == 1 ? null : "high"));
+        }
+        nodes.add(node("n50", WorkflowNodeType.END, "结束"));
+        edges.add(edge("e50", "n49", "n50", "high"));
+
+        WorkflowGraph longAcyclicGraph = new WorkflowGraph(nodes, edges);
+        WfInstanceEntity instance = buildInstance();
+
+        engine.start(instance, longAcyclicGraph);
+
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        org.junit.jupiter.api.Assertions.assertNull(instance.getErrorMessage());
+    }
+
+    @Test
+    @DisplayName("jumpToNode 重试失败实例时，SQL 显式清空 error_message 和 finished_at（不被 updateById 忽略 null）")
+    @SuppressWarnings("unchecked")
+    void jumpToNode_explicitlyClearsErrorMessageAndFinishedAtInUpdateSql() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("approve-1", WorkflowNodeType.APPROVAL, "审批")
+                ),
+                List.of(edge("e1", "start", "approve-1", null))
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.FAILED.name());
+        instance.setErrorMessage("上次执行失败原因");
+        instance.setFinishedAt(java.time.OffsetDateTime.now().minusMinutes(5));
+
+        engine.jumpToNode(instance, graph, "approve-1");
+
+        org.mockito.ArgumentCaptor<LambdaUpdateWrapper<WfInstanceEntity>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(instanceMapper, atLeastOnce()).update(captor.capture());
+        String sqlSet = captor.getValue().getSqlSet();
+        assertTrue(sqlSet != null && sqlSet.contains("error_message"), "应显式清空 error_message，实际 sqlSet=" + sqlSet);
+        assertTrue(sqlSet.contains("finished_at"), "应显式清空 finished_at，实际 sqlSet=" + sqlSet);
+        assertTrue(sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"));
+        org.junit.jupiter.api.Assertions.assertNull(instance.getErrorMessage());
+        org.junit.jupiter.api.Assertions.assertNull(instance.getFinishedAt());
     }
 
     private NodeExecutor stubExecutor(

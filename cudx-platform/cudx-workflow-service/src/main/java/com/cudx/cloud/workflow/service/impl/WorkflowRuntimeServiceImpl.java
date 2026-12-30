@@ -250,6 +250,20 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_ID_REQUIRED);
         }
         String tenantId = normalizeTenant(user.tenantId());
+        String normalizedBizKey = req.bizKey() != null ? req.bizKey().trim() : "";
+        String normalizedRequestId = req.requestId() != null && !req.requestId().isBlank()
+                ? req.requestId().trim()
+                : null;
+
+        // 幂等查询前置：若同一 requestId 的实例已成功落库，即使期间流程被停用、发布门禁变更或新版表单调整，
+        // 也应使用原实例冻结的版本快照校验摘要并直接返回原实例，避免响应丢失重试时误报“无法发起”
+        if (normalizedRequestId != null) {
+            WfInstanceEntity existing = findInstanceByRequestId(tenantId, normalizedRequestId);
+            if (existing != null) {
+                return verifyAndReturnExistingStartRequest(existing, req, normalizedBizKey);
+            }
+        }
+
         WfDefinitionEntity def = definitionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getTenantId, tenantId)
@@ -303,19 +317,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 : workflowEngine.parseGraph(version.getGraphJson());
         Map<String, Object> formMap = workflowFormService.filterAndValidateForStart(
                 version.getFormSchema(), graph, req.formData());
-        String normalizedBizKey = req.bizKey() != null ? req.bizKey().trim() : "";
-        String normalizedRequestId = req.requestId() != null && !req.requestId().isBlank()
-                ? req.requestId().trim()
-                : null;
         String requestDigest = normalizedRequestId != null
                 ? computeStartRequestDigest(def.getId(), normalizedBizKey, formMap)
                 : null;
-        if (normalizedRequestId != null) {
-            WfInstanceEntity existing = findInstanceByRequestId(tenantId, normalizedRequestId);
-            if (existing != null) {
-                return verifyAndReturnIdempotentInstance(existing, requestDigest);
-            }
-        }
         Map<String, Object> rootVariables = new LinkedHashMap<>();
         rootVariables.put("start", formMap);
 
@@ -576,6 +580,36 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .eq(WfInstanceEntity::getTenantId, tenantId)
                         .eq(WfInstanceEntity::getRequestId, requestId)
         );
+    }
+
+    /**
+     * 幂等重试命中已落库实例时，基于该实例冻结的版本快照校验参数摘要与访问权限，不依赖当前定义启停状态或新版表单。
+     */
+    private WfInstanceEntity verifyAndReturnExistingStartRequest(
+            WfInstanceEntity existing,
+            StartInstanceRequest req,
+            String normalizedBizKey
+    ) {
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
+        if (existing.getDefinitionId() == null || !existing.getDefinitionId().equals(req.definitionId())) {
+            // 同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_IDEMPOTENT_DIGEST_MISMATCH);
+        }
+        Map<String, Object> formMap;
+        WfDefinitionVersionEntity frozenVersion = versionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, existing.getDefinitionId())
+                        .eq(WfDefinitionVersionEntity::getVersion, existing.getVersion())
+        );
+        if (frozenVersion != null) {
+            WorkflowGraph frozenGraph = workflowEngine.parseGraph(frozenVersion.getGraphJson());
+            formMap = workflowFormService.filterAndValidateForStart(
+                    frozenVersion.getFormSchema(), frozenGraph, req.formData());
+        } else {
+            formMap = req.formData() != null ? new LinkedHashMap<>(req.formData()) : Map.of();
+        }
+        String expectedDigest = computeStartRequestDigest(existing.getDefinitionId(), normalizedBizKey, formMap);
+        return verifyAndReturnIdempotentInstance(existing, expectedDigest);
     }
 
     private WfInstanceEntity verifyAndReturnIdempotentInstance(WfInstanceEntity existing, String expectedDigest) {

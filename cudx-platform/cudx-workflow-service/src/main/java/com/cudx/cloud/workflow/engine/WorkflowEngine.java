@@ -11,6 +11,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -49,6 +50,7 @@ import java.util.UUID;
 public class WorkflowEngine {
 
     private static final int MAX_EXECUTION_STEPS = 50;
+    private static final int MAX_EXECUTION_STEPS_HARD_CAP = 2000;
     private static final String STATUS_RUNNING = "RUNNING";
     private static final String STATUS_WAITING = "WAITING";
     private static final String STATUS_WAITING_ACTION = "WAITING_ACTION";
@@ -177,12 +179,22 @@ public class WorkflowEngine {
         execution.setStartedAt(now);
         nodeExecutionMapper.insert(execution);
 
+        String currentNodesJson = writeJsonSafe(List.of(startNode.id()));
         instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
         instance.setErrorMessage(null);
         instance.setFinishedAt(null);
-        instance.setCurrentNodeIds(writeJsonSafe(List.of(startNode.id())));
+        instance.setCurrentNodeIds(currentNodesJson);
         instance.setUpdatedAt(now);
-        instanceMapper.updateById(instance);
+        // 显式清空 error_message 与 finished_at（避免 MyBatis-Plus updateById 默认忽略 null 字段导致旧值残留）
+        instanceMapper.update(
+                new LambdaUpdateWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getId, instance.getId())
+                        .set(WfInstanceEntity::getStatus, WorkflowInstanceStatus.WAITING_HUMAN.name())
+                        .set(WfInstanceEntity::getErrorMessage, null)
+                        .set(WfInstanceEntity::getFinishedAt, null)
+                        .set(WfInstanceEntity::getCurrentNodeIds, currentNodesJson, JSONB_TYPE_HANDLER_MAPPING)
+                        .set(WfInstanceEntity::getUpdatedAt, now)
+        );
         return execution;
     }
 
@@ -195,12 +207,24 @@ public class WorkflowEngine {
      */
     public void jumpToNode(WfInstanceEntity instance, WorkflowGraph graph, String targetNodeId) {
         clearJoinVariables(instance, graph);
+        OffsetDateTime now = OffsetDateTime.now();
         instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
         instance.setErrorMessage(null);
         instance.setFinishedAt(null);
         instance.setCurrentNodeIds("[]");
-        instance.setUpdatedAt(OffsetDateTime.now());
-        instanceMapper.updateById(instance);
+        instance.setUpdatedAt(now);
+        // 显式清空 error_message 与 finished_at（避免 MyBatis-Plus updateById 忽略 null 列导致失败实例重试后仍残留结束时间与失败原因）
+        LambdaUpdateWrapper<WfInstanceEntity> resetWrapper = new LambdaUpdateWrapper<WfInstanceEntity>()
+                .eq(WfInstanceEntity::getId, instance.getId())
+                .set(WfInstanceEntity::getStatus, WorkflowInstanceStatus.RUNNING.name())
+                .set(WfInstanceEntity::getErrorMessage, null)
+                .set(WfInstanceEntity::getFinishedAt, null)
+                .set(WfInstanceEntity::getCurrentNodeIds, "[]", JSONB_TYPE_HANDLER_MAPPING)
+                .set(WfInstanceEntity::getUpdatedAt, now);
+        if (instance.getVariables() != null) {
+            resetWrapper.set(WfInstanceEntity::getVariables, instance.getVariables(), JSONB_TYPE_HANDLER_MAPPING);
+        }
+        instanceMapper.update(resetWrapper);
 
         Deque<String> queue = new ArrayDeque<>();
         queue.add(targetNodeId);
@@ -238,6 +262,24 @@ public class WorkflowEngine {
         }
     }
 
+    /**
+     * 按当前图规模动态计算单次推进的最大安全步数上限：
+     * <ul>
+     *     <li>小图/环路图保持 {@link #MAX_EXECUTION_STEPS}（50）步熔断；</li>
+     *     <li>无环长流程按 {@code nodes + edges + 16} 自动放宽并受 {@link #MAX_EXECUTION_STEPS_HARD_CAP} 保护，
+     *     避免超过 50 个节点的合法无环流程被误判死循环。</li>
+     * </ul>
+     */
+    private int resolveMaxExecutionSteps(WorkflowGraph graph) {
+        if (graph == null) {
+            return MAX_EXECUTION_STEPS;
+        }
+        int nodeCount = graph.nodes() != null ? graph.nodes().size() : 0;
+        int edgeCount = graph.edges() != null ? graph.edges().size() : 0;
+        int dynamicLimit = Math.max(MAX_EXECUTION_STEPS, nodeCount + edgeCount + 16);
+        return Math.min(MAX_EXECUTION_STEPS_HARD_CAP, dynamicLimit);
+    }
+
     private void advance(WfInstanceEntity instance, WorkflowGraph graph, Deque<String> queue) {
         advance(instance, graph, queue, new LinkedHashSet<>());
     }
@@ -249,11 +291,12 @@ public class WorkflowEngine {
             Set<String> waitingNodes
     ) {
         Map<String, Object> variables = readVariables(instance.getVariables());
+        int maxSteps = resolveMaxExecutionSteps(graph);
         int steps = 0;
 
         while (!queue.isEmpty()) {
-            if (++steps > MAX_EXECUTION_STEPS) {
-                failInstance(instance, "流程执行步数超过上限（" + MAX_EXECUTION_STEPS + "），请检查连线是否存在死循环");
+            if (++steps > maxSteps) {
+                failInstance(instance, "流程执行步数超过上限（" + maxSteps + "），请检查连线是否存在死循环");
                 return;
             }
             String nodeId = queue.poll();

@@ -439,4 +439,58 @@ class WorkflowRuntimeAndDetailViewTest {
         assertEquals(t2, mergedJoin.getFinishedAt());
         assertEquals(98_000L, mergedJoin.getDurationMs());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startInstance_idempotentRetryReturnsExistingEvenAfterDefinitionDisabled() {
+        UUID defId = UUID.randomUUID();
+        String requestId = "req-idempotent-001";
+        Map<String, Object> formData = Map.of("reason", "年假");
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("definitionId", defId.toString());
+        payload.put("bizKey", "BIZ-1");
+        payload.put("formData", com.cudx.cloud.common.security.ControlledActionTokenSigner.canonicalizeValue(formData));
+        String expectedDigest;
+        try {
+            expectedDigest = com.cudx.cloud.common.security.ControlledActionTokenSigner.sha256Hex(
+                    objectMapper.writeValueAsString(payload));
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+
+        WfInstanceEntity existing = new WfInstanceEntity();
+        existing.setId(UUID.randomUUID());
+        existing.setTenantId("t1");
+        existing.setDefinitionId(defId);
+        existing.setVersion(1);
+        existing.setStarterId("u1");
+        existing.setRequestId(requestId);
+        existing.setRequestDigest(expectedDigest);
+        existing.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+
+        WfDefinitionVersionEntity frozenV1 = new WfDefinitionVersionEntity();
+        frozenV1.setDefinitionId(defId);
+        frozenV1.setVersion(1);
+        frozenV1.setGraphJson("{\"nodes\":[],\"edges\":[]}");
+        frozenV1.setFormSchema("[]");
+
+        WorkflowGraph frozenGraph = new WorkflowGraph(List.of(), List.of());
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(frozenV1);
+        when(workflowEngine.parseGraph(frozenV1.getGraphJson())).thenReturn(frozenGraph);
+        when(workflowFormService.filterAndValidateForStart("[]", frozenGraph, formData)).thenReturn(formData);
+
+        UserContext starter = user("u1", false);
+        com.cudx.cloud.common.security.UserContextHolder.set(starter);
+        try {
+            // 即使 definitionMapper 未返回或流程定义已停用，幂等重试也应直接返回原实例而不报错
+            WfInstanceEntity returned = runtimeService.startInstance(
+                    starter, new StartInstanceRequest(defId, "", "BIZ-1", formData, requestId));
+            assertEquals(existing.getId(), returned.getId());
+            verify(definitionMapper, org.mockito.Mockito.never()).selectOne(any(LambdaQueryWrapper.class));
+            verify(workflowEngine, org.mockito.Mockito.never()).start(any(), any());
+        } finally {
+            com.cudx.cloud.common.security.UserContextHolder.clear();
+        }
+    }
 }

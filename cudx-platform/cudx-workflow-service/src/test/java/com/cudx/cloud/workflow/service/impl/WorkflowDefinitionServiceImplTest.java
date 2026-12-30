@@ -180,7 +180,37 @@ class WorkflowDefinitionServiceImplTest {
         assertEquals("DISABLED", disabled.getStatus());
 
         service.delete(user, id);
-        verify(definitionMapper).update(any(LambdaUpdateWrapper.class));
+        verify(definitionMapper, org.mockito.Mockito.atLeastOnce()).update(any(LambdaUpdateWrapper.class));
+        verify(definitionMapper, org.mockito.Mockito.never()).updateById(any(WfDefinitionEntity.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void saveGraph_onlyUpdatesDraftColumnsWithoutOverwritingStatusOrVersion() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setStatus("DRAFT");
+        existing.setCurrentVersion(0);
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(workflowEngine.parseGraph(any())).thenReturn(new WorkflowGraph(
+                List.of(new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of())),
+                List.of()
+        ));
+
+        service.saveGraph(user, id, new SaveGraphRequest("{\"nodes\":[{\"id\":\"start_1\",\"type\":\"START\"}]}", "[]"));
+
+        org.mockito.ArgumentCaptor<LambdaUpdateWrapper<WfDefinitionEntity>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(definitionMapper).update(captor.capture());
+        verify(definitionMapper, org.mockito.Mockito.never()).updateById(any(WfDefinitionEntity.class));
+        String sqlSet = captor.getValue().getSqlSet();
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("draft_graph"));
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"));
+        org.junit.jupiter.api.Assertions.assertFalse(sqlSet.contains("status"));
+        org.junit.jupiter.api.Assertions.assertFalse(sqlSet.contains("current_version"));
     }
 
     @Test

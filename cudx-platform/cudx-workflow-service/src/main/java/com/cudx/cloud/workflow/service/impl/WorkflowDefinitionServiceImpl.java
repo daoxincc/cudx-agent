@@ -14,6 +14,7 @@ import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
@@ -42,6 +43,9 @@ import java.util.UUID;
  */
 @Service
 public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService {
+
+    private static final String JSONB_TYPE_HANDLER_MAPPING =
+            "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
 
     private static final String DEFAULT_GRAPH_JSON = """
             {
@@ -194,16 +198,32 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             // 流程名称不能为空
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NAME_REQUIRED);
         }
-        existing.setFlowName(req.flowName().trim());
-        existing.setCategory(normalizeCategory(req.category()));
+        String flowName = req.flowName().trim();
+        String category = normalizeCategory(req.category());
+        String description = req.description() != null ? req.description().trim() : "";
+        OffsetDateTime now = OffsetDateTime.now();
+
+        LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
+                .eq(WfDefinitionEntity::getId, existing.getId())
+                .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
+                .set(WfDefinitionEntity::getFlowName, flowName)
+                .set(WfDefinitionEntity::getCategory, category)
+                .set(WfDefinitionEntity::getDescription, description)
+                .set(WfDefinitionEntity::getCostOrgId, req.costOrgId())
+                .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                .set(WfDefinitionEntity::getUpdatedAt, now);
+        existing.setFlowName(flowName);
+        existing.setCategory(category);
         if (req.icon() != null && !req.icon().isBlank()) {
-            existing.setIcon(req.icon().trim());
+            String icon = req.icon().trim();
+            existing.setIcon(icon);
+            updateWrapper.set(WfDefinitionEntity::getIcon, icon);
         }
-        existing.setDescription(req.description() != null ? req.description().trim() : "");
+        existing.setDescription(description);
         existing.setCostOrgId(req.costOrgId());
         existing.setUpdatedBy(user.username());
-        existing.setUpdatedAt(OffsetDateTime.now());
-        definitionMapper.updateById(existing);
+        existing.setUpdatedAt(now);
+        definitionMapper.update(updateWrapper);
         return existing;
     }
 
@@ -217,13 +237,22 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_REQUIRED);
         }
         validateGraph(req.draftGraph());
+        OffsetDateTime now = OffsetDateTime.now();
+        // 严禁全实体 updateById 回写，防止并发保存草稿将发布态 status 与 current_version 覆写回旧值
+        LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
+                .eq(WfDefinitionEntity::getId, existing.getId())
+                .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
+                .set(WfDefinitionEntity::getDraftGraph, req.draftGraph(), JSONB_TYPE_HANDLER_MAPPING)
+                .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                .set(WfDefinitionEntity::getUpdatedAt, now);
         existing.setDraftGraph(req.draftGraph());
         if (req.draftForm() != null && !req.draftForm().isBlank()) {
             existing.setDraftForm(req.draftForm());
+            updateWrapper.set(WfDefinitionEntity::getDraftForm, req.draftForm(), JSONB_TYPE_HANDLER_MAPPING);
         }
         existing.setUpdatedBy(user.username());
-        existing.setUpdatedAt(OffsetDateTime.now());
-        definitionMapper.updateById(existing);
+        existing.setUpdatedAt(now);
+        definitionMapper.update(updateWrapper);
         return existing;
     }
 
@@ -252,7 +281,15 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         existing.setStatus("PUBLISHED");
         existing.setUpdatedBy(user.username());
         existing.setUpdatedAt(now);
-        definitionMapper.updateById(existing);
+        definitionMapper.update(
+                new LambdaUpdateWrapper<WfDefinitionEntity>()
+                        .eq(WfDefinitionEntity::getId, existing.getId())
+                        .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
+                        .set(WfDefinitionEntity::getCurrentVersion, nextVersion)
+                        .set(WfDefinitionEntity::getStatus, "PUBLISHED")
+                        .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                        .set(WfDefinitionEntity::getUpdatedAt, now)
+        );
         return existing;
     }
 
@@ -270,10 +307,18 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             // 流程尚未发布过任何版本，请先点击发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_PUBLISHED);
         }
+        OffsetDateTime now = OffsetDateTime.now();
         existing.setStatus(target);
         existing.setUpdatedBy(user.username());
-        existing.setUpdatedAt(OffsetDateTime.now());
-        definitionMapper.updateById(existing);
+        existing.setUpdatedAt(now);
+        definitionMapper.update(
+                new LambdaUpdateWrapper<WfDefinitionEntity>()
+                        .eq(WfDefinitionEntity::getId, existing.getId())
+                        .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
+                        .set(WfDefinitionEntity::getStatus, target)
+                        .set(WfDefinitionEntity::getUpdatedBy, user.username())
+                        .set(WfDefinitionEntity::getUpdatedAt, now)
+        );
         return existing;
     }
 
