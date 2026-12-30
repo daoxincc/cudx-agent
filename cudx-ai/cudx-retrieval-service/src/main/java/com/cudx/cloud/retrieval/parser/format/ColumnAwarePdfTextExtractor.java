@@ -116,7 +116,12 @@ final class ColumnAwarePdfTextExtractor {
         return new PageExtraction(reordered, true);
     }
 
-    /** 将文本段按单栏自上而下阅读顺序拼接（用于局部正文区间回退渲染）。 */
+    /**
+     * 将文本段按单栏自上而下阅读顺序拼接（用于局部正文区间回退渲染）。
+     *
+     * @param segments 待拼接的水平文本段列表
+     * @return 按单栏顺序拼接后的纯文本
+     */
     private static String renderSingleColumnSegments(List<TextSegment> segments) {
         if (segments.isEmpty()) {
             return "";
@@ -148,7 +153,13 @@ final class ColumnAwarePdfTextExtractor {
         return out.toString().trim();
     }
 
-    /** 将字符坐标按视觉行聚类，并在明显水平空白处拆分为独立文本段。 */
+    /**
+     * 将字符坐标按视觉行聚类，并在明显水平空白处拆分为独立文本段。
+     *
+     * @param rawPositions 原始字符位置列表
+     * @param pageWidth    页面宽度（pt）
+     * @return 聚类切分后的水平文本段列表
+     */
     private static List<TextSegment> buildHorizontalSegments(List<TextPosition> rawPositions, float pageWidth) {
         List<TextPosition> sorted = new ArrayList<>(rawPositions);
         sorted.sort(Comparator.comparingDouble(TextPosition::getYDirAdj)
@@ -183,7 +194,13 @@ final class ColumnAwarePdfTextExtractor {
         return segments;
     }
 
-    /** 将同一视觉行内的字符按栏间空白切分为一个或多个水平文本段。 */
+    /**
+     * 将同一视觉行内的字符按栏间空白切分为一个或多个水平文本段。
+     *
+     * @param line         按 X 坐标排序的同一视觉行字符列表
+     * @param minGapByPage 按页宽比例计算的最小分栏空白阈值（pt）
+     * @param out          用于收集输出文本段的目标列表
+     */
     private static void appendLineSegments(List<TextPosition> line, float minGapByPage, List<TextSegment> out) {
         StringBuilder sb = new StringBuilder();
         float segStartX = -1f;
@@ -233,7 +250,12 @@ final class ColumnAwarePdfTextExtractor {
         }
     }
 
-    /** 校验并输出已聚类的非空文本段。 */
+    /**
+     * 校验并输出已聚类的非空文本段。
+     *
+     * @param out       目标文本段输出列表
+     * @param candidate 待校验的候选文本段
+     */
     private static void appendSegmentIfValid(List<TextSegment> out, TextSegment candidate) {
         String text = candidate.text().trim();
         if (!text.isEmpty()) {
@@ -242,7 +264,13 @@ final class ColumnAwarePdfTextExtractor {
         }
     }
 
-    /** 在页面中部区间搜索双栏垂直空白沟（Gutter），满足严格双栏条件时返回最佳分割线。 */
+    /**
+     * 在页面中部区间搜索双栏垂直空白沟（Gutter），满足严格双栏条件时返回最佳分割线。
+     *
+     * @param segments  页面水平文本段列表
+     * @param pageWidth 页面宽度（pt）
+     * @return 最佳双栏分割线候选；不符合双栏特征时返回 {@code null}
+     */
     private static GutterCandidate detectTwoColumnGutter(List<TextSegment> segments, float pageWidth) {
         if (segments.size() < RagConstants.PDF_TWO_COLUMN_MIN_LINES_PER_SIDE * 2) {
             return null;
@@ -277,6 +305,10 @@ final class ColumnAwarePdfTextExtractor {
 
     /**
      * 防误判守卫：当左右两侧文本段均非常短小（多为两列键值/参数表）时，拒绝将其当作双栏正文重排。
+     *
+     * @param segments 页面水平文本段列表
+     * @param splitX   候选双栏分割线的 X 坐标（pt）
+     * @return 若疑似紧凑键值表则返回 {@code true}
      */
     private static boolean isLikelyCompactTable(List<TextSegment> segments, float splitX) {
         int colSegCount = 0;
@@ -293,7 +325,13 @@ final class ColumnAwarePdfTextExtractor {
         return (totalChars / (double) colSegCount) < MIN_TWO_COLUMN_AVG_SEGMENT_CHARS;
     }
 
-    /** 评估指定 X 坐标作为双栏分割线的左右段数、跨栏段数与实际沟宽。 */
+    /**
+     * 评估指定 X 坐标作为双栏分割线的左右段数、跨栏段数与实际沟宽。
+     *
+     * @param segments 页面水平文本段列表
+     * @param splitX   待评估的分割线 X 坐标（pt）
+     * @return 该分割线的评估指标结果
+     */
     private static GutterCandidate evaluateSplit(List<TextSegment> segments, float splitX) {
         int left = 0;
         int right = 0;
@@ -316,7 +354,13 @@ final class ColumnAwarePdfTextExtractor {
         return new GutterCandidate(splitX, left, right, cross, gap);
     }
 
-    /** 按「顶部通栏 → 区间双栏（先左后右）→ 底部通栏」顺序重排文本段。 */
+    /**
+     * 按「顶部通栏 → 区间双栏（先左后右）→ 底部通栏」顺序重排文本段。
+     *
+     * @param segments 页面水平文本段列表
+     * @param splitX   双栏中轴分割线 X 坐标（pt）
+     * @return 按真实阅读顺序重排后的页面文本
+     */
     private static String reorderTwoColumnSegments(List<TextSegment> segments, float splitX) {
         List<TextSegment> spanning = new ArrayList<>();
         List<TextSegment> columnSegs = new ArrayList<>();
@@ -340,7 +384,13 @@ final class ColumnAwarePdfTextExtractor {
         return out.toString().trim();
     }
 
-    /** 输出位于指定垂直区间内的左右两栏正文（先左后右）。 */
+    /**
+     * 输出位于指定垂直区间内的左右两栏正文（先左后右）。
+     *
+     * @param columnSegs 全部非通栏文本段列表
+     * @param band       当前双栏垂直区块范围与中轴配置
+     * @param out        输出文本缓冲区
+     */
     private static void appendTwoColumnBand(List<TextSegment> columnSegs, ColumnBand band, StringBuilder out) {
         List<TextSegment> leftCol = new ArrayList<>();
         List<TextSegment> rightCol = new ArrayList<>();
@@ -361,7 +411,12 @@ final class ColumnAwarePdfTextExtractor {
         appendColumnLines(rightCol, out);
     }
 
-    /** 按自上而下顺序输出单栏内文本段，并根据垂直行距保留段落空行。 */
+    /**
+     * 按自上而下顺序输出单栏内文本段，并根据垂直行距保留段落空行。
+     *
+     * @param colSegs 单栏内的文本段列表
+     * @param out     输出文本缓冲区
+     */
     private static void appendColumnLines(List<TextSegment> colSegs, StringBuilder out) {
         if (colSegs.isEmpty()) {
             return;
@@ -379,7 +434,12 @@ final class ColumnAwarePdfTextExtractor {
         }
     }
 
-    /** 向输出缓冲区追加一行文本。 */
+    /**
+     * 向输出缓冲区追加一行文本。
+     *
+     * @param out  输出文本缓冲区
+     * @param text 待追加的单行文本
+     */
     private static void appendLine(StringBuilder out, String text) {
         if (text == null || text.isBlank()) {
             return;

@@ -815,6 +815,12 @@ public class WorkflowControlledActionCoordinator {
      *       严禁重新派发第二次审批；其中尚未完成本地回写的动作节点恢复为 WAITING_ACTION 等待原动作自然闭环；</li>
      *   <li>其余未完成且无在途外部副作用的节点，列入可安全重派清单。</li>
      * </ul>
+     *
+     * @param instanceId      流程实例 ID
+     * @param currentActionId 当前触发恢复的受控动作 ID
+     * @param actionNodeId    当前受控动作所属节点 ID
+     * @param failedAt        当前动作节点失败收敛时间（用于过滤同批次连带取消记录）
+     * @return 并行兄弟节点的分类恢复计划
      */
     private SiblingRecoveryPlan classifyCancelledParallelSiblings(
             UUID instanceId,

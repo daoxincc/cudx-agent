@@ -195,6 +195,11 @@ public final class WorkflowGraphValidator {
 
     /**
      * 校验全量汇聚节点（JOIN ALL）的多个入边源节点之间不存在来自同一条件节点的全局无公共出口配置。
+     *
+     * @param graph        流程图模型
+     * @param startNodeId  起始节点 ID
+     * @param joinNode     全量汇聚节点定义
+     * @param validNodeIds 画布中有效节点 ID 集合
      */
     private static void assertNoMutuallyExclusiveJoinInputs(
             WorkflowGraph graph,
@@ -286,6 +291,10 @@ public final class WorkflowGraphValidator {
 
     /**
      * 校验非并行汇聚（非 JOIN）、非结束（非 END）节点不存在可并发到达的多条入边。
+     *
+     * @param ctx           并发扇入校验上下文
+     * @param targetNode    待校验的目标节点
+     * @param targetDisplay 目标节点展示名（用于报错提示）
      */
     private static void assertNoConcurrentFanInWithoutJoin(
             FanInCheckContext ctx,
@@ -384,6 +393,9 @@ public final class WorkflowGraphValidator {
      * <p>
      * 与 {@link com.cudx.cloud.workflow.engine.executor.ConditionNodeExecutor} 运行时语义对齐：
      * 未配置有效分支的条件节点在运行时会沿全部出边并发透传，不能按互斥分支网关处理。
+     *
+     * @param condNode 条件节点定义
+     * @return 配置了至少一条带非空 id 的有效分支返回 true，否则返回 false
      */
     private static boolean hasConfiguredConditionBranches(WorkflowGraph.WorkflowNode condNode) {
         if (condNode == null) {

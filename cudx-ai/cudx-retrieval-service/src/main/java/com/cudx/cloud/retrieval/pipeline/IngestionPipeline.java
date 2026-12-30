@@ -324,6 +324,10 @@ public class IngestionPipeline {
 
     /**
      * 按解析模式与优先级路由最匹配的文档解析器（优先高精度，未注册时安全回退本地解析器）。
+     *
+     * @param fileType 文件扩展名（小写）
+     * @param mode     目标解析模式
+     * @return 匹配的文档解析器
      */
     private DocumentParser resolveParser(String fileType, ParseMode mode) {
         for (DocumentParser parser : parsers) {
@@ -339,7 +343,12 @@ public class IngestionPipeline {
         return parsers.getFirst();
     }
 
-    /** 按目标切块策略路由匹配的切片器。 */
+    /**
+     * 按目标切块策略路由匹配的切片器。
+     *
+     * @param strategy 目标切块策略
+     * @return 匹配的切片策略实现
+     */
     private ChunkingStrategy resolveChunker(ChunkStrategy strategy) {
         for (ChunkingStrategy chunker : chunkers) {
             if (chunker.supports(strategy)) {
@@ -349,7 +358,12 @@ public class IngestionPipeline {
         return chunkers.getFirst();
     }
 
-    /** 安全序列化切片元数据为 JSON 字符串。 */
+    /**
+     * 安全序列化切片元数据为 JSON 字符串。
+     *
+     * @param metadata 切片元数据映射
+     * @return 序列化后的 JSON 字符串，失败或为空时返回 {@code "{}"}
+     */
     private String serializeMetadata(Map<String, Object> metadata) {
         if (metadata == null || metadata.isEmpty()) {
             return "{}";
@@ -362,7 +376,12 @@ public class IngestionPipeline {
         }
     }
 
-    /** 兜底剥离数据库 UTF-8 文本字段禁用的 NUL（0x00）字节，防止第三方解析器产出的脏字符导致落库失败。 */
+    /**
+     * 兜底剥离数据库 UTF-8 文本字段禁用的 NUL（0x00）字节，防止第三方解析器产出的脏字符导致落库失败。
+     *
+     * @param text 原始待落库文本
+     * @return 剔除 NUL 字符后的安全文本
+     */
     private String sanitizeStorageText(String text) {
         if (text == null || text.isEmpty()) {
             return text != null ? text : "";

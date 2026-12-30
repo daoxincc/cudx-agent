@@ -175,6 +175,11 @@ public class ParallelNodeExecutor implements NodeExecutor {
      *   <li>当源节点产出了非空 {@code matchedBranchId} 时，仅 {@code sourceHandle} 与之完全一致的入边才视为走过，
      *       无句柄入边或其他句柄入边一律返回 {@code false}。</li>
      * </ul>
+     *
+     * @param graph           流程 DAG 图
+     * @param edge            待校验的汇聚入边
+     * @param sourceExecution 入边源节点的本轮最新执行记录
+     * @return 该入边在本轮实际被命中走过返回 true，否则返回 false
      */
     private boolean isIncomingEdgeTraversed(
             WorkflowGraph graph,
@@ -218,6 +223,10 @@ public class ParallelNodeExecutor implements NodeExecutor {
     /**
      * 计算所有入边源节点的共同上游 FORK 集合（各入边上游 FORK 集合的交集），
      * 防止嵌套并行中某条子分支的内层 FORK 污染外层 JOIN 的轮次水位线。
+     *
+     * @param graph           流程 DAG 图
+     * @param requiredSources 汇聚节点所有入边的源节点 ID 集合
+     * @return 共同上游并行分叉（FORK）节点 ID 集合
      */
     private Set<String> findCommonUpstreamForkNodeIds(WorkflowGraph graph, Set<String> requiredSources) {
         if (graph == null || requiredSources == null || requiredSources.isEmpty()) {

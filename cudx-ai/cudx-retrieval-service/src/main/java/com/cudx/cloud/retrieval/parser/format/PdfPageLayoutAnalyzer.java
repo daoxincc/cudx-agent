@@ -272,7 +272,12 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         nonTableVectorOpCount++;
     }
 
-    /** 将一段起止点归类为轴对齐表格线或非轴对齐矢量图元（斜线/折线图）。 */
+    /**
+     * 将一段起止点归类为轴对齐表格线或非轴对齐矢量图元（斜线/折线图）。
+     *
+     * @param start 线段起点坐标（左上角原点坐标系）
+     * @param end   线段终点坐标（左上角原点坐标系）
+     */
     private void recordSegmentCandidate(Point2D.Float start, Point2D.Float end) {
         float dx = Math.abs(end.x - start.x);
         float dy = Math.abs(end.y - start.y);
@@ -287,7 +292,11 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         }
     }
 
-    /** 提交当前绘制路径上的有效线段与矢量统计。 */
+    /**
+     * 提交当前绘制路径上的有效线段与矢量统计。
+     *
+     * @param includeStrokeRects 是否将常规矩形四边作为描边框线纳入提交
+     */
     private void commitPendingLines(boolean includeStrokeRects) {
         for (AxisLine rule : pendingThinRules) {
             addAxisLine(rule);
@@ -339,7 +348,13 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         return toTopOrigin((float) raw.getX(), (float) raw.getY());
     }
 
-    /** 将设备/用户空间坐标转换为左上角原点、Y 向下递增坐标。 */
+    /**
+     * 将设备/用户空间坐标转换为左上角原点、Y 向下递增坐标。
+     *
+     * @param x 用户空间 X 坐标
+     * @param y 用户空间 Y 坐标
+     * @return 转换后的左上角原点坐标系二维点
+     */
     private Point2D.Float toTopOrigin(float x, float y) {
         Point2D transformed = getGraphicsState().getCurrentTransformationMatrix().transformPoint(x, y);
         float normX = (float) transformed.getX() - cropLowerLeftX;

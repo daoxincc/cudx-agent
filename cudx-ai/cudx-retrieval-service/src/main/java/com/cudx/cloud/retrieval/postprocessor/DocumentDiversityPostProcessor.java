@@ -89,7 +89,12 @@ public class DocumentDiversityPostProcessor implements RetrievalPostProcessor {
         );
     }
 
-    /** 解析文档聚合键（无 docId 时退化为 chunkId 以保持独立性）。 */
+    /**
+     * 解析文档聚合键（无 docId 时退化为 chunkId 以保持独立性）。
+     *
+     * @param chunk 候选切片对象
+     * @return 文档级聚合键
+     */
     private String resolveDocKey(ScoredChunk chunk) {
         if (chunk.getDocId() != null && !chunk.getDocId().isBlank()) {
             return chunk.getDocId();

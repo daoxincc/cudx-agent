@@ -229,14 +229,24 @@ public class ModelAdminController {
         return R.ok();
     }
 
-    /** 将请求体转换为供应商保存命令。 */
+    /**
+     * 将请求体转换为供应商保存命令。
+     *
+     * @param req 模型供应商保存请求体
+     * @return 模型供应商保存命令对象
+     */
     private ModelAdminService.SaveProviderCommand toProviderCommand(SaveProviderRequest req) {
         return new ModelAdminService.SaveProviderCommand(
                 req.name(), req.providerType(), req.baseUrl(), req.healthCheckPath(),
                 req.apiKey(), req.timeoutMs(), req.maxRetries());
     }
 
-    /** 将请求体转换为模型保存命令。 */
+    /**
+     * 将请求体转换为模型保存命令。
+     *
+     * @param req 模型定义保存请求体
+     * @return 模型定义保存命令对象
+     */
     private ModelAdminService.SaveModelCommand toModelCommand(SaveModelRequest req) {
         String type = ModelType.parseOrDefault(req.modelType()).name();
         String display = (req.displayName() == null || req.displayName().isBlank()) ? req.modelName() : req.displayName();

@@ -309,7 +309,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return PageResult.of(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
-    /** 将文档实体转换为与前端清单契约一致的字段映射。 */
+    /**
+     * 将文档实体转换为与前端清单契约一致的字段映射。
+     *
+     * @param doc 文档实体
+     * @return 文档行展示字段映射
+     */
     private Map<String, Object> toDocumentRowMap(DocumentFileEntity doc) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", doc.getId());
@@ -613,7 +618,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return parseAndIndexDocument(parseCtx);
     }
 
-    /** 执行结构化摄取管线并流转文档解析状态 {@code PARSING -> READY / FAILED}。 */
+    /**
+     * 执行结构化摄取管线并流转文档解析状态 {@code PARSING -> READY / FAILED}。
+     *
+     * @param p 文档解析与建索上下文
+     * @return 摄取完成后的结果摘要映射
+     */
     private Map<String, Object> parseAndIndexDocument(ParseIndexContext p) {
         int parsingUpdated = docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, p.docId())
@@ -785,7 +795,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return Map.of("items", resultItems, "metrics", pipelineResult.metrics());
     }
 
-    /** 将检索命中的 {@link ScoredChunk} 转换为面向前端与引用系统的展示结构。 */
+    /**
+     * 将检索命中的 {@link ScoredChunk} 转换为面向前端与引用系统的展示结构。
+     *
+     * @param c 命中的候选切片对象
+     * @return 检索结果展示项映射
+     */
     private Map<String, Object> toDebugItemMap(ScoredChunk c) {
         String effective = c.effectiveContent();
         String baseTitle = c.isParentChild() && c.getParentIndex() != null
@@ -820,7 +835,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return item;
     }
 
-    /** 批量加载已授权的知识库实体映射，避免 N+1 查询。 */
+    /**
+     * 批量加载已授权的知识库实体映射，避免 N+1 查询。
+     *
+     * @param kbIds    已授权知识库 ID 列表
+     * @param tenantId 租户标识
+     * @return 知识库 ID 到实体的映射
+     */
     private Map<UUID, KnowledgeBaseEntity> loadAuthorizedKbMap(List<UUID> kbIds, String tenantId) {
         if (kbIds == null || kbIds.isEmpty()) {
             return Map.of();
@@ -835,7 +856,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return map;
     }
 
-    /** 从参与检索的知识库集合中解析精排模型 ID（单库直接取绑定值，多库取首个非空配置）。 */
+    /**
+     * 从参与检索的知识库集合中解析精排模型 ID（单库直接取绑定值，多库取首个非空配置）。
+     *
+     * @param kbIds 参与检索的知识库 ID 列表
+     * @param kbMap 已授权知识库实体映射
+     * @return 生效的精排模型 ID，未配置时返回 {@code null}
+     */
     private UUID resolveRerankModelId(List<UUID> kbIds, Map<UUID, KnowledgeBaseEntity> kbMap) {
         if (kbIds == null || kbMap == null) {
             return null;
@@ -849,7 +876,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return null;
     }
 
-    /** 将知识库列表行中的 JSON 字符串配置列解析为结构化对象以便前端直接消费。 */
+    /**
+     * 将知识库列表行中的 JSON 字符串配置列解析为结构化对象以便前端直接消费。
+     *
+     * @param rawRow 数据库查询返回的知识库原始行映射
+     * @return 配置列已反序列化后的知识库行映射
+     */
     private Map<String, Object> enrichKbRowConfigs(Map<String, Object> rawRow) {
         Map<String, Object> row = new LinkedHashMap<>(rawRow);
         row.put("ingestion_config", parseIngestionConfig(asString(rawRow.get("ingestion_config"))));
@@ -857,7 +889,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return row;
     }
 
-    /** 反序列化知识库摄取配置 JSON，异常或空串时回退安全默认值。 */
+    /**
+     * 反序列化知识库摄取配置 JSON，异常或空串时回退安全默认值。
+     *
+     * @param rawJson 原始摄取配置 JSON 字符串
+     * @return 解析后的知识库摄取配置对象
+     */
     private KbIngestionConfig parseIngestionConfig(String rawJson) {
         if (rawJson == null || rawJson.isBlank() || "{}".equals(rawJson.trim())) {
             return KbIngestionConfig.defaults();
@@ -871,7 +908,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
-    /** 反序列化知识库检索配置 JSON，异常或空串时回退安全默认值。 */
+    /**
+     * 反序列化知识库检索配置 JSON，异常或空串时回退安全默认值。
+     *
+     * @param rawJson 原始检索配置 JSON 字符串
+     * @return 解析后的知识库检索配置对象
+     */
     private KbRetrievalConfig parseRetrievalConfig(String rawJson) {
         if (rawJson == null || rawJson.isBlank() || "{}".equals(rawJson.trim())) {
             return KbRetrievalConfig.defaults();
@@ -885,7 +927,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
-    /** 安全序列化配置对象为 JSON 字符串。 */
+    /**
+     * 安全序列化配置对象为 JSON 字符串。
+     *
+     * @param obj 待序列化配置对象
+     * @return JSON 字符串，序列化失败时降级返回 {@code "{}"}
+     */
     private String serializeJson(Object obj) {
         try {
             return objectMapper.writeValueAsString(obj);
@@ -895,7 +942,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
-    /** 获取当前已认证用户上下文，缺失登录态或租户标识时按 Fail-Closed 策略拒绝访问。 */
+    /**
+     * 获取当前已认证用户上下文，缺失登录态或租户标识时按 Fail-Closed 策略拒绝访问。
+     *
+     * @return 当前已认证用户上下文
+     */
     private UserContext requireUser() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
@@ -905,7 +956,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return ctx;
     }
 
-    /** 校验目标知识库存在、属于当前租户且满足可见性、角色资产白名单与组织数据权限范围（读权限）。 */
+    /**
+     * 校验目标知识库存在、属于当前租户且满足可见性、角色资产白名单与组织数据权限范围（读权限）。
+     *
+     * @param kbId 目标知识库 ID
+     * @param ctx  当前用户上下文
+     * @return 校验通过的知识库实体
+     */
     private KnowledgeBaseEntity requireAccessibleKb(UUID kbId, UserContext ctx) {
         KnowledgeBaseEntity kb = kbMapper.selectById(kbId);
         if (kb == null || !Objects.equals(ctx.tenantId(), kb.getTenantId())) {
@@ -922,7 +979,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return kb;
     }
 
-    /** 校验当前用户对目标知识库具备写/管理权限（先校验可读，再强制落实五级数据权限写边界，防止误删他人共享知识库）。 */
+    /**
+     * 校验当前用户对目标知识库具备写/管理权限（先校验可读，再强制落实五级数据权限写边界，防止误删他人共享知识库）。
+     *
+     * @param kbId 目标知识库 ID
+     * @param ctx  当前用户上下文
+     * @return 具备管理权限的知识库实体
+     */
     private KnowledgeBaseEntity requireManageableKb(UUID kbId, UserContext ctx) {
         KnowledgeBaseEntity kb = requireAccessibleKb(kbId, ctx);
         DataScopeValidator.assertCanAccess(ctx, kb.getOrgId(), kb.getUserId());
@@ -967,7 +1030,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return DataScopeValidator.canAccess(ctx, target.orgId(), target.creatorId());
     }
 
-    /** 拉取租户 KB 类型角色资产白名单（未配置客户端时返回空 Map；调用异常时返回 null 触发 Fail-Closed）。 */
+    /**
+     * 拉取租户 KB 类型角色资产白名单（未配置客户端时返回空 Map；调用异常时返回 null 触发 Fail-Closed）。
+     *
+     * @param tenantId 租户标识
+     * @return 知识库 ID 到允许角色编码列表的映射，拉取失败时返回 {@code null}
+     */
     private Map<String, List<String>> fetchKbGrantMap(String tenantId) {
         AgentAppInternalClient client = agentAppInternalClientProvider != null
                 ? agentAppInternalClientProvider.getIfAvailable()
@@ -985,7 +1053,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
-    /** 校验目标文档存在、属于当前租户且当前用户有权访问其所属知识库或临时会话（读权限）。 */
+    /**
+     * 校验目标文档存在、属于当前租户且当前用户有权访问其所属知识库或临时会话（读权限）。
+     *
+     * @param docId 目标文档 ID
+     * @param ctx   当前用户上下文
+     * @return 校验通过的文档实体
+     */
     private DocumentFileEntity requireAccessibleDoc(UUID docId, UserContext ctx) {
         DocumentFileEntity doc = docMapper.selectById(docId);
         if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
@@ -1001,7 +1075,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return doc;
     }
 
-    /** 校验目标文档存在、属于当前租户且当前用户有权删除/修改其所属知识库文档或本人临时附件（写权限）。 */
+    /**
+     * 校验目标文档存在、属于当前租户且当前用户有权删除/修改其所属知识库文档或本人临时附件（写权限）。
+     *
+     * @param docId 目标文档 ID
+     * @param ctx   当前用户上下文
+     * @return 具备管理权限的文档实体
+     */
     private DocumentFileEntity requireManageableDoc(UUID docId, UserContext ctx) {
         DocumentFileEntity doc = docMapper.selectById(docId);
         if (doc == null || !Objects.equals(ctx.tenantId(), doc.getTenantId())) {
@@ -1017,7 +1097,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return doc;
     }
 
-    /** 计算当前用户在本次检索中真正有权访问的知识库 ID 与文档 ID 集合。 */
+    /**
+     * 计算当前用户在本次检索中真正有权访问的知识库 ID 与文档 ID 集合。
+     *
+     * @param ctx 当前用户上下文
+     * @param req 混合检索查询参数
+     * @return 过滤后的已授权检索范围对象
+     */
     private AuthorizedSearchScope resolveAuthorizedSearchScope(UserContext ctx, HybridSearchQuery req) {
         Set<UUID> authorizedKbSet = new HashSet<>();
         for (Map<String, Object> row : listKnowledgeBases()) {
@@ -1067,22 +1153,42 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
-    /** 规范化切块策略编码。 */
+    /**
+     * 规范化切块策略编码。
+     *
+     * @param strategy 原始切块策略名称
+     * @return 规范化后的切块策略枚举名
+     */
     private String normalizeStrategy(String strategy) {
         return ChunkStrategy.parseOrDefault(strategy).name();
     }
 
-    /** 将浮点得分四舍五入保留 4 位小数。 */
+    /**
+     * 将浮点得分四舍五入保留 4 位小数。
+     *
+     * @param v 原始浮点得分
+     * @return 保留 4 位小数后的得分
+     */
     private double round4(double v) {
         return Math.round(v * 10000.0) / 10000.0;
     }
 
-    /** 安全转换可空对象为字符串。 */
+    /**
+     * 安全转换可空对象为字符串。
+     *
+     * @param val 待转换对象
+     * @return 字符串值，入参为 {@code null} 时返回 {@code null}
+     */
     private String asString(Object val) {
         return val != null ? String.valueOf(val) : null;
     }
 
-    /** 提取小写文件扩展名。 */
+    /**
+     * 提取小写文件扩展名。
+     *
+     * @param fileName 原始文件名
+     * @return 小写文件扩展名（无扩展名时默认返回 {@code "txt"}）
+     */
     private String extractExtension(String fileName) {
         int idx = fileName.lastIndexOf('.');
         if (idx < 0 || idx == fileName.length() - 1) {
@@ -1091,7 +1197,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return fileName.substring(idx + 1).toLowerCase(Locale.ROOT);
     }
 
-    /** 将文档摄取底层异常脱敏为安全的业务可读提示，避免暴露 SQL 语句、表结构或内部组件信息。 */
+    /**
+     * 将文档摄取底层异常脱敏为安全的业务可读提示，避免暴露 SQL 语句、表结构或内部组件信息。
+     *
+     * @param ex 摄取过程中抛出的原始异常
+     * @return 脱敏后的业务可读错误提示
+     */
     private String sanitizeParseErrorMessage(Exception ex) {
         if (ex instanceof BusinessException be && be.getMessage() != null && !be.getMessage().isBlank()) {
             return be.getMessage();
@@ -1109,7 +1220,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         return "文档解析或索引写入失败，请检查文件格式后重试";
     }
 
-    /** 计算文件内容 SHA-256 十六进制摘要。 */
+    /**
+     * 计算文件内容 SHA-256 十六进制摘要。
+     *
+     * @param bytes 文件原始字节数组
+     * @return 小写十六进制 SHA-256 摘要，计算失败时返回空串
+     */
     private String sha256Hex(byte[] bytes) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");

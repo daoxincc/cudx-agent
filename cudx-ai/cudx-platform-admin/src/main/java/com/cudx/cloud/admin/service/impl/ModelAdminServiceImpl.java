@@ -541,6 +541,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 内部写入模型定义记录（避免同类自调用绕过事务/审计代理）。
+     *
+     * @param tenantId 租户标识
+     * @param cmd      模型定义保存命令
+     * @return 新建模型定义的主键 ID
      */
     private UUID insertModelEntity(String tenantId, SaveModelCommand cmd) {
         String type = ModelType.parseOrDefault(cmd.modelType()).name();
@@ -577,6 +581,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 清除当前租户指定用途类型下的所有默认模型标记。
+     *
+     * @param tenantId  租户标识
+     * @param modelType 模型用途类型编码
      */
     private void clearDefaultForType(String tenantId, String modelType) {
         definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
@@ -587,6 +594,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 校验供应商保存请求参数与服务地址安全性。
+     *
+     * @param cmd 模型供应商保存命令
      */
     private void validateProviderCommand(SaveProviderCommand cmd) {
         if (cmd == null || cmd.name() == null || cmd.name().isBlank()) {
@@ -603,6 +612,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 规范化并校验可选自定义健康检查相对路径（防路径穿越与绝对 URL 注入）。
+     *
+     * @param rawPath 原始健康检查路径
+     * @return 规范化后的相对路径，未配置时返回 {@code null}
      */
     private String normalizeHealthCheckPath(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
@@ -619,6 +631,11 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 根据供应商协议类型与可选自定义探活路径构造轻量探活地址。
+     *
+     * @param normalizedBaseUrl 去除末尾斜杠的基础地址
+     * @param providerType      供应商协议类型
+     * @param customHealthPath  可选自定义健康检查路径
+     * @return 完整探活请求 URL
      */
     private String resolveProbeUrl(String normalizedBaseUrl, String providerType, String customHealthPath) {
         String normalizedCustom = normalizeHealthCheckPath(customHealthPath);
@@ -642,6 +659,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 根据供应商协议类型构造远程模型清单查询地址。
+     *
+     * @param normalizedBaseUrl 去除末尾斜杠的基础地址
+     * @param providerType      供应商协议类型
+     * @return 远程模型清单查询 URL
      */
     private String resolveModelsUrl(String normalizedBaseUrl, String providerType) {
         if (ModelProviderType.TEI.name().equalsIgnoreCase(providerType)) {
@@ -653,6 +674,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
     /**
      * 去除 TEI 服务基础地址尾部冗余的 {@code /rerank}、{@code /v1/rerank} 或 {@code /embed} 路径，
      * 便于拼接 {@code /health} 与 {@code /info}。
+     *
+     * @param normalizedBaseUrl 去除末尾斜杠的基础地址
+     * @return 去除端点后缀后的服务根地址
      */
     private String stripTeiEndpointSuffix(String normalizedBaseUrl) {
         for (String suffix : List.of("/v1/rerank", "/rerank", "/embed")) {
@@ -665,6 +689,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 查询当前租户下的指定供应商，不存在则抛出 404 异常。
+     *
+     * @param providerId 供应商主键 ID
+     * @param tenantId   租户标识
+     * @return 校验存在的模型供应商实体
      */
     private ModelProviderEntity requireProvider(UUID providerId, String tenantId) {
         ModelProviderEntity entity = providerMapper.selectOne(new LambdaQueryWrapper<ModelProviderEntity>()
@@ -679,6 +707,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 查询当前租户下的指定模型定义，不存在则抛出 404 异常。
+     *
+     * @param modelId  模型定义主键 ID
+     * @param tenantId 租户标识
+     * @return 校验存在的模型定义实体
      */
     private ModelDefinitionEntity requireModel(UUID modelId, String tenantId) {
         ModelDefinitionEntity entity = definitionMapper.selectOne(new LambdaQueryWrapper<ModelDefinitionEntity>()
@@ -693,6 +725,11 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 解析远程供应商返回的模型清单，兼容 OpenAI {@code data[]}、Ollama {@code models[]} 与 TEI {@code /info} 结构。
+     *
+     * @param providerType  供应商协议类型
+     * @param response      远程接口返回的 JSON 映射
+     * @param existingNames 当前供应商下已入库的模型名称集合
+     * @return 按模型名称去重后的远程模型项映射
      */
     private Map<String, RemoteModelItem> parseRemoteModels(
             String providerType,
@@ -760,6 +797,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 根据模型名称启发式判断是否支持深度思考推理模式。
+     *
+     * @param lowerName 小写规范化后的模型名称
+     * @return 支持深度思考返回 {@code true}
      */
     private boolean detectThinkingSupport(String lowerName) {
         return lowerName.contains("reasoner")
@@ -773,6 +813,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 从 TEI 服务的 {@code /info} 元信息中识别模型用途类型（支持 {@code EMBEDDING} 与 {@code RERANK}）。
+     *
+     * @param info      TEI {@code /info} 响应体映射
+     * @param modelName 模型名称
+     * @return 识别出的模型用途类型编码
      */
     private String resolveTeiModelType(Map<String, Object> info, String modelName) {
         if (info.get("model_type") instanceof Map<?, ?> typeMap) {
@@ -792,6 +836,10 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 根据模型名称与 Ollama 能力列表推断模型用途类型（CHAT / EMBEDDING / RERANK）。
+     *
+     * @param lowerName    小写规范化后的模型名称
+     * @param capabilities 模型声明的能力标识列表
+     * @return 推断出的模型用途类型编码
      */
     private String detectModelType(String lowerName, List<String> capabilities) {
         if ((capabilities.contains("embedding") && !capabilities.contains("completion"))
@@ -806,6 +854,8 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 获取当前已认证用户的租户标识，缺失登录上下文时按 Fail-Closed 策略拒绝。
+     *
+     * @return 当前用户的租户标识
      */
     private String requireTenantId() {
         return UserContextHolder.requireTenantId();
@@ -813,6 +863,9 @@ public class ModelAdminServiceImpl implements ModelAdminService {
 
     /**
      * 将数据库查询行映射为运行期模型配置对象（透明解密存储的 API Key，并在扩展参数中携带单价与超时）。
+     *
+     * @param row 模型与供应商关联查询结果行
+     * @return 运行期完整模型配置
      */
     private ModelRuntimeConfig toRuntimeConfig(Map<String, Object> row) {
         UUID id = toUuid(row.get("id"));
@@ -859,32 +912,64 @@ public class ModelAdminServiceImpl implements ModelAdminService {
         );
     }
 
-    /** 规范化可选正整数配置（空或非正数统一置为 null，表示沿用调用场景默认值）。 */
+    /**
+     * 规范化可选正整数配置（空或非正数统一置为 null，表示沿用调用场景默认值）。
+     *
+     * @param val 原始整数配置值
+     * @return 正整数或 {@code null}
+     */
     private Integer normalizeOptionalPositive(Integer val) {
         return (val != null && val > 0) ? val : null;
     }
 
-    /** 规范化正整数配置。 */
+    /**
+     * 规范化正整数配置。
+     *
+     * @param val      原始整数配置值
+     * @param fallback 无效时的默认正整数值
+     * @return 规范化后的正整数
+     */
     private int normalizePositive(Integer val, int fallback) {
         return (val != null && val > 0) ? val : fallback;
     }
 
-    /** 规范化非负整数配置。 */
+    /**
+     * 规范化非负整数配置。
+     *
+     * @param val      原始整数配置值
+     * @param fallback 无效时的默认非负整数值
+     * @return 规范化后的非负整数
+     */
     private int normalizeNonNegative(Integer val, int fallback) {
         return (val != null && val >= 0) ? val : fallback;
     }
 
-    /** 规范化非负单价。 */
+    /**
+     * 规范化非负单价。
+     *
+     * @param val 原始单价数值
+     * @return 非负高精度单价，为空或为负时返回 {@link BigDecimal#ZERO}
+     */
     private BigDecimal normalizePrice(BigDecimal val) {
         return (val != null && val.compareTo(BigDecimal.ZERO) >= 0) ? val : BigDecimal.ZERO;
     }
 
-    /** 规范化币种编码。 */
+    /**
+     * 规范化币种编码。
+     *
+     * @param currency 原始币种编码
+     * @return 大写规范化后的币种编码，为空时默认返回 {@code CNY}
+     */
     private String normalizeCurrency(String currency) {
         return (currency == null || currency.isBlank()) ? "CNY" : currency.trim().toUpperCase();
     }
 
-    /** 将数据库对象安全转换为 {@link UUID}。 */
+    /**
+     * 将数据库对象安全转换为 {@link UUID}。
+     *
+     * @param value 数据库原始字段值
+     * @return 转换后的 UUID，输入为空时返回 {@code null}
+     */
     private UUID toUuid(Object value) {
         if (value == null) {
             return null;

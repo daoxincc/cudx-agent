@@ -328,6 +328,9 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
 
     /**
      * 内部会话撤销逻辑（不触发 LOGOUT 审计上报，供登出与切换组织复用）。
+     *
+     * @param accessToken  访问令牌（可为空）
+     * @param refreshToken 刷新令牌（可为空）
      */
     private void revokeSessionTokens(String accessToken, String refreshToken) {
         if (accessToken != null && !accessToken.isBlank()) {
@@ -363,6 +366,9 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
 
     /**
      * 从当前请求上下文或 Access Token 解析主动登出的操作人信息。
+     *
+     * @param accessToken 访问令牌（可为空）
+     * @return 登录审计载荷，无法解析操作人时返回 {@code null}
      */
     private LoginAuditPayload extractLogoutAuditPayload(String accessToken) {
         UserContext ctx = UserContextHolder.get();
@@ -405,6 +411,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
 
     /**
      * 异步上报登录/登出/切换组织审计日志，异常仅记录警告日志绝不阻断认证流程。
+     *
+     * @param payload 登录审计事件载荷
      */
     private void reportLoginEvent(LoginAuditPayload payload) {
         if (auditReporter == null || payload == null) {

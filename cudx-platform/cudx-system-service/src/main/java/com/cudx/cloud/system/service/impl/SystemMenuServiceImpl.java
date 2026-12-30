@@ -403,6 +403,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
      * @param rows                     待组装的权限实体列表
      * @param includeButtonsAsChildren 是否将按钮节点作为子节点挂入树中
      * @param buttonsByParent          按父菜单编码分组的按钮权限编码映射
+     * @param localizeLabel            是否按当前语言环境解析多语言展示名称
      * @return 菜单树根节点列表
      */
     private List<MenuTreeNode> buildTree(
@@ -437,6 +438,12 @@ public class SystemMenuServiceImpl implements SystemMenuService {
 
     /**
      * 递归将单个权限实体转换为菜单树节点。
+     *
+     * @param row              当前权限实体
+     * @param childrenByParent 按父权限编码分组的子节点映射
+     * @param buttonsByParent  按父菜单编码分组的按钮权限编码映射
+     * @param localizeLabel    是否按当前语言环境解析多语言展示名称
+     * @return 转换后的菜单树节点
      */
     private MenuTreeNode toTreeNode(
             SysPermissionEntity row,

@@ -382,6 +382,8 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
 
     /**
      * 发布版本前的严格图结构校验：委托 {@link WorkflowGraphValidator} 作为唯一真相源。
+     *
+     * @param graphJson 待发布的流程画布 JSON 字符串
      */
     private void validateGraphForPublish(String graphJson) {
         WorkflowGraph graph = validateGraph(graphJson);

@@ -167,7 +167,17 @@ public class StructureAwareChunkingStrategy implements ChunkingStrategy {
         );
     }
 
-    /** 将累积正文按语义递归落片并记录章节与页码元数据。 */
+    /**
+     * 将累积正文按语义递归落片并记录章节与页码元数据。
+     *
+     * @param drafts       切片草稿输出列表
+     * @param raw          缓冲区累积的原始正文
+     * @param headingPath  当前章节标题路径
+     * @param pageNo       当前页码（可为空）
+     * @param safeSize     安全切片大小上限
+     * @param safeOverlap  安全切片重叠长度
+     * @param markdownMode 是否处于 Markdown 切片模式
+     */
     private void flushBuffer(List<ChunkDraft> drafts, String raw, List<String> headingPath, Integer pageNo,
                              int safeSize, int safeOverlap, boolean markdownMode) {
         String trimmed = raw.trim();
@@ -183,7 +193,14 @@ public class StructureAwareChunkingStrategy implements ChunkingStrategy {
         }
     }
 
-    /** Markdown 模式下保留历史兼容的标题面包屑前缀展示风格。 */
+    /**
+     * Markdown 模式下保留历史兼容的标题面包屑前缀展示风格。
+     *
+     * @param body         切片正文内容
+     * @param headingPath  当前章节标题路径
+     * @param markdownMode 是否处于 Markdown 切片模式
+     * @return 装饰后的切片展示文本
+     */
     private String decorateMarkdownPrefix(String body, List<String> headingPath, boolean markdownMode) {
         if (!markdownMode || headingPath == null || headingPath.isEmpty()) {
             return body;
@@ -192,7 +209,16 @@ public class StructureAwareChunkingStrategy implements ChunkingStrategy {
         return "【" + breadcrumb + "】\n" + body;
     }
 
-    /** 构造标准切片草稿并填充结构化元数据。 */
+    /**
+     * 构造标准切片草稿并填充结构化元数据。
+     *
+     * @param index       切片顺序索引
+     * @param content     切片文本内容
+     * @param headingPath 章节标题路径
+     * @param pageNo      来源页码（可为空）
+     * @param blockType   语义块类型
+     * @return 构造完成的标准切片草稿
+     */
     private ChunkDraft buildDraft(int index, String content, List<String> headingPath, Integer pageNo, BlockType blockType) {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("chunkMode", ChunkType.STANDARD.name());
@@ -210,7 +236,12 @@ public class StructureAwareChunkingStrategy implements ChunkingStrategy {
         );
     }
 
-    /** 向段落缓冲区追加文本。 */
+    /**
+     * 向段落缓冲区追加文本。
+     *
+     * @param buffer 段落文本缓冲区
+     * @param text   待追加的文本片段
+     */
     private void appendToBuffer(StringBuilder buffer, String text) {
         if (!buffer.isEmpty()) {
             buffer.append("\n\n");

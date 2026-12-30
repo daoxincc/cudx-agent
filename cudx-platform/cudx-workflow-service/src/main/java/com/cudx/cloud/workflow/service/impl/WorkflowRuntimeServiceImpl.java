@@ -419,6 +419,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
     /**
      * 判断流程是否必须受发布门禁管控：包含受控外部写动作审批节点或 {@code flowCode} 以 {@code pilot_} 开头。
+     *
+     * @param def   流程定义实体
+     * @param graph 流程 DAG 图
+     * @return 必须受发布门禁管控返回 true，否则返回 false
      */
     private boolean requiresReleaseGate(WfDefinitionEntity def, WorkflowGraph graph) {
         if (graph != null && graph.nodes() != null) {
@@ -646,6 +650,11 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
     /**
      * 幂等重试命中已落库实例时，基于该实例冻结的版本快照校验参数摘要与访问权限，不依赖当前定义启停状态或新版表单。
+     *
+     * @param existing         已存在的同 requestId 流程实例
+     * @param req              当前发起流程请求
+     * @param normalizedBizKey 规范化后的业务主键
+     * @return 校验通过的原流程实例
      */
     private WfInstanceEntity verifyAndReturnExistingStartRequest(
             WfInstanceEntity existing,
@@ -1036,6 +1045,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
      *       一律禁止直接重试，须先完成或补做本地回写；</li>
      *   <li>对于其他分支已 CONFIRMED + WRITEBACK_DONE 的受控动作，不再阻断重试，由精准增量恢复保留其已生效结果。</li>
      * </ul>
+     *
+     * @param instanceId            流程实例 ID
+     * @param failedNodeExecutionId 待重试的失败节点执行记录 ID
+     * @return 已加行锁的同实例受控动作列表
      */
     private List<WfControlledActionEntity> assertControlledActionsSafeForRetry(
             UUID instanceId,
@@ -1087,6 +1100,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
      *   <li>合并失败瞬间仍停留在引擎队列中、尚未出队建档的兄弟节点（来自失败节点 {@code output_data.pendingQueueNodeIds}），
      *       确保未启动的并行分支不被遗漏。</li>
      * </ol>
+     *
+     * @param input 增量重试恢复上下文输入
+     * @return 待重新推进的节点 ID 列表
      */
     private List<String> buildIncrementalRetryNodeIds(RetryRecoveryInput input) {
         WfInstanceEntity instance = input.instance();
@@ -1380,6 +1396,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
     /**
      * 校验当前用户是否有权查看指定流程实例详情（放行发起人、管理员、任务经办人、抄送人及数据权限覆盖范围内的成员）。
+     *
+     * @param user     当前登录用户上下文
+     * @param instance 流程实例实体
+     * @param tasks    流程实例下的审批任务列表
      */
     private void assertCanViewInstance(UserContext user, WfInstanceEntity instance, List<WfTaskEntity> tasks) {
         if (user == null || !user.isAuthenticated()) {

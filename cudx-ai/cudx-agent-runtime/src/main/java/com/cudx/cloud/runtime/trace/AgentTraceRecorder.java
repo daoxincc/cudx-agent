@@ -463,7 +463,13 @@ public class AgentTraceRecorder {
         runMapper.update(uw);
     }
 
-    /** 解析 Span 有效父节点：模型推理期内触发的检索/工具/审批自动挂载至当前活跃 LLM_CALL。 */
+    /**
+     * 解析 Span 有效父节点：模型推理期内触发的检索/工具/审批自动挂载至当前活跃 LLM_CALL。
+     *
+     * @param cmd Span 记录命令
+     * @param acc 当前活跃 Run 的内存聚合计数器
+     * @return 有效父 Span ID；根节点或无活跃 Run 时返回 {@code null}
+     */
     private static String resolveEffectiveParent(RecordSpanCommand cmd, RunAccumulator acc) {
         if (cmd.parentSpanId() != null && !cmd.parentSpanId().isBlank()) {
             return cmd.parentSpanId();
@@ -480,7 +486,13 @@ public class AgentTraceRecorder {
         return acc.rootSpanId;
     }
 
-    /** 解析 Span ID：LLM_CALL 若未显式传入且存在预分配 ID，则自动复用以保持父子关联一致。 */
+    /**
+     * 解析 Span ID：LLM_CALL 若未显式传入且存在预分配 ID，则自动复用以保持父子关联一致。
+     *
+     * @param cmd Span 记录命令
+     * @param acc 当前活跃 Run 的内存聚合计数器
+     * @return 最终生效的 Span ID
+     */
     private static String resolveSpanId(RecordSpanCommand cmd, RunAccumulator acc) {
         if (cmd.spanId() != null && !cmd.spanId().isBlank()) {
             return cmd.spanId();
@@ -494,7 +506,12 @@ public class AgentTraceRecorder {
         return UuidV7Util.nextIdString();
     }
 
-    /** 判断该 Span 类型是否可能在模型推理过程中通过工具调用嵌套触发。 */
+    /**
+     * 判断该 Span 类型是否可能在模型推理过程中通过工具调用嵌套触发。
+     *
+     * @param type Span 类型
+     * @return 若可嵌套在 LLM 调用下则返回 {@code true}
+     */
     private static boolean isLlmNestedSpanType(TraceSpanType type) {
         return type == TraceSpanType.RAG_RETRIEVAL
                 || type == TraceSpanType.TOOL_CALL

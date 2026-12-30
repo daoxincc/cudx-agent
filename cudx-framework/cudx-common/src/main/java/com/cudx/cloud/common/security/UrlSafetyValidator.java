@@ -461,6 +461,11 @@ public final class UrlSafetyValidator {
 
     /**
      * 检查字节数组 {@code [from, to)} 区间是否全为 0。
+     *
+     * @param bytes 待检查字节数组
+     * @param from  起始下标（包含）
+     * @param to    结束下标（不包含）
+     * @return 区间内全部字节均为 0 返回 {@code true}
      */
     private static boolean isZeroRange(byte[] bytes, int from, int to) {
         for (int i = from; i < to; i++) {

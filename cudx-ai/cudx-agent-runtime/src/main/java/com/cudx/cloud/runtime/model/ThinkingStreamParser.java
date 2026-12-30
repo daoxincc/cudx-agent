@@ -153,6 +153,8 @@ public class ThinkingStreamParser {
 
     /**
      * 输出正文片段，并在刚退出思考块时自动去除前导换行。
+     *
+     * @param text 待输出的正文片段
      */
     private void emitAnswer(String text) {
         String out = text;

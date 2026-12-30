@@ -201,7 +201,13 @@ public class MemoryServiceImpl implements MemoryService {
         }));
     }
 
-    /** 计算单条记忆与当前问句的相关性综合得分（偏好类记忆具备基础保底分）。 */
+    /**
+     * 计算单条记忆与当前问句的相关性综合得分（偏好类记忆具备基础保底分）。
+     *
+     * @param m               长期记忆实体
+     * @param normalizedQuery 小写规范化后的当前问句
+     * @return 综合相关性得分
+     */
     private double scoreMemory(LongTermMemoryEntity m, String normalizedQuery) {
         double base = (m.getImportance() != null ? m.getImportance() : 0.5) * 0.6;
         if (MemoryCategory.PROFILE.name().equalsIgnoreCase(m.getCategory())) {
@@ -221,7 +227,13 @@ public class MemoryServiceImpl implements MemoryService {
         return base;
     }
 
-    /** 校验指定记忆归属当前登录用户与租户。 */
+    /**
+     * 校验指定记忆归属当前登录用户与租户。
+     *
+     * @param memoryId 长期记忆主键
+     * @param ctx      当前登录用户上下文
+     * @return 校验通过的长期记忆实体
+     */
     private LongTermMemoryEntity requireOwnedMemory(UUID memoryId, UserContext ctx) {
         LongTermMemoryEntity entity = memoryMapper.selectById(memoryId);
         if (entity == null
@@ -234,7 +246,11 @@ public class MemoryServiceImpl implements MemoryService {
         return entity;
     }
 
-    /** 获取当前已认证用户上下文。 */
+    /**
+     * 获取当前已认证用户上下文。
+     *
+     * @return 已认证且包含租户标识的用户上下文
+     */
     private UserContext requireUser() {
         UserContext ctx = UserContextHolder.get();
         if (ctx == null || !ctx.isAuthenticated() || ctx.tenantId() == null || ctx.tenantId().isBlank()) {
@@ -244,7 +260,12 @@ public class MemoryServiceImpl implements MemoryService {
         return ctx;
     }
 
-    /** 规范化记忆类别。 */
+    /**
+     * 规范化记忆类别。
+     *
+     * @param category 原始类别名称
+     * @return 规范化后的记忆类别编码
+     */
     private String normalizeCategory(String category) {
         if (MemoryCategory.PROFILE.name().equalsIgnoreCase(category)) {
             return MemoryCategory.PROFILE.name();
@@ -255,7 +276,12 @@ public class MemoryServiceImpl implements MemoryService {
         return MemoryCategory.FACT.name();
     }
 
-    /** 规范化重要度区间至 [0.1, 1.0]。 */
+    /**
+     * 规范化重要度区间至 [0.1, 1.0]。
+     *
+     * @param importance 原始重要度分值
+     * @return 约束在有效区间内的重要度分值
+     */
     private float normalizeImportance(Float importance) {
         if (importance == null) {
             return 0.7f;

@@ -173,7 +173,12 @@ public final class LlmExecutionSupport {
         return versionNo > 0 ? promptCode.trim() + ":v" + versionNo : promptCode.trim();
     }
 
-    /** 安全将对象转为非负 BigDecimal。 */
+    /**
+     * 安全将对象转为非负 BigDecimal。
+     *
+     * @param val 原始配置值
+     * @return 非负高精度数值，无效或为负时返回 {@link BigDecimal#ZERO}
+     */
     private static BigDecimal toDecimal(Object val) {
         if (val == null) {
             return BigDecimal.ZERO;

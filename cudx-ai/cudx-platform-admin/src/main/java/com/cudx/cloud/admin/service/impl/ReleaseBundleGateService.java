@@ -666,6 +666,11 @@ public class ReleaseBundleGateService {
     /**
      * 读取候选包绑定工作流版本的 AI 节点契约，全量校验流程内所有 {@code AI_AGENT} 节点与发布包冻结 Agent 的一致性，
      * 并按匹配节点分别展开评测用例（透传服务端权威 {@code managed} 来源标记）；工作流契约查询失败时按 fail-closed 阻断评测。
+     *
+     * @param bundle            候选发布包实体
+     * @param frozenAgentConfig 冻结 Agent 运行期配置
+     * @param cases             已定权来源的评测用例列表
+     * @return 按工作流 AI 节点契约展开对齐后的评测用例列表
      */
     private List<ResolvedEvalCase> applyWorkflowNodeContractsFailClosed(
             ReleaseCandidateBundleEntity bundle,
@@ -1095,6 +1100,8 @@ public class ReleaseBundleGateService {
     /**
      * 结构化解析评测明细 JSONB，强校验每条记录均来自服务端真实评测执行器且门禁规则版本匹配当前基线
      * （避免字符串子串匹配受 PostgreSQL JSONB 空格格式化影响，或被模型输出文本伪造绕过）。
+     *
+     * @param passedEval 已通过的评测执行记录实体
      */
     private void verifyEvalRecordAuthenticityAndGateVersion(EvalRunEntity passedEval) {
         if (passedEval.getDetailJson() == null || passedEval.getDetailJson().isBlank()) {

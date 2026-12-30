@@ -225,6 +225,10 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     /**
      * 按令牌类型查询 Redis 索引键。
+     *
+     * @param hash      令牌 SHA-256 摘要
+     * @param tokenType 令牌类型（可为空）
+     * @return 命中的授权 ID，未命中返回 {@code null}
      */
     private String lookupRedisTokenIndex(String hash, OAuth2TokenType tokenType) {
         if (tokenType == null) {
@@ -241,6 +245,10 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     /**
      * 按令牌类型查询本地降级索引表。
+     *
+     * @param hash      令牌 SHA-256 摘要
+     * @param tokenType 令牌类型（可为空）
+     * @return 命中的授权 ID，未命中返回 {@code null}
      */
     private String lookupLocalTokenIndex(String hash, OAuth2TokenType tokenType) {
         if (tokenType == null) {
@@ -257,6 +265,9 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     /**
      * 根据令牌类型解析对应的索引前缀。
+     *
+     * @param tokenType OAuth2 令牌类型
+     * @return 对应的索引键前缀
      */
     private String resolveIndexPrefix(OAuth2TokenType tokenType) {
         if (OAuth2ParameterNames.STATE.equals(tokenType.getValue())) {
@@ -276,6 +287,9 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     /**
      * 将授权记录及其令牌索引写入有界本地降级存储。
+     *
+     * @param authorization OAuth2 授权对象
+     * @param ttl           授权记录有效时长
      */
     private void saveToLocalFallback(OAuth2Authorization authorization, Duration ttl) {
         Instant now = Instant.now();
@@ -314,6 +328,8 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     /**
      * 从本地降级存储移除指定授权记录及其索引。
+     *
+     * @param authorization 待移除的 OAuth2 授权对象
      */
     private void removeFromLocalFallback(OAuth2Authorization authorization) {
         localAuthById.remove(authorization.getId());

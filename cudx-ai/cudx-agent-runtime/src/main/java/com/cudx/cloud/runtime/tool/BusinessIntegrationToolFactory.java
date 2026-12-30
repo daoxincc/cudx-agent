@@ -216,7 +216,13 @@ public class BusinessIntegrationToolFactory {
         return new ToolBuildResult(callbacks, authorized);
     }
 
-    /** 为单个外部业务接口构建 Spring AI ToolCallback（捕获并透传调用方用户上下文）。 */
+    /**
+     * 为单个外部业务接口构建 Spring AI ToolCallback（捕获并透传调用方用户上下文）。
+     *
+     * @param ep  外部业务接口摘要
+     * @param ctx 动态业务工具构建上下文
+     * @return 构建完成的工具回调实例
+     */
     private ToolCallback createToolCallback(IntegrationEndpointSummary ep, ToolBuildContext ctx) {
         String toolName = toSafeToolName(ep.endpointCode());
         String description = buildToolDescription(ep);
@@ -245,7 +251,15 @@ public class BusinessIntegrationToolFactory {
         };
     }
 
-    /** 执行业务接口代理调用并完成思考链通知与审计上报。 */
+    /**
+     * 执行业务接口代理调用并完成思考链通知与审计上报。
+     *
+     * @param ep        外部业务接口摘要
+     * @param toolName  清洗后的工具名称
+     * @param toolInput 大模型传入的 JSON 工具入参
+     * @param ctx       动态业务工具构建上下文
+     * @return 格式化后的工具执行结果文本
+     */
     private String executeEndpointTool(IntegrationEndpointSummary ep,
                                        String toolName,
                                        String toolInput,
@@ -385,7 +399,13 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
-    /** 评测沙箱严格参数校验：拒绝无效 JSON 与缺失工具声明的必填参数。 */
+    /**
+     * 评测沙箱严格参数校验：拒绝无效 JSON 与缺失工具声明的必填参数。
+     *
+     * @param ep        外部业务接口摘要
+     * @param toolInput 大模型传入的原始工具入参
+     * @return 校验结果（包含是否合法、解析后的参数映射及错误信息）
+     */
     private DryRunValidationResult validateDryRunToolInput(IntegrationEndpointSummary ep, String toolInput) {
         Map<String, Object> parsed;
         if (toolInput == null || toolInput.isBlank()) {
@@ -416,7 +436,13 @@ public class BusinessIntegrationToolFactory {
         return new DryRunValidationResult(true, parsed, null);
     }
 
-    /** 构造评测沙箱模拟参数校验失败返回载荷。 */
+    /**
+     * 构造评测沙箱模拟参数校验失败返回载荷。
+     *
+     * @param ep           外部业务接口摘要
+     * @param errorMessage 校验失败原因
+     * @return JSON 格式的校验失败响应文本
+     */
     private String serializeSimulatedValidationError(IntegrationEndpointSummary ep, String errorMessage) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("simulated", true);
@@ -432,7 +458,13 @@ public class BusinessIntegrationToolFactory {
 
     private record DryRunValidationResult(boolean valid, Map<String, Object> parsedParams, String errorMessage) {}
 
-    /** 构造评测沙箱模拟工具返回载荷（不包含真实外部调用）。 */
+    /**
+     * 构造评测沙箱模拟工具返回载荷（不包含真实外部调用）。
+     *
+     * @param ep     外部业务接口摘要
+     * @param params 已校验的工具入参映射
+     * @return JSON 格式的模拟执行响应文本
+     */
     private String serializeSimulatedToolOutput(IntegrationEndpointSummary ep, Map<String, Object> params) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("simulated", true);
@@ -464,7 +496,11 @@ public class BusinessIntegrationToolFactory {
             String errorMessage
     ) {}
 
-    /** 记录工具调用层级化 Span。 */
+    /**
+     * 记录工具调用层级化 Span。
+     *
+     * @param cmd 工具 Span 记录命令
+     */
     private void recordToolSpan(ToolSpanCommand cmd) {
         UserContext user = UserContextHolder.get();
         UUID orgId = user != null ? user.activeOrgUuid() : null;
@@ -485,7 +521,14 @@ public class BusinessIntegrationToolFactory {
         ));
     }
 
-    /** 记录高危工具 HITL 人工审批 Span。 */
+    /**
+     * 记录高危工具 HITL 人工审批 Span。
+     *
+     * @param ctx    动态业务工具构建上下文
+     * @param ep     外部业务接口摘要
+     * @param params 工具调用入参映射
+     * @param meta   人工审批轨迹元数据
+     */
     private void recordHitlSpan(ToolBuildContext ctx, IntegrationEndpointSummary ep,
                                 Map<String, Object> params, ToolExecutionGuard.HitlTraceMeta meta) {
         UserContext user = UserContextHolder.get();
@@ -524,7 +567,11 @@ public class BusinessIntegrationToolFactory {
             String errorMessage
     ) {}
 
-    /** 上报工具调用审计事件至审计中心。 */
+    /**
+     * 上报工具调用审计事件至审计中心。
+     *
+     * @param cmd 业务工具调用审计上报参数
+     */
     private void reportToolAudit(ToolAuditCommand cmd) {
         ToolBuildContext ctx = cmd.ctx();
         IntegrationEndpointSummary ep = cmd.ep();
@@ -589,7 +636,12 @@ public class BusinessIntegrationToolFactory {
         return granted.stream().anyMatch(userRoles::contains);
     }
 
-    /** 拉取租户启用中的外部接口列表（失败降级返回空列表并记录告警）。 */
+    /**
+     * 拉取租户启用中的外部接口列表（失败降级返回空列表并记录告警）。
+     *
+     * @param tenantId 租户标识
+     * @return 已启用的外部接口摘要列表
+     */
     private List<IntegrationEndpointSummary> fetchEnabledEndpoints(String tenantId) {
         try {
             R<List<IntegrationEndpointSummary>> resp = integrationClient.listEnabledEndpoints(tenantId);
@@ -600,7 +652,12 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
-    /** 拉取租户 TOOL 类型角色授权映射（查询失败返回 {@code null} 触发 Fail-Closed 拦截）。 */
+    /**
+     * 拉取租户 TOOL 类型角色授权映射（查询失败返回 {@code null} 触发 Fail-Closed 拦截）。
+     *
+     * @param tenantId 租户标识
+     * @return 工具标识到允许角色集合的映射；查询异常时返回 {@code null}
+     */
     private Map<String, List<String>> fetchToolGrantMap(String tenantId) {
         try {
             R<Map<String, List<String>>> resp = agentAppInternalClient.listAssetGrantMap(AssetType.TOOL.name(), tenantId);
@@ -626,7 +683,12 @@ public class BusinessIntegrationToolFactory {
         return full.length() > 60 ? full.substring(0, 60) : full;
     }
 
-    /** 构造面向大模型的业务工具语义描述（不泄露任何底层基础设施名称）。 */
+    /**
+     * 构造面向大模型的业务工具语义描述（不泄露任何底层基础设施名称）。
+     *
+     * @param ep 外部业务接口摘要
+     * @return 工具语义描述文本
+     */
     private String buildToolDescription(IntegrationEndpointSummary ep) {
         StringBuilder sb = new StringBuilder();
         sb.append("[").append(ep.systemName()).append("] ").append(ep.endpointName());
@@ -639,7 +701,12 @@ public class BusinessIntegrationToolFactory {
         return sb.toString();
     }
 
-    /** 根据接口模板参数名称自动生成标准 JSON Schema。 */
+    /**
+     * 根据接口模板参数名称自动生成标准 JSON Schema。
+     *
+     * @param paramNames 接口参数名列表
+     * @return JSON Schema 字符串
+     */
     private String buildInputSchemaJson(List<String> paramNames) {
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -665,7 +732,12 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
-    /** 解析大模型传入的 JSON 字符串参数。 */
+    /**
+     * 解析大模型传入的 JSON 字符串参数。
+     *
+     * @param toolInput 原始 JSON 参数文本
+     * @return 解析后的键值参数映射，解析失败或为空时返回空映射
+     */
     private Map<String, Object> parseToolInput(String toolInput) {
         if (toolInput == null || toolInput.isBlank()) {
             return Map.of();
@@ -679,7 +751,13 @@ public class BusinessIntegrationToolFactory {
         }
     }
 
-    /** 格式化外部业务接口返回结果为便于大模型理解的文本。 */
+    /**
+     * 格式化外部业务接口返回结果为便于大模型理解的文本。
+     *
+     * @param ep   外部业务接口摘要
+     * @param data 外部接口调用响应
+     * @return 格式化且长度受控的结果文本
+     */
     private String formatInvokeResult(IntegrationEndpointSummary ep, IntegrationInvokeResponse data) {
         if (data == null) {
             return "业务接口「" + ep.endpointName() + "」未返回有效响应。";
@@ -700,7 +778,12 @@ public class BusinessIntegrationToolFactory {
         return raw.isEmpty() ? "调用成功（无返回正文）" : truncate(raw, MAX_RESULT_CHARS);
     }
 
-    /** 根据 HTTP 方法评估工具调用审计风险等级。 */
+    /**
+     * 根据 HTTP 方法评估工具调用审计风险等级。
+     *
+     * @param httpMethod HTTP 请求方法
+     * @return 对应的审计风险等级
+     */
     private AuditRiskLevel resolveToolRiskLevel(String httpMethod) {
         if (httpMethod == null || "GET".equalsIgnoreCase(httpMethod.trim())) {
             return AuditRiskLevel.LOW;
@@ -712,21 +795,37 @@ public class BusinessIntegrationToolFactory {
         return AuditRiskLevel.MEDIUM;
     }
 
-    /** 安全推送思考步骤事件。 */
+    /**
+     * 安全推送思考步骤事件。
+     *
+     * @param callback 思考步骤回调（为空时忽略）
+     * @param step     思考步骤事件载荷
+     */
     private void emitStep(Consumer<Map<String, Object>> callback, Map<String, Object> step) {
         if (callback != null) {
             callback.accept(step);
         }
     }
 
-    /** 安全记录工具调用摘要。 */
+    /**
+     * 安全记录工具调用摘要。
+     *
+     * @param callback 工具调用记录回调（为空时忽略）
+     * @param record   单次工具调用记录
+     */
     private void recordToolCall(Consumer<AiToolCallRecord> callback, AiToolCallRecord record) {
         if (callback != null) {
             callback.accept(record);
         }
     }
 
-    /** 截断超长文本避免撑爆模型上下文或审计表字段。 */
+    /**
+     * 截断超长文本避免撑爆模型上下文或审计表字段。
+     *
+     * @param text     原始文本
+     * @param maxChars 允许保留的最大字符数
+     * @return 截断后的文本
+     */
     private String truncate(String text, int maxChars) {
         if (text == null) {
             return "";

@@ -331,6 +331,12 @@ public class JobDispatcher {
 
     /**
      * 复用调度中心行锁事务已预认领的执行日志；若未预认领（如手动触发或广播分片非首片），则新建并插入日志。
+     *
+     * @param cmd             调度请求上下文
+     * @param shard           分片参数
+     * @param executorAddress 目标执行器地址（可为空）
+     * @param allowReuse      是否允许复用预认领日志
+     * @return 复用或新建后的任务执行日志实体
      */
     private JobLogEntity resolveOrInsertLog(
             DispatchCommand cmd,
@@ -378,6 +384,10 @@ public class JobDispatcher {
 
     /**
      * 标记日志为投递结果待确认（UNKNOWN），防止未确认送达的调度被误判为可安全重投。
+     *
+     * @param logEntity       执行日志实体
+     * @param executorAddress 目标执行器地址
+     * @param msg             待确认原因说明
      */
     private void updateTriggerUnknown(JobLogEntity logEntity, String executorAddress, String msg) {
         logEntity.setExecutorAddress(executorAddress);

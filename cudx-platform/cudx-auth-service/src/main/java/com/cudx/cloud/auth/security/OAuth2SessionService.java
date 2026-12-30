@@ -127,6 +127,10 @@ public class OAuth2SessionService {
 
     /**
      * 写入有界本地兜底会话表，超出上限时优先淘汰已过期条目。
+     *
+     * @param jti       JWT 唯一标识
+     * @param owner     会话归属主体标识
+     * @param expiresAt 会话过期时间戳
      */
     private void putLocalSession(String jti, String owner, Instant expiresAt) {
         if (localSessions.size() >= MAX_LOCAL_SESSIONS) {
@@ -141,6 +145,9 @@ public class OAuth2SessionService {
 
     /**
      * 清理本地兜底会话表中属于指定用户的全部会话。
+     *
+     * @param owner 会话归属主体标识
+     * @return 实际清理的本地会话数量
      */
     private long removeLocalUserSessions(String owner) {
         long removed = 0L;

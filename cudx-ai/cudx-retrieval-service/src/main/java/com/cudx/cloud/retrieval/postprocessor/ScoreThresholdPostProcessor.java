@@ -66,7 +66,12 @@ public class ScoreThresholdPostProcessor implements RetrievalPostProcessor {
         return Math.max(RagConstants.SHORT_QUERY_RERANK_THRESHOLD_FLOOR, decayed);
     }
 
-    /** 统计查询中剔除空白与标点后的有效字母/数字/汉字字符数。 */
+    /**
+     * 统计查询中剔除空白与标点后的有效字母/数字/汉字字符数。
+     *
+     * @param query 原始查询文本
+     * @return 有效字符数量
+     */
     private int countEffectiveChars(String query) {
         if (query == null || query.isBlank()) {
             return 0;

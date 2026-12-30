@@ -261,6 +261,10 @@ public class WorkflowEngine {
      *   <li>对于虽在下游但本轮已 COMPLETED 且本次跳转不会重跑其共同上游 FORK 的 JOIN（如 JOIN(ANY) 已完成后迟到分支重试），
      *       因到达时会返回 ALREADY_JOINED 跳过执行，同样保留其已有汇聚输出变量，避免下游读取缺失。</li>
      * </ul>
+     *
+     * @param instance     流程实例
+     * @param graph        流程 DAG 图
+     * @param startNodeIds 本次跳转起点节点 ID 集合
      */
     private void clearDownstreamJoinVariables(
             WfInstanceEntity instance,
@@ -320,6 +324,11 @@ public class WorkflowEngine {
     /**
      * 与 {@code ParallelNodeExecutor} 保持一致的水位线语义：仅以共同上游 FORK 完成记录和 RETURNED 记录作为本轮重置点，
      * 判断指定 JOIN 节点在本轮是否已完成（不含迟到分支的 FAILED 记录）。
+     *
+     * @param executions      流程实例按时间倒序排列的节点执行记录列表
+     * @param upstreamForkIds 共同上游并行分叉（FORK）节点 ID 集合
+     * @param joinNodeId      并行汇聚（JOIN）节点 ID
+     * @return 指定 JOIN 节点在本轮已完成返回 true，否则返回 false
      */
     private boolean isJoinCompletedInCurrentRound(
             List<WfNodeExecutionEntity> executions,
@@ -406,6 +415,9 @@ public class WorkflowEngine {
      *     <li>无环长流程按 {@code nodes + edges + 16} 自动放宽并受 {@link #MAX_EXECUTION_STEPS_HARD_CAP} 保护，
      *     避免超过 50 个节点的合法无环流程被误判死循环。</li>
      * </ul>
+     *
+     * @param graph 流程 DAG 图
+     * @return 单次推进允许的最大执行步数
      */
     private int resolveMaxExecutionSteps(WorkflowGraph graph) {
         if (graph == null) {
@@ -694,6 +706,9 @@ public class WorkflowEngine {
     /**
      * 将失败瞬间尚未出队的所有节点（含兄弟分支与已入队的 JOIN 节点）记录到失败节点的 {@code output_data} 中，
      * 避免并行分支或已入队的汇聚节点在失败返回时丢失。
+     *
+     * @param execution 当前失败的节点执行记录
+     * @param queue     失败瞬间内存队列中尚未出队的节点 ID 队列
      */
     private void attachPendingQueueToFailureOutput(
             WfNodeExecutionEntity execution,
@@ -935,6 +950,10 @@ public class WorkflowEngine {
      * 根据剩余活跃挂起节点精确推导实例等待状态：
      * 并行场景下若仍有人工审批节点处于 WAITING，保留 WAITING_HUMAN（同时在 currentNodeIds 中保留 WAITING_ACTION 节点）；
      * 若仅剩受控动作等待节点，则标记为 WAITING_ACTION，避免把动作等待错误覆写为 WAITING_HUMAN。
+     *
+     * @param instanceId   流程实例 ID
+     * @param waitingNodes 当前活跃挂起节点 ID 集合
+     * @return 推导后的流程实例等待状态枚举
      */
     private WorkflowInstanceStatus resolveWaitingInstanceStatus(UUID instanceId, Set<String> waitingNodes) {
         if (instanceId == null || waitingNodes == null || waitingNodes.isEmpty()) {
@@ -984,6 +1003,9 @@ public class WorkflowEngine {
      * 完结前校验是否存在未收敛的并行汇聚节点（WAITING_JOIN）：
      * 若无任何剩余活跃待办/队列可再触发汇聚，则属于并行汇聚死锁/漏汇，必须将未收敛的汇聚节点标记为 FAILED
      * （确保失败重试入口可定位失败节点）并将实例收敛为 FAILED，而非错误 COMPLETED。
+     *
+     * @param instance  流程实例
+     * @param variables 流程上下文变量
      */
     private void completeOrFailIfUnjoined(WfInstanceEntity instance, Map<String, Object> variables) {
         if (hasActiveWaitingJoinExecution(instance.getId())) {
@@ -1007,6 +1029,11 @@ public class WorkflowEngine {
      * 判断共享审批节点在当前执行轮次中是否已经完成过：
      * 取该节点最新 COMPLETED 记录，与本轮重置水位线（最新 RETURNED / FAILED / 上游共同 FORK 完成记录）比较，
      * 仅当 COMPLETED 严格晚于所有重置水位线时视为本轮已完成，避免驳回重跑或失败重试被误跳过。
+     *
+     * @param instance 流程实例
+     * @param graph    流程 DAG 图
+     * @param nodeId   目标节点 ID
+     * @return 当前轮次已完成返回 true，否则返回 false
      */
     private boolean hasCompletedInCurrentRound(WfInstanceEntity instance, WorkflowGraph graph, String nodeId) {
         if (instance == null || instance.getId() == null || nodeId == null || nodeId.isBlank()) {
@@ -1053,6 +1080,10 @@ public class WorkflowEngine {
     /**
      * 计算共享审批节点所有入边分支的共同上游 FORK 集合（各入边上游 FORK 集合的交集），
      * 防止嵌套并行中某条子分支的内层 FORK 被误当作整轮重置水位线。
+     *
+     * @param graph  流程 DAG 图
+     * @param nodeId 目标节点 ID
+     * @return 共同上游并行分叉（FORK）节点 ID 集合
      */
     private Set<String> findCommonUpstreamForkNodeIds(WorkflowGraph graph, String nodeId) {
         if (graph == null || nodeId == null) {

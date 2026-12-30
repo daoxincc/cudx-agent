@@ -129,12 +129,22 @@ public class LightweightQueryRouter implements QueryRouter {
         );
     }
 
-    /** 判断文本是否具有明确提问意图（含问号或常见疑问引导词）。 */
+    /**
+     * 判断文本是否具有明确提问意图（含问号或常见疑问引导词）。
+     *
+     * @param query 待判定查询文本
+     * @return 具有提问意图返回 {@code true}，否则返回 {@code false}
+     */
     private boolean isQuestionLike(String query) {
         return QA_CUE_PATTERN.matcher(query).find();
     }
 
-    /** 判断查询是否包含多问句或明显多跳并列连接特征。 */
+    /**
+     * 判断查询是否包含多问句或明显多跳并列连接特征。
+     *
+     * @param query 待判定查询文本
+     * @return 属于复合多跳问句返回 {@code true}，否则返回 {@code false}
+     */
     private boolean isComplexMultiHop(String query) {
         long qMarks = query.chars().filter(ch -> ch == '?' || ch == '？').count();
         if (qMarks >= 2) {
@@ -143,7 +153,12 @@ public class LightweightQueryRouter implements QueryRouter {
         return MULTI_HOP_CONNECTOR_PATTERN.matcher(query).find();
     }
 
-    /** 将复合多跳问句拆解为「原问句 + 关键原子子句」（最多 {@value RagConstants#MAX_DECOMPOSED_SUB_QUERIES} 条）。 */
+    /**
+     * 将复合多跳问句拆解为「原问句 + 关键原子子句」（最多 {@value RagConstants#MAX_DECOMPOSED_SUB_QUERIES} 条）。
+     *
+     * @param rawQuery 原始复合问句
+     * @return 拆解后的子查询列表（始终包含原问句）
+     */
     private List<String> decomposeQuery(String rawQuery) {
         Set<String> unique = new LinkedHashSet<>();
         unique.add(rawQuery);
@@ -167,7 +182,12 @@ public class LightweightQueryRouter implements QueryRouter {
         return List.copyOf(unique);
     }
 
-    /** 线性时间去除子句首尾常见中英文标点与空白，避免正则回溯与优先级歧义。 */
+    /**
+     * 线性时间去除子句首尾常见中英文标点与空白，避免正则回溯与优先级歧义。
+     *
+     * @param text 待裁切子句文本
+     * @return 去除首尾空白与标点后的文本
+     */
     private String trimClausePunctuation(String text) {
         if (text == null || text.isEmpty()) {
             return "";
@@ -193,7 +213,12 @@ public class LightweightQueryRouter implements QueryRouter {
         return Character.isWhitespace(ch) || ch == '，' || ch == ',' || ch == '。' || ch == '；' || ch == ';';
     }
 
-    /** 统计有效字母/数字/汉字字符数量。 */
+    /**
+     * 统计有效字母/数字/汉字字符数量。
+     *
+     * @param text 待统计文本
+     * @return 有效字符总数
+     */
     private int countEffectiveChars(String text) {
         int count = 0;
         for (int i = 0; i < text.length(); i++) {

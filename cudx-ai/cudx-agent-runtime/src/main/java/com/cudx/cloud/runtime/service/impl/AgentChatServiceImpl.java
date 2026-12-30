@@ -668,6 +668,11 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     /**
      * 在独立虚拟线程中幂等执行流式对话终态收敛（避免阻塞 Reactor Netty I/O 线程，且覆盖 DONE / CANCELLED / ERROR）。
+     *
+     * @param subCtx       流式订阅上下文
+     * @param chunkAcc     流式分片与用量聚合器
+     * @param status       运行终态（DONE / CANCELLED / ERROR）
+     * @param errorMessage 错误或中止说明（成功时为 {@code null}）
      */
     private void finalizeStreamRunAsync(
             StreamSubscribeContext subCtx,
@@ -1026,6 +1031,10 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     /**
      * 处理单个模型流式分片：累计 Token 统计、提取原生思考字段并推送给流式分离器。
+     *
+     * @param response 模型流式响应分片
+     * @param subCtx   流式订阅上下文
+     * @param acc      流式分片与用量聚合器
      */
     private void handleStreamChunk(ChatResponse response, StreamSubscribeContext subCtx, StreamChunkAccumulator acc) {
         if (response == null) {
@@ -1097,6 +1106,8 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     /**
      * 发送初始签收回执与路由中思考节点事件。
+     *
+     * @param spec 初始签收回执参数规格
      */
     private void sendInitialAckEvents(InitialAckSpec spec) {
         runCoordinator.publishEvent(spec.runId(), AgentSseEventType.ACK.eventName(), Map.of(
@@ -1230,6 +1241,9 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     /**
      * 按角色权限与模型能力装配技能白名单、业务接口工具与知识库/联网检索工具。
+     *
+     * @param prepareCtx 工具装配上下文
+     * @return 已装配的工具包与前置检索上下文
      */
     private PreparedToolBundle prepareTools(ToolPrepareContext prepareCtx) {
         ChatRunContext ctx = prepareCtx.runCtx();
@@ -1377,6 +1391,10 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     /**
      * 安全持久化思考链步骤与引用来源 JSONB，失败时仅记告警不影响 SSE 结束。
+     *
+     * @param messageId     助手消息主键 ID
+     * @param stepsMap      收集到的思考链步骤映射
+     * @param citationsList 收集到的引用来源列表
      */
     private void persistRichMetadataSafely(
             UUID messageId,

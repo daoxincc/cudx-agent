@@ -132,6 +132,9 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 解析 SQL 语法树，提取表名、WHERE 条件与 INSERT 列名列表；语法不兼容时回退正则提取表名。
+     *
+     * @param sql 规范化后的 SQL 字符串
+     * @return 解析得到的 SQL 元数据对象
      */
     private ParsedSqlMeta parseSqlMeta(String sql) {
         try {
@@ -165,6 +168,11 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 按 MyBatis 参数映射规则提取所有 {@code ?} 占位符对应的属性名与真实值。
+     *
+     * @param configuration   MyBatis 全局配置对象
+     * @param boundSql        已绑定的 SQL 与参数映射信息
+     * @param parameterObject MyBatis 传入的参数对象
+     * @return 按占位符顺序排列的参数条目列表
      */
     private List<ParamEntry> extractParameters(Configuration configuration, BoundSql boundSql, Object parameterObject) {
         List<ParameterMapping> mappings = boundSql.getParameterMappings();
@@ -199,6 +207,11 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 将参数值脱敏后回填至 SQL 的 {@code ?} 占位符，生成完整可读的脱敏 SQL。
+     *
+     * @param sql           规范化后的 SQL 字符串
+     * @param params        提取出的参数条目列表
+     * @param insertColumns INSERT 语句的列名列表
+     * @return 回填并脱敏后的完整 SQL 字符串
      */
     private String renderSanitizedSql(String sql, List<ParamEntry> params, List<String> insertColumns) {
         if (params.isEmpty()) {
@@ -242,6 +255,9 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 推断当前 {@code ?} 占位符对应的列名或属性名，用于触发 {@link AuditSanitizer} 敏感脱敏。
+     *
+     * @param ctx 占位符列名推断上下文
+     * @return 推断出的列名或属性名（无法推断时返回空串）
      */
     private String resolveColumnHint(ColumnHintContext ctx) {
         if (ctx.insertColumns() != null && ctx.paramIdx() < ctx.insertColumns().size()) {
@@ -298,6 +314,11 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
     /**
      * 在当前事务连接内按原 SQL 的 {@code WHERE} 条件查询变更前/后行快照（受 {@link #MAX_SNAPSHOT_ROWS} 上限保护）。
      * 表名经严格标识符白名单校验，WHERE 条件源自 MyBatis 已解析的静态 MappedStatement SQL 且参数全部通过预编译占位符绑定。
+     *
+     * @param executor MyBatis 执行器
+     * @param meta     解析得到的 SQL 元数据
+     * @param params   SQL 参数条目列表
+     * @return 脱敏后的变更行快照 Map，未命中或查询跳过时返回 {@code null}
      */
     @SuppressWarnings("java:S2077")
     private Map<String, Object> querySnapshotSafe(Executor executor, ParsedSqlMeta meta, List<ParamEntry> params) {
@@ -339,6 +360,9 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 校验表名（含可选 schema 前缀）仅由合法 SQL 标识符字符与点号组成，防止异常拼接注入。
+     *
+     * @param tableName 待校验的表名
+     * @return 表名合法且安全返回 {@code true}
      */
     private boolean isSafeTableIdentifier(String tableName) {
         if (tableName == null || tableName.isBlank()) {
@@ -355,6 +379,9 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 从 {@link ResultSet} 读取脱敏后的行数据列表。
+     *
+     * @param rs JDBC 查询结果集
+     * @return 脱敏后的行数据列表
      */
     private List<Map<String, Object>> readResultSet(ResultSet rs) throws Exception {
         ResultSetMetaData metaData = rs.getMetaData();
@@ -379,6 +406,9 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 对 {@code INSERT} 语句将实体参数直接转换为脱敏快照 Map。
+     *
+     * @param parameterObject MyBatis 传入的实体参数对象
+     * @return 脱敏后的字段键值快照，非实体对象或转换失败时返回 {@code null}
      */
     private Map<String, Object> extractInsertSnapshot(Object parameterObject) {
         if (parameterObject == null
@@ -399,6 +429,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
 
     /**
      * 自动推断业务主键 ID：优先取参数对象 {@code id}，其次取快照 {@code id}，最后从 SQL {@code WHERE id = ...} 提取。
+     *
+     * @param parameterObject MyBatis 参数对象
+     * @param sanitizedSql    脱敏后的完整 SQL
+     * @param beforeData      变更前行快照（可为空）
+     * @param afterData       变更后行快照（可为空）
+     * @return 推断出的业务主键 ID 字符串，未找到返回 {@code null}
      */
     private String resolveBizId(
             Object parameterObject,

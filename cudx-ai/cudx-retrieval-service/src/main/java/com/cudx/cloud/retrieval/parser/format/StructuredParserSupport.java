@@ -183,7 +183,12 @@ public final class StructuredParserSupport {
         return "[图片：" + normalizeLineBreaks(label).replace('\n', ' ').trim() + "]";
     }
 
-    /** 清洗 HTML 表格单元格中的换行与多余空白。 */
+    /**
+     * 清洗 HTML 表格单元格中的换行与多余空白。
+     *
+     * @param raw 原始单元格文本
+     * @return 清洗后的单行单元格文本
+     */
     private static String sanitizeHtmlCellText(String raw) {
         if (raw == null) {
             return "";
@@ -191,7 +196,12 @@ public final class StructuredParserSupport {
         return normalizeLineBreaks(raw).replace('\n', ' ').trim();
     }
 
-    /** 对 HTML 特殊字符进行基础转义。 */
+    /**
+     * 对 HTML 特殊字符进行基础转义。
+     *
+     * @param text 待转义文本
+     * @return 转义后的安全 HTML 文本
+     */
     private static String escapeHtml(String text) {
         if (text == null || text.isEmpty()) {
             return "";

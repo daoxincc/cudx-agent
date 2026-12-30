@@ -288,6 +288,10 @@ public class AuditArchiveExportSupport {
 
     /**
      * 归档指定截止时间之前的未归档数据变更审计记录。
+     *
+     * @param cutoff      冷热数据分界截止时间
+     * @param triggeredBy 触发人或调度任务标识
+     * @return 本次生成的归档日志实体
      */
     private AuditArchiveLogEntity archiveDataChangesBefore(OffsetDateTime cutoff, String triggeredBy) {
         List<AuditDataChangeEntity> candidates = dataChangeMapper.selectList(
@@ -308,6 +312,10 @@ public class AuditArchiveExportSupport {
 
     /**
      * 归档指定截止时间之前的未归档 Agent 审计轨迹记录。
+     *
+     * @param cutoff      冷热数据分界截止时间
+     * @param triggeredBy 触发人或调度任务标识
+     * @return 本次生成的归档日志实体
      */
     private AuditArchiveLogEntity archiveAgentTracesBefore(OffsetDateTime cutoff, String triggeredBy) {
         List<AuditAgentTraceEntity> candidates = agentTraceMapper.selectList(
@@ -328,6 +336,10 @@ public class AuditArchiveExportSupport {
 
     /**
      * 归档指定截止时间之前的未归档登录审计日志记录。
+     *
+     * @param cutoff      冷热数据分界截止时间
+     * @param triggeredBy 触发人或调度任务标识
+     * @return 本次生成的归档日志实体
      */
     private AuditArchiveLogEntity archiveLoginLogsBefore(OffsetDateTime cutoff, String triggeredBy) {
         List<AuditLoginLogEntity> candidates = loginLogMapper.selectList(
@@ -348,6 +360,9 @@ public class AuditArchiveExportSupport {
 
     /**
      * 将待归档记录序列化为 JSONL 文件写入本地归档目录，计算文件摘要并记录归档日志。
+     *
+     * @param job 审计冷热分离归档作业上下文
+     * @return 持久化后的归档日志实体
      */
     private AuditArchiveLogEntity writeArchiveFile(ArchiveJob job) {
         String auditType = job.category().name();

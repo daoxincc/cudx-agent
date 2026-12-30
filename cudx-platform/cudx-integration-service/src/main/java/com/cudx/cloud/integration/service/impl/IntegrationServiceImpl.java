@@ -690,6 +690,11 @@ public class IntegrationServiceImpl implements IntegrationService {
     /**
      * 校验受控写端点的执行凭据（覆盖调试、日志重放、内部调用等全部写路径），
      * 并在校验通过后剔除内部签名请求头，防止泄露给外部系统。
+     *
+     * @param system   外部系统实体
+     * @param endpoint 外部接口实体
+     * @param request  外部接口调用请求
+     * @return 剔除内部签名请求头后的出站附加请求头映射
      */
     private Map<String, String> verifyAndSanitizeControlledWriteAction(
             IntSystemEntity system,

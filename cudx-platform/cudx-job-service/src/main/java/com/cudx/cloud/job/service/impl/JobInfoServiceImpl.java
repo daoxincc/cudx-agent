@@ -320,6 +320,10 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     /**
      * 注入仅本人数据权限条件（匹配 ownerUserId 或 createdBy，并限定当前激活组织或空组织历史记录）。
+     *
+     * @param wrapper   查询条件包装器
+     * @param user      当前用户上下文
+     * @param activeOrg 当前激活组织 ID（可为空）
      */
     private void applyJobSelfFilter(LambdaQueryWrapper<JobInfoEntity> wrapper, UserContext user, UUID activeOrg) {
         UUID userUuid = parseUuid(user.userId());
@@ -350,6 +354,9 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     /**
      * 提取定时任务创建人标识（优先返回 UUID 形式的 ownerUserId，其次回退 createdBy 用户名）。
+     *
+     * @param entity 定时任务实体
+     * @return 创建人标识字符串
      */
     private String resolveCreatorIdentifier(JobInfoEntity entity) {
         if (entity.getOwnerUserId() != null) {

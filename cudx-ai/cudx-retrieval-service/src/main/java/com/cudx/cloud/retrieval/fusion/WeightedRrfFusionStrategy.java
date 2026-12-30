@@ -89,7 +89,13 @@ public class WeightedRrfFusionStrategy implements ScoreFusionStrategy {
         );
     }
 
-    /** 根据召回通道编码获取对应融合权重。 */
+    /**
+     * 根据召回通道编码获取对应融合权重。
+     *
+     * @param channel 召回通道编码
+     * @param config  知识库检索配置
+     * @return 该通道在融合阶段使用的权重值
+     */
     private double resolveChannelWeight(String channel, KbRetrievalConfig config) {
         if (RagConstants.CHANNEL_VECTOR.equals(channel)) {
             return config.resolvedVectorWeight();
@@ -100,7 +106,13 @@ public class WeightedRrfFusionStrategy implements ScoreFusionStrategy {
         return RagConstants.DEFAULT_CHANNEL_CONFIDENCE;
     }
 
-    /** 判断指定通道的候选列表中是否存在有效的正向原始得分。 */
+    /**
+     * 判断指定通道的候选列表中是否存在有效的正向原始得分。
+     *
+     * @param channel 召回通道编码
+     * @param list    该通道召回的候选切片列表
+     * @return 若存在正向原始得分则返回 {@code true}
+     */
     private boolean hasPositiveRawScore(String channel, List<ScoredChunk> list) {
         for (ScoredChunk item : list) {
             if (RagConstants.CHANNEL_VECTOR.equals(channel) && item.getVectorScore() > 0.0) {
@@ -113,7 +125,14 @@ public class WeightedRrfFusionStrategy implements ScoreFusionStrategy {
         return false;
     }
 
-    /** 计算单条候选在指定召回通道中的绝对相关性置信度（归一化至 {@code [0, 1]}）。 */
+    /**
+     * 计算单条候选在指定召回通道中的绝对相关性置信度（归一化至 {@code [0, 1]}）。
+     *
+     * @param channel             召回通道编码
+     * @param item                候选切片打分对象
+     * @param channelHasRawScores 该通道是否存在有效正向原始得分
+     * @return 归一化至 {@code [0, 1]} 区间的置信度系数
+     */
     private double resolveChannelConfidence(String channel, ScoredChunk item, boolean channelHasRawScores) {
         if (!channelHasRawScores) {
             return RagConstants.DEFAULT_CHANNEL_CONFIDENCE;

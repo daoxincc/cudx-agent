@@ -219,7 +219,14 @@ public class PdfFormatParser implements FormatDocumentParser {
         return out;
     }
 
-    /** 过滤落在指定垂直区间 (topY, bottomY] 内的字符位置列表。 */
+    /**
+     * 过滤落在指定垂直区间 (topY, bottomY] 内的字符位置列表。
+     *
+     * @param positions 待过滤的字符位置列表
+     * @param topY      垂直区间上边界（开区间，pt）
+     * @param bottomY   垂直区间下边界（闭区间，pt）
+     * @return 落在目标垂直区间内的字符位置子集
+     */
     private List<TextPosition> filterPositionsByYBand(List<TextPosition> positions, float topY, float bottomY) {
         List<TextPosition> out = new ArrayList<>();
         for (TextPosition p : positions) {
@@ -231,7 +238,12 @@ public class PdfFormatParser implements FormatDocumentParser {
         return out;
     }
 
-    /** 归一化换行符并按行切分（保留空行以维持段落边界）。 */
+    /**
+     * 归一化换行符并按行切分（保留空行以维持段落边界）。
+     *
+     * @param rawText 原始提取文本
+     * @return 去除行尾空白后的文本行列表
+     */
     private List<String> splitNormalizedLines(String rawText) {
         String normalized = StructuredParserSupport.normalizeLineBreaks(rawText);
         List<String> lines = new ArrayList<>();
@@ -241,7 +253,13 @@ public class PdfFormatParser implements FormatDocumentParser {
         return lines;
     }
 
-    /** 统计 PDF 每页首尾短行出现频次，识别全页高频及奇偶页交替重复页眉与页脚。 */
+    /**
+     * 统计 PDF 每页首尾短行出现频次，识别全页高频及奇偶页交替重复页眉与页脚。
+     *
+     * @param pages      各页非表格文本行列表
+     * @param totalPages PDF 文档总页数
+     * @return 命中的归一化页眉/页脚噪声模板集合
+     */
     private Set<String> detectRepeatedHeaderFooterLines(List<List<String>> pages, int totalPages) {
         Map<String, Integer> allFreq = new HashMap<>();
         Map<String, Integer> oddFreq = new HashMap<>();
@@ -294,7 +312,13 @@ public class PdfFormatParser implements FormatDocumentParser {
         return result;
     }
 
-    /** 将出现频次达到阈值的页眉/页脚模板加入清洗集合。 */
+    /**
+     * 将出现频次达到阈值的页眉/页脚模板加入清洗集合。
+     *
+     * @param freq     模板出现频次统计映射
+     * @param minCount 判定为高频噪声的最小命中页数阈值
+     * @param target   目标清洗模板集合
+     */
     private void collectFrequentPatterns(Map<String, Integer> freq, int minCount, Set<String> target) {
         for (Map.Entry<String, Integer> entry : freq.entrySet()) {
             if (entry.getValue() >= minCount) {
@@ -303,19 +327,36 @@ public class PdfFormatParser implements FormatDocumentParser {
         }
     }
 
-    /** 收集长度受控的页眉/页脚候选文本行。 */
+    /**
+     * 收集长度受控的页眉/页脚候选文本行。
+     *
+     * @param line       单页首尾区域的非空文本行
+     * @param seenOnPage 当前页已收集的归一化候选模板集合
+     */
     private void collectHeaderFooterCandidate(String line, Set<String> seenOnPage) {
         if (line.length() <= RagConstants.PDF_HEADER_FOOTER_MAX_LINE_LEN) {
             seenOnPage.add(normalizeHeaderFooterPattern(line));
         }
     }
 
-    /** 将页眉/页脚中的连续数字归一化为占位符 {@code #}，以匹配递增页码模板。 */
+    /**
+     * 将页眉/页脚中的连续数字归一化为占位符 {@code #}，以匹配递增页码模板。
+     *
+     * @param line 原始页眉或页脚文本行
+     * @return 数字归一化后的模板字符串
+     */
     private String normalizeHeaderFooterPattern(String line) {
         return DIGIT_RUN_PATTERN.matcher(line.trim()).replaceAll("#");
     }
 
-    /** 清洗单页 PDF 文本行，移除命中的高频页眉页脚与孤立页码行。 */
+    /**
+     * 清洗单页 PDF 文本行，移除命中的高频页眉页脚与孤立页码行。
+     *
+     * @param lines      单页原始文本行列表
+     * @param noiseLines 待过滤的归一化页眉/页脚模板集合
+     * @param stripNoise 是否开启页眉页脚与页码清洗
+     * @return 清洗并折叠多余空行后的页面正文
+     */
     private String cleanPdfPageLines(List<String> lines, Set<String> noiseLines, boolean stripNoise) {
         StringBuilder sb = new StringBuilder();
         int consecutiveBlank = 0;

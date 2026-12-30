@@ -128,7 +128,13 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output, result.tokenUsage());
     }
 
-    /** 渲染节点附加变量映射表。 */
+    /**
+     * 渲染节点附加变量映射表。
+     *
+     * @param raw    节点配置中的原始变量映射对象
+     * @param wfVars 当前流程上下文变量映射
+     * @return 渲染后的变量键值对映射
+     */
     private Map<String, Object> renderVariablesMap(Object raw, Map<String, Object> wfVars) {
         if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
             return Map.of();
@@ -146,7 +152,12 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         return out;
     }
 
-    /** 解析流程实例租户标识。 */
+    /**
+     * 解析流程实例租户标识。
+     *
+     * @param context 节点执行上下文
+     * @return 租户标识，缺失时返回默认租户标识
+     */
     private String resolveTenantId(NodeExecutionContext context) {
         if (context.instance() != null && context.instance().getTenantId() != null
                 && !context.instance().getTenantId().isBlank()) {
@@ -155,7 +166,12 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         return TenantConstants.DEFAULT_TENANT;
     }
 
-    /** 安全解析 UUID 字段。 */
+    /**
+     * 安全解析 UUID 字段。
+     *
+     * @param raw 原始对象值
+     * @return 解析得到的 UUID，为空或格式非法时返回 null
+     */
     private UUID parseUuid(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
             return null;
@@ -168,7 +184,12 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         }
     }
 
-    /** 空安全转字符串。 */
+    /**
+     * 空安全转字符串。
+     *
+     * @param raw 原始对象值
+     * @return 非空字符串，入参为 null 时返回空字符串
+     */
     private String asString(Object raw) {
         return raw != null ? String.valueOf(raw) : "";
     }

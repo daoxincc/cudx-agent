@@ -86,7 +86,14 @@ public class BreadcrumbPrefixEnricher implements ChunkEnricher {
         );
     }
 
-    /** 构造结构化上下文前缀锚点文本。 */
+    /**
+     * 构造结构化上下文前缀锚点文本。
+     *
+     * @param docName     文档名称
+     * @param headingPath 章节标题路径
+     * @param pageNo      来源页码（可为空）
+     * @return 拼接后的上下文锚点前缀字符串；无有效元数据时返回空字符串
+     */
     private String buildContextPrefix(String docName, List<String> headingPath, Integer pageNo) {
         List<String> segments = new ArrayList<>();
         if (!docName.isEmpty()) {

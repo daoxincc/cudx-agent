@@ -263,7 +263,13 @@ public class RagEvalAnalyzer {
         return diff;
     }
 
-    /** 为 Top-N 候选写入原始相关性标注（匹配 goldChunkIds / goldDocIds / goldDocNames）。 */
+    /**
+     * 为 Top-N 候选写入原始相关性标注（匹配 goldChunkIds / goldDocIds / goldDocNames）。
+     *
+     * @param raw  未标注的原始候选追踪列表
+     * @param spec 单条 Query 的标准答案标注规范
+     * @return 已写入初始相关性标签的候选追踪列表
+     */
     private List<CandidateTrace> labelCandidates(List<CandidateTrace> raw, QueryGoldSpec spec) {
         if (spec.ood()) {
             return raw;
@@ -280,7 +286,14 @@ public class RagEvalAnalyzer {
         return labeled;
     }
 
-    /** 追踪每个 Gold 正例在向量路、词法路、融合阶段与最终 Top-N 中的最佳表现。 */
+    /**
+     * 追踪每个 Gold 正例在向量路、词法路、融合阶段与最终 Top-N 中的最佳表现。
+     *
+     * @param spec              单条 Query 的标准答案标注规范
+     * @param trace             管线全链路采样结果
+     * @param labeledCandidates 已标注相关性的候选追踪列表
+     * @return 每个 Gold 正例的阶段追踪列表
+     */
     private List<GoldDocTrace> buildGoldTraces(QueryGoldSpec spec,
                                                RetrievalPipeline.TraceRetrievalResult trace,
                                                List<CandidateTrace> labeledCandidates) {
@@ -332,7 +345,15 @@ public class RagEvalAnalyzer {
         return result;
     }
 
-    /** 按严格漏斗优先级判定单条常规 Query 的自动归因类型。 */
+    /**
+     * 按严格漏斗优先级判定单条常规 Query 的自动归因类型。
+     *
+     * @param candidates 候选追踪列表
+     * @param goldTraces Gold 正例阶段追踪列表
+     * @param hitAt1     Hit@1 得分
+     * @param recallAt10 Recall@10 得分
+     * @return 自动诊断出的错误归因类型
+     */
     private EvalErrorType diagnoseErrorType(List<CandidateTrace> candidates,
                                             List<GoldDocTrace> goldTraces,
                                             double hitAt1,
@@ -371,7 +392,12 @@ public class RagEvalAnalyzer {
         return EvalErrorType.RECALL_MISS;
     }
 
-    /** 按文档 ID 去重保留同文档最高排名候选（兼容无 docId 时退化按 chunkId 去重）。 */
+    /**
+     * 按文档 ID 去重保留同文档最高排名候选（兼容无 docId 时退化按 chunkId 去重）。
+     *
+     * @param list 待去重的候选追踪列表
+     * @return 按文档去重后的候选追踪列表
+     */
     private List<CandidateTrace> deduplicateByDoc(List<CandidateTrace> list) {
         List<CandidateTrace> dedup = new ArrayList<>(list.size());
         Set<String> seen = new HashSet<>();
@@ -384,7 +410,13 @@ public class RagEvalAnalyzer {
         return dedup;
     }
 
-    /** 解析本条 Query 的有效 Gold 正例总数（兼容人工新增标为正例的文档）。 */
+    /**
+     * 解析本条 Query 的有效 Gold 正例总数（兼容人工新增标为正例的文档）。
+     *
+     * @param spec       单条 Query 的标准答案标注规范
+     * @param candidates 当前候选追踪列表（含人工修正标签）
+     * @return 有效 Gold 正例总数（最小为 1）
+     */
     private int resolveTotalGoldCount(QueryGoldSpec spec, List<CandidateTrace> candidates) {
         int baseCount = 0;
         if (spec.goldDocIds() != null && !spec.goldDocIds().isEmpty()) {

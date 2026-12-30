@@ -419,7 +419,14 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         }
     }
 
-    /** 按调用模式解析执行计划（提示词、模型、知识库、业务工具与推理参数）。 */
+    /**
+     * 按调用模式解析执行计划（提示词、模型、知识库、业务工具与推理参数）。
+     *
+     * @param req          统一 AI 调用请求
+     * @param tenantId     生效租户标识
+     * @param callerModule 调用方模块标识
+     * @return 解析后的执行计划快照
+     */
     private ExecutionPlan resolvePlan(AiInvokeRequest req, String tenantId, String callerModule) {
         AiInvokeMode mode = req.mode() != null ? req.mode() : AiInvokeMode.DIRECT;
         return switch (mode) {
@@ -430,7 +437,14 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         };
     }
 
-    /** 解析 PROMPT 模式：从 Prompt 工坊渲染指定版本或线上发布版。 */
+    /**
+     * 解析 PROMPT 模式：从 Prompt 工坊渲染指定版本或线上发布版。
+     *
+     * @param req          统一 AI 调用请求
+     * @param tenantId     生效租户标识
+     * @param callerModule 调用方模块标识
+     * @return PROMPT 模式执行计划
+     */
     private ExecutionPlan resolvePromptMode(AiInvokeRequest req, String tenantId, String callerModule) {
         R<PromptRenderResult> resp = promptInternalClient.render(new PromptRenderRequest(
                 tenantId, req.promptCode(), req.promptVersionId(), req.variables()));
@@ -461,7 +475,13 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         );
     }
 
-    /** 解析 AGENT_APP 模式：优先按冻结历史版本 ID 加载（按 agentAppCode 调用时同样强制绑定冻结版本），未指定时回退至最新已发布版本。 */
+    /**
+     * 解析 AGENT_APP 模式：优先按冻结历史版本 ID 加载（按 agentAppCode 调用时同样强制绑定冻结版本），未指定时回退至最新已发布版本。
+     *
+     * @param req      统一 AI 调用请求
+     * @param tenantId 生效租户标识
+     * @return AGENT_APP 模式执行计划
+     */
     private ExecutionPlan resolveAgentAppMode(AiInvokeRequest req, String tenantId) {
         R<AgentAppRuntimeConfig> resp;
         if (req.agentAppId() != null && req.agentAppVersionId() != null) {
@@ -526,7 +546,13 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         );
     }
 
-    /** 解析 SKILL 模式：从技能注册目录读取已上线技能规范。 */
+    /**
+     * 解析 SKILL 模式：从技能注册目录读取已上线技能规范。
+     *
+     * @param req          统一 AI 调用请求
+     * @param callerModule 调用方模块标识
+     * @return SKILL 模式执行计划
+     */
     private ExecutionPlan resolveSkillMode(AiInvokeRequest req, String callerModule) {
         if (req.skillName() == null || req.skillName().isBlank()) {
             // SKILL 模式必须指定技能名称
@@ -559,7 +585,13 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         );
     }
 
-    /** 解析 DIRECT 模式：直接使用调用方传入的提示词并渲染可选变量。 */
+    /**
+     * 解析 DIRECT 模式：直接使用调用方传入的提示词并渲染可选变量。
+     *
+     * @param req          统一 AI 调用请求
+     * @param callerModule 调用方模块标识
+     * @return DIRECT 模式执行计划
+     */
     private ExecutionPlan resolveDirectMode(AiInvokeRequest req, String callerModule) {
         String sys = LlmExecutionSupport.applyTemplateVariables(
                 req.systemPrompt() != null ? req.systemPrompt() : "", req.variables());
@@ -580,7 +612,14 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         );
     }
 
-    /** 拼装最终系统提示词（附加工具约束与结构化输出要求，不泄露底层基础设施名）。 */
+    /**
+     * 拼装最终系统提示词（附加工具约束与结构化输出要求，不泄露底层基础设施名）。
+     *
+     * @param plan       执行计划快照
+     * @param endpoints  已授权挂载的外部业务接口摘要列表
+     * @param outputJson 是否要求模型输出合法 JSON 对象
+     * @return 拼装后的系统提示词
+     */
     private String buildFinalSystemPrompt(ExecutionPlan plan,
                                           List<IntegrationEndpointSummary> endpoints,
                                           boolean outputJson) {
@@ -604,7 +643,12 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         return sb.toString();
     }
 
-    /** 从 ChatResponse 中提取回复正文。 */
+    /**
+     * 从 ChatResponse 中提取回复正文。
+     *
+     * @param response 模型响应对象
+     * @return 回复正文文本，缺失时返回空字符串
+     */
     private String extractContent(ChatResponse response) {
         if (response == null || response.getResult() == null) {
             return "";
@@ -636,7 +680,11 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
             String outputText
     ) {}
 
-    /** 上报统一 LLM_CALL 审计轨迹。 */
+    /**
+     * 上报统一 LLM_CALL 审计轨迹。
+     *
+     * @param p 审计上报载荷参数对象
+     */
     private void reportAudit(AuditRecordPayload p) {
         try {
             AuditRiskLevel level = p.success()
@@ -663,7 +711,13 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         }
     }
 
-    /** 解析生效租户标识。 */
+    /**
+     * 解析生效租户标识。
+     *
+     * @param req     统一 AI 调用请求
+     * @param userCtx 当前线程用户上下文
+     * @return 生效的租户标识
+     */
     private String resolveTenantId(AiInvokeRequest req, UserContext userCtx) {
         if (req.tenantId() != null && !req.tenantId().isBlank()) {
             return req.tenantId().trim();
@@ -674,7 +728,13 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         return TenantConstants.DEFAULT_TENANT;
     }
 
-    /** 安全拼接两段非空提示词文本。 */
+    /**
+     * 安全拼接两段非空提示词文本。
+     *
+     * @param base  基础提示词文本
+     * @param extra 附加提示词文本
+     * @return 拼接后的提示词文本
+     */
     private String appendBlock(String base, String extra) {
         String a = base != null ? base.trim() : "";
         String b = extra != null ? extra.trim() : "";
@@ -687,12 +747,22 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         return a + "\n\n" + b;
     }
 
-    /** 空安全 UUID 列表复制。 */
+    /**
+     * 空安全 UUID 列表复制。
+     *
+     * @param list 原始 UUID 列表
+     * @return 非空 UUID 列表
+     */
     private List<UUID> safeUuidList(List<UUID> list) {
         return list != null ? list : List.of();
     }
 
-    /** 空安全字符串列表复制。 */
+    /**
+     * 空安全字符串列表复制。
+     *
+     * @param list 原始字符串列表
+     * @return 非空字符串列表
+     */
     private List<String> safeStringList(List<String> list) {
         return list != null ? list : List.of();
     }

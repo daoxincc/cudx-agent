@@ -84,7 +84,12 @@ public class MarkdownFormatParser implements FormatDocumentParser {
         return new ParsedDocument(ctx.fileName(), ctx.fileType(), ctx.parserCode(), 0, Map.of(), state.blocks);
     }
 
-    /** 处理 Markdown 代码围栏开闭状态切换。 */
+    /**
+     * 处理 Markdown 代码围栏开闭状态切换。
+     *
+     * @param state 逐行解析状态机上下文
+     * @param line  当前包含代码围栏标记的原始文本行
+     */
     private void handleCodeFenceLine(ParseState state, String line) {
         if (!state.inCodeFence) {
             state.flush(state.inTable ? BlockType.TABLE : BlockType.PARAGRAPH);

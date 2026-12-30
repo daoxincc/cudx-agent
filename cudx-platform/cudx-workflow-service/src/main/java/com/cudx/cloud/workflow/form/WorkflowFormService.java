@@ -271,6 +271,10 @@ public class WorkflowFormService {
 
     /**
      * 校验单个表单字段值是否满足必填、数值范围、长度及正则表达式约束。
+     *
+     * @param def  表单字段定义
+     * @param perm 当前节点对该字段的有效权限
+     * @param val  待校验的字段值
      */
     private void validateFieldValue(FormFieldDef def, FieldPermission perm, Object val) {
         boolean mustFill = perm == FieldPermission.REQUIRED || def.required();
@@ -329,6 +333,10 @@ public class WorkflowFormService {
 
     /**
      * 将表单值解析为双精度浮点数，非法数字时抛出字段格式异常。
+     *
+     * @param val   原始字段值
+     * @param label 字段展示名称（用于报错提示）
+     * @return 解析得到的双精度浮点数
      */
     private double parseNumber(Object val, String label) {
         if (val instanceof Number number) {
@@ -344,6 +352,9 @@ public class WorkflowFormService {
 
     /**
      * 判断表单字段值是否为空（兼容 null、空白字符串、空集合与空 Map）。
+     *
+     * @param val 待判断的字段值
+     * @return 为空返回 true，否则返回 false
      */
     private boolean isEmptyValue(Object val) {
         if (val == null) {
@@ -363,6 +374,10 @@ public class WorkflowFormService {
 
     /**
      * 判断两个表单字段值在语义上是否等价（用于只读字段防篡改比对）。
+     *
+     * @param a 第一个字段值
+     * @param b 第二个字段值
+     * @return 语义等价返回 true，否则返回 false
      */
     private boolean isEquivalent(Object a, Object b) {
         if (Objects.equals(a, b)) {
@@ -379,6 +394,10 @@ public class WorkflowFormService {
 
     /**
      * 从流程节点配置中提取原始的字段权限映射表。
+     *
+     * @param graph  流程 DAG 图
+     * @param nodeId 目标节点 ID
+     * @return 字段标识到原始权限名称的映射，未配置时返回空 Map
      */
     @SuppressWarnings("unchecked")
     private Map<String, String> extractRawNodePermissions(WorkflowGraph graph, String nodeId) {
@@ -404,6 +423,9 @@ public class WorkflowFormService {
 
     /**
      * 递归解析 V2 结构化表单项（展平栅格 GRID 与分组 SECTION，跳过分割线 DIVIDER）。
+     *
+     * @param items  当前层级的表单项 JSON 数组节点
+     * @param target 收集解析结果的字段定义列表
      */
     private void collectV2Items(JsonNode items, List<FormFieldDef> target) {
         for (JsonNode item : items) {
@@ -452,6 +474,9 @@ public class WorkflowFormService {
 
     /**
      * 解析旧版扁平数组格式的表单字段定义并转换为统一 {@link FormFieldDef}。
+     *
+     * @param item   旧版单个字段 JSON 节点
+     * @param target 收集解析结果的字段定义列表
      */
     private void collectLegacyField(JsonNode item, List<FormFieldDef> target) {
         if (item == null || !item.isObject()) {
@@ -475,6 +500,9 @@ public class WorkflowFormService {
 
     /**
      * 将字段权限枚举映射转换为字符串名称映射，便于前端消费。
+     *
+     * @param perms 字段标识到权限枚举的映射
+     * @return 字段标识到权限枚举名称的映射
      */
     private Map<String, String> toNameMap(Map<String, FieldPermission> perms) {
         Map<String, String> map = new LinkedHashMap<>();
@@ -486,6 +514,11 @@ public class WorkflowFormService {
 
     /**
      * 安全读取 JSON 节点指定文本字段并去除首尾空白，缺失时返回默认值。
+     *
+     * @param node         父级 JSON 节点
+     * @param key          目标属性名
+     * @param defaultValue 缺失或为空时的默认值
+     * @return 去除首尾空白后的文本值或默认值
      */
     private String text(JsonNode node, String key, String defaultValue) {
         JsonNode child = node.get(key);
@@ -498,6 +531,9 @@ public class WorkflowFormService {
 
     /**
      * 安全读取可空整型 JSON 节点，空白或非法数字返回 {@code null}。
+     *
+     * @param node 目标 JSON 节点
+     * @return 解析得到的整数，为空或非法时返回 null
      */
     private Integer nullableInt(JsonNode node) {
         if (node == null || node.isNull() || node.asText().isBlank()) {
@@ -508,6 +544,9 @@ public class WorkflowFormService {
 
     /**
      * 安全读取可空浮点型 JSON 节点，空白或非法数字返回 {@code null}。
+     *
+     * @param node 目标 JSON 节点
+     * @return 解析得到的双精度浮点数，为空或非法时返回 null
      */
     private Double nullableDouble(JsonNode node) {
         if (node == null || node.isNull() || node.asText().isBlank()) {
@@ -518,6 +557,9 @@ public class WorkflowFormService {
 
     /**
      * 安全解析整数字符串，格式异常时返回 {@code null}。
+     *
+     * @param raw 原始整数字符串
+     * @return 解析得到的整数，格式非法时返回 null
      */
     private Integer parseIntSafe(String raw) {
         try {
@@ -529,6 +571,9 @@ public class WorkflowFormService {
 
     /**
      * 安全解析浮点数字符串，格式异常时返回 {@code null}。
+     *
+     * @param raw 原始浮点数字符串
+     * @return 解析得到的双精度浮点数，格式非法时返回 null
      */
     private Double parseDoubleSafe(String raw) {
         try {

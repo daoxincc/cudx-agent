@@ -170,7 +170,14 @@ public final class TextSplitSupport {
         return merged;
     }
 
-    /** 按分隔符优先级逐层递归切分超长文本段。 */
+    /**
+     * 按分隔符优先级逐层递归切分超长文本段。
+     *
+     * @param segment  待切分的文本段
+     * @param maxSize  单片最大字符数
+     * @param sepIndex 当前尝试的分隔符优先级索引
+     * @return 切分后的非空片段列表
+     */
     private static List<String> recursiveSplit(String segment, int maxSize, int sepIndex) {
         String trimmed = segment.trim();
         if (trimmed.isEmpty()) {
@@ -199,7 +206,13 @@ public final class TextSplitSupport {
         return result;
     }
 
-    /** 按分隔符切分文本并保留分隔符在对应前段末尾以维持标点完整。 */
+    /**
+     * 按分隔符切分文本并保留分隔符在对应前段末尾以维持标点完整。
+     *
+     * @param text 待切分文本
+     * @param sep  分隔符字符串
+     * @return 保留末尾分隔符的文本段数组
+     */
     private static String[] splitKeepingDelimiter(String text, String sep) {
         List<String> parts = new ArrayList<>();
         int from = 0;

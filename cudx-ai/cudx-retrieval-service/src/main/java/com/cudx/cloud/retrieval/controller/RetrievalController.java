@@ -77,7 +77,12 @@ public class RetrievalController {
         return R.ok(kbService.hybridSearchDetailed(toHybridSearchQuery(req)));
     }
 
-    /** 将文档检索请求 DTO 转换为内部混合检索查询命令。 */
+    /**
+     * 将文档检索请求 DTO 转换为内部混合检索查询命令。
+     *
+     * @param req 前端或工具传入的文档检索请求体
+     * @return 内部混合检索查询命令对象
+     */
     private KnowledgeBaseService.HybridSearchQuery toHybridSearchQuery(DocSearchRequest req) {
         int topK = req.topK() != null ? req.topK() : RagConstants.DEFAULT_TOP_K;
         return new KnowledgeBaseService.HybridSearchQuery(

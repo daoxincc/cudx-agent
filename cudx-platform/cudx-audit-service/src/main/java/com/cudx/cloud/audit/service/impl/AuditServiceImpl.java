@@ -516,6 +516,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 构建数据变更审计查询条件包装器（强制落实租户隔离与 SELF 数据权限过滤）。
+     *
+     * @param q 数据变更审计查询条件
+     * @return 数据变更审计查询包装器
      */
     private LambdaQueryWrapper<AuditDataChangeEntity> buildDataChangeQuery(DataChangeQuery q) {
         UserContext user = UserContextHolder.requireUser();
@@ -541,6 +544,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 构建 Agent 审计轨迹查询条件包装器（强制落实租户隔离与 SELF 数据权限过滤）。
+     *
+     * @param q Agent 审计轨迹查询条件
+     * @return Agent 审计轨迹查询包装器
      */
     private LambdaQueryWrapper<AuditAgentTraceEntity> buildAgentTraceQuery(AgentTraceQuery q) {
         UserContext user = UserContextHolder.requireUser();
@@ -563,6 +569,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 对 Agent 审计轨迹施加 SELF 范围约束。
+     *
+     * @param wrapper 查询条件包装器
+     * @param user    当前登录用户上下文
      */
     private void applyAgentTraceDataScope(LambdaQueryWrapper<AuditAgentTraceEntity> wrapper, UserContext user) {
         if (!user.canAccessAllOrgs() && user.effectiveDataScope() == DataScopeType.SELF) {
@@ -573,6 +582,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 构建登录审计日志查询条件包装器（强制落实租户隔离与数据权限过滤）。
+     *
+     * @param q 登录审计日志查询条件
+     * @return 登录审计日志查询包装器
      */
     private LambdaQueryWrapper<AuditLoginLogEntity> buildLoginLogQuery(LoginLogQuery q) {
         UserContext user = UserContextHolder.requireUser();
@@ -600,6 +612,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 按当前用户数据权限范围约束登录审计日志可见范围（遵循 Fail-Closed 原则）。
+     *
+     * @param wrapper 查询条件包装器
+     * @param user    当前登录用户上下文
      */
     private void applyLoginDataScope(LambdaQueryWrapper<AuditLoginLogEntity> wrapper, UserContext user) {
         if (user == null || !user.isAuthenticated()) {
@@ -662,6 +677,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 将登录审计日志实体转换为前端展示视图对象。
+     *
+     * @param e 登录审计日志实体
+     * @return 登录审计日志视图对象
      */
     private LoginLogView toLoginLogView(AuditLoginLogEntity e) {
         return new LoginLogView(
@@ -692,6 +710,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 将数据变更审计实体转换为前端展示视图对象，并在存在变更前后快照时按需实时计算字段级 Diff。
+     *
+     * @param e 数据变更审计实体
+     * @return 数据变更审计视图对象
      */
     private DataChangeView toDataChangeView(AuditDataChangeEntity e) {
         Map<String, Object> beforeMap = fromJsonMap(e.getBeforeData());
@@ -711,6 +732,9 @@ public class AuditServiceImpl implements AuditService {
 
     /**
      * 将 Agent 审计轨迹实体转换为前端展示视图对象。
+     *
+     * @param e Agent 审计轨迹实体
+     * @return Agent 审计轨迹视图对象
      */
     private AgentTraceView toAgentTraceView(AuditAgentTraceEntity e) {
         return new AgentTraceView(

@@ -96,7 +96,12 @@ public class ParagraphChunkingStrategy implements ChunkingStrategy {
         );
     }
 
-    /** 还原自定义分隔符字符串中的常见转义字符。 */
+    /**
+     * 还原自定义分隔符字符串中的常见转义字符。
+     *
+     * @param raw 原始分隔符配置字符串
+     * @return 还原转义字符后的分隔符字符串
+     */
     private String unescapeDelimiter(String raw) {
         return raw.replace("\\n", "\n").replace("\\t", "\t");
     }

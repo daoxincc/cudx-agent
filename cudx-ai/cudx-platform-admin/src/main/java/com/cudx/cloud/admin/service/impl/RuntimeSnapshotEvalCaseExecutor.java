@@ -204,6 +204,11 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
     /**
      * 通过 {@link AiExecutionClient} 直接复用 {@code cudx-agent-runtime} 生产推理请求构造、
      * 不可变快照加载与结构化数据提取，并调用生产同源 {@link WorkflowAiOutputContractValidator} 校验输出。
+     *
+     * @param bundle            候选发布包实体
+     * @param frozenAgentConfig 冻结 Agent 运行期配置
+     * @param evalCase          单条评测用例输入
+     * @return 单条评测用例执行结果
      */
     private ReleaseBundleGateService.EvalCaseOutcome executeViaRuntimeClient(
             ReleaseCandidateBundleEntity bundle,
@@ -321,6 +326,9 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
     /**
      * 仅对“绑定了普通非受控 AI_AGENT 节点 + 开启 JSON 输出 + 声明了非空必填字段”的用例允许按 JSON 契约替代关键词断言，
      * 杜绝纯文本空断言或受控提案节点绕过关键词校验。
+     *
+     * @param evalCase 单条评测用例输入
+     * @return 允许仅按 JSON 必填字段契约校验时返回 {@code true}
      */
     private boolean isOrdinaryJsonContractOnlyCase(ReleaseBundleGateService.EvalCaseInput evalCase) {
         return evalCase != null
@@ -503,7 +511,13 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         }
     }
 
-    /** 与生产运行时 LlmExecutionSupport.applyTemplateVariables 保持一致的 {{var}} 模板渲染。 */
+    /**
+     * 与生产运行时 LlmExecutionSupport.applyTemplateVariables 保持一致的 {{var}} 模板渲染。
+     *
+     * @param template  待渲染的模板文本
+     * @param variables 变量键值映射
+     * @return 渲染替换后的文本
+     */
     private String applyTemplateVariables(String template, Map<String, Object> variables) {
         if (template == null || template.isBlank() || variables == null || variables.isEmpty()) {
             return template != null ? template : "";
@@ -519,7 +533,13 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return rendered;
     }
 
-    /** 与生产运行时 UnifiedAiExecutionServiceImpl.appendBlock 保持一致的系统提示词叠加逻辑。 */
+    /**
+     * 与生产运行时 UnifiedAiExecutionServiceImpl.appendBlock 保持一致的系统提示词叠加逻辑。
+     *
+     * @param base  基础提示词文本
+     * @param extra 附加提示词文本
+     * @return 叠加去重后的提示词文本
+     */
     private String appendBlock(String base, String extra) {
         String b = base != null ? base.trim() : "";
         String e = extra != null ? extra.trim() : "";
@@ -532,7 +552,12 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return b + "\n\n" + e;
     }
 
-    /** 与生产运行时 LlmExecutionSupport.tryParseJsonObject 保持一致的 JSON 对象解析（支持剥离 ```json 围栏）。 */
+    /**
+     * 与生产运行时 LlmExecutionSupport.tryParseJsonObject 保持一致的 JSON 对象解析（支持剥离 ```json 围栏）。
+     *
+     * @param content 模型输出的原始文本内容
+     * @return 解析后的 JSON 键值映射，非合法对象时返回空映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> tryParseJsonObject(String content) {
         if (content == null || content.isBlank()) {

@@ -38,7 +38,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
   - 状态、类型、模式、动作等固定字符串值（含跨服务契约 DTO/Command/VO 与模块内业务字段）必须定义为强类型枚举，**严禁散落裸 `String` 魔法值**（跨服务放 `cudx-*-api` 的 `enums` 包，全局放 `cudx-common` 的 `enums` 包，模块私有放 `enums` 包）；
   - `0` / `1` / `2` 等具业务含义的数字编码、开关标记、默认阈值等必须集中收敛至 `constant/` 包下的常量类（`public final class *Constants` + 私有构造；若为完整状态/类型集合亦可封装为带 `code` 的枚举），**严禁以裸数字散落在代码各处**。
 - **对象拷贝**：拷贝 Java `record` 时统一用 `CudxBeanUtil.copyProperties`（禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）；类型不一致字段在 `CopyOptions` 中忽略并单独赋值。
-- **中文 Javadoc 与关键逻辑注释**：所有 `Entity` 类及其全部属性、接口、`record`、实现类方法、Controller 接口及**全部 `private` 方法**均须具备简洁准确的中文 `/** ... */` 注释；状态流转、并发锁、异常降级、权限校验等关键逻辑须补充行内中文注释。
+- **中文 Javadoc 与关键逻辑注释**：所有 `Entity` 类及其全部属性、接口、`record`、实现类方法、Controller 接口及**全部 `private` 方法**均须具备简洁准确的中文 `/** ... */` 注释（**有参数的方法须逐一写明 `@param`，非 `void` 返回值的方法须写明 `@return`**）；状态流转、并发锁、异常降级、权限校验等关键逻辑须补充行内中文注释。
 
 ## 4. 契约、跨服务调用、安全与审计
 - **统一响应、统一 API 前缀 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `messageCode()` / `message()`；成功时 `messageCode` 为 `null` 不序列化，失败时稳定输出语义化 `messageCode` 与本地化 `message`），分页返回 `PageResult<T>`；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 前缀（`cudx.web.api.*`），**严禁在业务 Controller 中重复硬编码 `/api/v1`**（协议根路径或自定义前缀用 `@IgnoreApiPrefix`，`v2` 显式写 `/api/v2/...` 自动豁免）；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。

@@ -114,7 +114,12 @@ public class DocxFormatParser implements FormatDocumentParser {
                 Map.of("mergedTableCount", mergedTableCount, "imageAnchorCount", imageAnchorCount), blocks);
     }
 
-    /** 提取段落中内嵌图片的描述或文件名作为图文混排上下文锚点。 */
+    /**
+     * 提取段落中内嵌图片的描述或文件名作为图文混排上下文锚点。
+     *
+     * @param paragraph Word 段落对象
+     * @return 规范化后的图片锚点文本列表
+     */
     private List<String> extractParagraphImages(XWPFParagraph paragraph) {
         List<String> anchors = new ArrayList<>();
         for (XWPFRun run : paragraph.getRuns()) {
@@ -130,7 +135,13 @@ public class DocxFormatParser implements FormatDocumentParser {
         return anchors;
     }
 
-    /** 合并段落正文与同段落内嵌图片锚点。 */
+    /**
+     * 合并段落正文与同段落内嵌图片锚点。
+     *
+     * @param text    段落纯文本内容
+     * @param anchors 同段落内嵌图片锚点列表
+     * @return 合并后的段落展示文本
+     */
     private String combineParagraphAndImages(String text, List<String> anchors) {
         if (anchors.isEmpty()) {
             return text;
@@ -139,7 +150,12 @@ public class DocxFormatParser implements FormatDocumentParser {
         return text.isEmpty() ? joinedAnchors : (text + "\n" + joinedAnchors);
     }
 
-    /** 检测 Word 段落样式是否为标题（Heading1~6 / 标题 1~6）。 */
+    /**
+     * 检测 Word 段落样式是否为标题（Heading1~6 / 标题 1~6）。
+     *
+     * @param paragraph Word 段落对象
+     * @return 标题层级（1~6）；非标题段落返回 0
+     */
     private int detectWordHeadingLevel(XWPFParagraph paragraph) {
         String style = paragraph.getStyle();
         if (style == null || style.isBlank()) {
@@ -152,7 +168,12 @@ public class DocxFormatParser implements FormatDocumentParser {
         return 0;
     }
 
-    /** 提取 Word 表格（支持跨列 gridSpan 与跨行 vMerge 合并单元格）。 */
+    /**
+     * 提取 Word 表格（支持跨列 gridSpan 与跨行 vMerge 合并单元格）。
+     *
+     * @param table Word 表格对象
+     * @return 结构化表格提取结果
+     */
     private StructuredParserSupport.TableExtraction extractWordTable(XWPFTable table) {
         List<List<MutableCell>> rowGrid = new ArrayList<>();
         Map<Integer, MutableCell> activeVerticalSpan = new HashMap<>();
@@ -206,7 +227,12 @@ public class DocxFormatParser implements FormatDocumentParser {
         return StructuredParserSupport.buildStructuredTable(structured);
     }
 
-    /** 读取单元格水平合并跨度（gridSpan）。 */
+    /**
+     * 读取单元格水平合并跨度（gridSpan）。
+     *
+     * @param cell Word 表格单元格对象
+     * @return 水平跨列数（最小为 1）
+     */
     private int readGridSpan(XWPFTableCell cell) {
         CTTcPr tcPr = cell.getCTTc() != null ? cell.getCTTc().getTcPr() : null;
         if (tcPr != null && tcPr.isSetGridSpan() && tcPr.getGridSpan().getVal() != null) {
@@ -220,7 +246,12 @@ public class DocxFormatParser implements FormatDocumentParser {
         NONE, RESTART, CONTINUE
     }
 
-    /** 读取单元格垂直合并标记（vMerge）。 */
+    /**
+     * 读取单元格垂直合并标记（vMerge）。
+     *
+     * @param cell Word 表格单元格对象
+     * @return 垂直合并状态枚举值
+     */
     private VMergeState readVMergeState(XWPFTableCell cell) {
         CTTcPr tcPr = cell.getCTTc() != null ? cell.getCTTc().getTcPr() : null;
         if (tcPr == null || !tcPr.isSetVMerge()) {

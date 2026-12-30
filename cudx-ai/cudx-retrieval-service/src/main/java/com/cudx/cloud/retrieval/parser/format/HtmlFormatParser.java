@@ -107,7 +107,12 @@ public class HtmlFormatParser implements FormatDocumentParser {
         return new ParsedDocument(ctx.fileName(), ctx.fileType(), ctx.parserCode(), 0, Map.of(), blocks);
     }
 
-    /** 提取 {@code <figure>} 图文混排块中的图片说明与图注。 */
+    /**
+     * 提取 {@code <figure>} 图文混排块中的图片说明与图注。
+     *
+     * @param figureEl HTML {@code <figure>} 元素节点
+     * @return 规范化后的图片锚点文本；无有效说明时返回空字符串
+     */
     private String extractFigureAnchor(Element figureEl) {
         Element caption = figureEl.selectFirst("figcaption");
         Element img = figureEl.selectFirst("img");
@@ -119,7 +124,12 @@ public class HtmlFormatParser implements FormatDocumentParser {
         return StructuredParserSupport.formatImageAnchor(!capText.isEmpty() ? capText : altText, "");
     }
 
-    /** 将 HTML 表格节点转换为无损结构（含合并单元格时保留 colspan/rowspan HTML，否则转 Markdown）。 */
+    /**
+     * 将 HTML 表格节点转换为无损结构（含合并单元格时保留 colspan/rowspan HTML，否则转 Markdown）。
+     *
+     * @param tableEl HTML {@code <table>} 元素节点
+     * @return 结构化表格提取结果
+     */
     private StructuredParserSupport.TableExtraction extractHtmlTable(Element tableEl) {
         List<List<StructuredParserSupport.TableCellData>> rows = new ArrayList<>();
         for (Element tr : tableEl.select("tr")) {
@@ -142,7 +152,12 @@ public class HtmlFormatParser implements FormatDocumentParser {
         return StructuredParserSupport.buildStructuredTable(rows);
     }
 
-    /** 安全解析表格单元格的 colspan / rowspan 整数属性。 */
+    /**
+     * 安全解析表格单元格的 colspan / rowspan 整数属性。
+     *
+     * @param raw 原始属性字符串
+     * @return 解析后的跨度值（最小为 1）
+     */
     private int parseSpanAttr(String raw) {
         if (raw == null || raw.isBlank()) {
             return 1;

@@ -164,7 +164,13 @@ public class DynamicChatModelFactory {
                 .build();
     }
 
-    /** 合并模型默认参数与覆盖参数（后者优先）。 */
+    /**
+     * 合并模型默认参数与覆盖参数（后者优先）。
+     *
+     * @param defaults  模型默认参数映射
+     * @param overrides 覆盖参数映射
+     * @return 合并后的参数映射
+     */
     private Map<String, Object> mergeParams(Map<String, Object> defaults, Map<String, Object> overrides) {
         Map<String, Object> merged = new LinkedHashMap<>();
         if (defaults != null && !defaults.isEmpty()) {
@@ -180,7 +186,12 @@ public class DynamicChatModelFactory {
         return merged;
     }
 
-    /** 安全将参数值转换为 Double。 */
+    /**
+     * 安全将参数值转换为 Double。
+     *
+     * @param raw 原始参数值
+     * @return 转换后的双精度数值，无法解析或为空时返回 {@code null}
+     */
     private Double toDouble(Object raw) {
         if (raw == null) {
             return null;
@@ -196,7 +207,12 @@ public class DynamicChatModelFactory {
         }
     }
 
-    /** 安全将参数值转换为正整数。 */
+    /**
+     * 安全将参数值转换为正整数。
+     *
+     * @param raw 原始参数值
+     * @return 转换后的正整数，非正数、无法解析或为空时返回 {@code null}
+     */
     private Integer toPositiveInt(Object raw) {
         if (raw == null) {
             return null;

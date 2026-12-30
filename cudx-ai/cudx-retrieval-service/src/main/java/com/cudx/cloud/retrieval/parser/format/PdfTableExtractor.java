@@ -131,7 +131,13 @@ final class PdfTableExtractor {
         return out;
     }
 
-    /** 基于水平与垂直矢量框线交点聚类提取有线网格表格。 */
+    /**
+     * 基于水平与垂直矢量框线交点聚类提取有线网格表格。
+     *
+     * @param positions 当前页字符位置列表
+     * @param analysis  当前页矢量框线与视觉特征分析结果
+     * @return 提取出的有线网格表格区域列表
+     */
     private static List<TableRegion> extractLatticeTables(List<TextPosition> positions,
                                                           PdfPageLayoutAnalyzer.PageVisualAnalysis analysis) {
         List<PdfPageLayoutAnalyzer.AxisLine> hLines = mergeCollinearLines(analysis.horizontalLines(), true);
@@ -194,7 +200,14 @@ final class PdfTableExtractor {
         return tables;
     }
 
-    /** 将单个连通框线分量构建为结构化表格（自动识别合并单元格）。 */
+    /**
+     * 将单个连通框线分量构建为结构化表格（自动识别合并单元格）。
+     *
+     * @param positions 当前页字符位置列表
+     * @param compH     同一连通分量内的水平框线列表
+     * @param compV     同一连通分量内的垂直框线列表
+     * @return 构建成功的有线表格区域；不符合有效表格条件时返回 {@code null}
+     */
     private static TableRegion buildLatticeRegion(List<TextPosition> positions,
                                                   List<PdfPageLayoutAnalyzer.AxisLine> compH,
                                                   List<PdfPageLayoutAnalyzer.AxisLine> compV) {
@@ -263,7 +276,14 @@ final class PdfTableExtractor {
     /** 单元格跨行跨列坐标范围。 */
     private record CellSpan(int startR, int startC, int rowSpan, int colSpan) {}
 
-    /** 通过检测右侧内部垂直线是否缺失计算单元格跨列数（colSpan）。 */
+    /**
+     * 通过检测右侧内部垂直线是否缺失计算单元格跨列数（colSpan）。
+     *
+     * @param grid 表格网格坐标模型
+     * @param r    单元格起始行索引
+     * @param c    单元格起始列索引
+     * @return 计算得到的跨列合并数（最小为 1）
+     */
     private static int computeColSpan(GridModel grid, int r, int c) {
         int numCols = grid.xs().size() - 1;
         int span = 1;
@@ -279,7 +299,15 @@ final class PdfTableExtractor {
         return span;
     }
 
-    /** 通过检测下方内部水平线是否缺失计算单元格跨行数（rowSpan）。 */
+    /**
+     * 通过检测下方内部水平线是否缺失计算单元格跨行数（rowSpan）。
+     *
+     * @param grid    表格网格坐标模型
+     * @param r       单元格起始行索引
+     * @param c       单元格起始列索引
+     * @param colSpan 当前单元格已确定的跨列数
+     * @return 计算得到的跨行合并数（最小为 1）
+     */
     private static int computeRowSpan(GridModel grid, int r, int c, int colSpan) {
         int numRows = grid.ys().size() - 1;
         int span = 1;
@@ -309,7 +337,15 @@ final class PdfTableExtractor {
         }
     }
 
-    /** 检查指定垂直网格段是否存在实际绘制的垂直框线。 */
+    /**
+     * 检查指定垂直网格段是否存在实际绘制的垂直框线。
+     *
+     * @param vLines 连通分量内的垂直框线列表
+     * @param x      目标垂直线的 X 坐标
+     * @param y1     目标线段上边界 Y 坐标
+     * @param y2     目标线段下边界 Y 坐标
+     * @return 若实际框线覆盖率达到阈值则返回 {@code true}
+     */
     private static boolean hasVerticalEdge(List<PdfPageLayoutAnalyzer.AxisLine> vLines,
                                            float x, float y1, float y2) {
         float targetLen = Math.max(1f, y2 - y1);
@@ -325,7 +361,15 @@ final class PdfTableExtractor {
         return (covered / targetLen) >= EDGE_COVERAGE_THRESHOLD;
     }
 
-    /** 检查指定水平网格段是否存在实际绘制的水平框线。 */
+    /**
+     * 检查指定水平网格段是否存在实际绘制的水平框线。
+     *
+     * @param hLines 连通分量内的水平框线列表
+     * @param y      目标水平线的 Y 坐标
+     * @param x1     目标线段左边界 X 坐标
+     * @param x2     目标线段右边界 X 坐标
+     * @return 若实际框线覆盖率达到阈值则返回 {@code true}
+     */
     private static boolean hasHorizontalEdge(List<PdfPageLayoutAnalyzer.AxisLine> hLines,
                                              float y, float x1, float x2) {
         float targetLen = Math.max(1f, x2 - x1);
@@ -343,6 +387,12 @@ final class PdfTableExtractor {
 
     /**
      * 提取单个网格单元格内的全部文本（采用半开区间严格唯一归属，杜绝靠近边框的字符被相邻两列重复拾取）。
+     *
+     * @param chars     表格区域内的字符位置列表
+     * @param box       当前单元格的矩形边界盒
+     * @param isLastCol 是否位于表格最右侧一列
+     * @param isLastRow 是否位于表格最底部一行
+     * @return 拼接清洗后的单元格纯文本
      */
     private static String extractTextInCell(List<TextPosition> chars, RectBox box,
                                             boolean isLastCol, boolean isLastRow) {
@@ -375,7 +425,13 @@ final class PdfTableExtractor {
         return sb.toString().trim();
     }
 
-    /** 探测无竖线 / 三线表区域：支持单元格内多行换行续行合并，避免表格被换行单元格截断。 */
+    /**
+     * 探测无竖线 / 三线表区域：支持单元格内多行换行续行合并，避免表格被换行单元格截断。
+     *
+     * @param positions 排除有线表格后剩余的字符位置列表
+     * @param pageWidth 页面宽度（pt）
+     * @return 提取出的无线/三线表格区域列表
+     */
     private static List<TableRegion> extractStreamTables(List<TextPosition> positions, float pageWidth) {
         if (positions.isEmpty() || pageWidth <= 0f) {
             return List.of();
@@ -428,7 +484,12 @@ final class PdfTableExtractor {
         return tables;
     }
 
-    /** 尝试将连续多段行（含夹杂的单元格续行）聚类为列对齐的无线表格，过滤掉双栏正文等误匹配。 */
+    /**
+     * 尝试将连续多段行（含夹杂的单元格续行）聚类为列对齐的无线表格，过滤掉双栏正文等误匹配。
+     *
+     * @param candidateRows 连续的候选视觉行列表
+     * @return 构建成功的无线表格区域；不符合表格列对齐特征时返回 {@code null}
+     */
     private static TableRegion tryBuildStreamTable(List<VisualRow> candidateRows) {
         List<VisualRow> multiRows = candidateRows.stream().filter(r -> r.segments().size() >= 2).toList();
         List<float[]> colBands = clusterColumnBands(multiRows);
@@ -516,7 +577,12 @@ final class PdfTableExtractor {
         return new TableRegion(new RectBox(minX, minY, maxX, maxY), extraction, false);
     }
 
-    /** 通过 X 轴区间投影合并聚类所有候选列区间。 */
+    /**
+     * 通过 X 轴区间投影合并聚类所有候选列区间。
+     *
+     * @param rows 包含多个水平段的视觉行列表
+     * @return 合并排序后的列 X 区间列表（每项为 {@code [startX, endX]}）
+     */
     private static List<float[]> clusterColumnBands(List<VisualRow> rows) {
         List<float[]> intervals = new ArrayList<>();
         for (VisualRow row : rows) {
@@ -541,7 +607,14 @@ final class PdfTableExtractor {
         return merged;
     }
 
-    /** 查找与水平段重叠度最高的列索引。 */
+    /**
+     * 查找与水平段重叠度最高的列索引。
+     *
+     * @param colBands 聚类后的列 X 区间列表
+     * @param x1       水平段左边界 X 坐标
+     * @param x2       水平段右边界 X 坐标
+     * @return 匹配度最高的列索引；未命中时返回 -1
+     */
     private static int findBestColumn(List<float[]> colBands, float x1, float x2) {
         int bestIdx = -1;
         float bestOverlap = -1f;
@@ -559,7 +632,13 @@ final class PdfTableExtractor {
         return bestIdx;
     }
 
-    /** 将字符按视觉行分组并按明显水平空白切分为文本段。 */
+    /**
+     * 将字符按视觉行分组并按明显水平空白切分为文本段。
+     *
+     * @param positions 字符位置列表
+     * @param pageWidth 页面宽度（pt）
+     * @return 构建完成的视觉行列表
+     */
     private static List<VisualRow> buildVisualRows(List<TextPosition> positions, float pageWidth) {
         List<List<TextPosition>> lines = groupIntoVisualLines(positions);
         float minGapByPage = pageWidth * 0.018f;
@@ -578,7 +657,13 @@ final class PdfTableExtractor {
         return rows;
     }
 
-    /** 将同一视觉行内的字符按列间空白切分为独立水平段。 */
+    /**
+     * 将同一视觉行内的字符按列间空白切分为独立水平段。
+     *
+     * @param line         按 X 坐标排序的同一视觉行字符列表
+     * @param minGapByPage 按页宽比例计算的最小列间距阈值（pt）
+     * @return 切分后的水平文本段列表
+     */
     private static List<RowSeg> splitLineIntoSegments(List<TextPosition> line, float minGapByPage) {
         List<RowSeg> out = new ArrayList<>();
         StringBuilder sb = new StringBuilder();
@@ -635,7 +720,12 @@ final class PdfTableExtractor {
         return out;
     }
 
-    /** 将无序字符位置按 Y 坐标聚类为自上而下的视觉行（行内按 X 排序）。 */
+    /**
+     * 将无序字符位置按 Y 坐标聚类为自上而下的视觉行（行内按 X 排序）。
+     *
+     * @param positions 原始字符位置列表
+     * @return 按自上而下顺序排列的视觉行列表
+     */
     private static List<List<TextPosition>> groupIntoVisualLines(List<TextPosition> positions) {
         List<TextPosition> sorted = new ArrayList<>(positions);
         sorted.sort(Comparator.comparingDouble(TextPosition::getYDirAdj)
@@ -665,7 +755,12 @@ final class PdfTableExtractor {
         return lines;
     }
 
-    /** 将同一行内的字符拼接为自然文本并按间距补空格。 */
+    /**
+     * 将同一行内的字符拼接为自然文本并按间距补空格。
+     *
+     * @param line 按 X 坐标排序的同一视觉行字符列表
+     * @return 拼接后的单行自然文本
+     */
     private static String joinLineText(List<TextPosition> line) {
         StringBuilder sb = new StringBuilder();
         float prevEndX = -1f;
@@ -688,7 +783,13 @@ final class PdfTableExtractor {
         return sb.toString();
     }
 
-    /** 合并共线且首尾相连或重叠的同类轴对齐线段。 */
+    /**
+     * 合并共线且首尾相连或重叠的同类轴对齐线段。
+     *
+     * @param rawLines   原始轴对齐线段列表
+     * @param horizontal 是否按水平线段规则合并（{@code false} 表示垂直线段）
+     * @return 合并后的去重轴对齐线段列表
+     */
     private static List<PdfPageLayoutAnalyzer.AxisLine> mergeCollinearLines(
             List<PdfPageLayoutAnalyzer.AxisLine> rawLines, boolean horizontal) {
         if (rawLines.isEmpty()) {
@@ -732,7 +833,13 @@ final class PdfTableExtractor {
         return merged;
     }
 
-    /** 判断一条水平线段与一条垂直线段是否在容差内相交。 */
+    /**
+     * 判断一条水平线段与一条垂直线段是否在容差内相交。
+     *
+     * @param hLine 水平线段
+     * @param vLine 垂直线段
+     * @return 若两条线段在误差容差内相交则返回 {@code true}
+     */
     private static boolean intersects(PdfPageLayoutAnalyzer.AxisLine hLine, PdfPageLayoutAnalyzer.AxisLine vLine) {
         return vLine.x1() >= hLine.x1() - LINE_MERGE_TOLERANCE
                 && vLine.x1() <= hLine.x2() + LINE_MERGE_TOLERANCE
@@ -740,7 +847,12 @@ final class PdfTableExtractor {
                 && hLine.y1() <= vLine.y2() + LINE_MERGE_TOLERANCE;
     }
 
-    /** 将相近的网格线坐标聚类为有序唯一坐标轴刻度列表。 */
+    /**
+     * 将相近的网格线坐标聚类为有序唯一坐标轴刻度列表。
+     *
+     * @param raw 原始坐标值列表
+     * @return 聚类去重并升序排列的坐标刻度列表
+     */
     private static List<Float> clusterCoordinates(List<Float> raw) {
         List<Float> sorted = new ArrayList<>(raw);
         sorted.sort(Float::compare);

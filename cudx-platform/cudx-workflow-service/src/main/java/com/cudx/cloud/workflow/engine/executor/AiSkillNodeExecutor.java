@@ -79,7 +79,12 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output, result.tokenUsage());
     }
 
-    /** 解析流程实例租户标识。 */
+    /**
+     * 解析流程实例租户标识。
+     *
+     * @param context 节点执行上下文
+     * @return 租户标识，缺失时返回默认租户标识
+     */
     private String resolveTenantId(NodeExecutionContext context) {
         if (context.instance() != null && context.instance().getTenantId() != null
                 && !context.instance().getTenantId().isBlank()) {
@@ -88,7 +93,12 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         return TenantConstants.DEFAULT_TENANT;
     }
 
-    /** 安全解析模型定义 UUID。 */
+    /**
+     * 安全解析模型定义 UUID。
+     *
+     * @param raw 模型定义 UUID 原始字符串
+     * @return 解析得到的 UUID，为空或格式非法时返回 null
+     */
     private UUID parseUuid(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -101,7 +111,12 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         }
     }
 
-    /** 空安全转字符串。 */
+    /**
+     * 空安全转字符串。
+     *
+     * @param raw 原始对象值
+     * @return 非空字符串，入参为 null 时返回空字符串
+     */
     private String asString(Object raw) {
         return raw != null ? String.valueOf(raw) : "";
     }

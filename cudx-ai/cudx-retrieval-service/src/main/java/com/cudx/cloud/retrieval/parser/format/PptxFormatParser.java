@@ -73,7 +73,12 @@ public class PptxFormatParser implements FormatDocumentParser {
                 Map.of("slideCount", totalSlides), blocks);
     }
 
-    /** 将幻灯片中的表格转换为标准 Markdown 表格。 */
+    /**
+     * 将幻灯片中的表格转换为标准 Markdown 表格。
+     *
+     * @param table PowerPoint 幻灯片表格对象
+     * @return 结构化表格提取结果
+     */
     private StructuredParserSupport.TableExtraction extractSlideTable(XSLFTable table) {
         List<List<String>> rows = new ArrayList<>();
         for (XSLFTableRow row : table.getRows()) {

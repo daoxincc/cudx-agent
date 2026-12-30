@@ -113,7 +113,13 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output, result.tokenUsage());
     }
 
-    /** 将节点配置的 Prompt 变量映射表用流程上下文依次渲染。 */
+    /**
+     * 将节点配置的 Prompt 变量映射表用流程上下文依次渲染。
+     *
+     * @param rawMap 节点配置中的原始 Prompt 变量映射对象
+     * @param wfVars 当前流程上下文变量映射
+     * @return 渲染后的 Prompt 变量键值对映射
+     */
     private Map<String, Object> renderPromptVariables(Object rawMap, Map<String, Object> wfVars) {
         if (!(rawMap instanceof Map<?, ?> map) || map.isEmpty()) {
             return Map.of();
@@ -133,7 +139,12 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         return resolved;
     }
 
-    /** 解析当前流程实例所属租户标识。 */
+    /**
+     * 解析当前流程实例所属租户标识。
+     *
+     * @param context 节点执行上下文
+     * @return 租户标识，缺失时返回默认租户标识
+     */
     private String resolveTenantId(NodeExecutionContext context) {
         if (context.instance() != null && context.instance().getTenantId() != null
                 && !context.instance().getTenantId().isBlank()) {
@@ -142,7 +153,12 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         return TenantConstants.DEFAULT_TENANT;
     }
 
-    /** 安全序列化流程变量为 JSON 文本。 */
+    /**
+     * 安全序列化流程变量为 JSON 文本。
+     *
+     * @param value 待序列化的对象
+     * @return JSON 字符串，序列化异常时回退返回 "{}"
+     */
     private String writeJsonSafe(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
@@ -152,7 +168,12 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         }
     }
 
-    /** 安全解析 UUID 字段，非法时记告警并回退为 null。 */
+    /**
+     * 安全解析 UUID 字段，非法时记告警并回退为 null。
+     *
+     * @param raw 原始对象值
+     * @return 解析得到的 UUID，为空或格式非法时返回 null
+     */
     private UUID parseUuid(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
             return null;
@@ -165,7 +186,12 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         }
     }
 
-    /** 空安全转字符串。 */
+    /**
+     * 空安全转字符串。
+     *
+     * @param value 原始对象值
+     * @return 非空字符串，入参为 null 时返回空字符串
+     */
     private String stringVal(Object value) {
         return value != null ? String.valueOf(value) : "";
     }

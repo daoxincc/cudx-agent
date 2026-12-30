@@ -118,7 +118,12 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         return chunkText(new ChunkRequest(text, ChunkStrategy.RECURSIVE.name(), chunkSize, chunkOverlap, null));
     }
 
-    /** 根据切片策略路由匹配实现。 */
+    /**
+     * 根据切片策略路由匹配实现。
+     *
+     * @param strategy 目标切块策略
+     * @return 匹配的切片策略实现
+     */
     private ChunkingStrategy resolveStrategy(ChunkStrategy strategy) {
         for (ChunkingStrategy item : chunkingStrategies) {
             if (item.supports(strategy)) {
@@ -128,7 +133,12 @@ public class DocumentParsingServiceImpl implements DocumentParsingService {
         return chunkingStrategies.getFirst();
     }
 
-    /** 提取小写文件扩展名。 */
+    /**
+     * 提取小写文件扩展名。
+     *
+     * @param fileName 原始文件名
+     * @return 小写文件扩展名（无扩展名时默认返回 {@code "txt"}）
+     */
     private String extractExtension(String fileName) {
         if (fileName == null || !fileName.contains(".")) {
             return "txt";

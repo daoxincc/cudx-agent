@@ -401,6 +401,11 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
     /**
      * 兼容历史已落库的平级轨迹数据：若工具/检索/审批 Span 与某条 {@code LLM_CALL} 共享同一父节点，
      * 且其执行时间窗口完整落在该 {@code LLM_CALL} 内部，则将其归属为该 {@code LLM_CALL} 的子节点。
+     *
+     * @param span            当前待归属的 Span 实体
+     * @param currentParentId 当前记录的父 Span ID
+     * @param llmSpans        本次运行中的全部 LLM 调用 Span 列表
+     * @return 推断后的有效父 Span ID
      */
     private String inferEnclosingLlmParent(
             AgentTraceSpanEntity span,

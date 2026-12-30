@@ -628,7 +628,11 @@ public class RagEvalServiceImpl implements RagEvalService {
             AtomicBoolean cancelFlag
     ) {}
 
-    /** 后台虚拟线程受控并发执行整轮评测。 */
+    /**
+     * 后台虚拟线程受控并发执行整轮评测。
+     *
+     * @param ctx 异步评测任务执行上下文
+     */
     private void executeRunAsync(RunExecutionContext ctx) {
         UUID runId = ctx.runId();
         String tenantId = ctx.user().tenantId();
@@ -721,7 +725,14 @@ public class RagEvalServiceImpl implements RagEvalService {
         }
     }
 
-    /** 校验实验在本地标记与数据库权威状态上均仍处于 RUNNING，支持跨实例取消与并发删除感知。 */
+    /**
+     * 校验实验在本地标记与数据库权威状态上均仍处于 RUNNING，支持跨实例取消与并发删除感知。
+     *
+     * @param tenantId   租户 ID
+     * @param runId      评测实验 ID
+     * @param cancelFlag 本地取消标记
+     * @return 实验仍处于运行中返回 {@code true}，否则返回 {@code false}
+     */
     private boolean isRunStillRunning(String tenantId, UUID runId, AtomicBoolean cancelFlag) {
         if (cancelFlag.get()) {
             return false;
@@ -737,7 +748,15 @@ public class RagEvalServiceImpl implements RagEvalService {
         return true;
     }
 
-    /** 执行单条 Query 的全链路采样检索、指标计算与结果落库；若实验已取消或删除则跳过/清理不留孤立数据。 */
+    /**
+     * 执行单条 Query 的全链路采样检索、指标计算与结果落库；若实验已取消或删除则跳过/清理不留孤立数据。
+     *
+     * @param ctx            异步评测任务执行上下文
+     * @param q              待评测的问句实体
+     * @param kbMap          关联知识库实体映射
+     * @param candidateLimit 单路召回候选上限
+     * @return 成功落库返回 {@code true}，实验已中止返回 {@code false}
+     */
     private boolean evaluateSingleQuery(RunExecutionContext ctx,
                                         RagEvalQueryEntity q,
                                         Map<UUID, KnowledgeBaseEntity> kbMap,
@@ -826,7 +845,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return true;
     }
 
-    /** 重算并持久化整轮实验的汇总指标与错因分布。 */
+    /**
+     * 重算并持久化整轮实验的汇总指标与错因分布。
+     *
+     * @param tenantId 租户 ID
+     * @param runId    评测实验 ID
+     * @return 重算后的汇总指标映射
+     */
     private Map<String, Object> recalculateAndSaveRunSummary(String tenantId, UUID runId) {
         List<RagEvalResultEntity> results = loadRunResultsForSummary(tenantId, runId);
         Map<String, Object> summary = analyzer.summarizeRun(results);
@@ -838,7 +863,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return summary;
     }
 
-    /** 仅查询汇总与 Diff 所需的轻量字段，避免加载大体积 Top-20 JSON。 */
+    /**
+     * 仅查询汇总与 Diff 所需的轻量字段，避免加载大体积 Top-20 JSON。
+     *
+     * @param tenantId 租户 ID
+     * @param runId    评测实验 ID
+     * @return 轻量字段的评测明细实体列表
+     */
     private List<RagEvalResultEntity> loadRunResultsForSummary(String tenantId, UUID runId) {
         return resultMapper.selectList(new LambdaQueryWrapper<RagEvalResultEntity>()
                 .select(
@@ -861,7 +892,14 @@ public class RagEvalServiceImpl implements RagEvalService {
                 .eq(RagEvalResultEntity::getRunId, runId));
     }
 
-    /** 将人工改标结果同步至评测集正例文档 ID、名称与切片 ID 集合。 */
+    /**
+     * 将人工改标结果同步至评测集正例文档 ID、名称与切片 ID 集合。
+     *
+     * @param docIds   待更新的正例文档 ID 集合
+     * @param docNames 待更新的正例文档名集合
+     * @param chunkIds 待更新的正例切片 ID 集合
+     * @param c        已应用人工标签的候选追踪记录
+     */
     private void applySyncDelta(Set<String> docIds, Set<String> docNames, Set<String> chunkIds, CandidateTrace c) {
         if (c.effectiveRelevance() == RagEvalConstants.RELEVANCE_RELEVANT) {
             if (hasText(c.docId())) {
@@ -886,7 +924,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         }
     }
 
-    /** 刷新评测集的 Query 总数与域外题计数。 */
+    /**
+     * 刷新评测集的 Query 总数与域外题计数。
+     *
+     * @param tenantId  租户 ID
+     * @param datasetId 评测集 ID
+     * @return 长度为 2 的数组，依次为总问句数与域外题数
+     */
     private int[] refreshDatasetCounts(String tenantId, UUID datasetId) {
         long total = queryMapper.selectCount(new LambdaQueryWrapper<RagEvalQueryEntity>()
                 .eq(RagEvalQueryEntity::getTenantId, tenantId)

@@ -132,7 +132,12 @@ public class PgVectorRetriever implements Retriever {
     /** 单组向量召回结果。 */
     private record GroupSearchOutcome(List<ScoredChunk> chunks, long embedMs, long vectorMs) {}
 
-    /** 根据知识库绑定的向量模型构建异构分组。 */
+    /**
+     * 根据知识库绑定的向量模型构建异构分组。
+     *
+     * @param ctx 在线检索上下文
+     * @return 按向量模型键划分的模型分组映射
+     */
     private Map<String, ModelGroup> buildModelGroups(RetrievalContext ctx) {
         Map<String, List<UUID>> modelToKbs = new LinkedHashMap<>();
         Map<String, UUID> keyToModelId = new LinkedHashMap<>();
@@ -171,7 +176,14 @@ public class PgVectorRetriever implements Retriever {
         return groups;
     }
 
-    /** 执行单个向量模型分组的向量化与数据库相似度查询。 */
+    /**
+     * 执行单个向量模型分组的向量化与数据库相似度查询。
+     *
+     * @param user  当前用户上下文
+     * @param ctx   在线检索上下文
+     * @param group 目标向量模型分组
+     * @return 该分组的候选切片与耗时统计
+     */
     private GroupSearchOutcome executeGroupSearch(UserContext user, RetrievalContext ctx, ModelGroup group) {
         UserContextHolder.set(user);
         try {

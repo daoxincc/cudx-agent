@@ -95,6 +95,8 @@ public class DataChangeAuditAspect {
 
     /**
      * 若当前处于活跃 Spring 事务中则挂载至 {@code afterCommit} 后异步上报，防止回滚产生幽灵日志。
+     *
+     * @param commands 待上报的数据变更审计命令列表
      */
     private void dispatchAll(List<AuditReporter.DataChangeCommand> commands) {
         if (TransactionSynchronizationManager.isActualTransactionActive()
@@ -117,6 +119,9 @@ public class DataChangeAuditAspect {
     /**
      * 从微服务应用名自动推导业务模块名（如 {@code cudx-system-service} → {@code system}，
      * {@code cudx-platform-admin} → {@code platform}）。
+     *
+     * @param applicationName 微服务应用名
+     * @return 推导出的默认业务模块名
      */
     private static String resolveDefaultModule(String applicationName) {
         if (!hasText(applicationName)) {

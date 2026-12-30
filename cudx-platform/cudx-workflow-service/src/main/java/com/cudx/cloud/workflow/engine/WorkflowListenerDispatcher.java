@@ -686,6 +686,11 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 基于确定性执行作用域计算稳定幂等 {@code eventId}；无作用域时退化为随机 UUIDv7。
+     *
+     * @param ctx       监听器触发上下文
+     * @param spec      监听器规格配置
+     * @param specIndex 监听器在节点配置中的声明序号
+     * @return 唯一事件 ID 字符串
      */
     private String resolveEventId(ListenerTriggerContext ctx, ListenerSpec spec, int specIndex) {
         if (ctx.executionKey() == null || ctx.executionKey().isBlank()) {
@@ -744,6 +749,9 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 对指定 {@code (tenantId, eventId)} 加事务级排他咨询锁。
+     *
+     * @param tenantId 租户 ID
+     * @param eventId  事件 ID
      */
     private void lockEventIfAvailable(String tenantId, String eventId) {
         if (logMapper != null && eventId != null && !eventId.isBlank()) {
@@ -756,6 +764,10 @@ public class WorkflowListenerDispatcher {
      * <p>
      * 若存在多条 {@code SUCCESS} 记录，优先返回响应载荷完好可解析的记录（兼容旧版截断日志手工重放修复后存在多条记录的场景）；
      * 若全部 {@code SUCCESS} 记录的响应载荷均已损坏，则返回首条损坏记录交由 {@link #extractResultVariables} 按 fail-closed 阻断。
+     *
+     * @param tenantId 租户 ID
+     * @param eventId  事件 ID
+     * @return 命中的成功状态监听日志，不存在时返回 null
      */
     private WfListenerLogEntity findSucceededListenerLog(String tenantId, String eventId) {
         List<WfListenerLogEntity> logs = listSucceededListenerLogs(tenantId, eventId);
@@ -772,6 +784,10 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 查询同租户同 {@code eventId} 是否存在响应载荷完好可解析的 {@code SUCCESS} 审计记录。
+     *
+     * @param tenantId 租户 ID
+     * @param eventId  事件 ID
+     * @return 响应载荷完好的成功监听日志，不存在时返回 null
      */
     private WfListenerLogEntity findUsableSucceededListenerLog(String tenantId, String eventId) {
         List<WfListenerLogEntity> logs = listSucceededListenerLogs(tenantId, eventId);
@@ -835,6 +851,10 @@ public class WorkflowListenerDispatcher {
 
     /**
      * 从已成功监听器日志的响应载荷中恢复同步回写变量；若非空载荷损坏无法解析，按 fail-closed 阻断推进，防止静默丢变量。
+     *
+     * @param eventId         事件 ID
+     * @param responsePayload 监听器响应载荷 JSON
+     * @return 恢复出的同步回写变量映射，无回写变量时返回空 Map
      */
     private Map<String, Object> extractResultVariables(String eventId, String responsePayload) {
         if (responsePayload == null || responsePayload.isBlank()) {
@@ -957,6 +977,10 @@ public class WorkflowListenerDispatcher {
     /**
      * 解析手工重试所需的监听事件载荷；若旧版本截断导致 {@code request_payload} 无法反序列化，
      * 则基于流程实例与发布版本快照重建完整事件载荷，打通存量双截断日志的恢复闭环。
+     *
+     * @param tenantId 租户 ID
+     * @param oldLog   待重试的历史监听日志实体
+     * @return 解析或重建得到的完整监听事件对象
      */
     private WorkflowListenerEvent resolveEventForRetry(String tenantId, WfListenerLogEntity oldLog) {
         try {
@@ -977,6 +1001,10 @@ public class WorkflowListenerDispatcher {
      * 当历史日志的 {@code request_payload} 因旧版截断损坏时，结合 {@code wf_instance}、
      * {@code wf_definition_version} 快照、{@code wf_node_execution}、{@code wf_controlled_action}
      * 及截断前缀中的标量字段重建权威 {@link WorkflowListenerEvent}。
+     *
+     * @param tenantId 租户 ID
+     * @param oldLog   待重试的历史监听日志实体
+     * @return 重建后的监听事件对象，无法安全重建时返回 null
      */
     private WorkflowListenerEvent rebuildEventFromInstanceSnapshot(String tenantId, WfListenerLogEntity oldLog) {
         if (instanceMapper == null || oldLog.getInstanceId() == null) {
@@ -1108,6 +1136,11 @@ public class WorkflowListenerDispatcher {
     /**
      * 通过确定性 {@code eventId} 反向精确匹配节点上的监听器配置及下标 {@code specIndex}，
      * 避免同节点配置多个同目标接口的监听器时拿错 {@code extraParams}；存在歧义且无法定位时按 fail-closed 拒绝。
+     *
+     * @param input          截断日志重放匹配上下文输入
+     * @param nodeExecutions 该节点的历史执行记录列表
+     * @param prefixFields   从截断 JSON 前缀中提取的标量字段映射
+     * @return 监听器规格匹配定位结果
      */
     private SpecMatchResult matchListenerSpecForReplay(
             ReplayMatchInput input,
@@ -1190,6 +1223,11 @@ public class WorkflowListenerDispatcher {
     /**
      * 补齐因外层事务回滚尚未落库到 {@code wf_instance.variables} 的节点受控动作回执、业务回写结果与前序已成功同步监听器回写变量；
      * 若前序同步监听器存在响应载荷损坏的 {@code SUCCESS} 日志，按 fail-closed 立即阻断，强制先按序修复前序日志再重放后续日志。
+     *
+     * @param input           截断日志重放匹配上下文输入
+     * @param specMatch       反向匹配得到的监听器规格定位结果
+     * @param confirmedAction 关联节点已确认生效的受控动作实体（可为 null）
+     * @return 补齐后的流程变量映射
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> enrichVariablesForReplay(
@@ -1380,6 +1418,9 @@ public class WorkflowListenerDispatcher {
     /**
      * 使用流式 {@link JsonParser} 从截断的旧版 JSON 前缀中安全提取位于 {@code formData}/{@code variables} 之前的顶级字符串标量字段，
      * 遇到截断边界即停止，避免正则回溯风险并正确还原 JSON 转义字符。
+     *
+     * @param rawJson 原始或截断的请求载荷 JSON 文本
+     * @return 提取出的顶级字符串标量字段映射
      */
     private Map<String, String> extractScalarPrefixFields(String rawJson) {
         Map<String, String> extracted = new LinkedHashMap<>();

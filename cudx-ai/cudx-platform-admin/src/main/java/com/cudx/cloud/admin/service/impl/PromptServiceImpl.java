@@ -377,7 +377,13 @@ public class PromptServiceImpl implements PromptService {
         );
     }
 
-    /** 将模板与版本实体封装为内部运行期配置 DTO。 */
+    /**
+     * 将模板与版本实体封装为内部运行期配置 DTO。
+     *
+     * @param tpl     Prompt 模板实体
+     * @param version Prompt 版本实体
+     * @return 内部运行期 Prompt 配置
+     */
     private PromptRuntimeConfig toRuntimeConfig(PromptTemplateEntity tpl, PromptVersionEntity version) {
         List<String> vars = parseStringList(version.getVariablesSchema());
         if (vars.isEmpty()) {
@@ -396,7 +402,12 @@ public class PromptServiceImpl implements PromptService {
         );
     }
 
-    /** 将通用对象变量映射转为字符串映射供模板替换使用。 */
+    /**
+     * 将通用对象变量映射转为字符串映射供模板替换使用。
+     *
+     * @param rawVars 原始对象变量映射
+     * @return 清洗后的字符串变量映射
+     */
     private Map<String, String> toStringVariables(Map<String, Object> rawVars) {
         if (rawVars == null || rawVars.isEmpty()) {
             return Map.of();
@@ -410,7 +421,12 @@ public class PromptServiceImpl implements PromptService {
         return out;
     }
 
-    /** 校验并返回规范化租户标识。 */
+    /**
+     * 校验并返回规范化租户标识。
+     *
+     * @param tenantId 原始租户标识
+     * @return 去除首尾空白后的租户标识
+     */
     private String requireTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
             // 租户标识不能为空
@@ -419,7 +435,12 @@ public class PromptServiceImpl implements PromptService {
         return tenantId.trim();
     }
 
-    /** 解析 JSON 数组为字符串列表。 */
+    /**
+     * 解析 JSON 数组为字符串列表。
+     *
+     * @param json JSON 数组字符串
+     * @return 过滤空白后的字符串列表
+     */
     private List<String> parseStringList(String json) {
         List<Object> raw = parseJsonList(json);
         if (raw.isEmpty()) {
@@ -434,7 +455,13 @@ public class PromptServiceImpl implements PromptService {
         return out;
     }
 
-    /** 提取文本中所有 {{var}} 占位符名称（去重保序）。 */
+    /**
+     * 提取文本中所有 {{var}} 占位符名称（去重保序）。
+     *
+     * @param systemPrompt 系统提示词文本
+     * @param userPrompt   用户提示词模板文本
+     * @return 去重保序的占位符变量名列表
+     */
     private List<String> extractVariables(String systemPrompt, String userPrompt) {
         Set<String> vars = new LinkedHashSet<>();
         collectVars(systemPrompt, vars);
@@ -442,7 +469,12 @@ public class PromptServiceImpl implements PromptService {
         return new ArrayList<>(vars);
     }
 
-    /** 扫描单段文本中的变量占位符。 */
+    /**
+     * 扫描单段文本中的变量占位符。
+     *
+     * @param text 待扫描文本
+     * @param out  收集提取结果的变量集合
+     */
     private void collectVars(String text, Set<String> out) {
         if (text == null || text.isBlank()) {
             return;
@@ -453,7 +485,13 @@ public class PromptServiceImpl implements PromptService {
         }
     }
 
-    /** 将模板中的 {{var}} 替换为对应变量值。 */
+    /**
+     * 将模板中的 {{var}} 替换为对应变量值。
+     *
+     * @param text      待替换的模板文本
+     * @param variables 变量键值映射
+     * @return 替换完成后的文本
+     */
     private String applyVariables(String text, Map<String, String> variables) {
         if (text == null || text.isEmpty() || variables.isEmpty()) {
             return text != null ? text : "";
@@ -469,7 +507,11 @@ public class PromptServiceImpl implements PromptService {
         return sb.toString();
     }
 
-    /** 校验模板创建/编辑入参。 */
+    /**
+     * 校验模板创建/编辑入参。
+     *
+     * @param cmd 模板保存命令
+     */
     private void validateTemplateCommand(SaveTemplateCommand cmd) {
         if (cmd == null || cmd.code() == null || cmd.code().isBlank()) {
             // 模板编码不能为空
@@ -481,7 +523,13 @@ public class PromptServiceImpl implements PromptService {
         }
     }
 
-    /** 按租户查询并校验 Prompt 模板存在性及当前用户数据权限范围。 */
+    /**
+     * 按租户查询并校验 Prompt 模板存在性及当前用户数据权限范围。
+     *
+     * @param templateId Prompt 模板主键
+     * @param tenantId   租户标识
+     * @return 已校验权限的 Prompt 模板实体
+     */
     private PromptTemplateEntity requireTemplate(UUID templateId, String tenantId) {
         PromptTemplateEntity entity = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, templateId)
@@ -494,23 +542,43 @@ public class PromptServiceImpl implements PromptService {
         return entity;
     }
 
-    /** 获取当前已认证用户上下文。 */
+    /**
+     * 获取当前已认证用户上下文。
+     *
+     * @return 当前已认证用户上下文
+     */
     private UserContext requireUser() {
         UserContextHolder.requireTenantId();
         return UserContextHolder.requireUser();
     }
 
-    /** 规范化分类编码。 */
+    /**
+     * 规范化分类编码。
+     *
+     * @param category 原始分类名称
+     * @return 大写规范化后的分类编码
+     */
     private String normalizeCategory(String category) {
         return (category == null || category.isBlank()) ? "GENERAL" : category.trim().toUpperCase();
     }
 
-    /** 序列化对象为 JSON 字符串。 */
+    /**
+     * 序列化对象为 JSON 字符串。
+     *
+     * @param obj      待序列化对象
+     * @param fallback 序列化失败时的回退 JSON 字符串
+     * @return JSON 字符串
+     */
     private String toJson(Object obj, String fallback) {
         return JsonSupport.toJson(objectMapper, obj, fallback);
     }
 
-    /** 解析 JSON 数组为列表。 */
+    /**
+     * 解析 JSON 数组为列表。
+     *
+     * @param json JSON 数组字符串
+     * @return 解析后的对象列表，失败或为空时返回空列表
+     */
     @SuppressWarnings("unchecked")
     private List<Object> parseJsonList(String json) {
         if (json == null || json.isBlank()) {
@@ -524,7 +592,12 @@ public class PromptServiceImpl implements PromptService {
         }
     }
 
-    /** 解析 JSON 对象为 Map。 */
+    /**
+     * 解析 JSON 对象为 Map。
+     *
+     * @param json JSON 对象字符串
+     * @return 解析后的键值映射，失败或为空时返回空映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> parseJsonMap(String json) {
         if (json == null || json.isBlank()) {

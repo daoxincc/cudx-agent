@@ -582,12 +582,25 @@ public class AgentAppServiceImpl implements AgentAppService {
         return result;
     }
 
-    /** 将应用与版本快照合并为运行期配置（单版本重载，自动加载版本绑定资产）。 */
+    /**
+     * 将应用与版本快照合并为运行期配置（单版本重载，自动加载版本绑定资产）。
+     *
+     * @param app Agent 应用主实体
+     * @param v   Agent 应用版本实体
+     * @return 运行期配置快照
+     */
     private AgentAppRuntimeConfig toRuntimeConfig(AgentAppEntity app, AgentAppVersionEntity v) {
         return toRuntimeConfig(app, v, loadVersionAssets(v.getId()));
     }
 
-    /** 将应用与版本快照合并为运行期配置（合并绑定的 Prompt 模板正文、用户模板、模型参数与业务工具）。 */
+    /**
+     * 将应用与版本快照合并为运行期配置（合并绑定的 Prompt 模板正文、用户模板、模型参数与业务工具）。
+     *
+     * @param app    Agent 应用主实体
+     * @param v      Agent 应用版本实体
+     * @param assets 该版本绑定的多对多资产集合
+     * @return 运行期配置快照
+     */
     private AgentAppRuntimeConfig toRuntimeConfig(AgentAppEntity app, AgentAppVersionEntity v, VersionAssets assets) {
         StringBuilder promptBuilder = new StringBuilder();
         String promptCode = "";
@@ -655,7 +668,14 @@ public class AgentAppServiceImpl implements AgentAppService {
         );
     }
 
-    /** 校验当前用户是否对指定应用具备工作台访问权限（角色白名单与可见性/组织数据权限取交集）。 */
+    /**
+     * 校验当前用户是否对指定应用具备工作台访问权限（角色白名单与可见性/组织数据权限取交集）。
+     *
+     * @param ctx       当前登录用户上下文
+     * @param userRoles 当前用户角色编码集合
+     * @param app       目标 Agent 应用实体
+     * @return 允许访问返回 {@code true}
+     */
     private boolean canAccessApp(UserContext ctx, Set<String> userRoles, AgentAppEntity app) {
         if (ctx.admin() || ctx.matchesCreator(app.getCreatedBy())) {
             return true;
@@ -679,7 +699,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         return DataScopeValidator.canAccess(ctx, app.getOrgId(), app.getCreatedBy());
     }
 
-    /** 查询或自动补建应用的草稿版本。 */
+    /**
+     * 查询或自动补建应用的草稿版本。
+     *
+     * @param app    Agent 应用主实体
+     * @param userId 操作用户 ID
+     * @return 既有或新建的草稿版本实体
+     */
     private AgentAppVersionEntity findOrCreateDraft(AgentAppEntity app, String userId) {
         AgentAppVersionEntity draft = versionMapper.selectOne(new LambdaQueryWrapper<AgentAppVersionEntity>()
                 .eq(AgentAppVersionEntity::getAppId, app.getId())
@@ -688,7 +714,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         return draft != null ? draft : createEmptyDraft(app, userId);
     }
 
-    /** 为应用初始化默认草稿记录。 */
+    /**
+     * 为应用初始化默认草稿记录。
+     *
+     * @param app    Agent 应用主实体
+     * @param userId 操作用户 ID
+     * @return 新建的草稿版本实体
+     */
     private AgentAppVersionEntity createEmptyDraft(AgentAppEntity app, String userId) {
         OffsetDateTime now = OffsetDateTime.now();
         AgentAppVersionEntity draft = new AgentAppVersionEntity();
@@ -707,7 +739,12 @@ public class AgentAppServiceImpl implements AgentAppService {
         return draft;
     }
 
-    /** 将应用主实体映射为前端列表摘要。 */
+    /**
+     * 将应用主实体映射为前端列表摘要。
+     *
+     * @param app Agent 应用主实体
+     * @return 前端列表摘要 Map
+     */
     private Map<String, Object> toAppSummaryMap(AgentAppEntity app) {
         AgentAppVersionEntity pub = app.getPublishedVersionId() != null
                 ? versionMapper.selectById(app.getPublishedVersionId()) : null;
@@ -729,7 +766,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         return item;
     }
 
-    /** 将应用版本实体映射为前端详情对象。 */
+    /**
+     * 将应用版本实体映射为前端详情对象。
+     *
+     * @param v      Agent 应用版本实体
+     * @param assets 该版本绑定的多对多资产集合
+     * @return 前端版本详情 Map
+     */
     private Map<String, Object> toVersionMap(AgentAppVersionEntity v, VersionAssets assets) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", v.getId());
@@ -756,7 +799,11 @@ public class AgentAppServiceImpl implements AgentAppService {
         return item;
     }
 
-    /** 校验创建应用命令参数。 */
+    /**
+     * 校验创建应用命令参数。
+     *
+     * @param cmd Agent 应用保存命令
+     */
     private void validateAppCommand(SaveAppCommand cmd) {
         if (cmd == null || cmd.appCode() == null || cmd.appCode().isBlank()) {
             // 应用编码不能为空
@@ -768,14 +815,26 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
     }
 
-    /** 按租户查询并校验应用存在性及当前用户的数据权限管理范围。 */
+    /**
+     * 按租户查询并校验应用存在性及当前用户的数据权限管理范围。
+     *
+     * @param appId Agent 应用主键
+     * @param ctx   当前登录用户上下文
+     * @return 已校验管理权限的 Agent 应用实体
+     */
     private AgentAppEntity requireManageableApp(UUID appId, UserContext ctx) {
         AgentAppEntity app = requireApp(appId, ctx.tenantId());
         DataScopeValidator.assertCanAccess(ctx, app.getOrgId(), app.getCreatedBy());
         return app;
     }
 
-    /** 按租户查询并校验应用存在性。 */
+    /**
+     * 按租户查询并校验应用存在性。
+     *
+     * @param appId    Agent 应用主键
+     * @param tenantId 租户标识
+     * @return 校验存在的 Agent 应用实体
+     */
     private AgentAppEntity requireApp(UUID appId, String tenantId) {
         AgentAppEntity app = appMapper.selectOne(new LambdaQueryWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getId, appId)
@@ -787,23 +846,43 @@ public class AgentAppServiceImpl implements AgentAppService {
         return app;
     }
 
-    /** 获取当前已认证用户上下文。 */
+    /**
+     * 获取当前已认证用户上下文。
+     *
+     * @return 当前已认证用户上下文
+     */
     private UserContext requireUser() {
         UserContextHolder.requireTenantId();
         return UserContextHolder.requireUser();
     }
 
-    /** 规范化可见性枚举。 */
+    /**
+     * 规范化可见性枚举。
+     *
+     * @param visibility 原始可见性字符串
+     * @return 规范化后的可见性枚举名称
+     */
     private String normalizeVisibility(String visibility) {
         return VisibilityScope.parseOrDefault(visibility, VisibilityScope.TENANT).name();
     }
 
-    /** 序列化对象为 JSON 字符串。 */
+    /**
+     * 序列化对象为 JSON 字符串。
+     *
+     * @param obj      待序列化对象
+     * @param fallback 序列化失败时的回退 JSON 字符串
+     * @return JSON 字符串
+     */
     private String toJson(Object obj, String fallback) {
         return JsonSupport.toJson(objectMapper, obj, fallback);
     }
 
-    /** 解析字符串列表 JSON。 */
+    /**
+     * 解析字符串列表 JSON。
+     *
+     * @param json JSON 数组字符串
+     * @return 解析后的字符串列表
+     */
     private List<String> parseStringList(String json) {
         return JsonSupport.readStringList(objectMapper, json);
     }
@@ -818,7 +897,12 @@ public class AgentAppServiceImpl implements AgentAppService {
         private static final VersionAssets EMPTY = new VersionAssets(List.of(), List.of(), List.of(), List.of());
     }
 
-    /** 加载单个版本绑定的多对多资产集合。 */
+    /**
+     * 加载单个版本绑定的多对多资产集合。
+     *
+     * @param versionId 应用版本主键
+     * @return 该版本绑定的资产聚合快照
+     */
     private VersionAssets loadVersionAssets(UUID versionId) {
         if (versionId == null) {
             return VersionAssets.EMPTY;
@@ -826,7 +910,12 @@ public class AgentAppServiceImpl implements AgentAppService {
         return loadVersionAssetsMap(List.of(versionId)).getOrDefault(versionId, VersionAssets.EMPTY);
     }
 
-    /** 批量加载多个版本绑定的多对多资产集合（避免 N+1 查询）。 */
+    /**
+     * 批量加载多个版本绑定的多对多资产集合（避免 N+1 查询）。
+     *
+     * @param versionIds 应用版本主键集合
+     * @return 版本主键到资产聚合快照的映射
+     */
     private Map<UUID, VersionAssets> loadVersionAssetsMap(Collection<UUID> versionIds) {
         if (versionIds == null || versionIds.isEmpty()) {
             return Map.of();
@@ -881,7 +970,12 @@ public class AgentAppServiceImpl implements AgentAppService {
         return result;
     }
 
-    /** 全量替换指定版本的多对多资产绑定记录。 */
+    /**
+     * 全量替换指定版本的多对多资产绑定记录。
+     *
+     * @param version 目标应用版本实体
+     * @param assets  新的版本资产聚合快照
+     */
     private void replaceVersionAssets(AgentAppVersionEntity version, VersionAssets assets) {
         versionAssetMapper.delete(new LambdaQueryWrapper<AgentAppVersionAssetEntity>()
                 .eq(AgentAppVersionAssetEntity::getVersionId, version.getId()));
@@ -895,7 +989,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         insertAssetBindings(version, AssetType.MCP, assets.mcpServerIds());
     }
 
-    /** 按顺序批量写入指定类型的版本资产关联行（自动去重）。 */
+    /**
+     * 按顺序批量写入指定类型的版本资产关联行（自动去重）。
+     *
+     * @param version   目标应用版本实体
+     * @param assetType 资产类型枚举
+     * @param assetIds  资产标识列表
+     */
     private void insertAssetBindings(AgentAppVersionEntity version, AssetType assetType, List<String> assetIds) {
         if (assetIds == null || assetIds.isEmpty()) {
             return;
@@ -920,7 +1020,14 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
     }
 
-    /** 从 JSON 对象字符串提取布尔配置值。 */
+    /**
+     * 从 JSON 对象字符串提取布尔配置值。
+     *
+     * @param json     JSON 对象字符串
+     * @param key      配置键名
+     * @param fallback 缺失或解析失败时的默认布尔值
+     * @return 提取到的布尔配置值
+     */
     @SuppressWarnings("unchecked")
     private boolean extractBool(String json, String key, boolean fallback) {
         if (json == null || json.isBlank()) {
@@ -936,7 +1043,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
     }
 
-    /** 从 JSON 对象字符串提取可选浮点配置值。 */
+    /**
+     * 从 JSON 对象字符串提取可选浮点配置值。
+     *
+     * @param json JSON 对象字符串
+     * @param key  配置键名
+     * @return 提取到的双精度浮点值，缺失或解析失败时返回 {@code null}
+     */
     @SuppressWarnings("unchecked")
     private Double extractOptionalDouble(String json, String key) {
         if (json == null || json.isBlank()) {
@@ -955,7 +1068,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
     }
 
-    /** 从 JSON 对象字符串提取可选整数配置值。 */
+    /**
+     * 从 JSON 对象字符串提取可选整数配置值。
+     *
+     * @param json JSON 对象字符串
+     * @param key  配置键名
+     * @return 提取到的整数值，缺失或解析失败时返回 {@code null}
+     */
     @SuppressWarnings("unchecked")
     private Integer extractOptionalInt(String json, String key) {
         if (json == null || json.isBlank()) {

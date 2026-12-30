@@ -177,6 +177,10 @@ public class RerankClient {
 
     /**
      * 从模型控制面解析当前知识库或租户默认精排模型配置（带短周期缓存）。
+     *
+     * @param rerankModelId 知识库绑定的精排模型 ID（可为空）
+     * @param tenantId      租户标识
+     * @return 生效的精排模型运行时配置；未配置或解析失败时返回 {@code null}
      */
     private ModelRuntimeConfig resolveRerankConfig(UUID rerankModelId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
@@ -203,7 +207,13 @@ public class RerankClient {
         }
     }
 
-    /** 规范化模型控制面下发的精排服务端点路径。 */
+    /**
+     * 规范化模型控制面下发的精排服务端点路径。
+     *
+     * @param baseUrl      模型服务基础地址
+     * @param providerType 模型提供方协议类型
+     * @return 规范化后的完整精排接口地址
+     */
     private String normalizeRerankEndpoint(String baseUrl, ModelProviderType providerType) {
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         if (normalized.endsWith("/rerank") || normalized.endsWith("/v1/rerank")) {
@@ -218,7 +228,12 @@ public class RerankClient {
         return normalized + "/v1/rerank";
     }
 
-    /** 从精排服务返回的得分条目列表中解析候选下标与相关度得分。 */
+    /**
+     * 从精排服务返回的得分条目列表中解析候选下标与相关度得分。
+     *
+     * @param entries  精排响应中的条目列表
+     * @param scoreMap 用于写入候选下标到相关度得分映射的目标集合
+     */
     private void parseScoreEntries(List<?> entries, Map<Integer, Double> scoreMap) {
         for (Object item : entries) {
             if (item instanceof Map<?, ?> m && m.get("index") instanceof Number idxNum) {

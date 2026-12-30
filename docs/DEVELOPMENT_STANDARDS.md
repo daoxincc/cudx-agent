@@ -137,7 +137,7 @@ com.cudx.cloud.<module>
    - DTO / Command / Record 向 Entity 批量赋值时，统一使用 `CudxBeanUtil.copyProperties(src, target, CopyOptions)`（兼容 Java 21 `record`，禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）+ `StrUtil.blankToDefault` + `ObjectUtil.defaultIfNull`；
    - 类型不一致字段（如 `Map`/`List` 与 JSON `String`、枚举与 `String`）必须在 `CopyOptions.setIgnoreProperties(...)` 中显式排除并单独赋值。
 9. **完整中文 Javadoc 与关键逻辑注释**：
-   - 所有 `Entity` 类及其全部属性、`interface` 方法、`record` 定义及内部方法、`impl` 业务方法、Controller 接口与**全部 `private` 方法**均须具备简洁准确的中文 `/** ... */` Javadoc 注释；
+   - 所有 `Entity` 类及其全部属性、`interface` 方法、`record` 定义及内部方法、`impl` 业务方法、Controller 接口与**全部 `private` 方法**均须具备简洁准确的中文 `/** ... */` Javadoc 注释；**有参数的方法必须逐一补充 `@param` 说明，非 `void` 返回值的方法必须补充 `@return` 说明**；
    - 状态机流转、并发锁与 CAS 保护、异常降级兜底、重试补偿、权限边界校验与复杂编排分支等关键业务逻辑，须在方法体内补充简洁清晰的行内中文注释（`// ...`），说明设计意图与边界条件。
 
 ### 2.4 接口契约、安全与可观测性

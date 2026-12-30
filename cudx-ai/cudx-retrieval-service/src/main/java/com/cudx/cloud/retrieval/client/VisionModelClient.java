@@ -131,7 +131,13 @@ public class VisionModelClient {
         }
     }
 
-    /** 解析生效的视觉模型配置（优先绑定模型 -> 租户默认对话模型 -> 服务级属性兜底）。 */
+    /**
+     * 解析生效的视觉模型配置（优先绑定模型 -> 租户默认对话模型 -> 服务级属性兜底）。
+     *
+     * @param visionModelId 知识库可选绑定的视觉模型 ID（可为空）
+     * @param tenantId      租户标识（可为空）
+     * @return 生效的视觉模型运行时配置；无可用配置时返回 {@code null}
+     */
     private ModelRuntimeConfig resolveVisionConfig(UUID visionModelId, String tenantId) {
         if (platformAdminClient != null && tenantId != null && !tenantId.isBlank()) {
             String key = tenantId + ":" + (visionModelId != null ? visionModelId : "DEFAULT_VISION_CHAT");
@@ -158,7 +164,11 @@ public class VisionModelClient {
         return buildFallbackConfig();
     }
 
-    /** 基于静态兜底配置构造临时模型运行时对象（未配置时返回 null）。 */
+    /**
+     * 基于静态兜底配置构造临时模型运行时对象（未配置时返回 null）。
+     *
+     * @return 兜底视觉模型运行时配置；未配置时返回 {@code null}
+     */
     private ModelRuntimeConfig buildFallbackConfig() {
         if (fallbackBaseUrl.isEmpty() || fallbackModel.isEmpty()) {
             return null;
@@ -174,6 +184,10 @@ public class VisionModelClient {
      * 执行视觉模型解析；若检测到模型因 {@code max_tokens} 截断（{@code finish_reason=length}），
      * 自动触发最多 {@link RagConstants#PDF_VISION_MAX_CONTINUATIONS} 轮无缝续写，
      * 若续写后仍不完整则返回空触发单页降级到本地无损结构化解析，防止后半页数据静默丢失。
+     *
+     * @param ctx    视觉请求调用上下文
+     * @param pageNo 当前页码（1-based）
+     * @return 完整解析出的页面 Markdown 内容；失败或续写后仍截断时返回 {@link Optional#empty()}
      */
     private Optional<String> invokeWithContinuation(VisionInvokeContext ctx, int pageNo) {
         VisionCallResult first = invokeOnce(ctx, null);
@@ -206,14 +220,26 @@ public class VisionModelClient {
         return Optional.of(accumulated.toString());
     }
 
-    /** 按提供方类型执行单次视觉调用（{@code previousOutput} 非空时为续写轮次）。 */
+    /**
+     * 按提供方类型执行单次视觉调用（{@code previousOutput} 非空时为续写轮次）。
+     *
+     * @param ctx            视觉请求调用上下文
+     * @param previousOutput 上一轮已生成的文本内容（首轮调用为 {@code null}）
+     * @return 单次视觉调用结果；响应异常或无有效内容时返回 {@code null}
+     */
     private VisionCallResult invokeOnce(VisionInvokeContext ctx, String previousOutput) {
         return (ctx.cfg().providerType() == ModelProviderType.OLLAMA)
                 ? invokeOllamaVision(ctx, previousOutput)
                 : invokeOpenAiVision(ctx, previousOutput);
     }
 
-    /** 调用 OpenAI 兼容多模态 {@code /v1/chat/completions} 接口。 */
+    /**
+     * 调用 OpenAI 兼容多模态 {@code /v1/chat/completions} 接口。
+     *
+     * @param ctx            视觉请求调用上下文
+     * @param previousOutput 上一轮已生成的文本内容（首轮调用为 {@code null}）
+     * @return 单次视觉调用结果；无有效返回时为 {@code null}
+     */
     @SuppressWarnings("unchecked")
     private VisionCallResult invokeOpenAiVision(VisionInvokeContext ctx, String previousOutput) {
         String baseUrl = ctx.normalizedBaseUrl();
@@ -252,7 +278,13 @@ public class VisionModelClient {
         return null;
     }
 
-    /** 调用本地 Ollama 多模态 {@code /api/chat} 接口。 */
+    /**
+     * 调用本地 Ollama 多模态 {@code /api/chat} 接口。
+     *
+     * @param ctx            视觉请求调用上下文
+     * @param previousOutput 上一轮已生成的文本内容（首轮调用为 {@code null}）
+     * @return 单次视觉调用结果；无有效返回时为 {@code null}
+     */
     @SuppressWarnings("unchecked")
     private VisionCallResult invokeOllamaVision(VisionInvokeContext ctx, String previousOutput) {
         List<Map<String, Object>> messages = new ArrayList<>();

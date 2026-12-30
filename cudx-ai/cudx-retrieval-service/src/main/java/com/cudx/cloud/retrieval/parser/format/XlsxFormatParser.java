@@ -76,7 +76,15 @@ public class XlsxFormatParser implements FormatDocumentParser {
     /** 规整工作表分片追加上下文（保持方法参数 ≤ 4）。 */
     private record SheetBlockTarget(List<DocumentBlock> blocks, int pageNo, String sheetName, int startOrder) {}
 
-    /** 按行组分片提取无合并单元格的规整工作表，并支持表头自动复写。 */
+    /**
+     * 按行组分片提取无合并单元格的规整工作表，并支持表头自动复写。
+     *
+     * @param sheet     目标 Excel 工作表
+     * @param formatter 单元格值格式化器
+     * @param cfg       知识库入库解析配置
+     * @param target    分片块追加目标上下文
+     * @return 追加完成后的下一个文档块顺序编号
+     */
     private int appendRegularSheetBlocks(Sheet sheet, DataFormatter formatter, KbIngestionConfig cfg, SheetBlockTarget target) {
         int order = target.startOrder();
         List<String> path = List.of(target.sheetName());
@@ -117,7 +125,14 @@ public class XlsxFormatParser implements FormatDocumentParser {
         return order;
     }
 
-    /** 提取含合并单元格的工作表并保留精确 {@code rowspan}/{@code colspan} 结构。 */
+    /**
+     * 提取含合并单元格的工作表并保留精确 {@code rowspan}/{@code colspan} 结构。
+     *
+     * @param sheet         目标 Excel 工作表
+     * @param formatter     单元格值格式化器
+     * @param mergedRegions 工作表中的合并单元格区域列表
+     * @return 结构化表格提取结果
+     */
     private StructuredParserSupport.TableExtraction extractMergedSheetTable(
             Sheet sheet, DataFormatter formatter, List<CellRangeAddress> mergedRegions) {
         int firstRow = sheet.getFirstRowNum();
@@ -162,7 +177,14 @@ public class XlsxFormatParser implements FormatDocumentParser {
         return StructuredParserSupport.buildStructuredTable(structuredRows);
     }
 
-    /** 查找覆盖指定行列坐标的合并区域。 */
+    /**
+     * 查找覆盖指定行列坐标的合并区域。
+     *
+     * @param regions 工作表合并单元格区域列表
+     * @param row     目标行索引（0-based）
+     * @param col     目标列索引（0-based）
+     * @return 覆盖该坐标的合并区域；不在任何合并区域内时返回 {@code null}
+     */
     private CellRangeAddress findMergedRegion(List<CellRangeAddress> regions, int row, int col) {
         for (CellRangeAddress region : regions) {
             if (region.isInRange(row, col)) {
@@ -172,7 +194,13 @@ public class XlsxFormatParser implements FormatDocumentParser {
         return null;
     }
 
-    /** 提取单个工作表中的所有非空单元格行。 */
+    /**
+     * 提取单个工作表中的所有非空单元格行。
+     *
+     * @param sheet     目标 Excel 工作表
+     * @param formatter 单元格值格式化器
+     * @return 清洗后的非空二维单元格文本行列表
+     */
     private List<List<String>> extractSheetRows(Sheet sheet, DataFormatter formatter) {
         List<List<String>> allRows = new ArrayList<>();
         for (Row row : sheet) {

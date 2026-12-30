@@ -667,6 +667,10 @@ public class WorkflowTaskActionSupport {
     /**
      * 将同节点下所有 {@code sequenceOrder >= fromOrder} 的 {@code WAITING_TURN} 任务序号整体后移 1 位，
      * 确保前加签与后加签后依次审批顺序严格单调唯一。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param fromOrder       起始需要后移的序号下界（含）
+     * @param excludeTaskId   无需后移的排除任务 ID
      */
     private void shiftWaitingTurnOrders(UUID nodeExecutionId, int fromOrder, UUID excludeTaskId) {
         if (nodeExecutionId == null) {
@@ -701,6 +705,9 @@ public class WorkflowTaskActionSupport {
     /**
      * 在已持有 {@code wf_instance} 排他锁的前提下，按固定锁序加锁检查同实例是否存在在途或已确认生效的外部受控动作
      * （供驳回退回重提使用，防止退回后重跑已生效动作）。
+     *
+     * @param instanceId 流程实例 ID
+     * @return 存在在途或已确认生效的外部受控动作返回 true，否则返回 false
      */
     private boolean hasActiveControlledActionLocked(UUID instanceId) {
         if (controlledActionMapper == null || instanceId == null) {
@@ -730,6 +737,9 @@ public class WorkflowTaskActionSupport {
      * <p>
      * 已经 {@code CONFIRMED / RECONCILED_CONFIRMED} 且 {@code writebackStatus == DONE} 的历史动作已完成落账，
      * 不会因为后续审批节点超时终结为 {@code REJECTED} 而被重复执行或破坏一致性，因此不予阻塞。
+     *
+     * @param instanceId 流程实例 ID
+     * @return 存在在途、结果未知或待本地回写的受控动作返回 true，否则返回 false
      */
     private boolean hasInFlightOrPendingWritebackActionLocked(UUID instanceId) {
         if (controlledActionMapper == null || instanceId == null) {
@@ -761,6 +771,11 @@ public class WorkflowTaskActionSupport {
 
     /**
      * 取消同实例下尚未进入外部执行期的其他受控外部动作（含 {@code PENDING_APPROVAL} 与已 {@code APPROVED} 未认领动作）。
+     *
+     * @param instanceId      流程实例 ID
+     * @param excludeActionId 无需取消的排除受控动作 ID（可为 null）
+     * @param reason          取消原因说明
+     * @param now             取消时间
      */
     private void cancelOtherUnexecutedControlledActions(
             UUID instanceId,
@@ -872,6 +887,9 @@ public class WorkflowTaskActionSupport {
      * 判断当前逾期待办是否属于硬截止失效策略：
      * 受控写动作任务一律硬截止；普通审批节点仅在配置 AUTO_REJECT / AUTO_APPROVE 时硬截止，
      * 配置为 REMIND（仅催办）时允许审批人在逾期后继续人工办理。
+     *
+     * @param task 审批任务实体
+     * @return 属于硬截止失效策略返回 true，否则返回 false
      */
     private boolean isHardExpireTask(WfTaskEntity task) {
         if (task.getActionId() != null) {
@@ -952,6 +970,9 @@ public class WorkflowTaskActionSupport {
 
     /**
      * 按依次审批（SEQUENTIAL）顺序查找下一位待唤醒任务。
+     *
+     * @param siblingTasks 同节点执行记录下的全部审批任务列表
+     * @return 下一位待唤醒的 WAITING_TURN 任务，不存在时返回 null
      */
     private WfTaskEntity findNextSequentialWaitingTurn(List<WfTaskEntity> siblingTasks) {
         return siblingTasks.stream()
@@ -965,6 +986,10 @@ public class WorkflowTaskActionSupport {
      * 查找当前任务在加签链中的直接后继 WAITING_TURN 任务。
      * <p>若节点执行记录中维护了 {@code addSignLinks}，则严格按前驱任务 ID 精确匹配直接后继，
      * 防止或签/会签中其他并行审批人提前唤醒无关审批链的挂起任务。</p>
+     *
+     * @param currentTask  当前刚刚通过的审批任务
+     * @param siblingTasks 同节点执行记录下的全部审批任务列表
+     * @return 直接后继 WAITING_TURN 任务，不存在时返回 null
      */
     private WfTaskEntity findLinkedWaitingTurnTask(WfTaskEntity currentTask, List<WfTaskEntity> siblingTasks) {
         if (currentTask == null || currentTask.getId() == null) {
@@ -994,6 +1019,10 @@ public class WorkflowTaskActionSupport {
 
     /**
      * 在节点执行记录 {@code outputData.addSignLinks} 中登记 {@code predecessorId -> successorId} 的加签唤醒链。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param predecessorId   前驱任务 ID
+     * @param successorId     后继任务 ID
      */
     private void recordAddSignLink(UUID nodeExecutionId, UUID predecessorId, UUID successorId) {
         if (nodeExecutionId == null || predecessorId == null || successorId == null) {
@@ -1024,6 +1053,10 @@ public class WorkflowTaskActionSupport {
 
     /**
      * 任务转办时同步迁移 {@code addSignLinks} 中的前驱/后继任务 ID，确保转办后依然能精准唤醒后续加签人。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param oldTaskId       原审批任务 ID
+     * @param newTaskId       转办后新建的审批任务 ID
      */
     private void migrateAddSignLinkOnTransfer(UUID nodeExecutionId, UUID oldTaskId, UUID newTaskId) {
         if (nodeExecutionId == null || oldTaskId == null || newTaskId == null) {
@@ -1367,6 +1400,10 @@ public class WorkflowTaskActionSupport {
 
     /**
      * 强制通过用户中心核实目标接收人存在且有效，严禁轻信前端传入的显示名称或对不存在的用户静默回退派单。
+     *
+     * @param tenantId 租户 ID
+     * @param userId   目标接收人用户 ID
+     * @return 经用户中心核实后的展示名称
      */
     private String resolveVerifiedUserDisplayName(String tenantId, String userId) {
         Map<String, String> map = participantResolver.resolveUserDisplayNames(tenantId, List.of(userId));
@@ -1479,6 +1516,12 @@ public class WorkflowTaskActionSupport {
 
     /**
      * 按当前审批节点定义的驳回策略（PREVIOUS / START / SPECIFIC / USER_SELECT）解析并强校验目标节点。
+     *
+     * @param instance          流程实例实体
+     * @param graph             流程 DAG 图
+     * @param task              当前待驳回的审批任务
+     * @param requestedTargetId 审批人请求指定的目标节点 ID（可为空）
+     * @return 校验通过的驳回目标节点定义
      */
     private WorkflowGraph.WorkflowNode resolveRejectTargetNode(
             WfInstanceEntity instance,

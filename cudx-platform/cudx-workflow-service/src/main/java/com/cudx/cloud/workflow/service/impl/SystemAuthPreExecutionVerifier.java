@@ -298,6 +298,12 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
      *   <li>审批节点显式声明的 {@code sourceAgentNodeId} 对应的 {@code AI_AGENT} 节点；</li>
      *   <li>流程图中唯一的 {@code AI_AGENT} 节点（若存在多个且未固化来源，标记 {@code ambiguous=true} 按 fail-closed 拒绝）。</li>
      * </ol>
+     *
+     * @param boundAction  已绑定的受控动作实体（可为 null）
+     * @param frozen       流程实例启动时冻结的依赖快照映射
+     * @param approvalNode 匹配当前受控动作的审批节点定义
+     * @param aiAgentNodes 流程图中全部 AI_AGENT 节点列表
+     * @return 定位到的来源 Agent 引用及歧义标识
      */
     private ResolvedAgentRef resolveProposingAgent(
             WfControlledActionEntity boundAction,

@@ -174,7 +174,13 @@ public class VisionPdfDocumentParser implements DocumentParser {
         );
     }
 
-    /** 判断指定页在当前解析模式下是否应当触发多模态视觉解析。 */
+    /**
+     * 判断指定页在当前解析模式下是否应当触发多模态视觉解析。
+     *
+     * @param snapshot 单页原始提取快照
+     * @param mode     当前生效的文档解析模式
+     * @return 若应触发视觉解析则返回 {@code true}
+     */
     private boolean shouldUseVision(PdfFormatParser.RawPageSnapshot snapshot, ParseMode mode) {
         if (mode == ParseMode.HIGH_PRECISION) {
             return true;
@@ -183,7 +189,15 @@ public class VisionPdfDocumentParser implements DocumentParser {
                 && snapshot.visualAnalysis().needsVisionEnhancement(snapshot.rawTextLength());
     }
 
-    /** 将指定 PDF 页面渲染为 PNG 字节流并调用视觉大模型解析。 */
+    /**
+     * 将指定 PDF 页面渲染为 PNG 字节流并调用视觉大模型解析。
+     *
+     * @param renderer PDFBox 页面渲染器
+     * @param pageNo   当前页码（1-based）
+     * @param cfg      知识库入库解析配置
+     * @param tenantId 租户标识
+     * @return 视觉模型解析出的 Markdown 内容；渲染或调用失败时返回 {@link Optional#empty()}
+     */
     private Optional<String> renderAndInvokeVision(PDFRenderer renderer, int pageNo,
                                                    KbIngestionConfig cfg, String tenantId) {
         try {

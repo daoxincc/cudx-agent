@@ -142,7 +142,14 @@ public class RetrievalPipeline {
         return executeInternal(context, true, safeTopN);
     }
 
-    /** 统一内部执行引擎：通过 collectTrace 控制是否采集全链路候选与通道快照。 */
+    /**
+     * 统一内部执行引擎：通过 collectTrace 控制是否采集全链路候选与通道快照。
+     *
+     * @param context      在线检索上下文
+     * @param collectTrace 是否采集全链路候选与通道快照
+     * @param traceTopN    采样保存的候选条数上限
+     * @return 包含最终命中结果与可选追踪快照的检索结果
+     */
     private TraceRetrievalResult executeInternal(RetrievalContext context, boolean collectTrace, int traceTopN) {
         long totalStart = System.currentTimeMillis();
         UserContext user = context.userContext();
@@ -326,7 +333,13 @@ public class RetrievalPipeline {
             int traceTopN
     ) {}
 
-    /** 构建单路召回通道的排名索引列表。 */
+    /**
+     * 构建单路召回通道的排名索引列表。
+     *
+     * @param list     单路召回的候选切片列表
+     * @param isVector 是否为向量召回通道
+     * @return 通道排名索引列表
+     */
     private List<ChannelRankEntry> toChannelEntries(List<ScoredChunk> list, boolean isVector) {
         List<ChannelRankEntry> result = new ArrayList<>(list.size());
         for (int i = 0; i < list.size(); i++) {
@@ -337,7 +350,12 @@ public class RetrievalPipeline {
         return result;
     }
 
-    /** 构建融合阶段的排名索引列表。 */
+    /**
+     * 构建融合阶段的排名索引列表。
+     *
+     * @param fusedList 融合排序后的候选切片列表
+     * @return 融合阶段排名索引列表
+     */
     private List<ChannelRankEntry> toFusedEntries(List<ScoredChunk> fusedList) {
         List<ChannelRankEntry> result = new ArrayList<>(fusedList.size());
         for (int i = 0; i < fusedList.size(); i++) {
@@ -347,7 +365,15 @@ public class RetrievalPipeline {
         return result;
     }
 
-    /** 组装 Top-N 候选全链路采样打分快照列表。 */
+    /**
+     * 组装 Top-N 候选全链路采样打分快照列表。
+     *
+     * @param beforePost 精排后处理前的候选切片列表
+     * @param afterPost  精排后处理后的候选切片列表
+     * @param finalHits  最终截断后的 Top-K 命中列表
+     * @param index      各通道排名索引与采样上限聚合对象
+     * @return 候选全链路采样追踪列表
+     */
     private List<CandidateTrace> buildCandidateTraces(List<ScoredChunk> beforePost,
                                                       List<ScoredChunk> afterPost,
                                                       List<ScoredChunk> finalHits,
@@ -423,7 +449,13 @@ public class RetrievalPipeline {
         return traces;
     }
 
-    /** 判断指定召回通道在当前生效配置下是否已通过 0 权重显式禁用。 */
+    /**
+     * 判断指定召回通道在当前生效配置下是否已通过 0 权重显式禁用。
+     *
+     * @param channelCode 召回通道编码
+     * @param cfg         当前生效的知识库检索配置
+     * @return 已禁用返回 {@code true}，否则返回 {@code false}
+     */
     private boolean isChannelDisabled(String channelCode, KbRetrievalConfig cfg) {
         if (RagConstants.CHANNEL_VECTOR.equals(channelCode)) {
             return cfg.resolvedVectorWeight() <= 0.0;
@@ -434,7 +466,14 @@ public class RetrievalPipeline {
         return false;
     }
 
-    /** 派生携带指定子查询与路由后检索配置的上下文副本。 */
+    /**
+     * 派生携带指定子查询与路由后检索配置的上下文副本。
+     *
+     * @param origin       原始检索上下文
+     * @param subQuery     子查询文本
+     * @param effectiveCfg 路由后生效的检索配置
+     * @return 派生后的子查询检索上下文
+     */
     private RetrievalContext withSubQuery(RetrievalContext origin, String subQuery, KbRetrievalConfig effectiveCfg) {
         return new RetrievalContext(
                 origin.userContext(), subQuery, origin.effectiveKbIds(), origin.effectiveDocIds(),
@@ -443,7 +482,13 @@ public class RetrievalPipeline {
         );
     }
 
-    /** 合并多路子查询在同一通道召回的候选切片（同 chunkId 保留该通道最高原始相关性分）。 */
+    /**
+     * 合并多路子查询在同一通道召回的候选切片（同 chunkId 保留该通道最高原始相关性分）。
+     *
+     * @param target      目标通道候选映射（键为 chunkId）
+     * @param channelCode 召回通道编码
+     * @param incoming    待合入的候选切片列表
+     */
     private void mergeChannelChunks(Map<String, ScoredChunk> target, String channelCode, List<ScoredChunk> incoming) {
         boolean isVector = RagConstants.CHANNEL_VECTOR.equals(channelCode);
         for (ScoredChunk chunk : incoming) {
@@ -460,12 +505,22 @@ public class RetrievalPipeline {
         }
     }
 
-    /** 安全读取长整型耗时指标。 */
+    /**
+     * 安全读取长整型耗时指标。
+     *
+     * @param val 原始指标对象
+     * @return 长整型数值，非数字时返回 {@code 0L}
+     */
     private long asLong(Object val) {
         return val instanceof Number n ? n.longValue() : 0L;
     }
 
-    /** 将精排调用底层异常脱敏为业务可读降级说明，严禁向终端暴露内网地址、端口或底层异常栈。 */
+    /**
+     * 将精排调用底层异常脱敏为业务可读降级说明，严禁向终端暴露内网地址、端口或底层异常栈。
+     *
+     * @param ex 精排调用抛出的原始异常
+     * @return 脱敏后的业务可读降级提示文案
+     */
     private String sanitizeRerankFallbackMessage(Exception ex) {
         String raw = ex.getMessage() != null ? ex.getMessage() : "";
         if (raw.contains("404") || raw.contains("Not Found")) {

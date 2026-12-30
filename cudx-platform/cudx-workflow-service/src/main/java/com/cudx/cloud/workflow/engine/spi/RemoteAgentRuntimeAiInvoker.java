@@ -127,7 +127,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         );
     }
 
-    /** 将引用 DTO 列表转为可写入流程上下文的通用 Map 列表。 */
+    /**
+     * 将引用 DTO 列表转为可写入流程上下文的通用 Map 列表。
+     *
+     * @param citations 原始 AI 引用列表
+     * @return 转换后的引用 Map 列表
+     */
     private List<Map<String, Object>> toCitationMaps(List<WorkflowAiCitation> citations) {
         if (citations == null || citations.isEmpty()) {
             return List.of();
@@ -144,7 +149,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         return list;
     }
 
-    /** 将工具调用记录转为可写入流程上下文的通用 Map 列表。 */
+    /**
+     * 将工具调用记录转为可写入流程上下文的通用 Map 列表。
+     *
+     * @param toolCalls 原始 AI 工具调用记录列表
+     * @return 转换后的工具调用 Map 列表
+     */
     private List<Map<String, Object>> toToolCallMaps(List<WorkflowAiToolCall> toolCalls) {
         if (toolCalls == null || toolCalls.isEmpty()) {
             return List.of();
@@ -192,6 +202,9 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
      * 解析工作流实例的 AI 成本归属与启动时冻结的发布依赖快照（Wave 1 G3）：
      * 优先取流程定义配置的 {@code cost_org_id}，并读取 {@code frozen_dependencies} 中的
      * {@code bundleId} / {@code agentAppVersionId} / {@code modelSnapshotId} / {@code promptVersionId}。
+     *
+     * @param instanceIdStr 流程实例 ID 字符串
+     * @return 成本归属与冻结依赖快照，解析失败或缺失时返回 {@link CostAttribution#EMPTY}
      */
     private CostAttribution resolveCostAttribution(String instanceIdStr) {
         if (instanceIdStr == null || instanceIdStr.isBlank() || instanceMapper == null) {

@@ -205,6 +205,10 @@ public class EmbeddingClient {
 
     /**
      * 从模型控制面解析当前租户生效的向量模型配置（带 60 秒本地缓存）。
+     *
+     * @param embeddingModelId 知识库绑定的向量模型 ID（可为空）
+     * @param tenantId         租户标识
+     * @return 生效的模型运行时配置；未配置或解析失败时返回 {@code null}
      */
     private ModelRuntimeConfig resolveEmbeddingConfig(UUID embeddingModelId, String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
@@ -231,7 +235,13 @@ public class EmbeddingClient {
         }
     }
 
-    /** 根据动态模型协议类型分发至 OpenAI 兼容、本地 Ollama 或 TEI 向量接口。 */
+    /**
+     * 根据动态模型协议类型分发至 OpenAI 兼容、本地 Ollama 或 TEI 向量接口。
+     *
+     * @param cfg         生效的模型运行时配置
+     * @param batchInputs 当前批次的待向量化文本列表
+     * @return 批量向量化结果（含向量字面量列表与维度）
+     */
     private BatchEmbeddingResult invokeDynamicEmbedding(ModelRuntimeConfig cfg, List<String> batchInputs) {
         String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().trim() : "";
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
@@ -245,7 +255,14 @@ public class EmbeddingClient {
         return invokeOpenAiEmbedding(normalized, cfg.apiKey(), cfg.modelName(), batchInputs);
     }
 
-    /** 调用 TEI {@code /embed} 批量向量化接口。 */
+    /**
+     * 调用 TEI {@code /embed} 批量向量化接口。
+     *
+     * @param baseUrl     TEI 服务基础地址
+     * @param apiKey      鉴权密钥（可为空）
+     * @param batchInputs 当前批次的待向量化文本列表
+     * @return 批量向量化结果（含向量字面量列表与维度）
+     */
     private BatchEmbeddingResult invokeTeiEmbedding(String baseUrl, String apiKey, List<String> batchInputs) {
         String endpoint = baseUrl.endsWith("/embed") ? baseUrl : baseUrl + "/embed";
         RestClient.RequestBodySpec req = restClient.post().uri(endpoint);
@@ -270,7 +287,14 @@ public class EmbeddingClient {
         return new BatchEmbeddingResult(out, dim);
     }
 
-    /** 调用本地 Ollama {@code /api/embed} 批量接口。 */
+    /**
+     * 调用本地 Ollama {@code /api/embed} 批量接口。
+     *
+     * @param baseUrl     Ollama 服务基础地址
+     * @param modelName   向量模型名称
+     * @param batchInputs 当前批次的待向量化文本列表
+     * @return 批量向量化结果（含向量字面量列表与维度）
+     */
     @SuppressWarnings("unchecked")
     private BatchEmbeddingResult invokeOllamaEmbedding(String baseUrl, String modelName, List<String> batchInputs) {
         Map<String, Object> body = Map.of("model", modelName, "input", batchInputs);
@@ -294,7 +318,15 @@ public class EmbeddingClient {
         return new BatchEmbeddingResult(out, dim);
     }
 
-    /** 调用 OpenAI 兼容 {@code /v1/embeddings} 批量接口。 */
+    /**
+     * 调用 OpenAI 兼容 {@code /v1/embeddings} 批量接口。
+     *
+     * @param baseUrl     OpenAI 兼容服务基础地址
+     * @param apiKey      鉴权密钥（可为空）
+     * @param modelName   向量模型名称
+     * @param batchInputs 当前批次的待向量化文本列表
+     * @return 批量向量化结果（含向量字面量列表与维度）
+     */
     @SuppressWarnings("unchecked")
     private BatchEmbeddingResult invokeOpenAiEmbedding(String baseUrl, String apiKey, String modelName, List<String> batchInputs) {
         String endpoint = baseUrl.endsWith("/v1") ? baseUrl + "/embeddings" : baseUrl + "/v1/embeddings";
@@ -323,7 +355,12 @@ public class EmbeddingClient {
         return new BatchEmbeddingResult(out, dim);
     }
 
-    /** 将数值向量列表序列化为向量字面量字符串。 */
+    /**
+     * 将数值向量列表序列化为向量字面量字符串。
+     *
+     * @param vec 原始数值向量列表
+     * @return 方括号逗号分隔的向量字面量字符串
+     */
     private String toVectorLiteral(List<?> vec) {
         return "[" + vec.stream().map(String::valueOf).collect(Collectors.joining(",")) + "]";
     }

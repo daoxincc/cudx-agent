@@ -38,7 +38,12 @@ final class ScoredChunkMapperSupport {
         return chunk;
     }
 
-    /** 安全转换可空对象为字符串。 */
+    /**
+     * 安全转换可空对象为字符串。
+     *
+     * @param value 待转换对象
+     * @return 字符串值，入参为 {@code null} 时返回 {@code null}
+     */
     private static String asString(Object value) {
         return value != null ? String.valueOf(value) : null;
     }

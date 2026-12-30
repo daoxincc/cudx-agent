@@ -251,6 +251,10 @@ public class FileBizRelationServiceImpl implements FileBizRelationService {
 
     /**
      * 批量加载关联记录对应的有效文件元数据并组装为视图对象列表（自动过滤已删除文件）。
+     *
+     * @param tenantId  租户标识
+     * @param relations 文件与业务单据关联实体列表
+     * @return 组装后的文件业务关联视图对象列表
      */
     private List<FileBizRelationVO> assembleRelationVOs(String tenantId, List<FileBizRelationEntity> relations) {
         if (relations == null || relations.isEmpty()) {

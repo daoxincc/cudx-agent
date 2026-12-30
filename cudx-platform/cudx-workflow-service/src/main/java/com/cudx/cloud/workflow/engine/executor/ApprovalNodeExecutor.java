@@ -230,6 +230,10 @@ public class ApprovalNodeExecutor implements NodeExecutor {
     /**
      * 若审批节点声明了受控外部动作绑定（配置了 {@code controlledActionCode}），
      * 在创建审批待办前落库最小受控动作记录并固化规范化参数哈希与对象版本快照。
+     *
+     * @param context 节点执行上下文
+     * @param config  审批节点配置映射
+     * @return 新建受控动作记录 ID，未配置受控动作时返回 null
      */
     @SuppressWarnings("unchecked")
     private UUID bindControlledActionIfConfigured(NodeExecutionContext context, Map<String, Object> config) {
@@ -295,6 +299,11 @@ public class ApprovalNodeExecutor implements NodeExecutor {
     /**
      * 在创建受控动作时固化提出该动作的来源 Agent 应用 ID、编码与节点执行 ID（Wave 1 G1 P0）：
      * 优先按审批节点配置的 {@code sourceAgentNodeId} 读取节点输出；其次按图入边查找唯一上游 {@code AI_AGENT} 节点。
+     *
+     * @param context 节点执行上下文
+     * @param config  审批节点配置映射
+     * @param vars    当前流程上下文变量映射
+     * @param action  待填充来源信息的受控动作实体
      */
     private void bindSourceAgentFromUpstream(
             NodeExecutionContext context,
