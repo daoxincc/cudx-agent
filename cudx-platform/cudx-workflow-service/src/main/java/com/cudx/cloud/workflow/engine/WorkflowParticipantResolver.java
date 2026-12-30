@@ -185,7 +185,7 @@ public class WorkflowParticipantResolver {
                 return resolved;
             }
         } catch (Exception ex) {
-            log.warn("Failed to resolve participants via cudx-system-service, fallback to direct users: {}",
+            log.warn("调用系统服务解析工作流参与者失败，已降级为直接指定用户列表: {}",
                     ex.getMessage());
         }
 
@@ -245,11 +245,17 @@ public class WorkflowParticipantResolver {
                 return result;
             }
         } catch (Exception ex) {
-            log.warn("Failed to resolve user display names via cudx-system-service: {}", ex.getMessage());
+            log.warn("调用系统服务批量解析用户展示名失败: {}", ex.getMessage());
         }
         return Map.of();
     }
 
+    /**
+     * 从参与者扩展配置中提取组织展开模式（成员或负责人），缺省为组织全部成员。
+     *
+     * @param rawExtra 参与者扩展属性对象
+     * @return 组织参与者展开模式
+     */
     private OrgParticipantMode extractOrgMode(Object rawExtra) {
         if (rawExtra instanceof Map<?, ?> map) {
             return OrgParticipantMode.parseOrDefault(map.get("orgMode"));
@@ -257,18 +263,30 @@ public class WorkflowParticipantResolver {
         return OrgParticipantMode.MEMBERS;
     }
 
+    /**
+     * 从发起人上级规则扩展配置中提取汇报层级并裁剪至 [1, 10]，非法时默认返回 1。
+     *
+     * @param rawExtra 参与者扩展属性对象
+     * @return 向上查找的汇报层级
+     */
     private Integer extractLevel(Object rawExtra) {
         if (rawExtra instanceof Map<?, ?> map && map.get("level") != null) {
             try {
                 int lv = Integer.parseInt(String.valueOf(map.get("level")).trim());
                 return Math.max(1, Math.min(lv, 10));
             } catch (NumberFormatException ex) {
-                log.warn("Invalid starter upper leader level: {}", map.get("level"));
+                log.warn("发起人上级领导层级配置非法，已回退为 1: level={}", map.get("level"));
             }
         }
         return 1;
     }
 
+    /**
+     * 提取当解析出的负责人恰为发起人本人时是否自动向上递升一级。
+     *
+     * @param rawExtra 参与者扩展属性对象
+     * @return 是否自动向上递升
+     */
     private boolean extractEscalateIfStarter(Object rawExtra) {
         if (rawExtra instanceof Map<?, ?> map && map.get("escalateIfStarter") != null) {
             return Boolean.parseBoolean(String.valueOf(map.get("escalateIfStarter")));
@@ -276,6 +294,12 @@ public class WorkflowParticipantResolver {
         return false;
     }
 
+    /**
+     * 将流程实例表单 JSON 文本解析为 JsonNode，供表单人员字段参与者解析复用。
+     *
+     * @param formDataJson 表单数据 JSON
+     * @return 解析后的 JsonNode，空或失败返回 null
+     */
     private JsonNode parseFormDataNode(String formDataJson) {
         if (formDataJson == null || formDataJson.isBlank()) {
             return null;
@@ -283,11 +307,18 @@ public class WorkflowParticipantResolver {
         try {
             return objectMapper.readTree(formDataJson);
         } catch (Exception ex) {
-            log.warn("Failed to parse instance formData JSON for FORM_USER participant resolution: {}", ex.getMessage());
+            log.warn("解析实例 formData JSON 失败，无法提取表单人员参与者: {}", ex.getMessage());
             return null;
         }
     }
 
+    /**
+     * 从表单 JSON 节点中按字段键名提取用户 ID 列表（兼容数组与逗号分隔字符串）。
+     *
+     * @param formDataNode 表单数据 JsonNode
+     * @param fieldKey     表单字段键名
+     * @return 提取的用户 ID 列表
+     */
     private List<String> extractFormUserIds(JsonNode formDataNode, String fieldKey) {
         if (formDataNode == null || !formDataNode.isObject() || fieldKey == null || fieldKey.isBlank()) {
             return List.of();
@@ -320,6 +351,12 @@ public class WorkflowParticipantResolver {
         return result;
     }
 
+    /**
+     * 从配置对象中提取去空后的字符串列表。
+     *
+     * @param raw 原始配置值
+     * @return 字符串列表
+     */
     private List<String> extractStringList(Object raw) {
         if (!(raw instanceof List<?> list)) {
             return List.of();
@@ -334,6 +371,12 @@ public class WorkflowParticipantResolver {
         return result;
     }
 
+    /**
+     * 将对象安全转换为去首尾空白的字符串，null 时返回空串。
+     *
+     * @param raw 原始对象
+     * @return 去空白字符串
+     */
     private String asString(Object raw) {
         return raw != null ? String.valueOf(raw).trim() : "";
     }

@@ -19,6 +19,7 @@ public final class OAuth2SessionConstants {
     /** 自定义 OAuth2 密码模式授权类型标识。 */
     public static final String GRANT_TYPE_PASSWORD = "urn:ietf:params:oauth:grant-type:password";
 
+    /** 私有构造器，禁止外部实例化 */
     private OAuth2SessionConstants() {
     }
 }

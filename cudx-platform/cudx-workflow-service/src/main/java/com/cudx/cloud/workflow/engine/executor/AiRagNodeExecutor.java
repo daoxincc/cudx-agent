@@ -114,7 +114,7 @@ public class AiRagNodeExecutor implements NodeExecutor {
                 }
             }
         } catch (Exception ex) {
-            log.warn("Failed to parse retrieval response in AI_RAG node {}: {}", context.node().id(), ex.getMessage());
+            log.warn("解析 AI_RAG 节点检索响应失败: nodeId={}, error={}", context.node().id(), ex.getMessage());
         }
 
         Map<String, Object> output = new LinkedHashMap<>();
@@ -125,6 +125,12 @@ public class AiRagNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output);
     }
 
+    /**
+     * 从配置对象中提取去空后的字符串列表。
+     *
+     * @param raw 原始配置值
+     * @return 字符串列表
+     */
     private List<String> extractStringList(Object raw) {
         if (!(raw instanceof List<?> list)) {
             return List.of();
@@ -138,6 +144,13 @@ public class AiRagNodeExecutor implements NodeExecutor {
         return result;
     }
 
+    /**
+     * 解析正整数配置并裁剪至 [1, 20] 区间，解析失败时返回默认值。
+     *
+     * @param raw        原始配置值
+     * @param defaultVal 缺省值
+     * @return 有效正整数
+     */
     private int parsePositiveInt(Object raw, int defaultVal) {
         if (raw == null) {
             return defaultVal;
@@ -150,6 +163,12 @@ public class AiRagNodeExecutor implements NodeExecutor {
         }
     }
 
+    /**
+     * 将对象安全转换为字符串，null 时返回空串。
+     *
+     * @param raw 原始对象
+     * @return 非空字符串
+     */
     private String asString(Object raw) {
         return raw != null ? String.valueOf(raw) : "";
     }

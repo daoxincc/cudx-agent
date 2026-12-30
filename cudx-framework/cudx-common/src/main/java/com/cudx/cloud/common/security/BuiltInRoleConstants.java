@@ -20,6 +20,7 @@ public final class BuiltInRoleConstants {
     /** 内置系统管理员登录用户名。 */
     public static final String USERNAME_ADMIN = "admin";
 
+    /** 私有构造器，禁止外部实例化 */
     private BuiltInRoleConstants() {
     }
 }

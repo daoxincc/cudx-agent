@@ -42,6 +42,7 @@ public class ConditionNodeExecutor implements NodeExecutor {
 
         String defaultBranchId = null;
         String defaultBranchLabel = "默认分支";
+        // 按配置顺序逐条评估非默认条件分支，命中首条即短路路由；默认分支延后作为兜底
         for (Object item : branchList) {
             if (!(item instanceof Map<?, ?> rawMap)) {
                 continue;
@@ -82,6 +83,14 @@ public class ConditionNodeExecutor implements NodeExecutor {
         throw new IllegalStateException("条件分支节点[" + context.node().label() + "]未命中任何分支且未配置默认分支");
     }
 
+    /**
+     * 按比较运算符评估变量实际值与期望值是否满足条件。
+     *
+     * @param actual   表达式解析得到的实际值
+     * @param operator 比较运算符（如 EQ、NE、GT、CONTAINS、EMPTY 等）
+     * @param expected 配置的期望值文本
+     * @return 条件是否成立
+     */
     private boolean evaluate(Object actual, String operator, String expected) {
         if ("NOT_EMPTY".equals(operator)) {
             return actual != null && !String.valueOf(actual).isBlank();
@@ -105,15 +114,28 @@ public class ConditionNodeExecutor implements NodeExecutor {
         };
     }
 
+    /**
+     * 优先按 BigDecimal 精确数值比较，无法解析为数字时降级为字典序比较。
+     *
+     * @param left  左操作数文本
+     * @param right 右操作数文本
+     * @return 比较结果（负数/零/正数）
+     */
     private int compareNumeric(String left, String right) {
         try {
             return new BigDecimal(left).compareTo(new BigDecimal(right));
         } catch (NumberFormatException ex) {
-            log.debug("Fallback to lexical comparison for '{}' vs '{}': {}", left, right, ex.getMessage());
+            log.debug("数值比较解析失败，降级为字典序比较: left={}, right={}, error={}", left, right, ex.getMessage());
             return left.compareTo(right);
         }
     }
 
+    /**
+     * 将对象安全转换为去首尾空白的字符串，null 时返回空串。
+     *
+     * @param value 原始对象
+     * @return 去空白字符串
+     */
     private String stringVal(Object value) {
         return value != null ? String.valueOf(value).trim() : "";
     }

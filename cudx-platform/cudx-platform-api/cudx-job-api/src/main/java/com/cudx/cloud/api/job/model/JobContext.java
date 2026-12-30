@@ -142,6 +142,13 @@ public class JobContext {
         }
     }
 
+    /**
+     * 按 SLF4J 风格的 {@code {}} 占位符顺序格式化任务执行日志消息。
+     *
+     * @param pattern 消息模板
+     * @param args    占位符参数
+     * @return 格式化后的日志字符串
+     */
     private String formatMessage(String pattern, Object... args) {
         if (pattern == null) {
             return "";

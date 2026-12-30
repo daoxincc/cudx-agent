@@ -118,14 +118,14 @@ public class JobSchedulerEngine {
     @PostConstruct
     public void start() {
         if (!properties.isEnabled()) {
-            log.info("CUDX Job Scheduler is disabled by configuration.");
+            log.info("定时任务调度引擎已按配置关闭，跳过启动");
             return;
         }
         running.set(true);
         scheduleNextScan(3000L);
         int checkSec = Math.max(10, properties.getTimeoutCheckSeconds());
         loopExecutor.scheduleWithFixedDelay(this::scanTimedOutLogs, checkSec, checkSec, TimeUnit.SECONDS);
-        log.info("CUDX Job Scheduler started (instanceId={}, preReadSeconds={}s, maxIdleSleepSeconds={}s, timeoutCheckSeconds={}s)",
+        log.info("定时任务调度引擎已启动: instanceId={}, preReadSeconds={}s, maxIdleSleepSeconds={}s, timeoutCheckSeconds={}s",
                 instanceId, properties.getPreReadSeconds(), properties.getMaxIdleSleepSeconds(), checkSec);
     }
 
@@ -153,7 +153,7 @@ public class JobSchedulerEngine {
         long drainSeconds = Math.max(1L, properties.getPreReadSeconds()) + 5L;
         try {
             if (!triggerWheel.awaitTermination(drainSeconds, TimeUnit.SECONDS)) {
-                log.warn("Trigger wheel did not drain within {}s, forcing shutdown.", drainSeconds);
+                log.warn("定时任务触发时间轮未能在 {}s 内排空，将强制关闭线程池", drainSeconds);
                 triggerWheel.shutdownNow();
             }
         } catch (InterruptedException ex) {
@@ -186,14 +186,14 @@ public class JobSchedulerEngine {
      */
     public void scheduleRetry(JobInfoEntity job, long delaySeconds, int nextAttempt, String param) {
         if (triggerWheel.isShutdown()) {
-            log.warn("Skip retry schedule for jobCode={} because scheduler is shutting down.", job.getJobCode());
+            log.warn("调度引擎正在关闭，跳过任务重试调度: jobCode={}", job.getJobCode());
             return;
         }
         triggerWheel.schedule(() -> {
             try {
                 dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.RETRY, param, null, nextAttempt));
             } catch (Exception ex) {
-                log.error("Retry dispatch failed for jobCode={}: {}", job.getJobCode(), ex.getMessage(), ex);
+                log.error("定时任务重试派发失败: jobCode={}, reason={}", job.getJobCode(), ex.getMessage(), ex);
             }
         }, Math.max(1L, delaySeconds), TimeUnit.SECONDS);
     }
@@ -227,6 +227,11 @@ public class JobSchedulerEngine {
         return Math.min(waitSeconds * 1000L, maxSleepMs);
     }
 
+    /**
+     * 向守护线程池安排下一次扫描任务，若已有未执行的旧定时计划则取消以防重复堆积。
+     *
+     * @param delayMs 延迟执行毫秒数
+     */
     private void scheduleNextScan(long delayMs) {
         if (!running.get() || loopExecutor.isShutdown()) {
             return;
@@ -239,6 +244,9 @@ public class JobSchedulerEngine {
         }
     }
 
+    /**
+     * 执行单轮到期任务预读扫描，将抢占到的任务投入时间轮并计算下一轮自适应休眠时长。
+     */
     private void scanAndScheduleOnce() {
         if (!running.get() || !scanInProgress.compareAndSet(false, true)) {
             return;
@@ -263,7 +271,7 @@ public class JobSchedulerEngine {
                     properties.getMaxIdleSleepSeconds()
             );
         } catch (Exception ex) {
-            log.warn("Job scheduler scan tick error: {}", ex.getMessage());
+            log.warn("定时任务调度扫描轮次执行异常: {}", ex.getMessage());
             nextDelayMs = MIN_SCAN_DELAY_MS;
         } finally {
             scanInProgress.set(false);
@@ -273,8 +281,14 @@ public class JobSchedulerEngine {
         }
     }
 
+    /**
+     * 在数据库事务内基于 {@code FOR UPDATE SKIP LOCKED} 抢占预读窗口内到期任务，推进下一次触发时间并生成时间轮计划。
+     *
+     * @return 本轮认领成功的待触发计划列表
+     */
     private List<PlannedTrigger> claimDueJobsInTx() {
         int preReadSec = Math.max(1, properties.getPreReadSeconds());
+        // 使用行级排他锁跳过已被其他调度节点锁定的任务，实现多副本无中心并发抢占
         List<JobInfoEntity> dueJobs = jobInfoMapper.lockDueJobs(preReadSec, Math.max(10, properties.getBatchSize()));
         if (dueJobs == null || dueJobs.isEmpty()) {
             return List.of();
@@ -325,6 +339,9 @@ public class JobSchedulerEngine {
         return planned;
     }
 
+    /**
+     * 周期巡检超时未回报的执行日志，先收敛滞留的 DISPATCHING 记录，再批量标记超时并触发告警。
+     */
     private void scanTimedOutLogs() {
         if (!running.get()) {
             return;
@@ -340,12 +357,12 @@ public class JobSchedulerEngine {
                     JobInfoEntity job = jobInfoMapper.selectById(item.getJobId());
                     alarmService.sendFailureAlarm(job, item, item.getHandleMsg());
                 } catch (Exception ex) {
-                    log.warn("Send timeout alarm failed for logId={}: {}", item.getId(), ex.getMessage());
+                    log.warn("发送任务超时告警失败: logId={}, reason={}", item.getId(), ex.getMessage());
                 }
             }
-            log.warn("Marked {} timed-out job log(s) as TIMEOUT", confirmed.size());
+            log.warn("本轮巡检已标记 {} 条超时任务执行日志为 TIMEOUT", confirmed.size());
         } catch (Exception ex) {
-            log.warn("Timeout log monitor tick error: {}", ex.getMessage());
+            log.warn("定时任务超时日志巡检异常: {}", ex.getMessage());
         }
     }
 
@@ -363,15 +380,20 @@ public class JobSchedulerEngine {
                     JobInfoEntity job = jobInfoMapper.selectById(item.getJobId());
                     alarmService.sendFailureAlarm(job, item, STALE_DISPATCHING_MSG);
                 } catch (Exception ex) {
-                    log.warn("Send stale dispatching alarm failed for logId={}: {}", item.getId(), ex.getMessage());
+                    log.warn("发送滞留未投递任务告警失败: logId={}, reason={}", item.getId(), ex.getMessage());
                 }
             }
-            log.warn("Marked {} stale DISPATCHING job log(s) as UNKNOWN", stale.size());
+            log.warn("本轮巡检已标记 {} 条滞留 DISPATCHING 任务日志为 UNKNOWN", stale.size());
         } catch (Exception ex) {
-            log.warn("Stale dispatching log monitor tick error: {}", ex.getMessage());
+            log.warn("滞留 DISPATCHING 日志巡检异常: {}", ex.getMessage());
         }
     }
 
+    /**
+     * 在事务内锁行认领滞留超时的 DISPATCHING 日志，通过 CAS 条件将其收敛为 UNKNOWN。
+     *
+     * @return 成功标记为 UNKNOWN 的日志列表
+     */
     private List<JobLogEntity> claimStaleDispatchingLogsInTx() {
         List<JobLogEntity> staleLogs = jobLogMapper.lockStaleDispatchingLogs(STALE_DISPATCHING_SECONDS);
         if (staleLogs == null || staleLogs.isEmpty()) {
@@ -393,6 +415,11 @@ public class JobSchedulerEngine {
         return marked;
     }
 
+    /**
+     * 在事务内锁行认领执行超时的日志，并以非终态 CAS 条件局部更新为 TIMEOUT。
+     *
+     * @return 成功标记为 TIMEOUT 的日志列表
+     */
     private List<JobLogEntity> claimTimedOutLogsInTx() {
         List<JobLogEntity> timedOut = jobLogMapper.lockTimedOutLogs();
         if (timedOut == null || timedOut.isEmpty()) {
@@ -425,6 +452,11 @@ public class JobSchedulerEngine {
         return confirmed;
     }
 
+    /**
+     * 生成当前调度节点唯一实例标识（主机名加 8 位随机后缀）。
+     *
+     * @return 调度实例标识
+     */
     private String resolveInstanceId() {
         try {
             return InetAddress.getLocalHost().getHostName() + "-" + UUID.randomUUID().toString().substring(0, 8);
@@ -452,21 +484,27 @@ public class JobSchedulerEngine {
         }
     }
 
+    /**
+     * 将预读认领的触发计划投递至时间轮，到达触发点后先通过数据库行锁二次裁决再下发执行器。
+     *
+     * @param item 预读触发计划项
+     */
     private void schedulePlannedTrigger(PlannedTrigger item) {
         UUID jobId = item.job().getId();
         AtomicReference<ScheduledFuture<?>> futureRef = new AtomicReference<>();
         ScheduledFuture<?> future = triggerWheel.schedule(() -> {
             try {
+                // 到达触发时刻前先在事务内锁行核验 schedule_version 与状态，避免任务在预读窗口内被暂停或修改后仍被派发
                 ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(item));
                 if (claimed == null) {
-                    log.info("Skip planned dispatch because job was paused, modified or removed: jobId={}, jobCode={}",
+                    log.info("任务已暂停、修改或删除，跳过本次预读派发: jobId={}, jobCode={}",
                             jobId, item.job().getJobCode());
                     return;
                 }
                 dispatcher.dispatch(new JobDispatcher.DispatchCommand(
                         claimed.job(), JobTriggerType.CRON, null, null, 0, claimed.log()));
             } catch (Exception ex) {
-                log.error("Scheduled dispatch failed for jobCode={}: {}",
+                log.error("定时任务计划派发失败: jobCode={}, reason={}",
                         item.job().getJobCode(), ex.getMessage(), ex);
             } finally {
                 removePlannedFuture(jobId, futureRef.get());
@@ -479,6 +517,12 @@ public class JobSchedulerEngine {
         }
     }
 
+    /**
+     * 从本机待触发计划映射表中清理已结束或取消的定时任务句柄。
+     *
+     * @param jobId  任务 ID
+     * @param future 已结束的调度句柄
+     */
     private void removePlannedFuture(UUID jobId, ScheduledFuture<?> future) {
         if (jobId == null || future == null) {
             return;

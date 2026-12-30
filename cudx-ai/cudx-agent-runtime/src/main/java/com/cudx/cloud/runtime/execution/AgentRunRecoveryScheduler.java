@@ -37,7 +37,7 @@ public class AgentRunRecoveryScheduler {
         try {
             coordinator.recoverStaleRuns(STALE_HEARTBEAT_THRESHOLD);
         } catch (Exception ex) {
-            log.warn("Startup stale agent run recovery failed: {}", ex.getMessage());
+            log.warn("应用启动阶段恢复超时僵尸运行任务失败: {}", ex.getMessage());
         }
     }
 
@@ -47,7 +47,7 @@ public class AgentRunRecoveryScheduler {
         try {
             coordinator.recoverStaleRuns(STALE_HEARTBEAT_THRESHOLD);
         } catch (Exception ex) {
-            log.warn("Periodic stale agent run recovery failed: {}", ex.getMessage());
+            log.warn("定时巡检恢复超时僵尸运行任务失败: {}", ex.getMessage());
         }
     }
 }

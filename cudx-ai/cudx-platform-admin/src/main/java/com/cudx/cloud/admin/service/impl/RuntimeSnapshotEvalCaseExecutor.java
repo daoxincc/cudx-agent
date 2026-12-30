@@ -195,7 +195,7 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                     ok ? "真实模型推理校验通过" : "模型实际输出未命中期望关键字: " + expected
             );
         } catch (Exception ex) {
-            log.warn("Real model eval case {} failed against {}: {}", evalCase.caseId(), endpoint, ex.getMessage());
+            log.warn("真实模型评测用例 {} 调用 {} 失败: {}", evalCase.caseId(), endpoint, ex.getMessage());
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), false, "", "真实模型推理调用失败: " + ex.getMessage());
         }
@@ -312,7 +312,7 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                     ok ? "Runtime 生产同源评测校验通过" : "模型实际输出未命中期望关键字: " + expected
             );
         } catch (Exception ex) {
-            log.warn("Runtime eval case {} failed for bundle {}: {}", evalCase.caseId(), bundle.getId(), ex.getMessage());
+            log.warn("Runtime 生产评测用例 {} 执行失败: bundleId={}, reason={}", evalCase.caseId(), bundle.getId(), ex.getMessage());
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), false, "", "Runtime 生产评测调用异常: " + ex.getMessage());
         }
@@ -331,6 +331,16 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                 && !evalCase.boundWorkflowNode().controlledProposalOnly();
     }
 
+    /**
+     * 构造 OpenAI 兼容协议的对话补全请求体。
+     *
+     * @param modelName   模型名称
+     * @param messages    对话消息列表
+     * @param temperature 采样温度（可空）
+     * @param topP        核采样概率（可空）
+     * @param maxTokens   最大输出 Token 数（可空）
+     * @return 请求体 Map
+     */
     private Map<String, Object> buildOpenAiRequestBody(
             String modelName,
             List<Map<String, String>> messages,
@@ -353,6 +363,16 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return body;
     }
 
+    /**
+     * 构造 Ollama 原生对话接口的非流式请求体。
+     *
+     * @param modelName   模型名称
+     * @param messages    对话消息列表
+     * @param temperature 采样温度（可空）
+     * @param topP        核采样概率（可空）
+     * @param maxTokens   最大预测 Token 数（可空）
+     * @return 请求体 Map
+     */
     private Map<String, Object> buildOllamaRequestBody(
             String modelName,
             List<Map<String, String>> messages,
@@ -380,6 +400,12 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return body;
     }
 
+    /**
+     * 补齐 OpenAI 兼容协议的 {@code /chat/completions} 完整接口地址。
+     *
+     * @param baseUrl 供应商基础地址
+     * @return 完整的对话补全 URL
+     */
     private String resolveChatCompletionsUrl(String baseUrl) {
         String trimmed = stripTrailingSlashes(baseUrl);
         if (trimmed.endsWith("/chat/completions")) {
@@ -388,6 +414,12 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return trimmed + "/chat/completions";
     }
 
+    /**
+     * 补齐 Ollama 原生协议的 {@code /api/chat} 完整接口地址。
+     *
+     * @param baseUrl 供应商基础地址
+     * @return 完整的 Ollama 对话 URL
+     */
     private String resolveOllamaChatUrl(String baseUrl) {
         String trimmed = stripTrailingSlashes(baseUrl);
         if (trimmed.endsWith("/api/chat")) {
@@ -396,6 +428,12 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return trimmed + "/api/chat";
     }
 
+    /**
+     * 去除基础 URL 末尾多余的斜杠。
+     *
+     * @param baseUrl 原始基础地址
+     * @return 去除尾部斜杠后的地址
+     */
     private String stripTrailingSlashes(String baseUrl) {
         String trimmed = baseUrl.trim();
         while (trimmed.endsWith("/")) {
@@ -404,6 +442,13 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return trimmed;
     }
 
+    /**
+     * 合并模型默认参数与冻结覆盖参数（非空覆盖项优先）。
+     *
+     * @param defaults  模型默认参数
+     * @param overrides 覆盖参数
+     * @return 合并后的参数 Map
+     */
     private Map<String, Object> mergeParams(Map<String, Object> defaults, Map<String, Object> overrides) {
         Map<String, Object> merged = new LinkedHashMap<>();
         if (defaults != null && !defaults.isEmpty()) {
@@ -419,6 +464,12 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         return merged;
     }
 
+    /**
+     * 安全将原始参数值转换为 {@link Double}，无效格式返回 {@code null}。
+     *
+     * @param raw 原始对象
+     * @return 双精度浮点数或 {@code null}
+     */
     private Double toDouble(Object raw) {
         if (raw == null) {
             return null;
@@ -434,6 +485,12 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         }
     }
 
+    /**
+     * 安全将原始参数值转换为正整数，非正数或无效格式返回 {@code null}。
+     *
+     * @param raw 原始对象
+     * @return 正整数或 {@code null}
+     */
     private Integer toPositiveInt(Object raw) {
         if (raw == null) {
             return null;
@@ -505,6 +562,13 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
         }
     }
 
+    /**
+     * 从 OpenAI 兼容协议或 Ollama 原生 JSON 响应体中提取助手文本内容。
+     *
+     * @param rawResp  模型原始响应 JSON 字符串
+     * @param isOllama 是否为 Ollama 供应商协议
+     * @return 提取并裁剪空白后的助手文本，失败返回空串
+     */
     private String extractAssistantContent(String rawResp, boolean isOllama) {
         if (rawResp == null || rawResp.isBlank()) {
             return "";

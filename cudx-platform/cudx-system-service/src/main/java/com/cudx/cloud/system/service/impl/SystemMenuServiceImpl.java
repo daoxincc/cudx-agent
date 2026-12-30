@@ -473,6 +473,12 @@ public class SystemMenuServiceImpl implements SystemMenuService {
         );
     }
 
+    /**
+     * 解析菜单多语言标签 JSON 字符串为语言标签与文案映射表。
+     *
+     * @param rawJson 多语言标签 JSON 字符串
+     * @return 语言标签到文案的映射表
+     */
     private Map<String, String> parseI18nLabels(String rawJson) {
         Map<String, Object> map = JsonSupport.readMap(objectMapper, rawJson);
         if (map.isEmpty()) {

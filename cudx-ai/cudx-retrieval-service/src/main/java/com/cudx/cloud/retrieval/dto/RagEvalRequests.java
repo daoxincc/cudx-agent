@@ -8,6 +8,7 @@ import java.util.UUID;
  */
 public final class RagEvalRequests {
 
+    /** 禁止外部实例化请求契约集合类。 */
     private RagEvalRequests() {
     }
 

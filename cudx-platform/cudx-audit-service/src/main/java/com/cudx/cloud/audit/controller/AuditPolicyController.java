@@ -62,6 +62,11 @@ public class AuditPolicyController {
         return R.ok(policyService.savePolicy(currentTenantId(), request, operator));
     }
 
+    /**
+     * 获取当前请求上下文中的租户标识，缺失时回退至默认租户。
+     *
+     * @return 当前租户标识
+     */
     private static String currentTenantId() {
         UserContext ctx = UserContextHolder.get();
         return (ctx != null && ctx.tenantId() != null && !ctx.tenantId().isBlank())

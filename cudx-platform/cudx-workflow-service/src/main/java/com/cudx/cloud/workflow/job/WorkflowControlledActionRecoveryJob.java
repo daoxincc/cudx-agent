@@ -88,7 +88,7 @@ public class WorkflowControlledActionRecoveryJob {
                     claimed++;
                 }
             } catch (Exception ex) {
-                log.warn("Failed to claim approved action {}: {}", action.getId(), ex.getMessage());
+                log.warn("认领并执行已审批受控动作失败: actionId={}, error={}", action.getId(), ex.getMessage());
             }
         }
 
@@ -108,7 +108,7 @@ public class WorkflowControlledActionRecoveryJob {
                 coordinator.recoverByExternalVerification(action.getId(), workerId);
                 verified++;
             } catch (Exception ex) {
-                log.warn("Failed to verify stale/accepted action {}: {}", action.getId(), ex.getMessage());
+                log.warn("核对租约过期或已受理受控动作失败: actionId={}, error={}", action.getId(), ex.getMessage());
             }
         }
 
@@ -126,7 +126,7 @@ public class WorkflowControlledActionRecoveryJob {
                     outboxDone++;
                 }
             } catch (Exception ex) {
-                log.warn("Outbox writeback failed for event {}: {}", event.getId(), ex.getMessage());
+                log.warn("Outbox 事件回写失败: eventId={}, error={}", event.getId(), ex.getMessage());
                 coordinator.recordOutboxFailure(event.getId(), ex.getMessage());
             }
         }
@@ -139,7 +139,7 @@ public class WorkflowControlledActionRecoveryJob {
                     coordinator.resumeActionIfWritebackDone(actionId);
                     resumed++;
                 } catch (Exception ex) {
-                    log.warn("Failed to compensate resume action {}: {}", actionId, ex.getMessage());
+                    log.warn("补偿续跑已完成回写的受控动作失败: actionId={}, error={}", actionId, ex.getMessage());
                 }
             }
         }

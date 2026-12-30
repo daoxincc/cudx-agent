@@ -5,6 +5,7 @@ package com.cudx.cloud.retrieval.constant;
  */
 public final class RagEvalConstants {
 
+    /** 禁止外部实例化常量类。 */
     private RagEvalConstants() {
     }
 

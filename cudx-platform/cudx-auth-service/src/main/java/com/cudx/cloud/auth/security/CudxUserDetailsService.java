@@ -85,6 +85,12 @@ public class CudxUserDetailsService implements UserDetailsService {
         }
     }
 
+    /**
+     * 将系统服务返回的用户认证传输对象转换为 Spring Security {@link CudxUserDetails} 主体。
+     *
+     * @param dto 系统用户认证信息传输对象
+     * @return 用户认证详情对象
+     */
     private CudxUserDetails toUserDetails(SystemUserAuthDTO dto) {
         List<String> allowedOrgs = dto.allowedOrgIds() != null
                 ? dto.allowedOrgIds().stream().map(UUID::toString).toList()

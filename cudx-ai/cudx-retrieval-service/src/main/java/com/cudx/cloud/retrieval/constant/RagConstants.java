@@ -7,6 +7,7 @@ import java.util.Set;
  */
 public final class RagConstants {
 
+    /** 禁止外部实例化常量类。 */
     private RagConstants() {
     }
 

@@ -75,7 +75,7 @@ public class WorkflowFormService {
                 }
             }
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow form schema JSON: {}", ex.getMessage());
+            log.warn("解析工作流表单 Schema JSON 失败: {}", ex.getMessage());
         }
         return result;
     }
@@ -269,6 +269,9 @@ public class WorkflowFormService {
         return result;
     }
 
+    /**
+     * 校验单个表单字段值是否满足必填、数值范围、长度及正则表达式约束。
+     */
     private void validateFieldValue(FormFieldDef def, FieldPermission perm, Object val) {
         boolean mustFill = perm == FieldPermission.REQUIRED || def.required();
         boolean empty = isEmptyValue(val);
@@ -318,12 +321,15 @@ public class WorkflowFormService {
                         throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_PATTERN_INVALID, def.label());
                     }
                 } catch (PatternSyntaxException ex) {
-                    log.warn("Invalid regex pattern on workflow form field {}: {}", def.field(), ex.getMessage());
+                    log.warn("工作流表单字段正则表达式语法无效: field={}, reason={}", def.field(), ex.getMessage());
                 }
             }
         }
     }
 
+    /**
+     * 将表单值解析为双精度浮点数，非法数字时抛出字段格式异常。
+     */
     private double parseNumber(Object val, String label) {
         if (val instanceof Number number) {
             return number.doubleValue();
@@ -336,6 +342,9 @@ public class WorkflowFormService {
         }
     }
 
+    /**
+     * 判断表单字段值是否为空（兼容 null、空白字符串、空集合与空 Map）。
+     */
     private boolean isEmptyValue(Object val) {
         if (val == null) {
             return true;
@@ -352,6 +361,9 @@ public class WorkflowFormService {
         return false;
     }
 
+    /**
+     * 判断两个表单字段值在语义上是否等价（用于只读字段防篡改比对）。
+     */
     private boolean isEquivalent(Object a, Object b) {
         if (Objects.equals(a, b)) {
             return true;
@@ -365,6 +377,9 @@ public class WorkflowFormService {
         return false;
     }
 
+    /**
+     * 从流程节点配置中提取原始的字段权限映射表。
+     */
     @SuppressWarnings("unchecked")
     private Map<String, String> extractRawNodePermissions(WorkflowGraph graph, String nodeId) {
         if (graph == null || nodeId == null || nodeId.isBlank()) {
@@ -387,6 +402,9 @@ public class WorkflowFormService {
         return result;
     }
 
+    /**
+     * 递归解析 V2 结构化表单项（展平栅格 GRID 与分组 SECTION，跳过分割线 DIVIDER）。
+     */
     private void collectV2Items(JsonNode items, List<FormFieldDef> target) {
         for (JsonNode item : items) {
             if (item == null || !item.isObject()) {
@@ -432,6 +450,9 @@ public class WorkflowFormService {
         }
     }
 
+    /**
+     * 解析旧版扁平数组格式的表单字段定义并转换为统一 {@link FormFieldDef}。
+     */
     private void collectLegacyField(JsonNode item, List<FormFieldDef> target) {
         if (item == null || !item.isObject()) {
             return;
@@ -452,6 +473,9 @@ public class WorkflowFormService {
         target.add(new FormFieldDef(field, label, widget, required, "", null, null, null, null, "", ""));
     }
 
+    /**
+     * 将字段权限枚举映射转换为字符串名称映射，便于前端消费。
+     */
     private Map<String, String> toNameMap(Map<String, FieldPermission> perms) {
         Map<String, String> map = new LinkedHashMap<>();
         for (Map.Entry<String, FieldPermission> entry : perms.entrySet()) {
@@ -460,6 +484,9 @@ public class WorkflowFormService {
         return map;
     }
 
+    /**
+     * 安全读取 JSON 节点指定文本字段并去除首尾空白，缺失时返回默认值。
+     */
     private String text(JsonNode node, String key, String defaultValue) {
         JsonNode child = node.get(key);
         if (child == null || child.isNull()) {
@@ -469,6 +496,9 @@ public class WorkflowFormService {
         return str != null ? str.trim() : defaultValue;
     }
 
+    /**
+     * 安全读取可空整型 JSON 节点，空白或非法数字返回 {@code null}。
+     */
     private Integer nullableInt(JsonNode node) {
         if (node == null || node.isNull() || node.asText().isBlank()) {
             return null;
@@ -476,6 +506,9 @@ public class WorkflowFormService {
         return node.isNumber() ? node.asInt() : parseIntSafe(node.asText());
     }
 
+    /**
+     * 安全读取可空浮点型 JSON 节点，空白或非法数字返回 {@code null}。
+     */
     private Double nullableDouble(JsonNode node) {
         if (node == null || node.isNull() || node.asText().isBlank()) {
             return null;
@@ -483,6 +516,9 @@ public class WorkflowFormService {
         return node.isNumber() ? node.asDouble() : parseDoubleSafe(node.asText());
     }
 
+    /**
+     * 安全解析整数字符串，格式异常时返回 {@code null}。
+     */
     private Integer parseIntSafe(String raw) {
         try {
             return Integer.parseInt(raw.trim());
@@ -491,6 +527,9 @@ public class WorkflowFormService {
         }
     }
 
+    /**
+     * 安全解析浮点数字符串，格式异常时返回 {@code null}。
+     */
     private Double parseDoubleSafe(String raw) {
         try {
             return Double.parseDouble(raw.trim());

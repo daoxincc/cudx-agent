@@ -205,7 +205,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            log.error("MinIO upload failed: bucket={}, objectKey={}, originalName={}", bucket, objectKey, originalName, ex);
+            log.error("对象存储上传失败：bucket={}，objectKey={}，originalName={}", bucket, objectKey, originalName, ex);
             // 文件上传失败: {0}
             throw BusinessException.of(FileErrorCode.UPLOAD_FAILED, ex.getMessage());
         }
@@ -330,7 +330,7 @@ public class FileStorageServiceImpl implements FileStorageService {
                             .build()
             );
         } catch (Exception ex) {
-            log.error("MinIO presign PUT failed: bucket={}, objectKey={}", bucket, objectKey, ex);
+            log.error("生成对象存储预签名上传地址失败：bucket={}，objectKey={}", bucket, objectKey, ex);
             // 生成预签名上传地址失败: {0}
             throw BusinessException.of(FileErrorCode.PRESIGN_UPLOAD_FAILED, ex.getMessage());
         }
@@ -387,7 +387,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             fileObjectMapper.updateById(entity);
             return toVO(entity);
         } catch (Exception ex) {
-            log.warn("MinIO statObject failed during confirm: fileId={}, bucket={}, objectKey={}",
+            log.warn("确认上传时查询对象存储元数据失败：fileId={}，bucket={}，objectKey={}",
                     fileId, entity.getBucketName(), entity.getObjectKey(), ex);
             // 未检测到已上传的文件，请先完成上传后再确认
             throw BusinessException.of(FileErrorCode.UPLOAD_NOT_FOUND_IN_STORAGE);
@@ -413,7 +413,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             );
             return new PresignDownloadResponse(entity.getId(), entity.getOriginalName(), url, expiry);
         } catch (Exception ex) {
-            log.error("MinIO presign GET failed: fileId={}, objectKey={}", fileId, entity.getObjectKey(), ex);
+            log.error("生成对象存储预签名下载链接失败：fileId={}，objectKey={}", fileId, entity.getObjectKey(), ex);
             // 生成预签名下载链接失败: {0}
             throw BusinessException.of(FileErrorCode.PRESIGN_DOWNLOAD_FAILED, ex.getMessage());
         }
@@ -439,7 +439,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         try {
             redis.opsForValue().set(SHARE_REDIS_KEY_PREFIX + ticket, payload, Duration.ofSeconds(ttlSeconds));
         } catch (Exception ex) {
-            log.warn("Failed to persist temporary share ticket for fileId={}: {}", fileId, ex.getMessage());
+            log.warn("持久化临时分享凭据失败，fileId={}：{}", fileId, ex.getMessage());
             // 临时分享服务暂不可用，请稍后重试
             throw BusinessException.of(FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
         }
@@ -471,7 +471,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         try {
             payload = redis.opsForValue().get(SHARE_REDIS_KEY_PREFIX + ticket.trim());
         } catch (Exception ex) {
-            log.warn("Failed to lookup temporary share ticket: {}", ex.getMessage());
+            log.warn("查询临时分享凭据失败：{}", ex.getMessage());
             // 临时分享服务暂不可用，请稍后重试
             throw BusinessException.of(FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
         }
@@ -684,7 +684,7 @@ public class FileStorageServiceImpl implements FileStorageService {
                                 .build()
                 );
             } catch (Exception ex) {
-                log.warn("Object storage removeObject failed after metadata soft-delete: bucket={}, objectKey={}",
+                log.warn("元数据软删除后清理底层存储对象失败：bucket={}，objectKey={}",
                         bucketName, objectKey, ex);
             }
         }
@@ -707,13 +707,13 @@ public class FileStorageServiceImpl implements FileStorageService {
                     throw BusinessException.of(FileErrorCode.STORAGE_BUCKET_NOT_FOUND, bucket);
                 }
                 minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
-                log.info("Auto-created MinIO bucket: {}", bucket);
+                log.info("已自动创建对象存储桶：{}", bucket);
             }
             ensuredBuckets.add(bucket);
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            log.error("MinIO bucket check/create failed: bucket={}", bucket, ex);
+            log.error("检查或创建对象存储桶失败：bucket={}", bucket, ex);
             // 连接文件存储服务失败: {0}
             throw BusinessException.of(FileErrorCode.STORAGE_CONNECT_FAILED, ex.getMessage());
         }
@@ -739,7 +739,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             long size = entity.getSizeBytes() != null ? entity.getSizeBytes() : -1L;
             return new FileDownloadStream(stream, entity.getOriginalName(), contentType, size);
         } catch (Exception ex) {
-            log.error("MinIO getObject failed: fileId={}, bucket={}, objectKey={}",
+            log.error("读取对象存储文件流失败：fileId={}，bucket={}，objectKey={}",
                     entity.getId(), entity.getBucketName(), entity.getObjectKey(), ex);
             // 读取文件失败: {0}
             throw BusinessException.of(FileErrorCode.READ_STORAGE_FAILED, ex.getMessage());

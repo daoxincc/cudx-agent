@@ -54,6 +54,12 @@ public class AuditArchiveJobHandler {
         return JobResult.success("归档完成，共处理 " + logs.size() + " 个批次，归档记录 " + totalArchived + " 条");
     }
 
+    /**
+     * 从调度任务 JSON 参数中解析热数据保留天数。
+     *
+     * @param param 任务参数 JSON 字符串
+     * @return 正整数保留天数，未配置或解析失败时返回 {@code null}
+     */
     private Integer parseRetentionDays(String param) {
         if (!StringUtils.hasText(param)) {
             return null;
@@ -64,7 +70,7 @@ public class AuditArchiveJobHandler {
                 return node.get("retentionDays").asInt();
             }
         } catch (Exception ex) {
-            log.warn("Failed to parse archive job param as JSON, fallback to default retentionDays. param={}", param, ex);
+            log.warn("解析审计归档任务 JSON 参数失败，回退默认保留天数: param={}", param, ex);
         }
         return null;
     }

@@ -67,10 +67,10 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
             }
             if (!entries.isEmpty()) {
                 redisTemplate.opsForHash().putAll(USER_NAME_HASH_KEY, entries);
-                log.info("Warmed up {} user id->name entries into Redis hash '{}'", entries.size(), USER_NAME_HASH_KEY);
+                log.info("已预热 {} 条用户 ID 与名称映射至 Redis Hash: key={}", entries.size(), USER_NAME_HASH_KEY);
             }
         } catch (Exception ex) {
-            log.warn("Failed to warm up user names into Redis (will fallback to DB on demand): {}", ex.getMessage());
+            log.warn("预热用户名称缓存至 Redis 失败，查询时将按需回源数据库: {}", ex.getMessage());
         }
     }
 
@@ -88,7 +88,7 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
         try {
             redisTemplate.opsForHash().put(USER_NAME_HASH_KEY, userId.toString(), displayName.trim());
         } catch (Exception ex) {
-            log.warn("Failed to put userId={} into Redis hash '{}': {}", userId, USER_NAME_HASH_KEY, ex.getMessage());
+            log.warn("写入用户名称缓存至 Redis 失败: userId={}, key={}, reason={}", userId, USER_NAME_HASH_KEY, ex.getMessage());
         }
     }
 
@@ -105,7 +105,7 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
         try {
             redisTemplate.opsForHash().delete(USER_NAME_HASH_KEY, userId.toString());
         } catch (Exception ex) {
-            log.warn("Failed to evict userId={} from Redis hash '{}': {}", userId, USER_NAME_HASH_KEY, ex.getMessage());
+            log.warn("从 Redis 清理用户名称缓存失败: userId={}, key={}, reason={}", userId, USER_NAME_HASH_KEY, ex.getMessage());
         }
     }
 
@@ -145,7 +145,7 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
                 }
             }
         } catch (Exception ex) {
-            log.warn("Redis HMGET failed for '{}', falling back to DB: {}", USER_NAME_HASH_KEY, ex.getMessage());
+            log.warn("批量读取用户名称 Redis Hash 失败，回退数据库查询: key={}, reason={}", USER_NAME_HASH_KEY, ex.getMessage());
             missingIds.clear();
             missingIds.addAll(distinctIds);
         }
@@ -166,7 +166,7 @@ public class UserNameCacheServiceImpl implements UserNameCacheService {
                 try {
                     redisTemplate.opsForHash().putAll(USER_NAME_HASH_KEY, toCache);
                 } catch (Exception ex) {
-                    log.warn("Failed to backfill {} user names to Redis: {}", toCache.size(), ex.getMessage());
+                    log.warn("回填 {} 条用户名称缓存至 Redis 失败: {}", toCache.size(), ex.getMessage());
                 }
             }
         }

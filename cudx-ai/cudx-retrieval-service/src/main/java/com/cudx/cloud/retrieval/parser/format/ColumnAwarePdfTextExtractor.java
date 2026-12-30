@@ -47,6 +47,7 @@ final class ColumnAwarePdfTextExtractor {
     /** 双栏垂直区块范围与中轴配置。 */
     private record ColumnBand(float top, float bottom, float splitX) {}
 
+    /** 禁止外部实例化 PDF 分栏文本提取工具类。 */
     private ColumnAwarePdfTextExtractor() {
     }
 
@@ -390,6 +391,11 @@ final class ColumnAwarePdfTextExtractor {
     private static final class PositionCollectorStripper extends PDFTextStripper {
         private final List<TextPosition> positions = new ArrayList<>();
 
+        /**
+         * 构造单页字符位置采集器。
+         *
+         * @throws IOException PDFBox 基类初始化异常
+         */
         private PositionCollectorStripper() throws IOException {
             super();
         }

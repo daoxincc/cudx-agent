@@ -18,6 +18,7 @@ public final class SafeRestClientFactory {
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(30);
 
+    /** 私有构造器，禁止外部实例化 */
     private SafeRestClientFactory() {
     }
 

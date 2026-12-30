@@ -420,7 +420,7 @@ public class SystemDictServiceImpl implements SystemDictService {
                     redis.delete(batch);
                 }
             } catch (Exception ex) {
-                log.warn("Failed to clear dict cache keys for tenant={}: {}", tenantId, ex.getMessage());
+                log.warn("清理租户数据字典缓存键失败: tenantId={}, reason={}", tenantId, ex.getMessage());
             }
         }
         List<SysDictTypeEntity> activeTypes = dictTypeMapper.selectList(
@@ -434,7 +434,7 @@ public class SystemDictServiceImpl implements SystemDictService {
                 try {
                     redis.opsForValue().set(versionKey(tenantId, type.getDictCode()), verToken);
                 } catch (Exception ex) {
-                    log.warn("Failed to reset dict cache version on refresh for {}: {}", type.getDictCode(), ex.getMessage());
+                    log.warn("刷新全量缓存时重置字典版本令牌失败: dictCode={}, reason={}", type.getDictCode(), ex.getMessage());
                 }
             }
             List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode(), localeTag);
@@ -443,6 +443,14 @@ public class SystemDictServiceImpl implements SystemDictService {
         return activeTypes.size();
     }
 
+    /**
+     * 直接从数据库加载指定字典的启用字典项并按目标语言解析本地化标签。
+     *
+     * @param tenantId  租户标识
+     * @param dictCode  字典编码
+     * @param localeTag 目标语言标签
+     * @return 启用状态的字典项视图列表
+     */
     private List<DictItemVO> loadActiveItemsFromDb(String tenantId, String dictCode, String localeTag) {
         SysDictTypeEntity type = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
@@ -473,6 +481,12 @@ public class SystemDictServiceImpl implements SystemDictService {
         return result;
     }
 
+    /**
+     * 解析字典项多语言标签 JSON 字符串为语言标签到文案的映射表。
+     *
+     * @param rawJson 多语言标签 JSON 字符串
+     * @return 语言标签与文案映射表
+     */
     private Map<String, String> parseI18nLabels(String rawJson) {
         Map<String, Object> raw = JsonSupport.readMap(objectMapper, rawJson);
         if (raw.isEmpty()) {
@@ -490,6 +504,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         return result;
     }
 
+    /**
+     * 清除指定字典下其余字典项的默认选中标记，确保同一字典最多只有一个默认项。
+     *
+     * @param tenantId  租户标识
+     * @param dictCode  字典编码
+     * @param excludeId 需要排除的字典项 ID（新增时为 {@code null}）
+     */
     private void clearDefaultFlag(String tenantId, String dictCode, UUID excludeId) {
         LambdaUpdateWrapper<SysDictItemEntity> wrapper = new LambdaUpdateWrapper<SysDictItemEntity>()
                 .eq(SysDictItemEntity::getTenantId, tenantId)
@@ -502,6 +523,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         dictItemMapper.update(wrapper);
     }
 
+    /**
+     * 按主键查询当前租户下的字典类型实体，不存在或跨租户时抛出业务异常。
+     *
+     * @param tenantId 租户标识
+     * @param id       字典类型 ID
+     * @return 字典类型实体
+     */
     private SysDictTypeEntity requireType(String tenantId, UUID id) {
         SysDictTypeEntity entity = dictTypeMapper.selectById(id);
         if (entity == null || !Objects.equals(tenantId, entity.getTenantId())) {
@@ -511,6 +539,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         return entity;
     }
 
+    /**
+     * 按字典编码查询当前租户下的字典类型实体，不存在时抛出业务异常。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     * @return 字典类型实体
+     */
     private SysDictTypeEntity requireTypeByCode(String tenantId, String dictCode) {
         SysDictTypeEntity entity = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
@@ -522,12 +557,26 @@ public class SystemDictServiceImpl implements SystemDictService {
         return entity;
     }
 
+    /**
+     * 统计指定租户与字典编码下的字典项数量。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     * @return 字典项条数
+     */
     private long countItems(String tenantId, String dictCode) {
         return dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
                 .eq(SysDictItemEntity::getTenantId, tenantId)
                 .eq(SysDictItemEntity::getDictCode, dictCode));
     }
 
+    /**
+     * 将字典类型实体与子项数量转换为前端展示视图对象。
+     *
+     * @param entity    字典类型实体
+     * @param itemCount 关联字典项数量
+     * @return 字典类型视图对象
+     */
     private DictTypeVO toTypeVO(SysDictTypeEntity entity, long itemCount) {
         return new DictTypeVO(
                 entity.getId(),
@@ -571,14 +620,21 @@ public class SystemDictServiceImpl implements SystemDictService {
                 redis.opsForValue().set(versionKey(tenantId, dictCode), newToken);
                 pendingVersionRefresh.remove(composite);
                 localBypassUntilMs.remove(composite);
-                log.info("Compensated dict cache version refresh succeeded: tenant={}, dictCode={}", tenantId, dictCode);
+                log.info("字典缓存版本令牌补偿刷新成功: tenantId={}, dictCode={}", tenantId, dictCode);
             } catch (Exception ex) {
-                log.warn("Compensated dict cache version refresh still failing: tenant={}, dictCode={}, err={}",
+                log.warn("字典缓存版本令牌补偿刷新仍失败: tenantId={}, dictCode={}, err={}",
                         tenantId, dictCode, ex.getMessage());
             }
         }
     }
 
+    /**
+     * 判断指定字典是否处于本机短时直查数据库熔断窗口内（版本切换失败后的兜底保护）。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     * @return 处于熔断窗口返回 {@code true}
+     */
     private boolean isLocalBypassActive(String tenantId, String dictCode) {
         String key = tenantId + ":" + dictCode;
         Long until = localBypassUntilMs.get(key);
@@ -592,6 +648,13 @@ public class SystemDictServiceImpl implements SystemDictService {
         return true;
     }
 
+    /**
+     * 读取或原子初始化字典的 Redis 版本令牌（首次访问或键淘汰时通过 SETNX 写入全新 UUIDv7）。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     * @return 版本令牌字符串，Redis 不可用或异常时返回 {@code null}
+     */
     private String resolveOrInitVersionToken(String tenantId, String dictCode) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
@@ -612,11 +675,20 @@ public class SystemDictServiceImpl implements SystemDictService {
             String winner = redis.opsForValue().get(vKey);
             return StringUtils.hasText(winner) ? winner : fresh;
         } catch (Exception ex) {
-            log.warn("Failed to resolve dict cache version for {}: {}", dictCode, ex.getMessage());
+            log.warn("解析或初始化字典缓存版本令牌失败: dictCode={}, reason={}", dictCode, ex.getMessage());
             return null;
         }
     }
 
+    /**
+     * 从 Redis 读取指定版本与语言下的字典项缓存列表。
+     *
+     * @param tenantId     租户标识
+     * @param localeTag    语言标签
+     * @param dictCode     字典编码
+     * @param versionToken 版本令牌
+     * @return 缓存命中的字典项列表，未命中或异常时返回 {@code null}
+     */
     private List<DictItemVO> readCache(String tenantId, String localeTag, String dictCode, String versionToken) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
@@ -629,11 +701,20 @@ public class SystemDictServiceImpl implements SystemDictService {
             }
             return objectMapper.readValue(raw, ITEM_LIST_TYPE);
         } catch (Exception ex) {
-            log.warn("Failed to read dict cache for {}: {}", dictCode, ex.getMessage());
+            log.warn("读取字典项 Redis 缓存失败: dictCode={}, reason={}", dictCode, ex.getMessage());
             return null;
         }
     }
 
+    /**
+     * 将字典项列表写入绑定版本令牌与语言标签的 Redis 缓存键。
+     *
+     * @param tenantId     租户标识
+     * @param localeTag    语言标签
+     * @param dictCode     字典编码
+     * @param versionToken 版本令牌
+     * @param items        字典项列表
+     */
     private void writeCache(
             String tenantId,
             String localeTag,
@@ -649,10 +730,16 @@ public class SystemDictServiceImpl implements SystemDictService {
             String json = objectMapper.writeValueAsString(items != null ? items : List.of());
             redis.opsForValue().set(cacheKey(tenantId, localeTag, dictCode, versionToken), json, CACHE_TTL);
         } catch (Exception ex) {
-            log.warn("Failed to write dict cache for {}: {}", dictCode, ex.getMessage());
+            log.warn("写入字典项 Redis 缓存失败: dictCode={}, reason={}", dictCode, ex.getMessage());
         }
     }
 
+    /**
+     * 失效指定字典缓存：在事务提交后切换版本令牌，避免事务回滚或未提交时提前污染缓存。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     */
     private void evictCache(String tenantId, String dictCode) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -666,6 +753,12 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
     }
 
+    /**
+     * 执行字典版本令牌轮换；若 Redis 写入失败则开启本机短时直查熔断并加入后台补偿队列。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     */
     private void doEvictCache(String tenantId, String dictCode) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
@@ -679,26 +772,48 @@ public class SystemDictServiceImpl implements SystemDictService {
             pendingVersionRefresh.remove(composite);
             localBypassUntilMs.remove(composite);
         } catch (Exception ex) {
-            log.error("Failed to rotate dict cache version for tenant={}, dictCode={}; enabling local DB bypass and queuing compensation: {}",
+            log.error("轮换字典缓存版本令牌失败，已开启本机直查熔断并加入后台补偿队列: tenantId={}, dictCode={}, reason={}",
                     tenantId, dictCode, ex.getMessage());
             localBypassUntilMs.put(composite, System.currentTimeMillis() + BYPASS_WINDOW_MS);
             pendingVersionRefresh.add(composite);
             try {
                 redis.delete(versionKey(tenantId, dictCode));
             } catch (Exception delEx) {
-                log.warn("Fallback delete of dict version key also failed for {}: {}", dictCode, delEx.getMessage());
+                log.warn("兜底删除字典版本令牌键同样失败: dictCode={}, reason={}", dictCode, delEx.getMessage());
             }
         }
     }
 
+    /**
+     * 拼接指定租户与字典编码对应的版本令牌 Redis 键名。
+     *
+     * @param tenantId 租户标识
+     * @param dictCode 字典编码
+     * @return 版本令牌 Redis 键名
+     */
     private String versionKey(String tenantId, String dictCode) {
         return VERSION_KEY_PREFIX + tenantId + ":" + dictCode;
     }
 
+    /**
+     * 拼接包含租户、语言标签、字典编码与版本令牌的缓存 Redis 键名。
+     *
+     * @param tenantId     租户标识
+     * @param localeTag    语言标签
+     * @param dictCode     字典编码
+     * @param versionToken 版本令牌
+     * @return 字典项缓存 Redis 键名
+     */
     private String cacheKey(String tenantId, String localeTag, String dictCode, String versionToken) {
         return CACHE_KEY_PREFIX + tenantId + ":" + localeTag + ":" + dictCode + ":v" + versionToken;
     }
 
+    /**
+     * 校验非空并去首尾空白归一化字典编码。
+     *
+     * @param code 原始字典编码
+     * @return 归一化后的字典编码
+     */
     private String normalizeCode(String code) {
         if (!StringUtils.hasText(code)) {
             // 字典编码不能为空
@@ -707,6 +822,12 @@ public class SystemDictServiceImpl implements SystemDictService {
         return code.trim();
     }
 
+    /**
+     * 校验并归一化字典启用状态，为空时默认返回 ACTIVE。
+     *
+     * @param status 原始状态字符串
+     * @return 规范化后的状态字符串
+     */
     private String normalizeStatus(String status) {
         if (!StringUtils.hasText(status)) {
             return EnableStatus.ACTIVE.name();
@@ -719,10 +840,21 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
     }
 
+    /**
+     * 将可选状态筛选条件归一化为大写字符串，空白时返回 {@code null}。
+     *
+     * @param status 原始状态筛选值
+     * @return 大写状态字符串或 {@code null}
+     */
     private String normalizeStatusNullable(String status) {
         return StringUtils.hasText(status) ? status.trim().toUpperCase(Locale.ROOT) : null;
     }
 
+    /**
+     * 获取当前请求上下文中的租户标识，缺失时回退默认租户。
+     *
+     * @return 当前租户标识
+     */
     private String currentTenant() {
         UserContext user = UserContextHolder.get();
         if (user != null && StringUtils.hasText(user.tenantId())) {
@@ -731,6 +863,11 @@ public class SystemDictServiceImpl implements SystemDictService {
         return TenantConstants.DEFAULT_TENANT;
     }
 
+    /**
+     * 获取当前请求上下文中的操作人用户名，缺失时回退系统账号。
+     *
+     * @return 操作人用户名
+     */
     private String currentUsername() {
         UserContext user = UserContextHolder.get();
         if (user != null && StringUtils.hasText(user.username())) {

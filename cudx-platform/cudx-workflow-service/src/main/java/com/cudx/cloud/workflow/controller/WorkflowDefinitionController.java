@@ -113,6 +113,11 @@ public class WorkflowDefinitionController {
         return R.ok();
     }
 
+    /**
+     * 获取当前已认证的用户上下文，未登录或会话失效时抛出异常。
+     *
+     * @return 当前用户上下文
+     */
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated() || user.userId() == null) {

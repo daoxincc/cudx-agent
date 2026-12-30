@@ -366,7 +366,7 @@ public class UnifiedAiExecutionServiceImpl implements UnifiedAiExecutionService 
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - startMs;
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            log.error("Unified AI execution failed: runId={}, agentCode={}, error={}", runId, plan.agentCode(), errMsg, ex);
+            log.error("统一 AI 执行失败: runId={}, agentCode={}, error={}", runId, plan.agentCode(), errMsg, ex);
             reportAudit(new AuditRecordPayload(
                     tenantId, refId, runId, traceId, actorId, actorName, plan.agentCode(),
                     modelCfg, plan.promptVersion(), promptRisk, 0L, 0L,

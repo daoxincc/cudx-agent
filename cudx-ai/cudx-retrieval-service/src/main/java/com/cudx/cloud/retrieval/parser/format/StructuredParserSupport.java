@@ -30,6 +30,7 @@ public final class StructuredParserSupport {
     /** 结构化表格单元格模型（支持跨行/跨列合并信息）。 */
     public record TableCellData(String text, int rowSpan, int colSpan, boolean header) {}
 
+    /** 禁止外部实例化解析辅助工具类。 */
     private StructuredParserSupport() {
     }
 

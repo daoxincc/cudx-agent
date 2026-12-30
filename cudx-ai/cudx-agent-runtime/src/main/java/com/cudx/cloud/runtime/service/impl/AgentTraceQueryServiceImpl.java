@@ -263,6 +263,13 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         );
     }
 
+    /**
+     * 按租户与数据权限查询并校验指定的 Run 轨迹记录，无权或不存在时抛出业务异常。
+     *
+     * @param runId 运行任务 ID
+     * @param user  当前用户上下文
+     * @return 已授权的 Run 轨迹实体
+     */
     private AgentTraceRunEntity findAuthorizedRun(String runId, UserContext user) {
         if (runId == null || runId.isBlank()) {
             // runId 不能为空
@@ -282,14 +289,33 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         return run;
     }
 
+    /**
+     * 校验当前用户是否在数据权限范围内可访问指定 Run 记录。
+     *
+     * @param run  Run 轨迹实体
+     * @param user 当前用户上下文
+     * @return 允许访问返回 {@code true}
+     */
     private boolean isRunAuthorized(AgentTraceRunEntity run, UserContext user) {
         return DataScopeValidator.canAccess(user, run.getOrgId(), run.getUserId());
     }
 
+    /**
+     * 向 Run 查询条件注入当前用户的数据范围隔离约束。
+     *
+     * @param qw   MyBatis-Plus 查询构造器
+     * @param user 当前用户上下文
+     */
     private void applyDataScope(LambdaQueryWrapper<AgentTraceRunEntity> qw, UserContext user) {
         DataScopeHelper.apply(qw, user, AgentTraceRunEntity::getOrgId, AgentTraceRunEntity::getUserId);
     }
 
+    /**
+     * 将前端传入的多维筛选条件组装至 Run 查询构造器。
+     *
+     * @param qw MyBatis-Plus 查询构造器
+     * @param q  轨迹筛选参数
+     */
     private void applyFilterConditions(LambdaQueryWrapper<AgentTraceRunEntity> qw, AgentTraceRunQuery q) {
         OffsetDateTime start = tryParseTime(q.getStartTime());
         OffsetDateTime end = tryParseTime(q.getEndTime());
@@ -338,6 +364,13 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         }
     }
 
+    /**
+     * 将平铺的 Span 列表按父子关系组装为树形结构，并兼容历史平级轨迹数据的 LLM 嵌套推断。
+     *
+     * @param rawSpans      原始 Span 实体列表
+     * @param runStartEpoch Run 起始时间戳（毫秒）
+     * @return 顶层 Span 树节点列表
+     */
     private List<AgentTraceDtos.TraceSpanNode> buildSpanTree(List<AgentTraceSpanEntity> rawSpans, long runStartEpoch) {
         Map<String, List<AgentTraceSpanEntity>> childrenMap = new LinkedHashMap<>();
         Set<String> allIds = new LinkedHashSet<>();
@@ -402,12 +435,27 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         return bestMatch != null ? bestMatch.getSpanId() : currentParentId;
     }
 
+    /**
+     * 判断 Span 类型是否允许在时间窗口推断中归属为 {@code LLM_CALL} 的子节点。
+     *
+     * @param spanType Span 类型名称
+     * @return 可嵌套在 LLM 下返回 {@code true}
+     */
     private boolean isNestableUnderLlm(String spanType) {
         return TraceSpanType.RAG_RETRIEVAL.name().equals(spanType)
                 || TraceSpanType.TOOL_CALL.name().equals(spanType)
                 || TraceSpanType.HITL_APPROVAL.name().equals(spanType);
     }
 
+    /**
+     * 递归将 Span 实体及其子节点转换为前端展示用的树节点 DTO。
+     *
+     * @param entity        当前 Span 实体
+     * @param childrenMap   父 Span ID 到子 Span 列表的映射
+     * @param runStartEpoch Run 起始时间戳（毫秒）
+     * @param depth         当前树深度（从 0 开始）
+     * @return 树节点 DTO
+     */
     private AgentTraceDtos.TraceSpanNode toSpanNode(
             AgentTraceSpanEntity entity,
             Map<String, List<AgentTraceSpanEntity>> childrenMap,
@@ -454,6 +502,12 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         );
     }
 
+    /**
+     * 深度优先遍历 Span 树并将节点按展示顺序平铺至目标列表。
+     *
+     * @param nodes  当前层节点列表
+     * @param target 平铺输出目标列表
+     */
     private void flattenTree(List<AgentTraceDtos.TraceSpanNode> nodes, List<AgentTraceDtos.TraceSpanNode> target) {
         for (AgentTraceDtos.TraceSpanNode node : nodes) {
             target.add(node);
@@ -463,6 +517,12 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         }
     }
 
+    /**
+     * 将 Run 轨迹实体转换为列表摘要 DTO。
+     *
+     * @param e Run 轨迹实体
+     * @return Run 摘要 DTO
+     */
     private AgentTraceDtos.TraceRunSummary toRunSummary(AgentTraceRunEntity e) {
         return new AgentTraceDtos.TraceRunSummary(
                 e.getRunId(),
@@ -500,6 +560,12 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         );
     }
 
+    /**
+     * 尝试解析 ISO-8601 格式的带时区时间字符串，解析失败时返回 {@code null}。
+     *
+     * @param raw 原始时间字符串
+     * @return 解析后的 {@link OffsetDateTime}，无效时返回 {@code null}
+     */
     private OffsetDateTime tryParseTime(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -512,6 +578,12 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         }
     }
 
+    /**
+     * 尝试解析 UUID 字符串，格式非法或为空时返回 {@code null}。
+     *
+     * @param raw 原始字符串
+     * @return 解析后的 {@link UUID}，无效时返回 {@code null}
+     */
     private UUID tryParseUuid(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -523,14 +595,33 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         }
     }
 
+    /**
+     * 空安全获取长整型值，{@code null} 时返回 0。
+     *
+     * @param val 包装长整型
+     * @return 非空长整型值
+     */
     private static long safeLong(Long val) {
         return val != null ? val : 0L;
     }
 
+    /**
+     * 空安全获取整型值，{@code null} 时返回 0。
+     *
+     * @param val 包装整型
+     * @return 非空整型值
+     */
     private static int safeInt(Integer val) {
         return val != null ? val : 0;
     }
 
+    /**
+     * 从聚合查询结果 Map 中提取指定键的长整型值。
+     *
+     * @param map 聚合结果 Map
+     * @param key 字段名
+     * @return 长整型值，缺失或非数字时返回 0
+     */
     private static long toLong(Map<String, Object> map, String key) {
         if (map == null) {
             return 0L;
@@ -539,6 +630,13 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         return v instanceof Number n ? n.longValue() : 0L;
     }
 
+    /**
+     * 从聚合查询结果 Map 中提取指定键的双精度浮点值。
+     *
+     * @param map 聚合结果 Map
+     * @param key 字段名
+     * @return 双精度值，缺失或非数字时返回 0.0
+     */
     private static double toDouble(Map<String, Object> map, String key) {
         if (map == null) {
             return 0.0;
@@ -547,6 +645,13 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         return v instanceof Number n ? n.doubleValue() : 0.0;
     }
 
+    /**
+     * 从聚合查询结果 Map 中提取指定键的高精度小数金额（保留 6 位小数）。
+     *
+     * @param map 聚合结果 Map
+     * @param key 字段名
+     * @return {@link BigDecimal} 数值，缺失时返回 {@link BigDecimal#ZERO}
+     */
     private static BigDecimal toDecimal(Map<String, Object> map, String key) {
         if (map == null) {
             return BigDecimal.ZERO;
@@ -561,6 +666,13 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         return BigDecimal.ZERO;
     }
 
+    /**
+     * 计算百分比并保留两位小数，分母非正数时返回 0.0。
+     *
+     * @param numerator   分子
+     * @param denominator 分母
+     * @return 百分比数值（0~100）
+     */
     private static double ratioPercent(long numerator, long denominator) {
         if (denominator <= 0) {
             return 0.0;
@@ -568,6 +680,12 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         return round2((numerator * 100.0) / denominator);
     }
 
+    /**
+     * 将双精度浮点数按四舍五入保留两位小数。
+     *
+     * @param value 原始数值
+     * @return 保留两位小数后的结果
+     */
     private static double round2(double value) {
         return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
     }

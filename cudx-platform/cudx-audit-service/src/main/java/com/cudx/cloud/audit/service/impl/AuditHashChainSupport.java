@@ -136,6 +136,7 @@ public class AuditHashChainSupport {
         List<AuditDataChangeEntity> all = dataChangeMapper.selectList(
                 new LambdaQueryWrapper<AuditDataChangeEntity>().orderByAsc(AuditDataChangeEntity::getSeqNo)
         );
+        // 从创世哈希出发按序列号升序逐条验链：先核对前驱链指针连续性，再重算当前记录哈希检测内容篡改
         String expectedPrev = AuditHashUtil.GENESIS_HASH;
         for (AuditDataChangeEntity item : all) {
             if (!Objects.equals(expectedPrev, item.getPrevHash())) {
@@ -161,6 +162,7 @@ public class AuditHashChainSupport {
         List<AuditAgentTraceEntity> all = agentTraceMapper.selectList(
                 new LambdaQueryWrapper<AuditAgentTraceEntity>().orderByAsc(AuditAgentTraceEntity::getSeqNo)
         );
+        // 从创世哈希出发按序列号升序逐条验链：先核对前驱链指针连续性，再重算当前轨迹哈希检测内容篡改
         String expectedPrev = AuditHashUtil.GENESIS_HASH;
         for (AuditAgentTraceEntity item : all) {
             if (!Objects.equals(expectedPrev, item.getPrevHash())) {

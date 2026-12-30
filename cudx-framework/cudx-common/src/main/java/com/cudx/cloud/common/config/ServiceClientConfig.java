@@ -102,7 +102,8 @@ public class ServiceClientConfig {
             putIfAbsent(headers, AuthHeaderConstants.HEADER_ALLOWED_ORG_REF, ctx.allowedOrgRef().trim());
         } else if (ctx.allowedOrgIds() != null
                 && ctx.allowedOrgIds().size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS) {
-            log.warn("Skipped inlining oversized allowedOrgIds (size={}) in internal call without refId to prevent HTTP 431; activeOrgId={}",
+            // 缺少外置引用且组织数超过内联上限时仅透传当前活动组织，防止触发 HTTP 431
+            log.warn("内部调用缺少 refId 且 allowedOrgIds 数量超限（size={}），已跳过内联透传以防 HTTP 431，activeOrgId={}",
                     ctx.allowedOrgIds().size(), ctx.activeOrgId());
             putIfAbsent(headers, AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS, ctx.activeOrgId());
         } else {

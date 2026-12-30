@@ -61,7 +61,7 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
                 return swTraceId;
             }
         } catch (LinkageError | RuntimeException ex) {
-            log.debug("SkyWalking TraceContext unavailable, fallback to header/snowflake: {}", ex.getMessage());
+            log.debug("SkyWalking TraceContext 不可用，回退至请求头或雪花算法生成 TraceId：{}", ex.getMessage());
         }
         String inbound = request.getHeaders().getFirst(TRACE_ID_HEADER);
         if (isValidTraceId(inbound)) {

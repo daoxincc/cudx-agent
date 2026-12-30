@@ -15,6 +15,7 @@ public final class TemplateRenderUtil {
 
     private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_.-]{1,64})\\s*}}");
 
+    /** 禁止外部实例化模板渲染工具类。 */
     private TemplateRenderUtil() {}
 
     /**
@@ -77,6 +78,14 @@ public final class TemplateRenderUtil {
         NONE, XML, JSON
     }
 
+    /**
+     * 按指定转义模式执行模板占位符插值替换。
+     *
+     * @param template 原始模板文本
+     * @param params   输入参数 Map
+     * @param mode     转义模式（无转义 / XML / JSON）
+     * @return 渲染后的安全文本
+     */
     private static String renderWithMode(String template, Map<String, Object> params, EscapeMode mode) {
         if (template == null || template.isEmpty() || params == null || params.isEmpty()) {
             return template == null ? "" : template;
@@ -87,11 +96,13 @@ public final class TemplateRenderUtil {
             String path = matcher.group(1);
             Object resolved = resolvePath(params, path);
             String replacement = resolved == null ? "" : String.valueOf(resolved);
+            // 按目标协议类型执行上下文敏感转义，防止参数值注入额外结构或破坏报文
             if (mode == EscapeMode.XML) {
                 replacement = escapeXml(replacement);
             } else if (mode == EscapeMode.JSON) {
                 replacement = escapeJson(replacement);
             }
+            // 使用 quoteReplacement 避免参数值中的 $ 或 \ 被正则引擎误解释为反向引用
             matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(sb);
@@ -127,6 +138,12 @@ public final class TemplateRenderUtil {
         return current;
     }
 
+    /**
+     * 对 XML 文本节点中的特殊保留字符执行标准实体转义。
+     *
+     * @param input 原始参数文本
+     * @return 转义后的安全 XML 文本
+     */
     private static String escapeXml(String input) {
         return input
                 .replace("&", "&amp;")
@@ -136,6 +153,12 @@ public final class TemplateRenderUtil {
                 .replace("'", "&apos;");
     }
 
+    /**
+     * 对 JSON 字符串字面量中的引号、反斜杠及控制字符执行转义。
+     *
+     * @param input 原始参数文本
+     * @return 转义后的安全 JSON 字符串片段
+     */
     private static String escapeJson(String input) {
         StringBuilder sb = new StringBuilder(input.length() + 8);
         for (int i = 0; i < input.length(); i++) {

@@ -13,6 +13,7 @@ public final class AuditHashUtil {
 
     public static final String GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
 
+    /** 私有构造器，禁止外部实例化 */
     private AuditHashUtil() {}
 
     /**

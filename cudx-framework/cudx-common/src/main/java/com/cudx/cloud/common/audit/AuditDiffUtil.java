@@ -12,6 +12,7 @@ import java.util.Set;
  */
 public final class AuditDiffUtil {
 
+    /** 私有构造器，禁止外部实例化 */
     private AuditDiffUtil() {}
 
     /**

@@ -175,7 +175,7 @@ public class JobDispatcher {
                     .body(R_BOOLEAN_TYPE);
             return resp != null && Boolean.TRUE.equals(resp.data());
         } catch (Exception ex) {
-            log.warn("Failed to kill remote job logId={} at {}: {}",
+            log.warn("向远端执行器发送任务终止指令失败: logId={}, executorAddress={}, reason={}",
                     jobLog.getId(), jobLog.getExecutorAddress(), ex.getMessage());
             return false;
         }
@@ -216,6 +216,12 @@ public class JobDispatcher {
         return result;
     }
 
+    /**
+     * 分派 BEAN 模式任务：发现健康执行器实例后，按分片广播、故障转移或单节点路由策略下发执行请求。
+     *
+     * @param cmd 调度请求上下文
+     * @return 首条执行日志 ID
+     */
     private UUID dispatchBeanJob(DispatchCommand cmd) {
         JobInfoEntity job = cmd.job();
         List<ServiceInstance> instances = StringUtils.hasText(job.getServiceName())
@@ -251,6 +257,13 @@ public class JobDispatcher {
         return sendToSingleInstance(cmd, target, ShardSpec.SINGLE, true);
     }
 
+    /**
+     * 按故障转移（FAILOVER）策略依次尝试各健康实例，仅在明确未送达时才切换下一节点，避免不确定超时导致重复执行。
+     *
+     * @param cmd       调度请求上下文
+     * @param instances 候选健康服务实例列表
+     * @return 执行日志 ID
+     */
     private UUID dispatchWithFailover(DispatchCommand cmd, List<ServiceInstance> instances) {
         JobInfoEntity job = cmd.job();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, null, true);
@@ -266,13 +279,13 @@ public class JobDispatcher {
                 if (!isDefinitelyNotDelivered(ex)) {
                     // 读超时或响应中断时首个实例可能已受理，禁止自动切换下一实例以免重复执行
                     String unknownMsg = "FAILOVER 节点 [" + baseUrl + "] 响应异常（投递结果待确认，已停止切换其他实例）：" + ex.getMessage();
-                    log.warn("FAILOVER node {} uncertain delivery for jobCode={}, logId={}: {}",
+                    log.warn("故障转移节点投递结果待确认，已停止切换其他实例: baseUrl={}, jobCode={}, logId={}, reason={}",
                             baseUrl, job.getJobCode(), logEntity.getId(), ex.getMessage());
                     updateTriggerUnknown(logEntity, baseUrl, unknownMsg);
                     alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
                     return logEntity.getId();
                 }
-                log.warn("FAILOVER node {} unreachable for jobCode={}: {}", baseUrl, job.getJobCode(), ex.getMessage());
+                log.warn("故障转移节点不可达，继续尝试下一实例: baseUrl={}, jobCode={}, reason={}", baseUrl, job.getJobCode(), ex.getMessage());
                 errorTrace.append("[").append(baseUrl).append("] ").append(ex.getMessage()).append("; ");
             }
         }
@@ -283,6 +296,15 @@ public class JobDispatcher {
         return logEntity.getId();
     }
 
+    /**
+     * 向单个执行器实例投递任务执行请求，并按投递结果更新日志状态与触发失败告警。
+     *
+     * @param cmd        调度请求上下文
+     * @param instance   目标服务实例
+     * @param shard      分片参数
+     * @param allowReuse 是否允许复用调度中心预认领日志
+     * @return 执行日志 ID
+     */
     private UUID sendToSingleInstance(DispatchCommand cmd, ServiceInstance instance, ShardSpec shard, boolean allowReuse) {
         JobInfoEntity job = cmd.job();
         String baseUrl = instance.getUri().toString();
@@ -294,12 +316,12 @@ public class JobDispatcher {
         } catch (Exception ex) {
             if (!isDefinitelyNotDelivered(ex)) {
                 String unknownMsg = "触发执行器节点 [" + baseUrl + "] 回执异常（投递结果待确认）：" + ex.getMessage();
-                log.warn("Job dispatch uncertain delivery (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), unknownMsg);
+                log.warn("任务派发回执异常，投递结果待确认: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), unknownMsg);
                 updateTriggerUnknown(logEntity, baseUrl, unknownMsg);
                 alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
             } else {
                 String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
-                log.warn("Job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), err);
+                log.warn("任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), err);
                 updateTriggerFailure(logEntity, err);
                 alarmService.sendFailureAlarm(job, logEntity, err);
             }
@@ -407,6 +429,15 @@ public class JobDispatcher {
                 .set(JobLogEntity::getDurationMs, 0L));
     }
 
+    /**
+     * 通过内部 HTTP 接口向目标执行器发送任务运行请求并校验响应码。
+     *
+     * @param baseUrl   执行器基础地址
+     * @param cmd       调度请求上下文
+     * @param logEntity 执行日志实体
+     * @param shard     分片参数
+     * @return 执行器受理回执消息
+     */
     private String postRunRequest(String baseUrl, DispatchCommand cmd, JobLogEntity logEntity, ShardSpec shard) {
         JobInfoEntity job = cmd.job();
         JobExecuteRequest req = new JobExecuteRequest(
@@ -435,6 +466,12 @@ public class JobDispatcher {
         return StringUtils.hasText(resp.data()) ? resp.data() : "已受理";
     }
 
+    /**
+     * 分派 HTTP 回调模式任务，以 POST JSON 方式直连目标 URL 并同步记录执行耗时与响应结果。
+     *
+     * @param cmd 调度请求上下文
+     * @return 执行日志 ID
+     */
     private UUID dispatchHttpJob(DispatchCommand cmd) {
         JobInfoEntity job = cmd.job();
         String param = cmd.overrideParam();
@@ -463,7 +500,7 @@ public class JobDispatcher {
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
-            log.warn("HTTP job dispatch failed (jobCode={}, logId={}): {}", job.getJobCode(), logEntity.getId(), ex.getMessage());
+            log.warn("HTTP 任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getMessage());
             logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
             logEntity.setTriggerMsg(err);
             logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
@@ -476,6 +513,13 @@ public class JobDispatcher {
         return logEntity.getId();
     }
 
+    /**
+     * 初始化一条待派发状态的定时任务执行日志实体。
+     *
+     * @param cmd   调度请求上下文
+     * @param shard 分片参数
+     * @return 新建执行日志实体
+     */
     private JobLogEntity initLog(DispatchCommand cmd, ShardSpec shard) {
         JobInfoEntity job = cmd.job();
         JobLogEntity entity = new JobLogEntity();
@@ -498,6 +542,14 @@ public class JobDispatcher {
         return entity;
     }
 
+    /**
+     * 按单节点路由策略（首个、随机或轮询）从候选健康实例中选取目标执行节点。
+     *
+     * @param jobId     任务 ID（用于维护独立轮询计数器）
+     * @param instances 候选健康服务实例列表
+     * @param strategy  路由策略枚举
+     * @return 选中的目标服务实例
+     */
     private ServiceInstance selectSingleInstance(UUID jobId, List<ServiceInstance> instances, JobRouteStrategy strategy) {
         if (instances.size() == 1 || strategy == JobRouteStrategy.FIRST) {
             return instances.get(0);
@@ -512,6 +564,12 @@ public class JobDispatcher {
         return instances.get(idx);
     }
 
+    /**
+     * 解析路由策略字符串，为空或非法时默认回退为轮询（ROUND_ROBIN）。
+     *
+     * @param raw 原始路由策略字符串
+     * @return 路由策略枚举
+     */
     private JobRouteStrategy parseRouteStrategy(String raw) {
         if (!StringUtils.hasText(raw)) {
             return JobRouteStrategy.ROUND_ROBIN;
@@ -537,6 +595,12 @@ public class JobDispatcher {
         return "true".equalsIgnoreCase(metadata.get(CudxJobExecutorMetadataPostProcessor.EXECUTOR_METADATA_KEY));
     }
 
+    /**
+     * 查询目标执行器实例暴露的 {@code @CudxJob} 处理器元信息清单。
+     *
+     * @param instance 执行器服务实例
+     * @return 处理器元数据列表，查询失败时返回空列表
+     */
     private List<JobHandlerMeta> fetchHandlers(ServiceInstance instance) {
         try {
             R<List<JobHandlerMeta>> resp = directRestClient.get()
@@ -546,7 +610,7 @@ public class JobDispatcher {
                     .body(R_HANDLERS_TYPE);
             return resp != null && resp.data() != null ? resp.data() : Collections.emptyList();
         } catch (Exception ex) {
-            log.warn("Failed to fetch job handlers from executor {}: {}", instance.getUri(), ex.getMessage());
+            log.warn("拉取执行器处理器清单失败: uri={}, reason={}", instance.getUri(), ex.getMessage());
             return Collections.emptyList();
         }
     }

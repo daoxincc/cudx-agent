@@ -5,6 +5,7 @@ package com.cudx.cloud.common.security;
  */
 public final class AuthHeaderConstants {
 
+    /** 私有构造器，禁止外部实例化 */
     private AuthHeaderConstants() {}
 
     public static final String AUTHORIZATION = "Authorization";

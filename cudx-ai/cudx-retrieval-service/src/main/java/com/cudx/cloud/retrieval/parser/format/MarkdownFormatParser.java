@@ -112,6 +112,11 @@ public class MarkdownFormatParser implements FormatDocumentParser {
         private boolean inTable;
         private int order;
 
+        /**
+         * 将当前缓冲区内容按指定块类型冲刷为一个结构化文档块。
+         *
+         * @param type 文档块类型
+         */
         private void flush(BlockType type) {
             String content = buffer.toString().trim();
             buffer.setLength(0);

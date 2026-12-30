@@ -41,6 +41,7 @@ public final class AuditSanitizer {
     private static volatile Set<String> phoneKeywords = normalizeKeywords(DEFAULT_PHONE_KEYWORDS);
     private static volatile Set<String> emailKeywords = normalizeKeywords(DEFAULT_EMAIL_KEYWORDS);
 
+    /** 私有构造器，禁止外部实例化 */
     private AuditSanitizer() {}
 
     /**
@@ -66,6 +67,12 @@ public final class AuditSanitizer {
         }
     }
 
+    /**
+     * 规范化脱敏关键字集合（去除空白、转小写并将短横线统一替换为下划线）。
+     *
+     * @param raw 原始关键字集合
+     * @return 规范化后的不可变关键字集合
+     */
     private static Set<String> normalizeKeywords(Collection<String> raw) {
         Set<String> normalized = new LinkedHashSet<>();
         for (String item : raw) {

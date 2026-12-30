@@ -97,7 +97,7 @@ public class JobAlarmService {
                     Map.of("jobId", job.getId().toString(), "logId", jobLog.getId().toString())
             ));
         } catch (Exception ex) {
-            log.warn("Failed to dispatch job failure alarm for logId={}: {}", jobLog.getId(), ex.getMessage());
+            log.warn("发送定时任务失败告警通知失败: logId={}, reason={}", jobLog.getId(), ex.getMessage());
         }
     }
 }

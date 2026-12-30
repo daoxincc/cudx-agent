@@ -10,6 +10,7 @@ import java.util.Map;
  */
 final class ScoredChunkMapperSupport {
 
+    /** 禁止外部实例化映射工具类。 */
     private ScoredChunkMapperSupport() {
     }
 

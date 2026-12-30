@@ -207,7 +207,7 @@ public class BusinessIntegrationToolFactory {
                 continue;
             }
             if (!isRoleAuthorized(ep, toolGrantMap, ctx.userRoles(), ctx.admin())) {
-                log.info("Skip unauthorized business tool '{}' for actor '{}'", ep.endpointCode(), ctx.actorId());
+                log.info("跳过未授权的业务工具「{}」: actor={}", ep.endpointCode(), ctx.actorId());
                 continue;
             }
             authorized.add(ep);
@@ -368,7 +368,7 @@ public class BusinessIntegrationToolFactory {
             long durationMs = System.currentTimeMillis() - startMs;
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             toolExecutionGuard.afterExecute(guard.recordId(), false, errMsg);
-            log.warn("Business tool '{}' execution failed: {}", ep.endpointCode(), errMsg);
+            log.warn("业务工具「{}」执行失败: {}", ep.endpointCode(), errMsg);
             emitStep(ctx.onThoughtStep(), Map.of(
                     "stepId", stepId,
                     "type", ThoughtStepType.TOOL.name(),
@@ -444,7 +444,7 @@ public class BusinessIntegrationToolFactory {
         try {
             return objectMapper.writeValueAsString(payload);
         } catch (Exception ex) {
-            log.warn("Failed to serialize simulated tool output for {}: {}", ep.endpointCode(), ex.getMessage());
+            log.warn("序列化模拟工具输出失败: endpointCode={}, reason={}", ep.endpointCode(), ex.getMessage());
             return "{\"simulated\":true,\"endpointCode\":\"" + ep.endpointCode() + "\"}";
         }
     }

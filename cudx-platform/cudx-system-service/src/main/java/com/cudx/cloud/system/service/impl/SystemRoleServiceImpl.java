@@ -456,6 +456,11 @@ public class SystemRoleServiceImpl implements SystemRoleService {
         invalidateTenantAuthScope(tenantId);
     }
 
+    /**
+     * 若权限快照缓存服务已装配，则推进指定租户的权限版本号使角色权限变更立即生效。
+     *
+     * @param tenantId 租户标识
+     */
     private void invalidateTenantAuthScope(String tenantId) {
         if (authScopeCacheService != null) {
             authScopeCacheService.invalidateTenant(tenantId);
@@ -668,6 +673,7 @@ public class SystemRoleServiceImpl implements SystemRoleService {
             }
             return;
         }
+        // 校验 ORG_AND_CHILD 角色影响的所有组织子树是否均处于当前操作人可管组织集合内，防止借子节点越权提权
         if (targetScope == DataScopeType.ORG_AND_CHILD) {
             if (orgService == null) {
                 // 无权配置超出自身数据权限范围或影响范围外组织的角色

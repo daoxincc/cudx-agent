@@ -40,6 +40,14 @@ public class CudxAuditMetaObjectHandler implements MetaObjectHandler {
         fillIfNull(metaObject, FIELD_UPDATED_BY, String.class, operator);
     }
 
+    /**
+     * 仅当目标字段存在匹配类型的 setter 且当前值为空或空白字符串时才执行自动填充。
+     *
+     * @param metaObject   MyBatis 实体元对象
+     * @param fieldName    实体字段名
+     * @param expectedType 期望字段类型
+     * @param value        待填充值
+     */
     private void fillIfNull(MetaObject metaObject, String fieldName, Class<?> expectedType, Object value) {
         if (!hasTypedSetter(metaObject, fieldName, expectedType)) {
             return;
@@ -52,6 +60,7 @@ public class CudxAuditMetaObjectHandler implements MetaObjectHandler {
 
     @Override
     public void updateFill(MetaObject metaObject) {
+        // 更新时强制刷新 updatedAt，确保并发覆盖审计时间戳准确
         if (hasTypedSetter(metaObject, FIELD_UPDATED_AT, OffsetDateTime.class)) {
             this.setFieldValByName(FIELD_UPDATED_AT, OffsetDateTime.now(), metaObject);
         }
@@ -60,6 +69,7 @@ public class CudxAuditMetaObjectHandler implements MetaObjectHandler {
             if (currentUserId != null) {
                 this.setFieldValByName(FIELD_UPDATED_BY, currentUserId, metaObject);
             } else {
+                // 无登录上下文（定时任务/系统回调）时仅在原值为空时兜底 system，避免覆盖业务显式指定的操作人
                 Object existing = this.getFieldValByName(FIELD_UPDATED_BY, metaObject);
                 if (existing == null || existing.toString().isBlank()) {
                     this.setFieldValByName(FIELD_UPDATED_BY, SYSTEM_OPERATOR, metaObject);
@@ -68,16 +78,34 @@ public class CudxAuditMetaObjectHandler implements MetaObjectHandler {
         }
     }
 
+    /**
+     * 检查元对象是否存在指定字段且其 setter 参数类型兼容期望类型。
+     *
+     * @param metaObject   MyBatis 实体元对象
+     * @param fieldName    字段名
+     * @param expectedType 期望类型
+     * @return 具备兼容 setter 返回 {@code true}
+     */
     private boolean hasTypedSetter(MetaObject metaObject, String fieldName, Class<?> expectedType) {
         return metaObject.hasSetter(fieldName)
                 && expectedType.isAssignableFrom(metaObject.getSetterType(fieldName));
     }
 
+    /**
+     * 解析当前操作人标识（存在登录用户返回其 userId，否则回退 {@link #SYSTEM_OPERATOR}）。
+     *
+     * @return 当前操作人标识
+     */
     private String resolveCurrentOperator() {
         String userId = resolveAuthenticatedUserId();
         return userId != null ? userId : SYSTEM_OPERATOR;
     }
 
+    /**
+     * 从当前线程 {@link UserContextHolder} 提取已认证用户 ID。
+     *
+     * @return 去空白后的用户 ID，无登录上下文时返回 {@code null}
+     */
     private String resolveAuthenticatedUserId() {
         UserContext ctx = UserContextHolder.get();
         if (ctx != null && ctx.userId() != null && !ctx.userId().isBlank()) {

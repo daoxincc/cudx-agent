@@ -221,6 +221,14 @@ public class AuditArchiveExportSupport {
         return new AuditService.ExportPayload(exported.filename(), exported.contentType(), exported.content());
     }
 
+    /**
+     * 按审计分类构建带合规水印横幅的 Excel 导出工作表规格。
+     *
+     * @param category 审计分类
+     * @param banner   合规水印横幅文案
+     * @param rows     待导出视图记录列表
+     * @return Excel 工作表导出规格
+     */
     @SuppressWarnings("unchecked")
     private ExportSheetSpec<?> buildAuditSheetSpec(AuditCategory category, String banner, List<?> rows) {
         if (category == AuditCategory.DATA_CHANGE) {
@@ -360,6 +368,7 @@ public class AuditArchiveExportSupport {
         }
 
         try {
+            // 先将冷数据按行序列化为 JSONL 文件并落盘，再计算文件 SHA-256 校验摘要，最后标记热表记录已归档
             Path dir = Path.of(archiveDir);
             Files.createDirectories(dir);
             String filename = auditType.toLowerCase(Locale.ROOT) + "-archive-" + FILE_TS.format(OffsetDateTime.now()) + ".jsonl";
@@ -377,7 +386,7 @@ public class AuditArchiveExportSupport {
             logEntity.setFileSha256(sha256);
             logEntity.setStatus(AuditArchiveStatus.SUCCESS.name());
         } catch (Exception ex) {
-            log.error("Archive {} failed: {}", auditType, ex.getMessage(), ex);
+            log.error("审计数据冷热归档失败: auditType={}, reason={}", auditType, ex.getMessage(), ex);
             logEntity.setStatus(AuditArchiveStatus.FAILED.name());
             logEntity.setArchivePath(ex.getMessage());
         }
@@ -385,6 +394,12 @@ public class AuditArchiveExportSupport {
         return logEntity;
     }
 
+    /**
+     * 将对象序列化为紧凑 JSON 字符串，序列化失败时记录告警并返回 {@code null}。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串或 {@code null}
+     */
     private String toJson(Object value) {
         if (value == null) {
             return null;
@@ -392,16 +407,22 @@ public class AuditArchiveExportSupport {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
-            log.warn("Failed to serialize audit export object to JSON: {}", ex.getMessage(), ex);
+            log.warn("审计导出对象序列化为 JSON 失败: {}", ex.getMessage(), ex);
             return null;
         }
     }
 
+    /**
+     * 将对象序列化为格式化 JSON 字符串，序列化失败时记录告警并返回空对象文本。
+     *
+     * @param value 待序列化对象
+     * @return 格式化后的 JSON 字符串
+     */
     private String toPrettyJson(Object value) {
         try {
             return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(value);
         } catch (Exception ex) {
-            log.warn("Failed to serialize audit export object to pretty JSON: {}", ex.getMessage(), ex);
+            log.warn("审计导出对象序列化为格式化 JSON 失败: {}", ex.getMessage(), ex);
             return "{}";
         }
     }

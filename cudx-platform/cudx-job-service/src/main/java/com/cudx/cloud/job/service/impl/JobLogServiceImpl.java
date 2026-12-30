@@ -229,6 +229,12 @@ public class JobLogServiceImpl implements JobLogService {
         return jobLogMapper.deleteBefore(cutoff);
     }
 
+    /**
+     * 判断执行状态是否已进入不可逆终态（SUCCESS / FAILED / TIMEOUT / KILLED）。
+     *
+     * @param status 执行状态编码
+     * @return 已进入终态返回 {@code true}
+     */
     private boolean isTerminal(String status) {
         if (!StringUtils.hasText(status)) {
             return false;
@@ -239,11 +245,22 @@ public class JobLogServiceImpl implements JobLogService {
                 || JobHandleStatus.KILLED.name().equalsIgnoreCase(status);
     }
 
+    /**
+     * 获取当前登录用户上下文中的租户标识，缺失时回退默认租户。
+     *
+     * @return 当前租户标识
+     */
     private String currentTenant() {
         UserContext user = UserContextHolder.get();
         return user != null && StringUtils.hasText(user.tenantId()) ? user.tenantId() : TenantConstants.DEFAULT_TENANT;
     }
 
+    /**
+     * 提取任务归属人标识（优先返回 UUID 形式的 ownerUserId，其次回退 createdBy）。
+     *
+     * @param job 定时任务实体
+     * @return 创建人标识
+     */
     private String resolveJobCreator(JobInfoEntity job) {
         if (job.getOwnerUserId() != null) {
             return job.getOwnerUserId().toString();

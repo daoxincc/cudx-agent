@@ -32,13 +32,13 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 - **异常与日志**：
   - 禁止 `System.out` / `System.err` / `e.printStackTrace()`；
   - 禁止 `catch (Throwable)`；
-  - **严禁空 `catch` 块及无日志静默吞异常**：未重抛的 `catch` 必须按场景记录 SLF4J 日志（业务/解析/远程调用回退用 `log.warn`，预期降级如断连/反射探测用 `log.debug`），日志使用 `{}` 占位符，异常对象放末位参数。
+  - **严禁空 `catch` 块及无日志静默吞异常**：未重抛的 `catch` 必须按场景记录 SLF4J 日志（业务/解析/远程调用回退用 `log.warn`，预期降级如断连/反射探测用 `log.debug`），日志使用 `{}` 占位符、**统一使用简体中文描述**（保留参数键名与通用技术术语），异常对象放末位参数。
 - **并发、上下文传播、长连接与轮询**：禁止 `Executors.newFixedThreadPool` / `newCachedThreadPool`；虚拟线程执行器须命名并通过 `AutoCloseable` / `@PreDestroy` 优雅关闭；`ThreadLocal` 必须在 `afterCompletion` / `finally` 中 `remove()`；跨线程 / 虚拟线程 / `CompletableFuture` / 反应式工具回调统一基于 `cudx-common` 的 Micrometer Context Propagation 机制，使用 `UserContextHolder.wrapExecutor` / `wrap` / `wrapSupplier` / `wrapCallable` / `runWith` 透传用户上下文（`@Async` 与 Reactor 由 `UserContextPropagationAutoConfiguration` 自动传播，禁止引入额外 TTL 依赖或裸线程丢失上下文）；`SseEmitter` 须注册 `onCompletion` / `onTimeout` / `onError` 三重清理回调并设连接上限；后台轮询禁止高频无意义空查库。
 - **枚举、常量类与魔法值**：
   - 状态、类型、模式、动作等固定字符串值（含跨服务契约 DTO/Command/VO 与模块内业务字段）必须定义为强类型枚举，**严禁散落裸 `String` 魔法值**（跨服务放 `cudx-*-api` 的 `enums` 包，全局放 `cudx-common` 的 `enums` 包，模块私有放 `enums` 包）；
   - `0` / `1` / `2` 等具业务含义的数字编码、开关标记、默认阈值等必须集中收敛至 `constant/` 包下的常量类（`public final class *Constants` + 私有构造；若为完整状态/类型集合亦可封装为带 `code` 的枚举），**严禁以裸数字散落在代码各处**。
 - **对象拷贝**：拷贝 Java `record` 时统一用 `CudxBeanUtil.copyProperties`（禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）；类型不一致字段在 `CopyOptions` 中忽略并单独赋值。
-- **中文 Javadoc**：所有 `Entity` 类及其全部属性、接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
+- **中文 Javadoc 与关键逻辑注释**：所有 `Entity` 类及其全部属性、接口、`record`、实现类方法、Controller 接口及**全部 `private` 方法**均须具备简洁准确的中文 `/** ... */` 注释；状态流转、并发锁、异常降级、权限校验等关键逻辑须补充行内中文注释。
 
 ## 4. 契约、跨服务调用、安全与审计
 - **统一响应、统一 API 前缀 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `messageCode()` / `message()`；成功时 `messageCode` 为 `null` 不序列化，失败时稳定输出语义化 `messageCode` 与本地化 `message`），分页返回 `PageResult<T>`；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 前缀（`cudx.web.api.*`），**严禁在业务 Controller 中重复硬编码 `/api/v1`**（协议根路径或自定义前缀用 `@IgnoreApiPrefix`，`v2` 显式写 `/api/v2/...` 自动豁免）；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。

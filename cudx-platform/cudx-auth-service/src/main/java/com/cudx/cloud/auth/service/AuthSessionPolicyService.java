@@ -111,6 +111,11 @@ public class AuthSessionPolicyService {
         return new SessionPolicySnapshot(updatedClient.getClientId(), accessSec, refreshSec);
     }
 
+    /**
+     * 查询默认 Web 认证客户端配置，不存在时抛出业务异常。
+     *
+     * @return 默认 Web 注册客户端
+     */
     private RegisteredClient requireWebClient() {
         RegisteredClient client = registeredClientRepository.findByClientId(defaultWebClientId);
         if (client == null) {
@@ -120,6 +125,15 @@ public class AuthSessionPolicyService {
         return client;
     }
 
+    /**
+     * 将有效期数值收敛到合法区间，空值或非正数回退至默认值后再做边界收敛。
+     *
+     * @param val      待校验的有效期秒数
+     * @param min      最小允许值
+     * @param max      最大允许值
+     * @param fallback 默认回退值
+     * @return 收敛后的有效期秒数
+     */
     private static long clamp(Long val, long min, long max, long fallback) {
         if (val == null || val <= 0) {
             return Math.min(Math.max(fallback, min), max);

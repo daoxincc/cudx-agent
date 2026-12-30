@@ -7,6 +7,7 @@ public final class AuditRequestContextHolder {
 
     private static final ThreadLocal<AuditRequestContext> HOLDER = new ThreadLocal<>();
 
+    /** 私有构造器，禁止外部实例化 */
     private AuditRequestContextHolder() {}
 
     /**

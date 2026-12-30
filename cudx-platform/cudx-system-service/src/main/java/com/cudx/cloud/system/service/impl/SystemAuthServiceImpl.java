@@ -470,6 +470,14 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         );
     }
 
+    /**
+     * 将用户画像转换为可写入 Redis 的权威权限快照；若允许访问组织数超内联阈值则同步生成内容寻址引用。
+     *
+     * @param tenantId 租户标识
+     * @param version  复合权限版本号
+     * @param profile  用户完整画像
+     * @return 权威权限快照
+     */
     private AuthScopeSnapshot toAuthScopeSnapshot(String tenantId, String version, UserProfile profile) {
         List<String> allowedOrgs = profile.allowedOrgIds() != null
                 ? profile.allowedOrgIds().stream().map(UUID::toString).toList()
@@ -494,6 +502,14 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         );
     }
 
+    /**
+     * 若权限快照缓存服务已装配，则将权限快照写入 Redis 供网关实时复用。
+     *
+     * @param tenantId    租户标识
+     * @param userId      用户主键 ID
+     * @param activeOrgId 激活组织 ID
+     * @param snapshot    权限快照对象
+     */
     private void cacheSnapshotIfAvailable(
             String tenantId,
             UUID userId,
@@ -690,6 +706,7 @@ public class SystemAuthServiceImpl implements SystemAuthService {
         boolean needSubtree = false;
         List<String> customRoleCodes = new ArrayList<>();
 
+        // 多角色数据权限取最宽范围（优先级数值越小越宽：ALL < CUSTOM/ORG_AND_CHILD/ORG < SELF）
         for (SysRoleEntity role : roleEntities) {
             DataScopeType scope = DataScopeType.fromString(role.getDataScope());
             if (scope.getPriority() < bestScope.getPriority()) {

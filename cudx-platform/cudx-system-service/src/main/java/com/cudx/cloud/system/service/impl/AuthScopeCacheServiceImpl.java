@@ -66,7 +66,7 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
             String userVer = (values != null && values.size() > 1) ? values.get(1) : null;
             return AuthScopeCacheConstants.composeVersion(tenantVer, userVer);
         } catch (Exception ex) {
-            log.warn("Failed to read auth scope version from Redis for tenantId={}, userId={}: {}",
+            log.warn("从 Redis 读取权限范围版本号失败: tenantId={}, userId={}, reason={}",
                     normalizedTenant, userId, ex.getMessage());
             return AuthScopeCacheConstants.composeVersion(null, null);
         }
@@ -100,7 +100,7 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
             try {
                 redis.opsForValue().set(key, String.join(",", normalized), AuthScopeCacheConstants.ORG_SET_TTL);
             } catch (Exception ex) {
-                log.warn("Failed to store large allowed org set in Redis key={}: {}", key, ex.getMessage());
+                log.warn("写入大组织集合至 Redis 失败: key={}, reason={}", key, ex.getMessage());
             }
         }
         return refId;
@@ -133,7 +133,7 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
             String json = objectMapper.writeValueAsString(snapshot);
             redis.opsForValue().set(key, json, AuthScopeCacheConstants.SNAPSHOT_TTL);
         } catch (Exception ex) {
-            log.warn("Failed to cache auth scope snapshot in Redis key={}: {}", key, ex.getMessage());
+            log.warn("缓存权限范围快照至 Redis 失败: key={}, reason={}", key, ex.getMessage());
         }
     }
 
@@ -164,7 +164,7 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
                     .filter(s -> !s.isEmpty())
                     .toList();
         } catch (Exception ex) {
-            log.warn("Failed to read org set from Redis key={}: {}", key, ex.getMessage());
+            log.warn("从 Redis 读取大组织集合失败: key={}, reason={}", key, ex.getMessage());
             return List.of();
         }
     }
@@ -195,6 +195,11 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
         runAfterCommitOrNow(() -> bumpVersionKey(key));
     }
 
+    /**
+     * 若当前处于活跃数据库事务中，则将任务注册到事务提交后执行；否则立即执行，避免回滚导致误递增版本号。
+     *
+     * @param task 待执行的缓存失效任务
+     */
     private void runAfterCommitOrNow(Runnable task) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -208,6 +213,11 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
         }
     }
 
+    /**
+     * 原子递增 Redis 中的权限版本号键并续期 TTL。
+     *
+     * @param key Redis 版本号键名
+     */
     private void bumpVersionKey(String key) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
@@ -217,7 +227,7 @@ public class AuthScopeCacheServiceImpl implements AuthScopeCacheService {
             redis.opsForValue().increment(key);
             redis.expire(key, AuthScopeCacheConstants.VERSION_TTL);
         } catch (Exception ex) {
-            log.warn("Failed to bump auth scope version key={}: {}", key, ex.getMessage());
+            log.warn("递增 Redis 权限范围版本号键失败: key={}, reason={}", key, ex.getMessage());
         }
     }
 }

@@ -48,6 +48,7 @@ public final class ToolCallRiskAssessor {
             "(?i)(/etc/shadow|/etc/passwd|\\.ssh/|id_rsa|\\.env\\b|private[_\\-]?key|api[_\\-]?key|secret[_\\-]?key|credentials)"
     );
 
+    /** 私有构造器，禁止外部实例化 */
     private ToolCallRiskAssessor() {
     }
 

@@ -148,15 +148,20 @@ public class FileGcScheduler {
                 return true;
             });
             if (Boolean.TRUE.equals(removed)) {
-                log.debug("Physical object removed via GC task: id={}, key={}", task.getId(), task.getObjectKey());
+                log.debug("已通过延迟 GC 任务清理物理对象：id={}，key={}", task.getId(), task.getObjectKey());
             }
         } catch (Exception ex) {
             markTaskRetryOrFailed(task, ex.getMessage());
-            log.warn("Object storage GC task failed and scheduled for retry: id={}, key={}, err={}",
+            log.warn("对象存储 GC 任务执行失败，已安排退避重试：id={}，key={}，err={}",
                     task.getId(), task.getObjectKey(), ex.getMessage());
         }
     }
 
+    /**
+     * 将 GC 任务状态更新为已完成并释放租约与错误记录。
+     *
+     * @param taskId GC 任务主键 ID
+     */
     private void markTaskDone(UUID taskId) {
         OffsetDateTime now = OffsetDateTime.now();
         gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
@@ -167,7 +172,14 @@ public class FileGcScheduler {
                 .set(FileGcTaskEntity::getUpdatedAt, now));
     }
 
+    /**
+     * 按指数退避策略推进 GC 任务重试计数与下次调度时间，超过最大重试次数后标记为失败终态。
+     *
+     * @param task     GC 任务实体
+     * @param errorMsg 本次执行失败原因
+     */
     private void markTaskRetryOrFailed(FileGcTaskEntity task, String errorMsg) {
+        // 指数退避上限 1 小时（15s * 2^retry），避免对象存储短时故障期间高频打满重试队列
         int nextRetry = (task.getRetryCount() != null ? task.getRetryCount() : 0) + 1;
         OffsetDateTime now = OffsetDateTime.now();
         boolean exceeded = nextRetry >= MAX_RETRIES;

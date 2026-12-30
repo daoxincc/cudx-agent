@@ -242,11 +242,11 @@ public class WorkflowControlledActionCoordinator {
                 return true;
             }
             // 网络超时/502 等未知异常：EXECUTING 已提交落盘，等待租约过期后先核对外部结果，绝不盲目重发！
-            log.warn("Controlled action {} invoke uncertain ({}), keeping EXECUTING for external verification",
+            log.warn("受控动作 {} 外部调用结果不确定（{}），保持 EXECUTING 状态等待外部核对",
                     actionId, ex.getMessage());
             return true;
         } catch (Exception ex) {
-            log.warn("Controlled action {} invoke threw unexpected error ({}), keeping EXECUTING for verification",
+            log.warn("受控动作 {} 外部调用发生未预期异常（{}），保持 EXECUTING 状态等待外部核对",
                     actionId, ex.getMessage());
             return true;
         }
@@ -381,7 +381,7 @@ public class WorkflowControlledActionCoordinator {
         }
         ControlledActionStatus current = parseStatus(action.getStatus());
         if (current.isTerminal()) {
-            log.info("Ignoring late callback for terminal controlled action {} (status={})", actionId, current);
+            log.info("忽略已处于终态的受控动作 {} 晚到回调（status={}）", actionId, current);
             return current;
         }
         return applyExternalOutcomeLocked(action, callbackResult, "callback");
@@ -646,7 +646,7 @@ public class WorkflowControlledActionCoordinator {
                 return null;
             });
         } catch (Exception ex) {
-            log.warn("Immediate writeback retry failed for action {} (rolled back cleanly), will be retried by recovery job: {}",
+            log.warn("受控动作 {} 立即重试本地回写失败（事务已干净回滚），将由定时恢复任务继续重试，原因：{}",
                     actionId, ex.getMessage());
         }
         // 阶段 3：若存在在实例 FAILED 期间已完成本地回写（WRITEBACK_DONE）而被跳过续跑的并行兄弟动作，立即幂等补做续跑
@@ -657,7 +657,7 @@ public class WorkflowControlledActionCoordinator {
                     return null;
                 });
             } catch (Exception ex) {
-                log.warn("Immediate resume for already-written-back sibling action {} failed: {}",
+                log.warn("已完成本地回写的并行兄弟动作 {} 立即补做续跑失败，原因：{}",
                         doneSiblingActionId, ex.getMessage());
             }
         }
@@ -666,6 +666,13 @@ public class WorkflowControlledActionCoordinator {
 
     private record WritebackRetryPlan(UUID outboxId, UUID instanceId, List<UUID> resumeDoneSiblingActionIds) {}
 
+    /**
+     * 在独立事务中准备失败本地回写的恢复计划：重置动作与 Outbox 状态、恢复失败节点/实例挂起态，并分类处理连带取消的并行兄弟节点。
+     *
+     * @param actionId 受控动作 ID
+     * @param operator 操作人标识
+     * @return 本地回写恢复计划
+     */
     private WritebackRetryPlan prepareWritebackRetryInTx(UUID actionId, String operator) {
         WfControlledActionEntity pre = actionMapper.selectById(actionId);
         if (pre == null) {
@@ -884,6 +891,12 @@ public class WorkflowControlledActionCoordinator {
         return new SiblingRecoveryPlan(List.copyOf(redispatch), restoreWaiting, List.copyOf(resumeDoneActionIds));
     }
 
+    /**
+     * 根据流程实例绑定的定义 ID 与版本号加载并解析流程图模型。
+     *
+     * @param instance 流程实例实体
+     * @return 流程定义图模型（版本或画布缺失时返回 {@code null}）
+     */
     private WorkflowGraph loadInstanceGraph(WfInstanceEntity instance) {
         if (instance == null || instance.getDefinitionId() == null || instance.getVersion() == null) {
             return null;
@@ -899,6 +912,14 @@ public class WorkflowControlledActionCoordinator {
         return workflowEngine.parseGraph(version.getGraphJson());
     }
 
+    /**
+     * 在已持有实例锁与动作行锁的前提下，根据外部查证或回调结论单调推进受控动作状态机。
+     *
+     * @param action   已加锁的受控动作实体
+     * @param result   外部核对或回调结论
+     * @param workerId 当前执行者或回调标识
+     * @return 推进后的最新动作状态
+     */
     private ControlledActionStatus applyExternalOutcomeLocked(
             WfControlledActionEntity action,
             ExternalResultQueryPort.QueryResult result,
@@ -920,6 +941,7 @@ public class WorkflowControlledActionCoordinator {
                 return ControlledActionStatus.REJECTED;
             }
             case ACCEPTED_PENDING -> {
+                // 外部系统明确受理但尚未落终态，刷新租约等待后续回调或查证
                 actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                         .eq(WfControlledActionEntity::getId, action.getId())
                         .set(WfControlledActionEntity::getStatus, ControlledActionStatus.ACCEPTED.name())
@@ -930,6 +952,7 @@ public class WorkflowControlledActionCoordinator {
                 return ControlledActionStatus.ACCEPTED;
             }
             default -> {
+                // 连续查证 UNKNOWN 达阈值后转入 RESULT_UNKNOWN 移交人工对账，避免无限轮询
                 int attempts = (action.getAttemptCount() != null ? action.getAttemptCount() : 0) + 1;
                 if (attempts >= MAX_VERIFY_UNKNOWN_ATTEMPTS) {
                     String assignee = action.getReconcileAssignee() != null && !action.getReconcileAssignee().isBlank()
@@ -957,6 +980,14 @@ public class WorkflowControlledActionCoordinator {
         }
     }
 
+    /**
+     * 将受控动作单调置为已确认生效终态，并在同事务幂等写入本地回写 Outbox 及补记 Trace 回执。
+     *
+     * @param action       受控动作实体
+     * @param targetStatus 目标生效终态（CONFIRMED 或 RECONCILED_CONFIRMED）
+     * @param receiptId    外部回执号
+     * @param message      外部或人工确认说明
+     */
     private void confirmEffectiveAndEnqueueOutbox(
             WfControlledActionEntity action,
             ControlledActionStatus targetStatus,
@@ -964,6 +995,7 @@ public class WorkflowControlledActionCoordinator {
             String message
     ) {
         OffsetDateTime now = OffsetDateTime.now();
+        // 单调终态保护：仅当动作尚未进入任何终态时才允许推进，防止并发重复覆写
         actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                 .eq(WfControlledActionEntity::getId, action.getId())
                 .notIn(WfControlledActionEntity::getStatus, List.of(
@@ -1000,6 +1032,12 @@ public class WorkflowControlledActionCoordinator {
         patchTraceReceiptSafe(action, receiptId);
     }
 
+    /**
+     * 安全补记控制面 Trace 的外部回执号，远程调用失败时自动转入 Outbox 异步补偿重试。
+     *
+     * @param action    受控动作实体
+     * @param receiptId 外部回执号
+     */
     private void patchTraceReceiptSafe(WfControlledActionEntity action, String receiptId) {
         if (releaseBundleClient == null || action == null || receiptId == null || receiptId.isBlank()) {
             return;
@@ -1022,12 +1060,18 @@ public class WorkflowControlledActionCoordinator {
                         resp != null && resp.message() != null ? resp.message() : "远程补写 Trace 回执返回非 0 响应");
             }
         } catch (Exception ex) {
-            log.warn("Failed to patch trace external receipt for action {} (traceId={}), enqueueing outbox retry: {}",
+            log.warn("补记受控动作 {} 的 Trace 外部回执失败（traceId={}），已转入 Outbox 异步重试，原因：{}",
                     action.getId(), resolvedTraceId, ex.getMessage());
             enqueueTraceReceiptOutbox(action, patchReq, ex.getMessage());
         }
     }
 
+    /**
+     * 解析受控动作关联的 Trace ID（优先从流程实例冻结依赖读取，缺失时按实例或动作 ID 派生）。
+     *
+     * @param action 受控动作实体
+     * @return 解析得到的 Trace ID
+     */
     private String resolveTraceIdForAction(WfControlledActionEntity action) {
         if (action.getInstanceId() != null) {
             try {
@@ -1040,13 +1084,20 @@ public class WorkflowControlledActionCoordinator {
                     }
                 }
             } catch (Exception ex) {
-                log.warn("Failed to read traceId from instance {}: {}", action.getInstanceId(), ex.getMessage());
+                log.warn("从流程实例 {} 读取 traceId 失败，原因：{}", action.getInstanceId(), ex.getMessage());
             }
             return "wf-" + action.getInstanceId();
         }
         return action.getId() != null ? action.getId().toString() : "";
     }
 
+    /**
+     * 将 Trace 回执补写请求写入持久化 Outbox 表等待后续补偿重试。
+     *
+     * @param action   受控动作实体
+     * @param patchReq Trace 回执补写请求
+     * @param errorMsg 首次调用失败原因
+     */
     private void enqueueTraceReceiptOutbox(
             WfControlledActionEntity action,
             WorkflowTraceReceiptPatchRequest patchReq,
@@ -1070,6 +1121,12 @@ public class WorkflowControlledActionCoordinator {
         outboxMapper.insertIgnoreConflict(traceOutbox);
     }
 
+    /**
+     * 处理 Trace 启动登记或回执补写的 Outbox 异步补偿事件。
+     *
+     * @param event 已加锁的 Outbox 事件记录
+     * @return 同步成功返回 {@code true}，失败并已安排重试或置失败返回 {@code false}
+     */
     private boolean processTraceSyncOutboxEvent(WfOutboxEventEntity event) {
         OffsetDateTime now = OffsetDateTime.now();
         if (releaseBundleClient == null) {
@@ -1104,6 +1161,13 @@ public class WorkflowControlledActionCoordinator {
         }
     }
 
+    /**
+     * 按指数退避策略安排 Trace 同步 Outbox 的下次重试，达到上限后标记为 FAILED。
+     *
+     * @param event    Outbox 事件记录
+     * @param errorMsg 本次失败原因
+     * @param now      当前时间
+     */
     private void scheduleTraceOutboxRetry(WfOutboxEventEntity event, String errorMsg, OffsetDateTime now) {
         int nextRetry = (event.getRetryCount() != null ? event.getRetryCount() : 0) + 1;
         if (nextRetry >= MAX_OUTBOX_RETRIES) {
@@ -1119,6 +1183,12 @@ public class WorkflowControlledActionCoordinator {
                 .set(WfOutboxEventEntity::getUpdatedAt, now));
     }
 
+    /**
+     * 判断流程实例是否已进入不可再执行外部动作的关闭终态。
+     *
+     * @param status 流程实例状态
+     * @return 已关闭返回 {@code true}
+     */
     private boolean isInstanceClosedForExecution(String status) {
         return WorkflowInstanceStatus.CANCELLED.name().equals(status)
                 || WorkflowInstanceStatus.REJECTED.name().equals(status)
@@ -1126,6 +1196,13 @@ public class WorkflowControlledActionCoordinator {
                 || WorkflowInstanceStatus.COMPLETED.name().equals(status);
     }
 
+    /**
+     * 将受控动作单调置为拒绝终态，并通知流程引擎收敛该动作节点为失败。
+     *
+     * @param action       受控动作实体
+     * @param targetStatus 目标拒绝终态（REJECTED 或 RECONCILED_FAILED）
+     * @param reason       拒绝原因
+     */
     private void confirmRejectedAndFailFlow(
             WfControlledActionEntity action,
             ControlledActionStatus targetStatus,
@@ -1145,6 +1222,14 @@ public class WorkflowControlledActionCoordinator {
         resumeWorkflowForAction(action, false, reason, Map.of());
     }
 
+    /**
+     * 加锁加载实例与流程图并唤醒流程引擎从受控动作节点继续执行或收敛失败。
+     *
+     * @param action    受控动作实体
+     * @param succeeded 动作是否确认生效且完成回写
+     * @param message   结果说明
+     * @param output    写回节点的输出载荷
+     */
     private void resumeWorkflowForAction(
             WfControlledActionEntity action,
             boolean succeeded,
@@ -1173,6 +1258,12 @@ public class WorkflowControlledActionCoordinator {
                 new WorkflowEngine.ControlledActionResumeResult(succeeded, message, output));
     }
 
+    /**
+     * 将 Outbox 事件标记为 FAILED 并记录最后一次错误信息。
+     *
+     * @param event    Outbox 事件记录
+     * @param errorMsg 错误信息
+     */
     private void markOutboxFailed(WfOutboxEventEntity event, String errorMsg) {
         outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
                 .eq(WfOutboxEventEntity::getId, event.getId())
@@ -1181,6 +1272,12 @@ public class WorkflowControlledActionCoordinator {
                 .set(WfOutboxEventEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
+    /**
+     * 安全解析受控动作状态枚举，解析失败时回退为 PENDING_APPROVAL。
+     *
+     * @param raw 原始状态字符串
+     * @return 受控动作状态枚举
+     */
     private ControlledActionStatus parseStatus(String raw) {
         try {
             return ControlledActionStatus.valueOf(raw);
@@ -1189,6 +1286,13 @@ public class WorkflowControlledActionCoordinator {
         }
     }
 
+    /**
+     * 从外部调用响应的提取字段或原始响应体中提取大写业务状态码。
+     *
+     * @param extracted 已提取字段映射
+     * @param rawBody   原始响应体 JSON
+     * @return 大写业务状态字符串（未找到返回空字符串）
+     */
     private String extractBusinessStatus(Map<String, Object> extracted, String rawBody) {
         for (String key : List.of("status", "actionStatus", "resultStatus", "state")) {
             Object val = extracted.get(key);
@@ -1208,6 +1312,12 @@ public class WorkflowControlledActionCoordinator {
         return "";
     }
 
+    /**
+     * 判断外部返回的业务状态是否为明确生效终态。
+     *
+     * @param status 大写业务状态
+     * @return 为生效终态返回 {@code true}
+     */
     private boolean isTerminalEffectiveStatus(String status) {
         return "CONFIRMED".equals(status)
                 || "CONFIRMED_EFFECTIVE".equals(status)
@@ -1216,6 +1326,12 @@ public class WorkflowControlledActionCoordinator {
                 || "SUCCESS".equals(status);
     }
 
+    /**
+     * 判断外部返回的业务状态是否为明确拒绝终态。
+     *
+     * @param status 大写业务状态
+     * @return 为拒绝终态返回 {@code true}
+     */
     private boolean isTerminalRejectedStatus(String status) {
         return "REJECTED".equals(status)
                 || "CONFIRMED_REJECTED".equals(status)
@@ -1223,6 +1339,13 @@ public class WorkflowControlledActionCoordinator {
                 || "FAILED_FINAL".equals(status);
     }
 
+    /**
+     * 从外部调用响应的提取字段或原始响应体中提取外部回执号。
+     *
+     * @param extracted 已提取字段映射
+     * @param rawBody   原始响应体 JSON
+     * @return 外部回执号（未找到返回空字符串）
+     */
     private String extractReceiptId(Map<String, Object> extracted, String rawBody) {
         for (String key : List.of("receiptId", "externalReceiptId", "orderChangeId", "txId", "id")) {
             Object val = extracted.get(key);
@@ -1242,6 +1365,12 @@ public class WorkflowControlledActionCoordinator {
         return "";
     }
 
+    /**
+     * 将 JSON 字符串安全解析为键值映射，解析失败时返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 键值映射
+     */
     private Map<String, Object> parseJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return Map.of();
@@ -1254,6 +1383,12 @@ public class WorkflowControlledActionCoordinator {
         }
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串，失败时回退为 {@code "{}"}。
+     *
+     * @param obj 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object obj) {
         try {
             return objectMapper.writeValueAsString(obj);
@@ -1262,6 +1397,13 @@ public class WorkflowControlledActionCoordinator {
         }
     }
 
+    /**
+     * 在独立新事务（REQUIRES_NEW）中执行回调逻辑；未装配事务管理器时直接执行。
+     *
+     * @param action 待执行的事务逻辑
+     * @param <T>    返回值类型
+     * @return 执行结果
+     */
     private <T> T runInNewTx(Supplier<T> action) {
         if (requiresNewTxTemplate == null) {
             return action.get();
@@ -1269,6 +1411,12 @@ public class WorkflowControlledActionCoordinator {
         return requiresNewTxTemplate.execute(status -> action.get());
     }
 
+    /**
+     * 空值安全转换，返回非空字符串。
+     *
+     * @param s 原始字符串
+     * @return 非空字符串
+     */
     private String safeStr(String s) {
         return s != null ? s : "";
     }

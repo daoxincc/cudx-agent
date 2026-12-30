@@ -165,11 +165,12 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
      * @return 用户上下文对象
      */
     private UserContext parseUserContext(HttpServletRequest request) {
+        // 校验网关/内部服务透传的身份头 HMAC 签名与时间窗，防绕过网关伪造身份
         if (internalAuthSigner != null
                 && internalAuthSigner.isEnabled()
                 && internalAuthSigner.hasAnyIdentityHeader(request::getHeader)) {
             if (!internalAuthSigner.verify(request::getHeader)) {
-                log.warn("Rejected forged or expired internal identity headers: method={}, uri={}, remoteAddr={}",
+                log.warn("拒绝伪造或已过期的内部身份请求头：method={}，uri={}，remoteAddr={}",
                         request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
                 return new UserContext(null, null, null, Set.of(), Set.of(), false,
                         null, null, DataScopeType.SELF, Set.of());
@@ -192,6 +193,7 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
                 : DataScopeType.fromString(rawDataScope);
         Set<String> allowedOrgIds = splitHeader(request.getHeader(AuthHeaderConstants.HEADER_ALLOWED_ORG_IDS), false);
         String allowedOrgRef = trimToNull(request.getHeader(AuthHeaderConstants.HEADER_ALLOWED_ORG_REF));
+        // 大组织集合外置引用按需展开：当请求头未内联组织列表但携带引用键时回源解析
         if (allowedOrgIds.isEmpty() && allowedOrgRef != null && allowedOrgRefResolver != null) {
             Set<String> expanded = allowedOrgRefResolver.resolve(tenantId, allowedOrgRef);
             if (expanded != null && !expanded.isEmpty()) {
@@ -203,6 +205,12 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
                 activeOrgId, activeOrgCode, dataScope, allowedOrgIds, allowedOrgRef);
     }
 
+    /**
+     * 去除字符串首尾空白，为空或全空白时返回 {@code null}。
+     *
+     * @param value 原始字符串
+     * @return 去空白后的字符串或 {@code null}
+     */
     private String trimToNull(String value) {
         if (value == null || value.isBlank()) {
             return null;

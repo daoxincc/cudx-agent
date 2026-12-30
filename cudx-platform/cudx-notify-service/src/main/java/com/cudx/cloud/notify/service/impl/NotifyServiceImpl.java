@@ -109,7 +109,7 @@ public class NotifyServiceImpl implements NotifyService {
         if (normalizedBizEventId != null) {
             NotifyMessageEntity existing = findByBizEventId(tenantId, normalizedBizEventId);
             if (existing != null) {
-                log.debug("Skip duplicate notice by bizEventId={}", normalizedBizEventId);
+                log.debug("按 bizEventId={} 命中已存在站内信，跳过重复投递", normalizedBizEventId);
                 return existing.getId();
             }
         }
@@ -138,7 +138,7 @@ public class NotifyServiceImpl implements NotifyService {
             if (inserted == 0) {
                 NotifyMessageEntity existing = findByBizEventId(tenantId, normalizedBizEventId);
                 if (existing != null) {
-                    log.debug("Concurrent duplicate notice resolved idempotently via ON CONFLICT: bizEventId={}",
+                    log.debug("并发重复站内信已通过 ON CONFLICT 幂等收敛：bizEventId={}",
                             normalizedBizEventId);
                     return existing.getId();
                 }
@@ -169,6 +169,13 @@ public class NotifyServiceImpl implements NotifyService {
         return message.getId();
     }
 
+    /**
+     * 按租户与业务事件 ID 查询已存在的站内信主记录（用于幂等防重）。
+     *
+     * @param tenantId   租户标识
+     * @param bizEventId 业务事件唯一标识
+     * @return 已存在的站内信实体，不存在时返回 {@code null}
+     */
     private NotifyMessageEntity findByBizEventId(String tenantId, String bizEventId) {
         List<NotifyMessageEntity> existingList = messageMapper.selectPage(
                 new Page<>(1, 1, false),
@@ -179,6 +186,11 @@ public class NotifyServiceImpl implements NotifyService {
         return existingList.isEmpty() ? null : existingList.get(0);
     }
 
+    /**
+     * 将站内信实时推送事件延迟至数据库事务提交后分发（无事务时立即分发），避免事务回滚误推或客户端读不到数据。
+     *
+     * @param pushEvents 待分发的推送事件列表
+     */
     private void dispatchPushEventsAfterCommit(List<NoticePushEvent> pushEvents) {
         if (pushEvents == null || pushEvents.isEmpty()) {
             return;
@@ -373,7 +385,7 @@ public class NotifyServiceImpl implements NotifyService {
             String json = objectMapper.writeValueAsString(event);
             redisTemplate.convertAndSend(NotifyStreamConstants.PUSH_TOPIC, json);
         } catch (Exception ex) {
-            log.warn("Failed to publish notice push event via Redis, fallback to local SSE push: {}", ex.getMessage());
+            log.warn("通过 Redis 广播站内信推送事件失败，已降级为本机 SSE 直推：{}", ex.getMessage());
             sseHub.pushToUser(event);
         }
     }
@@ -421,7 +433,7 @@ public class NotifyServiceImpl implements NotifyService {
         try {
             return objectMapper.writeValueAsString(extra);
         } catch (Exception ex) {
-            log.warn("Failed to serialize notice extra metadata: {}", ex.getMessage());
+            log.warn("序列化站内信扩展元数据失败：{}", ex.getMessage());
             return "{}";
         }
     }
@@ -439,7 +451,7 @@ public class NotifyServiceImpl implements NotifyService {
         try {
             return objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to deserialize notice extra metadata: {}", ex.getMessage(), ex);
+            log.warn("反序列化站内信扩展元数据失败：{}", ex.getMessage(), ex);
             return Collections.emptyMap();
         }
     }

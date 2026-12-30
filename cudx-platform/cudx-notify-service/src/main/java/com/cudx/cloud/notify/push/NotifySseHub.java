@@ -56,13 +56,15 @@ public class NotifySseHub {
         String key = buildKey(tenantId, userId);
         SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT_MS);
 
+        // 注册完成/超时/错误三重清理回调，防止失效连接长期滞留内存
         emitter.onCompletion(() -> removeEmitter(key, emitter));
         emitter.onTimeout(() -> closeAndRemove(key, emitter));
         emitter.onError(ex -> {
-            log.debug("SSE emitter error for key={}: {}", key, ex.getMessage());
+            log.debug("SSE 连接发生错误，key={}：{}", key, ex.getMessage());
             closeAndRemove(key, emitter);
         });
 
+        // 限制单用户并发连接数，超限时按 FIFO 驱逐最早建立的旧连接
         List<SseEmitter> evicted = new ArrayList<>();
         userEmitters.compute(key, (k, existing) -> {
             Deque<SseEmitter> queue = (existing != null) ? existing : new ConcurrentLinkedDeque<>();
@@ -85,7 +87,7 @@ public class NotifySseHub {
                     .name("connected")
                     .data(Map.of("unreadCount", unreadCount)));
         } catch (Exception ex) {
-            log.debug("Failed to send initial SSE connected event for key={}: {}", key, ex.getMessage());
+            log.debug("发送 SSE 初始连接事件失败，key={}：{}", key, ex.getMessage());
             closeAndRemove(key, emitter);
         }
         return emitter;
@@ -111,7 +113,7 @@ public class NotifySseHub {
                         .name("notice")
                         .data(event));
             } catch (Exception ex) {
-                log.debug("Failed to push SSE notice to key={}, closing emitter: {}", key, ex.getMessage());
+                log.debug("向 key={} 推送 SSE 站内信失败，关闭连接：{}", key, ex.getMessage());
                 closeAndRemove(key, emitter);
             }
         }
@@ -129,13 +131,13 @@ public class NotifySseHub {
                     try {
                         emitter.send(SseEmitter.event().comment("ping"));
                     } catch (Exception ex) {
-                        log.debug("SSE heartbeat failed for key={}, closing emitter: {}", key, ex.getMessage());
+                        log.debug("向 key={} 发送 SSE 心跳失败，关闭连接：{}", key, ex.getMessage());
                         closeAndRemove(key, emitter);
                     }
                 }
             }
         } catch (Exception ex) {
-            log.warn("Unexpected error during SSE heartbeat sweep: {}", ex.getMessage(), ex);
+            log.warn("执行 SSE 心跳巡检时发生未预期异常：{}", ex.getMessage(), ex);
         }
     }
 
@@ -172,7 +174,7 @@ public class NotifySseHub {
         try {
             emitter.complete();
         } catch (Exception ex) {
-            log.debug("Failed to complete SSE emitter quietly: {}", ex.getMessage());
+            log.debug("静默关闭 SSE 连接失败：{}", ex.getMessage());
         }
     }
 

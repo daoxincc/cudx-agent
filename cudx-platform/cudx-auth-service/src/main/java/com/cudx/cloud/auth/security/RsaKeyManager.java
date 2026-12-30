@@ -53,14 +53,15 @@ public class RsaKeyManager {
             String cached = redisTemplate.opsForValue().get(OAuth2SessionConstants.REDIS_RSA_JWK_KEY);
             if (cached != null && !cached.isBlank()) {
                 RSAKey parsed = RSAKey.parse(cached);
-                log.info("Loaded OAuth2 RS256 JWK from Redis, kid={}", parsed.getKeyID());
+                log.info("已从 Redis 加载 OAuth2 RS256 JWK 密钥: kid={}", parsed.getKeyID());
                 return parsed;
             }
+            // 多实例并发启动时通过 SETNX 抢占写入共享密钥，未抢到者回读集群已有密钥保证 kid 一致
             RSAKey generated = generateRsaKey();
             Boolean acquired = redisTemplate.opsForValue()
                     .setIfAbsent(OAuth2SessionConstants.REDIS_RSA_JWK_KEY, generated.toJSONString());
             if (Boolean.TRUE.equals(acquired)) {
-                log.info("Generated and persisted new OAuth2 RS256 JWK to Redis, kid={}", generated.getKeyID());
+                log.info("已生成并持久化新的 OAuth2 RS256 JWK 密钥至 Redis: kid={}", generated.getKeyID());
                 return generated;
             }
             String existing = redisTemplate.opsForValue().get(OAuth2SessionConstants.REDIS_RSA_JWK_KEY);
@@ -69,7 +70,7 @@ public class RsaKeyManager {
             }
             return generated;
         } catch (Exception ex) {
-            log.warn("Failed to load/persist OAuth2 RS256 JWK in Redis, falling back to in-memory key: {}", ex.getMessage());
+            log.warn("从 Redis 加载或持久化 OAuth2 RS256 JWK 密钥失败，已降级为内存密钥: reason={}", ex.getMessage());
             return generateRsaKey();
         }
     }

@@ -113,7 +113,7 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
             );
         } catch (Exception ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
-            log.warn("SOAP call failed for endpoint {}: {}", endpoint.getEndpointCode(), ex.getMessage());
+            log.warn("SOAP 外部接口调用失败: endpointCode={}, reason={}", endpoint.getEndpointCode(), ex.getMessage());
             return new ProtocolExecutionResult(
                     false, 0, requestUrl, "POST", headers, renderedXml,
                     "", Map.of(), "外部 SOAP 接口调用超时或网络不可达", durationMs
@@ -133,6 +133,12 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
     ) {
     }
 
+    /**
+     * 解析 SOAP XML 响应报文，自动识别 HTTP 异常与 SOAP Fault 并按 XPath 或 Body 结构提取业务数据。
+     *
+     * @param ctx SOAP 响应解析上下文
+     * @return 标准化协议执行结果
+     */
     private ProtocolExecutionResult parseSoapResponse(SoapResponseContext ctx) {
         int statusCode = ctx.statusCode();
         String requestUrl = ctx.requestUrl();
@@ -165,7 +171,7 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
                     responseXml, extracted, "", durationMs
             );
         } catch (Exception ex) {
-            log.warn("Failed to parse SOAP XML response: {}", ex.getMessage());
+            log.warn("解析 SOAP XML 响应失败: reason={}", ex.getMessage());
             return new ProtocolExecutionResult(
                     true, statusCode, requestUrl, "POST", headers, requestXml,
                     responseXml, Map.of("rawXml", responseXml), "", durationMs
@@ -173,6 +179,14 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         }
     }
 
+    /**
+     * 安全拼接 SOAP 目标地址，校验相对路径防主机覆盖与路径穿越，并确保最终主机与基础地址同源。
+     *
+     * @param baseUrl      外部系统基础地址
+     * @param pathTemplate 接口路径模板
+     * @param params       调用参数 Map
+     * @return 校验通过的完整请求 URL
+     */
     private String buildSafeSoapUrl(String baseUrl, String pathTemplate, Map<String, Object> params) {
         String cleanBase = baseUrl != null ? baseUrl.trim() : "";
         String renderedPath = TemplateRenderUtil.render(pathTemplate, params).trim();
@@ -190,6 +204,14 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         return fullUrl;
     }
 
+    /**
+     * 构建 SOAP 1.1 / 1.2 请求头并合并模板头、附加头与系统鉴权头（禁止覆盖内部身份头与鉴权头）。
+     *
+     * @param ctx      协议执行上下文
+     * @param protocol 实际使用的 SOAP 协议版本
+     * @param params   调用参数 Map
+     * @return 最终出站请求头 Map
+     */
     private Map<String, String> buildSoapHeaders(
             ProtocolExecutionContext ctx,
             IntegrationProtocol protocol,
@@ -234,7 +256,15 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         return headers;
     }
 
+    /**
+     * 以防 XXE 注入的安全模式解析 XML 文本为 DOM 文档对象。
+     *
+     * @param xml 原始 XML 文本
+     * @return 解析后的 DOM 文档
+     * @throws Exception XML 解析异常
+     */
     private Document parseXmlSafely(String xml) throws Exception {
+        // 严格禁用 DOCTYPE 声明与外部实体加载，防止 XXE 注入与 SSRF
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -246,6 +276,12 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
     }
 
+    /**
+     * 尝试从异常响应 XML 文本中提取 SOAP Fault 错误描述。
+     *
+     * @param xml 原始错误响应 XML
+     * @return Fault 描述文本，解析失败或不存在时返回空串
+     */
     private String extractFaultString(String xml) {
         if (xml == null || xml.isBlank()) {
             return "";
@@ -253,11 +289,17 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         try {
             return findFaultInDocument(parseXmlSafely(xml));
         } catch (Exception ex) {
-            log.debug("Failed to parse SOAP fault XML: {}", ex.getMessage());
+            log.debug("解析 SOAP Fault XML 失败: reason={}", ex.getMessage());
             return "";
         }
     }
 
+    /**
+     * 在已解析的 SOAP DOM 文档中查找 Fault 节点并提取 SOAP 1.1 {@code faultstring} 或 SOAP 1.2 {@code Text}。
+     *
+     * @param doc SOAP 响应 DOM 文档
+     * @return Fault 描述文本，未包含 Fault 时返回空串
+     */
     private String findFaultInDocument(Document doc) {
         NodeList faults = doc.getElementsByTagNameNS("*", "Fault");
         if (faults.getLength() == 0) {
@@ -275,6 +317,13 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         return faultEl.getTextContent().trim();
     }
 
+    /**
+     * 从 SOAP DOM 文档中提取业务字段（优先按 XPath 规则求值，未配置规则时递归展开 SOAP Body 子节点）。
+     *
+     * @param doc              SOAP 响应 DOM 文档
+     * @param extractRulesJson XPath 提取规则 JSON
+     * @return 提取后的业务字段 Map
+     */
     private Map<String, Object> extractXmlFields(Document doc, String extractRulesJson) {
         Map<String, String> rules = parseStringMap(extractRulesJson);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -285,7 +334,7 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
                     String val = (String) xpath.evaluate(entry.getValue(), doc, XPathConstants.STRING);
                     result.put(entry.getKey(), val != null ? val.trim() : "");
                 } catch (Exception ex) {
-                    log.warn("Failed to evaluate XPath '{}': {}", entry.getValue(), ex.getMessage());
+                    log.warn("执行 SOAP XPath 表达式失败: xpath='{}', reason={}", entry.getValue(), ex.getMessage());
                     result.put(entry.getKey(), null);
                 }
             }
@@ -305,6 +354,12 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         return result;
     }
 
+    /**
+     * 将 XML 元素递归转换为嵌套 Map（叶子节点直接返回去空白后的文本内容）。
+     *
+     * @param element XML 元素节点
+     * @return 嵌套 Map 或叶子节点文本
+     */
     private Object elementToObject(Element element) {
         Map<String, Object> map = new LinkedHashMap<>();
         NodeList children = element.getChildNodes();
@@ -322,10 +377,22 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         return map;
     }
 
+    /**
+     * 获取 XML 节点的本地名称（去除命名空间前缀）。
+     *
+     * @param node XML 节点
+     * @return 本地节点名称
+     */
     private String localName(Node node) {
         return node.getLocalName() != null ? node.getLocalName() : node.getNodeName();
     }
 
+    /**
+     * 将 JSON 对象文本反序列化为字符串键值 Map。
+     *
+     * @param json 请求头或提取规则 JSON
+     * @return 字符串键值 Map
+     */
     private Map<String, String> parseStringMap(String json) {
         if (json == null || json.isBlank() || "{}".equals(json.trim())) {
             return Map.of();
@@ -333,7 +400,7 @@ public class SoapProtocolAdapter implements ProtocolAdapter {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, String>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse SOAP headers/extract JSON: {}", ex.getMessage());
+            log.warn("解析 SOAP 请求头或提取规则 JSON 失败: reason={}", ex.getMessage());
             return Map.of();
         }
     }

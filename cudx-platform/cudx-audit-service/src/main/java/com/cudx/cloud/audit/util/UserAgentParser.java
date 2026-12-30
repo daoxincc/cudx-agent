@@ -35,6 +35,12 @@ public final class UserAgentParser {
         return new ClientInfo(resolveBrowser(ua), resolveOs(ua));
     }
 
+    /**
+     * 根据小写化的 User-Agent 文本识别客户端浏览器类型。
+     *
+     * @param ua 小写化的 User-Agent 文本
+     * @return 浏览器名称
+     */
     private static String resolveBrowser(String ua) {
         if (ua.contains("edg/") || ua.contains("edge/")) {
             return "Edge";
@@ -69,6 +75,12 @@ public final class UserAgentParser {
         return "其他";
     }
 
+    /**
+     * 根据小写化的 User-Agent 文本识别客户端操作系统类型。
+     *
+     * @param ua 小写化的 User-Agent 文本
+     * @return 操作系统名称
+     */
     private static String resolveOs(String ua) {
         if (ua.contains("windows nt 10") || ua.contains("windows nt 11")) {
             return "Windows";

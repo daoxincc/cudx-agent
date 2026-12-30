@@ -184,6 +184,7 @@ public class AuthorizationServerConfig {
                 List<String> allowedOrgs = user.getAllowedOrgIds() != null ? user.getAllowedOrgIds() : List.of();
                 String allowedOrgIdsClaim;
                 String allowedOrgRefClaim;
+                // 当允许访问组织数超过 JWT 内联上限时，改用内容寻址引用并写入 Redis，避免请求头过长触发 HTTP 431
                 if (allowedOrgs.size() > AuthHeaderConstants.MAX_INLINE_ALLOWED_ORG_IDS) {
                     allowedOrgIdsClaim = "";
                     allowedOrgRefClaim = storeLargeOrgSetFallback(
@@ -246,7 +247,7 @@ public class AuthorizationServerConfig {
             try {
                 redisTemplate.opsForValue().set(key, String.join(",", normalized), AuthScopeCacheConstants.ORG_SET_TTL);
             } catch (Exception ex) {
-                log.warn("Failed to backfill large allowed org set in Redis during token issue (key={}): {}",
+                log.warn("签发令牌时兜底回写大组织集合至缓存失败: key={}, reason={}",
                         key, ex.getMessage());
             }
         }

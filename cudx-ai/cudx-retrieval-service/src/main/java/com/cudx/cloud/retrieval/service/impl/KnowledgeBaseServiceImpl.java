@@ -620,7 +620,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .set(DocumentFileEntity::getParseStatus, DocumentParseStatus.PARSING.name())
                 .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
         if (parsingUpdated == 0) {
-            log.info("Skip parsing because document was already deleted: docId={}", p.docId());
+            log.info("文档已被删除，跳过解析任务: docId={}", p.docId());
             return Map.of("id", p.docId(), "parseStatus", DocumentParseStatus.DELETED.name(), "chunkCount", 0, "embeddedCount", 0);
         }
         try {
@@ -636,7 +636,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 result = transactionTemplate.execute(status -> {
                     docMapper.lockDocExclusive(p.docId());
                     if (docMapper.selectById(p.docId()) == null) {
-                        log.info("Abort chunk persistence because document was deleted during parsing: docId={}", p.docId());
+                        log.info("解析期间文档已被删除，中止切片落库: docId={}", p.docId());
                         return null;
                     }
                     IngestionPipeline.IngestResult persisted = ingestionPipeline.persist(prepared);
@@ -687,6 +687,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
     }
 
+    /**
+     * 将文档状态更新为 READY，并回填切片总数与向量化告警信息。
+     *
+     * @param p      文档解析与建索上下文
+     * @param result 摄取执行统计结果
+     */
     private void markDocumentReady(ParseIndexContext p, IngestionPipeline.IngestResult result) {
         String embeddingWarning = resolveEmbeddingWarning(result);
         docMapper.update(new LambdaUpdateWrapper<DocumentFileEntity>()
@@ -697,6 +703,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
+    /**
+     * 根据摄取结果生成向量化降级告警文案（切片存在但无一生成向量时提示检查向量模型配置）。
+     *
+     * @param result 摄取执行统计结果
+     * @return 告警文案，无异常时返回 {@code null}
+     */
     private String resolveEmbeddingWarning(IngestionPipeline.IngestResult result) {
         return (result.chunkCount() > 0 && result.embeddedCount() == 0)
                 ? "已完成关键词索引，但语义向量暂未生成，请检查默认向量模型配置"

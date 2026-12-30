@@ -79,6 +79,11 @@ public class CachingAllowedOrgRefResolver implements AllowedOrgRefResolver {
         return immutable;
     }
 
+    /**
+     * 当本地缓存达到容量上限时，优先驱逐已过期条目；若仍满载则清空缓存以防止内存无界增长。
+     *
+     * @param now 当前时间戳
+     */
     private void evictIfNeeded(Instant now) {
         if (cache.size() < maxEntries) {
             return;

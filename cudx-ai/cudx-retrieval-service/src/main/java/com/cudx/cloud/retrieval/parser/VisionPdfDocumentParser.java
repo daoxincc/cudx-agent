@@ -156,7 +156,7 @@ public class VisionPdfDocumentParser implements DocumentParser {
         metadata.put("visionPages", visionPages);
         metadata.put("visionFallbackPages", visionFallbackPages);
 
-        log.info("VisionPdfDocumentParser finished: file='{}', mode={}, pages={}, visionPages={}, fallbackPages={}, localTables={}",
+        log.info("视觉增强 PDF 解析完成: file='{}', mode={}, pages={}, visionPages={}, fallbackPages={}, localTables={}",
                 input.fileName(), mode.name(), totalPages, visionPages, visionFallbackPages, localTablesExtracted);
         return new ParsedDocument(input.fileName(), input.fileType(), code(), totalPages, metadata, blocks);
     }
@@ -329,6 +329,12 @@ public class VisionPdfDocumentParser implements DocumentParser {
             List<DocumentBlock> out
     ) {}
 
+    /**
+     * 将当前页面段落缓冲区冲刷为段落文档块并追加至解析状态。
+     *
+     * @param paraBuf 段落文本缓冲区
+     * @param state   页面解析状态上下文
+     */
     private static void flushParagraphState(StringBuilder paraBuf, PageParseState state) {
         String text = paraBuf.toString().trim();
         paraBuf.setLength(0);

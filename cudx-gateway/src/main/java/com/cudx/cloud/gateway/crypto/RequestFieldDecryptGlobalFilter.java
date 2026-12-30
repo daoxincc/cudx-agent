@@ -228,6 +228,12 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
         };
     }
 
+    /**
+     * 移除请求头中的传输加密元数据，避免下游微服务重复感知或误处理。
+     *
+     * @param request 原始入站请求
+     * @return 剥离加密头后的新请求
+     */
     private ServerHttpRequest stripCryptoHeaders(ServerHttpRequest request) {
         return request.mutate()
                 .headers(headers -> {
@@ -238,6 +244,12 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
                 .build();
     }
 
+    /**
+     * 解析逗号分隔的加密字段路径请求头并去重。
+     *
+     * @param headerValue 请求头原始值
+     * @return 去重后的字段路径列表
+     */
     private List<String> parseFieldPaths(String headerValue) {
         return Arrays.stream(headerValue.split(","))
                 .map(String::trim)
@@ -246,6 +258,12 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
                 .toList();
     }
 
+    /**
+     * 写出字段解密失败错误响应并附加密钥失效响应头，提示前端刷新公钥后重试。
+     *
+     * @param exchange 当前请求交换上下文
+     * @return 异步写出完成信号
+     */
     private Mono<Void> writeDecryptError(ServerWebExchange exchange) {
         exchange.getResponse().getHeaders().set(CryptoHeaderConstants.HEADER_CRYPTO_KEY_INVALID, "true");
         return GatewayErrorResponseHelper.writeError(
@@ -253,6 +271,13 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
                 exchange, CommonErrorCode.GATEWAY_DECRYPT_FAILED, messageSource, objectMapper);
     }
 
+    /**
+     * 临时注入当前请求 TraceId 至 MDC 后输出警告日志，并在结束后清理 MDC。
+     *
+     * @param exchange 当前请求交换上下文
+     * @param format   日志模板
+     * @param args     日志参数
+     */
     private void logWarnWithTrace(ServerWebExchange exchange, String format, Object... args) {
         String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
         if (traceId != null && !traceId.isBlank()) {

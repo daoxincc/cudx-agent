@@ -213,6 +213,12 @@ public class JobExecutionEngine {
         return runningByLogId.containsKey(logId);
     }
 
+    /**
+     * 以有界滑动窗口记录已受理的 {@code logId}，防止重复投递触发并发重入。
+     *
+     * @param logId 调度日志 ID
+     * @return 首次受理返回 {@code true}，重复受理返回 {@code false}
+     */
     private boolean markLogIdAccepted(UUID logId) {
         if (!recentAcceptedLogIds.add(logId)) {
             return false;
@@ -227,6 +233,12 @@ public class JobExecutionEngine {
         return true;
     }
 
+    /**
+     * 取消指定运行任务（未启动前直接清理占位并上报终态，运行中则置取消标志并中断执行线程）。
+     *
+     * @param task   目标任务实例
+     * @param reason 取消原因
+     */
     private void cancelTask(RunningTask task, String reason) {
         if (task.tryCancelBeforeStart(reason)) {
             // 任务体尚未开始，executeTask 的 finally 不会运行，必须在此立即清理两处占位并仅上报一次终态
@@ -239,17 +251,36 @@ public class JobExecutionEngine {
         task.cancelRunning(reason);
     }
 
+    /**
+     * 从运行中日志表与活跃任务表中精确移除当前任务占位。
+     *
+     * @param task 目标任务实例
+     */
     private void cleanupTaskHolders(RunningTask task) {
         runningByLogId.remove(task.logId, task);
         activeByJobId.remove(task.jobId, task);
     }
 
+    /**
+     * 确保同一任务实例仅向调度中心上报一次终态回调。
+     *
+     * @param task     目标任务实例
+     * @param callback 终态回调请求
+     */
     private void reportTerminalOnce(RunningTask task, JobCallbackRequest callback) {
         if (task.claimTerminalReport()) {
             reportQuietly(callback);
         }
     }
 
+    /**
+     * 在虚拟线程中执行定时任务处理器，负责串行锁控制、超时监控、状态回调与资源清理。
+     *
+     * @param request       任务执行请求
+     * @param handler       已注册处理器
+     * @param task          运行态任务句柄
+     * @param blockStrategy 阻塞处理策略
+     */
     private void executeTask(
             JobExecuteRequest request,
             JobHandlerRegistry.RegisteredJobHandler handler,
@@ -313,7 +344,7 @@ public class JobExecutionEngine {
                 reportTerminalOnce(task, new JobCallbackRequest(
                         request.logId(), JobHandleStatus.KILLED, buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));
             } else {
-                log.error("Job handler '{}' execution failed (logId={}): {}",
+                log.error("定时任务处理器 '{}' 执行失败（logId={}）：{}",
                         request.handlerName(), request.logId(), ex.getMessage(), ex);
                 String errText = formatStackTrace(ex);
                 reportTerminalOnce(task, new JobCallbackRequest(
@@ -332,6 +363,13 @@ public class JobExecutionEngine {
         }
     }
 
+    /**
+     * 合并执行摘要与任务上下文采集的业务日志，按最大长度截断后用于终态回调。
+     *
+     * @param task    目标任务实例
+     * @param summary 执行结果摘要或异常说明
+     * @return 合并并长度受控的最终回调消息
+     */
     private String buildFinalMessage(RunningTask task, String summary) {
         String logs = task.context.getLogContent();
         StringBuilder sb = new StringBuilder();
@@ -351,6 +389,12 @@ public class JobExecutionEngine {
         return combined;
     }
 
+    /**
+     * 将异常堆栈格式化为受控长度字符串（最多保留 8000 字符）。
+     *
+     * @param ex 异常对象
+     * @return 格式化后的堆栈文本
+     */
     private String formatStackTrace(Throwable ex) {
         StringWriter sw = new StringWriter();
         ex.printStackTrace(new PrintWriter(sw));
@@ -358,11 +402,16 @@ public class JobExecutionEngine {
         return full.length() > 8000 ? full.substring(0, 8000) + "\n... [堆栈已截断]" : full;
     }
 
+    /**
+     * 静默上报任务状态回调，异常时仅记录错误日志不中断任务收尾流程。
+     *
+     * @param callback 回调请求体
+     */
     private void reportQuietly(JobCallbackRequest callback) {
         try {
             callbackSink.report(callback);
         } catch (Exception ex) {
-            log.error("Failed to report job callback (logId={}, status={}): {}",
+            log.error("上报定时任务回调失败（logId={}，status={}）：{}",
                     callback.logId(), callback.handleStatus(), ex.getMessage());
         }
     }
@@ -391,12 +440,24 @@ public class JobExecutionEngine {
         private volatile boolean timedOut;
         private volatile String cancelReason;
 
+        /**
+         * 构造运行态任务句柄。
+         *
+         * @param jobId   任务配置 ID
+         * @param logId   本次调度日志 ID
+         * @param context 任务执行上下文
+         */
         private RunningTask(UUID jobId, UUID logId, JobContext context) {
             this.jobId = jobId;
             this.logId = logId;
             this.context = context;
         }
 
+        /**
+         * 绑定异步执行句柄，若在绑定前已被标记取消或超时则立即中断。
+         *
+         * @param future 提交执行器返回的 Future
+         */
         private void bindFuture(Future<?> future) {
             this.future = future;
             // 若在 bindFuture 前已被取消或超时，立即取消已绑定的 Future
@@ -405,10 +466,21 @@ public class JobExecutionEngine {
             }
         }
 
+        /**
+         * 原子尝试将任务状态从待执行切换为运行中。
+         *
+         * @return 切换成功返回 {@code true}
+         */
         private boolean tryStart() {
             return state.compareAndSet(STATE_PENDING, STATE_RUNNING);
         }
 
+        /**
+         * 原子尝试在任务正式启动前将其取消，避免已取消任务继续进入执行体。
+         *
+         * @param reason 取消原因
+         * @return 启动前取消成功返回 {@code true}
+         */
         private boolean tryCancelBeforeStart(String reason) {
             if (!state.compareAndSet(STATE_PENDING, STATE_CANCELLED_BEFORE_START)) {
                 return false;
@@ -423,6 +495,11 @@ public class JobExecutionEngine {
             return true;
         }
 
+        /**
+         * 取消已在运行中的任务并向工作线程发送中断信号。
+         *
+         * @param reason 取消原因
+         */
         private void cancelRunning(String reason) {
             this.cancelled = true;
             this.cancelReason = reason;
@@ -433,6 +510,11 @@ public class JobExecutionEngine {
             }
         }
 
+        /**
+         * 标记任务已超时并中断运行中的执行线程。
+         *
+         * @param reason 超时原因
+         */
         private void timeout(String reason) {
             if (isDone()) {
                 return;
@@ -446,15 +528,28 @@ public class JobExecutionEngine {
             }
         }
 
+        /**
+         * 将任务状态标记为已完成。
+         */
         private void markFinished() {
             state.set(STATE_FINISHED);
         }
 
+        /**
+         * 判断任务是否已到达已完成或启动前取消的终态。
+         *
+         * @return 已结束返回 {@code true}
+         */
         private boolean isDone() {
             int cur = state.get();
             return cur == STATE_FINISHED || cur == STATE_CANCELLED_BEFORE_START;
         }
 
+        /**
+         * 原子抢占终态回调上报权，确保同一任务最多回调一次终态。
+         *
+         * @return 首次抢占成功返回 {@code true}
+         */
         private boolean claimTerminalReport() {
             return terminalReported.compareAndSet(false, true);
         }

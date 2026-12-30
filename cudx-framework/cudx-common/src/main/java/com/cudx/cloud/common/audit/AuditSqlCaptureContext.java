@@ -20,6 +20,7 @@ public final class AuditSqlCaptureContext {
 
     private static final ThreadLocal<Deque<CaptureSession>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
 
+    /** 私有构造器，禁止外部实例化 */
     private AuditSqlCaptureContext() {
     }
 

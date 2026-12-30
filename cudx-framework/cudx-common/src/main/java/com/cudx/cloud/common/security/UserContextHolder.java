@@ -30,6 +30,7 @@ public final class UserContextHolder {
     private static final ThreadLocal<UserContext> HOLDER = new ThreadLocal<>();
     private static final ContextSnapshotFactory SNAPSHOT_FACTORY = ContextSnapshotFactory.builder().build();
 
+    /** 私有构造器，禁止外部实例化 */
     private UserContextHolder() {
     }
 
@@ -133,6 +134,7 @@ public final class UserContextHolder {
      * @return 已绑定上下文传播能力的供应器
      */
     public static <T> Supplier<T> wrapSupplier(Supplier<T> supplier) {
+        // 在提交线程捕获 Micrometer 上下文快照，工作线程执行前自动恢复并在退出作用域时清理还原
         ContextSnapshot snapshot = SNAPSHOT_FACTORY.captureAll();
         return () -> {
             try (ContextSnapshot.Scope ignored = snapshot.setThreadLocals()) {
@@ -160,6 +162,7 @@ public final class UserContextHolder {
      * @return 动作返回值
      */
     public static <T> T runWith(UserContext context, Supplier<T> action) {
+        // 保存原线程上下文以便在 finally 中精确恢复，防止线程池复用导致的身份串号
         UserContext previous = HOLDER.get();
         if (context != null) {
             HOLDER.set(context);

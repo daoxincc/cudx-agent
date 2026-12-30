@@ -277,7 +277,7 @@ public class IntegrationServiceImpl implements IntegrationService {
             result.put("durationMs", System.currentTimeMillis() - startMs);
             return result;
         } catch (Exception ex) {
-            log.warn("Test system connection failed for {}: {}", system.getSystemCode(), ex.getMessage());
+            log.warn("外部系统连接测试失败: systemCode={}, reason={}", system.getSystemCode(), ex.getMessage());
             result.put("success", false);
             result.put("message", "连接测试失败：目标地址不可达或响应超时");
             result.put("durationMs", System.currentTimeMillis() - startMs);
@@ -532,6 +532,15 @@ public class IntegrationServiceImpl implements IntegrationService {
         return invoke(retryReq, operatorName(user));
     }
 
+    /**
+     * 统一执行外部协议调用并落库脱敏后的调用日志（包含受控写校验、熔断守卫、鉴权解析与协议分发）。
+     *
+     * @param system   外部系统实体
+     * @param endpoint 外部接口实体
+     * @param request  外部接口调用请求
+     * @param operator 操作人标识
+     * @return 外部接口调用响应
+     */
     private IntegrationInvokeResponse executeAndLog(
             IntSystemEntity system,
             IntEndpointEntity endpoint,
@@ -571,7 +580,7 @@ public class IntegrationServiceImpl implements IntegrationService {
             );
         } catch (Exception ex) {
             guardService.recordOutcome(system.getTenantId(), system.getId(), false);
-            log.warn("Integration invoke failed before protocol call for {}: {}", endpoint.getEndpointCode(), ex.getMessage());
+            log.warn("协议调用前置准备失败: endpointCode={}, reason={}", endpoint.getEndpointCode(), ex.getMessage());
             execResult = new ProtocolExecutionResult(
                     false, 0, system.getBaseUrl(), endpoint.getHttpMethod(),
                     Map.of(), "", "", Map.of(),
@@ -585,6 +594,7 @@ public class IntegrationServiceImpl implements IntegrationService {
                 : (system.getOrgId() != null ? system.getOrgId()
                 : (currentUser != null ? currentUser.activeOrgUuid() : null));
 
+        // 落库前对 URL 敏感查询参数、请求头、请求体、响应体及提取结果统一执行脱敏与长度截断
         String maskedUrl = cryptoService.maskUrlQueryParams(execResult.requestUrl(), authQueryKeys);
         String sanitizedRequestBody = sanitizeJsonOrTruncate(execResult.requestBody(), 20000);
         String sanitizedResponseBody = sanitizeJsonOrTruncate(execResult.responseBody(), 30000);
@@ -643,6 +653,12 @@ public class IntegrationServiceImpl implements IntegrationService {
         );
     }
 
+    /**
+     * 将接口保存请求中的协议、模板与安全配置字段填充至接口实体。
+     *
+     * @param entity 待更新的接口实体
+     * @param req    接口保存请求参数
+     */
     private void applyEndpointFields(IntEndpointEntity entity, IntegrationEndpointSaveRequest req) {
         IntegrationProtocol protocol = IntegrationProtocol.parseOrDefault(req.protocol());
         entity.setSystemId(req.systemId());
@@ -746,6 +762,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         return sanitized;
     }
 
+    /**
+     * 忽略大小写从请求头 Map 中查找首个非空的目标请求头值。
+     *
+     * @param headers   请求头 Map
+     * @param targetKey 目标请求头名
+     * @return 匹配的非空值，未找到返回 {@code null}
+     */
     private String findHeaderIgnoreCase(Map<String, String> headers, String targetKey) {
         if (headers == null || headers.isEmpty()) {
             return null;
@@ -759,6 +782,11 @@ public class IntegrationServiceImpl implements IntegrationService {
         return null;
     }
 
+    /**
+     * 校验外部系统保存请求的必填字段与出站地址（含 OAuth2 tokenUrl）合法性。
+     *
+     * @param req 外部系统保存请求
+     */
     private void validateSystemRequest(IntegrationSystemSaveRequest req) {
         if (req == null || req.systemCode() == null || req.systemCode().isBlank()) {
             // 外部系统编码不能为空
@@ -777,7 +805,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
     }
 
+    /**
+     * 根据安全模式执行出站 URL SSRF 校验（严格公网模式或受控内网端点模式）。
+     *
+     * @param url 待校验的目标 URL
+     */
     private void validateOutboundUrl(String url) {
+        // 按配置区分严格公网校验（禁止私网/回环）与受控端点校验
         if (securityProperties.isStrictExternalOnly()) {
             UrlSafetyValidator.validateExternalUrl(url);
         } else {
@@ -785,6 +819,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
     }
 
+    /**
+     * 将超时毫秒数钳制在系统允许的安全区间内，空值或非正数时使用兜底值。
+     *
+     * @param rawTimeoutMs 原始超时毫秒数
+     * @param fallback     默认值
+     * @return 安全范围内的超时毫秒数
+     */
     private int clampTimeoutMs(Integer rawTimeoutMs, int fallback) {
         if (rawTimeoutMs == null || rawTimeoutMs <= 0) {
             return fallback;
@@ -793,6 +834,14 @@ public class IntegrationServiceImpl implements IntegrationService {
         return Math.min(clamped, securityProperties.getMaxTimeoutMs());
     }
 
+    /**
+     * 判断指定组织与创建人的记录是否在当前用户的数据范围权限内可见。
+     *
+     * @param user          当前用户上下文
+     * @param recordOrgId   记录所属组织 ID
+     * @param recordCreator 记录创建人标识
+     * @return 是否有权访问
+     */
     private boolean isVisibleToUser(UserContext user, UUID recordOrgId, String recordCreator) {
         if (user == null || !user.isAuthenticated()) {
             return false;
@@ -814,6 +863,12 @@ public class IntegrationServiceImpl implements IntegrationService {
         return isCreator;
     }
 
+    /**
+     * 为外部接口列表查询追加当前用户的数据范围过滤条件（支持 ALL / ORG / SELF 权限边界）。
+     *
+     * @param user    当前用户上下文
+     * @param wrapper 接口查询条件包装器
+     */
     private void applyEndpointDataScope(UserContext user, LambdaQueryWrapper<IntEndpointEntity> wrapper) {
         if (user == null || !user.isAuthenticated()) {
             wrapper.apply("1 = 0");
@@ -846,6 +901,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         });
     }
 
+    /**
+     * 为外部接口查询追加“仅本人创建且在当前激活组织内”的 SELF 数据范围条件。
+     *
+     * @param user      当前用户上下文
+     * @param wrapper   接口查询条件包装器
+     * @param activeOrg 当前激活组织 ID
+     */
     private void applyEndpointSelfFilter(UserContext user, LambdaQueryWrapper<IntEndpointEntity> wrapper, UUID activeOrg) {
         wrapper.and(w -> w.eq(IntEndpointEntity::getCreatedBy, operatorName(user))
                 .or().eq(IntEndpointEntity::getCreatedBy, user.userId()));
@@ -854,6 +916,12 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
     }
 
+    /**
+     * 为调用日志列表查询追加当前用户的数据范围过滤条件。
+     *
+     * @param user    当前用户上下文
+     * @param wrapper 日志查询条件包装器
+     */
     private void applyLogDataScope(UserContext user, LambdaQueryWrapper<IntInvokeLogEntity> wrapper) {
         if (user == null || !user.isAuthenticated()) {
             wrapper.apply("1 = 0");
@@ -886,6 +954,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         });
     }
 
+    /**
+     * 为调用日志查询追加“仅本人创建且在当前激活组织内”的 SELF 数据范围条件。
+     *
+     * @param user      当前用户上下文
+     * @param wrapper   日志查询条件包装器
+     * @param activeOrg 当前激活组织 ID
+     */
     private void applyLogSelfFilter(UserContext user, LambdaQueryWrapper<IntInvokeLogEntity> wrapper, UUID activeOrg) {
         wrapper.and(w -> w.eq(IntInvokeLogEntity::getCreatedBy, operatorName(user))
                 .or().eq(IntInvokeLogEntity::getCreatedBy, user.userId()));
@@ -894,6 +969,11 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
     }
 
+    /**
+     * 校验外部接口保存请求的所属系统、编码与名称必填项。
+     *
+     * @param req 外部接口保存请求
+     */
     private void validateEndpointRequest(IntegrationEndpointSaveRequest req) {
         if (req == null || req.systemId() == null) {
             // 请选择所属外部系统
@@ -909,6 +989,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
     }
 
+    /**
+     * 按租户与主键查询外部系统实体，不存在时抛出业务异常。
+     *
+     * @param tenantId 租户 ID
+     * @param id       外部系统 ID
+     * @return 外部系统实体
+     */
     private IntSystemEntity requireSystem(String tenantId, UUID id) {
         IntSystemEntity entity = systemMapper.selectOne(
                 new LambdaQueryWrapper<IntSystemEntity>()
@@ -922,6 +1009,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         return entity;
     }
 
+    /**
+     * 按租户与主键查询外部接口实体，不存在时抛出业务异常。
+     *
+     * @param tenantId 租户 ID
+     * @param id       外部接口 ID
+     * @return 外部接口实体
+     */
     private IntEndpointEntity requireEndpoint(String tenantId, UUID id) {
         IntEndpointEntity entity = endpointMapper.selectOne(
                 new LambdaQueryWrapper<IntEndpointEntity>()
@@ -935,6 +1029,13 @@ public class IntegrationServiceImpl implements IntegrationService {
         return entity;
     }
 
+    /**
+     * 将外部系统实体转换为前端视图对象（解密后对敏感鉴权字段做掩码脱敏）。
+     *
+     * @param entity        外部系统实体
+     * @param endpointCount 关联接口数量
+     * @return 外部系统视图对象
+     */
     private IntegrationSystemVO toSystemVO(IntSystemEntity entity, Long endpointCount) {
         Map<String, Object> maskedAuth = cryptoService.maskConfig(
                 cryptoService.decryptConfig(entity.getAuthConfigEnc()));
@@ -958,31 +1059,58 @@ public class IntegrationServiceImpl implements IntegrationService {
         );
     }
 
+    /**
+     * 将 JSON 对象文本安全反序列化为键值 Map。
+     *
+     * @param json JSON 文本
+     * @return 键值 Map
+     */
     private Map<String, Object> readJsonMap(String json) {
         return JsonSupport.readMap(objectMapper, json);
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object value) {
         return JsonSupport.toJson(objectMapper, value);
     }
 
+    /**
+     * 对可能包含敏感字段的 JSON 报文执行递归脱敏并按最大长度截断；非标准 JSON 直接截断。
+     *
+     * @param raw    原始报文文本
+     * @param maxLen 最大保留字符数
+     * @return 脱敏截断后的安全文本
+     */
     private String sanitizeJsonOrTruncate(String raw, int maxLen) {
         if (raw == null || raw.isBlank()) {
             return "";
         }
         String trimmed = raw.trim();
+        // 仅对体量可控的标准 JSON 对象执行解析脱敏，避免超大非结构化报文触发高内存开销
         if (trimmed.startsWith("{") && trimmed.length() <= maxLen * 2) {
             try {
                 Map<String, Object> parsed = objectMapper.readValue(
                         trimmed, new TypeReference<LinkedHashMap<String, Object>>() {});
                 return truncate(writeJsonSafe(AuditSanitizer.sanitizeMap(parsed)), maxLen);
             } catch (Exception ex) {
-                log.debug("Payload is not a standard JSON object for sanitization: {}", ex.getMessage());
+                log.debug("报文非标准 JSON 对象，跳过结构化脱敏直接截断: reason={}", ex.getMessage());
             }
         }
         return truncate(raw, maxLen);
     }
 
+    /**
+     * 按最大长度截断字符串并在超长时追加截断标识。
+     *
+     * @param s      原始字符串
+     * @param maxLen 最大保留字符数
+     * @return 截断后的字符串
+     */
     private String truncate(String s, int maxLen) {
         if (s == null) {
             return "";
@@ -990,16 +1118,34 @@ public class IntegrationServiceImpl implements IntegrationService {
         return s.length() <= maxLen ? s : s.substring(0, maxLen) + "...(truncated)";
     }
 
+    /**
+     * 规范化启用/停用状态值（仅明确为 DISABLED 时返回停用，其余默认启用）。
+     *
+     * @param status 原始状态文本
+     * @return 规范化后的状态枚举名
+     */
     private String normalizeStatus(String status) {
         return IntegrationEnableStatus.DISABLED.name().equalsIgnoreCase(status)
                 ? IntegrationEnableStatus.DISABLED.name()
                 : IntegrationEnableStatus.ENABLED.name();
     }
 
+    /**
+     * 规范化租户标识，为空白时回退默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId.trim();
     }
 
+    /**
+     * 提取用于审计与数据归属的操作人名称（优先用户名，其次用户 ID，无上下文时返回 system）。
+     *
+     * @param user 用户上下文
+     * @return 操作人标识
+     */
     private String operatorName(UserContext user) {
         if (user == null) {
             return "system";

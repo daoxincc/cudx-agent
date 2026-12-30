@@ -114,6 +114,12 @@ public class ScheduleTimeCalculator {
         return result;
     }
 
+    /**
+     * 解析调度类型字符串，为空时默认为 CRON，不支持时抛出业务异常。
+     *
+     * @param raw 原始调度类型字符串
+     * @return 调度类型枚举
+     */
     private JobScheduleType parseType(String raw) {
         if (!StringUtils.hasText(raw)) {
             return JobScheduleType.CRON;
@@ -126,6 +132,12 @@ public class ScheduleTimeCalculator {
         }
     }
 
+    /**
+     * 解析一次性调度目标时间，依次兼容 ISO-8601 带偏移格式与东八区本地时间格式。
+     *
+     * @param raw 原始时间字符串
+     * @return 解析后的带偏移时间戳
+     */
     private OffsetDateTime parseOnceTime(String raw) {
         try {
             return OffsetDateTime.parse(raw);

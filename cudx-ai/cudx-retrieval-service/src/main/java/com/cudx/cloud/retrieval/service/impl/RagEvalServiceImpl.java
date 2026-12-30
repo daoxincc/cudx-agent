@@ -795,6 +795,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return persistEvalResultAtomically(ctx, entity);
     }
 
+    /**
+     * 在持有实验行排他锁的短事务内原子落库单条评测明细，防止实验已被删除或取消后残留孤立明细。
+     *
+     * @param ctx    评测运行上下文
+     * @param entity 待落库的评测明细实体
+     * @return 是否落库成功（实验已中止时返回 {@code false}）
+     */
     private boolean persistEvalResultAtomically(RunExecutionContext ctx, RagEvalResultEntity entity) {
         if (transactionTemplate != null) {
             Boolean saved = transactionTemplate.execute(status -> {
@@ -897,6 +904,11 @@ public class RagEvalServiceImpl implements RagEvalService {
         return new int[]{(int) total, (int) ood};
     }
 
+    /**
+     * 获取当前认证用户上下文，缺失租户信息时抛出业务异常。
+     *
+     * @return 当前用户上下文
+     */
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !hasText(user.tenantId())) {
@@ -906,6 +918,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return user;
     }
 
+    /**
+     * 校验目标知识库存在且当前用户具备数据范围访问权限。
+     *
+     * @param tenantId 租户 ID
+     * @param kbId     知识库 ID
+     * @return 知识库实体
+     */
     private KnowledgeBaseEntity requireKb(String tenantId, UUID kbId) {
         KnowledgeBaseEntity kb = kbMapper.selectOne(new LambdaQueryWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
@@ -918,6 +937,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return kb;
     }
 
+    /**
+     * 校验目标评测集存在且当前用户具备数据范围访问权限。
+     *
+     * @param tenantId  租户 ID
+     * @param datasetId 评测集 ID
+     * @return 评测集实体
+     */
     private RagEvalDatasetEntity requireDataset(String tenantId, UUID datasetId) {
         RagEvalDatasetEntity ds = datasetMapper.selectOne(new LambdaQueryWrapper<RagEvalDatasetEntity>()
                 .eq(RagEvalDatasetEntity::getId, datasetId)
@@ -930,6 +956,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return ds;
     }
 
+    /**
+     * 校验目标评测实验存在且当前用户具备数据范围访问权限。
+     *
+     * @param tenantId 租户 ID
+     * @param runId    评测实验 ID
+     * @return 评测实验实体
+     */
     private RagEvalRunEntity requireRun(String tenantId, UUID runId) {
         RagEvalRunEntity run = runMapper.selectOne(new LambdaQueryWrapper<RagEvalRunEntity>()
                 .eq(RagEvalRunEntity::getId, runId)
@@ -942,6 +975,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return run;
     }
 
+    /**
+     * 校验目标评测明细存在且其所属评测实验在当前用户数据范围权限内。
+     *
+     * @param tenantId 租户 ID
+     * @param resultId 评测明细 ID
+     * @return 评测明细实体
+     */
     private RagEvalResultEntity requireResult(String tenantId, UUID resultId) {
         RagEvalResultEntity result = resultMapper.selectOne(new LambdaQueryWrapper<RagEvalResultEntity>()
                 .eq(RagEvalResultEntity::getId, resultId)
@@ -956,6 +996,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return result;
     }
 
+    /**
+     * 批量加载知识库 ID 到名称的映射，用于列表视图组装。
+     *
+     * @param tenantId 租户 ID
+     * @param kbIds    知识库 ID 列表
+     * @return 知识库 ID 与名称映射
+     */
     private Map<UUID, String> loadKbNames(String tenantId, List<UUID> kbIds) {
         List<UUID> unique = kbIds.stream().filter(id -> id != null).distinct().toList();
         if (unique.isEmpty()) {
@@ -972,6 +1019,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return map;
     }
 
+    /**
+     * 批量加载评测集 ID 到名称的映射，用于实验列表视图组装。
+     *
+     * @param tenantId 租户 ID
+     * @param dsIds    评测集 ID 列表
+     * @return 评测集 ID 与名称映射
+     */
     private Map<UUID, String> loadDatasetNames(String tenantId, List<UUID> dsIds) {
         List<UUID> unique = dsIds.stream().filter(id -> id != null).distinct().toList();
         if (unique.isEmpty()) {
@@ -988,6 +1042,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         return map;
     }
 
+    /**
+     * 将评测集实体转换为前端展示视图 Map。
+     *
+     * @param d      评测集实体
+     * @param kbName 关联知识库名称
+     * @return 评测集视图 Map
+     */
     private Map<String, Object> toDatasetView(RagEvalDatasetEntity d, String kbName) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", d.getId());
@@ -1002,6 +1063,12 @@ public class RagEvalServiceImpl implements RagEvalService {
         return m;
     }
 
+    /**
+     * 将评测问句实体转换为前端展示视图 Map。
+     *
+     * @param q 评测问句实体
+     * @return 评测问句视图 Map
+     */
     private Map<String, Object> toQueryView(RagEvalQueryEntity q) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", q.getId());
@@ -1017,6 +1084,14 @@ public class RagEvalServiceImpl implements RagEvalService {
         return m;
     }
 
+    /**
+     * 将评测实验实体转换为前端展示视图 Map。
+     *
+     * @param r           评测实验实体
+     * @param datasetName 关联评测集名称
+     * @param kbName      关联知识库名称
+     * @return 评测实验视图 Map
+     */
     private Map<String, Object> toRunView(RagEvalRunEntity r, String datasetName, String kbName) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getId());
@@ -1038,6 +1113,12 @@ public class RagEvalServiceImpl implements RagEvalService {
         return m;
     }
 
+    /**
+     * 将评测明细实体转换为列表摘要视图 Map（不含大体积候选追踪详情）。
+     *
+     * @param r 评测明细实体
+     * @return 评测明细摘要视图 Map
+     */
     private Map<String, Object> toResultSummaryView(RagEvalResultEntity r) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getId());
@@ -1063,6 +1144,12 @@ public class RagEvalServiceImpl implements RagEvalService {
         return m;
     }
 
+    /**
+     * 将评测明细实体转换为完整详情视图 Map（含路由指标、标准答案追踪与 Top-N 候选追踪）。
+     *
+     * @param r 评测明细实体
+     * @return 评测明细详情视图 Map
+     */
     private Map<String, Object> toResultDetailView(RagEvalResultEntity r) {
         Map<String, Object> m = toResultSummaryView(r);
         m.put("routeMetrics", parseJsonMap(r.getRouteMetrics()));
@@ -1071,6 +1158,12 @@ public class RagEvalServiceImpl implements RagEvalService {
         return m;
     }
 
+    /**
+     * 校验并规范化人工归因错误类型编码。
+     *
+     * @param raw 原始错因编码
+     * @return 规范化后的 {@link EvalErrorType} 名称
+     */
     private String validateErrorType(String raw) {
         try {
             return EvalErrorType.valueOf(raw.trim().toUpperCase()).name();
@@ -1080,32 +1173,74 @@ public class RagEvalServiceImpl implements RagEvalService {
         }
     }
 
+    /**
+     * 将 JSON 字符串反序列化为知识库检索配置对象（解析失败时回退默认配置）。
+     *
+     * @param json 检索配置 JSON
+     * @return 检索配置对象
+     */
     private KbRetrievalConfig parseRetrievalConfig(String json) {
         return JsonSupport.readObject(objectMapper, json, KbRetrievalConfig.class, KbRetrievalConfig.defaults());
     }
 
+    /**
+     * 将 JSON 数组反序列化为字符串列表。
+     *
+     * @param json JSON 字符串
+     * @return 字符串列表
+     */
     private List<String> parseStringList(String json) {
         return JsonSupport.readStringList(objectMapper, json);
     }
 
+    /**
+     * 将 JSON 对象字符串反序列化为键值 Map。
+     *
+     * @param json JSON 字符串
+     * @return 键值 Map
+     */
     private Map<String, Object> parseJsonMap(String json) {
         return JsonSupport.readMap(objectMapper, json);
     }
 
+    /**
+     * 将 JSON 字符串反序列化为候选追踪列表。
+     *
+     * @param json 候选追踪 JSON
+     * @return 候选追踪列表
+     */
     private List<CandidateTrace> parseCandidateTraces(String json) {
         return JsonSupport.readList(objectMapper, json, new TypeReference<>() {
         });
     }
 
+    /**
+     * 将 JSON 字符串反序列化为标准答案追踪列表。
+     *
+     * @param json 标准答案追踪 JSON
+     * @return 标准答案追踪列表
+     */
     private List<GoldDocTrace> parseGoldTraces(String json) {
         return JsonSupport.readList(objectMapper, json, new TypeReference<>() {
         });
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串。
+     *
+     * @param obj 待序列化对象
+     * @return JSON 字符串
+     */
     private String toJson(Object obj) {
         return JsonSupport.toJson(objectMapper, obj);
     }
 
+    /**
+     * 清洗字符串列表，过滤空白项并去除首尾空格。
+     *
+     * @param raw 原始字符串列表
+     * @return 清洗后的字符串列表
+     */
     private List<String> cleanList(List<String> raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of();
@@ -1119,10 +1254,22 @@ public class RagEvalServiceImpl implements RagEvalService {
         return cleaned;
     }
 
+    /**
+     * 判断字符串是否非空且包含非空白字符。
+     *
+     * @param s 待检查字符串
+     * @return 是否有有效文本
+     */
     private boolean hasText(String s) {
         return s != null && !s.isBlank();
     }
 
+    /**
+     * 尝试将字符串解析为 UUID，格式非法或为空时返回 {@code null}。
+     *
+     * @param raw 原始 UUID 字符串
+     * @return 解析后的 UUID 或 {@code null}
+     */
     private UUID parseUuidOrNull(String raw) {
         if (!hasText(raw)) {
             return null;
@@ -1135,6 +1282,13 @@ public class RagEvalServiceImpl implements RagEvalService {
         }
     }
 
+    /**
+     * 按最大长度安全截断字符串，入参为空时返回空串。
+     *
+     * @param s      原始字符串
+     * @param maxLen 最大保留字符数
+     * @return 截断后的字符串
+     */
     private String truncate(String s, int maxLen) {
         if (s == null) {
             return "";

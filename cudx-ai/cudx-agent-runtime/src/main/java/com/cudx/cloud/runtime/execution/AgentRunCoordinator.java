@@ -195,6 +195,7 @@ public class AgentRunCoordinator {
         String key = sessionLockKey(tenantId, sessionId);
         if (redisTemplate != null) {
             try {
+                // 优先通过 Redis SET NX EX 抢占分布式会话独占锁，避免多节点并发写入同一会话
                 Boolean locked = redisTemplate.opsForValue().setIfAbsent(key, runId, SESSION_LOCK_TTL);
                 if (!Boolean.TRUE.equals(locked)) {
                     // 当前会话正在生成回复，请等待完成后再发送新消息
@@ -204,10 +205,12 @@ public class AgentRunCoordinator {
             } catch (BusinessException ex) {
                 throw ex;
             } catch (Exception ex) {
-                log.warn("Redis session lock unavailable, falling back to local lock: sessionId={}, reason={}",
+                // Redis 异常时降级至本机内存锁，保证单实例内会话互斥不失效
+                log.warn("Redis 会话互斥锁不可用，降级为本地内存锁: sessionId={}, reason={}",
                         sessionId, ex.getMessage());
             }
         }
+        // 本地互斥锁兜底：仅当无持有者或归属同一 runId 时放行
         String existing = localSessionLocks.putIfAbsent(key, runId);
         if (existing != null && !existing.equals(runId)) {
             // 当前会话正在生成回复，请等待完成后再发送新消息
@@ -230,12 +233,13 @@ public class AgentRunCoordinator {
         localSessionLocks.remove(key, runId);
         if (redisTemplate != null) {
             try {
+                // 校验锁持有者归属当前 runId 后再删除，防止误删后续新任务的锁
                 String holder = redisTemplate.opsForValue().get(key);
                 if (runId.equals(holder)) {
                     redisTemplate.delete(key);
                 }
             } catch (Exception ex) {
-                log.debug("Failed to release Redis session lock: sessionId={}, reason={}", sessionId, ex.getMessage());
+                log.debug("释放 Redis 会话互斥锁失败: sessionId={}, reason={}", sessionId, ex.getMessage());
             }
         }
     }
@@ -271,7 +275,7 @@ public class AgentRunCoordinator {
                 entity.setStartedAt(now);
                 agentRunMapper.insert(entity);
             } catch (Exception ex) {
-                log.warn("Failed to persist agent_run record: runId={}, reason={}", cmd.runId(), ex.getMessage());
+                log.warn("持久化 agent_run 运行记录失败: runId={}, reason={}", cmd.runId(), ex.getMessage());
             }
         }
     }
@@ -327,7 +331,7 @@ public class AgentRunCoordinator {
             try {
                 return Boolean.TRUE.equals(redisTemplate.hasKey(cancelFlagKey(runId)));
             } catch (Exception ex) {
-                log.debug("Failed to check Redis cancel flag: runId={}, reason={}", runId, ex.getMessage());
+                log.debug("检查 Redis 取消标记失败: runId={}, reason={}", runId, ex.getMessage());
             }
         }
         return false;
@@ -349,8 +353,10 @@ public class AgentRunCoordinator {
         }
         List<OrderedEmitterRelay> relaysToPump;
         synchronized (state.eventLock) {
+            // 在串行锁内分配单调递增序号，保证本机缓冲、Redis 缓冲与多连接订阅者看到的事件顺序完全一致
             long seq = state.eventSeq.incrementAndGet();
             BufferedSseEvent record = new BufferedSseEvent(seq, event, data);
+            // 维护有界滑动窗口缓冲，避免超长流式输出撑爆内存
             if (state.orderedLocalBuffer.size() >= MAX_BUFFERED_EVENTS) {
                 state.orderedLocalBuffer.remove(0);
             }
@@ -367,6 +373,7 @@ public class AgentRunCoordinator {
                 }
             }
         }
+        // 在锁外唤醒各连接异步投递泵，避免慢客户端网络 I/O 阻塞主事件发布临界区
         for (OrderedEmitterRelay relay : relaysToPump) {
             relay.triggerDrain();
         }
@@ -399,8 +406,7 @@ public class AgentRunCoordinator {
             if (state.redisWriter != null) {
                 boolean drained = state.redisWriter.awaitDrain(REDIS_DRAIN_TIMEOUT_MS);
                 if (!drained) {
-                    log.error("Redis SSE buffer drain timed out or failed before finalizing runId={}; "
-                            + "proceeding to finalize DB status and release session lock", runId);
+                    log.error("结束运行前等待 Redis SSE 缓冲排空超时或失败，将继续收敛数据库终态并释放会话锁: runId={}", runId);
                 }
             }
         }
@@ -412,7 +418,7 @@ public class AgentRunCoordinator {
                         .set(AgentRunEntity::getErrorMessage, truncate(errorMessage, 1000))
                         .set(AgentRunEntity::getFinishedAt, OffsetDateTime.now()));
             } catch (Exception ex) {
-                log.warn("Failed to update agent_run terminal status: runId={}, status={}, reason={}",
+                log.warn("更新 agent_run 终态失败: runId={}, status={}, reason={}",
                         runId, finalStatus, ex.getMessage());
             }
         }
@@ -460,7 +466,7 @@ public class AgentRunCoordinator {
                 redisTemplate.opsForValue().set(cancelFlagKey(runId), "1", CANCEL_FLAG_TTL);
                 redisTemplate.convertAndSend(REDIS_CANCEL_CHANNEL, runId);
             } catch (Exception ex) {
-                log.warn("Failed to broadcast cross-node cancel signal: runId={}, reason={}", runId, ex.getMessage());
+                log.warn("广播跨节点取消信号失败: runId={}, reason={}", runId, ex.getMessage());
             }
         }
     }
@@ -476,7 +482,7 @@ public class AgentRunCoordinator {
         }
         LocalRunState local = localRuns.get(runId.trim());
         if (local != null) {
-            log.info("Received cross-node cancel signal for local runId={}", runId);
+            log.info("收到跨节点取消信号，准备中止本机运行任务: runId={}", runId);
             triggerLocalCancel(local);
         }
     }
@@ -518,6 +524,7 @@ public class AgentRunCoordinator {
             OrderedEmitterRelay relay = null;
             boolean outOfRetention = false;
             synchronized (local.eventLock) {
+                // 若缓冲窗口最旧事件序号已越过 lastEventId + 1，说明中间事件已被淘汰，需通知前端全量重同步
                 if (lastEventId > 0 && !local.orderedLocalBuffer.isEmpty()
                         && local.orderedLocalBuffer.get(0).seq() > lastEventId + 1) {
                     outOfRetention = true;
@@ -580,13 +587,19 @@ public class AgentRunCoordinator {
         return emitter;
     }
 
+    /**
+     * 向客户端发送 {@code resync_required} 补偿事件并关闭当前 SSE 连接，引导前端通过快照接口恢复完整状态。
+     *
+     * @param emitter SSE 发射器
+     * @param runId   运行 ID
+     */
     private void sendResyncRequiredAndComplete(SseEmitter emitter, String runId) {
         try {
             emitter.send(SseEmitter.event()
                     .name(AgentSseEventType.RESYNC_REQUIRED.eventName())
                     .data(Map.of("runId", runId, "reason", "BUFFER_EXPIRED_OR_UNAVAILABLE")));
         } catch (Exception ex) {
-            log.debug("Failed to send resync_required event: runId={}, reason={}", runId, ex.getMessage());
+            log.debug("发送 resync_required 重同步事件失败: runId={}, reason={}", runId, ex.getMessage());
         }
         try {
             emitter.complete();
@@ -595,10 +608,23 @@ public class AgentRunCoordinator {
         }
     }
 
+    /**
+     * 判断事件名称是否属于运行终态事件。
+     *
+     * @param eventName SSE 事件名称
+     * @return 属于终态事件返回 {@code true}
+     */
     private boolean isTerminalEventName(String eventName) {
         return AgentSseEventType.isTerminalEventName(eventName);
     }
 
+    /**
+     * 跨实例断线重连追流协程：周期性轮询共享事件缓冲并转发新增事件，直至读到终态事件、远端结束或连接关闭。
+     *
+     * @param runId    运行 ID
+     * @param startSeq 客户端已接收的起始游标序号
+     * @param emitter  SSE 发射器
+     */
     private void followRemoteRunEvents(String runId, long startSeq, SseEmitter emitter) {
         AtomicBoolean closed = new AtomicBoolean(false);
         Runnable stop = () -> closed.set(true);
@@ -727,11 +753,16 @@ public class AgentRunCoordinator {
             }
         }
         if (recovered > 0) {
-            log.warn("Recovered {} stale RUNNING agent runs older than {}s", recovered, staleThreshold.toSeconds());
+            log.warn("已恢复 {} 个超过 {} 秒无心跳的僵尸 RUNNING 运行任务", recovered, staleThreshold.toSeconds());
         }
         return recovered;
     }
 
+    /**
+     * 触发本机运行任务的幂等取消：依次释放模型流订阅、中断工作线程并执行终态落库回调。
+     *
+     * @param state 本机活跃运行态句柄
+     */
     private void triggerLocalCancel(LocalRunState state) {
         if (!state.cancelled.compareAndSet(false, true)) {
             return;
@@ -753,6 +784,14 @@ public class AgentRunCoordinator {
     private static final int MAX_RELAY_QUEUE_CAPACITY = 512;
     private static final long REDIS_DRAIN_TIMEOUT_MS = 3_000L;
 
+    /**
+     * 将新的 SSE 发射器包装为有序投递中继并挂载至运行态，同时注册完成/超时/异常三重清理回调。
+     *
+     * @param state           本机活跃运行态句柄
+     * @param emitter         SSE 发射器
+     * @param initialSnapshot 挂载时需先补发的历史事件切片
+     * @return 新建的有序投递中继
+     */
     private OrderedEmitterRelay attachEmitter(
             LocalRunState state,
             SseEmitter emitter,
@@ -761,6 +800,7 @@ public class AgentRunCoordinator {
         OrderedEmitterRelay relay = new OrderedEmitterRelay(state.runId, emitter, initialSnapshot, () -> {});
         relay.setOnDetach(() -> state.relays.remove(relay));
         state.relays.add(relay);
+        // 注册三重清理回调，确保任意断开路径均能及时摘除中继并释放队列内存
         Runnable detach = () -> {
             relay.markClosed();
             state.relays.remove(relay);
@@ -771,6 +811,9 @@ public class AgentRunCoordinator {
         return relay;
     }
 
+    /**
+     * 定时心跳与租约续期任务：向活跃 SSE 连接推送保活帧、刷新数据库心跳时间戳并续期 Redis 会话锁 TTL。
+     */
     private void tickHeartbeats() {
         OffsetDateTime now = OffsetDateTime.now();
         for (LocalRunState state : localRuns.values()) {
@@ -781,7 +824,7 @@ public class AgentRunCoordinator {
             for (OrderedEmitterRelay relay : state.relays) {
                 relay.sendHeartbeat();
             }
-            // 2. 局部更新运行任务心跳时间
+            // 2. 局部更新运行任务心跳时间（仅限 RUNNING 状态，避免覆盖终态）
             if (agentRunMapper != null) {
                 try {
                     agentRunMapper.update(new LambdaUpdateWrapper<AgentRunEntity>()
@@ -789,20 +832,26 @@ public class AgentRunCoordinator {
                             .eq(AgentRunEntity::getStatus, AgentRunStatus.RUNNING.name())
                             .set(AgentRunEntity::getHeartbeatAt, now));
                 } catch (Exception ex) {
-                    log.debug("Failed to refresh agent_run heartbeat: runId={}, reason={}", state.runId, ex.getMessage());
+                    log.debug("刷新 agent_run 心跳时间失败: runId={}, reason={}", state.runId, ex.getMessage());
                 }
             }
-            // 3. 续期 Redis 会话互斥锁
+            // 3. 续期 Redis 会话互斥锁 TTL，防止长对话耗时超过锁租约而被其他请求并发侵入
             if (redisTemplate != null && state.sessionId != null) {
                 try {
                     redisTemplate.expire(sessionLockKey(state.tenantId, state.sessionId), SESSION_LOCK_TTL);
                 } catch (Exception ex) {
-                    log.debug("Failed to extend Redis session lock TTL: runId={}", state.runId);
+                    log.debug("续期 Redis 会话互斥锁 TTL 失败: runId={}", state.runId);
                 }
             }
         }
     }
 
+    /**
+     * 将单条 SSE 事件追加至共享缓冲（优先写入 Redis 列表并裁剪保留窗口，不可用时降级写入本机内存缓冲）。
+     *
+     * @param runId  运行 ID
+     * @param record 待缓冲的 SSE 事件
+     */
     private void appendEventToBuffer(String runId, BufferedSseEvent record) {
         if (redisTemplate != null) {
             try {
@@ -813,7 +862,7 @@ public class AgentRunCoordinator {
                 redisTemplate.expire(key, EVENT_BUFFER_TTL);
                 return;
             } catch (Exception ex) {
-                log.debug("Failed to buffer SSE event in Redis, falling back to local buffer: runId={}, reason={}",
+                log.debug("写入 Redis SSE 事件缓冲失败，降级使用本地缓冲: runId={}, reason={}",
                         runId, ex.getMessage());
             }
         }
@@ -843,7 +892,7 @@ public class AgentRunCoordinator {
                     return result;
                 }
             } catch (Exception ex) {
-                log.debug("Failed to read SSE events from Redis: runId={}, reason={}", runId, ex.getMessage());
+                log.debug("从 Redis 读取 SSE 事件缓冲失败: runId={}, reason={}", runId, ex.getMessage());
             }
         }
         List<BufferedSseEvent> localList = localEventBuffers.get(runId);
@@ -863,6 +912,13 @@ public class AgentRunCoordinator {
         return result;
     }
 
+    /**
+     * 校验请求者对指定运行任务的操作归属权（仅允许同租户任务本人或同租户管理员操作）。
+     *
+     * @param requester   当前请求用户上下文
+     * @param runTenantId 任务所属租户 ID
+     * @param runUserId   任务所属用户 ID
+     */
     private void assertRunOwnership(UserContext requester, String runTenantId, String runUserId) {
         boolean sameTenant = Objects.equals(requester.tenantId(), runTenantId);
         boolean sameUser = sameTenant && Objects.equals(requester.userId(), runUserId);
@@ -872,18 +928,44 @@ public class AgentRunCoordinator {
         }
     }
 
+    /**
+     * 构造会话互斥锁的 Redis 键名。
+     *
+     * @param tenantId  租户 ID
+     * @param sessionId 会话 ID
+     * @return Redis 锁键名
+     */
     private String sessionLockKey(String tenantId, UUID sessionId) {
         return "cudx:runtime:session-lock:" + tenantId + ":" + sessionId;
     }
 
+    /**
+     * 构造运行事件缓冲列表的 Redis 键名。
+     *
+     * @param runId 运行 ID
+     * @return Redis 事件缓冲键名
+     */
     private String eventBufferKey(String runId) {
         return "cudx:runtime:run-events:" + runId;
     }
 
+    /**
+     * 构造跨节点取消标记的 Redis 键名。
+     *
+     * @param runId 运行 ID
+     * @return Redis 取消标记键名
+     */
     private String cancelFlagKey(String runId) {
         return "cudx:runtime:run-cancelled:" + runId;
     }
 
+    /**
+     * 按最大长度截断字符串，超出部分直接裁剪。
+     *
+     * @param s      原始字符串
+     * @param maxLen 允许的最大长度
+     * @return 截断后的字符串
+     */
     private String truncate(String s, int maxLen) {
         if (s == null || s.length() <= maxLen) {
             return s;
@@ -903,6 +985,14 @@ public class AgentRunCoordinator {
         private boolean closeAfterDrain;
         private boolean closed;
 
+        /**
+         * 构造单连接有序投递中继，并将挂载时捕获的历史事件切片装入有界待发队列。
+         *
+         * @param runId           运行 ID
+         * @param emitter         SSE 发射器
+         * @param initialSnapshot 初始待补发事件列表
+         * @param onDetach        连接摘除回调
+         */
         private OrderedEmitterRelay(
                 String runId,
                 SseEmitter emitter,
@@ -921,10 +1011,21 @@ public class AgentRunCoordinator {
             }
         }
 
+        /**
+         * 设置连接摘除回调。
+         *
+         * @param onDetach 连接关闭或发送失败时触发的清理逻辑
+         */
         private void setOnDetach(Runnable onDetach) {
             this.onDetach = onDetach;
         }
 
+        /**
+         * 将单条 SSE 事件入队；若慢客户端积压达到容量上限则主动断流保护内存，引导其断线重连。
+         *
+         * @param ev 待投递事件
+         * @return 成功入队返回 {@code true}，已关闭或溢出断流返回 {@code false}
+         */
         private boolean enqueue(BufferedSseEvent ev) {
             boolean overflowed = false;
             synchronized (lock) {
@@ -940,7 +1041,7 @@ public class AgentRunCoordinator {
                 }
             }
             if (overflowed) {
-                log.warn("Slow SSE client queue overflowed (capacity={}), closing stream for reconnect: runId={}",
+                log.warn("慢速 SSE 客户端待发队列溢出（capacity={}），主动关闭连接以触发重连: runId={}",
                         MAX_RELAY_QUEUE_CAPACITY, runId);
                 completeQuietly();
                 return false;
@@ -948,12 +1049,18 @@ public class AgentRunCoordinator {
             return true;
         }
 
+        /**
+         * 标记当前中继在排空队列中已有事件后自动完成并关闭连接。
+         */
         private void markCloseAfterDrain() {
             synchronized (lock) {
                 closeAfterDrain = true;
             }
         }
 
+        /**
+         * 立即标记中继已关闭并清空待发队列。
+         */
         private void markClosed() {
             synchronized (lock) {
                 closed = true;
@@ -961,6 +1068,9 @@ public class AgentRunCoordinator {
             }
         }
 
+        /**
+         * 在发送互斥锁保护下推送 SSE 心跳注释帧，防止与业务事件并发写入同一连接。
+         */
         private void sendHeartbeat() {
             synchronized (lock) {
                 if (closed) {
@@ -979,6 +1089,9 @@ public class AgentRunCoordinator {
             }
         }
 
+        /**
+         * 触发虚拟线程消费排空循环（单消费者互斥，避免同一连接并发乱序发送）。
+         */
         private void triggerDrain() {
             synchronized (lock) {
                 if (draining || (closed && queue.isEmpty())) {
@@ -992,6 +1105,9 @@ public class AgentRunCoordinator {
             Thread.ofVirtual().name("agent-sse-relay-").start(this::drainLoop);
         }
 
+        /**
+         * 按先进先出顺序持续将待发队列中的事件写入 SSE 连接，发送终态事件或排空后自动收尾关闭。
+         */
         private void drainLoop() {
             while (true) {
                 BufferedSseEvent next;
@@ -1039,6 +1155,9 @@ public class AgentRunCoordinator {
             }
         }
 
+        /**
+         * 静默完成 SSE 连接并执行摘除回调，吞掉客户端提前断开导致的异常。
+         */
         private void completeQuietly() {
             try {
                 emitter.complete();
@@ -1060,10 +1179,20 @@ public class AgentRunCoordinator {
         private boolean failed;
         private CountDownLatch drainLatch;
 
+        /**
+         * 构造指定运行任务的有序 Redis 缓冲写入器。
+         *
+         * @param runId 运行 ID
+         */
         private OrderedRedisBufferWriter(String runId) {
             this.runId = runId;
         }
 
+        /**
+         * 将事件追加至有序写入队列，并在未启动消费协程时拉起单消费者虚拟线程。
+         *
+         * @param ev 待写入 Redis 缓冲的 SSE 事件
+         */
         private void enqueue(BufferedSseEvent ev) {
             boolean startWorker = false;
             synchronized (lock) {
@@ -1078,6 +1207,12 @@ public class AgentRunCoordinator {
             }
         }
 
+        /**
+         * 阻塞等待队列中所有事件排空至 Redis 缓冲，支持超时兜底。
+         *
+         * @param timeoutMs 最大等待毫秒数
+         * @return 全部成功落入 Redis 返回 {@code true}，超时或写入异常返回 {@code false}
+         */
         private boolean awaitDrain(long timeoutMs) {
             CountDownLatch latch;
             synchronized (lock) {
@@ -1100,6 +1235,9 @@ public class AgentRunCoordinator {
             }
         }
 
+        /**
+         * 单消费者排空循环：严格按序号顺序写入 Redis 列表并裁剪保留窗口，队列清空后唤醒终态等待者。
+         */
         private void drainLoop() {
             while (true) {
                 BufferedSseEvent next;
@@ -1124,7 +1262,7 @@ public class AgentRunCoordinator {
                     synchronized (lock) {
                         failed = true;
                     }
-                    log.warn("Ordered Redis SSE buffer write failed for runId={}, seq={}: {}",
+                    log.warn("有序写入 Redis SSE 事件缓冲失败: runId={}, seq={}, reason={}",
                             runId, next.seq(), ex.getMessage());
                 }
             }
@@ -1149,6 +1287,16 @@ public class AgentRunCoordinator {
         private volatile Disposable disposable;
         private volatile Runnable onCancelled;
 
+        /**
+         * 构造本机活跃运行态句柄。
+         *
+         * @param runId          运行 ID
+         * @param tenantId       租户 ID
+         * @param userId         用户 ID
+         * @param sessionId      会话 ID
+         * @param assistantMsgId 助手消息 ID
+         * @param redisWriter    有序 Redis 缓冲写入器（未启用 Redis 时为 {@code null}）
+         */
         private LocalRunState(
                 String runId,
                 String tenantId,

@@ -32,6 +32,7 @@ public final class ControlledActionTokenSigner {
 
     private static final String HMAC_ALG = "HmacSHA256";
 
+    /** 私有构造器，禁止外部实例化 */
     private ControlledActionTokenSigner() {
     }
 
@@ -159,6 +160,12 @@ public final class ControlledActionTokenSigner {
         return verify(secret, payload, providedToken, Instant.now().getEpochSecond());
     }
 
+    /**
+     * 将凭据绑定要素按固定顺序拼接为规范化待签名原文。
+     *
+     * @param p 凭据绑定要素
+     * @return 竖线分隔的规范化签名串
+     */
     private static String canonicalString(TokenPayload p) {
         return (p.tenantId() != null ? p.tenantId().trim() : "") + "|"
                 + (p.actionId() != null ? p.actionId().trim() : "") + "|"

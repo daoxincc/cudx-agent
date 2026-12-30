@@ -317,7 +317,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         };
 
         // 立即发送服务端签收回执（ack），在调用下游模型前即向前端证明消息已送达并开始处理
-        log.info("Received chat stream request: runId={}, sessionId={}, agentAppId={}, modelId={}, webSearch={}",
+        log.info("收到流式对话请求: runId={}, sessionId={}, agentAppId={}, modelId={}, webSearch={}",
                 runId, sessionId, req.agentAppId(), req.modelId(), Boolean.TRUE.equals(req.enableWebSearch()));
         sendInitialAckEvents(new InitialAckSpec(
                 emitter, runId, sessionId, userMsgId, assistantMsgId, receivedAt, emitThoughtStep));
@@ -387,10 +387,12 @@ public class AgentChatServiceImpl implements AgentChatService {
         StringBuilder fullText = new StringBuilder();
         StringBuilder fullThinking = new StringBuilder();
         AtomicBoolean finalized = new AtomicBoolean(false);
+        // 准备阶段取消处理器：通过 CAS 保证全链路仅执行一次终态落库，并在进入流订阅前也能即时响应中止
         Runnable earlyCancelHandler = () -> {
             if (!finalized.compareAndSet(false, true)) {
                 return;
             }
+            // 在独立虚拟线程异步落库与广播 CANCELLED 事件，避免阻塞取消调用方线程
             Thread.startVirtualThread(UserContextHolder.wrap(() -> {
                 sessionService.updateMessage(
                         ctx.assistantMsgId(), fullText.toString(), fullThinking.toString(), ChatMessageStatus.CANCELLED.name());
@@ -642,6 +644,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         runCoordinator.bindWorkerThread(ctx.runId(), Thread.currentThread(), () ->
                 finalizeStreamRunAsync(subCtx, chunkAcc, AgentRunStatus.CANCELLED, "用户主动中止"));
 
+        // 绑定分片空闲超时与三路回调，防止上游模型长时无输出导致连接僵死
         Disposable subscription = promptSpec
                 .stream()
                 .chatResponse()
@@ -652,13 +655,14 @@ public class AgentChatServiceImpl implements AgentChatService {
                             String errMsg = err instanceof TimeoutException
                                     ? "模型响应超时（超过 " + STREAM_CHUNK_IDLE_TIMEOUT.toSeconds() + " 秒无输出）"
                                     : (err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
-                            log.error("Chat stream failed: runId={}, sessionId={}, error={}",
+                            log.error("流式对话执行失败: runId={}, sessionId={}, error={}",
                                     ctx.runId(), ctx.sessionId(), errMsg, err);
                             finalizeStreamRunAsync(subCtx, chunkAcc, AgentRunStatus.ERROR, errMsg);
                         },
                         () -> finalizeStreamRunAsync(subCtx, chunkAcc, AgentRunStatus.DONE, null)
                 );
 
+        // 注册底层流订阅句柄至协同器，后续取消时可直接 dispose 切断上游模型流
         runCoordinator.bindDisposable(ctx.runId(), subscription);
     }
 
@@ -671,6 +675,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             AgentRunStatus status,
             String errorMessage
     ) {
+        // CAS 幂等门禁：流结束、异常与用户取消并发到达时仅允许首个终态生效
         if (!subCtx.finalized().compareAndSet(false, true)) {
             return;
         }
@@ -685,6 +690,14 @@ public class AgentChatServiceImpl implements AgentChatService {
         }));
     }
 
+    /**
+     * 执行流式对话终态收尾：刷出残余分片、持久化消息、异步记账 Token 配额、上报审计事件、广播 SSE 终态并收敛 Trace。
+     *
+     * @param subCtx       流式订阅上下文
+     * @param chunkAcc     流式分片与用量聚合器
+     * @param status       运行终态（DONE / CANCELLED / ERROR）
+     * @param errorMessage 错误或中止说明（成功时为 {@code null}）
+     */
     private void executeFinalizeRun(
             StreamSubscribeContext subCtx,
             StreamChunkAccumulator chunkAcc,
@@ -771,7 +784,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             // 4. 更新思考链终态、落库富元数据、推送 SSE 终态事件并释放运行锁
             if (status == AgentRunStatus.DONE) {
                 Map<String, Long> sessionUsage = sessionService.getSessionTokenUsageInternal(ctx.sessionId());
-                log.info("Chat stream completed: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
+                log.info("流式对话生成完成: runId={}, sessionId={}, durationMs={}, promptTokens={}, completionTokens={}, cachedTokens={}",
                         ctx.runId(), ctx.sessionId(), durationMs, promptTk, completionTk, cachedTk);
                 ctx.emitThoughtStep().accept(Map.of(
                         "stepId", "llm-generate",
@@ -901,6 +914,17 @@ public class AgentChatServiceImpl implements AgentChatService {
         private final long[] firstTokenLatencyMs;
         private final boolean[] thinkingStarted;
 
+        /**
+         * 构造流式分片与 Token 用量聚合器。
+         *
+         * @param parser               思考/正文分片解析器
+         * @param turnPromptTokens     本轮输入 Token 累加槽
+         * @param turnCompletionTokens 本轮输出 Token 累加槽
+         * @param turnCachedTokens     本轮缓存命中 Token 累加槽
+         * @param lastChunkUsageSig    上一分片用量签名（用于去重）
+         * @param firstTokenLatencyMs  首 Token 延迟记录槽（毫秒）
+         * @param thinkingStarted      是否已进入深度思考阶段标记槽
+         */
         private StreamChunkAccumulator(
                 ThinkingStreamParser parser,
                 long[] turnPromptTokens,
@@ -918,30 +942,65 @@ public class AgentChatServiceImpl implements AgentChatService {
             this.thinkingStarted = thinkingStarted;
         }
 
+        /**
+         * 获取思考与正文流式解析器。
+         *
+         * @return 流式解析器实例
+         */
         private ThinkingStreamParser parser() {
             return parser;
         }
 
+        /**
+         * 获取本轮输入 Token 累加槽。
+         *
+         * @return 长度为 1 的长整型数组
+         */
         private long[] turnPromptTokens() {
             return turnPromptTokens;
         }
 
+        /**
+         * 获取本轮输出 Token 累加槽。
+         *
+         * @return 长度为 1 的长整型数组
+         */
         private long[] turnCompletionTokens() {
             return turnCompletionTokens;
         }
 
+        /**
+         * 获取本轮缓存命中 Token 累加槽。
+         *
+         * @return 长度为 1 的长整型数组
+         */
         private long[] turnCachedTokens() {
             return turnCachedTokens;
         }
 
+        /**
+         * 获取上一分片用量签名数组（用于识别重复推送的累计用量）。
+         *
+         * @return 长度为 3 的长整型数组
+         */
         private long[] lastChunkUsageSig() {
             return lastChunkUsageSig;
         }
 
+        /**
+         * 获取首 Token 延迟记录槽（毫秒）。
+         *
+         * @return 长度为 1 的长整型数组
+         */
         private long[] firstTokenLatencyMs() {
             return firstTokenLatencyMs;
         }
 
+        /**
+         * 获取深度思考阶段启动标记槽。
+         *
+         * @return 长度为 1 的布尔数组
+         */
         private boolean[] thinkingStarted() {
             return thinkingStarted;
         }
@@ -1207,7 +1266,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                 }
                 String trimmed = skillName.trim();
                 if (!skillScope.canUseSkill(trimmed)) {
-                    log.warn("Blocked unauthorized skill invocation '{}' for roles [{}]", trimmed, ctx.userRoles());
+                    log.warn("拦截未授权的技能调用「{}」: roles=[{}]", trimmed, ctx.userRoles());
                     auditReporter.recordAgentEvent(new AgentAuditEventRequest(
                             ctx.tenantId(), ctx.sessionId().toString(), ctx.runId(), "guardrail-skill-" + trimmed,
                             AgentAuditEventType.GUARDRAIL.name(),
@@ -1251,7 +1310,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                             "status", TraceStatus.SUCCESS.name()
                     ));
                 } catch (Exception ex) {
-                    log.warn("Failed to preload mentioned skill '{}': {}", trimmed, ex.getMessage());
+                    log.warn("预加载提及的技能「{}」失败: {}", trimmed, ex.getMessage());
                 }
             }
         }

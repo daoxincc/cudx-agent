@@ -5,6 +5,7 @@ package com.cudx.cloud.export.constant;
  */
 public final class ExportConstants {
 
+    /** 私有构造器，禁止外部实例化 */
     private ExportConstants() {
     }
 

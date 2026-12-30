@@ -134,8 +134,16 @@ public class AuthResolver {
         }
     }
 
+    /**
+     * 获取缓存中未过期的 OAuth2 访问令牌，过期或缺失时按系统粒度加锁刷新（防并发击穿）。
+     *
+     * @param systemId 外部系统 ID（可为空，为空时直接拉取不缓存）
+     * @param config   解密后的 OAuth2 鉴权配置
+     * @return 可用的 OAuth2 Access Token
+     */
     private String getOrFetchOAuth2Token(UUID systemId, Map<String, Object> config) {
         if (systemId != null) {
+            // 双重检查锁：命中本地有效缓存直接返回，失效时按 systemId 串行刷新避免重复请求令牌端点
             CachedToken cached = tokenCache.get(systemId);
             if (cached != null && cached.isValid()) {
                 return cached.accessToken();
@@ -152,6 +160,13 @@ public class AuthResolver {
         return fetchOAuth2TokenSafely(null, config);
     }
 
+    /**
+     * 通过安全出站客户端向 OAuth2 令牌端点请求客户端凭证令牌并写入本地缓存。
+     *
+     * @param systemId 外部系统 ID（可为空）
+     * @param config   解密后的 OAuth2 鉴权配置
+     * @return 获取到的 Access Token
+     */
     private String fetchOAuth2TokenSafely(UUID systemId, Map<String, Object> config) {
         String tokenUrl = str(config.get("tokenUrl"), "");
         String clientId = str(config.get("clientId"), "");
@@ -182,7 +197,7 @@ public class AuthResolver {
             );
             SafeOutboundHttpClient.OutboundResponse resp = httpClient.execute(req);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                log.warn("OAuth2 token endpoint returned HTTP {}: systemId={}", resp.statusCode(), systemId);
+                log.warn("OAuth2 令牌端点返回非 2xx 状态码: statusCode={}, systemId={}", resp.statusCode(), systemId);
                 // 获取外部系统访问令牌失败（HTTP {0}）
                 throw BusinessException.of(IntegrationErrorCode.OAUTH2_TOKEN_FETCH_HTTP_FAILED, resp.statusCode());
             }
@@ -204,9 +219,10 @@ public class AuthResolver {
                 try {
                     expiresIn = Long.parseLong(String.valueOf(rawExp));
                 } catch (NumberFormatException ex) {
-                    log.debug("Invalid OAuth2 expires_in value '{}', using default 3600s", rawExp);
+                    log.debug("OAuth2 响应 expires_in 值非法（'{}'），回退默认有效期 3600 秒", rawExp);
                 }
             }
+            // 提前 60 秒过期留出网络缓冲窗口，同时保证最小缓存 30 秒防止频繁刷新
             long safeTtl = Math.max(30L, expiresIn - 60L);
             if (systemId != null) {
                 tokenCache.put(systemId, new CachedToken(accessToken, Instant.now().plusSeconds(safeTtl)));
@@ -219,12 +235,19 @@ public class AuthResolver {
             // 获取外部系统访问令牌已中止
             throw BusinessException.of(IntegrationErrorCode.OAUTH2_TOKEN_FETCH_INTERRUPTED);
         } catch (Exception ex) {
-            log.warn("Failed to fetch OAuth2 token for systemId={}: {}", systemId, ex.getMessage());
+            log.warn("获取 OAuth2 访问令牌失败: systemId={}, reason={}", systemId, ex.getMessage());
             // 获取外部系统访问令牌失败，请检查鉴权配置与网络连通性
             throw BusinessException.of(IntegrationErrorCode.OAUTH2_TOKEN_FETCH_FAILED);
         }
     }
 
+    /**
+     * 向 {@code application/x-www-form-urlencoded} 表单缓冲追加经过 URL 编码的键值字段。
+     *
+     * @param sb    表单内容缓冲区
+     * @param key   表单字段名
+     * @param value 表单字段值
+     */
     private void appendFormField(StringBuilder sb, String key, String value) {
         if (!sb.isEmpty()) {
             sb.append('&');
@@ -234,6 +257,13 @@ public class AuthResolver {
                 .append(URLEncoder.encode(value, StandardCharsets.UTF_8));
     }
 
+    /**
+     * 将对象安全转为去首尾空白的字符串，为空或空白时返回默认值。
+     *
+     * @param val        原始值
+     * @param defaultVal 兜底默认值
+     * @return 非空字符串结果
+     */
     private String str(Object val, String defaultVal) {
         if (val == null) {
             return defaultVal;

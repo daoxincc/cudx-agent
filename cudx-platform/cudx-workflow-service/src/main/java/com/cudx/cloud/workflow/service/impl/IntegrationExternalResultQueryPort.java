@@ -111,12 +111,18 @@ public class IntegrationExternalResultQueryPort implements ExternalResultQueryPo
             }
             return interpretResponse(resp.data());
         } catch (Exception ex) {
-            log.warn("External result query failed for actionId={} endpoint={}: {}",
+            log.warn("受控动作外部结果查询失败，actionId={} endpoint={}，原因：{}",
                     action.getId(), queryEndpointCode, ex.getMessage());
             return QueryResult.unknown("外部结果查询异常（按未知保守处理）：" + ex.getMessage());
         }
     }
 
+    /**
+     * 解析外部结果查询响应并映射为受控动作查证结论（非 2xx 或状态不明一律保守返回 UNKNOWN）。
+     *
+     * @param data 外部集成调用响应体
+     * @return 外部结果查证结论
+     */
     private QueryResult interpretResponse(IntegrationInvokeResponse data) {
         int statusCode = data.statusCode();
         // 普通 404 / 超时 / 5xx 严禁判为 CONFIRMED_REJECTED，一律返回 UNKNOWN
@@ -196,7 +202,7 @@ public class IntegrationExternalResultQueryPort implements ExternalResultQueryPo
                     }
                 }
             } catch (Exception ex) {
-                log.warn("Failed to resolve server-bound query endpoint from definition for action {}: {}",
+                log.warn("从流程定义解析服务端绑定查询端点失败，actionId={}，原因：{}",
                         action.getId(), ex.getMessage());
             }
         }
@@ -206,6 +212,13 @@ public class IntegrationExternalResultQueryPort implements ExternalResultQueryPo
         return "";
     }
 
+    /**
+     * 按候选键名顺序提取映射中的首个非空字符串值。
+     *
+     * @param map  源字段映射
+     * @param keys 候选键名列表
+     * @return 首个非空并去首尾空格的值（均为空时返回空字符串）
+     */
     private String firstNonBlank(Map<String, Object> map, List<String> keys) {
         for (String key : keys) {
             Object val = map.get(key);
@@ -216,6 +229,12 @@ public class IntegrationExternalResultQueryPort implements ExternalResultQueryPo
         return "";
     }
 
+    /**
+     * 将 JSON 字符串安全解析为键值映射，解析失败时返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 解析后的键值映射
+     */
     private Map<String, Object> parseJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return Map.of();

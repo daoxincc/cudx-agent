@@ -101,6 +101,11 @@ public class IntegrationEndpointController {
         return R.ok(integrationService.debugEndpoint(requireUser(), id, req));
     }
 
+    /**
+     * 获取当前登录用户上下文，缺失时抛出认证异常。
+     *
+     * @return 当前用户上下文
+     */
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null) {

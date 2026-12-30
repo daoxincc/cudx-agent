@@ -26,6 +26,7 @@ public final class SecretCryptoUtil {
     private static final int GCM_TAG_BIT_LENGTH = 128;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    /** 私有构造器，禁止外部实例化 */
     private SecretCryptoUtil() {
     }
 

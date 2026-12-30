@@ -195,7 +195,7 @@ public class EmbeddingClient {
                 }
             } catch (Exception ex) {
                 String modelLabel = runtimeConfig != null ? runtimeConfig.modelName() : fallbackEmbeddingModel;
-                log.warn("Batch embedding failed for model {} (batch {}-{}): {}",
+                log.warn("批量向量化失败: model={}, batch={}-{}, reason={}",
                         modelLabel, start, end, ex.getMessage());
                 break;
             }

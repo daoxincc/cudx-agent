@@ -124,7 +124,7 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
                     afterData
             ));
         } catch (Exception ex) {
-            log.warn("Failed to capture SQL audit record for table {}: {}", meta.tableName, ex.getMessage());
+            log.warn("捕获表 {} 的 SQL 审计记录失败：{}", meta.tableName, ex.getMessage());
         }
 
         return result;
@@ -156,7 +156,7 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
                 return new ParsedSqlMeta(table, where != null ? where.toString() : null, whereParamOffset, List.of());
             }
         } catch (Exception ex) {
-            log.debug("JSqlParser failed, fallback to regex table extraction: {}", ex.getMessage());
+            log.debug("JSqlParser 解析 SQL 失败，回退正则提取表名：{}", ex.getMessage());
         }
         Matcher matcher = TABLE_FALLBACK_PATTERN.matcher(sql);
         String fallbackTable = matcher.find() ? cleanIdentifier(matcher.group(1)) : null;
@@ -285,6 +285,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         return end > i + 1 ? prefix.substring(i + 1, end) : "";
     }
 
+    /**
+     * 判断字符是否属于合法的 SQL 标识符组成字符（字母、数字、下划线或引号）。
+     *
+     * @param c 待判断字符
+     * @return 属于 SQL 标识符字符返回 {@code true}
+     */
     private boolean isSqlIdentChar(char c) {
         return Character.isLetterOrDigit(c) || c == '_' || c == '"' || c == '`';
     }
@@ -326,7 +332,7 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
                 }
             }
         } catch (Exception ex) {
-            log.debug("Optional snapshot query skipped for {}: {}", meta.tableName, ex.getMessage());
+            log.debug("跳过表 {} 的可选变更快照查询：{}", meta.tableName, ex.getMessage());
             return null;
         }
     }
@@ -417,6 +423,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         return null;
     }
 
+    /**
+     * 从 MyBatis 参数对象（单值、Map、Wrapper 实体或 POJO）中尝试提取业务主键 {@code id}。
+     *
+     * @param param MyBatis 参数对象
+     * @return 提取到的主键值，未找到时返回 {@code null}
+     */
     private Object extractIdFromParam(Object param) {
         if (param == null) {
             return null;
@@ -441,6 +453,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         }
     }
 
+    /**
+     * 计算最外层 {@code WHERE} 关键字之前出现的 {@code ?} 占位符数量，用于定位 WHERE 参数起始偏移。
+     *
+     * @param sql 规范化后的 SQL 字符串
+     * @return WHERE 子句首个参数偏移量；无 WHERE 子句时返回 {@code -1}
+     */
     private int computeWhereParamOffset(String sql) {
         int whereIdx = lastTopLevelWhereIndex(sql);
         if (whereIdx < 0) {
@@ -449,6 +467,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         return countPlaceholders(sql.substring(0, whereIdx));
     }
 
+    /**
+     * 扫描 SQL 寻找括号层级为 0 且不在字符串字面量内的最后一个 {@code WHERE} 关键字位置。
+     *
+     * @param sql SQL 字符串
+     * @return 顶层 WHERE 起始下标，未找到返回 {@code -1}
+     */
     private int lastTopLevelWhereIndex(String sql) {
         String upper = sql.toUpperCase(Locale.ROOT);
         int depth = 0;
@@ -468,6 +492,7 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
             } else if (ch == ')') {
                 depth = Math.max(0, depth - 1);
             } else if (depth == 0 && upper.startsWith("WHERE", i)) {
+                // 校验左右词边界，避免误命中列名中包含 WHERE 的标识符
                 boolean leftOk = i == 0 || !Character.isLetterOrDigit(upper.charAt(i - 1));
                 boolean rightOk = i + 5 >= upper.length() || !Character.isLetterOrDigit(upper.charAt(i + 5));
                 if (leftOk && rightOk) {
@@ -478,6 +503,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         return lastIdx;
     }
 
+    /**
+     * 统计 SQL 片段中位于单引号字面量之外的 {@code ?} 参数占位符个数。
+     *
+     * @param fragment SQL 片段
+     * @return 占位符数量
+     */
     private int countPlaceholders(String fragment) {
         int count = 0;
         boolean inQuote = false;
@@ -492,6 +523,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         return count;
     }
 
+    /**
+     * 将脱敏后的参数值格式化为可读的 SQL 字面量文本（超长字符串截断至 500 字符）。
+     *
+     * @param value 脱敏后的参数值
+     * @return SQL 字面量表示
+     */
     private String formatSqlLiteral(Object value) {
         if (value == null) {
             return "NULL";
@@ -509,6 +546,12 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         return "'" + text + "'";
     }
 
+    /**
+     * 将 MyBatis {@link SqlCommandType} 映射为统一审计动作名称。
+     *
+     * @param type SQL 命令类型
+     * @return 审计动作名（CREATE / UPDATE / DELETE）
+     */
     private String mapAction(SqlCommandType type) {
         return switch (type) {
             case INSERT -> AuditActionType.CREATE.name();
@@ -518,10 +561,22 @@ public class AuditSqlCaptureInterceptor implements Interceptor {
         };
     }
 
+    /**
+     * 折叠 SQL 中的连续空白字符并去除首尾空白。
+     *
+     * @param sql 原始 SQL
+     * @return 单行规范化 SQL
+     */
     private String normalizeSql(String sql) {
         return sql == null ? "" : sql.replaceAll("\\s+", " ").trim();
     }
 
+    /**
+     * 去除 SQL 标识符两端的双引号、反引号与空白字符。
+     *
+     * @param raw 原始标识符
+     * @return 清理后的纯标识符名
+     */
     private String cleanIdentifier(String raw) {
         return raw == null ? null : raw.replace("\"", "").replace("`", "").trim();
     }

@@ -463,6 +463,7 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         logEntity.setLatencyMs(Math.max(0L, req.latencyMs()));
         logMapper.insert(logEntity);
 
+        // 按业务场景路由账本归属主体：工作流归属成本组织池、后台任务归属系统池、对话归属个人用户池
         String ownerType;
         String ownerId;
         String ownerName;
@@ -480,6 +481,7 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
             ownerName = hasText(req.username()) ? req.username().trim() : ownerId;
         }
 
+        // 双周期原子累加日账本与月账本（UPSERT ON CONFLICT 保证并发扣减无竞态丢失）
         upsertLedger(new LedgerDeltaSpec(
                 tid, scene.name(), ownerType, ownerId, ownerName,
                 QuotaPeriodType.DAILY.name(), currentPeriodKey(QuotaPeriodType.DAILY.name()),
@@ -507,6 +509,11 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
             BigDecimal estimatedCost
     ) {}
 
+    /**
+     * 原子累加指定租户、场景、归属主体与统计周期的 Token 消耗账本（无记录则自动创建）。
+     *
+     * @param spec 账本增量参数对象
+     */
     private void upsertLedger(LedgerDeltaSpec spec) {
         AiTokenUsageLedgerEntity delta = new AiTokenUsageLedgerEntity();
         delta.setId(UuidV7Util.nextId());
@@ -526,6 +533,13 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         ledgerMapper.upsertIncrement(delta);
     }
 
+    /**
+     * 构造带数据权限隔离的 Token 消耗明细流水查询条件。
+     *
+     * @param tenantId 租户 ID
+     * @param query    明细筛选参数
+     * @return MyBatis-Plus 查询构造器
+     */
     private LambdaQueryWrapper<AiTokenUsageLogEntity> buildUsageLogQuery(String tenantId, UsageLogQuery query) {
         LambdaQueryWrapper<AiTokenUsageLogEntity> wrapper = new LambdaQueryWrapper<AiTokenUsageLogEntity>()
                 .eq(AiTokenUsageLogEntity::getTenantId, tenantId)
@@ -543,6 +557,14 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return wrapper;
     }
 
+    /**
+     * 按最宽松原则合并用户命中的多条角色级配额策略（额度取最大值/不限额优先，任一角色为 WARN 则告警放行）。
+     *
+     * @param matchedRoles 命中的角色配额策略列表
+     * @param dailyUsed    今日已消耗 Token 数
+     * @param monthlyUsed  本月已消耗 Token 数
+     * @return 合并后的有效 Token 配额对象
+     */
     private EffectiveTokenQuota mergeRelaxedRolePolicies(
             List<AiTokenQuotaPolicyEntity> matchedRoles,
             long dailyUsed,
@@ -552,6 +574,7 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         long bestMonthly = 0L;
         boolean anyWarn = false;
         int minWarnPct = DEFAULT_WARN_PCT;
+        // 遍历全部命中角色策略：额度取最宽松上限，告警阈值取最敏感最小值，任一策略允许告警放行则放行
         for (int i = 0; i < matchedRoles.size(); i++) {
             AiTokenQuotaPolicyEntity p = matchedRoles.get(i);
             long d = normalizeLimit(p.getDailyTokenLimit());
@@ -580,6 +603,13 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         );
     }
 
+    /**
+     * 比较两个配额上限并返回更宽松的值（任意一方为负数不限额时直接返回不限额）。
+     *
+     * @param a 配额上限 A
+     * @param b 配额上限 B
+     * @return 更宽松的配额上限
+     */
     private long maxRelaxedLimit(long a, long b) {
         if (a < 0 || b < 0) {
             return UNLIMITED;
@@ -587,6 +617,15 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return Math.max(a, b);
     }
 
+    /**
+     * 将数据库配额策略实体与当前周期已用量组装为生效配额 DTO。
+     *
+     * @param scope       命中的配额生效维度
+     * @param p           配额策略实体
+     * @param dailyUsed   今日已用 Token 数
+     * @param monthlyUsed 本月已用 Token 数
+     * @return 生效的 Token 配额对象
+     */
     private EffectiveTokenQuota toEffective(
             QuotaScopeType scope,
             AiTokenQuotaPolicyEntity p,
@@ -606,6 +645,16 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         );
     }
 
+    /**
+     * 查询指定主体在当前日/月周期账本中累计消耗的 Token 总量。
+     *
+     * @param tenantId   租户 ID
+     * @param scene      使用场景（CHAT / WORKFLOW / SYSTEM）
+     * @param ownerType  账本归属主体类型
+     * @param ownerId    账本归属主体 ID
+     * @param periodType 统计周期类型（DAILY / MONTHLY）
+     * @return 当前周期累计消耗 Token 数
+     */
     private long loadLedgerTokens(
             String tenantId,
             String scene,
@@ -629,6 +678,11 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return row != null ? safeLong(row.getTotalTokens()) : 0L;
     }
 
+    /**
+     * 校验配额策略保存请求的必填字段（生效维度及非租户默认维度下的目标对象）。
+     *
+     * @param req 配额策略保存请求
+     */
     private void validateSaveRequest(QuotaPolicySaveRequest req) {
         if (req == null || req.scopeType() == null) {
             // 配额生效维度不能为空
@@ -640,6 +694,13 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         }
     }
 
+    /**
+     * 规范化配额目标标识（租户默认统一为 DEFAULT，角色编码统一转为大写）。
+     *
+     * @param scopeType 配额维度
+     * @param raw       原始目标标识
+     * @return 规范化后的目标标识
+     */
     private String normalizeTargetId(QuotaScopeType scopeType, String raw) {
         if (scopeType == QuotaScopeType.TENANT_DEFAULT) {
             return DEFAULT_TARGET_ID;
@@ -648,6 +709,14 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return scopeType == QuotaScopeType.ROLE ? trimmed.toUpperCase(Locale.ROOT) : trimmed;
     }
 
+    /**
+     * 解析配额目标展示名称（优先使用传入名称，缺省时按维度回退）。
+     *
+     * @param scopeType 配额维度
+     * @param targetId  规范化后的目标 ID
+     * @param rawName   原始目标名称
+     * @return 展示名称
+     */
     private String resolveTargetName(QuotaScopeType scopeType, String targetId, String rawName) {
         if (hasText(rawName)) {
             return rawName.trim();
@@ -655,10 +724,22 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return scopeType == QuotaScopeType.TENANT_DEFAULT ? "全租户默认配额" : targetId;
     }
 
+    /**
+     * 按配额维度返回默认超限动作（工作流业务池默认告警放行，其余维度默认阻断）。
+     *
+     * @param scopeType 配额维度
+     * @return 默认超限动作枚举
+     */
     private QuotaExceedAction defaultExceedAction(QuotaScopeType scopeType) {
         return scopeType == QuotaScopeType.WORKFLOW_ORG ? QuotaExceedAction.WARN : QuotaExceedAction.BLOCK;
     }
 
+    /**
+     * 规范化 Token 上限值（空值或负数统一归一化为不限额常量）。
+     *
+     * @param value 原始配额上限
+     * @return 规范化后的上限值
+     */
     private long normalizeLimit(Long value) {
         if (value == null || value < 0L) {
             return UNLIMITED;
@@ -666,6 +747,12 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return value;
     }
 
+    /**
+     * 规范化预警阈值百分比至 {@code [1, 100]} 区间。
+     *
+     * @param value 原始预警百分比
+     * @return 规范化后的预警百分比
+     */
     private int normalizeWarnPct(Integer value) {
         if (value == null) {
             return DEFAULT_WARN_PCT;
@@ -673,24 +760,55 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return Math.max(1, Math.min(100, value));
     }
 
+    /**
+     * 计算指定统计周期对应的当前周期键（日维度 {@code yyyy-MM-dd}，月维度 {@code yyyy-MM}）。
+     *
+     * @param periodType 统计周期类型
+     * @return 周期键字符串
+     */
     private String currentPeriodKey(String periodType) {
         LocalDate today = LocalDate.now(DEFAULT_ZONE);
         return QuotaPeriodType.MONTHLY.name().equals(periodType)
                 ? today.format(MONTHLY_FMT) : today.format(DAILY_FMT);
     }
 
+    /**
+     * 规范化租户 ID，空白时回退为默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return hasText(tenantId) ? tenantId.trim() : TenantConstants.DEFAULT_TENANT;
     }
 
+    /**
+     * 空安全获取长整型值，{@code null} 时返回 0。
+     *
+     * @param val 包装长整型
+     * @return 非空长整型值
+     */
     private long safeLong(Long val) {
         return val != null ? val : 0L;
     }
 
+    /**
+     * 空安全去空白字符串转换，{@code null} 时返回空串。
+     *
+     * @param val 原始字符串
+     * @return 去首尾空白后的非空字符串
+     */
     private String safeStr(String val) {
         return val != null ? val.trim() : "";
     }
 
+    /**
+     * 按最大长度截断字符串，超出部分直接裁剪。
+     *
+     * @param val    原始字符串
+     * @param maxLen 允许的最大长度
+     * @return 截断后的字符串
+     */
     private String truncate(String val, int maxLen) {
         if (val.length() <= maxLen) {
             return val;
@@ -698,6 +816,12 @@ public class TokenQuotaServiceImpl implements TokenQuotaService {
         return val.substring(0, maxLen);
     }
 
+    /**
+     * 判断字符串是否包含非空白字符。
+     *
+     * @param val 待检查字符串
+     * @return 非空且非全空白返回 {@code true}
+     */
     private static boolean hasText(String val) {
         return val != null && !val.isBlank();
     }

@@ -90,7 +90,7 @@ public record UserContext(
         try {
             return UUID.fromString(activeOrgId.trim());
         } catch (IllegalArgumentException ex) {
-            log.debug("Invalid activeOrgId UUID '{}': {}", activeOrgId, ex.getMessage());
+            log.debug("无效的 activeOrgId UUID '{}'：{}", activeOrgId, ex.getMessage());
             return null;
         }
     }
@@ -108,7 +108,7 @@ public record UserContext(
                     try {
                         result.add(UUID.fromString(id.trim()));
                     } catch (IllegalArgumentException ex) {
-                        log.debug("Skip invalid allowedOrgId UUID '{}': {}", id, ex.getMessage());
+                        log.debug("跳过无效的 allowedOrgId UUID '{}'：{}", id, ex.getMessage());
                     }
                 }
             }

@@ -42,6 +42,7 @@ public final class UrlSafetyValidator {
             0x00, 0x00, 0x02, 0x54
     };
 
+    /** 私有构造器，禁止外部实例化 */
     private UrlSafetyValidator() {
     }
 

@@ -96,7 +96,7 @@ public class PoiExcelExporter implements ExcelExporter {
             writeSheets(sheets, baos);
             return baos.toByteArray();
         } catch (IOException ex) {
-            log.warn("Failed to buffer XLSX export output: {}", ex.getMessage(), ex);
+            log.warn("缓冲生成 XLSX 导出字节流失败：{}", ex.getMessage(), ex);
             throw new IllegalStateException("生成 Excel 文件失败", ex);
         }
     }
@@ -121,7 +121,7 @@ public class PoiExcelExporter implements ExcelExporter {
             workbook.write(outputStream);
             outputStream.flush();
         } catch (IOException ex) {
-            log.warn("Failed to write XLSX workbook to output stream: {}", ex.getMessage(), ex);
+            log.warn("写入 XLSX 工作簿到输出流失败：{}", ex.getMessage(), ex);
             throw new IllegalStateException("写入 Excel 输出流失败", ex);
         }
     }
@@ -134,6 +134,16 @@ public class PoiExcelExporter implements ExcelExporter {
         return ExportFile.xlsx(safePrefix + "-" + timestamp + ExportConstants.XLSX_EXTENSION, content);
     }
 
+    /**
+     * 将单个工作表定义写入流式工作簿（含行数上限校验、提示横幅、表头、数据行、冻结首行与列宽适配）。
+     *
+     * @param workbook       SXSSF 流式工作簿
+     * @param spec           工作表导出规约
+     * @param styles         预构建样式集合
+     * @param sheetIndex     工作表序号（从 1 开始）
+     * @param usedSheetNames 已占用的工作表名集合（用于去重）
+     * @param <T>            行数据类型
+     */
     @SuppressWarnings("unchecked")
     private <T> void writeSingleSheet(
             SXSSFWorkbook workbook,
@@ -197,6 +207,15 @@ public class PoiExcelExporter implements ExcelExporter {
         applyColumnWidths(sheet, columns, maxWidths);
     }
 
+    /**
+     * 按值类型将单个单元格数据写入 Excel 并返回估算显示字符宽度。
+     *
+     * @param cell     目标单元格
+     * @param rawValue 原始列值
+     * @param colDef   列定义
+     * @param styles   预构建样式集合
+     * @return 估算的显示字符宽度
+     */
     private int writeCellValue(
             Cell cell,
             Object rawValue,
@@ -234,6 +253,13 @@ public class PoiExcelExporter implements ExcelExporter {
         return estimateDisplayWidth(safeText);
     }
 
+    /**
+     * 将日期时间或其他非基础类型值格式化为展示文本。
+     *
+     * @param value       非基础类型值
+     * @param datePattern 自定义日期时间格式（可为空）
+     * @return 格式化后的字符串
+     */
     private String formatNonPrimitiveValue(Object value, String datePattern) {
         if (value instanceof OffsetDateTime odt) {
             return resolveFormatter(datePattern).format(odt.atZoneSameInstant(defaultZoneId));
@@ -258,6 +284,12 @@ public class PoiExcelExporter implements ExcelExporter {
         return String.valueOf(value);
     }
 
+    /**
+     * 按自定义或默认日期格式从缓存解析 {@link DateTimeFormatter}。
+     *
+     * @param customPattern 列级自定义格式（可为空）
+     * @return 对应的日期时间格式化器
+     */
     private DateTimeFormatter resolveFormatter(String customPattern) {
         String pattern = (customPattern != null && !customPattern.isBlank())
                 ? customPattern
@@ -268,6 +300,13 @@ public class PoiExcelExporter implements ExcelExporter {
         return formatterCache.computeIfAbsent(safePattern, DateTimeFormatter::ofPattern);
     }
 
+    /**
+     * 根据列定义固定宽度或采样最大宽度设置工作表各列宽度。
+     *
+     * @param sheet     目标工作表
+     * @param columns   列定义列表
+     * @param maxWidths 各列采样到的最大显示宽度
+     */
     private void applyColumnWidths(Sheet sheet, List<? extends ExportColumnDef<?>> columns, int[] maxWidths) {
         for (int c = 0; c < columns.size(); c++) {
             int fixedWidth = columns.get(c).width();
@@ -287,6 +326,12 @@ public class PoiExcelExporter implements ExcelExporter {
         }
     }
 
+    /**
+     * 对可能触发 Excel 公式注入的前导特殊字符添加单引号转义。
+     *
+     * @param text 原始单元格文本
+     * @return 防公式注入处理后的安全文本
+     */
     private String sanitizeFormula(String text) {
         if (!properties.isSanitizeFormulas() || text == null || text.isEmpty()) {
             return text;
@@ -301,6 +346,12 @@ public class PoiExcelExporter implements ExcelExporter {
         return text;
     }
 
+    /**
+     * 截断超长单元格文本，防止超出 Excel 单单元格字符上限。
+     *
+     * @param text 原始文本
+     * @return 长度受控的文本
+     */
     private String truncateText(String text) {
         if (text == null || text.length() <= ExportConstants.MAX_CELL_TEXT_LENGTH) {
             return text;
@@ -308,6 +359,14 @@ public class PoiExcelExporter implements ExcelExporter {
         return text.substring(0, ExportConstants.MAX_CELL_TEXT_LENGTH - 3) + "...";
     }
 
+    /**
+     * 生成在当前工作簿内唯一且符合 Excel 命名规范的工作表名称。
+     *
+     * @param rawName        原始工作表名
+     * @param sheetIndex     工作表序号
+     * @param usedSheetNames 已使用的工作表名集合
+     * @return 唯一且合法的工作表名称
+     */
     private String resolveUniqueSheetName(String rawName, int sheetIndex, java.util.Set<String> usedSheetNames) {
         String base = sanitizeSheetName(rawName, sheetIndex);
         String candidate = base;
@@ -321,6 +380,13 @@ public class PoiExcelExporter implements ExcelExporter {
         return candidate;
     }
 
+    /**
+     * 清理工作表名称中的非法字符并按最大长度截断。
+     *
+     * @param rawName    原始工作表名
+     * @param sheetIndex 兜底工作表序号
+     * @return 合法的工作表名称
+     */
     private String sanitizeSheetName(String rawName, int sheetIndex) {
         String candidate = (rawName != null && !rawName.isBlank()) ? rawName.trim() : "Sheet" + sheetIndex;
         String safe = WorkbookUtil.createSafeSheetName(candidate);
@@ -330,6 +396,12 @@ public class PoiExcelExporter implements ExcelExporter {
         return safe;
     }
 
+    /**
+     * 估算文本在 Excel 中的显示宽度（非 ASCII 字符按双倍宽计算，最多采样前 120 字符）。
+     *
+     * @param text 待估算文本
+     * @return 估算显示宽度
+     */
     private int estimateDisplayWidth(String text) {
         if (text == null || text.isEmpty()) {
             return 0;
@@ -343,6 +415,12 @@ public class PoiExcelExporter implements ExcelExporter {
         return width;
     }
 
+    /**
+     * 为工作簿预创建横幅、表头、文本、居中文本与数值五套统一单元格样式。
+     *
+     * @param workbook SXSSF 工作簿
+     * @return 预构建样式集合
+     */
     private StyleBundle createStyles(SXSSFWorkbook workbook) {
         Font bannerFont = workbook.createFont();
         bannerFont.setFontHeightInPoints(FONT_SIZE_BANNER);
@@ -393,6 +471,11 @@ public class PoiExcelExporter implements ExcelExporter {
         return new StyleBundle(bannerStyle, headerStyle, textStyle, centerTextStyle, numberStyle);
     }
 
+    /**
+     * 为单元格样式统一应用浅灰细边框。
+     *
+     * @param style 目标单元格样式
+     */
     private void applyThinBorder(CellStyle style) {
         short borderColor = IndexedColors.GREY_25_PERCENT.getIndex();
         style.setBorderTop(BorderStyle.THIN);

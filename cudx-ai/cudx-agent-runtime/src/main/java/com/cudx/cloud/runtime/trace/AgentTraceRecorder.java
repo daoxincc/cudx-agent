@@ -338,6 +338,11 @@ public class AgentTraceRecorder {
         drainAndPersistRemaining();
     }
 
+    /**
+     * 将 Trace 写入事件投递至有界异步队列；队列满时丢弃事件并告警以保护主链路。
+     *
+     * @param event 待持久化的轨迹写入事件
+     */
     private void enqueue(TraceWriteEvent event) {
         if (runMapper == null || spanMapper == null) {
             return;
@@ -347,6 +352,9 @@ public class AgentTraceRecorder {
         }
     }
 
+    /**
+     * 后台异步刷盘循环：按批次从队列拉取 Trace 事件并落库。
+     */
     private void flushLoop() {
         List<TraceWriteEvent> batch = new ArrayList<>(TraceConstants.FLUSH_BATCH_SIZE);
         while (running.get() || !queue.isEmpty()) {
@@ -372,6 +380,9 @@ public class AgentTraceRecorder {
         }
     }
 
+    /**
+     * 排空队列中尚未落库的剩余 Trace 事件并同步持久化。
+     */
     private void drainAndPersistRemaining() {
         if (runMapper == null || spanMapper == null) {
             return;
@@ -385,6 +396,11 @@ public class AgentTraceRecorder {
         }
     }
 
+    /**
+     * 逐条持久化单个批次的 Trace 写入事件，单条失败仅告警不中断后续事件。
+     *
+     * @param events 待落库的事件批次
+     */
     private void persistBatch(List<TraceWriteEvent> events) {
         for (TraceWriteEvent event : events) {
             try {
@@ -402,6 +418,11 @@ public class AgentTraceRecorder {
         }
     }
 
+    /**
+     * 执行 Run 终态汇总字段的定向局部更新，避免全实体覆盖。
+     *
+     * @param fin Run 结束汇总事件
+     */
     private void applyFinishRunUpdate(TraceWriteEvent.FinishRun fin) {
         LambdaUpdateWrapper<AgentTraceRunEntity> uw = new LambdaUpdateWrapper<AgentTraceRunEntity>()
                 .eq(AgentTraceRunEntity::getRunId, fin.runId())
@@ -493,14 +514,31 @@ public class AgentTraceRecorder {
         private final AtomicBoolean hasError = new AtomicBoolean(false);
         private final AtomicBoolean hasHitl = new AtomicBoolean(false);
 
+        /**
+         * 构造活跃 Run 的内存聚合计数器。
+         *
+         * @param rootSpanId 根节点 Span ID
+         */
         private RunAccumulator(String rootSpanId) {
             this.rootSpanId = rootSpanId;
         }
 
+        /**
+         * 递增并返回当前 Run 内下一个 Span 顺序号。
+         *
+         * @return 单调递增的序号
+         */
         private int nextSeq() {
             return seqCounter.incrementAndGet();
         }
 
+        /**
+         * 在记录一条 Span 后累加对应的总计、错误、工具调用、RAG 检索与人工审批指标。
+         *
+         * @param type    Span 类型
+         * @param status  Span 执行状态
+         * @param ragHits RAG 命中片段数（非 RAG 类型为 {@code null}）
+         */
         private void onSpanRecorded(TraceSpanType type, TraceStatus status, Integer ragHits) {
             spanCount.incrementAndGet();
             if (status == TraceStatus.ERROR || status == TraceStatus.BLOCKED) {

@@ -98,7 +98,7 @@ public class WebSearchServiceImpl implements WebSearchService {
             }
             return items;
         } catch (Exception ex) {
-            log.warn("Web search engine failed at {}: {}", searxngBaseUrl, ex.getMessage());
+            log.warn("联网检索引擎请求失败: endpoint={}, reason={}", searxngBaseUrl, ex.getMessage());
             throw new IllegalStateException("联网检索服务暂时不可用，请稍后重试", ex);
         }
     }
@@ -135,7 +135,7 @@ public class WebSearchServiceImpl implements WebSearchService {
                 }
             }
         } catch (Exception ex) {
-            log.debug("Headless crawler unavailable ({}), falling back to HTML parser for {}", ex.getMessage(), safeUrl);
+            log.debug("无头浏览器抓取不可用（{}），回退至 HTML 解析器: url={}", ex.getMessage(), safeUrl);
         }
 
         // 2. 纯 Java 安全出站抓取 + Jsoup 离线解析（单次 DNS 校验并绑定连接 IP，禁重定向防 302 穿透内网）

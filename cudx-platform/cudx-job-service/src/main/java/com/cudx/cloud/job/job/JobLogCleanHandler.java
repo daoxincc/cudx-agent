@@ -48,6 +48,12 @@ public class JobLogCleanHandler {
         return JobResult.success("清理完成，共删除 " + deleted + " 条过期执行日志（保留最近 " + retentionDays + " 天）");
     }
 
+    /**
+     * 从清理任务 JSON 参数中解析日志保留天数，未配置或解析失败时默认保留 30 天。
+     *
+     * @param param 任务参数 JSON 字符串
+     * @return 日志保留天数
+     */
     private int parseRetentionDays(String param) {
         if (!StringUtils.hasText(param)) {
             return 30;
@@ -58,7 +64,7 @@ public class JobLogCleanHandler {
                 return node.get("retentionDays").asInt();
             }
         } catch (Exception ex) {
-            log.warn("Failed to parse jobLogCleanJob param as JSON, fallback to 30 days. param={}", param, ex);
+            log.warn("解析日志清理任务 JSON 参数失败，回退默认保留 30 天: param={}", param, ex);
         }
         return 30;
     }

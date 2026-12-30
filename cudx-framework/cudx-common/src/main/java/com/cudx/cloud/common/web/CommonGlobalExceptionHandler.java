@@ -62,7 +62,7 @@ public class CommonGlobalExceptionHandler {
      */
     @ExceptionHandler({AsyncRequestTimeoutException.class, AsyncRequestNotUsableException.class})
     public void handleAsyncDisconnect(Exception ex) {
-        log.debug("Async/SSE connection closed or timed out: {}", ex.getMessage());
+        log.debug("异步或 SSE 连接已关闭或超时：{}", ex.getMessage());
     }
 
     /**
@@ -180,10 +180,10 @@ public class CommonGlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<R<Void>> handleUnexpected(Exception ex, HttpServletResponse response) {
         if (isEventStreamOrCommitted(response)) {
-            log.debug("SSE/committed response terminated with exception: {}", ex.getMessage());
+            log.debug("SSE 或已提交响应因异常终止：{}", ex.getMessage());
             return null;
         }
-        log.error("Unhandled exception", ex);
+        log.error("未捕获的系统异常", ex);
         String msg = resolveMessage(
                 // 服务内部异常，请稍后重试
                 CommonErrorCode.INTERNAL.messageCode(),
@@ -196,6 +196,12 @@ public class CommonGlobalExceptionHandler {
                 .body(R.fail(500, CommonErrorCode.INTERNAL.messageCode(), msg));
     }
 
+    /**
+     * 按 HTTP 状态码映射兜底国际化错误码键。
+     *
+     * @param status HTTP 状态码
+     * @return 对应的公共错误码键
+     */
     private String fallbackMessageCode(int status) {
         return switch (status) {
             // 未登录或会话已过期，请重新登录
@@ -212,6 +218,14 @@ public class CommonGlobalExceptionHandler {
         };
     }
 
+    /**
+     * 按当前请求区域解析国际化错误文案，未配置消息源或键为空时回退默认文案。
+     *
+     * @param key            国际化消息键
+     * @param args           插值参数数组
+     * @param defaultMessage 兜底文案
+     * @return 解析后的错误文案
+     */
     private String resolveMessage(String key, Object[] args, String defaultMessage) {
         if (messageSource == null || key == null || key.isBlank()) {
             return defaultMessage;

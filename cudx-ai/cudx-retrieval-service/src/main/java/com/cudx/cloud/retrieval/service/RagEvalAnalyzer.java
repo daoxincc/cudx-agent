@@ -409,6 +409,13 @@ public class RagEvalAnalyzer {
         return (int) Math.max(1L, baseCount + humanAdded - humanRemoved);
     }
 
+    /**
+     * 计算前 K 条文档中是否至少命中 1 条相关标准答案（Hit@K）。
+     *
+     * @param docs 按最终得分排序后的文档级去重候选列表
+     * @param k    截断位置 K
+     * @return 命中返回 1.0，否则返回 0.0
+     */
     private double computeHitAtK(List<CandidateTrace> docs, int k) {
         int limit = Math.min(docs.size(), k);
         for (int i = 0; i < limit; i++) {
@@ -419,6 +426,14 @@ public class RagEvalAnalyzer {
         return 0D;
     }
 
+    /**
+     * 计算前 K 条文档中的标准答案召回率（Recall@K）。
+     *
+     * @param docs      按最终得分排序后的文档级去重候选列表
+     * @param k         截断位置 K
+     * @param totalGold 有效标准答案总数
+     * @return 保留 4 位小数的 Recall@K 指标
+     */
     private double computeRecallAtK(List<CandidateTrace> docs, int k, int totalGold) {
         int limit = Math.min(docs.size(), k);
         int hits = 0;
@@ -430,6 +445,13 @@ public class RagEvalAnalyzer {
         return round4(Math.min(1D, (double) hits / Math.max(1, totalGold)));
     }
 
+    /**
+     * 计算前 K 条文档的平均倒数排名（MRR@K）。
+     *
+     * @param docs 按最终得分排序后的文档级去重候选列表
+     * @param k    截断位置 K
+     * @return 首个相关文档排名的倒数（保留 4 位小数），未命中返回 0.0
+     */
     private double computeMrrAtK(List<CandidateTrace> docs, int k) {
         int limit = Math.min(docs.size(), k);
         for (int i = 0; i < limit; i++) {
@@ -440,7 +462,16 @@ public class RagEvalAnalyzer {
         return 0D;
     }
 
+    /**
+     * 计算前 K 条文档的归一化折损累计增益（NDCG@K）。
+     *
+     * @param docs      按最终得分排序后的文档级去重候选列表
+     * @param k         截断位置 K
+     * @param totalGold 有效标准答案总数
+     * @return 保留 4 位小数的 NDCG@K 指标
+     */
     private double computeNdcgAtK(List<CandidateTrace> docs, int k, int totalGold) {
+        // 按折损权重 1 / log2(rank + 1) 累计实际 DCG 与理想 IDCG
         int limit = Math.min(docs.size(), k);
         double dcg = 0D;
         for (int i = 0; i < limit; i++) {
@@ -456,6 +487,17 @@ public class RagEvalAnalyzer {
         return idcg > 0D ? round4(dcg / idcg) : 0D;
     }
 
+    /**
+     * 判断候选切片是否命中任意标准答案（按切片 ID、文档 ID、文档名依次归一化比对）。
+     *
+     * @param chunkId 候选切片 ID
+     * @param docId   候选文档 ID
+     * @param docName 候选文档名称
+     * @param chunkSet 归一化后的标准切片 ID 集合
+     * @param idSet    归一化后的标准文档 ID 集合
+     * @param nameSet  归一化后的标准文档名称集合
+     * @return 是否命中标准答案
+     */
     private boolean matchesGold(String chunkId, String docId, String docName,
                                 Set<String> chunkSet, Set<String> idSet, Set<String> nameSet) {
         if (!chunkSet.isEmpty() && chunkId != null && chunkSet.contains(normalizeKey(chunkId))) {
@@ -470,6 +512,13 @@ public class RagEvalAnalyzer {
         return false;
     }
 
+    /**
+     * 在单路召回或融合通道排名列表中查找首个匹配目标标准答案键的排名记录。
+     *
+     * @param entries 通道排名列表
+     * @param normKey 归一化后的目标标识键
+     * @return 最佳匹配排名记录，未命中返回 {@code null}
+     */
     private ChannelRankEntry findBestEntry(List<ChannelRankEntry> entries, String normKey) {
         if (entries == null) {
             return null;
@@ -484,6 +533,13 @@ public class RagEvalAnalyzer {
         return null;
     }
 
+    /**
+     * 在精排后候选列表中查找首个匹配目标标准答案键的候选追踪记录。
+     *
+     * @param candidates 候选追踪列表
+     * @param normKey    归一化后的目标标识键
+     * @return 最佳匹配候选记录，未命中返回 {@code null}
+     */
     private CandidateTrace findBestCandidate(List<CandidateTrace> candidates, String normKey) {
         for (CandidateTrace c : candidates) {
             if (normKey.equals(normalizeKey(c.docId()))
@@ -495,6 +551,12 @@ public class RagEvalAnalyzer {
         return null;
     }
 
+    /**
+     * 将原始标识列表去空、去首尾空格并转为小写归一化集合。
+     *
+     * @param list 原始字符串列表
+     * @return 归一化标识集合
+     */
     private Set<String> toNormalizedSet(List<String> list) {
         if (list == null || list.isEmpty()) {
             return Set.of();
@@ -508,10 +570,22 @@ public class RagEvalAnalyzer {
         return set;
     }
 
+    /**
+     * 将匹配键执行去空格与小写归一化处理。
+     *
+     * @param raw 原始字符串
+     * @return 归一化结果（入参为 null 时返回空串）
+     */
     private String normalizeKey(String raw) {
         return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * 按顺序返回首个非空且非空白的字符串。
+     *
+     * @param values 候选字符串数组
+     * @return 首个有效字符串，均为空白时返回 {@code null}
+     */
     private String firstNonNull(String... values) {
         for (String v : values) {
             if (v != null && !v.isBlank()) {
@@ -521,12 +595,24 @@ public class RagEvalAnalyzer {
         return null;
     }
 
+    /**
+     * 获取评测明细当前生效的错因分类（人工复核归因优先于自动归因）。
+     *
+     * @param r 评测明细实体
+     * @return 生效的错因分类编码
+     */
     private String effectiveErrorType(RagEvalResultEntity r) {
         return (r.getHumanErrorType() != null && !r.getHumanErrorType().isBlank())
                 ? r.getHumanErrorType()
                 : r.getAutoErrorType();
     }
 
+    /**
+     * 返回对比差异类型的排序优先级（退化优先展示，其次提升，最后持平）。
+     *
+     * @param changeType 差异类型编码
+     * @return 排序优先级数值（越小越靠前）
+     */
     private int changePriority(String changeType) {
         if (EvalDiffChangeType.REGRESSED.name().equals(changeType)) {
             return 0;
@@ -537,6 +623,13 @@ public class RagEvalAnalyzer {
         return 2;
     }
 
+    /**
+     * 计算耗时样本列表的指定分位数（如 P50、P95）。
+     *
+     * @param values 耗时样本列表
+     * @param p      分位比例（0~1）
+     * @return 对应分位数值，样本为空时返回 0
+     */
     private long percentile(List<Long> values, double p) {
         if (values.isEmpty()) {
             return 0L;
@@ -547,10 +640,22 @@ public class RagEvalAnalyzer {
         return sorted.get(Math.max(0, Math.min(idx, sorted.size() - 1)));
     }
 
+    /**
+     * 将可空 {@link Double} 安全转换为基础类型 {@code double}（空值按 0 处理）。
+     *
+     * @param d 可空双精度数值
+     * @return 非空双精度数值
+     */
     private double safeDouble(Double d) {
         return d != null ? d : 0D;
     }
 
+    /**
+     * 对指标分值执行四舍五入保留 4 位小数。
+     *
+     * @param val 原始指标值
+     * @return 保留 4 位小数后的指标值
+     */
     private double round4(double val) {
         return Math.round(val * 10000D) / 10000D;
     }

@@ -75,7 +75,7 @@ public class WorkflowInternalController {
         try {
             graph = objectMapper.readValue(ver.getGraphJson(), WorkflowGraph.class);
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow graph JSON for definition={} version={}: {}",
+            log.warn("解析工作流版本流程图 JSON 失败: definitionId={}, version={}, error={}",
                     definitionId, version, ex.getMessage());
             // 工作流版本流程图解析失败
             throw BusinessException.of(WorkflowErrorCode.VERSION_GRAPH_PARSE_FAILED);

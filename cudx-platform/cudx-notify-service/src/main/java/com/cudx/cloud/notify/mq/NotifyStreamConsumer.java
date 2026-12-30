@@ -105,7 +105,7 @@ public class NotifyStreamConsumer {
         String group = NotifyStreamConstants.CONSUMER_GROUP;
         ensureGroupExists(streamKey, group);
 
-        log.info("Started Redis Stream notice consumer [group={}, consumer={}, stream={}]",
+        log.info("已启动 Redis Stream 站内信消费者 [group={}，consumer={}，stream={}]",
                 group, consumerName, streamKey);
 
         StreamReadOptions readOptions = StreamReadOptions.empty()
@@ -141,7 +141,7 @@ public class NotifyStreamConsumer {
                 if (msg.contains("NOGROUP")) {
                     ensureGroupExists(streamKey, group);
                 } else {
-                    log.warn("Redis Stream notice consumer error (retry in {}ms): {}", backoffMs, msg);
+                    log.warn("Redis Stream 站内信消费异常，将在 {}ms 后退避重试：{}", backoffMs, msg);
                     sleepQuietly(backoffMs);
                     backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
                 }
@@ -191,6 +191,7 @@ public class NotifyStreamConsumer {
                     continue;
                 }
                 for (MapRecord<String, Object, Object> record : claimed) {
+                    // 达到最大投递次数时转入死信队列并 ACK，避免毒丸消息持续占用 Pending 队列
                     if (pending.getTotalDeliveryCount() >= MAX_DELIVERY_ATTEMPTS) {
                         routeToDeadLetterAndAck(streamKey, group, record, pending.getTotalDeliveryCount());
                     } else {
@@ -237,10 +238,10 @@ public class NotifyStreamConsumer {
             dlqBody.put("consumer", consumerName);
             redisTemplate.opsForStream().add(streamKey + DLQ_STREAM_SUFFIX, dlqBody);
             redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
-            log.error("Notice stream record exceeded max attempts ({}), routed to DLQ and ACKed [id={}]",
+            log.error("站内信 Stream 消息超过最大投递次数（{}），已路由至死信流并确认 ACK [id={}]",
                     deliveryCount, record.getId());
         } catch (Exception ex) {
-            log.error("Failed to route notice stream record to DLQ [id={}]: {}",
+            log.error("路由站内信 Stream 消息至死信流失败 [id={}]：{}",
                     record.getId(), ex.getMessage(), ex);
         }
     }
@@ -261,7 +262,7 @@ public class NotifyStreamConsumer {
             }
             redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
         } catch (Exception ex) {
-            log.error("Failed to process notice stream record [id={}]: {}", record.getId(), ex.getMessage(), ex);
+            log.error("处理站内信 Stream 消息失败 [id={}]：{}", record.getId(), ex.getMessage(), ex);
         }
     }
 
@@ -274,11 +275,11 @@ public class NotifyStreamConsumer {
     private void ensureGroupExists(String streamKey, String group) {
         try {
             redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.latest(), group);
-            log.info("Created Redis Stream consumer group [{}] on stream [{}]", group, streamKey);
+            log.info("已创建 Redis Stream 消费组 [{}]，所属 Stream [{}]", group, streamKey);
         } catch (Exception ex) {
             String msg = ex.getMessage();
             if (msg == null || !msg.contains("BUSYGROUP")) {
-                log.debug("Ensure Redis Stream group [{}] result: {}", group, msg);
+                log.debug("确保 Redis Stream 消费组 [{}] 存在结果：{}", group, msg);
             }
         }
     }

@@ -42,6 +42,12 @@ public class PostgresOffsetDateTimeTypeHandler extends BaseTypeHandler<OffsetDat
         return toShanghaiOffset(cs.getObject(columnIndex, OffsetDateTime.class));
     }
 
+    /**
+     * 将数据库返回的带时区时间统一转换为上海时区（Asia/Shanghai）的 {@link OffsetDateTime}。
+     *
+     * @param raw 原始时间值
+     * @return 转换后的时间值（入参为空时返回 {@code null}）
+     */
     private OffsetDateTime toShanghaiOffset(OffsetDateTime raw) {
         if (raw == null) {
             return null;

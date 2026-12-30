@@ -24,6 +24,7 @@ public final class LlmExecutionSupport {
     private static final Pattern TEMPLATE_VAR_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_]{1,64})\\s*\\}\\}");
     private static final BigDecimal ONE_THOUSAND = BigDecimal.valueOf(1000);
 
+    /** 私有构造器，禁止外部实例化工具类。 */
     private LlmExecutionSupport() {}
 
     /**
@@ -72,7 +73,7 @@ public final class LlmExecutionSupport {
                 }
             }
         } catch (Exception ex) {
-            log.debug("Failed to extract cachedTokens via reflection from {}: {}",
+            log.debug("通过反射从 {} 提取 cachedTokens 失败: {}",
                     nativeUsage.getClass().getName(), ex.getMessage());
         }
         return 0L;

@@ -103,6 +103,12 @@ public class OAuth2JwtVerifier {
         this(lbFunction, redisTemplate, buildDefaultProperties(jwksUri), legacyJwtSecret);
     }
 
+    /**
+     * 基于指定的 JWKS 端点地址构造默认 OAuth2 JWT 校验配置（兼容单测快捷构造）。
+     *
+     * @param jwksUri JWKS 公钥集地址
+     * @return 默认配置对象
+     */
     private static OAuth2JwtProperties buildDefaultProperties(String jwksUri) {
         OAuth2JwtProperties props = new OAuth2JwtProperties();
         if (jwksUri != null && !jwksUri.isBlank()) {
@@ -125,7 +131,7 @@ public class OAuth2JwtVerifier {
         try {
             signedJwt = SignedJWT.parse(token);
         } catch (Exception ex) {
-            log.debug("Failed to parse Bearer JWT token: {}", ex.getMessage());
+            log.debug("解析 Bearer JWT 令牌失败：{}", ex.getMessage());
             return Mono.empty();
         }
 
@@ -169,18 +175,19 @@ public class OAuth2JwtVerifier {
             return redisTemplate.hasKey(sessionKey)
                     .timeout(sessionRedisTimeout)
                     .onErrorResume(ex -> {
+                        // Redis 不可用或超时时按安全基线策略决定放行已验签令牌还是 Fail-Closed 拒绝
                         if (sessionRedisFailOpen) {
-                            log.warn("Redis session check failed/timed out for jti={} (fail-open, allow verified RS256): {}",
+                            log.warn("Redis 会话校验失败或超时（fail-open，放行已验签 RS256 令牌），jti={}：{}",
                                     jti, ex.getMessage());
                             return Mono.just(true);
                         }
-                        log.warn("Redis session check failed/timed out for jti={} (fail-closed, reject token): {}",
+                        log.warn("Redis 会话校验失败或超时（fail-closed，拒绝令牌），jti={}：{}",
                                 jti, ex.getMessage());
                         return Mono.just(false);
                     })
                     .flatMap(active -> Boolean.TRUE.equals(active) ? Mono.just(mapped) : Mono.empty());
         } catch (Exception ex) {
-            log.debug("RS256 JWT verification failed: {}", ex.getMessage());
+            log.debug("RS256 JWT 签名或会话校验失败：{}", ex.getMessage());
             return Mono.empty();
         }
     }
@@ -237,7 +244,7 @@ public class OAuth2JwtVerifier {
                 .bodyToMono(String.class)
                 .doOnNext(this::parseAndCacheJwks)
                 .onErrorResume(ex -> {
-                    log.warn("Failed to fetch JWKS from {}: {}", jwksUri, ex.getMessage());
+                    log.warn("从 {} 拉取 JWKS 公钥集失败：{}", jwksUri, ex.getMessage());
                     return Mono.empty();
                 })
                 .then()
@@ -266,9 +273,9 @@ public class OAuth2JwtVerifier {
                     publicKeyCache.put(rsaKey.getKeyID(), rsaKey.toRSAPublicKey());
                 }
             }
-            log.info("Refreshed OAuth2 JWKS from {}, cached keys={}", jwksUri, publicKeyCache.size());
+            log.info("已从 {} 刷新 OAuth2 JWKS 公钥集，当前缓存公钥数={}", jwksUri, publicKeyCache.size());
         } catch (Exception ex) {
-            log.warn("Failed to parse JWKS payload from {}: {}", jwksUri, ex.getMessage());
+            log.warn("解析来自 {} 的 JWKS 载荷失败：{}", jwksUri, ex.getMessage());
         }
     }
 

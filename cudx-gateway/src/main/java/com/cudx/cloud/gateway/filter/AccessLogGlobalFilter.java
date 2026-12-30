@@ -126,25 +126,25 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
         }
         try {
             if (isNoisyRequest(ctx.method(), ctx.path()) && status < 400 && error == null && !clientCancelled) {
-                log.debug("GATEWAY {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
+                log.debug("网关访问 {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
                         methodName, fullPath, routeId, status, costMs, user, clientIp);
                 return;
             }
 
             if (error != null) {
-                log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | error={}",
+                log.error("网关访问异常 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | error={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp, error.getMessage(), error);
             } else if (clientCancelled) {
-                log.warn("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal=CANCEL | clientAborted=true",
+                log.warn("网关访问中断 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal=CANCEL | clientAborted=true",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp);
             } else if (status >= 500) {
-                log.error("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
+                log.error("网关服务端错误 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);
             } else if (status >= 400) {
-                log.warn("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
+                log.warn("网关客户端错误 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp, signalType);
             } else {
-                log.info("GATEWAY {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={}",
+                log.info("网关访问 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp);
             }
         } finally {

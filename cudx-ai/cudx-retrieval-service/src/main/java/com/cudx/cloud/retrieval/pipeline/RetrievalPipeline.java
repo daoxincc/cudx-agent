@@ -201,6 +201,7 @@ public class RetrievalPipeline {
             }
         }
 
+        // 按通道汇总多子查询召回结果并按各通道主分数降序重排，避免低分重复命中挤占前排
         Map<String, List<ScoredChunk>> channelResults = new LinkedHashMap<>();
         for (Map.Entry<String, Map<String, ScoredChunk>> entry : mergedByChannel.entrySet()) {
             List<ScoredChunk> sortedChannel = new ArrayList<>(entry.getValue().values());
@@ -243,6 +244,7 @@ public class RetrievalPipeline {
                         context.query(), docs, context.rerankModelId(), user.tenantId(), context.rerankUrlOverride()
                 ));
                 Map<Integer, Double> scores = rerankResult.scores();
+                // 按模型返回的相关性分值覆盖最终得分并重新排序
                 if (!scores.isEmpty()) {
                     for (int i = 0; i < rerankPool.size(); i++) {
                         Double rs = scores.get(i);
@@ -262,7 +264,7 @@ public class RetrievalPipeline {
                     rerankMessage = "精排未返回有效分值，已回退融合排序";
                 }
             } catch (Exception ex) {
-                log.warn("Rerank failed, falling back to weighted RRF: {}", ex.getMessage());
+                log.warn("精排调用失败，已回退至加权 RRF 融合排序: reason={}", ex.getMessage());
                 rerankMessage = sanitizeRerankFallbackMessage(ex);
             }
             rerankMs = System.currentTimeMillis() - t0;

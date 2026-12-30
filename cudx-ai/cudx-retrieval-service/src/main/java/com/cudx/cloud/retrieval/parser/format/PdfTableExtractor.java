@@ -67,6 +67,7 @@ final class PdfTableExtractor {
     /** 视觉行封装。 */
     private record VisualRow(float y, float minX, float maxX, float height, List<RowSeg> segments) {}
 
+    /** 禁止外部实例化 PDF 表格提取工具类。 */
     private PdfTableExtractor() {
     }
 
@@ -294,6 +295,12 @@ final class PdfTableExtractor {
         return span;
     }
 
+    /**
+     * 将单元格跨度覆盖的网格位置标记为已消费，避免合并单元格被重复解析。
+     *
+     * @param consumed 网格消费标记二维数组
+     * @param span     当前单元格的行列跨度
+     */
     private static void markConsumed(boolean[][] consumed, CellSpan span) {
         for (int r = span.startR(); r < span.startR() + span.rowSpan() && r < consumed.length; r++) {
             for (int c = span.startC(); c < span.startC() + span.colSpan() && c < consumed[r].length; c++) {

@@ -175,7 +175,7 @@ public class GatewayRsaKeyManager {
                         properties.getPublicKeyPem(),
                         properties.getPrivateKeyPem());
                 registerKeyPair(staticPair);
-                log.info("Loaded static gateway transport RSA key pair: kid={}", staticPair.kid());
+                log.info("已加载静态网关传输加密 RSA 密钥对：kid={}", staticPair.kid());
                 return Mono.just(staticPair);
             } catch (Exception ex) {
                 return Mono.error(new IllegalStateException("静态配置 cudx.crypto RSA 密钥解析失败", ex));
@@ -188,7 +188,7 @@ public class GatewayRsaKeyManager {
                 .flatMap(this::parseStoredKeyPair)
                 .switchIfEmpty(Mono.defer(() -> generateAndShareViaRedis(redisKey)))
                 .onErrorResume(ex -> {
-                    log.warn("Redis unavailable when loading gateway RSA key pair, falling back to in-memory key pair: {}",
+                    log.warn("加载网关 RSA 密钥对时 Redis 不可用，已回退至本地内存密钥对：{}",
                             ex.getMessage());
                     ManagedKeyPair fallback = currentKeyPair.get();
                     if (fallback != null) {
@@ -222,7 +222,7 @@ public class GatewayRsaKeyManager {
                 .timeout(REDIS_TIMEOUT)
                 .flatMap(acquired -> {
                     if (Boolean.TRUE.equals(acquired)) {
-                        log.info("Generated and persisted gateway transport RSA-2048 key pair to Redis: kid={}",
+                        log.info("已生成网关传输加密 RSA-2048 密钥对并持久化至 Redis：kid={}",
                                 candidate.kid());
                         return Mono.just(candidate);
                     }
@@ -247,10 +247,10 @@ public class GatewayRsaKeyManager {
                 return Mono.empty();
             }
             ManagedKeyPair pair = buildFromBase64(payload.kid(), payload.publicKey(), payload.privateKey());
-            log.info("Loaded shared gateway transport RSA-2048 key pair from Redis: kid={}", pair.kid());
+            log.info("已从 Redis 加载共享网关传输加密 RSA-2048 密钥对：kid={}", pair.kid());
             return Mono.just(pair);
         } catch (Exception ex) {
-            log.warn("Failed to parse stored gateway RSA key pair from Redis: {}", ex.getMessage());
+            log.warn("解析 Redis 中存储的网关 RSA 密钥对失败：{}", ex.getMessage());
             return Mono.empty();
         }
     }
@@ -327,12 +327,30 @@ public class GatewayRsaKeyManager {
         }
     }
 
+    /**
+     * 从 PEM 文本解析构建受管 RSA 密钥对。
+     *
+     * @param kid           密钥标识
+     * @param publicKeyPem  PEM 格式公钥
+     * @param privateKeyPem PEM 格式私钥
+     * @return 受管密钥对对象
+     * @throws Exception 密钥解析异常
+     */
     private ManagedKeyPair buildFromPem(String kid, String publicKeyPem, String privateKeyPem) throws Exception {
         String pubB64 = stripPem(publicKeyPem);
         String priB64 = stripPem(privateKeyPem);
         return buildFromBase64(kid, pubB64, priB64);
     }
 
+    /**
+     * 从 Base64 编码的 X.509 公钥与 PKCS#8 私钥构建受管 RSA 密钥对。
+     *
+     * @param kid    密钥标识
+     * @param pubB64 Base64 编码公钥
+     * @param priB64 Base64 编码私钥
+     * @return 受管密钥对对象
+     * @throws Exception 密钥解析异常
+     */
     private ManagedKeyPair buildFromBase64(String kid, String pubB64, String priB64) throws Exception {
         KeyFactory factory = KeyFactory.getInstance("RSA");
         PublicKey publicKey = factory.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(pubB64)));
@@ -340,22 +358,44 @@ public class GatewayRsaKeyManager {
         return new ManagedKeyPair(kid, publicKey, privateKey, pubB64, priB64, toPublicPem(pubB64));
     }
 
+    /**
+     * 将密钥对注册为当前生效密钥并写入本地 kid 缓存。
+     *
+     * @param pair 受管密钥对
+     */
     private void registerKeyPair(ManagedKeyPair pair) {
         currentKeyPair.set(pair);
         keyCacheByKid.put(pair.kid(), pair);
     }
 
+    /**
+     * 判断配置中是否同时提供了静态公钥与私钥 PEM。
+     *
+     * @return 静态密钥配置完整返回 {@code true}
+     */
     private boolean hasStaticKeyConfig() {
         return properties.getPublicKeyPem() != null && !properties.getPublicKeyPem().isBlank()
                 && properties.getPrivateKeyPem() != null && !properties.getPrivateKeyPem().isBlank();
     }
 
+    /**
+     * 剥离 PEM 文本的头尾标记与空白字符，提取纯 Base64 串。
+     *
+     * @param pem 原始 PEM 字符串
+     * @return 纯 Base64 字符串
+     */
     private String stripPem(String pem) {
         return pem.replaceAll("-----BEGIN [^-]+-----", "")
                 .replaceAll("-----END [^-]+-----", "")
                 .replaceAll("\\s+", "");
     }
 
+    /**
+     * 将 Base64 公钥内容按每行 64 字符折行并封装为标准 PEM 格式。
+     *
+     * @param base64 Base64 编码公钥
+     * @return PEM 格式公钥文本
+     */
     private String toPublicPem(String base64) {
         StringBuilder sb = new StringBuilder("-----BEGIN PUBLIC KEY-----\n");
         for (int i = 0; i < base64.length(); i += 64) {

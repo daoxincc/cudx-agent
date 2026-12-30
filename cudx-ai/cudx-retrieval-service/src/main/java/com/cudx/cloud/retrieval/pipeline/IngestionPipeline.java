@@ -217,7 +217,7 @@ public class IngestionPipeline {
             chunkMapper.insertChunk(param);
         }
         long elapsedMs = System.currentTimeMillis() - prepared.startMs();
-        log.info("Ingestion pipeline completed: file='{}', parser={}, strategy={}, chunks={}, parents={}, embedded={}, dim={}, elapsed={}ms",
+        log.info("文档摄取管线完成: file='{}', parser={}, strategy={}, chunks={}, parents={}, embedded={}, dim={}, elapsed={}ms",
                 prepared.fileName(), prepared.parserCode(), prepared.strategyName(), prepared.chunkCount(),
                 prepared.parentCount(), prepared.embeddedCount(), prepared.embeddingDim(), elapsedMs);
         return new IngestResult(
@@ -240,6 +240,17 @@ public class IngestionPipeline {
             List<DocumentChunkMapper.ChunkInsertParam> insertParams
     ) {}
 
+    /**
+     * 将增强后的切片草稿拆分为父块与可检索子块/普通块，完成批量向量化并构建待落库参数列表。
+     *
+     * @param cmd      摄取命令上下文
+     * @param parser   实际执行的文档解析器
+     * @param document 结构化解析文档 IR
+     * @param strategy 切片策略
+     * @param drafts   增强后的切片草稿列表
+     * @param startMs  摄取开始时间戳（毫秒）
+     * @return 预计算完成的待落库切片封装
+     */
     private PreparedIngestion prepareFromDrafts(
             IngestCommand cmd,
             DocumentParser parser,
@@ -248,6 +259,7 @@ public class IngestionPipeline {
             List<ChunkDraft> drafts,
             long startMs
     ) {
+        // 拆分父块与可检索块：父块仅作为上下文回溯容器不参与向量化，子块/普通块参与批量向量化建索
         List<ChunkDraft> parentDrafts = new ArrayList<>();
         List<ChunkDraft> searchableDrafts = new ArrayList<>();
         for (ChunkDraft draft : drafts) {
@@ -258,6 +270,7 @@ public class IngestionPipeline {
             }
         }
 
+        // 先为父块预分配 UUIDv7 并建立本地索引映射，供子块通过 parentLocalIndex 关联父块 ID
         List<DocumentChunkMapper.ChunkInsertParam> insertParams = new ArrayList<>(parentDrafts.size() + searchableDrafts.size());
         Map<Integer, UUID> parentIdMap = new HashMap<>();
         for (ChunkDraft parent : parentDrafts) {

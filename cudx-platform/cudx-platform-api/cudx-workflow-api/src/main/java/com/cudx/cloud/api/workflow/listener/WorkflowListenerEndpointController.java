@@ -78,7 +78,7 @@ public class WorkflowListenerEndpointController {
             WorkflowListenerResult result = listener.onEvent(event);
             return R.ok(result != null ? result : WorkflowListenerResult.ok());
         } catch (Exception ex) {
-            log.warn("Workflow listener '{}' execution threw exception: {}", handlerCode, ex.getMessage(), ex);
+            log.warn("工作流监听器 '{}' 执行抛出异常：{}", handlerCode, ex.getMessage(), ex);
             return R.ok(WorkflowListenerResult.fail(ex.getMessage() != null ? ex.getMessage() : "监听器执行异常"));
         }
     }

@@ -357,6 +357,11 @@ public class SystemOrgServiceImpl implements SystemOrgService {
         DataChangeAuditContext.putReason("删除组织机构（含 " + descendants.size() + " 个子机构）");
     }
 
+    /**
+     * 若权限快照缓存服务已装配，则推进指定租户的权限版本号触发权限快照失效。
+     *
+     * @param tenantId 租户标识
+     */
     private void invalidateTenantAuthScope(String tenantId) {
         if (authScopeCacheService != null) {
             authScopeCacheService.invalidateTenant(tenantId);
@@ -530,7 +535,7 @@ public class SystemOrgServiceImpl implements SystemOrgService {
                 try {
                     list.add(UUID.fromString(trimmed));
                 } catch (IllegalArgumentException ex) {
-                    log.warn("Ignored malformed org parentId segment '{}' in parentIds '{}'", trimmed, parentIds);
+                    log.warn("忽略组织祖先路径中格式非法的 UUID 片段: segment={}, parentIds={}", trimmed, parentIds);
                 }
             }
         }

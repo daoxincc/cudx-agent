@@ -99,25 +99,26 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
     @Override
     public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
         if (systemAuthClient == null || userId == null || userId.isBlank()) {
-            log.warn("PreExecutionVerifier fail-closed: clientMissing={}, userId={}", systemAuthClient == null, userId);
+            log.warn("执行前权限复核按 fail-closed 拒绝：客户端缺失={}，userId={}", systemAuthClient == null, userId);
             return false;
         }
         try {
             R<SystemUserAuthDTO> resp = loadUserAuth(userId.trim());
             if (resp == null || resp.code() != 0 || resp.data() == null) {
-                log.warn("PreExecutionVerifier fail-closed: user auth lookup returned empty for userId={}", userId);
+                log.warn("执行前权限复核按 fail-closed 拒绝：用户鉴权查询返回为空，userId={}", userId);
                 return false;
             }
             SystemUserAuthDTO auth = resp.data();
+            // 校验用户所属租户与目标动作租户一致，防止跨租户越权
             if (tenantId != null && !tenantId.isBlank()
                     && auth.tenantId() != null && !auth.tenantId().isBlank()
                     && !tenantId.trim().equals(auth.tenantId().trim())) {
-                log.warn("PreExecutionVerifier fail-closed: tenant mismatch userId={} expected={} actual={}",
+                log.warn("执行前权限复核按 fail-closed 拒绝：租户不匹配，userId={} expected={} actual={}",
                         userId, tenantId, auth.tenantId());
                 return false;
             }
             if (!isAccountActive(auth.status())) {
-                log.warn("PreExecutionVerifier fail-closed: account inactive userId={} status={}", userId, auth.status());
+                log.warn("执行前权限复核按 fail-closed 拒绝：账号非启用状态，userId={} status={}", userId, auth.status());
                 return false;
             }
             if (auth.isAdmin()) {
@@ -147,7 +148,7 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             }
             return false;
         } catch (Exception ex) {
-            log.warn("PreExecutionVerifier fail-closed due to remote lookup error for userId={}: {}",
+            log.warn("执行前权限复核因远程鉴权查询异常按 fail-closed 拒绝，userId={}，原因：{}",
                     userId, ex.getMessage());
             return false;
         }
@@ -173,6 +174,16 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         return verifyAgentActionAuthorization(tenantId, instanceId, actionCode, endpointCode, null);
     }
 
+    /**
+     * 执行 Agent 动作实时授权校验：依次校验租户隔离、冻结白名单、流程定义节点声明及控制面 Agent 授权。
+     *
+     * @param tenantId     租户 ID
+     * @param instanceId   流程实例 ID
+     * @param actionCode   受控动作编码
+     * @param endpointCode 目标写端点编码
+     * @param boundAction  已绑定的受控动作实体（可为空）
+     * @return 校验通过返回 {@code true}，任意环节异常或不确定均按 fail-closed 返回 {@code false}
+     */
     private boolean verifyAgentActionAuthorization(
             String tenantId,
             UUID instanceId,
@@ -182,25 +193,25 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
     ) {
         if (instanceId == null || actionCode == null || actionCode.isBlank()
                 || endpointCode == null || endpointCode.isBlank()) {
-            log.warn("Agent action auth fail-closed: missing required parameters instanceId={} actionCode={}",
+            log.warn("Agent 动作授权按 fail-closed 拒绝：缺少必要参数，instanceId={} actionCode={}",
                     instanceId, actionCode);
             return false;
         }
         if (instanceMapper == null || versionMapper == null) {
-            log.warn("Agent action auth fail-closed: workflow metadata mappers unavailable for instanceId={}", instanceId);
+            log.warn("Agent 动作授权按 fail-closed 拒绝：流程元数据 Mapper 未装配，instanceId={}", instanceId);
             return false;
         }
         try {
             WfInstanceEntity instance = instanceMapper.selectById(instanceId);
             if (instance == null) {
-                log.warn("Agent action auth fail-closed: instance {} not found", instanceId);
+                log.warn("Agent 动作授权按 fail-closed 拒绝：流程实例不存在，instanceId={}", instanceId);
                 return false;
             }
             String effectiveTenant = tenantId != null && !tenantId.isBlank()
                     ? tenantId.trim()
                     : instance.getTenantId();
             if (effectiveTenant != null && !effectiveTenant.equals(instance.getTenantId())) {
-                log.warn("Agent action auth fail-closed: tenant mismatch for instance {}", instanceId);
+                log.warn("Agent 动作授权按 fail-closed 拒绝：流程实例租户不匹配，instanceId={}", instanceId);
                 return false;
             }
 
@@ -212,7 +223,7 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                         .filter(item -> item != null && !String.valueOf(item).isBlank())
                         .anyMatch(item -> actionCode.trim().equals(String.valueOf(item).trim()));
                 if (!inWhitelist) {
-                    log.warn("Agent action auth fail-closed: actionCode={} not in frozen allowedActionCodes for instance {}",
+                    log.warn("Agent 动作授权按 fail-closed 拒绝：actionCode={} 不在实例冻结白名单 allowedActionCodes 中，instanceId={}",
                             actionCode, instanceId);
                     return false;
                 }
@@ -224,7 +235,7 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                             .eq(WfDefinitionVersionEntity::getDefinitionId, instance.getDefinitionId())
                             .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion()));
             if (version == null || version.getGraphJson() == null || version.getGraphJson().isBlank()) {
-                log.warn("Agent action auth fail-closed: definition version graph missing for instance {}", instanceId);
+                log.warn("Agent 动作授权按 fail-closed 拒绝：实例绑定版本流程图缺失，instanceId={}", instanceId);
                 return false;
             }
             WorkflowGraph graph = objectMapper.readValue(version.getGraphJson(), WorkflowGraph.class);
@@ -245,7 +256,7 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                 }
             }
             if (matchedApprovalNode == null) {
-                log.warn("Agent action auth fail-closed: no node in definition {} v{} authorizes actionCode={} endpointCode={}",
+                log.warn("Agent 动作授权按 fail-closed 拒绝：流程定义 {} v{} 中无节点声明授权 actionCode={} endpointCode={}",
                         instance.getDefinitionId(), instance.getVersion(), actionCode, endpointCode);
                 return false;
             }
@@ -253,13 +264,13 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             // 3. P0-4：优先按动作创建时固化的来源 Agent 复核（杜绝并行多 Agent 串权），未固化且多 Agent 歧义时 fail-closed
             ResolvedAgentRef agentRef = resolveProposingAgent(boundAction, frozen, matchedApprovalNode, aiAgentNodes);
             if (agentRef.ambiguous()) {
-                log.warn("Agent action auth fail-closed: multiple AI_AGENT nodes without deterministic attribution for instance {}",
+                log.warn("Agent 动作授权按 fail-closed 拒绝：存在多个 AI_AGENT 节点且无法确定唯一来源归属，instanceId={}",
                         instanceId);
                 return false;
             }
             if (agentRef.hasIdentity()) {
                 if (releaseBundleClient == null) {
-                    log.warn("Agent action auth fail-closed: releaseBundleClient missing for agent id={} code={}",
+                    log.warn("Agent 动作授权按 fail-closed 拒绝：releaseBundleClient 未装配，agentId={} agentCode={}",
                             agentRef.agentAppId(), agentRef.agentAppCode());
                     return false;
                 }
@@ -267,14 +278,14 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                         effectiveTenant, agentRef.agentAppId(), agentRef.agentAppCode(),
                         actionCode.trim(), endpointCode.trim());
                 if (authResp == null || authResp.code() != 0 || !Boolean.TRUE.equals(authResp.data())) {
-                    log.warn("Agent action auth fail-closed: agent (id={}, code={}) not authorized for action={} endpoint={}",
+                    log.warn("Agent 动作授权按 fail-closed 拒绝：Agent（id={}, code={}）未获授权执行 action={} endpoint={}",
                             agentRef.agentAppId(), agentRef.agentAppCode(), actionCode, endpointCode);
                     return false;
                 }
             }
             return true;
         } catch (Exception ex) {
-            log.warn("Agent action auth fail-closed due to error for instance {}: {}", instanceId, ex.getMessage());
+            log.warn("Agent 动作授权因异常按 fail-closed 拒绝，instanceId={}，原因：{}", instanceId, ex.getMessage());
             return false;
         }
     }
@@ -328,6 +339,12 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         return new ResolvedAgentRef(null, null, true);
     }
 
+    /**
+     * 从单个 AI_AGENT 节点配置中提取 Agent 应用 ID 与编码。
+     *
+     * @param node AI_AGENT 流程节点
+     * @return 解析得到的 Agent 引用信息
+     */
     private ResolvedAgentRef extractAgentRefFromNode(WorkflowGraph.WorkflowNode node) {
         Map<String, Object> cfg = node.safeConfig();
         UUID id = parseUuid(cfg.get("agentAppId"));
@@ -341,6 +358,12 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         return null;
     }
 
+    /**
+     * 根据用户 ID（优先按 UUID 查询，否则按用户名查询）加载系统鉴权信息。
+     *
+     * @param userId 用户 ID 或用户名
+     * @return 用户鉴权响应
+     */
     private R<SystemUserAuthDTO> loadUserAuth(String userId) {
         try {
             UUID uuid = UUID.fromString(userId);
@@ -350,6 +373,12 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         }
     }
 
+    /**
+     * 判断账号状态是否为可用启用态（ACTIVE / ENABLED / NORMAL）。
+     *
+     * @param status 账号状态字符串
+     * @return 账号处于启用状态返回 {@code true}
+     */
     private boolean isAccountActive(String status) {
         if (status == null || status.isBlank()) {
             return false;
@@ -358,10 +387,22 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         return "ACTIVE".equals(normalized) || "ENABLED".equals(normalized) || "NORMAL".equals(normalized);
     }
 
+    /**
+     * 将对象安全转换为去除首尾空白的字符串，空值返回空字符串。
+     *
+     * @param raw 原始对象
+     * @return 规范化后的字符串
+     */
     private String asTrimmedString(Object raw) {
         return raw != null ? String.valueOf(raw).trim() : "";
     }
 
+    /**
+     * 将对象安全解析为 UUID，格式非法或为空时返回 {@code null}。
+     *
+     * @param raw 原始对象
+     * @return 解析后的 UUID，失败返回 {@code null}
+     */
     private UUID parseUuid(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
             return null;
@@ -373,6 +414,12 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         }
     }
 
+    /**
+     * 将 JSON 字符串安全解析为键值映射，解析失败时返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 解析后的键值映射
+     */
     private Map<String, Object> parseJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return Map.of();

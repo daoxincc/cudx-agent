@@ -125,6 +125,14 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         return getByIdInternal(tenantId, id, UserContextHolder.get());
     }
 
+    /**
+     * 按租户与主键查询未删除的流程定义，并校验当前用户的数据范围访问权限。
+     *
+     * @param tenantId    租户 ID
+     * @param id          流程定义 ID
+     * @param currentUser 当前登录用户上下文
+     * @return 流程定义实体
+     */
     private WfDefinitionEntity getByIdInternal(String tenantId, UUID id, UserContext currentUser) {
         WfDefinitionEntity entity = definitionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionEntity>()
@@ -343,10 +351,23 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         );
     }
 
+    /**
+     * 校验并返回当前用户具备管理权限的流程定义。
+     *
+     * @param user 当前登录用户上下文
+     * @param id   流程定义 ID
+     * @return 可管理的流程定义实体
+     */
     private WfDefinitionEntity requireManageableDefinition(UserContext user, UUID id) {
         return getByIdInternal(user != null ? user.tenantId() : null, id, user);
     }
 
+    /**
+     * 解析流程画布 JSON 并执行基础结构校验。
+     *
+     * @param graphJson 流程画布 JSON 字符串
+     * @return 解析后的流程定义图模型
+     */
     private WorkflowGraph validateGraph(String graphJson) {
         WorkflowGraph graph;
         try {
@@ -367,14 +388,32 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         WorkflowGraphValidator.validateForPublish(graph);
     }
 
+    /**
+     * 规范化流程分类编码，非法或空值时回退为默认分类。
+     *
+     * @param raw 原始分类编码
+     * @return 规范化后的分类枚举名称
+     */
     private String normalizeCategory(String raw) {
         return WorkflowDefinitionCategory.parseOrDefault(raw).name();
     }
 
+    /**
+     * 规范化租户标识，为空时回退至默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }
 
+    /**
+     * 解析当前操作人标识（优先取 userId，其次取 username，兜底返回 system）。
+     *
+     * @param user 当前登录用户上下文
+     * @return 操作人标识
+     */
     private String resolveOperatorId(UserContext user) {
         if (user == null) {
             return "system";

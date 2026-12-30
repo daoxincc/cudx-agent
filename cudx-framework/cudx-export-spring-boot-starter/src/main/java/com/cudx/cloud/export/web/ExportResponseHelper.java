@@ -21,6 +21,7 @@ public final class ExportResponseHelper {
     private static final String HEADER_X_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
     private static final String NOSNIFF = "nosniff";
 
+    /** 私有构造器，禁止外部实例化 */
     private ExportResponseHelper() {
     }
 

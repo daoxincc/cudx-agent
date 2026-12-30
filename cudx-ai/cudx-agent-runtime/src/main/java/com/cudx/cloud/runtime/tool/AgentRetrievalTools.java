@@ -144,6 +144,14 @@ public final class AgentRetrievalTools {
             }
         }
 
+        /**
+         * 记录知识库检索对应的 Trace Span。
+         *
+         * @param query     检索查询词
+         * @param hits      命中的引用片段列表
+         * @param startedAt 检索开始时间
+         * @param errorMsg  失败时的错误信息（成功为 {@code null}）
+         */
         private void recordRagSpan(String query, List<CitationItem> hits, OffsetDateTime startedAt, String errorMsg) {
             if (traceHook == null || traceHook.recorder() == null) {
                 return;
@@ -305,6 +313,15 @@ public final class AgentRetrievalTools {
             }
         }
 
+        /**
+         * 记录联网搜索或网页抓取工具对应的 Trace Span。
+         *
+         * @param toolName  工具名称
+         * @param input     工具入参摘要
+         * @param output    工具输出摘要
+         * @param startedAt 调用开始时间
+         * @param errorMsg  失败时的错误信息（成功为 {@code null}）
+         */
         private void recordWebSpan(String toolName, Map<String, Object> input, Map<String, Object> output,
                                    OffsetDateTime startedAt, String errorMsg) {
             if (traceHook == null || traceHook.recorder() == null) {

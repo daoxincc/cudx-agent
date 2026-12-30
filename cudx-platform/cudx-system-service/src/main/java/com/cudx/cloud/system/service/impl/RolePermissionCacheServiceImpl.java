@@ -74,7 +74,7 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
                 }
             }
         } catch (Exception ex) {
-            log.warn("Failed to read role permissions from Redis, falling back to DB: {}", ex.getMessage());
+            log.warn("从 Redis 读取角色权限缓存失败，回退数据库查询: {}", ex.getMessage());
             return queryDbMerged(tenantId, roles);
         }
 
@@ -90,7 +90,7 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
                 redis.opsForHash().putAll(cacheKey, toCache);
                 redis.expire(cacheKey, CACHE_TTL);
             } catch (Exception ex) {
-                log.warn("Failed to backfill role permissions cache in Redis: {}", ex.getMessage());
+                log.warn("回填角色权限缓存至 Redis 失败: {}", ex.getMessage());
             }
         }
         return new ArrayList<>(merged);
@@ -127,6 +127,12 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
         }
     }
 
+    /**
+     * 从 Redis Hash 中删除单个角色的权限缓存字段。
+     *
+     * @param tenantId 租户标识
+     * @param roleCode 角色编码
+     */
     private void doEvictRole(String tenantId, String roleCode) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
@@ -135,10 +141,15 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
         try {
             redis.opsForHash().delete(buildKey(tenantId), roleCode);
         } catch (Exception ex) {
-            log.warn("Failed to evict role permissions cache for role {}: {}", roleCode, ex.getMessage());
+            log.warn("清理单个角色权限缓存失败: roleCode={}, reason={}", roleCode, ex.getMessage());
         }
     }
 
+    /**
+     * 删除指定租户下整张角色权限 Redis Hash 缓存。
+     *
+     * @param tenantId 租户标识
+     */
     private void doEvictAll(String tenantId) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
@@ -147,10 +158,17 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
         try {
             redis.delete(buildKey(tenantId));
         } catch (Exception ex) {
-            log.warn("Failed to evict all role permissions cache for tenant {}: {}", tenantId, ex.getMessage());
+            log.warn("清理租户全量角色权限缓存失败: tenantId={}, reason={}", tenantId, ex.getMessage());
         }
     }
 
+    /**
+     * 直接从数据库查询多角色并集去重后的权限编码列表。
+     *
+     * @param tenantId 租户标识
+     * @param roles    角色编码列表
+     * @return 去重有序的权限编码列表
+     */
     private List<String> queryDbMerged(String tenantId, List<String> roles) {
         return rolePermissionMapper.selectList(
                         new LambdaQueryWrapper<SysRolePermissionEntity>()
@@ -163,6 +181,13 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
                 .toList();
     }
 
+    /**
+     * 从数据库按角色编码分组查询缺失角色对应的权限编码列表。
+     *
+     * @param tenantId 租户标识
+     * @param roles    未命中缓存的角色编码列表
+     * @return 角色编码到权限列表的分组映射
+     */
     private Map<String, List<String>> queryDbGroupedByRole(String tenantId, List<String> roles) {
         List<SysRolePermissionEntity> rows = rolePermissionMapper.selectList(
                 new LambdaQueryWrapper<SysRolePermissionEntity>()
@@ -177,6 +202,12 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
         return grouped;
     }
 
+    /**
+     * 将缓存中的权限 JSON 文本反序列化为权限编码列表，异常时记录告警并返回空列表。
+     *
+     * @param rawJson 缓存 JSON 字符串
+     * @return 权限编码列表
+     */
     private List<String> parsePermList(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             return List.of();
@@ -184,20 +215,32 @@ public class RolePermissionCacheServiceImpl implements RolePermissionCacheServic
         try {
             return objectMapper.readValue(rawJson, new TypeReference<List<String>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to deserialize cached role permissions JSON: {}", ex.getMessage());
+            log.warn("反序列化缓存的角色权限 JSON 失败: {}", ex.getMessage());
             return List.of();
         }
     }
 
+    /**
+     * 将权限编码列表安全序列化为 JSON 字符串，异常时返回空数组文本。
+     *
+     * @param perms 权限编码列表
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(List<String> perms) {
         try {
             return objectMapper.writeValueAsString(perms != null ? perms : List.of());
         } catch (Exception ex) {
-            log.warn("Failed to serialize role permissions JSON: {}", ex.getMessage());
+            log.warn("序列化角色权限 JSON 失败: {}", ex.getMessage());
             return "[]";
         }
     }
 
+    /**
+     * 按租户标识拼接角色权限 Redis Hash 键名。
+     *
+     * @param tenantId 租户标识
+     * @return 完整 Redis 键名
+     */
     private String buildKey(String tenantId) {
         String safeTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId.trim();
         return CACHE_KEY_PREFIX + safeTenant;

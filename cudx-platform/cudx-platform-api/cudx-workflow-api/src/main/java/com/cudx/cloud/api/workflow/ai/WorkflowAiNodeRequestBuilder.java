@@ -21,6 +21,7 @@ public final class WorkflowAiNodeRequestBuilder {
 
     private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_.-]+)\\s*}}");
 
+    /** 私有构造器，禁止外部实例化 */
     private WorkflowAiNodeRequestBuilder() {
     }
 
@@ -119,6 +120,13 @@ public final class WorkflowAiNodeRequestBuilder {
         return sb.toString();
     }
 
+    /**
+     * 按点分路径逐层从嵌套上下文变量映射中解析目标值。
+     *
+     * @param path      点分属性路径（如 {@code order.id}）
+     * @param variables 上下文变量映射
+     * @return 解析到的变量值，路径不存在时返回 {@code null}
+     */
     private static Object resolvePath(String path, Map<String, Object> variables) {
         if (path == null || path.isBlank() || variables == null) {
             return null;
@@ -138,6 +146,12 @@ public final class WorkflowAiNodeRequestBuilder {
         return current;
     }
 
+    /**
+     * 从节点配置中提取去重且非空的必需输出字段列表。
+     *
+     * @param raw 原始配置对象
+     * @return 不可变必需字段列表
+     */
     private static List<String> extractRequiredFields(Object raw) {
         if (!(raw instanceof List<?> list) || list.isEmpty()) {
             return List.of();
@@ -155,6 +169,12 @@ public final class WorkflowAiNodeRequestBuilder {
         return List.copyOf(fields);
     }
 
+    /**
+     * 从节点配置中提取变量名到模板字符串的有序映射。
+     *
+     * @param raw 原始配置对象
+     * @return 变量模板映射
+     */
     private static Map<String, String> extractVariableTemplates(Object raw) {
         if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
             return Map.of();
@@ -172,6 +192,12 @@ public final class WorkflowAiNodeRequestBuilder {
         return out;
     }
 
+    /**
+     * 安全解析原始对象为 {@link UUID}，为空或格式非法时返回 {@code null}。
+     *
+     * @param raw 原始对象
+     * @return 解析后的 UUID 或 {@code null}
+     */
     private static UUID parseUuid(Object raw) {
         if (raw == null) {
             return null;
@@ -187,10 +213,22 @@ public final class WorkflowAiNodeRequestBuilder {
         }
     }
 
+    /**
+     * 将对象转换为去首尾空白的字符串，为空时返回空串。
+     *
+     * @param raw 原始对象
+     * @return 去空白字符串
+     */
     private static String asTrimmedString(Object raw) {
         return raw == null ? "" : String.valueOf(raw).trim();
     }
 
+    /**
+     * 将对象转换为字符串，为空时返回空串。
+     *
+     * @param raw 原始对象
+     * @return 字符串表示
+     */
     private static String asString(Object raw) {
         return raw != null ? String.valueOf(raw) : "";
     }

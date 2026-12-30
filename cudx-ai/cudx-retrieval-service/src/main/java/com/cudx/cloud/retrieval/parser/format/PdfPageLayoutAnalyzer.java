@@ -107,6 +107,11 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
     private int nonTableVectorOpCount = 0;
     private Point2D.Float currentPoint;
 
+    /**
+     * 构造单页 PDF 矢量版面分析器并初始化页面裁切盒坐标系。
+     *
+     * @param page 目标 PDF 页面
+     */
     private PdfPageLayoutAnalyzer(PDPage page) {
         super(page);
         PDRectangle box = page.getCropBox() != null ? page.getCropBox() : page.getMediaBox();
@@ -301,6 +306,11 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         }
     }
 
+    /**
+     * 按方向归类记录一条轴对齐矢量框线。
+     *
+     * @param line 水平或垂直轴对齐框线
+     */
     private void addAxisLine(AxisLine line) {
         if (line.isHorizontal()) {
             horizontalLines.add(line);
@@ -309,6 +319,7 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         }
     }
 
+    /** 清空当前路径累积的待提交矢量图元缓存。 */
     private void clearPendingPath() {
         currentSubpath.clear();
         pendingThinRules.clear();
@@ -318,6 +329,12 @@ public final class PdfPageLayoutAnalyzer extends PDFGraphicsStreamEngine {
         currentPoint = null;
     }
 
+    /**
+     * 将二维点从设备/用户空间坐标转换为左上角原点坐标。
+     *
+     * @param raw 原始二维点坐标
+     * @return 左上角原点坐标系下的点
+     */
     private Point2D.Float toTopOrigin(Point2D raw) {
         return toTopOrigin((float) raw.getX(), (float) raw.getY());
     }

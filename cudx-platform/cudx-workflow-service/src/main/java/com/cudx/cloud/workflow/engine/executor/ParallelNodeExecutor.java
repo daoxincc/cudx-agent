@@ -87,6 +87,7 @@ public class ParallelNodeExecutor implements NodeExecutor {
                         .orderByDesc(WfNodeExecutionEntity::getId)
         );
 
+        // 根据最新共同上游 FORK 与最新退回记录取较晚者作为当前轮次的重置水位线
         WfNodeExecutionEntity latestFork = findLatestCompletedExecution(instanceExecutions, upstreamForkNodeIds);
         WfNodeExecutionEntity latestReturn = findLatestReturnedExecution(instanceExecutions);
         WfNodeExecutionEntity latestResetAnchor = pickLaterExecution(latestFork, latestReturn);
@@ -194,6 +195,12 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return matchedBranchId.equals(edge.sourceHandle());
     }
 
+    /**
+     * 从条件节点输出 JSON 中提取实际命中的分支句柄 ID。
+     *
+     * @param outputDataJson 节点输出 JSON 文本
+     * @return 命中的分支句柄 ID，未配置或解析失败返回 null
+     */
     private String extractMatchedBranchId(String outputDataJson) {
         if (outputDataJson == null || outputDataJson.isBlank()) {
             return null;
@@ -234,6 +241,13 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return commonForks != null ? commonForks : Set.of();
     }
 
+    /**
+     * 反向广度优先遍历流程图，收集指定源节点的所有上游并行分叉（FORK）节点 ID。
+     *
+     * @param graph         流程图模型
+     * @param startSourceId 反向遍历起始节点 ID
+     * @return 上游 FORK 节点 ID 集合
+     */
     private Set<String> findUpstreamForksForSource(WorkflowGraph graph, String startSourceId) {
         Set<String> forkNodeIds = new LinkedHashSet<>();
         Set<String> visited = new LinkedHashSet<>();
@@ -261,6 +275,12 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return forkNodeIds;
     }
 
+    /**
+     * 判断给定节点是否为并行分叉（FORK）网关节点。
+     *
+     * @param node 流程图节点
+     * @return 若为 PARALLEL 且模式为 FORK 则返回 true
+     */
     private boolean isParallelForkNode(WorkflowGraph.WorkflowNode node) {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
@@ -268,6 +288,13 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.FORK;
     }
 
+    /**
+     * 在按时间倒序排列的执行记录中查找指定节点集合内最近一次已完成的执行记录。
+     *
+     * @param executions 流程实例执行记录列表（倒序）
+     * @param nodeIds    目标节点 ID 集合
+     * @return 最近一次已完成记录，未找到返回 null
+     */
     private WfNodeExecutionEntity findLatestCompletedExecution(
             List<WfNodeExecutionEntity> executions,
             Set<String> nodeIds
@@ -284,6 +311,12 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return null;
     }
 
+    /**
+     * 在按时间倒序排列的执行记录中查找最近一次退回（RETURNED）记录。
+     *
+     * @param executions 流程实例执行记录列表（倒序）
+     * @return 最近一次退回记录，未找到返回 null
+     */
     private WfNodeExecutionEntity findLatestReturnedExecution(List<WfNodeExecutionEntity> executions) {
         if (executions == null || executions.isEmpty()) {
             return null;
@@ -296,6 +329,13 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return null;
     }
 
+    /**
+     * 从两条执行记录中选取执行时序更晚的一条。
+     *
+     * @param first  第一条执行记录
+     * @param second 第二条执行记录
+     * @return 较晚的执行记录
+     */
     private WfNodeExecutionEntity pickLaterExecution(WfNodeExecutionEntity first, WfNodeExecutionEntity second) {
         if (first == null) {
             return second;
@@ -306,14 +346,35 @@ public class ParallelNodeExecutor implements NodeExecutor {
         return compareExecutionOrder(first, second) >= 0 ? first : second;
     }
 
+    /**
+     * 判断候选执行记录是否严格晚于锚点记录。
+     *
+     * @param candidate 候选记录
+     * @param anchor    锚点记录
+     * @return 严格晚于返回 true
+     */
     private boolean isStrictlyAfter(WfNodeExecutionEntity candidate, WfNodeExecutionEntity anchor) {
         return compareExecutionOrder(candidate, anchor) > 0;
     }
 
+    /**
+     * 判断候选执行记录是否不早于锚点记录。
+     *
+     * @param candidate 候选记录
+     * @param anchor    锚点记录
+     * @return 大于等于锚点时序返回 true
+     */
     private boolean isNotBefore(WfNodeExecutionEntity candidate, WfNodeExecutionEntity anchor) {
         return compareExecutionOrder(candidate, anchor) >= 0;
     }
 
+    /**
+     * 比较两条节点执行记录的先后顺序（优先比较 startedAt，相同时按时间有序 UUIDv7 主键比较）。
+     *
+     * @param left  左执行记录
+     * @param right 右执行记录
+     * @return 比较结果（负数/零/正数）
+     */
     private int compareExecutionOrder(WfNodeExecutionEntity left, WfNodeExecutionEntity right) {
         if (left.getStartedAt() != null && right.getStartedAt() != null) {
             int timeCmp = left.getStartedAt().compareTo(right.getStartedAt());

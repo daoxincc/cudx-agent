@@ -345,6 +345,12 @@ public class SafeOutboundHttpClient implements AutoCloseable {
         private final boolean strictExternal;
         private final UrlSafetyValidator.HostResolver hostResolver;
 
+        /**
+         * 构造建连期安全 DNS 解析器。
+         *
+         * @param strictExternal 是否启用严格公网校验模式
+         * @param hostResolver   底层主机名解析器
+         */
         private SafePinnedDnsResolver(boolean strictExternal, UrlSafetyValidator.HostResolver hostResolver) {
             this.strictExternal = strictExternal;
             this.hostResolver = hostResolver;

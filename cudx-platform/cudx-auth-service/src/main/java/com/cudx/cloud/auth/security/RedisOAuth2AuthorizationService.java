@@ -121,7 +121,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
             }
         } catch (Exception ex) {
             redisFailed = true;
-            log.warn("Redis save OAuth2Authorization failed for id={} (fallback to local store): {}", authId, ex.getMessage());
+            log.warn("保存 OAuth2 授权记录至 Redis 失败，已降级写入本地缓存: authId={}, reason={}", authId, ex.getMessage());
         }
 
         if (redisFailed) {
@@ -167,7 +167,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
                 redisTemplate.delete(KEY_ID_TOKEN_PREFIX + sha256(idToken.getToken().getTokenValue()));
             }
         } catch (Exception ex) {
-            log.warn("Redis remove OAuth2Authorization failed for id={} (local fallback cleared): {}",
+            log.warn("从 Redis 移除 OAuth2 授权记录失败（已清理本地兜底存储）: authId={}, reason={}",
                     authorization.getId(), ex.getMessage());
         }
         OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
@@ -193,7 +193,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
                 return deserialize(payload);
             }
         } catch (Exception ex) {
-            log.warn("Redis findById failed for id={} (fallback to local store): {}", id, ex.getMessage());
+            log.warn("按 ID 从 Redis 查询 OAuth2 授权记录失败，回查本地缓存: authId={}, reason={}", id, ex.getMessage());
         }
         return findLocalById(id);
     }
@@ -215,7 +215,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         try {
             authId = lookupRedisTokenIndex(hash, tokenType);
         } catch (Exception ex) {
-            log.warn("Redis findByToken failed (fallback to local store): {}", ex.getMessage());
+            log.warn("按令牌从 Redis 查询 OAuth2 授权索引失败，回查本地缓存: reason={}", ex.getMessage());
         }
         if (authId == null) {
             authId = lookupLocalTokenIndex(hash, tokenType);
@@ -339,6 +339,12 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         }
     }
 
+    /**
+     * 从本地降级存储按授权 ID 查询未过期的授权对象，过期条目顺带惰性清理。
+     *
+     * @param id 授权 ID
+     * @return 有效的 OAuth2 授权对象或 {@code null}
+     */
     private OAuth2Authorization findLocalById(String id) {
         LocalAuthEntry entry = localAuthById.get(id);
         if (entry == null) {
@@ -351,6 +357,12 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         return entry.authorization();
     }
 
+    /**
+     * 从本地降级索引表查询未过期的授权 ID，过期条目顺带惰性清理。
+     *
+     * @param key 令牌索引键
+     * @return 关联的授权 ID 或 {@code null}
+     */
     private String getValidLocalIndex(String key) {
         LocalIndexEntry entry = localTokenIndex.get(key);
         if (entry == null) {
@@ -363,6 +375,11 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         return entry.authId();
     }
 
+    /**
+     * 当本地降级存储达到容量上限时淘汰已过期条目；若仍超限则清空以防内存泄漏。
+     *
+     * @param now 当前时间戳
+     */
     private void evictExpiredLocalIfNeeded(Instant now) {
         if (localAuthById.size() >= MAX_LOCAL_ENTRIES) {
             localAuthById.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
@@ -508,7 +525,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
              ObjectInputStream ois = new ObjectInputStream(bais)) {
             return (OAuth2Authorization) ois.readObject();
         } catch (Exception ex) {
-            log.warn("Failed to deserialize OAuth2Authorization from Redis: {}", ex.getMessage());
+            log.warn("从 Redis 反序列化 OAuth2 授权记录失败: reason={}", ex.getMessage());
             return null;
         }
     }

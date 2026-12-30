@@ -50,7 +50,7 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             try {
                 bean = applicationContext.getBean(beanName);
             } catch (Exception ex) {
-                log.debug("Skip scanning @CudxJob on bean '{}' because getBean failed: {}", beanName, ex.getMessage());
+                log.debug("因获取 Bean 失败跳过扫描 '{}' 上的 @CudxJob 注解：{}", beanName, ex.getMessage());
                 continue;
             }
             Class<?> targetClass = AopUtils.getTargetClass(bean);
@@ -62,7 +62,7 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
                                 AnnotatedElementUtils.findMergedAnnotation(method, CudxJob.class)
                 );
             } catch (LinkageError | RuntimeException ex) {
-                log.debug("Skip introspecting @CudxJob methods on bean '{}' ({}): {}",
+                log.debug("跳过内省 Bean '{}'（{}）上的 @CudxJob 方法：{}",
                         beanName, targetClass.getName(), ex.getMessage());
                 continue;
             }
@@ -74,10 +74,18 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             }
         }
         if (!handlers.isEmpty()) {
-            log.info("Registered {} @CudxJob handler(s): {}", handlers.size(), handlers.keySet());
+            log.info("已注册 {} 个 @CudxJob 定时任务处理器：{}", handlers.size(), handlers.keySet());
         }
     }
 
+    /**
+     * 校验标注 {@link CudxJob} 的方法签名并登记至本地处理器注册表（禁止重名冲突）。
+     *
+     * @param bean        Spring Bean 实例
+     * @param targetClass 原始目标类
+     * @param method      处理器方法
+     * @param annotation  定时任务注解元数据
+     */
     private void registerMethod(Object bean, Class<?> targetClass, Method method, CudxJob annotation) {
         String name = annotation.value() != null ? annotation.value().trim() : "";
         if (!StringUtils.hasText(name)) {

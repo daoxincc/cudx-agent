@@ -145,16 +145,19 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 })
                 .build();
 
+        // 优先拦截受保护的内部接口路径，防止外部流量通过网关直达服务间内部端点
         String path = sanitizedRequest.getURI().getPath();
         if (matchesAny(path, authProperties.getBlockedInternalPaths())) {
-            logWarnWithTrace(exchange, "Blocked external access to internal endpoint: method={}, path={}",
+            logWarnWithTrace(exchange, "已拦截外部访问受保护的内部端点：method={}，path={}",
                     sanitizedRequest.getMethod(), path);
             return writeForbidden(exchange);
         }
+        // 命中公开白名单路径时，透传已剥离伪造身份头的纯净请求
         if (matchesAny(path, authProperties.getWhitelist())) {
             return chain.filter(exchange.mutate().request(sanitizedRequest).build());
         }
 
+        // 执行 JWT 验签与动态权限合并，并在通过后重新注入可信身份头与 HMAC 内部签名
         String token = extractToken(sanitizedRequest);
         return jwtVerifier.verify(token)
                 .flatMap(this::resolveEffectiveClaims)
@@ -162,7 +165,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
                 .defaultIfEmpty(Optional.empty())
                 .flatMap(claimsOpt -> {
                     if (claimsOpt.isEmpty()) {
-                        logWarnWithTrace(exchange, "JWT auth rejected: method={}, path={}, hasToken={}",
+                        logWarnWithTrace(exchange, "JWT 鉴权未通过：method={}，path={}，hasToken={}",
                                 sanitizedRequest.getMethod(), path, token != null && !token.isBlank());
                         return writeUnauthorized(exchange);
                     }

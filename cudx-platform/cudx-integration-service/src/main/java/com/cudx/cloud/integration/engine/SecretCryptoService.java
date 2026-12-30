@@ -59,6 +59,7 @@ public class SecretCryptoService {
         }
         try {
             String json = objectMapper.writeValueAsString(config);
+            // 生成随机 12 字节 GCM IV，并将 [IV || 密文+认证标签] 拼接后做 Base64 编码
             byte[] iv = new byte[GCM_IV_LENGTH];
             secureRandom.nextBytes(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -69,7 +70,7 @@ public class SecretCryptoService {
             System.arraycopy(encrypted, 0, combined, iv.length, encrypted.length);
             return Base64.getEncoder().encodeToString(combined);
         } catch (Exception ex) {
-            log.error("Failed to encrypt integration auth config: {}", ex.getMessage(), ex);
+            log.error("加密外部系统鉴权配置失败: reason={}", ex.getMessage(), ex);
             // 鉴权凭证加密失败
             throw BusinessException.of(IntegrationErrorCode.SECRET_ENCRYPT_FAILED);
         }
@@ -102,7 +103,7 @@ public class SecretCryptoService {
                     new TypeReference<LinkedHashMap<String, Object>>() {}
             );
         } catch (Exception ex) {
-            log.warn("Failed to decrypt integration auth config: {}", ex.getMessage());
+            log.warn("解密外部系统鉴权配置失败: reason={}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
@@ -219,6 +220,12 @@ public class SecretCryptoService {
         return sb.toString();
     }
 
+    /**
+     * 判断请求头或查询参数名称（小写）是否包含敏感凭证关键词。
+     *
+     * @param lowerName 小写化后的字段名
+     * @return 是否属于敏感凭证字段
+     */
     private boolean isSensitiveName(String lowerName) {
         return lowerName.contains("authorization")
                 || lowerName.contains("token")
@@ -235,6 +242,12 @@ public class SecretCryptoService {
                 || lowerName.contains("x-internal-sig");
     }
 
+    /**
+     * 使用 SHA-256 从原始主密钥字符串派生定长 256 位 AES 密钥。
+     *
+     * @param rawKey 配置的主密钥文本
+     * @return AES-256 密钥规范
+     */
     private SecretKeySpec deriveKey(String rawKey) {
         try {
             MessageDigest sha256 = MessageDigest.getInstance("SHA-256");

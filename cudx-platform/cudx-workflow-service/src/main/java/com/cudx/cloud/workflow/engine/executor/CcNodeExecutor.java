@@ -89,6 +89,13 @@ public class CcNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.continueWith(output);
     }
 
+    /**
+     * 向抄送人发送站内信通知，发送失败仅记告警不影响流程推进。
+     *
+     * @param instance  流程实例
+     * @param nodeLabel 抄送节点名称
+     * @param userIds   抄送用户 ID 列表
+     */
     private void sendCcNotification(WfInstanceEntity instance, String nodeLabel, List<String> userIds) {
         try {
             NoticeSendCommand command = new NoticeSendCommand(
@@ -110,11 +117,17 @@ public class CcNodeExecutor implements NodeExecutor {
             );
             noticeSender.send(command);
         } catch (Exception ex) {
-            log.warn("Failed to send workflow CC notification for instance {}: {}",
+            log.warn("发送工作流抄送通知失败: instanceId={}, error={}",
                     instance.getId(), ex.getMessage());
         }
     }
 
+    /**
+     * 从配置对象中提取去空后的字符串列表。
+     *
+     * @param raw 原始配置值
+     * @return 字符串列表
+     */
     private List<String> extractStringList(Object raw) {
         if (!(raw instanceof List<?> list)) {
             return List.of();

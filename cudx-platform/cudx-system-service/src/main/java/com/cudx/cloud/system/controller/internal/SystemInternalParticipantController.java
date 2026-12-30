@@ -204,6 +204,13 @@ public class SystemInternalParticipantController {
         return R.ok(result);
     }
 
+    /**
+     * 按发起人维度规则（本人、本部门负责人、上级部门负责人、同部门成员）展开候选参与者 ID。
+     *
+     * @param tenantId         租户标识
+     * @param req              参与者展开请求
+     * @param candidateUserIds 候选用户 ID 收集集合
+     */
     private void resolveStarterRules(
             String tenantId,
             ResolveParticipantsRequest req,
@@ -211,7 +218,7 @@ public class SystemInternalParticipantController {
     ) {
         UUID starterUuid = tryParseUuid(req.starterId());
         if (starterUuid == null) {
-            log.warn("Skipped starter participant rules because starterId is invalid or blank: {}", req.starterId());
+            log.warn("发起人标识为空或格式非法，跳过发起人维度参与者规则展开: starterId={}", req.starterId());
             return;
         }
         SysOrgEntity starterOrg = null;
@@ -231,7 +238,7 @@ public class SystemInternalParticipantController {
                 orgResolved = true;
             }
             if (starterOrg == null) {
-                log.warn("Starter [{}] has no active organization, skipped rule {}", starterUuid, type);
+                log.warn("发起人无有效所属组织，跳过参与者规则展开: starterId={}, ruleType={}", starterUuid, type);
                 continue;
             }
             boolean escalate = Boolean.TRUE.equals(rule.escalateIfStarter());
@@ -262,6 +269,14 @@ public class SystemInternalParticipantController {
         }
     }
 
+    /**
+     * 按优先级定位发起人所属有效组织：显式指定组织 &gt; 主任职组织 &gt; 上次激活组织 &gt; 首个在职组织。
+     *
+     * @param tenantId       租户标识
+     * @param starterUuid    发起人用户 ID
+     * @param preferredOrgId 优先使用的发起组织 ID
+     * @return 发起人所属启用组织实体，找不到时返回 {@code null}
+     */
     private SysOrgEntity resolveStarterOrg(String tenantId, UUID starterUuid, String preferredOrgId) {
         UUID preferredUuid = tryParseUuid(preferredOrgId);
         if (preferredUuid != null) {
@@ -306,6 +321,13 @@ public class SystemInternalParticipantController {
         return null;
     }
 
+    /**
+     * 在指定租户下查询启用状态的组织实体。
+     *
+     * @param tenantId 租户标识
+     * @param orgId    组织 ID
+     * @return 启用状态的组织实体，不存在或已停用时返回 {@code null}
+     */
     private SysOrgEntity findActiveOrg(String tenantId, UUID orgId) {
         return orgMapper.selectOne(
                 new LambdaQueryWrapper<SysOrgEntity>()
@@ -315,6 +337,15 @@ public class SystemInternalParticipantController {
         );
     }
 
+    /**
+     * 解析部门负责人；当允许顺延且本级负责人为空或恰为发起人本人时，自动沿组织链向上寻找上级负责人。
+     *
+     * @param tenantId    租户标识
+     * @param org         当前部门实体
+     * @param starterUuid 发起人用户 ID
+     * @param escalate    是否允许向上顺延
+     * @return 负责人用户 ID 或 {@code null}
+     */
     private UUID resolveOrgLeaderWithEscalation(
             String tenantId,
             SysOrgEntity org,
@@ -332,6 +363,15 @@ public class SystemInternalParticipantController {
         return resolveUpperOrgLeader(tenantId, org, 1, starterUuid);
     }
 
+    /**
+     * 沿组织祖先链向上查找第 N 级上级组织负责人，必要时跳过需回避的用户（如发起人本人）。
+     *
+     * @param tenantId    租户标识
+     * @param starterOrg  发起人当前组织实体
+     * @param level       向上级数（从 1 开始）
+     * @param avoidUserId 需要回避的用户 ID（可为空）
+     * @return 上级组织负责人用户 ID 或 {@code null}
+     */
     private UUID resolveUpperOrgLeader(
             String tenantId,
             SysOrgEntity starterOrg,
@@ -369,6 +409,12 @@ public class SystemInternalParticipantController {
         return null;
     }
 
+    /**
+     * 解析组织的祖先路径 ID 列表（从根组织到直接父组织），路径为空时回退直接父级 ID。
+     *
+     * @param org 组织实体
+     * @return 祖先组织 ID 有序列表
+     */
     private List<UUID> parseAncestorIds(SysOrgEntity org) {
         List<UUID> result = new ArrayList<>();
         if (org.getParentIds() != null && !org.getParentIds().isBlank()) {
@@ -385,6 +431,12 @@ public class SystemInternalParticipantController {
         return result;
     }
 
+    /**
+     * 尝试解析单个 UUID 字符串，为空或格式非法时记录告警并返回 {@code null}。
+     *
+     * @param raw 原始 UUID 字符串
+     * @return UUID 实例或 {@code null}
+     */
     private UUID tryParseUuid(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -392,11 +444,17 @@ public class SystemInternalParticipantController {
         try {
             return UUID.fromString(raw.trim());
         } catch (IllegalArgumentException ex) {
-            log.warn("Ignored invalid UUID: {}", raw);
+            log.warn("忽略格式非法的 UUID 字符串: raw={}", raw);
             return null;
         }
     }
 
+    /**
+     * 批量解析字符串列表中的合法 UUID，非法条目记录告警并跳过。
+     *
+     * @param rawList 原始 UUID 字符串列表
+     * @return 合法 UUID 列表
+     */
     private List<UUID> parseUuids(List<String> rawList) {
         if (rawList == null || rawList.isEmpty()) {
             return List.of();
@@ -409,12 +467,18 @@ public class SystemInternalParticipantController {
             try {
                 result.add(UUID.fromString(raw.trim()));
             } catch (IllegalArgumentException ex) {
-                log.warn("Ignored invalid UUID in participant resolve request: {}", raw);
+                log.warn("参与者展开请求中包含格式非法的 UUID，已忽略: raw={}", raw);
             }
         }
         return result;
     }
 
+    /**
+     * 过滤空白项并对非空字符串执行去首尾空白归一化。
+     *
+     * @param rawList 原始字符串列表
+     * @return 归一化后的非空字符串列表
+     */
     private List<String> normalizeStrings(List<String> rawList) {
         if (rawList == null || rawList.isEmpty()) {
             return List.of();

@@ -143,6 +143,7 @@ public class AuditServiceImpl implements AuditService {
         String beforeJson = toJson(beforeMap);
         String afterJson = toJson(afterMap);
 
+        // 事务级咨询锁串行化同链追加，确保 prevHash 读取与 recordHash 写入形成严格单调连续的防篡改哈希链
         dataChangeMapper.acquireChainLock(DATA_CHANGE_CHAIN_LOCK_KEY);
         UUID id = UuidV7Util.nextId();
         AuditDataChangeEntity entity = new AuditDataChangeEntity();
@@ -183,6 +184,7 @@ public class AuditServiceImpl implements AuditService {
         String toolArgsJson = toJson(AuditSanitizer.sanitizeMap(request.toolArgs()));
         String modelParamsJson = toJson(AuditSanitizer.sanitizeMap(request.modelParams()));
 
+        // 事务级咨询锁串行化 Agent 轨迹链写入，避免并发插入导致哈希链分叉
         agentTraceMapper.acquireChainLock(AGENT_TRACE_CHAIN_LOCK_KEY);
         AuditAgentTraceEntity entity = new AuditAgentTraceEntity();
         CudxBeanUtil.copyProperties(request, entity, AGENT_TRACE_COPY_OPTIONS);
@@ -631,6 +633,13 @@ public class AuditServiceImpl implements AuditService {
         }
     }
 
+    /**
+     * 对登录审计日志查询施加仅本人可见过滤，若存在激活组织则限制在当前组织或无组织记录内。
+     *
+     * @param wrapper   查询条件包装器
+     * @param user      当前登录用户上下文
+     * @param activeOrg 当前激活组织 ID（可为空）
+     */
     private void applyLoginSelfFilter(LambdaQueryWrapper<AuditLoginLogEntity> wrapper, UserContext user, UUID activeOrg) {
         wrapper.and(w -> w.eq(hasText(user.userId()), AuditLoginLogEntity::getUserId, user.userId())
                 .or().eq(hasText(user.username()), AuditLoginLogEntity::getUsername, user.username()));
@@ -639,6 +648,12 @@ public class AuditServiceImpl implements AuditService {
         }
     }
 
+    /**
+     * 从用户上下文解析租户标识，缺失时回退至默认租户。
+     *
+     * @param user 当前登录用户上下文
+     * @return 租户标识
+     */
     private String resolveTenantId(UserContext user) {
         return (user != null && hasText(user.tenantId()))
                 ? user.tenantId().trim()
@@ -657,6 +672,12 @@ public class AuditServiceImpl implements AuditService {
         );
     }
 
+    /**
+     * 安全解析 UUID 字符串，格式非法或为空时返回 {@code null}。
+     *
+     * @param raw 原始 UUID 字符串
+     * @return 解析后的 UUID 或 {@code null}
+     */
     private UUID parseUuidOrNull(String raw) {
         if (!hasText(raw)) {
             return null;
@@ -664,7 +685,7 @@ public class AuditServiceImpl implements AuditService {
         try {
             return UUID.fromString(raw.trim());
         } catch (IllegalArgumentException ex) {
-            log.debug("Ignore invalid UUID string in data scope: {}", raw);
+            log.debug("忽略数据权限范围中格式非法的 UUID 字符串: {}", raw);
             return null;
         }
     }
@@ -707,10 +728,22 @@ public class AuditServiceImpl implements AuditService {
         );
     }
 
+    /**
+     * 将对象序列化为 JSON 字符串。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串
+     */
     private String toJson(Object value) {
         return JsonSupport.toJson(objectMapper, value, null);
     }
 
+    /**
+     * 将审计 JSON 字符串反序列化为键值映射，解析失败时记录告警并返回 {@code null}。
+     *
+     * @param json JSON 字符串
+     * @return 键值映射或 {@code null}
+     */
     private Map<String, Object> fromJsonMap(String json) {
         if (!hasText(json)) {
             return null;
@@ -718,11 +751,17 @@ public class AuditServiceImpl implements AuditService {
         try {
             return objectMapper.readValue(json, MAP_TYPE);
         } catch (Exception ex) {
-            log.warn("Failed to deserialize audit JSON to map: {}", ex.getMessage(), ex);
+            log.warn("审计 JSON 反序列化为 Map 失败: {}", ex.getMessage(), ex);
             return null;
         }
     }
 
+    /**
+     * 判断字符串是否包含非空白字符。
+     *
+     * @param val 待校验字符串
+     * @return 非空白返回 {@code true}
+     */
     private static boolean hasText(String val) {
         return val != null && !val.isBlank();
     }

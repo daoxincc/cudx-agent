@@ -189,6 +189,15 @@ public class WorkflowTaskActionSupport {
                 new HandleTaskRequest(TaskHandleAction.APPROVE, safeComment, null), true);
     }
 
+    /**
+     * 办理审批任务的内部核心实现：加实例排他锁、校验合并表单、更新任务状态，并按审批模式（依次/或签/会签）推进节点与受控动作挂起。
+     *
+     * @param user                      当前审批人或系统上下文
+     * @param taskId                    审批任务 ID
+     * @param req                       办理请求
+     * @param allowOverdueSystemApprove 是否允许系统超时自动通过已逾期任务
+     * @return 更新后的流程实例
+     */
     private WfInstanceEntity handleTaskInternal(
             UserContext user,
             UUID taskId,
@@ -602,7 +611,7 @@ public class WorkflowTaskActionSupport {
         // 若同实例仍有在途、结果未知或尚未完成本地回写的受控动作，暂跳过超时自动驳回，避免打断未收口的外部写入；
         // 已 CONFIRMED/RECONCILED_CONFIRMED 且 writebackStatus=DONE 的历史动作已完成落账，且超时自动驳回直接终结实例不会重跑上游，应放行收敛。
         if (hasInFlightOrPendingWritebackActionLocked(task.getInstanceId())) {
-            log.warn("Skip auto-expire task {} for instance {}: in-flight or pending-writeback controlled action exists",
+            log.warn("跳过超时自动驳回任务 {}（instanceId={}）：同实例存在在途或待本地回写的受控外部动作",
                     task.getId(), task.getInstanceId());
             return false;
         }
@@ -776,6 +785,13 @@ public class WorkflowTaskActionSupport {
         controlledActionMapper.update(wrapper);
     }
 
+    /**
+     * 若审批任务绑定了待审批受控外部动作，则将其状态原子推进为 APPROVED 并记录审批人与审批时间。
+     *
+     * @param task 审批任务实体
+     * @param user 当前审批人上下文
+     * @param now  审批通过时间
+     */
     private void markControlledActionApprovedIfBound(WfTaskEntity task, UserContext user, OffsetDateTime now) {
         if (controlledActionMapper == null || task.getActionId() == null) {
             return;
@@ -789,6 +805,13 @@ public class WorkflowTaskActionSupport {
                 .set(WfControlledActionEntity::getUpdatedAt, now));
     }
 
+    /**
+     * 若绑定了待审批受控外部动作，则将其状态原子更新为指定目标状态（如 REJECTED 或 EXPIRED）。
+     *
+     * @param actionId     受控动作 ID
+     * @param targetStatus 目标状态
+     * @param now          更新时间
+     */
     private void markControlledActionStatusIfBound(UUID actionId, ControlledActionStatus targetStatus, OffsetDateTime now) {
         if (controlledActionMapper == null || actionId == null) {
             return;
@@ -800,10 +823,25 @@ public class WorkflowTaskActionSupport {
                 .set(WfControlledActionEntity::getUpdatedAt, now));
     }
 
+    /**
+     * 查询并校验指定任务处于可人工办理的 PENDING 状态（不允许办理已硬截止的逾期任务）。
+     *
+     * @param user   当前操作人上下文
+     * @param taskId 审批任务 ID
+     * @return 校验通过的待办任务实体
+     */
     private WfTaskEntity requirePendingTask(UserContext user, UUID taskId) {
         return requirePendingTask(user, taskId, false);
     }
 
+    /**
+     * 查询并校验指定任务处于 PENDING 状态、未超硬截止期限且操作人为指定审批人或管理员。
+     *
+     * @param user         当前操作人上下文
+     * @param taskId       审批任务 ID
+     * @param allowOverdue 是否允许逾期待办通过校验（仅系统自动通过场景为 {@code true}）
+     * @return 校验通过的待办任务实体
+     */
     private WfTaskEntity requirePendingTask(UserContext user, UUID taskId, boolean allowOverdue) {
         WfTaskEntity task = taskMapper.selectOne(
                 new LambdaQueryWrapper<WfTaskEntity>()
@@ -869,6 +907,12 @@ public class WorkflowTaskActionSupport {
             OffsetDateTime now
     ) {}
 
+    /**
+     * 基于原任务快照克隆生成转办或加签后的新任务实体。
+     *
+     * @param spec 任务克隆规格（含新经办人、序号与初始状态）
+     * @return 新建的审批任务实体
+     */
     private WfTaskEntity cloneTaskForAssignee(TaskCloneSpec spec) {
         WfTaskEntity origin = spec.origin();
         WfTaskEntity copy = new WfTaskEntity();
@@ -894,6 +938,12 @@ public class WorkflowTaskActionSupport {
         return copy;
     }
 
+    /**
+     * 将下一顺位 WAITING_TURN 任务激活为 PENDING 并向对应审批人发送待办通知。
+     *
+     * @param nextTurn 待激活任务实体
+     * @param instance 所属流程实例
+     */
     private void activateNextTurnTask(WfTaskEntity nextTurn, WfInstanceEntity instance) {
         nextTurn.setStatus(WorkflowTaskStatus.PENDING.name());
         taskMapper.updateById(nextTurn);
@@ -1015,6 +1065,12 @@ public class WorkflowTaskActionSupport {
         );
     }
 
+    /**
+     * 从节点执行记录输出中加载加签前驱到后继任务 ID 的唤醒映射。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @return 加签唤醒链映射（前驱 taskId -> 后继 taskId）
+     */
     private Map<String, String> loadAddSignLinks(UUID nodeExecutionId) {
         if (nodeExecutionId == null) {
             return Map.of();
@@ -1026,6 +1082,12 @@ public class WorkflowTaskActionSupport {
         return extractAddSignLinks(readJsonMap(execution.getOutputData()));
     }
 
+    /**
+     * 从节点输出映射中提取并复制 {@code addSignLinks} 字符串键值映射。
+     *
+     * @param outputMap 节点输出映射
+     * @return 加签唤醒链映射
+     */
     private Map<String, String> extractAddSignLinks(Map<String, Object> outputMap) {
         Map<String, String> links = new LinkedHashMap<>();
         if (outputMap == null) {
@@ -1042,6 +1104,13 @@ public class WorkflowTaskActionSupport {
         return links;
     }
 
+    /**
+     * 解析会签节点配置的通过比例（1~100，未配置或格式非法时默认 100%）。
+     *
+     * @param graph  流程定义图模型
+     * @param nodeId 审批节点 ID
+     * @return 会签通过比例百分比
+     */
     private int resolvePassRatio(WorkflowGraph graph, String nodeId) {
         WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(nodeId) : null;
         if (node == null || node.config() == null) {
@@ -1059,6 +1128,12 @@ public class WorkflowTaskActionSupport {
         }
     }
 
+    /**
+     * 向任务指定审批人发送站内待办通知，发送失败仅记录告警不阻断主流程。
+     *
+     * @param task    审批任务实体
+     * @param content 通知正文
+     */
     private void notifyAssignee(WfTaskEntity task, String content) {
         try {
             NoticeSendCommand command = new NoticeSendCommand(
@@ -1080,10 +1155,17 @@ public class WorkflowTaskActionSupport {
             );
             noticeSender.send(command);
         } catch (Exception ex) {
-            log.warn("Failed to notify workflow task assignee {}: {}", task.getAssigneeId(), ex.getMessage());
+            log.warn("发送工作流审批任务通知失败，assigneeId={}，原因：{}", task.getAssigneeId(), ex.getMessage());
         }
     }
 
+    /**
+     * 取消同一节点执行下除当前已完成任务外的其余未办待办（PENDING / WAITING_TURN）。
+     *
+     * @param siblings  同节点所有任务列表
+     * @param excludeId 需保留的当前任务 ID
+     * @param now       取消时间
+     */
     private void cancelRemainingTasks(List<WfTaskEntity> siblings, UUID excludeId, OffsetDateTime now) {
         for (WfTaskEntity sibling : siblings) {
             if (sibling.getId().equals(excludeId)) {
@@ -1108,6 +1190,13 @@ public class WorkflowTaskActionSupport {
         }
     }
 
+    /**
+     * 原子将审批节点执行记录由 RUNNING/WAITING 推进至 WAITING_ACTION（等待外部受控动作闭环）。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param now             当前时间
+     * @return 成功抢占状态流转返回 {@code true}
+     */
     private boolean transitionNodeToWaitingAction(UUID nodeExecutionId, OffsetDateTime now) {
         if (nodeExecutionId == null) {
             return true;
@@ -1122,6 +1211,14 @@ public class WorkflowTaskActionSupport {
         ) > 0;
     }
 
+    /**
+     * 原子完结节点执行记录并记录耗时，防止并发审批重复推进下游节点。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param status          目标终态（COMPLETED / RETURNED）
+     * @param now             完结时间
+     * @return 成功抢占完结权返回 {@code true}
+     */
     private boolean finishNodeExecution(UUID nodeExecutionId, String status, OffsetDateTime now) {
         if (nodeExecutionId == null) {
             return true;
@@ -1141,6 +1238,13 @@ public class WorkflowTaskActionSupport {
         return nodeExecutionMapper.update(wrapper) > 0;
     }
 
+    /**
+     * 取消同流程实例下除指定记录外的其他活跃节点执行记录（防止驳回后残留并行分支状态）。
+     *
+     * @param instanceId         流程实例 ID
+     * @param excludeExecutionId 需排除的当前节点执行 ID
+     * @param now                取消时间
+     */
     private void cancelOtherActiveExecutions(UUID instanceId, UUID excludeExecutionId, OffsetDateTime now) {
         LambdaUpdateWrapper<WfNodeExecutionEntity> wrapper = new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                 .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
@@ -1157,6 +1261,13 @@ public class WorkflowTaskActionSupport {
         nodeExecutionMapper.update(wrapper);
     }
 
+    /**
+     * 清理流程实例变量中各并行汇聚（JOIN）节点的到达计数状态，避免驳回重跑时跨轮次误判已汇聚。
+     *
+     * @param instance 流程实例实体
+     * @param graph    流程定义图模型
+     * @param now      当前时间
+     */
     private void clearJoinVariables(WfInstanceEntity instance, WorkflowGraph graph, OffsetDateTime now) {
         if (instance == null || graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
             return;
@@ -1181,6 +1292,13 @@ public class WorkflowTaskActionSupport {
         }
     }
 
+    /**
+     * 向流程发起人发送审批结果站内通知，发送失败仅记录告警不阻断流程完结。
+     *
+     * @param instance 流程实例实体
+     * @param approved 是否审批通过
+     * @param comment  审批意见
+     */
     private void notifyStarterResult(WfInstanceEntity instance, boolean approved, String comment) {
         try {
             String title = (approved ? "审批已通过：" : "审批已驳回：") + instance.getTitle();
@@ -1206,10 +1324,17 @@ public class WorkflowTaskActionSupport {
             );
             noticeSender.send(command);
         } catch (Exception ex) {
-            log.warn("Failed to notify starter for workflow instance {}: {}", instance.getId(), ex.getMessage());
+            log.warn("发送流程结果通知给发起人失败，instanceId={}，原因：{}", instance.getId(), ex.getMessage());
         }
     }
 
+    /**
+     * 按流程定义 ID 与版本号加载发布版本快照，不存在时抛出业务异常。
+     *
+     * @param definitionId 流程定义 ID
+     * @param version      版本号
+     * @return 流程定义版本快照实体
+     */
     private WfDefinitionVersionEntity loadVersion(UUID definitionId, Integer version) {
         WfDefinitionVersionEntity entity = versionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionVersionEntity>()
@@ -1223,6 +1348,12 @@ public class WorkflowTaskActionSupport {
         return entity;
     }
 
+    /**
+     * 解析审批模式枚举，为空或非法时默认返回 ANY（或签）。
+     *
+     * @param raw 原始审批模式字符串
+     * @return 审批模式枚举
+     */
     private ApprovalMode parseApprovalMode(String raw) {
         if (raw == null || raw.isBlank()) {
             return ApprovalMode.ANY;
@@ -1247,6 +1378,14 @@ public class WorkflowTaskActionSupport {
         return resolved.trim();
     }
 
+    /**
+     * 解析用户展示名（优先使用有效的已提供名称，缺失或与 userId 相同时查询参与者解析器兜底）。
+     *
+     * @param tenantId     租户 ID
+     * @param userId       用户 ID
+     * @param providedName 已知展示名
+     * @return 用户展示名
+     */
     private String resolveDisplayNameOrFallback(String tenantId, String userId, String providedName) {
         if (providedName != null && !providedName.isBlank() && !providedName.trim().equals(userId)) {
             return providedName.trim();
@@ -1256,6 +1395,14 @@ public class WorkflowTaskActionSupport {
         return (resolved != null && !resolved.isBlank()) ? resolved : userId;
     }
 
+    /**
+     * 将审批过程中产生的表单字段变更记录追加写入节点执行记录的 {@code outputData.formChanges}。
+     *
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param user            当前审批人上下文
+     * @param changes         表单字段变更明细列表
+     * @param now             变更时间
+     */
     private void recordFormChanges(
             UUID nodeExecutionId,
             UserContext user,
@@ -1283,6 +1430,14 @@ public class WorkflowTaskActionSupport {
         nodeExecutionMapper.updateById(exec);
     }
 
+    /**
+     * 在流程驳回至开始节点时暂停于 START 节点，为发起人创建重新提交待办并发送通知。
+     *
+     * @param instance  流程实例实体
+     * @param startNode 开始节点定义
+     * @param operator  执行驳回的审批人上下文
+     * @param comment   驳回原因
+     */
     private void createStarterResubmitTask(
             WfInstanceEntity instance,
             WorkflowGraph.WorkflowNode startNode,
@@ -1400,6 +1555,14 @@ public class WorkflowTaskActionSupport {
         return targetNode;
     }
 
+    /**
+     * 按实际执行轨迹查找当前审批节点之前的最近一个人工或开始节点（找不到时回退到 START 节点）。
+     *
+     * @param instance 流程实例实体
+     * @param graph    流程定义图模型
+     * @param task     当前审批任务实体
+     * @return 上一级可退回的目标节点
+     */
     private WorkflowGraph.WorkflowNode resolvePreviousRejectNode(
             WfInstanceEntity instance,
             WorkflowGraph graph,
@@ -1437,6 +1600,12 @@ public class WorkflowTaskActionSupport {
         return startNode;
     }
 
+    /**
+     * 将可迭代配置项安全转换为去重且去除首尾空白的字符串集合。
+     *
+     * @param raw 原始配置对象
+     * @return 字符串 ID 集合
+     */
     private Set<String> extractStringIdSet(Object raw) {
         Set<String> result = new LinkedHashSet<>();
         if (raw instanceof Iterable<?> iterable) {
@@ -1449,6 +1618,11 @@ public class WorkflowTaskActionSupport {
         return result;
     }
 
+    /**
+     * 校验当前任务不属于退回给发起人的 START 重提任务（重提任务禁止转办、加签或再次驳回）。
+     *
+     * @param task 审批任务实体
+     */
     private void ensureNotStartNodeTask(WfTaskEntity task) {
         WfNodeExecutionEntity exec = nodeExecutionMapper.selectById(task.getNodeExecutionId());
         if (exec != null && WorkflowNodeType.START.name().equalsIgnoreCase(exec.getNodeType())) {
@@ -1458,11 +1632,26 @@ public class WorkflowTaskActionSupport {
     }
 
     private record TaskListenerInput(UUID taskId, UserContext user, String comment, UUID executionScopeId) {
+        /**
+         * 便捷构造方法，默认以 {@code taskId} 作为监听器执行作用域标识。
+         *
+         * @param taskId  审批任务 ID
+         * @param user    操作人上下文
+         * @param comment 审批意见
+         */
         private TaskListenerInput(UUID taskId, UserContext user, String comment) {
             this(taskId, user, comment, taskId);
         }
     }
 
+    /**
+     * 派发节点/任务监听器事件，并在存在变量回写时持久化更新流程实例变量。
+     *
+     * @param instance  流程实例实体
+     * @param node      当前流程节点
+     * @param eventType 监听器事件类型
+     * @param input     监听器触发入参
+     */
     private void triggerNodeListenerAndPersistVars(
             WfInstanceEntity instance,
             WorkflowGraph.WorkflowNode node,
@@ -1485,6 +1674,12 @@ public class WorkflowTaskActionSupport {
         }
     }
 
+    /**
+     * 将 JSON 字符串安全解析为有序键值映射，解析失败时记录告警并返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 有序键值映射
+     */
     private Map<String, Object> readJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>();
@@ -1492,15 +1687,28 @@ public class WorkflowTaskActionSupport {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow JSON map: {}", ex.getMessage());
+            log.warn("解析工作流 JSON 映射失败，原因：{}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object value) {
         return JsonSupport.toJson(objectMapper, value);
     }
 
+    /**
+     * 判断指定节点是否为流程开始（START）节点。
+     *
+     * @param graph  流程定义图模型
+     * @param nodeId 节点 ID
+     * @return 为开始节点返回 {@code true}
+     */
     private boolean isStartNode(WorkflowGraph graph, String nodeId) {
         if (graph == null || nodeId == null || nodeId.isBlank()) {
             return false;
@@ -1509,11 +1717,23 @@ public class WorkflowTaskActionSupport {
         return node != null && WorkflowNodeType.START.name().equalsIgnoreCase(node.type());
     }
 
+    /**
+     * 判断当前用户是否拥有系统内置管理员角色。
+     *
+     * @param user 当前登录用户上下文
+     * @return 拥有管理员角色返回 {@code true}
+     */
     private boolean isAdmin(UserContext user) {
         return user != null && user.roles() != null
                 && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase);
     }
 
+    /**
+     * 规范化租户标识，为空时回退至默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }

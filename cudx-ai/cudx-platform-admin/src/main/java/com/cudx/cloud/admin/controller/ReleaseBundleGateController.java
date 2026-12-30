@@ -112,6 +112,11 @@ public class ReleaseBundleGateController {
         return R.ok(gateService.getModelSnapshotSummary(snapshotId, user.tenantId()));
     }
 
+    /**
+     * 获取当前已认证的用户上下文，未登录时抛出未认证异常。
+     *
+     * @return 当前已认证的 {@link UserContext}
+     */
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated()) {
@@ -121,6 +126,12 @@ public class ReleaseBundleGateController {
         return user;
     }
 
+    /**
+     * 提取用于审计与记录的操作人展示名（优先用户名，回退用户 ID）。
+     *
+     * @param user 当前用户上下文
+     * @return 操作人名称
+     */
     private String operatorName(UserContext user) {
         return user.username() != null && !user.username().isBlank() ? user.username() : user.userId();
     }

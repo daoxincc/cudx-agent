@@ -147,6 +147,13 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
         return fromCommonError(CommonErrorCode.GATEWAY_INTERNAL_ERROR, locale);
     }
 
+    /**
+     * 根据公共错误码与当前请求区域构建网关错误解析结果。
+     *
+     * @param errorCode 公共错误码枚举
+     * @param locale    请求区域
+     * @return 错误解析结果
+     */
     private ErrorResolution fromCommonError(CommonErrorCode errorCode, Locale locale) {
         HttpStatus status = HttpStatus.resolve(errorCode.httpStatus());
         String msg = GatewayErrorResponseHelper.resolveMessage(messageSource, errorCode, locale);
@@ -157,6 +164,12 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
                 msg);
     }
 
+    /**
+     * 按 HTTP 状态码映射兜底国际化错误码键。
+     *
+     * @param status HTTP 状态码
+     * @return 公共错误码键
+     */
     private String fallbackMessageCode(int status) {
         return switch (status) {
             // 未登录或会话已过期，请重新登录
@@ -207,11 +220,11 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
         }
         try {
             if (resolution.httpStatus().is5xxServerError()) {
-                log.error("Gateway error: method={}, path={}, status={}, code={}, msg={}",
+                log.error("网关服务端异常：method={}，path={}，status={}，code={}，msg={}",
                         request.getMethod(), request.getURI().getPath(),
                         resolution.code(), resolution.messageCode(), resolution.message(), ex);
             } else {
-                log.warn("Gateway client error: method={}, path={}, status={}, code={}, msg={}",
+                log.warn("网关客户端请求异常：method={}，path={}，status={}，code={}，msg={}",
                         request.getMethod(), request.getURI().getPath(),
                         resolution.code(), resolution.messageCode(), resolution.message());
             }

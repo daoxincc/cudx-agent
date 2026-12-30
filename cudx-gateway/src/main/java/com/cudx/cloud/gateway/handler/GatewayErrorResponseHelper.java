@@ -29,6 +29,7 @@ public final class GatewayErrorResponseHelper {
 
     private static final ObjectMapper FALLBACK_MAPPER = new ObjectMapper();
 
+    /** 私有构造器，禁止外部实例化 */
     private GatewayErrorResponseHelper() {
     }
 
@@ -126,12 +127,19 @@ public final class GatewayErrorResponseHelper {
         return response.writeWith(Mono.just(buffer));
     }
 
+    /**
+     * 将统一错误响应对象序列化为 UTF-8 JSON 字节数组，序列化失败时回退安全兜底 JSON。
+     *
+     * @param body         标准失败响应体
+     * @param objectMapper JSON 序列化器（为空时使用内置兜底映射器）
+     * @return UTF-8 编码的 JSON 字节数组
+     */
     private static byte[] serialize(R<Void> body, ObjectMapper objectMapper) {
         ObjectMapper mapper = objectMapper != null ? objectMapper : FALLBACK_MAPPER;
         try {
             return mapper.writeValueAsBytes(body);
         } catch (Exception ex) {
-            log.warn("Failed to serialize gateway error response", ex);
+            log.warn("序列化网关错误响应体失败", ex);
             String fallback = "{\"code\":" + body.code()
                     + ",\"messageCode\":\"common.gateway.internal_error\""
                     + ",\"message\":\"Service error\",\"data\":null}";

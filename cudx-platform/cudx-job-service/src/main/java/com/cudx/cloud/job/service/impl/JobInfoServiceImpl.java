@@ -358,6 +358,11 @@ public class JobInfoServiceImpl implements JobInfoService {
         return entity.getCreatedBy();
     }
 
+    /**
+     * 校验新增或编辑定时任务请求体的必填项、执行器模式约束及调度表达式合法性。
+     *
+     * @param request 任务保存请求体
+     */
     private void validateRequest(JobInfoSaveRequest request) {
         if (request == null) {
             // 请求参数不能为空
@@ -379,6 +384,12 @@ public class JobInfoServiceImpl implements JobInfoService {
         timeCalculator.validate(request.getScheduleType(), request.getScheduleConf());
     }
 
+    /**
+     * 将任务保存请求中的可配置字段归一化并拷贝到任务实体中。
+     *
+     * @param entity 目标任务实体
+     * @param req    任务保存请求体
+     */
     private void applyFields(JobInfoEntity entity, JobInfoSaveRequest req) {
         entity.setJobCode(req.getJobCode().trim());
         entity.setJobName(req.getJobName().trim());
@@ -403,16 +414,32 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setRemark(req.getRemark() != null ? req.getRemark().trim() : "");
     }
 
+    /**
+     * 获取当前登录用户上下文中的租户标识，缺失时回退默认租户。
+     *
+     * @return 当前租户标识
+     */
     private String currentTenant() {
         UserContext user = UserContextHolder.get();
         return user != null && StringUtils.hasText(user.tenantId()) ? user.tenantId() : TenantConstants.DEFAULT_TENANT;
     }
 
+    /**
+     * 获取当前操作人标识（优先取 userId），缺失时回退为系统账号。
+     *
+     * @return 操作人标识
+     */
     private String currentUsername() {
         UserContext user = UserContextHolder.get();
         return user != null && StringUtils.hasText(user.userId()) ? user.userId().trim() : "system";
     }
 
+    /**
+     * 安全解析 UUID 字符串，为空或格式非法时返回 {@code null}。
+     *
+     * @param raw 原始 UUID 字符串
+     * @return UUID 实例或 {@code null}
+     */
     private UUID parseUuid(String raw) {
         if (!StringUtils.hasText(raw)) {
             return null;

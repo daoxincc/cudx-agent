@@ -56,6 +56,7 @@ public final class SecurityBaselineValidator {
     /** 生产环境禁止使用的内置演示初始明文密码集合。 */
     public static final Set<String> DEMO_DEFAULT_PASSWORDS = Set.of("admin123", "dev123", "guest123");
 
+    /** 私有构造器，禁止外部实例化 */
     private SecurityBaselineValidator() {
     }
 

@@ -123,7 +123,7 @@ public class RestProtocolAdapter implements ProtocolAdapter {
             );
         } catch (Exception ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
-            log.warn("REST call failed for endpoint {}: {}", endpoint.getEndpointCode(), ex.getMessage());
+            log.warn("REST 外部接口调用失败: endpointCode={}, reason={}", endpoint.getEndpointCode(), ex.getMessage());
             return new ProtocolExecutionResult(
                     false, 0, requestUrl, methodStr, headers, renderedBody,
                     "", Map.of(), "外部 REST 接口调用超时或网络不可达", durationMs
@@ -232,6 +232,12 @@ public class RestProtocolAdapter implements ProtocolAdapter {
                 || lower.startsWith("x-internal-");
     }
 
+    /**
+     * 尝试将响应体文本反序列化为 JSON 对象 Map，非 JSON 对象或解析失败时返回空 Map。
+     *
+     * @param raw 原始响应文本
+     * @return 解析后的 JSON 对象 Map
+     */
     private Map<String, Object> tryParseJsonObject(String raw) {
         if (raw == null || !raw.trim().startsWith("{")) {
             return Map.of();
@@ -239,11 +245,19 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         try {
             return objectMapper.readValue(raw, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.debug("REST response is not a JSON object: {}", ex.getMessage());
+            log.debug("REST 响应体非标准 JSON 对象: reason={}", ex.getMessage());
             return Map.of();
         }
     }
 
+    /**
+     * 根据 HTTP 状态码与接口配置的业务成功判定规则判断调用是否成功。
+     *
+     * @param statusCode      HTTP 响应状态码
+     * @param jsonRoot        解析后的响应 JSON 根对象
+     * @param successRuleJson 业务成功判定规则 JSON（含 {@code path} 与 {@code equals}）
+     * @return 调用是否成功
+     */
     private boolean evaluateSuccessRule(int statusCode, Map<String, Object> jsonRoot, String successRuleJson) {
         if (statusCode < 200 || statusCode >= 300) {
             return false;
@@ -261,6 +275,13 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         return Objects.equals(String.valueOf(actual), String.valueOf(expected));
     }
 
+    /**
+     * 按点分路径映射规则从 JSON 响应中提取目标业务字段，未配置规则时返回完整响应对象。
+     *
+     * @param jsonRoot         解析后的响应 JSON 根对象
+     * @param extractRulesJson 字段提取规则 JSON（输出字段名 -> 源路径）
+     * @return 提取后的字段 Map
+     */
     private Map<String, Object> extractFields(Map<String, Object> jsonRoot, String extractRulesJson) {
         Map<String, String> rules = parseStringMap(extractRulesJson);
         if (rules.isEmpty()) {
@@ -274,6 +295,12 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         return extracted;
     }
 
+    /**
+     * 将 JSON 对象文本反序列化为字符串键值 Map。
+     *
+     * @param json 模板或映射规则 JSON
+     * @return 字符串键值 Map
+     */
     private Map<String, String> parseStringMap(String json) {
         if (json == null || json.isBlank() || "{}".equals(json.trim())) {
             return Map.of();
@@ -281,11 +308,17 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, String>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse REST template map JSON: {}", ex.getMessage());
+            log.warn("解析 REST 模板映射 JSON 失败: reason={}", ex.getMessage());
             return Map.of();
         }
     }
 
+    /**
+     * 将 JSON 对象文本反序列化为通用对象键值 Map。
+     *
+     * @param json 规则配置 JSON
+     * @return 对象键值 Map
+     */
     private Map<String, Object> parseObjectMap(String json) {
         if (json == null || json.isBlank() || "{}".equals(json.trim())) {
             return Map.of();
@@ -293,11 +326,18 @@ public class RestProtocolAdapter implements ProtocolAdapter {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse REST rule JSON: {}", ex.getMessage());
+            log.warn("解析 REST 规则 JSON 失败: reason={}", ex.getMessage());
             return Map.of();
         }
     }
 
+    /**
+     * 计算接口生效超时时间（优先级：接口级 > 系统级 > 默认 15 秒），并受安全上限钳制。
+     *
+     * @param system   外部系统配置实体
+     * @param endpoint 外部接口配置实体
+     * @return 生效超时毫秒数
+     */
     private int resolveTimeoutMs(IntSystemEntity system, IntEndpointEntity endpoint) {
         int raw = (endpoint.getTimeoutMs() != null && endpoint.getTimeoutMs() > 0)
                 ? endpoint.getTimeoutMs()

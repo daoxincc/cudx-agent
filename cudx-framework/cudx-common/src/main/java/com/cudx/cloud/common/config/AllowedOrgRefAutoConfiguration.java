@@ -79,7 +79,7 @@ public class AllowedOrgRefAutoConfiguration {
                 try {
                     return redis.opsForValue().get(redisKey);
                 } catch (Exception ex) {
-                    log.warn("Failed to read allowed org set from Redis key={}: {}", redisKey, ex.getMessage());
+                    log.warn("从 Redis 读取授权组织集合失败，key={}，原因：{}", redisKey, ex.getMessage());
                     return null;
                 }
             };
@@ -143,7 +143,7 @@ public class AllowedOrgRefAutoConfiguration {
             }
             return Set.copyOf(result);
         } catch (Exception ex) {
-            log.warn("Failed to resolve allowed org set via system service (tenantId={}, refId={}): {}",
+            log.warn("通过系统服务回源解析授权组织集合失败（tenantId={}，refId={}）：{}",
                     tenantId, refId, ex.getMessage());
             return Set.of();
         }

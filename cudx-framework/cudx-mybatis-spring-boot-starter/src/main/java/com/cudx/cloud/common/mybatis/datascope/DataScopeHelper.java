@@ -14,6 +14,7 @@ import java.util.UUID;
  */
 public final class DataScopeHelper {
 
+    /** 私有构造器，禁止外部实例化 */
     private DataScopeHelper() {
     }
 

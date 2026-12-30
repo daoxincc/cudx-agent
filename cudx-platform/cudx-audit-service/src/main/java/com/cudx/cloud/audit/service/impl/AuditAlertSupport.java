@@ -248,7 +248,7 @@ public class AuditAlertSupport {
                         event.getTraceId(), event.getSessionId(), event.getActorName(), windowStart));
             }
         } catch (Exception ex) {
-            log.warn("Realtime alert evaluation failed: {}", ex.getMessage());
+            log.warn("实时异常告警规则评估失败: {}", ex.getMessage());
         }
     }
 
@@ -319,7 +319,7 @@ public class AuditAlertSupport {
                 }
             }
         } catch (Exception ex) {
-            log.warn("Login brute-force alert evaluation failed: {}", ex.getMessage());
+            log.warn("登录防暴力破解告警评估失败: {}", ex.getMessage());
         }
     }
 
@@ -347,14 +347,33 @@ public class AuditAlertSupport {
         alertMapper.insert(alert);
     }
 
+    /**
+     * 解析指定租户生效的动态审计策略，策略服务未装配时返回 {@code null}。
+     *
+     * @param tenantId 租户标识
+     * @return 策略快照或 {@code null}
+     */
     private AuditPolicyService.PolicySnapshot resolvePolicy(String tenantId) {
         return policyService != null ? policyService.getEffectivePolicy(tenantId) : null;
     }
 
+    /**
+     * 判断字符串是否包含非空白字符。
+     *
+     * @param val 待校验字符串
+     * @return 非空白返回 {@code true}
+     */
     private static boolean hasText(String val) {
         return val != null && !val.isBlank();
     }
 
+    /**
+     * 若字符串为空白则返回回退值，否则返回去首尾空白后的原值。
+     *
+     * @param val      原始字符串
+     * @param fallback 回退默认值
+     * @return 归一化后的字符串
+     */
     private static String defaultIfBlank(String val, String fallback) {
         return hasText(val) ? val.trim() : fallback;
     }

@@ -43,6 +43,7 @@ public final class PromptRiskAssessor {
             "(?iu)(修改|更新|更改|配置|部署|执行命令|运行脚本|写入文件|上传|发布|回滚|\\bupdate\\b|\\bmodify\\b|\\bdeploy\\b|\\bexecute\\b|run\\s+script|write\\s+file)"
     );
 
+    /** 私有构造器，禁止外部实例化 */
     private PromptRiskAssessor() {
     }
 

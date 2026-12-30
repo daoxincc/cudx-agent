@@ -112,6 +112,12 @@ public class WorkflowCcSupport {
         return count != null && count > 0;
     }
 
+    /**
+     * 规范化租户标识，为空时回退至默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }

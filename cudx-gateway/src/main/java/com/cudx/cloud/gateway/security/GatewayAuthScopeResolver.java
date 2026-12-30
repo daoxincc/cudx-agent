@@ -161,12 +161,20 @@ public class GatewayAuthScopeResolver {
                 .set(key, String.join(",", normalized), AuthScopeCacheConstants.ORG_SET_TTL)
                 .timeout(redisTimeout)
                 .onErrorResume(ex -> {
-                    log.warn("Failed to store large allowed org set in Redis (key={}): {}", key, ex.getMessage());
+                    log.warn("向 Redis 写入大组织权限集合失败（key={}）：{}", key, ex.getMessage());
                     return Mono.just(false);
                 })
                 .thenReturn(updated);
     }
 
+    /**
+     * 比对 Redis 批量查询得到的租户/用户版本号与缓存快照版本，命中则直接应用，否则触发单飞回源刷新。
+     *
+     * @param claims   JWT 验签得到的初始声明
+     * @param tenantId 规范化租户标识
+     * @param values   Redis multiGet 返回值列表（依次为租户版本、用户版本、快照 JSON）
+     * @return 最新生效的权限声明
+     */
     private Mono<JwtTokenUtil.JwtClaims> handleRedisLookup(
             JwtTokenUtil.JwtClaims claims,
             String tenantId,
@@ -177,6 +185,7 @@ public class GatewayAuthScopeResolver {
         String snapshotJson = (values != null && values.size() > 2) ? values.get(2) : null;
         String expectedVersion = AuthScopeCacheConstants.composeVersion(tenantVer, userVer);
 
+        // 版本号一致时直接复用缓存快照，实现零回源放行
         AuthScopeSnapshot cached = parseSnapshot(snapshotJson);
         if (cached != null && expectedVersion.equals(cached.version())) {
             return applySnapshot(claims, cached);
@@ -190,6 +199,14 @@ public class GatewayAuthScopeResolver {
                 });
     }
 
+    /**
+     * 通过内部接口向系统服务单飞拉取最新动态权限快照，合并同租户/用户/组织/版本的并发回源请求。
+     *
+     * @param claims          JWT 初始声明
+     * @param tenantId        规范化租户标识
+     * @param expectedVersion 期望组合版本号
+     * @return 包装在 {@link Optional} 中的最新权限快照
+     */
     private Mono<Optional<AuthScopeSnapshot>> refreshFromSystemService(
             JwtTokenUtil.JwtClaims claims,
             String tenantId,
@@ -197,6 +214,7 @@ public class GatewayAuthScopeResolver {
     ) {
         String orgId = claims.activeOrgId() != null ? claims.activeOrgId().trim() : "";
         String flightKey = tenantId + ":" + claims.userId() + ":" + orgId + ":" + expectedVersion;
+        // 命中同 key 在途请求直接复用，防止缓存击穿导致回源风暴
         Mono<Optional<AuthScopeSnapshot>> existing = inFlightRefreshes.get(flightKey);
         if (existing != null) {
             return existing;
@@ -216,7 +234,7 @@ public class GatewayAuthScopeResolver {
                 .timeout(refreshTimeout)
                 .map(resp -> Optional.ofNullable(resp != null ? resp.data() : null))
                 .onErrorResume(ex -> {
-                    log.warn("Failed to refresh dynamic auth scope from {}: {}", targetUri, ex.getMessage());
+                    log.warn("从 {} 刷新动态权限快照失败：{}", targetUri, ex.getMessage());
                     return Mono.just(Optional.empty());
                 })
                 .doFinally(sig -> inFlightRefreshes.remove(flightKey))
@@ -226,12 +244,19 @@ public class GatewayAuthScopeResolver {
         return winner != null ? winner : created;
     }
 
+    /**
+     * 将权威权限快照合并到 JWT 声明中；若账号或任职已被禁用则拒绝放行。
+     *
+     * @param original 原始 JWT 声明
+     * @param snapshot 最新动态权限快照
+     * @return 合并后的声明；禁用态返回空 {@link Mono}
+     */
     private Mono<JwtTokenUtil.JwtClaims> applySnapshot(
             JwtTokenUtil.JwtClaims original,
             AuthScopeSnapshot snapshot
     ) {
         if (!snapshot.active()) {
-            log.info("Rejected token due to revoked/disabled dynamic auth scope: userId={}, orgId={}, version={}",
+            log.info("动态权限快照已失效或账号已禁用，拒绝令牌放行：userId={}，orgId={}，version={}",
                     original.userId(), original.activeOrgId(), snapshot.version());
             return Mono.empty();
         }
@@ -261,6 +286,14 @@ public class GatewayAuthScopeResolver {
         return ensureLargeOrgRef(merged);
     }
 
+    /**
+     * 动态权限解析失败或超时时的降级处理（按 {@code failOpen} 决定回退 JWT 声明或 Fail-Closed 拒绝令牌）。
+     *
+     * @param claims 原始 JWT 声明
+     * @param reason 降级触发原因
+     * @param ex     触发异常（可为 {@code null}）
+     * @return 降级后的声明或空 {@link Mono}
+     */
     private Mono<JwtTokenUtil.JwtClaims> handleFallback(
             JwtTokenUtil.JwtClaims claims,
             String reason,
@@ -268,13 +301,19 @@ public class GatewayAuthScopeResolver {
     ) {
         String detail = ex != null ? ex.getMessage() : "unavailable";
         if (failOpen) {
-            log.warn("{} for userId={} (fail-open, fallback to JWT claims): {}", reason, claims.userId(), detail);
+            log.warn("动态权限解析降级（fail-open，回退使用 JWT 声明）：reason={}，userId={}，detail={}", reason, claims.userId(), detail);
             return ensureLargeOrgRef(claims);
         }
-        log.warn("{} for userId={} (fail-closed, reject token): {}", reason, claims.userId(), detail);
+        log.warn("动态权限解析降级（fail-closed，拒绝令牌）：reason={}，userId={}，detail={}", reason, claims.userId(), detail);
         return Mono.empty();
     }
 
+    /**
+     * 判断当前声明是否应跳过动态权限解析（机密服务客户端或非 UUID 用户标识直接透传）。
+     *
+     * @param claims JWT 声明
+     * @return 应跳过动态解析返回 {@code true}
+     */
     private boolean shouldBypassDynamicResolution(JwtTokenUtil.JwtClaims claims) {
         if (claims.roles() != null && claims.roles().contains(BuiltInRoleConstants.ROLE_SERVICE_CLIENT)) {
             return true;
@@ -290,6 +329,12 @@ public class GatewayAuthScopeResolver {
         }
     }
 
+    /**
+     * 将 Redis 中缓存的 JSON 反序列化为 {@link AuthScopeSnapshot}，解析失败时返回 {@code null} 触发回源。
+     *
+     * @param rawJson 缓存 JSON 字符串
+     * @return 权限快照对象或 {@code null}
+     */
     private AuthScopeSnapshot parseSnapshot(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             return null;
@@ -297,11 +342,17 @@ public class GatewayAuthScopeResolver {
         try {
             return objectMapper.readValue(rawJson, AuthScopeSnapshot.class);
         } catch (Exception ex) {
-            log.warn("Failed to deserialize cached AuthScopeSnapshot JSON: {}", ex.getMessage());
+            log.warn("反序列化缓存的 AuthScopeSnapshot JSON 失败：{}", ex.getMessage());
             return null;
         }
     }
 
+    /**
+     * 将超时时间钳位到允许的安全区间内，避免异常配置导致过短超时或长期阻塞。
+     *
+     * @param rawMs 原始超时毫秒数
+     * @return 合法区间内的超时毫秒数
+     */
     private long clampTimeout(long rawMs) {
         return Math.max(MIN_TIMEOUT_MS, Math.min(rawMs, MAX_TIMEOUT_MS));
     }

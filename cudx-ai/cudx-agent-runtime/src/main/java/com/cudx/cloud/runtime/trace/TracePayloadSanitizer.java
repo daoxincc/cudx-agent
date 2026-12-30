@@ -24,6 +24,7 @@ public final class TracePayloadSanitizer {
     private static final Pattern SK_KEY_PATTERN = Pattern.compile(
             "\\bsk-[A-Za-z0-9_\\-]{12,128}\\b");
 
+    /** 私有构造器，禁止外部实例化工具类。 */
     private TracePayloadSanitizer() {
     }
 
@@ -104,6 +105,12 @@ public final class TracePayloadSanitizer {
         return value;
     }
 
+    /**
+     * 判断属性键名是否命中敏感字段关键词。
+     *
+     * @param key 属性键名
+     * @return 命中敏感关键词时返回 {@code true}
+     */
     private static boolean isSensitiveKey(String key) {
         if (key == null || key.isBlank()) {
             return false;
@@ -117,6 +124,12 @@ public final class TracePayloadSanitizer {
         return false;
     }
 
+    /**
+     * 对字符串中的 Bearer 凭据及 sk- 密钥片段执行正则掩码脱敏。
+     *
+     * @param input 原始字符串
+     * @return 脱敏后的字符串
+     */
     private static String maskSecretsInString(String input) {
         if (input.isEmpty()) {
             return input;

@@ -50,6 +50,7 @@ public final class AuthScopeCacheConstants {
     /** 大组织集合外置缓存 TTL（20 分钟，略长于快照 TTL 保证下游展开窗口安全）。 */
     public static final Duration ORG_SET_TTL = Duration.ofMinutes(20);
 
+    /** 私有构造器，禁止外部实例化 */
     private AuthScopeCacheConstants() {
     }
 

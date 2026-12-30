@@ -96,6 +96,11 @@ public class CudxJobExecutorController {
         return R.ok(handlerRegistry.listMeta());
     }
 
+    /**
+     * 校验调度中心回调请求头中的内部访问令牌，不匹配时抛出 403 业务异常。
+     *
+     * @param incomingToken 请求头传入的调度令牌
+     */
     private void verifyToken(String incomingToken) {
         String expected = properties.getAccessToken();
         if (StringUtils.hasText(expected) && !Objects.equals(expected, incomingToken)) {

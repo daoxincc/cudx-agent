@@ -621,6 +621,13 @@ public class ReleaseBundleGateService {
     private record ResolvedEvalCase(EvalCaseInput input, boolean managed) {
     }
 
+    /**
+     * 组装并定权本次门禁生效的评测用例集：托管试点黄金套件不可替换删减，额外请求用例强制标记为非托管来源。
+     *
+     * @param pilotCode 试点编码
+     * @param cmd       评测执行命令
+     * @return 带服务端权威来源标记的评测用例列表
+     */
     private List<ResolvedEvalCase> resolveEffectiveEvalCases(String pilotCode, ExecuteEvalCommand cmd) {
         List<EvalCaseInput> managed = pilotCode != null ? MANAGED_PILOT_SUITES.get(pilotCode.trim()) : null;
         List<EvalCaseInput> requested = (cmd != null && cmd.cases() != null) ? cmd.cases() : List.of();
@@ -851,6 +858,12 @@ public class ReleaseBundleGateService {
         }
     }
 
+    /**
+     * 按 fail-closed 策略加载候选发布包绑定的冻结 Agent 版本运行期配置，缺失或加载失败直接阻断评测。
+     *
+     * @param bundle 候选发布包实体
+     * @return 冻结 Agent 运行期配置，未绑定 Agent 或测试环境未注入服务时返回 {@code null}
+     */
     private AgentAppRuntimeConfig resolveFrozenAgentConfigFailClosed(ReleaseCandidateBundleEntity bundle) {
         if (bundle.getAgentAppId() == null || bundle.getAgentAppVersionId() == null) {
             return null;
@@ -895,6 +908,17 @@ public class ReleaseBundleGateService {
                 cmd.detailJson() != null && !cmd.detailJson().isBlank() ? cmd.detailJson() : "[]", operator);
     }
 
+    /**
+     * 在已持有候选包行锁的事务内持久化评测结果（默认托管套件已通过）。
+     *
+     * @param bundle      已加锁的候选发布包
+     * @param totalCases  总用例数
+     * @param passedCases 通过用例数
+     * @param threshold   门禁通过率阈值
+     * @param detailJson  评测明细 JSON 数组字符串
+     * @param operator    操作人
+     * @return 持久化后的评测执行记录
+     */
     private EvalRunEntity persistEvalRunLocked(
             ReleaseCandidateBundleEntity bundle,
             int totalCases,
@@ -906,6 +930,18 @@ public class ReleaseBundleGateService {
         return persistEvalRunLocked(bundle, totalCases, passedCases, threshold, true, detailJson, operator);
     }
 
+    /**
+     * 在已持有候选包行锁的事务内持久化评测结果并同步更新候选包评测状态（不覆盖已 ACTIVE 生效态）。
+     *
+     * @param bundle             已加锁的候选发布包
+     * @param totalCases         总用例数
+     * @param passedCases        通过用例数
+     * @param threshold          门禁通过率阈值
+     * @param managedSuitePassed 托管黄金套件及全工作流节点是否全部通过
+     * @param detailJson         评测明细 JSON 数组字符串
+     * @param operator           操作人
+     * @return 持久化后的评测执行记录
+     */
     private EvalRunEntity persistEvalRunLocked(
             ReleaseCandidateBundleEntity bundle,
             int totalCases,
@@ -974,7 +1010,7 @@ public class ReleaseBundleGateService {
     ) {
         ReleaseCandidateBundleEntity bundle = requireBundleLockedForTenant(bundleId, tenantId);
         assertRequiredFrozenVersionsPresent(bundle);
-        // 1. 强校验必须有绑定该 bundleId + bundleFingerprint 的通过评测记录
+        // 1. 强校验必须有绑定该 bundleId + bundleFingerprint 的通过评测记录（防止跨包复用或篡改参数后绕过门禁）
         EvalRunEntity passedEval = bundle.getLastEvalRunId() != null
                 ? evalRunMapper.selectById(bundle.getLastEvalRunId())
                 : null;
@@ -985,6 +1021,7 @@ public class ReleaseBundleGateService {
             // 候选发布包未通过匹配的评测门禁，禁止激活生效
             throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_GATE_NOT_PASSED);
         }
+        // 强校验评测明细为服务端真实执行生成且门禁规则版本未过期
         verifyEvalRecordAuthenticityAndGateVersion(passedEval);
 
         // 2. 校验历史模型配置快照完整可加载
@@ -1091,6 +1128,13 @@ public class ReleaseBundleGateService {
         }
     }
 
+    /**
+     * 按主键加排他行锁（{@code SELECT FOR UPDATE}）加载候选发布包，并执行对象级租户归属校验。
+     *
+     * @param bundleId 候选发布包 ID
+     * @param tenantId 调用方租户 ID（非空时强校验一致）
+     * @return 已加锁的候选发布包实体
+     */
     private ReleaseCandidateBundleEntity requireBundleLockedForTenant(UUID bundleId, String tenantId) {
         ReleaseCandidateBundleEntity bundle = bundleMapper.lockByIdForUpdate(bundleId);
         if (bundle == null) {
@@ -1105,6 +1149,12 @@ public class ReleaseBundleGateService {
         return bundle;
     }
 
+    /**
+     * 将评测明细 Map 列表序列化为紧凑 JSON 数组字符串，供 JSONB 字段持久化。
+     *
+     * @param items 评测明细条目列表
+     * @return JSON 数组字符串
+     */
     private String toSimpleJsonArray(List<Map<String, Object>> items) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < items.size(); i++) {
@@ -1132,6 +1182,12 @@ public class ReleaseBundleGateService {
         return sb.toString();
     }
 
+    /**
+     * 对 JSON 字符串值中的反斜杠、双引号及换行符进行转义。
+     *
+     * @param s 原始字符串
+     * @return 转义后的安全字符串
+     */
     private String escapeJson(String s) {
         if (s == null) {
             return "";
@@ -1204,7 +1260,15 @@ public class ReleaseBundleGateService {
         traceReceiptMapper.upsertTraceReceipt(entity);
     }
 
+    /**
+     * 计算模型定义与供应商关键配置（地址、密钥、能力标记、窗口与超时）的 SHA-256 摘要，用于激活期检测配置漂移。
+     *
+     * @param model    模型定义实体
+     * @param provider 模型供应商实体
+     * @return 十六进制 SHA-256 摘要
+     */
     private String computeModelAndProviderDigest(ModelDefinitionEntity model, ModelProviderEntity provider) {
+        // 拼接模型与供应商全部运行期敏感参数，任意一项被原地修改都会导致摘要变化
         String digestInput = model.getId() + "|" + provider.getId() + "|"
                 + safe(provider.getProviderType()) + "|" + safe(provider.getBaseUrl()) + "|"
                 + safe(provider.getApiKey()) + "|" + safe(model.getModelName()) + "|"
@@ -1214,7 +1278,15 @@ public class ReleaseBundleGateService {
         return ControlledActionTokenSigner.sha256Hex(digestInput);
     }
 
+    /**
+     * 计算候选发布包的不可变组合指纹（涵盖试点、Agent 版本、工作流版本、模型快照摘要、提示词快照与动作契约摘要）。
+     *
+     * @param cmd  候选包创建命令
+     * @param snap 不可变模型配置快照
+     * @return 十六进制 SHA-256 组合指纹
+     */
     private String computeBundleFingerprint(CreateBundleCommand cmd, ModelConfigSnapshotEntity snap) {
+        // 将所有冻结资产指针与内容摘要纳入指纹计算，确保评测记录与发布包严格一一绑定
         String raw = safe(cmd.pilotCode()) + "|"
                 + (cmd.agentAppId() != null ? cmd.agentAppId() : "") + "|"
                 + (cmd.agentAppVersionId() != null ? cmd.agentAppVersionId() : "") + "|"
@@ -1229,6 +1301,12 @@ public class ReleaseBundleGateService {
         return ControlledActionTokenSigner.sha256Hex(raw);
     }
 
+    /**
+     * 空安全字符串转换，{@code null} 时返回空串。
+     *
+     * @param s 原始字符串
+     * @return 非空字符串
+     */
     private String safe(String s) {
         return s != null ? s : "";
     }

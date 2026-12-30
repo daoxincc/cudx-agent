@@ -171,6 +171,12 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         vars.put("lastBusinessWritebackStatus", STATUS_CONFIRMED_EFFECTIVE);
     }
 
+    /**
+     * 从动作编码前缀推导业务单据类型（支持点号或冒号分隔，缺省返回 ORDER）。
+     *
+     * @param actionCode 受控动作编码
+     * @return 大写业务单据类型
+     */
     private static String resolveBizObjectType(String actionCode) {
         if (actionCode == null || actionCode.isBlank()) {
             return DEFAULT_BIZ_OBJECT_TYPE;
@@ -187,6 +193,12 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         return DEFAULT_BIZ_OBJECT_TYPE;
     }
 
+    /**
+     * 将未知对象安全转换为可变的键值映射副本。
+     *
+     * @param raw 原始对象
+     * @return 键值映射副本（非 Map 时返回空映射）
+     */
     private static Map<String, Object> extractMapStatic(Object raw) {
         if (raw instanceof Map<?, ?> map) {
             Map<String, Object> copy = new LinkedHashMap<>();
@@ -200,10 +212,22 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         return new LinkedHashMap<>();
     }
 
+    /**
+     * 空值安全转换，返回非空字符串。
+     *
+     * @param value 原始字符串
+     * @return 非空字符串
+     */
     private static String safeValue(String value) {
         return value != null ? value : "";
     }
 
+    /**
+     * 将 JSON 字符串安全解析为有序键值映射，失败时返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 有序键值映射
+     */
     private Map<String, Object> parseJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>();
@@ -216,6 +240,12 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         }
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串，失败时回退为 {@code "{}"}。
+     *
+     * @param obj 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object obj) {
         try {
             return objectMapper.writeValueAsString(obj);
@@ -224,6 +254,12 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         }
     }
 
+    /**
+     * 空值安全转换，返回非空字符串。
+     *
+     * @param val 原始字符串
+     * @return 非空字符串
+     */
     private String safe(String val) {
         return val != null ? val : "";
     }

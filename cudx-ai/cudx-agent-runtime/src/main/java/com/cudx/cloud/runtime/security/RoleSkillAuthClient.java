@@ -84,7 +84,7 @@ public class RoleSkillAuthClient {
                     : Set.of();
             return new SkillAccessScope(payload.isAdmin(), Set.copyOf(allowed));
         } catch (Exception ex) {
-            log.warn("Failed to resolve allowed skills for roles [{}], failing closed: {}", rolesHeader, ex.getMessage());
+            log.warn("解析角色 [{}] 允许调用的技能白名单失败，按安全封闭策略拒绝访问: {}", rolesHeader, ex.getMessage());
             return SkillAccessScope.empty();
         }
     }

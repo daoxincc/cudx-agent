@@ -694,6 +694,12 @@ public class SystemUserServiceImpl implements SystemUserService {
         invalidateUserAuthScope(tenantId, userId);
     }
 
+    /**
+     * 若权限快照缓存服务已装配，则精准递增指定用户的权限版本号使状态或任职变更立即生效。
+     *
+     * @param tenantId 租户标识
+     * @param userId   用户主键 ID
+     */
     private void invalidateUserAuthScope(String tenantId, UUID userId) {
         if (authScopeCacheService != null) {
             authScopeCacheService.invalidateUser(tenantId, userId);
@@ -995,6 +1001,7 @@ public class SystemUserServiceImpl implements SystemUserService {
         Map<String, Set<UUID>> customRoleOrgMap = resolveActiveCustomRoleOrgs(tenantId, customRoleCodes);
         Map<UUID, List<UUID>> subtreeCache = new HashMap<>();
 
+        // 逐条核验待授予角色的实际生效组织集合是否为当前操作人可管组织集合的子集，防止横向或垂直越权委派
         for (UserAssignmentCommand cmd : targetAssignments) {
             SysRoleEntity role = roleMap.get(cmd.roleCode());
             if (role == null) {

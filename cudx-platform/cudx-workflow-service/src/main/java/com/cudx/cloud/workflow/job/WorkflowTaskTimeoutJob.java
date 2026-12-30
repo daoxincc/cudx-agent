@@ -136,7 +136,7 @@ public class WorkflowTaskTimeoutJob {
                     reminded++;
                 } catch (Exception ex) {
                     failed++;
-                    log.warn("Failed to remind workflow task {}: {}", task.getId(), ex.getMessage(), ex);
+                    log.warn("发送工作流审批任务催办通知失败: taskId={}, error={}", task.getId(), ex.getMessage(), ex);
                 }
             }
             UUID nextCursor = remindTasks.get(remindTasks.size() - 1).getId();
@@ -199,7 +199,7 @@ public class WorkflowTaskTimeoutJob {
                             }
                         } else {
                             failed++;
-                            log.error("WorkflowTaskActionSupport unavailable to expire overdue task {}", task.getId());
+                            log.error("WorkflowTaskActionSupport 未就绪，无法使超时任务失效驳回: taskId={}", task.getId());
                         }
                     } else {
                         // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰
@@ -214,7 +214,7 @@ public class WorkflowTaskTimeoutJob {
                     }
                 } catch (Exception ex) {
                     failed++;
-                    log.warn("Failed to process overdue workflow task {}: {}", task.getId(), ex.getMessage(), ex);
+                    log.warn("处理已超期工作流审批任务失败: taskId={}, error={}", task.getId(), ex.getMessage(), ex);
                 }
             }
             UUID nextCursor = overdueTasks.get(overdueTasks.size() - 1).getId();
@@ -231,6 +231,12 @@ public class WorkflowTaskTimeoutJob {
         return JobResult.success(summary);
     }
 
+    /**
+     * 解析指定待办任务所属审批节点配置的超时处理策略，缺省回退为催办。
+     *
+     * @param task 待办审批任务
+     * @return 超时处理策略枚举
+     */
     private TaskTimeoutAction resolveTimeoutAction(WfTaskEntity task) {
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
         if (instance == null) {
@@ -252,6 +258,12 @@ public class WorkflowTaskTimeoutJob {
         return TaskTimeoutAction.parseOrDefault(node.safeConfig().get("timeoutAction"));
     }
 
+    /**
+     * 构造系统超时自动处理使用的执行人上下文。
+     *
+     * @param task 待办审批任务
+     * @return 系统调度用户上下文
+     */
     private UserContext buildSystemUser(WfTaskEntity task) {
         return new UserContext(
                 task.getAssigneeId(),
@@ -263,6 +275,11 @@ public class WorkflowTaskTimeoutJob {
         );
     }
 
+    /**
+     * 向任务审批人发送站内审批超时催办通知。
+     *
+     * @param task 待催办任务实体
+     */
     private void sendRemindNotice(WfTaskEntity task) {
         NoticeSendCommand command = new NoticeSendCommand(
                 task.getTenantId(),

@@ -96,7 +96,7 @@ public class AiSkillNodeExecutor implements NodeExecutor {
         try {
             return UUID.fromString(raw.trim());
         } catch (IllegalArgumentException ex) {
-            log.warn("Invalid modelDefinitionId UUID in AI_SKILL node: {}", raw);
+            log.warn("AI_SKILL 节点配置中的 modelDefinitionId UUID 非法: raw={}", raw);
             return null;
         }
     }

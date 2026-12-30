@@ -161,24 +161,29 @@ public class ToolExecutionGuard {
      * @return 预检结果（{@code shouldExecute=false} 时直接返回 {@code shortCircuitOutput}）
      */
     public GuardCheckResult beforeExecute(ToolGuardContext ctx) {
+        // 只读 HTTP 方法直接放行，无需幂等占位与人工审批
         if (!properties.isWriteMethod(ctx.httpMethod())) {
             return new GuardCheckResult(true, null, null, null);
         }
+        // 基于租户、runId、接口编码与规范化参数计算确定性幂等键，查询同任务是否已存在执行记录
         String idemKey = computeIdempotencyKey(ctx.tenantId(), ctx.runId(), ctx.endpointCode(), ctx.params());
         ToolExecutionRecordEntity existing = findByIdempotencyKey(ctx.tenantId(), idemKey);
         if (existing != null) {
             ToolExecutionStatus st = ToolExecutionStatus.valueOf(existing.getStatus());
+            // 已成功执行：短路复用历史结果，防止 LLM 重试造成外部系统重复写入
             if (st == ToolExecutionStatus.SUCCEEDED) {
                 String cached = existing.getResultPayload() != null ? existing.getResultPayload() : "已成功执行";
                 return new GuardCheckResult(false, idemKey, existing.getId(),
                         "【幂等命中】该写操作在当前任务中已成功执行，已自动复用上次结果以避免重复写入：\n" + cached,
                         true, null);
             }
+            // 处理中或审批中：拦截并发重复提交
             if (st == ToolExecutionStatus.RUNNING || st == ToolExecutionStatus.PENDING_APPROVAL) {
                 return new GuardCheckResult(false, idemKey, existing.getId(),
                         "该写操作正在处理或等待确认中，已自动拦截重复提交。",
                         true, null);
             }
+            // 已被人工拒绝：同一次运行内不再重复弹窗，直接短路返回拒绝说明
             if (st == ToolExecutionStatus.REJECTED) {
                 return new GuardCheckResult(false, idemKey, existing.getId(),
                         "该高危操作已被用户拒绝，未执行外部写操作。",
@@ -186,6 +191,7 @@ public class ToolExecutionGuard {
             }
         }
 
+        // 写操作占位入库；若命中高危策略则进入 PENDING_APPROVAL 并挂起等待 HITL 人工决策
         boolean needsApproval = properties.requiresApproval(ctx.httpMethod());
         ToolExecutionRecordEntity record = createOrReplaceRecord(ctx, idemKey,
                 needsApproval ? ToolExecutionStatus.PENDING_APPROVAL : ToolExecutionStatus.RUNNING);
@@ -206,6 +212,7 @@ public class ToolExecutionGuard {
                         "高危操作「" + ctx.endpointName() + "」未获人工批准，已取消执行（原因：" + reason + "）。",
                         false, hitlMeta);
             }
+            // 审批通过后流转为 RUNNING，允许后续真正发起外部接口调用
             markStatus(record.getId(), StatusUpdate.of(ToolExecutionStatus.RUNNING));
         }
         return new GuardCheckResult(true, idemKey, record.getId(), null, false, hitlMeta);
@@ -288,6 +295,7 @@ public class ToolExecutionGuard {
         ToolExecutionStatus nextStatus = approved ? ToolExecutionStatus.APPROVED : ToolExecutionStatus.REJECTED;
         markStatus(approvalId, new StatusUpdate(nextStatus, null, opName, reason));
 
+        // 优先唤醒本机挂起等待的审批 Future；若审批请求路由到其他实例，则通过 Redis Pub/Sub 跨节点广播唤醒
         ApprovalDecision decision = new ApprovalDecision(approved, opName, reason != null ? reason : "");
         CompletableFuture<ApprovalDecision> localFuture = pendingFutures.remove(approvalId);
         if (localFuture != null) {
@@ -301,7 +309,7 @@ public class ToolExecutionGuard {
                 msg.put("reason", decision.reason());
                 redisTemplate.convertAndSend(REDIS_APPROVAL_CHANNEL, objectMapper.writeValueAsString(msg));
             } catch (Exception ex) {
-                log.warn("Failed to broadcast HITL approval decision: approvalId={}, reason={}",
+                log.warn("广播跨节点 HITL 审批决策失败: approvalId={}, reason={}",
                         approvalId, ex.getMessage());
             }
         }
@@ -328,7 +336,7 @@ public class ToolExecutionGuard {
                 future.complete(new ApprovalDecision(approved, operator, reason));
             }
         } catch (Exception ex) {
-            log.warn("Failed to handle remote HITL approval signal: {}", ex.getMessage());
+            log.warn("处理远端 HITL 审批唤醒信号失败: {}", ex.getMessage());
         }
     }
 
@@ -354,7 +362,15 @@ public class ToolExecutionGuard {
         }
     }
 
+    /**
+     * 挂起当前工具执行线程并推送 HITL 审批事件至前端，等待人工决策、超时自动拒绝或任务中断。
+     *
+     * @param ctx    工具调用上下文
+     * @param record 已持久化的待审批工具执行记录
+     * @return 最终人工审批决策结果
+     */
     private ApprovalDecision awaitHumanApproval(ToolGuardContext ctx, ToolExecutionRecordEntity record) {
+        // 先写入中断检查点，确保审批挂起态可观测、可审计
         persistCheckpointSafely(ctx, record);
         CompletableFuture<ApprovalDecision> future = new CompletableFuture<>();
         pendingFutures.put(record.getId(), future);
@@ -371,6 +387,7 @@ public class ToolExecutionGuard {
             ));
         }
 
+        // 限时阻塞等待人工审批，超时或线程中断均按安全封闭原则自动拒绝
         try {
             long waitSec = Math.max(10L, properties.getApprovalTimeoutSeconds());
             return future.get(waitSec, TimeUnit.SECONDS);
@@ -390,6 +407,12 @@ public class ToolExecutionGuard {
         }
     }
 
+    /**
+     * 安全持久化 HITL 审批挂起前的图检查点快照，异常时仅告警不阻断审批流程。
+     *
+     * @param ctx    工具调用上下文
+     * @param record 待审批工具执行记录
+     */
     private void persistCheckpointSafely(ToolGuardContext ctx, ToolExecutionRecordEntity record) {
         if (checkpointMapper == null) {
             return;
@@ -415,11 +438,19 @@ public class ToolExecutionGuard {
                     objectMapper.writeValueAsString(meta)
             );
         } catch (Exception ex) {
-            log.warn("Failed to persist HITL graph_checkpoint: approvalId={}, reason={}",
+            log.warn("持久化 HITL 检查点 graph_checkpoint 失败: approvalId={}, reason={}",
                     record.getId(), ex.getMessage());
         }
     }
 
+    /**
+     * 创建新的工具执行幂等占位记录；若并发重试时命中唯一键冲突且存在旧记录，则复用并更新其状态。
+     *
+     * @param ctx           工具调用上下文
+     * @param idemKey       确定性幂等键
+     * @param initialStatus 初始执行状态
+     * @return 已落库或复用的工具执行记录实体
+     */
     private ToolExecutionRecordEntity createOrReplaceRecord(
             ToolGuardContext ctx,
             String idemKey,
@@ -449,7 +480,7 @@ public class ToolExecutionGuard {
                     existing.setStatus(initialStatus.name());
                     return existing;
                 }
-                log.warn("Failed to insert tool_execution_record: idemKey={}, reason={}", idemKey, ex.getMessage());
+                log.warn("写入 tool_execution_record 幂等记录失败: idemKey={}, reason={}", idemKey, ex.getMessage());
             }
         } else {
             entity.setCreatedAt(now);
@@ -472,6 +503,12 @@ public class ToolExecutionGuard {
         }
     }
 
+    /**
+     * 定向局部更新工具执行记录的状态、执行结果与审批信息，同步刷新本地内存副本。
+     *
+     * @param id     工具执行记录 ID
+     * @param update 状态更新载荷
+     */
     private void markStatus(UUID id, StatusUpdate update) {
         OffsetDateTime now = OffsetDateTime.now();
         if (recordMapper != null) {
@@ -492,7 +529,7 @@ public class ToolExecutionGuard {
                 }
                 recordMapper.update(uw);
             } catch (Exception ex) {
-                log.warn("Failed to update tool_execution_record status: id={}, status={}, reason={}",
+                log.warn("更新 tool_execution_record 状态失败: id={}, status={}, reason={}",
                         id, update.status(), ex.getMessage());
             }
         }
@@ -513,6 +550,13 @@ public class ToolExecutionGuard {
         }
     }
 
+    /**
+     * 按租户与幂等键查询已存在的工具执行记录（支持数据库与本地内存降级双模式）。
+     *
+     * @param tenantId 租户 ID
+     * @param idemKey  幂等键
+     * @return 命中的执行记录，不存在时返回 {@code null}
+     */
     private ToolExecutionRecordEntity findByIdempotencyKey(String tenantId, String idemKey) {
         if (recordMapper != null) {
             return recordMapper.selectOne(new LambdaQueryWrapper<ToolExecutionRecordEntity>()
@@ -522,6 +566,12 @@ public class ToolExecutionGuard {
         return localRecordsByKey.get(tenantId + ":" + idemKey);
     }
 
+    /**
+     * 按主键 ID 查询工具执行记录（支持数据库与本地内存降级双模式）。
+     *
+     * @param id 工具执行记录 ID
+     * @return 执行记录实体，不存在时返回 {@code null}
+     */
     private ToolExecutionRecordEntity findById(UUID id) {
         if (recordMapper != null) {
             return recordMapper.selectById(id);
@@ -529,6 +579,12 @@ public class ToolExecutionGuard {
         return localRecordsById.get(id);
     }
 
+    /**
+     * 尝试解析 UUID 字符串，格式非法或为空时返回 {@code null}。
+     *
+     * @param raw 原始字符串
+     * @return 解析后的 {@link UUID}，无效时返回 {@code null}
+     */
     private UUID tryParseUuid(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -540,6 +596,12 @@ public class ToolExecutionGuard {
         }
     }
 
+    /**
+     * 安全将对象序列化为 JSON 字符串，空对象默认序列化为空 JSON 对象。
+     *
+     * @param obj 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object obj) {
         return JsonSupport.toJson(objectMapper, obj != null ? obj : Map.of());
     }

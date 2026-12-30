@@ -21,6 +21,7 @@ public final class CudxLocaleSupport {
     /** 英文语言标签 */
     public static final String EN_US = "en-US";
 
+    /** 私有构造器，禁止外部实例化 */
     private CudxLocaleSupport() {
     }
 

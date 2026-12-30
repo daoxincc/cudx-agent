@@ -194,6 +194,11 @@ public class TokenQuotaController {
         ));
     }
 
+    /**
+     * 解析当前请求所属租户 ID，缺失时回退为默认租户。
+     *
+     * @return 租户 ID
+     */
     private String resolveTenantId() {
         UserContext ctx = UserContextHolder.get();
         return (ctx != null && ctx.tenantId() != null && !ctx.tenantId().isBlank())

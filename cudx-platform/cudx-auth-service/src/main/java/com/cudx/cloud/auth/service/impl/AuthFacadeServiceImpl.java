@@ -253,7 +253,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         try {
             revokeSessionTokens(cmd.accessToken(), cmd.refreshToken());
         } catch (Exception ex) {
-            log.warn("Failed to revoke previous session tokens after org switch: userId={}, err={}",
+            log.warn("切换组织后撤销旧会话令牌失败: userId={}, err={}",
                     targetUser.getUserId(), ex.getMessage());
         }
 
@@ -301,7 +301,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         try {
             authorizationService.remove(existing);
         } catch (Exception ex) {
-            log.warn("Failed to remove previous OAuth2 authorization after refresh: id={}, err={}",
+            log.warn("令牌刷新后移除旧 OAuth2 授权记录失败: authId={}, err={}",
                     existing.getId(), ex.getMessage());
         }
 
@@ -397,7 +397,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
                     );
                 }
             } catch (Exception ex) {
-                log.debug("Unable to parse JWT claims during logout audit extraction: {}", ex.getMessage());
+                log.debug("登出审计提取时解析 JWT 声明失败，已忽略: {}", ex.getMessage());
             }
         }
         return null;
@@ -429,10 +429,15 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
                     null
             ));
         } catch (Exception ex) {
-            log.warn("Failed to enqueue login audit event for user={}: {}", payload.username(), ex.getMessage());
+            log.warn("入队登录审计事件失败: username={}, reason={}", payload.username(), ex.getMessage());
         }
     }
 
+    /**
+     * 获取当前线程绑定的 Servlet HTTP 请求对象。
+     *
+     * @return 当前 HTTP 请求，非 Web 上下文时返回 {@code null}
+     */
     private HttpServletRequest currentHttpRequest() {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
             return attrs.getRequest();
@@ -440,6 +445,12 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         return null;
     }
 
+    /**
+     * 从反向代理头（{@code X-Real-IP} / {@code X-Forwarded-For}）或远端地址提取客户端真实 IP。
+     *
+     * @param req HTTP 请求对象
+     * @return 客户端 IP，请求为空时返回 {@code null}
+     */
     private String extractClientIp(HttpServletRequest req) {
         if (req == null) {
             return null;
@@ -466,6 +477,12 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         return sessionService.revokeAllUserSessions(userId);
     }
 
+    /**
+     * 刷新令牌时从旧授权的 JWT 声明中提取用户与激活组织 ID，并向系统服务重拉该组织下最新权限快照。
+     *
+     * @param existing 旧 OAuth2 授权记录
+     * @return 保留激活组织上下文的最新用户认证详情
+     */
     private CudxUserDetails reloadUserPreservingActiveOrg(OAuth2Authorization existing) {
         UUID preservedUserId = null;
         UUID preservedOrgId = null;
@@ -485,6 +502,12 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         return loadActiveUser(existing.getPrincipalName());
     }
 
+    /**
+     * 安全解析 UUID 字符串，为空或格式非法时返回 {@code null}。
+     *
+     * @param raw 原始 UUID 文本
+     * @return UUID 实例或 {@code null}
+     */
     private UUID parseUuidOrNull(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -640,7 +663,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             String sub = jwt.getJWTClaimsSet().getSubject();
             sessionService.revokeSession(jti, sub);
         } catch (Exception ex) {
-            log.debug("Ignored invalid JWT during logout revocation: {}", ex.getMessage());
+            log.debug("登出撤销时忽略格式无效的 JWT 令牌: {}", ex.getMessage());
         }
     }
 }

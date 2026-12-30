@@ -109,6 +109,13 @@ public class BusinessException extends RuntimeException {
                 effectiveArgs);
     }
 
+    /**
+     * 使用 {@link MessageFormat} 格式化兜底错误文案，模式非法时直接回退原串。
+     *
+     * @param pattern 文案模板
+     * @param args    插值参数数组
+     * @return 格式化后的文案
+     */
     private static String formatDefaultMessage(String pattern, Object[] args) {
         if (pattern == null || args == null || args.length == 0) {
             return pattern;

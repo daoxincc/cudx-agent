@@ -115,7 +115,7 @@ public class NacosAiRegistryClient {
             }
             return skills;
         } catch (Exception ex) {
-            log.warn("Failed to list online skills: {}", ex.getMessage());
+            log.warn("查询在线技能列表失败: {}", ex.getMessage());
             return List.of();
         }
     }
@@ -208,7 +208,7 @@ public class NacosAiRegistryClient {
             Map<String, Object> resp = prepareGet(builder).retrieve().body(Map.class);
             return extractPageItems(resp);
         } catch (Exception ex) {
-            log.warn("Failed to list Nacos 3.3 prompts: {}", ex.getMessage());
+            log.warn("查询 Nacos 3.3 Prompt 列表失败: {}", ex.getMessage());
             return List.of();
         }
     }
@@ -236,7 +236,7 @@ public class NacosAiRegistryClient {
                 }
             }
         } catch (Exception ex) {
-            log.warn("Failed to fetch Nacos prompt '{}': {}", promptKey, ex.getMessage());
+            log.warn("获取 Nacos Prompt「{}」模板失败: {}", promptKey, ex.getMessage());
         }
         return null;
     }
@@ -255,7 +255,7 @@ public class NacosAiRegistryClient {
             Map<String, Object> resp = prepareGet(builder).retrieve().body(Map.class);
             return extractPageItems(resp);
         } catch (Exception ex) {
-            log.warn("Failed to list Nacos 3.3 MCP servers: {}", ex.getMessage());
+            log.warn("查询 Nacos 3.3 MCP Server 列表失败: {}", ex.getMessage());
             return List.of();
         }
     }
@@ -330,7 +330,7 @@ public class NacosAiRegistryClient {
                     return token;
                 }
             } catch (Exception ex) {
-                log.warn("Failed to acquire Nacos accessToken via user login, falling back to identity header: {}",
+                log.warn("通过账号登录获取 Nacos accessToken 失败，降级使用身份请求头: {}",
                         ex.getMessage());
             }
             return null;

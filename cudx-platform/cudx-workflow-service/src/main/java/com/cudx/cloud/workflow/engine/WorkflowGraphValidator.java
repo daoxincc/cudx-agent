@@ -122,6 +122,13 @@ public final class WorkflowGraphValidator {
         }
     }
 
+    /**
+     * 校验条件分支节点的所有已配置分支均连接了下游节点，未配置分支时校验至少存在一条出边。
+     *
+     * @param graph       流程图模型
+     * @param node        条件节点定义
+     * @param nodeDisplay 节点展示名（用于报错提示）
+     */
     private static void validateConditionNodeBranches(
             WorkflowGraph graph,
             WorkflowGraph.WorkflowNode node,
@@ -160,6 +167,14 @@ public final class WorkflowGraphValidator {
         }
     }
 
+    /**
+     * 校验全量汇聚节点（JOIN ALL）的每一条入边源节点均从起始节点可达，防止死锁。
+     *
+     * @param graph       流程图模型
+     * @param joinNode    全量汇聚节点
+     * @param reachable   从 START 可达的节点 ID 集合
+     * @param nodeDisplay 节点展示名
+     */
     private static void validateAllJoinReachability(
             WorkflowGraph graph,
             WorkflowGraph.WorkflowNode joinNode,
@@ -254,6 +269,14 @@ public final class WorkflowGraphValidator {
         }
     }
 
+    /**
+     * 并发扇入校验上下文，聚合图结构与可达节点集合以避免重复计算。
+     *
+     * @param graph        流程图模型
+     * @param startNodeId  开始节点 ID
+     * @param validNodeIds 画布中有效节点 ID 集合
+     * @param reachable    从开始节点可达的节点 ID 集合
+     */
     private record FanInCheckContext(
             WorkflowGraph graph,
             String startNodeId,
@@ -291,6 +314,14 @@ public final class WorkflowGraphValidator {
         }
     }
 
+    /**
+     * 判断指向同一目标节点的两条入边是否严格互斥（来自同一条件节点的不同分支且不存在绕过该条件节点的旁路）。
+     *
+     * @param ctx    扇入校验上下文
+     * @param first  第一条入边
+     * @param second 第二条入边
+     * @return 严格互斥返回 true，否则返回 false
+     */
     private static boolean areIncomingEdgesMutuallyExclusive(
             FanInCheckContext ctx,
             WorkflowGraph.WorkflowEdge first,
@@ -374,6 +405,12 @@ public final class WorkflowGraphValidator {
         return false;
     }
 
+    /**
+     * 判断给定节点是否为并行汇聚（JOIN）网关节点。
+     *
+     * @param node 流程图节点
+     * @return 为 PARALLEL 且模式为 JOIN 返回 true
+     */
     private static boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node) {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
@@ -381,6 +418,15 @@ public final class WorkflowGraphValidator {
         return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN;
     }
 
+    /**
+     * 广度优先计算绕过指定节点后从起点仍可达的节点集合，用于判断是否存在绕开条件网关的旁路。
+     *
+     * @param graph        流程图模型
+     * @param startNodeId  遍历起点节点 ID
+     * @param skipNodeId   需要绕过的节点 ID
+     * @param validNodeIds 画布有效节点 ID 集合
+     * @return 绕过目标节点后的可达节点 ID 集合
+     */
     private static Set<String> collectReachableSkippingNode(
             WorkflowGraph graph,
             String startNodeId,
@@ -407,6 +453,14 @@ public final class WorkflowGraphValidator {
         return visited;
     }
 
+    /**
+     * 按条件节点的各出边句柄分别计算每条条件分支正向可达的下游节点集合。
+     *
+     * @param graph        流程图模型
+     * @param condNodeId   条件节点 ID
+     * @param validNodeIds 画布有效节点 ID 集合
+     * @return 分支键到可达节点集合的映射
+     */
     private static Map<String, Set<String>> collectConditionBranchReachability(
             WorkflowGraph graph,
             String condNodeId,
@@ -447,6 +501,14 @@ public final class WorkflowGraphValidator {
         return result;
     }
 
+    /**
+     * 从指定起点广度优先遍历收集所有正向可达的有效节点 ID。
+     *
+     * @param graph        流程图模型
+     * @param startNodeId  起点节点 ID
+     * @param validNodeIds 画布有效节点 ID 集合
+     * @return 可达节点 ID 集合
+     */
     private static Set<String> collectReachableNodeIds(
             WorkflowGraph graph,
             String startNodeId,
@@ -467,6 +529,13 @@ public final class WorkflowGraphValidator {
         return visited;
     }
 
+    /**
+     * 对从起点可达的子图执行深度优先环路检测，发现有向环时抛出业务异常。
+     *
+     * @param graph        流程图模型
+     * @param startNodeId  起点节点 ID
+     * @param validNodeIds 画布有效节点 ID 集合
+     */
     private static void assertNoCyclesInReachableGraph(
             WorkflowGraph graph,
             String startNodeId,
@@ -476,8 +545,22 @@ public final class WorkflowGraphValidator {
         dfsCheckCycle(graph, startNodeId, state);
     }
 
+    /**
+     * 有向图三色 DFS 环路检测状态容器。
+     *
+     * @param validNodeIds 画布有效节点 ID 集合
+     * @param visiting     当前递归栈中的灰色节点集合
+     * @param visited      已完成探索的黑色节点集合
+     */
     private record CycleCheckState(Set<String> validNodeIds, Set<String> visiting, Set<String> visited) {}
 
+    /**
+     * 深度优先递归检测有向环，若当前节点已在访问栈中则立即报错。
+     *
+     * @param graph  流程图模型
+     * @param nodeId 当前访问的节点 ID
+     * @param state  环路检测状态
+     */
     private static void dfsCheckCycle(WorkflowGraph graph, String nodeId, CycleCheckState state) {
         if (nodeId == null || state.visited().contains(nodeId)) {
             return;
@@ -500,6 +583,12 @@ public final class WorkflowGraphValidator {
         state.visited().add(nodeId);
     }
 
+    /**
+     * 判断给定节点是否为全量汇聚（JOIN ALL）并行网关节点。
+     *
+     * @param node 流程图节点
+     * @return 为 PARALLEL 且为非 ANY 的 JOIN 模式时返回 true
+     */
     private static boolean isAllJoinNode(WorkflowGraph.WorkflowNode node) {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;

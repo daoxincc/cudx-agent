@@ -91,7 +91,7 @@ public class ApprovalNodeExecutor implements NodeExecutor {
 
         if (assigneeIds.isEmpty()) {
             // 严禁审批人解析为空时默认兜底回退给发起人自审，返回显式失败由引擎持久化 FAILED 状态（外部写入为零）
-            log.warn("Approval node [{}] resolved no assignees, failing node safely without starter fallback (instanceId={})",
+            log.warn("审批节点未解析到有效审批人，已安全阻断且不回退给发起人: nodeId={}, instanceId={}",
                     context.node().id(), instance.getId());
             return NodeExecutionResult.failed("审批节点未解析到有效审批人，已阻断流程执行");
         }
@@ -155,6 +155,13 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         return NodeExecutionResult.waitHuman(output);
     }
 
+    /**
+     * 向审批人发送待审批站内信通知，发送异常仅记告警不阻断主流程。
+     *
+     * @param instance  流程实例
+     * @param nodeLabel 审批节点名称
+     * @param userIds   待通知审批人 ID 列表
+     */
     private void sendTodoNotification(WfInstanceEntity instance, String nodeLabel, List<String> userIds) {
         if (userIds.isEmpty()) {
             return;
@@ -179,11 +186,17 @@ public class ApprovalNodeExecutor implements NodeExecutor {
             );
             noticeSender.send(command);
         } catch (Exception ex) {
-            log.warn("Failed to send workflow approval notification for instance {}: {}",
+            log.warn("发送工作流审批待办通知失败: instanceId={}, error={}",
                     instance.getId(), ex.getMessage());
         }
     }
 
+    /**
+     * 解析审批模式枚举，缺失或非法时默认按或签（ANY）处理。
+     *
+     * @param raw 原始审批模式配置
+     * @return 审批模式枚举
+     */
     private ApprovalMode parseApprovalMode(Object raw) {
         if (raw == null) {
             return ApprovalMode.ANY;
@@ -195,6 +208,12 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         }
     }
 
+    /**
+     * 从配置对象中提取去空后的字符串列表。
+     *
+     * @param raw 原始配置值
+     * @return 字符串列表
+     */
     private List<String> extractStringList(Object raw) {
         if (!(raw instanceof List<?> list)) {
             return List.of();
@@ -327,6 +346,12 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         }
     }
 
+    /**
+     * 安全解析 UUID 对象，非法或为空时返回 null。
+     *
+     * @param raw 原始对象
+     * @return UUID 或 null
+     */
     private UUID parseUuidSafe(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
             return null;
@@ -338,6 +363,12 @@ public class ApprovalNodeExecutor implements NodeExecutor {
         }
     }
 
+    /**
+     * 解析正整数配置，非正数或非法格式时返回 null。
+     *
+     * @param raw 原始配置值
+     * @return 正整数或 null
+     */
     private Integer parsePositiveInt(Object raw) {
         if (raw == null) {
             return null;

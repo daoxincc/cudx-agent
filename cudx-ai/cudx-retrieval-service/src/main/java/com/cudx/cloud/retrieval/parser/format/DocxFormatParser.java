@@ -46,6 +46,13 @@ public class DocxFormatParser implements FormatDocumentParser {
         private final boolean header;
         private int rowSpan = 1;
 
+        /**
+         * 构造可变单元格构建节点。
+         *
+         * @param text    单元格纯文本内容
+         * @param colSpan 跨列合并数量
+         * @param header  是否为表头单元格
+         */
         private MutableCell(String text, int colSpan, boolean header) {
             this.text = text;
             this.colSpan = colSpan;

@@ -147,7 +147,7 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
-            log.debug("Failed to serialize workflow variables to JSON: {}", ex.getMessage());
+            log.debug("序列化工作流上下文变量为 JSON 失败: {}", ex.getMessage());
             return "{}";
         }
     }
@@ -160,7 +160,7 @@ public class AiLlmNodeExecutor implements NodeExecutor {
         try {
             return UUID.fromString(String.valueOf(raw).trim());
         } catch (IllegalArgumentException ex) {
-            log.warn("Invalid UUID '{}' in AI_LLM node config, fallback to null", raw);
+            log.warn("AI_LLM 节点配置中的 UUID 非法，已回退为 null: raw={}", raw);
             return null;
         }
     }

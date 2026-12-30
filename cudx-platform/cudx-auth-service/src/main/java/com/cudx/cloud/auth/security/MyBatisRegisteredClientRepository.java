@@ -235,7 +235,7 @@ public class MyBatisRegisteredClientRepository implements RegisteredClientReposi
             try {
                 return UUID.fromString(raw.trim());
             } catch (IllegalArgumentException ex) {
-                log.debug("Non-UUID OAuth2 client id '{}', fallback to UUIDv7: {}", raw, ex.getMessage());
+                log.debug("OAuth2 客户端 ID 非标准 UUID，自动回退生成 UUIDv7: raw={}, reason={}", raw, ex.getMessage());
             }
         }
         return UuidV7Util.nextId();

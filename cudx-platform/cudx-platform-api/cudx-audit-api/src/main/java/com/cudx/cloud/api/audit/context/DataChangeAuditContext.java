@@ -9,6 +9,7 @@ import com.cudx.cloud.common.audit.AuditSqlCaptureContext;
  */
 public final class DataChangeAuditContext {
 
+    /** 私有构造器，禁止外部实例化 */
     private DataChangeAuditContext() {
     }
 

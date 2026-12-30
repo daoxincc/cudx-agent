@@ -28,6 +28,7 @@ public final class JsonSupport {
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
 
+    /** 私有构造器，禁止外部实例化 */
     private JsonSupport() {
     }
 

@@ -108,7 +108,7 @@ public class HttpNodeExecutor implements NodeExecutor {
                 output.put("data", parsedJson);
             }
         } catch (Exception ex) {
-            log.debug("HTTP node response body is not a JSON object: {}", ex.getMessage());
+            log.debug("HTTP 节点响应体非 JSON 对象格式，跳过结构化解析: {}", ex.getMessage());
         }
 
         // 严格 HTTP 状态码判定（默认开启，防止 4xx/5xx 伪装成流程成功）
@@ -159,12 +159,19 @@ public class HttpNodeExecutor implements NodeExecutor {
                     }
                 }
             } catch (Exception ex) {
-                log.warn("Failed to parse HTTP node headers JSON: {}", ex.getMessage());
+                log.warn("解析 HTTP 节点请求头 JSON 配置失败: {}", ex.getMessage());
             }
         }
         return result;
     }
 
+    /**
+     * 解析 HTTP 超时秒数配置并限制在 [1, 120] 秒范围内。
+     *
+     * @param raw        原始超时配置
+     * @param defaultVal 缺省超时秒数
+     * @return 有效超时秒数
+     */
     private int parseTimeout(Object raw, int defaultVal) {
         if (raw == null) {
             return defaultVal;
@@ -177,6 +184,12 @@ public class HttpNodeExecutor implements NodeExecutor {
         }
     }
 
+    /**
+     * 将对象安全转换为字符串，null 时返回空串。
+     *
+     * @param raw 原始对象
+     * @return 非空字符串
+     */
     private String asString(Object raw) {
         return raw != null ? String.valueOf(raw) : "";
     }

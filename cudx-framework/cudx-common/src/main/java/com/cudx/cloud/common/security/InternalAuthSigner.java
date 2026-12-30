@@ -214,6 +214,12 @@ public class InternalAuthSigner {
         return sb.toString();
     }
 
+    /**
+     * 将单个字段值去空白后追加至规范化签名缓冲区并附带分隔符。
+     *
+     * @param sb    签名原文缓冲区
+     * @param value 字段原始值
+     */
     private void appendNormalized(StringBuilder sb, String value) {
         if (value != null) {
             sb.append(value.trim());
@@ -221,10 +227,22 @@ public class InternalAuthSigner {
         sb.append(FIELD_SEPARATOR);
     }
 
+    /**
+     * 判断字符串是否非空且包含非空白字符。
+     *
+     * @param value 待检查字符串
+     * @return 包含有效文本返回 {@code true}
+     */
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
 
+    /**
+     * 解析内部调用签名密钥（优先使用非默认配置项，其次回退环境变量，最终回退默认开发密钥）。
+     *
+     * @param properties 内部认证配置属性
+     * @return 生效的 HMAC 签名密钥
+     */
     private static String resolveSecret(InternalAuthProperties properties) {
         if (properties != null && properties.getSecret() != null && !properties.getSecret().isBlank()) {
             String configured = properties.getSecret().trim();

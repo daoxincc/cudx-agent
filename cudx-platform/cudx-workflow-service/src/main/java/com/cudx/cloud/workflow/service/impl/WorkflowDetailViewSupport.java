@@ -251,6 +251,13 @@ public class WorkflowDetailViewSupport {
         return result;
     }
 
+    /**
+     * 判断节点执行记录是否属于并行汇聚（JOIN）节点。
+     *
+     * @param exec  节点执行记录
+     * @param graph 流程定义图模型
+     * @return 属于并行汇聚节点返回 {@code true}
+     */
     private boolean isJoinExecution(WfNodeExecutionEntity exec, WorkflowGraph graph) {
         if (exec == null) {
             return false;
@@ -272,6 +279,12 @@ public class WorkflowDetailViewSupport {
         return ParallelGatewayMode.JOIN.name().equalsIgnoreCase(String.valueOf(output.getOrDefault("mode", "")));
     }
 
+    /**
+     * 浅拷贝节点执行记录，避免合并视图时直接修改原始持久化实体。
+     *
+     * @param src 原始节点执行记录
+     * @return 拷贝后的节点执行记录
+     */
     private WfNodeExecutionEntity copyExecution(WfNodeExecutionEntity src) {
         WfNodeExecutionEntity copy = new WfNodeExecutionEntity();
         copy.setId(src.getId());
@@ -291,6 +304,14 @@ public class WorkflowDetailViewSupport {
         return copy;
     }
 
+    /**
+     * 计算开始与结束时间之间的耗时（毫秒），时间不完整时回退使用兜底值。
+     *
+     * @param start    开始时间
+     * @param end      结束时间
+     * @param fallback 兜底耗时（毫秒）
+     * @return 非负耗时（毫秒）
+     */
     private long computeDurationMs(OffsetDateTime start, OffsetDateTime end, Long fallback) {
         if (start != null && end != null) {
             return Math.max(0L, end.toInstant().toEpochMilli() - start.toInstant().toEpochMilli());
@@ -334,6 +355,12 @@ public class WorkflowDetailViewSupport {
         }
     }
 
+    /**
+     * 计算已流转完成的表单节点（START/APPROVAL）的字段可见性并集，并统一降级为只读（未流转时回退到开始节点权限）。
+     *
+     * @param ctx 详情权限解析上下文
+     * @return 字段权限并集映射
+     */
     private Map<String, String> resolveCompletedNodesUnionPermissions(DetailPermissionContext ctx) {
         Set<String> completedFormNodeIds = new LinkedHashSet<>();
         if (ctx.executions() != null) {
@@ -355,6 +382,7 @@ public class WorkflowDetailViewSupport {
             return downgradeNonHiddenToReadonly(startPerms);
         }
 
+        // 只要任一已完成节点可见，即在监控/历史视角下按 READONLY 展示，否则保持 HIDDEN
         Map<String, String> unionPerms = new LinkedHashMap<>();
         for (String nodeId : completedFormNodeIds) {
             FieldPermission defaultPerm = isStartNode(ctx.graph(), nodeId)
@@ -375,6 +403,12 @@ public class WorkflowDetailViewSupport {
         return unionPerms;
     }
 
+    /**
+     * 将字段权限映射中所有非 HIDDEN 字段降级为 READONLY，用于已办或只读详情视角。
+     *
+     * @param perms 原始字段权限映射
+     * @return 降级后的字段权限映射
+     */
     private Map<String, String> downgradeNonHiddenToReadonly(Map<String, String> perms) {
         Map<String, String> result = new LinkedHashMap<>();
         if (perms == null) {
@@ -391,6 +425,12 @@ public class WorkflowDetailViewSupport {
         return result;
     }
 
+    /**
+     * 将 JSON 字符串安全解析为有序键值映射，解析失败时记录告警并返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 有序键值映射
+     */
     private Map<String, Object> readJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>();
@@ -398,20 +438,33 @@ public class WorkflowDetailViewSupport {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow JSON map: {}", ex.getMessage());
+            log.warn("解析工作流 JSON 映射失败，原因：{}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串，失败时记录告警并回退为 {@code "{}"}。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
-            log.warn("Failed to serialize workflow payload: {}", ex.getMessage());
+            log.warn("序列化工作流载荷失败，原因：{}", ex.getMessage());
             return "{}";
         }
     }
 
+    /**
+     * 判断指定节点是否为流程开始（START）节点。
+     *
+     * @param graph  流程定义图模型
+     * @param nodeId 节点 ID
+     * @return 为开始节点返回 {@code true}
+     */
     private boolean isStartNode(WorkflowGraph graph, String nodeId) {
         if (graph == null || nodeId == null || nodeId.isBlank()) {
             return false;
@@ -420,6 +473,12 @@ public class WorkflowDetailViewSupport {
         return node != null && WorkflowNodeType.START.name().equalsIgnoreCase(node.type());
     }
 
+    /**
+     * 判断当前用户是否拥有系统内置管理员角色。
+     *
+     * @param user 当前登录用户上下文
+     * @return 拥有管理员角色返回 {@code true}
+     */
     private boolean isAdmin(UserContext user) {
         return user != null && user.roles() != null
                 && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase);

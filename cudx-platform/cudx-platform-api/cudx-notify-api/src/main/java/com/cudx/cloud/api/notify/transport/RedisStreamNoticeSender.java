@@ -82,20 +82,20 @@ public class RedisStreamNoticeSender implements NoticeSender {
                     .maxlen(properties.getMaxStreamLen())
                     .approximateTrimming(true);
             RecordId recordId = redisTemplate.opsForStream().add(record, options);
-            log.debug("Enqueued notice to Redis Stream [{}], recordId={}, title={}",
+            log.debug("已将站内信入队至 Redis Stream [{}]，recordId={}，title={}",
                     properties.getStreamKey(), recordId, command.title());
         } catch (Exception ex) {
             if (fallbackSender != null) {
-                log.warn("Redis Stream notice enqueue failed (fallback to HTTP sender), title={}: {}",
+                log.warn("站内信入队 Redis Stream 失败，已降级为 HTTP 发送，title={}：{}",
                         command.title(), ex.getMessage());
                 try {
                     fallbackSender.send(command);
                 } catch (Exception fallbackEx) {
-                    log.error("Fallback HTTP notice delivery also failed, title={}: {}",
+                    log.error("降级 HTTP 站内信投递同样失败，title={}：{}",
                             command.title(), fallbackEx.getMessage(), fallbackEx);
                 }
             } else {
-                log.error("Redis Stream notice enqueue failed and no fallback sender available, title={}: {}",
+                log.error("站内信入队 Redis Stream 失败且无可用降级发送器，title={}：{}",
                         command.title(), ex.getMessage());
             }
         }

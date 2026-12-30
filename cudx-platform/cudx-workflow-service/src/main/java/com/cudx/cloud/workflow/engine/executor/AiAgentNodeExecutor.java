@@ -163,7 +163,7 @@ public class AiAgentNodeExecutor implements NodeExecutor {
         try {
             return UUID.fromString(String.valueOf(raw).trim());
         } catch (IllegalArgumentException ex) {
-            log.warn("Invalid UUID '{}' in AI_AGENT node config", raw);
+            log.warn("AI_AGENT 节点配置中的 UUID 非法: raw={}", raw);
             return null;
         }
     }

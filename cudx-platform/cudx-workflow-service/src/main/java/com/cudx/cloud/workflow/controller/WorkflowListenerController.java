@@ -74,6 +74,11 @@ public class WorkflowListenerController {
         return R.ok(dispatcher.retryLog(user.tenantId(), logId));
     }
 
+    /**
+     * 获取当前请求的用户上下文，缺失时抛出异常。
+     *
+     * @return 当前用户上下文
+     */
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null) {

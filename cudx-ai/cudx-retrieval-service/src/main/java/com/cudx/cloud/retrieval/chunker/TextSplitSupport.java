@@ -14,6 +14,7 @@ public final class TextSplitSupport {
             "\n\n", "\n", "。", "！", "？", ". ", "! ", "? ", "；", ";", "，", ", "
     );
 
+    /** 禁止外部实例化工具类。 */
     private TextSplitSupport() {
     }
 

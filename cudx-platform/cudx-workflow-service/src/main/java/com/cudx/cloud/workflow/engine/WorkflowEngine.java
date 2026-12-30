@@ -356,6 +356,13 @@ public class WorkflowEngine {
         return latestResetAnchor == null || compareExecutionOrder(latestJoinCompleted, latestResetAnchor) > 0;
     }
 
+    /**
+     * 从起点集合正向广度优先遍历流程图，收集所有可达下游节点 ID（含起点本身）。
+     *
+     * @param graph        流程图模型
+     * @param startNodeIds 起始节点 ID 集合
+     * @return 正向可达节点 ID 集合
+     */
     private Set<String> collectDownstreamNodeIds(WorkflowGraph graph, Set<String> startNodeIds) {
         Set<String> visited = new LinkedHashSet<>();
         Deque<String> queue = new ArrayDeque<>();
@@ -375,6 +382,12 @@ public class WorkflowEngine {
         return visited;
     }
 
+    /**
+     * 宽松解析节点类型枚举，为空或无法识别时返回 null。
+     *
+     * @param raw 原始节点类型文本
+     * @return 节点类型枚举或 null
+     */
     private WorkflowNodeType parseNodeTypeOrNull(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -404,10 +417,25 @@ public class WorkflowEngine {
         return Math.min(MAX_EXECUTION_STEPS_HARD_CAP, dynamicLimit);
     }
 
+    /**
+     * 从空等待节点集合开始推进流程执行队列。
+     *
+     * @param instance 流程实例
+     * @param graph    流程 DAG 图
+     * @param queue    待执行节点 ID 队列
+     */
     private void advance(WfInstanceEntity instance, WorkflowGraph graph, Deque<String> queue) {
         advance(instance, graph, queue, new LinkedHashSet<>());
     }
 
+    /**
+     * 按拓扑顺序循环推进待执行节点队列，处理自动推进、人工挂起、受控动作挂起、并行汇聚及异常收敛。
+     *
+     * @param instance     流程实例
+     * @param graph        流程 DAG 图
+     * @param queue        待执行节点 ID 队列
+     * @param waitingNodes 当前处于等待态的节点 ID 集合
+     */
     private void advance(
             WfInstanceEntity instance,
             WorkflowGraph graph,
@@ -565,6 +593,7 @@ public class WorkflowEngine {
                         completeOrFailIfUnjoined(instance, variables);
                         return;
                     }
+                // 默认分支：按节点输出路由句柄查找下游出边并入队推进
                 } else {
                     List<WorkflowGraph.WorkflowEdge> nextEdges =
                             graph.findOutgoingEdges(node.id(), result.branchHandle());
@@ -603,7 +632,7 @@ public class WorkflowEngine {
             } catch (BusinessException ex) {
                 throw ex;
             } catch (Exception ex) {
-                log.warn("Workflow node execution failed: instanceId={}, nodeId={}, error={}",
+                log.warn("工作流节点执行异常: instanceId={}, nodeId={}, error={}",
                         instance.getId(), node.id(), ex.getMessage(), ex);
                 OffsetDateTime now = OffsetDateTime.now();
                 OffsetDateTime effectiveStart = execution.getStartedAt() != null ? execution.getStartedAt() : nodeStart;
@@ -626,6 +655,13 @@ public class WorkflowEngine {
         }
     }
 
+    /**
+     * 判断给定节点是否为并行汇聚（JOIN）网关。
+     *
+     * @param node     流程图节点
+     * @param nodeType 解析后的节点类型
+     * @return 为 PARALLEL 且模式为 JOIN 返回 true
+     */
     private boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node, WorkflowNodeType nodeType) {
         if (nodeType != WorkflowNodeType.PARALLEL || node == null) {
             return false;
@@ -633,6 +669,13 @@ public class WorkflowEngine {
         return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.JOIN;
     }
 
+    /**
+     * 查找指定并行汇聚节点当前活跃的 WAITING_JOIN 执行记录，用于多分支到达时复用同一轨迹。
+     *
+     * @param instanceId 流程实例 ID
+     * @param nodeId     汇聚节点 ID
+     * @return 活跃的 WAITING_JOIN 执行记录，不存在则返回 null
+     */
     private WfNodeExecutionEntity findActiveWaitingJoinExecution(UUID instanceId, String nodeId) {
         Page<WfNodeExecutionEntity> page = nodeExecutionMapper.selectPage(
                 new Page<>(1, 1, false),
@@ -674,6 +717,12 @@ public class WorkflowEngine {
         execution.setOutputData(writeJsonSafe(output));
     }
 
+    /**
+     * 持久化节点执行记录状态（按需新增或局部更新关键状态、输出与耗时字段）。
+     *
+     * @param execution    节点执行记录实体
+     * @param shouldInsert 为 true 时执行插入，否则执行定向更新
+     */
     private void persistExecutionState(WfNodeExecutionEntity execution, boolean shouldInsert) {
         if (shouldInsert) {
             nodeExecutionMapper.insert(execution);
@@ -867,6 +916,13 @@ public class WorkflowEngine {
         saveWaitingState(instance, waitingNodes, variables);
     }
 
+    /**
+     * 保存流程实例挂起等待状态、当前活跃等待节点集合与最新上下文变量。
+     *
+     * @param instance     流程实例
+     * @param waitingNodes 活跃等待节点 ID 集合
+     * @param variables    流程上下文变量
+     */
     private void saveWaitingState(WfInstanceEntity instance, Set<String> waitingNodes, Map<String, Object> variables) {
         WorkflowInstanceStatus resolvedStatus = resolveWaitingInstanceStatus(instance.getId(), waitingNodes);
         instance.setStatus(resolvedStatus.name());
@@ -905,6 +961,12 @@ public class WorkflowEngine {
         return WorkflowInstanceStatus.WAITING_HUMAN;
     }
 
+    /**
+     * 解析流程实例 {@code current_node_ids} JSON 数组为有序节点 ID 集合。
+     *
+     * @param json 当前节点 ID 列表 JSON
+     * @return 有序节点 ID 集合
+     */
     private Set<String> readCurrentNodeIds(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashSet<>();
@@ -913,7 +975,7 @@ public class WorkflowEngine {
             List<String> list = objectMapper.readValue(json, new TypeReference<List<String>>() {});
             return list != null ? new LinkedHashSet<>(list) : new LinkedHashSet<>();
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow currentNodeIds JSON: {}", ex.getMessage());
+            log.warn("解析工作流当前等待节点列表 JSON 失败: {}", ex.getMessage());
             return new LinkedHashSet<>();
         }
     }
@@ -1018,6 +1080,13 @@ public class WorkflowEngine {
         return commonForks != null ? commonForks : Set.of();
     }
 
+    /**
+     * 反向广度优先遍历流程图，收集指定源节点的所有上游并行分叉（FORK）节点 ID。
+     *
+     * @param graph         流程图模型
+     * @param startSourceId 反向遍历起始节点 ID
+     * @return 上游 FORK 节点 ID 集合
+     */
     private Set<String> findUpstreamForksForSource(WorkflowGraph graph, String startSourceId) {
         Set<String> forkNodeIds = new LinkedHashSet<>();
         Set<String> visited = new LinkedHashSet<>();
@@ -1043,6 +1112,12 @@ public class WorkflowEngine {
         return forkNodeIds;
     }
 
+    /**
+     * 判断给定节点是否为并行分叉（FORK）网关。
+     *
+     * @param node 流程图节点
+     * @return 为 PARALLEL 且模式为 FORK 返回 true
+     */
     private boolean isParallelForkNode(WorkflowGraph.WorkflowNode node) {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
@@ -1050,6 +1125,13 @@ public class WorkflowEngine {
         return ParallelGatewayMode.parseOrDefault(node.safeConfig().get("mode")) == ParallelGatewayMode.FORK;
     }
 
+    /**
+     * 比较两条节点执行记录的先后顺序（优先比较 startedAt，相同时按 UUIDv7 主键比较）。
+     *
+     * @param left  左执行记录
+     * @param right 右执行记录
+     * @return 比较结果（负数/零/正数）
+     */
     private int compareExecutionOrder(WfNodeExecutionEntity left, WfNodeExecutionEntity right) {
         if (left.getStartedAt() != null && right.getStartedAt() != null) {
             int cmp = left.getStartedAt().compareTo(right.getStartedAt());
@@ -1063,6 +1145,13 @@ public class WorkflowEngine {
         return 0;
     }
 
+    /**
+     * 检查指定节点是否仍存在活跃的人工或受控动作等待执行记录（WAITING / WAITING_ACTION）。
+     *
+     * @param instanceId 流程实例 ID
+     * @param nodeId     节点 ID
+     * @return 存在活跃等待记录返回 true
+     */
     private boolean hasActiveWaitingExecution(UUID instanceId, String nodeId) {
         if (instanceId == null || nodeId == null || nodeId.isBlank()) {
             return false;
@@ -1078,6 +1167,12 @@ public class WorkflowEngine {
         return count != null && count > 0;
     }
 
+    /**
+     * 检查流程实例是否仍存在尚未收敛的并行汇聚节点（WAITING_JOIN）。
+     *
+     * @param instanceId 流程实例 ID
+     * @return 存在未收敛汇聚节点返回 true
+     */
     private boolean hasActiveWaitingJoinExecution(UUID instanceId) {
         if (instanceId == null) {
             return false;
@@ -1090,6 +1185,12 @@ public class WorkflowEngine {
         return count != null && count > 0;
     }
 
+    /**
+     * 将流程实例标记为已完成（COMPLETED），清空等待节点列表并持久化最终变量与完成时间。
+     *
+     * @param instance  流程实例
+     * @param variables 最终上下文变量
+     */
     private void completeInstance(WfInstanceEntity instance, Map<String, Object> variables) {
         OffsetDateTime now = OffsetDateTime.now();
         instance.setStatus(WorkflowInstanceStatus.COMPLETED.name());
@@ -1099,10 +1200,23 @@ public class WorkflowEngine {
         instanceMapper.updateById(instance);
     }
 
+    /**
+     * 将流程实例收敛为失败态（不覆盖原有变量快照）。
+     *
+     * @param instance     流程实例
+     * @param errorMessage 失败原因说明
+     */
     private void failInstance(WfInstanceEntity instance, String errorMessage) {
         failInstance(instance, errorMessage, null);
     }
 
+    /**
+     * 将流程实例收敛为失败态，并同步取消同实例下未完成的并行待办、活跃节点及未执行受控动作。
+     *
+     * @param instance     流程实例
+     * @param errorMessage 失败原因说明
+     * @param variables    最新上下文变量（非 null 时一并持久化以支持失败重试）
+     */
     private void failInstance(WfInstanceEntity instance, String errorMessage, Map<String, Object> variables) {
         OffsetDateTime now = OffsetDateTime.now();
         // 同步收敛同实例下并行分支遗留的待办、未完结节点与尚未执行的受控外部动作，防止孤儿待办滞留或超时覆写实例状态
@@ -1154,6 +1268,12 @@ public class WorkflowEngine {
         instanceMapper.updateById(instance);
     }
 
+    /**
+     * 严格解析节点类型枚举，未知类型时抛出非法参数异常。
+     *
+     * @param raw 原始节点类型文本
+     * @return 节点类型枚举
+     */
     private WorkflowNodeType parseNodeType(String raw) {
         try {
             return WorkflowNodeType.valueOf(raw.trim().toUpperCase());
@@ -1162,6 +1282,12 @@ public class WorkflowEngine {
         }
     }
 
+    /**
+     * 将流程上下文变量 JSON 字符串反序列化为有序可变 Map，失败时记告警并返回空 Map。
+     *
+     * @param json 变量 JSON 文本
+     * @return 变量 Map
+     */
     private Map<String, Object> readVariables(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>();
@@ -1169,16 +1295,22 @@ public class WorkflowEngine {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow instance variables JSON: {}", ex.getMessage());
+            log.warn("解析工作流实例上下文变量 JSON 失败: {}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
 
+    /**
+     * 安全序列化对象为 JSON 字符串，失败时记告警并回退为空对象字符串。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
-            log.warn("Failed to serialize workflow JSON payload: {}", ex.getMessage());
+            log.warn("序列化工作流 JSON 载荷失败: {}", ex.getMessage());
             return "{}";
         }
     }

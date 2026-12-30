@@ -299,7 +299,7 @@ public class AuditReporter implements AutoCloseable {
                 return swTid;
             }
         } catch (LinkageError | RuntimeException ex) {
-            log.debug("SkyWalking TraceContext unavailable in AuditReporter: {}", ex.getMessage());
+            log.debug("AuditReporter 中 SkyWalking TraceContext 不可用：{}", ex.getMessage());
         }
         if (reqCtx != null && isValidTraceId(reqCtx.traceId())) {
             return reqCtx.traceId();
@@ -341,7 +341,7 @@ public class AuditReporter implements AutoCloseable {
             try {
                 action.run();
             } catch (Exception ex) {
-                log.warn("Failed to report {} audit event to cudx-audit-service: {}", kind, ex.getMessage());
+                log.warn("上报 {} 审计事件至 cudx-audit-service 失败：{}", kind, ex.getMessage());
             }
         }));
     }

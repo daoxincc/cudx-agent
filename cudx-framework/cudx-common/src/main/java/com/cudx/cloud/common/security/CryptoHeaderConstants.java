@@ -32,6 +32,7 @@ public final class CryptoHeaderConstants {
     /** 网关集群共享传输加密 RSA 密钥对的默认 Redis Key。 */
     public static final String DEFAULT_REDIS_KEY = "cudx:gateway:crypto:rsa-primary";
 
+    /** 私有构造器，禁止外部实例化 */
     private CryptoHeaderConstants() {
     }
 }

@@ -85,7 +85,7 @@ public class DataChangeAuditAspect {
                         .toList();
                 dispatchAll(commands);
             } catch (Exception ex) {
-                log.warn("Failed to dispatch @DataChangeAudit events: {}", ex.getMessage());
+                log.warn("分发 @DataChangeAudit 数据变更审计事件失败：{}", ex.getMessage());
             }
             return result;
         } finally {
@@ -134,6 +134,12 @@ public class DataChangeAuditAspect {
         return name.isBlank() ? "default" : name;
     }
 
+    /**
+     * 判断字符串是否非空且包含非空白字符。
+     *
+     * @param value 待判断字符串
+     * @return 包含有效文本返回 {@code true}
+     */
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
     }

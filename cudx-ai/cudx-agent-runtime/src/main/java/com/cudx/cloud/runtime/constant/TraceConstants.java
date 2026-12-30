@@ -49,6 +49,7 @@ public final class TraceConstants {
     /** 截断尾缀标记 */
     public static final String TRUNCATED_SUFFIX = "... [truncated]";
 
+    /** 私有构造器，禁止外部实例化常量类。 */
     private TraceConstants() {
     }
 }

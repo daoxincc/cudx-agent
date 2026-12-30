@@ -161,6 +161,19 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         return list;
     }
 
+    /**
+     * 工作流 AI 调用的成本归属与实例启动时冻结依赖快照。
+     *
+     * @param costOrgId             AI 成本归属组织 ID
+     * @param bizName               业务流程名称摘要
+     * @param starterId             流程发起人 ID
+     * @param starterName           流程发起人姓名
+     * @param releaseBundleId       冻结的发布包 ID
+     * @param frozenAgentAppId      冻结的 Agent 应用 ID
+     * @param agentAppVersionId     冻结的 Agent 应用版本 ID
+     * @param modelSnapshotId       冻结的模型快照 ID
+     * @param frozenPromptVersionId 冻结的提示词版本 ID
+     */
     private record CostAttribution(
             UUID costOrgId,
             String bizName,
@@ -220,11 +233,17 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
                     frozenPromptVersionId
             );
         } catch (Exception ex) {
-            log.warn("Failed to resolve workflow AI cost attribution for instance {}: {}", instanceIdStr, ex.getMessage());
+            log.warn("解析工作流实例 AI 成本归属与冻结依赖失败: instanceId={}, error={}", instanceIdStr, ex.getMessage());
             return CostAttribution.EMPTY;
         }
     }
 
+    /**
+     * 解析流程实例冻结依赖快照 JSON 为键值映射。
+     *
+     * @param json 冻结依赖 JSON 字符串
+     * @return 依赖字段映射，空或解析失败时返回空 Map
+     */
     private Map<String, Object> parseFrozenDependencies(String json) {
         if (json == null || json.isBlank()) {
             return Map.of();
@@ -237,6 +256,12 @@ public class RemoteAgentRuntimeAiInvoker implements WorkflowAiInvoker {
         }
     }
 
+    /**
+     * 安全解析 UUID 对象，非法或为空时返回 null。
+     *
+     * @param raw 原始对象
+     * @return UUID 或 null
+     */
     private UUID parseUuid(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) {
             return null;

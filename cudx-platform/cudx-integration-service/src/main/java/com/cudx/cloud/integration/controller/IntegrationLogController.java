@@ -58,6 +58,11 @@ public class IntegrationLogController {
         return R.ok(integrationService.retryLog(requireUser(), id));
     }
 
+    /**
+     * 获取当前登录用户上下文，缺失时抛出认证异常。
+     *
+     * @return 当前用户上下文
+     */
     private UserContext requireUser() {
         UserContext user = UserContextHolder.get();
         if (user == null) {

@@ -98,6 +98,11 @@ public class WorkflowControlledActionController {
         return R.ok(coordinator.retryFailedWriteback(actionId, operator));
     }
 
+    /**
+     * 获取当前已认证的用户上下文，未登录时抛出异常。
+     *
+     * @return 当前用户上下文
+     */
     private UserContext requireAuthenticated() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated()) {

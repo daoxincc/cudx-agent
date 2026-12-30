@@ -80,7 +80,7 @@ public class TokenQuotaGuard {
             try {
                 quotaClient.recordUsage(request);
             } catch (Exception ex) {
-                log.warn("Failed to report token usage asynchronously: scene={}, runId={}, reason={}",
+                log.warn("异步上报 Token 用量失败: scene={}, runId={}, reason={}",
                         request.usageScene(), request.runId(), ex.getMessage());
             }
         }));
@@ -102,7 +102,7 @@ public class TokenQuotaGuard {
                 ? String.format("今日已用 %d / 上限 %d Token", quota.dailyUsedTokens(), quota.dailyTokenLimit())
                 : String.format("本月已用 %d / 上限 %d Token", quota.monthlyUsedTokens(), quota.monthlyTokenLimit());
         if (quota.exceedAction() == QuotaExceedAction.WARN) {
-            log.warn("Token quota exceeded (WARN mode, allowed): subject={}, scope={}, detail={}",
+            log.warn("Token 配额已超限（告警放行模式）: subject={}, scope={}, detail={}",
                     subject, quota.matchedScope(), periodText);
             return;
         }
@@ -122,28 +122,50 @@ public class TokenQuotaGuard {
         );
     }
 
+    /**
+     * 安全拉取对话场景的有效 Token 配额，远程调用异常时按可用优先策略降级为不限额。
+     *
+     * @param tenantId 租户 ID
+     * @param userId   用户 ID
+     * @param orgId    所属组织 ID
+     * @param rolesCsv 角色编码列表（逗号分隔）
+     * @return 生效的 Token 配额策略
+     */
     private EffectiveTokenQuota fetchChatQuotaSafely(String tenantId, String userId, UUID orgId, String rolesCsv) {
         try {
             R<EffectiveTokenQuota> resp = quotaClient.resolveEffectiveChatQuota(tenantId, userId, orgId, rolesCsv);
             return resp != null && resp.data() != null ? resp.data() : EffectiveTokenQuota.unlimited();
         } catch (Exception ex) {
-            log.warn("Failed to resolve effective chat token quota (fail-open): userId={}, reason={}",
+            log.warn("解析对话有效 Token 配额失败，降级放行: userId={}, reason={}",
                     userId, ex.getMessage());
             return EffectiveTokenQuota.unlimited();
         }
     }
 
+    /**
+     * 安全拉取工作流场景的有效 Token 配额，远程调用异常时按可用优先策略降级为不限额。
+     *
+     * @param tenantId  租户 ID
+     * @param costOrgId 成本归属组织 ID
+     * @return 生效的 Token 配额策略
+     */
     private EffectiveTokenQuota fetchWorkflowQuotaSafely(String tenantId, UUID costOrgId) {
         try {
             R<EffectiveTokenQuota> resp = quotaClient.resolveEffectiveWorkflowQuota(tenantId, costOrgId);
             return resp != null && resp.data() != null ? resp.data() : EffectiveTokenQuota.unlimited();
         } catch (Exception ex) {
-            log.warn("Failed to resolve effective workflow token quota (fail-open): costOrgId={}, reason={}",
+            log.warn("解析工作流有效 Token 配额失败，降级放行: costOrgId={}, reason={}",
                     costOrgId, ex.getMessage());
             return EffectiveTokenQuota.unlimited();
         }
     }
 
+    /**
+     * 规范化租户 ID，空白时回退为默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : TenantConstants.DEFAULT_TENANT;
     }

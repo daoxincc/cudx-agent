@@ -170,6 +170,19 @@ public class WorkflowListenerDispatcher {
         }
     }
 
+    /**
+     * 节点上解析出的单条业务监听器配置规格。
+     *
+     * @param enabled       是否启用
+     * @param eventType     监听事件类型
+     * @param targetType    调用目标类型（内部微服务或外部集成接口）
+     * @param targetService 目标微服务名
+     * @param handlerCode   内部服务处理器编码
+     * @param endpointCode  外部集成接口编码
+     * @param execMode      执行模式（SYNC / ASYNC）
+     * @param failurePolicy 失败策略（BLOCK / IGNORE）
+     * @param extraParams   静态扩展参数
+     */
     private record ListenerSpec(
             boolean enabled,
             WorkflowListenerEventType eventType,
@@ -290,7 +303,7 @@ public class WorkflowListenerDispatcher {
                     .sorted()
                     .toList();
         } catch (Exception ex) {
-            log.warn("Failed to list registered services from discovery client: {}", ex.getMessage());
+            log.warn("从服务发现中心获取注册服务列表失败: {}", ex.getMessage());
             return List.of();
         }
     }
@@ -307,7 +320,7 @@ public class WorkflowListenerDispatcher {
         }
         String normalizedService = serviceName.trim();
         if (!hasWorkflowListenerInstance(normalizedService)) {
-            log.debug("Service '{}' has no instance declaring workflow listener capability; skipping handler fetch",
+            log.debug("微服务未声明工作流监听器能力元数据，跳过处理器元数据拉取: service={}",
                     normalizedService);
             return List.of();
         }
@@ -321,7 +334,7 @@ public class WorkflowListenerDispatcher {
                     .body(new ParameterizedTypeReference<R<List<WorkflowListenerHandlerMeta>>>() {});
             return (resp != null && resp.data() != null) ? resp.data() : List.of();
         } catch (Exception ex) {
-            log.debug("Service '{}' does not expose workflow listener handlers or is unreachable: {}",
+            log.debug("微服务未暴露工作流监听器处理器端点或当前不可达: service={}, error={}",
                     normalizedService, ex.getMessage());
             return List.of();
         }
@@ -341,7 +354,7 @@ public class WorkflowListenerDispatcher {
             }
             return instances.stream().anyMatch(this::isWorkflowListenerInstance);
         } catch (Exception ex) {
-            log.debug("Failed to inspect discovery metadata for service '{}': {}", serviceName, ex.getMessage());
+            log.debug("读取微服务实例发现元数据失败: service={}, error={}", serviceName, ex.getMessage());
             return false;
         }
     }
@@ -372,7 +385,7 @@ public class WorkflowListenerDispatcher {
                     tenantId != null && !tenantId.isBlank() ? tenantId : TenantConstants.DEFAULT_TENANT);
             return (resp != null && resp.data() != null) ? resp.data() : List.of();
         } catch (Exception ex) {
-            log.warn("Failed to list integration endpoints from cudx-integration-service: {}", ex.getMessage());
+            log.warn("查询外部接口集成中心已启用接口列表失败: {}", ex.getMessage());
             return List.of();
         }
     }
@@ -461,6 +474,14 @@ public class WorkflowListenerDispatcher {
         return oldLog;
     }
 
+    /**
+     * 执行单个业务监听器目标并将调用请求、响应与耗时以独立事务写入监听审计日志。
+     *
+     * @param spec  监听器规格配置
+     * @param event 事件载荷
+     * @param sync  是否同步执行
+     * @return 监听器执行结果
+     */
     private WorkflowListenerResult invokeAndRecord(ListenerSpec spec, WorkflowListenerEvent event, boolean sync) {
         long startMs = System.currentTimeMillis();
         WorkflowListenerResult result = executeTarget(spec, event);
@@ -492,11 +513,18 @@ public class WorkflowListenerDispatcher {
         try {
             logService.saveInNewTransaction(logEntity);
         } catch (Exception ex) {
-            log.warn("Failed to persist workflow listener log {}: {}", event.eventId(), ex.getMessage());
+            log.warn("持久化工作流业务监听器执行日志失败: eventId={}, error={}", event.eventId(), ex.getMessage());
         }
         return result;
     }
 
+    /**
+     * 按监听器目标类型路由至内部微服务或外部集成接口执行调用。
+     *
+     * @param spec  监听器规格配置
+     * @param event 事件载荷
+     * @return 监听器执行结果
+     */
     private WorkflowListenerResult executeTarget(ListenerSpec spec, WorkflowListenerEvent event) {
         if (spec.targetType() == WorkflowListenerTargetType.INTEGRATION) {
             return executeIntegrationEndpoint(spec, event);
@@ -504,6 +532,13 @@ public class WorkflowListenerDispatcher {
         return executeInternalService(spec, event);
     }
 
+    /**
+     * 调用平台内部微服务的 {@code /api/v1/workflow-listener/invoke} 端点执行业务监听逻辑。
+     *
+     * @param spec  监听器规格配置
+     * @param event 事件载荷
+     * @return 监听器执行结果
+     */
     private WorkflowListenerResult executeInternalService(ListenerSpec spec, WorkflowListenerEvent event) {
         if (spec.targetService() == null || spec.targetService().isBlank()
                 || spec.handlerCode() == null || spec.handlerCode().isBlank()) {
@@ -530,12 +565,19 @@ public class WorkflowListenerDispatcher {
             }
             return resp.data() != null ? resp.data() : WorkflowListenerResult.ok();
         } catch (Exception ex) {
-            log.warn("Workflow service listener failed: service={}, handler={}, error={}",
+            log.warn("调用内部微服务业务监听器失败: service={}, handler={}, error={}",
                     spec.targetService(), spec.handlerCode(), ex.getMessage());
             return WorkflowListenerResult.fail("调用内部服务[" + spec.targetService() + "]失败：" + ex.getMessage());
         }
     }
 
+    /**
+     * 调用外部接口集成中心已登记的 REST / SOAP 接口执行业务监听逻辑。
+     *
+     * @param spec  监听器规格配置
+     * @param event 事件载荷
+     * @return 监听器执行结果
+     */
     private WorkflowListenerResult executeIntegrationEndpoint(ListenerSpec spec, WorkflowListenerEvent event) {
         if (spec.endpointCode() == null || spec.endpointCode().isBlank()) {
             return WorkflowListenerResult.fail("外部接口监听配置不完整（缺少外部接口编码）");
@@ -593,12 +635,19 @@ public class WorkflowListenerDispatcher {
             }
             return WorkflowListenerResult.ok(data.extractedData());
         } catch (Exception ex) {
-            log.warn("Workflow integration listener failed: endpoint={}, error={}",
+            log.warn("调用外部接口集成业务监听器失败: endpoint={}, error={}",
                     spec.endpointCode(), ex.getMessage());
             return WorkflowListenerResult.fail("调用外部接口[" + spec.endpointCode() + "]失败：" + ex.getMessage());
         }
     }
 
+    /**
+     * 从节点配置中提取已启用且匹配目标事件类型的业务监听器规格列表。
+     *
+     * @param node        流程图节点
+     * @param targetEvent 目标事件类型
+     * @return 匹配的监听器规格列表
+     */
     @SuppressWarnings("unchecked")
     private List<ListenerSpec> extractListeners(WorkflowGraph.WorkflowNode node, WorkflowListenerEventType targetEvent) {
         Object raw = node.safeConfig().get("listeners");
@@ -654,8 +703,25 @@ public class WorkflowListenerDispatcher {
         );
     }
 
+    /**
+     * 确定性监听器事件 ID 的计算作用域（租户 + 实例 + 节点 + 执行作用域键）。
+     *
+     * @param tenantId     租户 ID
+     * @param instanceId   流程实例 ID
+     * @param nodeId       节点 ID
+     * @param executionKey 节点执行 ID 或任务 ID
+     */
     private record DeterministicEventScope(String tenantId, UUID instanceId, String nodeId, String executionKey) {}
 
+    /**
+     * 基于作用域、事件类型、监听器目标及声明序号计算稳定的确定性 UUIDv3 事件标识。
+     *
+     * @param scope     确定性作用域
+     * @param eventType 监听事件类型
+     * @param spec      监听器规格
+     * @param specIndex 监听器在节点配置中的序号
+     * @return 确定性事件 ID 字符串
+     */
     private String computeDeterministicEventId(
             DeterministicEventScope scope,
             WorkflowListenerEventType eventType,
@@ -717,6 +783,13 @@ public class WorkflowListenerDispatcher {
         return null;
     }
 
+    /**
+     * 查询同租户同事件 ID 下全部状态为 SUCCESS 的监听器执行日志。
+     *
+     * @param tenantId 租户 ID
+     * @param eventId  事件 ID
+     * @return 成功状态日志列表
+     */
     private List<WfListenerLogEntity> listSucceededListenerLogs(String tenantId, String eventId) {
         if (logMapper == null || eventId == null || eventId.isBlank()) {
             return List.of();
@@ -730,12 +803,24 @@ public class WorkflowListenerDispatcher {
         return logs != null ? logs : List.of();
     }
 
+    /**
+     * 判断指定监听日志是否已成功执行且响应载荷完好可解析。
+     *
+     * @param logEntity 监听日志实体
+     * @return 成功且载荷完好返回 true
+     */
     private boolean isUsableSucceededLog(WfListenerLogEntity logEntity) {
         return logEntity != null
                 && WorkflowListenerLogStatus.SUCCESS.name().equalsIgnoreCase(logEntity.getStatus())
                 && isResponsePayloadParsable(logEntity.getResponsePayload());
     }
 
+    /**
+     * 校验监听器响应载荷 JSON 是否可被正常反序列化为 {@link WorkflowListenerResult}。
+     *
+     * @param responsePayload 响应载荷 JSON
+     * @return 空或可正常解析返回 true，否则返回 false
+     */
     private boolean isResponsePayloadParsable(String responsePayload) {
         if (responsePayload == null || responsePayload.isBlank()) {
             return true;
@@ -762,14 +847,29 @@ public class WorkflowListenerDispatcher {
             }
             return Map.of();
         } catch (Exception ex) {
-            log.error("Corrupted response payload for succeeded listener log eventId={}: {}", eventId, ex.getMessage());
+            log.error("已成功监听器日志的响应载荷已损坏，无法恢复回写变量: eventId={}, error={}", eventId, ex.getMessage());
             // 已成功监听器日志（{0}）的响应载荷已损坏，无法安全恢复回写变量
             throw BusinessException.of(WorkflowErrorCode.LISTENER_RESULT_PAYLOAD_CORRUPTED, eventId);
         }
     }
 
+    /**
+     * 事件构造所需的表单与流程上下文变量快照。
+     *
+     * @param formData  表单数据 Map
+     * @param variables 流程变量 Map
+     */
     private record EventDataSnapshot(Map<String, Object> formData, Map<String, Object> variables) {}
 
+    /**
+     * 组装待派发的工作流业务监听器事件载荷。
+     *
+     * @param eventId  事件唯一 ID
+     * @param ctx      触发上下文
+     * @param spec     监听器规格配置
+     * @param snapshot 表单与变量数据快照
+     * @return 标准监听器事件对象
+     */
     private WorkflowListenerEvent buildEvent(
             String eventId,
             ListenerTriggerContext ctx,
@@ -799,6 +899,12 @@ public class WorkflowListenerDispatcher {
         );
     }
 
+    /**
+     * 解析监听器配置的静态扩展参数（兼容 Map 与 JSON 字符串）。
+     *
+     * @param raw 原始扩展参数配置
+     * @return 扩展参数 Map
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> parseExtraParams(Object raw) {
         if (raw instanceof Map<?, ?> map) {
@@ -810,6 +916,12 @@ public class WorkflowListenerDispatcher {
         return Map.of();
     }
 
+    /**
+     * 安全反序列化 JSON 对象字符串为有序 Map，失败时记告警并返回空 Map。
+     *
+     * @param json JSON 字符串
+     * @return 解析后的 Map
+     */
     private Map<String, Object> readJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>();
@@ -817,15 +929,27 @@ public class WorkflowListenerDispatcher {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow listener JSON map: {}", ex.getMessage());
+            log.warn("解析工作流监听器 JSON 对象映射失败: {}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
 
+    /**
+     * 使用公共 JSON 工具安全序列化对象为 JSON 字符串。
+     *
+     * @param value 待序列化对象
+     * @return JSON 文本
+     */
     private String writeJsonSafe(Object value) {
         return JsonSupport.toJson(objectMapper, value);
     }
 
+    /**
+     * 将对象安全转换为去首尾空白的字符串，null 时返回空串。
+     *
+     * @param val 原始对象
+     * @return 去空白字符串
+     */
     private String asString(Object val) {
         return val != null ? String.valueOf(val).trim() : "";
     }
@@ -840,7 +964,7 @@ public class WorkflowListenerDispatcher {
         } catch (Exception parseEx) {
             WorkflowListenerEvent rebuilt = rebuildEventFromInstanceSnapshot(tenantId, oldLog);
             if (rebuilt != null) {
-                log.warn("Rebuilt truncated listener request payload from instance snapshot: logId={}, eventId={}, instanceId={}",
+                log.warn("已基于流程实例快照重建截断的监听器请求载荷: logId={}, eventId={}, instanceId={}",
                         oldLog.getId(), oldLog.getEventId(), oldLog.getInstanceId());
                 return rebuilt;
             }
@@ -880,7 +1004,7 @@ public class WorkflowListenerDispatcher {
                 prefixFields
         );
         if (specMatch.ambiguous()) {
-            log.warn("Ambiguous listener spec for truncated log replay: logId={}, eventId={}, nodeId={}",
+            log.warn("截断日志重放时命中多个存在差异的监听器配置，按 fail-closed 拒绝重建: logId={}, eventId={}, nodeId={}",
                     oldLog.getId(), oldLog.getEventId(), oldLog.getNodeId());
             return null;
         }
@@ -929,6 +1053,14 @@ public class WorkflowListenerDispatcher {
         );
     }
 
+    /**
+     * 截断日志重放匹配上下文输入。
+     *
+     * @param tenantId 租户 ID
+     * @param instance 流程实例实体
+     * @param oldLog   待重试的旧监听日志
+     * @param allSpecs 节点上该事件类型的全部启用监听器规格
+     */
     private record ReplayMatchInput(
             String tenantId,
             WfInstanceEntity instance,
@@ -936,6 +1068,14 @@ public class WorkflowListenerDispatcher {
             List<ListenerSpec> allSpecs
     ) {}
 
+    /**
+     * 截断日志反向匹配监听器规格的定位结果。
+     *
+     * @param spec         命中的监听器规格
+     * @param specIndex    监听器在节点配置中的下标（未命中为 -1）
+     * @param executionKey 反向匹配出的确定性执行作用域键
+     * @param ambiguous    是否存在无法消解的多配置歧义
+     */
     private record SpecMatchResult(
             ListenerSpec spec,
             int specIndex,
@@ -943,6 +1083,14 @@ public class WorkflowListenerDispatcher {
             boolean ambiguous
     ) {}
 
+    /**
+     * 按租户、流程实例与节点 ID 倒序加载节点执行记录列表，供截断日志重放反向定位作用域。
+     *
+     * @param tenantId   租户 ID
+     * @param instanceId 流程实例 ID
+     * @param nodeId     节点 ID
+     * @return 节点执行记录列表
+     */
     private List<WfNodeExecutionEntity> loadNodeExecutions(String tenantId, UUID instanceId, String nodeId) {
         if (nodeExecutionMapper == null || instanceId == null || nodeId == null || nodeId.isBlank()) {
             return List.of();
@@ -1102,6 +1250,13 @@ public class WorkflowListenerDispatcher {
         return variables;
     }
 
+    /**
+     * 判断流程变量中是否已包含同一受控动作的业务回写记录，避免重复覆盖。
+     *
+     * @param variables 流程上下文变量 Map
+     * @param action    已确认生效的受控动作实体
+     * @return 已存在相同 actionId 回写记录返回 true
+     */
     private boolean hasSameActionWriteback(Map<String, Object> variables, WfControlledActionEntity action) {
         Object writebacksObj = variables.get("businessWriteback");
         if (!(writebacksObj instanceof Map<?, ?> writebacks)) {
@@ -1115,6 +1270,15 @@ public class WorkflowListenerDispatcher {
         return Objects.equals(action.getId().toString(), entry.get("actionId"));
     }
 
+    /**
+     * 查找指定节点执行记录关联的已确认生效（CONFIRMED / RECONCILED_CONFIRMED）受控动作。
+     *
+     * @param tenantId       租户 ID
+     * @param instanceId     流程实例 ID
+     * @param executionKey   优先精确匹配的节点执行 ID 字符串
+     * @param nodeExecutions 节点历史执行记录列表
+     * @return 最近一次已确认生效的受控动作，未找到返回 null
+     */
     private WfControlledActionEntity resolveConfirmedActionForNode(
             String tenantId,
             UUID instanceId,
@@ -1160,6 +1324,12 @@ public class WorkflowListenerDispatcher {
         return (byNode != null && !byNode.isEmpty()) ? byNode.getFirst() : null;
     }
 
+    /**
+     * 安全解析字符串为 UUID，为空或格式非法时返回 null。
+     *
+     * @param raw UUID 字符串
+     * @return UUID 或 null
+     */
     private UUID parseUuidOrNull(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -1171,6 +1341,14 @@ public class WorkflowListenerDispatcher {
         }
     }
 
+    /**
+     * 从流程实例绑定的发布版本快照中加载指定节点定义，用于重建截断的监听事件载荷。
+     *
+     * @param tenantId 租户 ID
+     * @param inst     流程实例实体
+     * @param nodeId   节点 ID
+     * @return 节点定义对象，未找到或解析失败返回 null
+     */
     private WorkflowGraph.WorkflowNode loadNodeFromVersionSnapshot(
             String tenantId,
             WfInstanceEntity inst,
@@ -1193,7 +1371,7 @@ public class WorkflowListenerDispatcher {
             WorkflowGraph graph = objectMapper.readValue(ver.getGraphJson(), WorkflowGraph.class);
             return graph != null ? graph.findNode(nodeId) : null;
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow graph snapshot for listener replay: definitionId={}, version={}, error={}",
+            log.warn("监听器重放时解析流程版本流程图快照失败: definitionId={}, version={}, error={}",
                     inst.getDefinitionId(), inst.getVersion(), ex.getMessage());
             return null;
         }
@@ -1238,11 +1416,18 @@ public class WorkflowListenerDispatcher {
                 }
             }
         } catch (Exception ex) {
-            log.debug("Stopped prefix scalar extraction at truncated boundary: {}", ex.getMessage());
+            log.debug("流式提取截断 JSON 前缀标量字段到达截断边界，停止继续解析: {}", ex.getMessage());
         }
         return extracted;
     }
 
+    /**
+     * 将字符串按最大长度安全截断，超出部分追加截断标记。
+     *
+     * @param s      原始字符串
+     * @param maxLen 允许的最大长度
+     * @return 截断后的字符串
+     */
     private String truncate(String s, int maxLen) {
         if (s == null) {
             return "";

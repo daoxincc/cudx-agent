@@ -168,6 +168,7 @@ public class ControlledActionExecutionGuard {
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_ENDPOINT_UNBOUND);
         }
 
+        // 防线 1：校验参数快照哈希与审批时记录完全一致，防止审批后参数被篡改
         Map<String, Object> safeParams = command.actionParams() != null ? command.actionParams() : Map.of();
         String computedApprovalHash = computeParamsHash(safeParams);
         if (!computedApprovalHash.equalsIgnoreCase(action.getParamsHash())) {
@@ -176,18 +177,21 @@ public class ControlledActionExecutionGuard {
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_PARAMS_TAMPERED);
         }
 
+        // 防线 2：实时复核发起人执行权限，确保审批后权限未被撤销
         if (!verifier.hasRequiredPermission(action.getTenantId(), command.requesterId(), action.getActionCode())) {
             markPrecheckFailed(action.getId(), "发起人执行权限已被撤销");
             // 发起人已不具备该受控动作的执行权限，已拒绝执行外部写入
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED);
         }
 
+        // 防线 3：校验来源 Agent 与流程契约对目标动作及写端点的实时授权
         if (!verifier.isAgentAuthorizedForAction(action)) {
             markPrecheckFailed(action.getId(), "Agent 或流程契约未授权执行该受控写动作");
             // 当前 Agent 或流程契约未授权执行该受控写动作，已拒绝执行外部写入
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_AGENT_UNAUTHORIZED);
         }
 
+        // 防线 4：比对业务对象版本号，防止审批后外部对象已变更导致脏写
         String expectedVersion = command.expectedVersionOverride() != null && !command.expectedVersionOverride().isBlank()
                 ? command.expectedVersionOverride().trim()
                 : (action.getBizObjectVersion() != null ? action.getBizObjectVersion().trim() : "");
@@ -209,6 +213,7 @@ public class ControlledActionExecutionGuard {
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_SIGNING_SECRET_MISSING);
         }
 
+        // 注入 actionId 与远端 CAS 校验版本，并签发 60 秒短有效期 HMAC-SHA256 一次性执行凭据
         Map<String, Object> outboundParams = new LinkedHashMap<>(safeParams);
         outboundParams.put("actionId", action.getId().toString());
         if (!expectedVersion.isBlank()) {
@@ -251,6 +256,12 @@ public class ControlledActionExecutionGuard {
         return resp.data();
     }
 
+    /**
+     * 将处于已审批或执行中的受控动作标记为预检失败，并记录失败原因。
+     *
+     * @param actionId 受控动作 ID
+     * @param reason   预检失败原因
+     */
     private void markPrecheckFailed(UUID actionId, String reason) {
         actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                 .eq(WfControlledActionEntity::getId, actionId)
@@ -262,6 +273,12 @@ public class ControlledActionExecutionGuard {
                 .set(WfControlledActionEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
+    /**
+     * 对动作参数做规范化序列化并计算 SHA-256 十六进制摘要。
+     *
+     * @param params 待计算的动作参数映射
+     * @return 参数规范化后的 SHA-256 摘要
+     */
     private String computeParamsHash(Map<String, Object> params) {
         try {
             String json = objectMapper.writeValueAsString(
@@ -273,6 +290,11 @@ public class ControlledActionExecutionGuard {
         }
     }
 
+    /**
+     * 按配置项与环境变量优先级解析一次性执行凭据签发密钥。
+     *
+     * @return 签发密钥（未配置时返回空字符串）
+     */
     private String resolveSecret() {
         if (configuredSecret != null && !configuredSecret.isBlank()) {
             return configuredSecret.trim();

@@ -179,6 +179,12 @@ public class AuditPolicyService {
         return snapshot;
     }
 
+    /**
+     * 从数据库加载租户动态审计策略，查询失败或未配置时回退至服务端默认阈值。
+     *
+     * @param tenantId 归一化后的租户标识
+     * @return 生效的策略快照
+     */
     private PolicySnapshot loadFromDbOrDefaults(String tenantId) {
         try {
             AuditPolicyConfigEntity entity = policyMapper.selectOne(
@@ -204,6 +210,12 @@ public class AuditPolicyService {
         );
     }
 
+    /**
+     * 将持久化策略实体转换为只读策略快照，空字段自动补齐服务端默认值。
+     *
+     * @param e 审计策略配置实体
+     * @return 策略快照
+     */
     private PolicySnapshot toSnapshot(AuditPolicyConfigEntity e) {
         return new PolicySnapshot(
                 e.getSessionTokenSpikeThreshold() != null ? e.getSessionTokenSpikeThreshold() : defaultSessionTokenSpikeThreshold,
@@ -219,10 +231,25 @@ public class AuditPolicyService {
         );
     }
 
+    /**
+     * 归一化租户标识，为空或空白时回退为默认租户。
+     *
+     * @param tenantId 原始租户标识
+     * @return 归一化后的租户标识
+     */
     private static String normalizeTenant(String tenantId) {
         return (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : TenantConstants.DEFAULT_TENANT;
     }
 
+    /**
+     * 将整型配置值收敛在合法上下界范围内，空值回退为默认值。
+     *
+     * @param val      待收敛的整型值
+     * @param min      允许最小值
+     * @param max      允许最大值
+     * @param fallback 为空时的默认值
+     * @return 收敛后的整型值
+     */
     private static int clampInt(Integer val, int min, int max, int fallback) {
         if (val == null) {
             return fallback;
@@ -230,6 +257,15 @@ public class AuditPolicyService {
         return Math.min(Math.max(val, min), max);
     }
 
+    /**
+     * 将长整型配置值收敛在合法上下界范围内，空值回退为默认值。
+     *
+     * @param val      待收敛的长整型值
+     * @param min      允许最小值
+     * @param max      允许最大值
+     * @param fallback 为空时的默认值
+     * @return 收敛后的长整型值
+     */
     private static long clampLong(Long val, long min, long max, long fallback) {
         if (val == null) {
             return fallback;

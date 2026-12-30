@@ -11,6 +11,7 @@ import java.util.UUID;
  */
 public final class AgentTraceDtos {
 
+    /** 私有构造器，禁止外部实例化 DTO 聚合容器类。 */
     private AgentTraceDtos() {
     }
 

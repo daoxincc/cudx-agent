@@ -62,7 +62,7 @@ public class OAuth2SessionService {
             redisTemplate.opsForSet().add(userSetKey, jti);
             redisTemplate.expire(userSetKey, Duration.ofDays(7));
         } catch (Exception ex) {
-            log.warn("Redis registerSession failed for jti={}, owner={} (fallback to local session store): {}",
+            log.warn("登记活跃会话至 Redis 失败，已降级写入本地会话表: jti={}, owner={}, reason={}",
                     jti, owner, ex.getMessage());
             putLocalSession(jti, owner, Instant.now().plusSeconds(ttlSeconds));
         }
@@ -90,7 +90,7 @@ public class OAuth2SessionService {
                 redisTemplate.opsForSet().remove(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner, jti);
             }
         } catch (Exception ex) {
-            log.warn("Redis revokeSession failed for jti={} (local fallback cleared): {}", jti, ex.getMessage());
+            log.warn("从 Redis 撤销单个活跃会话失败（已清理本地兜底会话）: jti={}, reason={}", jti, ex.getMessage());
         }
     }
 
@@ -118,10 +118,10 @@ public class OAuth2SessionService {
             }
             redisTemplate.delete(userSetKey);
         } catch (Exception ex) {
-            log.warn("Redis revokeAllUserSessions failed for userId={} (local fallback cleared={}): {}",
+            log.warn("从 Redis 批量撤销用户全部活跃会话失败（已清理本地兜底会话）: userId={}, localCleared={}, reason={}",
                     normalizedUserId, count, ex.getMessage());
         }
-        log.info("Revoked {} active OAuth2 sessions for userId={}", count, normalizedUserId);
+        log.info("已强制撤销用户活跃 OAuth2 会话: count={}, userId={}", count, normalizedUserId);
         return count;
     }
 

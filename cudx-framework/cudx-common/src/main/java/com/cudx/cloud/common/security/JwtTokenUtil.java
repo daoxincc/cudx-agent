@@ -26,6 +26,7 @@ public final class JwtTokenUtil {
             .encodeToString(HEADER_JSON.getBytes(StandardCharsets.UTF_8));
     private static final String HMAC_ALG = "HmacSHA256";
 
+    /** 私有构造器，禁止外部实例化 */
     private JwtTokenUtil() {}
 
     /**

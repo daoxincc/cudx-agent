@@ -433,6 +433,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return def.getFlowCode() != null && def.getFlowCode().trim().toLowerCase(Locale.ROOT).startsWith("pilot_");
     }
 
+    /**
+     * 向控制面查询当前试点生效发布包；对受发布门禁管控的试点流程强制 fail-closed，拒绝无包或异常降级。
+     *
+     * @param tenantId          租户 ID
+     * @param pilotCode         试点或流程编码
+     * @param releaseGatedPilot 是否属于受发布门禁管控的试点流程
+     * @return 生效发布包快照（非门控流程未绑定发布包时返回 {@code null}）
+     */
     private WorkflowActiveBundleSnapshot resolveServerActiveBundle(
             String tenantId,
             String pilotCode,
@@ -482,7 +490,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         } catch (RestClientResponseException ex) {
             if (ex.getStatusCode().value() == 409) {
                 String msg = extractRemoteErrorMessage(ex.getResponseBodyAsString(), null);
-                log.warn("Release gate explicitly rejected active bundle for flow {} with HTTP 409: {}", pilotCode, msg);
+                log.warn("发布门禁明确拒绝流程 {} 的生效发布包（HTTP 409），原因：{}", pilotCode, msg);
                 if (msg != null && !msg.isBlank()) {
                     // 透传控制面 HTTP 409 冲突提示：{0}
                     throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_BUNDLE_CONFLICT, msg);
@@ -491,25 +499,32 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_BUNDLE_CONFLICT_DEFAULT);
             }
             if (releaseGatedPilot) {
-                log.error("Release gate HTTP {} for gated pilot {}: {}",
+                log.error("发布门禁返回 HTTP {}（门控试点 {}），原因：{}",
                         ex.getStatusCode().value(), pilotCode, ex.getMessage());
                 // 发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起
                 throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_LOOKUP_FAILED);
             }
-            log.warn("Failed to resolve active release bundle for non-gated flow {} (HTTP {}): {}",
+            log.warn("非门控流程 {} 查询生效发布包失败（HTTP {}），原因：{}",
                     pilotCode, ex.getStatusCode().value(), ex.getMessage());
             return null;
         } catch (Exception ex) {
             if (releaseGatedPilot) {
-                log.error("Release gate lookup failed for gated pilot {}: {}", pilotCode, ex.getMessage());
+                log.error("门控试点 {} 查询发布门禁失败，原因：{}", pilotCode, ex.getMessage());
                 // 发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起
                 throw BusinessException.of(WorkflowErrorCode.RELEASE_GATE_LOOKUP_FAILED);
             }
-            log.warn("Failed to resolve active release bundle for non-gated flow {}: {}", pilotCode, ex.getMessage());
+            log.warn("非门控流程 {} 查询生效发布包失败，原因：{}", pilotCode, ex.getMessage());
             return null;
         }
     }
 
+    /**
+     * 从远程 HTTP 错误响应体中解析 {@code message} 字段，解析失败时返回兜底文案。
+     *
+     * @param responseBody    远程响应体 JSON
+     * @param fallbackMessage 兜底提示文案
+     * @return 解析到的错误消息或兜底文案
+     */
     private String extractRemoteErrorMessage(String responseBody, String fallbackMessage) {
         if (responseBody == null || responseBody.isBlank()) {
             return fallbackMessage;
@@ -521,11 +536,19 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 return msg;
             }
         } catch (Exception ex) {
-            log.debug("Failed to parse remote error response body: {}", ex.getMessage());
+            log.debug("解析远程错误响应体失败，原因：{}", ex.getMessage());
         }
         return fallbackMessage;
     }
 
+    /**
+     * 向控制面登记流程实例的 Trace 启动快照，远程失败时落库 Outbox 异步补偿重试。
+     *
+     * @param tenantId     租户 ID
+     * @param traceId      链路追踪 ID
+     * @param instanceId   流程实例 ID
+     * @param activeBundle 生效发布包快照
+     */
     private void registerTraceStartWithOutboxFallback(
             String tenantId,
             String traceId,
@@ -551,12 +574,20 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             enqueueTraceStartOutbox(tenantId, instanceId, traceReq,
                     resp != null && resp.message() != null ? resp.message() : "远程 Trace 登记返回非 0 响应");
         } catch (Exception ex) {
-            log.warn("Failed to register trace start for instance {} bundle {}, enqueueing outbox retry: {}",
+            log.warn("登记流程实例 {}（bundleId={}）Trace 启动快照失败，已转入 Outbox 异步重试，原因：{}",
                     instanceId, activeBundle.bundleId(), ex.getMessage());
             enqueueTraceStartOutbox(tenantId, instanceId, traceReq, ex.getMessage());
         }
     }
 
+    /**
+     * 将 Trace 启动登记请求写入持久化 Outbox 表以支持异步补偿重试。
+     *
+     * @param tenantId   租户 ID
+     * @param instanceId 流程实例 ID
+     * @param traceReq   Trace 启动登记请求
+     * @param errorMsg   首次调用失败原因
+     */
     private void enqueueTraceStartOutbox(
             String tenantId,
             UUID instanceId,
@@ -584,6 +615,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         outboxMapper.insertIgnoreConflict(outbox);
     }
 
+    /**
+     * 获取当前请求上下文的 Trace ID，缺失时按流程实例 ID 生成稳定回退值。
+     *
+     * @param instanceId 流程实例 ID
+     * @return 链路追踪 ID
+     */
     private String resolveCurrentTraceId(UUID instanceId) {
         AuditRequestContext ctx = AuditRequestContextHolder.get();
         if (ctx != null && ctx.traceId() != null && !ctx.traceId().isBlank()) {
@@ -592,6 +629,13 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return "wf-" + instanceId;
     }
 
+    /**
+     * 按租户与幂等请求标识（requestId）查询已落库的流程实例。
+     *
+     * @param tenantId  租户 ID
+     * @param requestId 幂等请求标识
+     * @return 已存在的流程实例（不存在返回 {@code null}）
+     */
     private WfInstanceEntity findInstanceByRequestId(String tenantId, String requestId) {
         return instanceMapper.selectOne(
                 new LambdaQueryWrapper<WfInstanceEntity>()
@@ -634,6 +678,15 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return verifyAndReturnIdempotentInstance(existing, expectedDigest, legacyDigest, normalizedExplicitTitle);
     }
 
+    /**
+     * 校验已落库实例的数据权限与请求摘要是否与当前幂等重试请求一致（兼容不含 title 的旧版摘要）。
+     *
+     * @param existing                已存在的流程实例
+     * @param expectedDigest          当前请求的新版摘要
+     * @param legacyDigest            当前请求的旧版兼容摘要
+     * @param normalizedExplicitTitle 规范化后的显式标题
+     * @return 校验通过的原流程实例
+     */
     private WfInstanceEntity verifyAndReturnIdempotentInstance(
             WfInstanceEntity existing,
             String expectedDigest,
@@ -659,6 +712,13 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         throw BusinessException.of(WorkflowErrorCode.INSTANCE_IDEMPOTENT_DIGEST_MISMATCH);
     }
 
+    /**
+     * 校验旧版摘要模式下重试请求的标题与已存实例标题（含默认生成标题）是否一致。
+     *
+     * @param existing                已存在的流程实例
+     * @param normalizedExplicitTitle 规范化后的显式标题
+     * @return 标题一致返回 {@code true}
+     */
     private boolean isLegacyTitleConsistent(WfInstanceEntity existing, String normalizedExplicitTitle) {
         String existingTitle = existing.getTitle() != null ? existing.getTitle().trim() : "";
         if (normalizedExplicitTitle != null && !normalizedExplicitTitle.isBlank()) {
@@ -673,6 +733,15 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return defaultTitle.equals(existingTitle);
     }
 
+    /**
+     * 计算流程发起请求的规范化 SHA-256 摘要（包含 definitionId、bizKey、title 与规范化表单数据）。
+     *
+     * @param definitionId 流程定义 ID
+     * @param bizKey       业务主键
+     * @param title        显式标题
+     * @param formMap      校验过滤后的表单数据
+     * @return SHA-256 十六进制摘要
+     */
     private String computeStartRequestDigest(
             UUID definitionId,
             String bizKey,
@@ -687,6 +756,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return ControlledActionTokenSigner.sha256Hex(writeJsonSafe(payload));
     }
 
+    /**
+     * 计算不含 title 字段的旧版兼容发起请求摘要，用于平滑兼容存量幂等记录。
+     *
+     * @param definitionId 流程定义 ID
+     * @param bizKey       业务主键
+     * @param formMap      校验过滤后的表单数据
+     * @return 旧版 SHA-256 十六进制摘要
+     */
     private String computeLegacyStartRequestDigest(UUID definitionId, String bizKey, Map<String, Object> formMap) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("definitionId", definitionId.toString());
@@ -1138,6 +1215,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return new java.util.ArrayList<>(retryNodeIds);
     }
 
+    /**
+     * 从失败节点输出 JSON 中提取失败瞬间仍停留在引擎队列中尚未出队的节点 ID 列表。
+     *
+     * @param outputDataJson 失败节点输出 JSON
+     * @return 待补跑队列节点 ID 列表
+     */
     private List<String> extractPendingQueueNodeIds(String outputDataJson) {
         if (outputDataJson == null || outputDataJson.isBlank()) {
             return List.of();
@@ -1160,11 +1243,17 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
             return result;
         } catch (Exception ex) {
-            log.debug("Failed to parse pendingQueueNodeIds from failed node output: {}", ex.getMessage());
+            log.debug("从失败节点输出解析 pendingQueueNodeIds 失败，原因：{}", ex.getMessage());
             return List.of();
         }
     }
 
+    /**
+     * 将流程实例变量 JSON 安全反序列化为可变有序映射，解析失败时返回空映射。
+     *
+     * @param variablesJson 实例变量 JSON 字符串
+     * @return 变量映射
+     */
     private Map<String, Object> readVariablesMap(String variablesJson) {
         if (variablesJson == null || variablesJson.isBlank()) {
             return new LinkedHashMap<>();
@@ -1174,11 +1263,17 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                     variablesJson, new TypeReference<Map<String, Object>>() {});
             return parsed != null ? new LinkedHashMap<>(parsed) : new LinkedHashMap<>();
         } catch (Exception ex) {
-            log.debug("Failed to parse instance variables JSON: {}", ex.getMessage());
+            log.debug("解析流程实例变量 JSON 失败，原因：{}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
 
+    /**
+     * 判断流程节点是否为并行汇聚（PARALLEL JOIN）网关。
+     *
+     * @param node 流程定义节点
+     * @return 为并行汇聚节点返回 {@code true}
+     */
     private boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node) {
         if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
             return false;
@@ -1203,6 +1298,13 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         ccSupport.markAllCcRead(user);
     }
 
+    /**
+     * 按流程定义 ID 与版本号加载发布版本快照，不存在时抛出业务异常。
+     *
+     * @param definitionId 流程定义 ID
+     * @param version      版本号
+     * @return 流程定义版本快照实体
+     */
     private WfDefinitionVersionEntity loadVersion(UUID definitionId, Integer version) {
         WfDefinitionVersionEntity entity = versionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionVersionEntity>()
@@ -1216,6 +1318,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return entity;
     }
 
+    /**
+     * 为流程实例分页查询条件附加关键字模糊匹配与状态过滤条件。
+     *
+     * @param wrapper MyBatis-Plus 查询包装器
+     * @param query   分页查询参数
+     */
     private void applyInstanceFilter(LambdaQueryWrapper<WfInstanceEntity> wrapper, WorkflowPageQuery query) {
         if (query.keyword() != null && !query.keyword().isBlank()) {
             String kw = query.keyword().trim();
@@ -1230,6 +1338,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         }
     }
 
+    /**
+     * 将 JSON 字符串安全解析为有序键值映射，解析失败时记录告警并返回空映射。
+     *
+     * @param json JSON 字符串
+     * @return 有序键值映射
+     */
     private Map<String, Object> readJsonMap(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>();
@@ -1237,15 +1351,27 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         try {
             return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
         } catch (Exception ex) {
-            log.warn("Failed to parse workflow JSON map: {}", ex.getMessage());
+            log.warn("解析工作流 JSON 映射失败，原因：{}", ex.getMessage());
             return new LinkedHashMap<>();
         }
     }
 
+    /**
+     * 将对象安全序列化为 JSON 字符串。
+     *
+     * @param value 待序列化对象
+     * @return JSON 字符串
+     */
     private String writeJsonSafe(Object value) {
         return JsonSupport.toJson(objectMapper, value);
     }
 
+    /**
+     * 判断当前用户是否具备管理员身份或系统内置管理员角色。
+     *
+     * @param user 当前登录用户上下文
+     * @return 为管理员返回 {@code true}
+     */
     private boolean isAdmin(UserContext user) {
         return user != null && (user.admin()
                 || (user.roles() != null
@@ -1281,6 +1407,12 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         throw BusinessException.of(WorkflowErrorCode.INSTANCE_VIEW_FORBIDDEN);
     }
 
+    /**
+     * 规范化租户标识，为空时回退至默认租户。
+     *
+     * @param tenantId 原始租户 ID
+     * @return 规范化后的租户 ID
+     */
     private String normalizeTenant(String tenantId) {
         return (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
     }

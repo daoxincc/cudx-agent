@@ -183,6 +183,12 @@ public class LightweightQueryRouter implements QueryRouter {
         return text.substring(start, end);
     }
 
+    /**
+     * 判断字符是否为分句首尾需要裁切掉的空白或标点字符。
+     *
+     * @param ch 待检测字符
+     * @return 是否应被裁切
+     */
     private boolean isClauseTrimChar(char ch) {
         return Character.isWhitespace(ch) || ch == '，' || ch == ',' || ch == '。' || ch == '；' || ch == ';';
     }

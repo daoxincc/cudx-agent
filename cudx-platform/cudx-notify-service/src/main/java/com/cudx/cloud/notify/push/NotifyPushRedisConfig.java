@@ -45,7 +45,7 @@ public class NotifyPushRedisConfig {
                         NoticePushEvent event = objectMapper.readValue(json, NoticePushEvent.class);
                         sseHub.pushToUser(event);
                     } catch (Exception ex) {
-                        log.warn("Failed to dispatch Redis push notice event: {}", ex.getMessage());
+                        log.warn("分发 Redis 站内信实时推送事件失败：{}", ex.getMessage());
                     }
                 },
                 new ChannelTopic(NotifyStreamConstants.PUSH_TOPIC)
