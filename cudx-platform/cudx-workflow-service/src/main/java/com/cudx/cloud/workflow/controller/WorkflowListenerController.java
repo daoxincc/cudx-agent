@@ -8,6 +8,7 @@ import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.workflow.dto.ListenerLogReconcileRequest;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,6 +16,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -72,6 +74,17 @@ public class WorkflowListenerController {
     public R<WfListenerLogEntity> retryLog(@PathVariable UUID logId) {
         UserContext user = requireUser();
         return R.ok(dispatcher.retryLog(user.tenantId(), logId));
+    }
+
+    @Operation(summary = "人工核实对账结果未确认（IN_PROGRESS）的业务监听执行记录")
+    @PostMapping("/logs/{logId}/reconcile")
+    @RequirePermission("menu:workflow:instances")
+    public R<WfListenerLogEntity> reconcileLog(
+            @PathVariable UUID logId,
+            @RequestBody ListenerLogReconcileRequest request
+    ) {
+        UserContext user = requireUser();
+        return R.ok(dispatcher.reconcileInProgressLog(user.tenantId(), logId, request));
     }
 
     /**

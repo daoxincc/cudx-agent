@@ -24,6 +24,7 @@ import com.cudx.cloud.workflow.enums.WorkflowListenerLogStatus;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.dto.ListenerLogReconcileRequest;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
@@ -47,12 +48,20 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.EOFException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -62,11 +71,13 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 工作流节点与任务业务监听器统一调度引擎。
@@ -236,13 +247,21 @@ public class WorkflowListenerDispatcher {
                 dispatchAsyncAfterCommit(spec, event);
             } else {
                 // 若具备确定性执行作用域，按固定序对三段新指纹/上一版两段指纹/最早无指纹 eventId 获取事务级排他锁；
-                // 优先命中新格式 eventId 的 SUCCESS 日志，未命中时兼容查询上一版两段指纹及最早无指纹旧格式（校验输入一致）
+                // 优先检查同执行作用域同监听器槽位是否存在未确认 IN_PROGRESS 日志（防止改回旧输入绕过未核实调用），
+                // 确认无未确认调用后再查询可复用的 SUCCESS 日志
                 if (hasDeterministicScope) {
                     String legacyFormCommentDigest = computeLegacyFormCommentDigest(formData, ctx.comment());
                     String legacyFormCommentEventId = resolveEventId(ctx, spec, specIndex, legacyFormCommentDigest);
                     String legacyEventId = resolveEventId(ctx, spec, specIndex, "");
                     List<String> candidateEventIds = List.of(eventId, legacyFormCommentEventId, legacyEventId);
                     lockAllEventsInOrder(safeTenant, candidateEventIds);
+                    WfListenerLogEntity inProgressLog = findInProgressListenerLog(
+                            new DispatchInProgressProbe(safeTenant, candidateEventIds, ctx, spec, specIndex));
+                    if (inProgressLog != null) {
+                        // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
+                        throw BusinessException.of(
+                                WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, inProgressLog.getEventId());
+                    }
                     WfListenerLogEntity succeededLog = findReusableSucceededLog(
                             new LegacyLogLookup(
                                     safeTenant, eventId, legacyFormCommentEventId, legacyEventId,
@@ -258,14 +277,6 @@ public class WorkflowListenerDispatcher {
                             }
                         }
                         continue;
-                    }
-                    // 拿锁后检查候选 ID 及同执行作用域同监听器槽位是否存在 IN_PROGRESS 预写日志，存在即按 fail-closed 阻断自动重调
-                    WfListenerLogEntity inProgressLog = findInProgressListenerLog(
-                            new DispatchInProgressProbe(safeTenant, candidateEventIds, ctx, spec, specIndex));
-                    if (inProgressLog != null) {
-                        // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
-                        throw BusinessException.of(
-                                WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, inProgressLog.getEventId());
                     }
                 }
                 WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
@@ -465,17 +476,17 @@ public class WorkflowListenerDispatcher {
             // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
             throw BusinessException.of(WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, oldLog.getEventId());
         }
-        if (isUsableSucceededLog(oldLog)
-                || hasAnyUsableSucceededLog(safeTenant, lockEventIds)
-                || hasSucceededLogInSameExecutionScope(safeTenant, oldLog)) {
-            // 该监听器日志已执行成功，无需重复重试
-            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
-        }
         WfListenerLogEntity inProgressInScope = findInProgressLogForRetry(safeTenant, oldLog, lockEventIds);
         if (inProgressInScope != null) {
             // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
             throw BusinessException.of(
                     WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, inProgressInScope.getEventId());
+        }
+        if (isUsableSucceededLog(oldLog)
+                || hasAnyUsableSucceededLog(safeTenant, lockEventIds)
+                || hasSucceededLogInSameExecutionScope(safeTenant, oldLog)) {
+            // 该监听器日志已执行成功，无需重复重试
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
         }
         WorkflowListenerEvent event = resolveEventForRetry(safeTenant, oldLog);
         ListenerSpec spec = new ListenerSpec(
@@ -490,28 +501,130 @@ public class WorkflowListenerDispatcher {
                 event.extraParams() != null ? event.extraParams() : Map.of()
         );
 
+        // 先独立事务预写 WAL 状态为 IN_PROGRESS（预写失败直接中止绝不外调），避免外调成功但结果写库失败后再次重试引发重复外调
+        oldLog.setRetryCount((oldLog.getRetryCount() != null ? oldLog.getRetryCount() : 0) + 1);
+        oldLog.setStatus(WorkflowListenerLogStatus.IN_PROGRESS.name());
+        oldLog.setRequestPayload(writeJsonSafe(event));
+        oldLog.setResponsePayload("");
+        oldLog.setErrorMessage("");
+        oldLog.setDurationMs(0L);
+        logService.updateInNewTransaction(oldLog);
+
         long startMs = System.currentTimeMillis();
-        WorkflowListenerResult result = executeTarget(spec, event);
+        TargetInvocationOutcome outcome = executeTargetWithOutcome(spec, event);
         long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
 
-        oldLog.setRetryCount((oldLog.getRetryCount() != null ? oldLog.getRetryCount() : 0) + 1);
+        if (outcome.outcomeUncertain()) {
+            oldLog.setStatus(WorkflowListenerLogStatus.IN_PROGRESS.name());
+            oldLog.setErrorMessage(truncate(outcome.result().message(), 2000));
+            oldLog.setDurationMs(durationMs);
+            try {
+                logService.updateInNewTransaction(oldLog);
+            } catch (Exception ex) {
+                log.error("更新手工重试超时不确定日志失败（已保留 IN_PROGRESS 预写态）: eventId={}, error={}",
+                        oldLog.getEventId(), ex.getMessage());
+            }
+            // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, oldLog.getEventId());
+        }
+
+        WorkflowListenerResult result = outcome.result();
         oldLog.setStatus(result.success()
                 ? WorkflowListenerLogStatus.SUCCESS.name()
                 : WorkflowListenerLogStatus.FAILED.name());
-        oldLog.setRequestPayload(writeJsonSafe(event));
         oldLog.setResponsePayload(writeJsonSafe(result));
-        oldLog.setErrorMessage(result.success() ? "" : (result.message() != null ? result.message() : "重试失败"));
+        oldLog.setErrorMessage(result.success() ? "" : (result.message() != null ? truncate(result.message(), 2000) : "重试失败"));
         oldLog.setDurationMs(durationMs);
-        logService.updateInNewTransaction(oldLog);
+        try {
+            logService.updateInNewTransaction(oldLog);
+        } catch (Exception ex) {
+            log.error("手工重试后更新监听日志终态失败（库中保留 IN_PROGRESS 预写态防再次外调）: eventId={}, error={}",
+                    oldLog.getEventId(), ex.getMessage());
+            // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, oldLog.getEventId());
+        }
         return oldLog;
+    }
+
+    /**
+     * 人工核实对账结果未确认（{@code IN_PROGRESS}）的业务监听器执行记录，打通异常中断或超时后的恢复闭环。
+     * <p>
+     * <ul>
+     *   <li>核实为 {@code SUCCESS}：登记人工确认结果与可选同步回写变量，后续自动续跑将直接命中该成功记录恢复变量并继续推进流程；</li>
+     *   <li>核实为 {@code FAILED}：登记未生效结论，解除 {@code IN_PROGRESS} 阻断，允许运维手工重试或自动续跑安全重新外调。</li>
+     * </ul>
+     *
+     * @param tenantId 租户 ID
+     * @param logId    监听器执行日志 ID
+     * @param request  人工核实对账请求
+     * @return 更新后的监听日志实体
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WfListenerLogEntity reconcileInProgressLog(
+            String tenantId,
+            UUID logId,
+            ListenerLogReconcileRequest request
+    ) {
+        String safeTenant = (tenantId == null || tenantId.isBlank()) ? TenantConstants.DEFAULT_TENANT : tenantId;
+        String rawOutcome = (request != null && request.outcome() != null) ? request.outcome().trim().toUpperCase(Locale.ROOT) : "";
+        boolean markSuccess = WorkflowListenerLogStatus.SUCCESS.name().equals(rawOutcome);
+        boolean markFailed = WorkflowListenerLogStatus.FAILED.name().equals(rawOutcome);
+        if (!markSuccess && !markFailed) {
+            // 不支持的监听器对账核实结论：{0}，仅支持 SUCCESS 或 FAILED
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_RECONCILE_OUTCOME_UNSUPPORTED, rawOutcome);
+        }
+
+        WfListenerLogEntity initialLog = logMapper.selectOne(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, safeTenant)
+                        .eq(WfListenerLogEntity::getId, logId)
+        );
+        if (initialLog == null) {
+            // 监听器执行日志不存在
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
+        }
+        List<String> lockEventIds = resolveRelatedEventIdsForRetry(safeTenant, initialLog);
+        lockAllEventsInOrder(safeTenant, lockEventIds);
+
+        WfListenerLogEntity currentLog = logMapper.selectOne(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, safeTenant)
+                        .eq(WfListenerLogEntity::getId, logId)
+        );
+        if (currentLog == null) {
+            // 监听器执行日志不存在
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
+        }
+        if (!WorkflowListenerLogStatus.IN_PROGRESS.name().equalsIgnoreCase(currentLog.getStatus())) {
+            // 仅允许对结果未确认（IN_PROGRESS）的监听器日志进行人工核实对账，当前状态={0}
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_RECONCILE_STATUS_NOT_ALLOWED, currentLog.getStatus());
+        }
+
+        String remark = (request != null && request.remark() != null) ? request.remark().trim() : "";
+        if (markSuccess) {
+            Map<String, Object> vars = (request != null && request.variables() != null)
+                    ? new LinkedHashMap<>(request.variables())
+                    : Map.of();
+            currentLog.setStatus(WorkflowListenerLogStatus.SUCCESS.name());
+            currentLog.setResponsePayload(writeJsonSafe(WorkflowListenerResult.ok(vars)));
+            currentLog.setErrorMessage(remark.isEmpty() ? "" : truncate(remark, 2000));
+        } else {
+            String reason = remark.isEmpty() ? "人工核实外部未生效" : remark;
+            currentLog.setStatus(WorkflowListenerLogStatus.FAILED.name());
+            currentLog.setResponsePayload(writeJsonSafe(WorkflowListenerResult.fail(reason)));
+            currentLog.setErrorMessage(truncate(reason, 2000));
+        }
+        logService.updateInNewTransaction(currentLog);
+        return currentLog;
     }
 
     /**
      * 执行单个业务监听器目标并将调用请求、响应与耗时以独立事务写入监听审计日志。
      * <p>
      * 当 {@code requireWal} 为 {@code true}（同步且具备确定性执行作用域）时，采用预写意向日志（WAL）：
-     * 先在独立事务写入 {@code IN_PROGRESS}，预写失败直接中止不发起外部调用；调用结束后再更新为
-     * {@code SUCCESS} / {@code FAILED}，若更新失败则保留 {@code IN_PROGRESS}，后续自动续跑按 fail-closed 拦截防重调。
+     * 先在独立事务写入 {@code IN_PROGRESS}，预写失败直接中止不发起外部调用；若发生响应超时等结果不确定异常，
+     * 保留 {@code IN_PROGRESS} 并按 fail-closed 抛出不确定异常；调用获得明确结果后再更新为 {@code SUCCESS} / {@code FAILED}，
+     * 若更新失败则保留 {@code IN_PROGRESS} 防后续重调。
      *
      * @param spec       监听器规格配置
      * @param event      事件载荷
@@ -536,8 +649,23 @@ public class WorkflowListenerDispatcher {
         }
 
         long startMs = System.currentTimeMillis();
-        WorkflowListenerResult result = executeTarget(spec, event);
+        TargetInvocationOutcome outcome = executeTargetWithOutcome(spec, event);
         long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+        WorkflowListenerResult result = outcome.result();
+
+        if (requireWal && outcome.outcomeUncertain()) {
+            logEntity.setStatus(WorkflowListenerLogStatus.IN_PROGRESS.name());
+            logEntity.setErrorMessage(truncate(result.message(), 2000));
+            logEntity.setDurationMs(durationMs);
+            try {
+                logService.updateInNewTransaction(logEntity);
+            } catch (Exception ex) {
+                log.error("更新监听器超时不确定结果日志失败（已保留 IN_PROGRESS 预写态）: eventId={}, error={}",
+                        event.eventId(), ex.getMessage());
+            }
+            // 监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN, event.eventId());
+        }
 
         logEntity.setStatus(result.success()
                 ? WorkflowListenerLogStatus.SUCCESS.name()
@@ -593,13 +721,21 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 按监听器目标类型路由至内部微服务或外部集成接口执行调用。
+     * 目标监听器调用结果包装（区分确定失败与响应超时等结果不确定态）。
+     *
+     * @param result           业务监听执行结果
+     * @param outcomeUncertain 是否属于外部可能已执行但未收到明确响应的不确定状态
+     */
+    private record TargetInvocationOutcome(WorkflowListenerResult result, boolean outcomeUncertain) {}
+
+    /**
+     * 按监听器目标类型路由至内部微服务或外部集成接口执行调用，并标注结果是否处于不确定态。
      *
      * @param spec  监听器规格配置
      * @param event 事件载荷
-     * @return 监听器执行结果
+     * @return 目标调用结果与确定性标记
      */
-    private WorkflowListenerResult executeTarget(ListenerSpec spec, WorkflowListenerEvent event) {
+    private TargetInvocationOutcome executeTargetWithOutcome(ListenerSpec spec, WorkflowListenerEvent event) {
         if (spec.targetType() == WorkflowListenerTargetType.INTEGRATION) {
             return executeIntegrationEndpoint(spec, event);
         }
@@ -611,12 +747,13 @@ public class WorkflowListenerDispatcher {
      *
      * @param spec  监听器规格配置
      * @param event 事件载荷
-     * @return 监听器执行结果
+     * @return 监听器执行结果及结果确定性标记
      */
-    private WorkflowListenerResult executeInternalService(ListenerSpec spec, WorkflowListenerEvent event) {
+    private TargetInvocationOutcome executeInternalService(ListenerSpec spec, WorkflowListenerEvent event) {
         if (spec.targetService() == null || spec.targetService().isBlank()
                 || spec.handlerCode() == null || spec.handlerCode().isBlank()) {
-            return WorkflowListenerResult.fail("内部服务监听配置不完整（缺少目标服务或处理器编码）");
+            return new TargetInvocationOutcome(
+                    WorkflowListenerResult.fail("内部服务监听配置不完整（缺少目标服务或处理器编码）"), false);
         }
         try {
             RestClient client = loadBalancedRestClientBuilder.clone()
@@ -632,16 +769,22 @@ public class WorkflowListenerDispatcher {
                     .retrieve()
                     .body(new ParameterizedTypeReference<R<WorkflowListenerResult>>() {});
             if (resp == null) {
-                return WorkflowListenerResult.fail("目标服务返回空响应");
+                return new TargetInvocationOutcome(WorkflowListenerResult.fail("目标服务返回空响应"), true);
             }
             if (resp.code() != 200 && resp.code() != 0) {
-                return WorkflowListenerResult.fail(resp.message() != null ? resp.message() : "目标服务返回错误码 " + resp.code());
+                boolean uncertain = resp.code() == 504;
+                return new TargetInvocationOutcome(
+                        WorkflowListenerResult.fail(resp.message() != null ? resp.message() : "目标服务返回错误码 " + resp.code()),
+                        uncertain);
             }
-            return resp.data() != null ? resp.data() : WorkflowListenerResult.ok();
+            return new TargetInvocationOutcome(resp.data() != null ? resp.data() : WorkflowListenerResult.ok(), false);
         } catch (Exception ex) {
-            log.warn("调用内部微服务业务监听器失败: service={}, handler={}, error={}",
-                    spec.targetService(), spec.handlerCode(), ex.getMessage());
-            return WorkflowListenerResult.fail("调用内部服务[" + spec.targetService() + "]失败：" + ex.getMessage());
+            boolean uncertain = isUncertainTransportException(ex);
+            log.warn("调用内部微服务业务监听器失败: service={}, handler={}, uncertain={}, error={}",
+                    spec.targetService(), spec.handlerCode(), uncertain, ex.getMessage());
+            return new TargetInvocationOutcome(
+                    WorkflowListenerResult.fail("调用内部服务[" + spec.targetService() + "]失败：" + ex.getMessage()),
+                    uncertain);
         }
     }
 
@@ -650,11 +793,12 @@ public class WorkflowListenerDispatcher {
      *
      * @param spec  监听器规格配置
      * @param event 事件载荷
-     * @return 监听器执行结果
+     * @return 监听器执行结果及结果确定性标记
      */
-    private WorkflowListenerResult executeIntegrationEndpoint(ListenerSpec spec, WorkflowListenerEvent event) {
+    private TargetInvocationOutcome executeIntegrationEndpoint(ListenerSpec spec, WorkflowListenerEvent event) {
         if (spec.endpointCode() == null || spec.endpointCode().isBlank()) {
-            return WorkflowListenerResult.fail("外部接口监听配置不完整（缺少外部接口编码）");
+            return new TargetInvocationOutcome(
+                    WorkflowListenerResult.fail("外部接口监听配置不完整（缺少外部接口编码）"), false);
         }
         try {
             Map<String, Object> params = new LinkedHashMap<>();
@@ -697,22 +841,88 @@ public class WorkflowListenerDispatcher {
             );
             R<IntegrationInvokeResponse> resp = integrationClient.invoke(invokeReq);
             if (resp == null || resp.data() == null) {
-                return WorkflowListenerResult.fail("外部接口集成中心未返回响应数据");
+                return new TargetInvocationOutcome(WorkflowListenerResult.fail("外部接口集成中心未返回响应数据"), true);
             }
             IntegrationInvokeResponse data = resp.data();
             if (!data.success()) {
-                return WorkflowListenerResult.fail(
-                        data.errorMessage() != null && !data.errorMessage().isBlank()
-                                ? data.errorMessage()
-                                : "外部接口调用失败（HTTP " + data.statusCode() + "）"
+                boolean uncertain = isUncertainIntegrationResponse(data);
+                return new TargetInvocationOutcome(
+                        WorkflowListenerResult.fail(
+                                data.errorMessage() != null && !data.errorMessage().isBlank()
+                                        ? data.errorMessage()
+                                        : "外部接口调用失败（HTTP " + data.statusCode() + "）"
+                        ),
+                        uncertain
                 );
             }
-            return WorkflowListenerResult.ok(data.extractedData());
+            return new TargetInvocationOutcome(WorkflowListenerResult.ok(data.extractedData()), false);
         } catch (Exception ex) {
-            log.warn("调用外部接口集成业务监听器失败: endpoint={}, error={}",
-                    spec.endpointCode(), ex.getMessage());
-            return WorkflowListenerResult.fail("调用外部接口[" + spec.endpointCode() + "]失败：" + ex.getMessage());
+            boolean uncertain = isUncertainTransportException(ex);
+            log.warn("调用外部接口集成业务监听器失败: endpoint={}, uncertain={}, error={}",
+                    spec.endpointCode(), uncertain, ex.getMessage());
+            return new TargetInvocationOutcome(
+                    WorkflowListenerResult.fail("调用外部接口[" + spec.endpointCode() + "]失败：" + ex.getMessage()),
+                    uncertain);
         }
+    }
+
+    /**
+     * 判断底层传输异常是否属于“请求可能已到达外部但未收到明确响应”的不确定结果。
+     * <p>
+     * 明确的建连失败（{@link ConnectException} / {@link UnknownHostException} / {@link NoRouteToHostException}）
+     * 属于确定失败，可安全重试；读超时、网关超时（504）或连接中途断开属于结果不确定，必须保持 {@code IN_PROGRESS}。
+     *
+     * @param ex 捕获到的异常
+     * @return 结果不确定返回 true，确定失败返回 false
+     */
+    private boolean isUncertainTransportException(Throwable ex) {
+        Throwable cur = ex;
+        boolean hasResourceAccess = false;
+        while (cur != null) {
+            if (cur instanceof ConnectException
+                    || cur instanceof UnknownHostException
+                    || cur instanceof NoRouteToHostException) {
+                return false;
+            }
+            if (cur instanceof SocketTimeoutException
+                    || cur instanceof HttpTimeoutException
+                    || cur instanceof TimeoutException
+                    || cur instanceof EOFException) {
+                return true;
+            }
+            if (cur instanceof HttpStatusCodeException statusEx) {
+                return statusEx.getStatusCode().value() == 504;
+            }
+            if (cur instanceof ResourceAccessException) {
+                hasResourceAccess = true;
+            }
+            cur = cur.getCause();
+        }
+        return hasResourceAccess;
+    }
+
+    /**
+     * 判断集成中心返回的失败响应是否属于响应超时等结果不确定态。
+     *
+     * @param data 集成中心调用响应
+     * @return 结果不确定返回 true
+     */
+    private boolean isUncertainIntegrationResponse(IntegrationInvokeResponse data) {
+        if (data == null) {
+            return true;
+        }
+        if (data.statusCode() == 504) {
+            return true;
+        }
+        String msg = data.errorMessage() != null ? data.errorMessage().toLowerCase(Locale.ROOT) : "";
+        if (msg.contains("connection refused") || msg.contains("unknown host") || msg.contains("no route to host")) {
+            return false;
+        }
+        if (data.statusCode() <= 0) {
+            return msg.contains("timeout") || msg.contains("timed out") || msg.contains("超时")
+                    || msg.contains("eof") || msg.contains("connection reset");
+        }
+        return false;
     }
 
     /**

@@ -59,6 +59,8 @@ public enum WorkflowErrorCode implements ErrorCode {
     LISTENER_PAYLOAD_PARSE_FAILED(400, "workflow.listener.payload_parse_failed", "原始事件载荷解析失败，无法重放：{0}"),
     LISTENER_RESULT_PAYLOAD_CORRUPTED(500, "workflow.listener.result_payload_corrupted", "已成功监听器日志（{0}）的响应载荷已损坏，无法安全恢复回写变量"),
     LISTENER_EXECUTION_OUTCOME_UNCERTAIN(409, "workflow.listener.execution_outcome_uncertain", "监听器事件（{0}）上次调用结果未确认落盘，已中止自动重调以防重复执行，请人工核实后处理"),
+    LISTENER_RECONCILE_STATUS_NOT_ALLOWED(409, "workflow.listener.reconcile_status_not_allowed", "仅允许对结果未确认（IN_PROGRESS）的监听器日志进行人工核实对账，当前状态={0}"),
+    LISTENER_RECONCILE_OUTCOME_UNSUPPORTED(400, "workflow.listener.reconcile_outcome_unsupported", "不支持的监听器对账核实结论：{0}，仅支持 SUCCESS 或 FAILED"),
 
     // 发布门禁与流程实例运行时
     BUNDLE_DEFINITION_MISMATCH(409, "workflow.release_gate.definition_mismatch", "生效发布包绑定的流程定义（{0}）与当前发起流程（{1}）不一致，拒绝绕过评测门禁发起"),
