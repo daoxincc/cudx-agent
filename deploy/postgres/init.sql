@@ -50,6 +50,23 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
 ALTER TABLE platform_admin.model_provider
     ADD COLUMN IF NOT EXISTS health_check_path VARCHAR(256);
 
+COMMENT ON TABLE platform_admin.model_provider IS '模型供应商配置表';
+COMMENT ON COLUMN platform_admin.model_provider.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.model_provider.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.model_provider.name IS '供应商名称';
+COMMENT ON COLUMN platform_admin.model_provider.provider_type IS '供应商协议类型（OPENAI_COMPATIBLE / OLLAMA / TEI）';
+COMMENT ON COLUMN platform_admin.model_provider.base_url IS '供应商 API 基础地址';
+COMMENT ON COLUMN platform_admin.model_provider.health_check_path IS '自定义健康检查相对路径（留空按协议默认探测）';
+COMMENT ON COLUMN platform_admin.model_provider.api_key IS '供应商 API 密钥（密文或凭据）';
+COMMENT ON COLUMN platform_admin.model_provider.extra_headers IS '额外自定义请求头（JSONB）';
+COMMENT ON COLUMN platform_admin.model_provider.timeout_ms IS '调用超时时间（毫秒）';
+COMMENT ON COLUMN platform_admin.model_provider.max_retries IS '失败最大重试次数';
+COMMENT ON COLUMN platform_admin.model_provider.enabled IS '是否启用';
+COMMENT ON COLUMN platform_admin.model_provider.health_status IS '最近一次健康检查状态（UNKNOWN / HEALTHY / UNHEALTHY）';
+COMMENT ON COLUMN platform_admin.model_provider.last_checked_at IS '最近一次健康检查时间';
+COMMENT ON COLUMN platform_admin.model_provider.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.model_provider.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
     id                    UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id             VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -79,6 +96,30 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
 ALTER TABLE platform_admin.model_definition
     ADD COLUMN IF NOT EXISTS config_revision INTEGER NOT NULL DEFAULT 1;
 
+COMMENT ON TABLE platform_admin.model_definition IS '模型定义与计费限流配置表';
+COMMENT ON COLUMN platform_admin.model_definition.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.model_definition.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.model_definition.provider_id IS '所属模型供应商 ID';
+COMMENT ON COLUMN platform_admin.model_definition.model_name IS '底层模型标识名称';
+COMMENT ON COLUMN platform_admin.model_definition.display_name IS '前端展示名称';
+COMMENT ON COLUMN platform_admin.model_definition.model_type IS '模型能力类型（CHAT / EMBEDDING / RERANK）';
+COMMENT ON COLUMN platform_admin.model_definition.supports_tool_calling IS '是否支持工具调用（Function Calling）';
+COMMENT ON COLUMN platform_admin.model_definition.supports_thinking IS '是否支持深度思考（Reasoning）';
+COMMENT ON COLUMN platform_admin.model_definition.context_window IS '最大上下文窗口大小（Token 数）';
+COMMENT ON COLUMN platform_admin.model_definition.max_output_tokens IS '单次最大输出 Token 上限';
+COMMENT ON COLUMN platform_admin.model_definition.default_params IS '默认推理参数配置（JSONB，如 temperature、top_p）';
+COMMENT ON COLUMN platform_admin.model_definition.input_price_per_1k IS '每千输入 Token 单价';
+COMMENT ON COLUMN platform_admin.model_definition.output_price_per_1k IS '每千输出 Token 单价';
+COMMENT ON COLUMN platform_admin.model_definition.cached_price_per_1k IS '每千缓存命中 Token 单价';
+COMMENT ON COLUMN platform_admin.model_definition.currency IS '计费币种（如 CNY / USD）';
+COMMENT ON COLUMN platform_admin.model_definition.rate_limit_rpm IS '每分钟请求数限流阈值（RPM，0 表示不限）';
+COMMENT ON COLUMN platform_admin.model_definition.rate_limit_tpm IS '每分钟 Token 数限流阈值（TPM，0 表示不限）';
+COMMENT ON COLUMN platform_admin.model_definition.is_default IS '是否为同类型默认模型';
+COMMENT ON COLUMN platform_admin.model_definition.enabled IS '是否启用';
+COMMENT ON COLUMN platform_admin.model_definition.config_revision IS '模型配置修订版本号（每次变更递增）';
+COMMENT ON COLUMN platform_admin.model_definition.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.model_definition.updated_at IS '更新时间';
+
 -- 不可变模型与供应商配置快照表（Wave 1 G3：评测、运行与回退均按 snapshot_id 加载）
 CREATE TABLE IF NOT EXISTS platform_admin.model_config_snapshot (
     id                    UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -103,6 +144,26 @@ CREATE TABLE IF NOT EXISTS platform_admin.model_config_snapshot (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_model_config_snapshot_rev
     ON platform_admin.model_config_snapshot (model_definition_id, config_revision);
+
+COMMENT ON TABLE platform_admin.model_config_snapshot IS '不可变模型与供应商配置快照表';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.model_definition_id IS '关联模型定义 ID';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.config_revision IS '对应模型配置修订版本号';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.provider_id IS '关联模型供应商 ID';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.provider_type IS '供应商协议类型';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.base_url IS '供应商 API 基础地址快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.api_key_enc IS '加密后的供应商 API 密钥快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.model_name IS '底层模型标识名称快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.model_type IS '模型能力类型快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.supports_tool_calling IS '是否支持工具调用快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.supports_thinking IS '是否支持深度思考快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.context_window IS '上下文窗口大小快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.max_output_tokens IS '最大输出 Token 上限快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.timeout_ms IS '调用超时时间快照（毫秒）';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.max_retries IS '失败最大重试次数快照';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.config_digest IS '配置内容 SHA-256 摘要';
+COMMENT ON COLUMN platform_admin.model_config_snapshot.created_at IS '快照创建时间';
 
 -- 不可变候选发布包表（Wave 1 G3：试点唯一生效配置入口，评测/激活/回退共用同一 bundle）
 CREATE TABLE IF NOT EXISTS platform_admin.release_candidate_bundle (
@@ -137,6 +198,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_release_bundle_active_pilot
     ON platform_admin.release_candidate_bundle (tenant_id, pilot_code)
     WHERE status = 'ACTIVE';
 
+COMMENT ON TABLE platform_admin.release_candidate_bundle IS '不可变候选发布包表（试点唯一生效配置入口）';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.pilot_code IS '试点编码';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.bundle_version IS '发布包版本号（同试点单调递增）';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.agent_app_id IS '绑定 Agent 应用 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.agent_app_version_id IS '绑定 Agent 应用版本 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.workflow_definition_id IS '绑定工作流定义 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.workflow_version IS '绑定工作流版本号';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.model_definition_id IS '绑定模型定义 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.model_snapshot_id IS '绑定不可变模型配置快照 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.model_config_revision IS '绑定模型配置修订号';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.prompt_snapshot IS '提示词内容快照';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.action_contract_digest IS '受控动作契约摘要';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.bundle_fingerprint IS '发布包全量指纹（SHA-256）';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.status IS '发布包状态（CANDIDATE / EVAL_PASSED / EVAL_FAILED / ACTIVE / ROLLED_BACK）';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.last_eval_run_id IS '最近一次评测批次 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.eval_pass_rate IS '最近一次评测通过率（0~1）';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.activated_at IS '激活生效时间';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.activated_by IS '激活操作人用户 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.release_candidate_bundle.updated_at IS '更新时间';
+
 -- 首版发布门禁评测记录表（Wave 1 G3：强绑定 bundle_id 与 bundle_fingerprint）
 CREATE TABLE IF NOT EXISTS platform_admin.eval_run (
     id                 UUID             PRIMARY KEY DEFAULT uuidv7(),
@@ -156,6 +241,20 @@ CREATE TABLE IF NOT EXISTS platform_admin.eval_run (
 CREATE INDEX IF NOT EXISTS idx_eval_run_bundle
     ON platform_admin.eval_run (tenant_id, bundle_id, created_at DESC);
 
+COMMENT ON TABLE platform_admin.eval_run IS '发布门禁评测运行记录表';
+COMMENT ON COLUMN platform_admin.eval_run.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.eval_run.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.eval_run.bundle_id IS '关联候选发布包 ID';
+COMMENT ON COLUMN platform_admin.eval_run.bundle_fingerprint IS '评测时绑定的发布包指纹';
+COMMENT ON COLUMN platform_admin.eval_run.total_cases IS '评测用例总数';
+COMMENT ON COLUMN platform_admin.eval_run.passed_cases IS '通过用例数';
+COMMENT ON COLUMN platform_admin.eval_run.pass_rate IS '评测通过率（0~1）';
+COMMENT ON COLUMN platform_admin.eval_run.threshold IS '门禁通过率阈值';
+COMMENT ON COLUMN platform_admin.eval_run.passed IS '是否通过发布门禁';
+COMMENT ON COLUMN platform_admin.eval_run.detail_json IS '逐用例评测明细（JSONB）';
+COMMENT ON COLUMN platform_admin.eval_run.created_by IS '触发人用户 ID';
+COMMENT ON COLUMN platform_admin.eval_run.created_at IS '创建时间';
+
 -- Trace 与外部动作回执事后补记关联表（Wave 1 G3）
 CREATE TABLE IF NOT EXISTS platform_admin.agent_trace_receipt (
     id                  UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -173,6 +272,19 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_trace_receipt (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_trace_receipt_trace
     ON platform_admin.agent_trace_receipt (tenant_id, trace_id);
+
+COMMENT ON TABLE platform_admin.agent_trace_receipt IS '链路 Trace 与外部动作回执事后补记关联表';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.trace_id IS '全链路追踪 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.run_id IS 'Agent 运行批次 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.bundle_id IS '关联生效发布包 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.agent_version_id IS '关联 Agent 应用版本 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.model_snapshot_id IS '关联模型配置快照 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.action_id IS '关联受控外部写动作 ID';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.external_receipt_id IS '外部系统返回的业务回执编号';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.agent_trace_receipt.updated_at IS '更新时间';
 
 -- 幂等补齐已有环境的新增字段（Phase 1 模型治理）
 ALTER TABLE platform_admin.model_provider ADD COLUMN IF NOT EXISTS timeout_ms INT NOT NULL DEFAULT 30000;
@@ -208,6 +320,20 @@ CREATE TABLE IF NOT EXISTS platform_admin.prompt_template (
 CREATE INDEX IF NOT EXISTS idx_prompt_tpl_tenant
     ON platform_admin.prompt_template(tenant_id, updated_at DESC);
 
+COMMENT ON TABLE platform_admin.prompt_template IS 'Prompt 提示词模板主表';
+COMMENT ON COLUMN platform_admin.prompt_template.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.prompt_template.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.prompt_template.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN platform_admin.prompt_template.code IS '模板唯一编码（租户内唯一）';
+COMMENT ON COLUMN platform_admin.prompt_template.name IS '模板名称';
+COMMENT ON COLUMN platform_admin.prompt_template.category IS '模板分类';
+COMMENT ON COLUMN platform_admin.prompt_template.description IS '模板用途描述';
+COMMENT ON COLUMN platform_admin.prompt_template.published_version_id IS '当前已发布的版本 ID';
+COMMENT ON COLUMN platform_admin.prompt_template.status IS '模板状态（ACTIVE / ARCHIVED）';
+COMMENT ON COLUMN platform_admin.prompt_template.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN platform_admin.prompt_template.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.prompt_template.updated_at IS '更新时间';
+
 -- Prompt 不可变版本表
 CREATE TABLE IF NOT EXISTS platform_admin.prompt_version (
     id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -226,6 +352,20 @@ CREATE TABLE IF NOT EXISTS platform_admin.prompt_version (
 
 CREATE INDEX IF NOT EXISTS idx_prompt_ver_tpl
     ON platform_admin.prompt_version(template_id, version_no DESC);
+
+COMMENT ON TABLE platform_admin.prompt_version IS 'Prompt 不可变版本快照表';
+COMMENT ON COLUMN platform_admin.prompt_version.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.prompt_version.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.prompt_version.template_id IS '所属 Prompt 模板 ID';
+COMMENT ON COLUMN platform_admin.prompt_version.version_no IS '递增版本号';
+COMMENT ON COLUMN platform_admin.prompt_version.system_prompt IS '系统提示词（System Prompt）正文';
+COMMENT ON COLUMN platform_admin.prompt_version.user_prompt_template IS '用户提示词模板正文';
+COMMENT ON COLUMN platform_admin.prompt_version.variables_schema IS '模板变量定义（JSONB 数组）';
+COMMENT ON COLUMN platform_admin.prompt_version.model_params IS '推荐模型推理参数（JSONB）';
+COMMENT ON COLUMN platform_admin.prompt_version.change_log IS '版本变更说明';
+COMMENT ON COLUMN platform_admin.prompt_version.published_at IS '版本发布时间';
+COMMENT ON COLUMN platform_admin.prompt_version.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN platform_admin.prompt_version.created_at IS '创建时间';
 
 -- 企业级 Agent 应用主表
 CREATE TABLE IF NOT EXISTS platform_admin.agent_app (
@@ -248,6 +388,22 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_app (
 
 CREATE INDEX IF NOT EXISTS idx_agent_app_tenant
     ON platform_admin.agent_app(tenant_id, updated_at DESC);
+
+COMMENT ON TABLE platform_admin.agent_app IS '企业级 Agent 应用主表';
+COMMENT ON COLUMN platform_admin.agent_app.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.agent_app.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.agent_app.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN platform_admin.agent_app.app_code IS '应用唯一编码（租户内唯一）';
+COMMENT ON COLUMN platform_admin.agent_app.name IS '应用名称';
+COMMENT ON COLUMN platform_admin.agent_app.icon IS '应用图标标识';
+COMMENT ON COLUMN platform_admin.agent_app.description IS '应用功能描述';
+COMMENT ON COLUMN platform_admin.agent_app.mode IS '编排运行模式（REACT / GRAPH / MULTI_AGENT）';
+COMMENT ON COLUMN platform_admin.agent_app.visibility IS '可见性范围（PRIVATE / ORG / TENANT）';
+COMMENT ON COLUMN platform_admin.agent_app.published_version_id IS '当前线上已发布版本 ID';
+COMMENT ON COLUMN platform_admin.agent_app.status IS '应用状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN platform_admin.agent_app.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN platform_admin.agent_app.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.agent_app.updated_at IS '更新时间';
 
 -- Agent 应用版本快照表（草稿可编辑，已发布版本不可变）
 CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
@@ -277,6 +433,29 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
 CREATE INDEX IF NOT EXISTS idx_agent_app_ver_app
     ON platform_admin.agent_app_version(app_id, is_draft DESC, version_no DESC);
 
+COMMENT ON TABLE platform_admin.agent_app_version IS 'Agent 应用版本快照表（草稿可编辑，已发布版本不可变）';
+COMMENT ON COLUMN platform_admin.agent_app_version.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.agent_app_version.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version.app_id IS '所属 Agent 应用 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version.version_no IS '版本号（草稿为 0，正式发布从 1 递增）';
+COMMENT ON COLUMN platform_admin.agent_app_version.is_draft IS '是否为草稿版本';
+COMMENT ON COLUMN platform_admin.agent_app_version.model_definition_id IS '绑定模型定义 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version.prompt_version_id IS '绑定 Prompt 版本 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version.system_prompt_override IS '自定义覆写系统提示词';
+COMMENT ON COLUMN platform_admin.agent_app_version.tool_ids IS '绑定工具标识列表（历史冗余 JSONB，以资产关联表为准）';
+COMMENT ON COLUMN platform_admin.agent_app_version.mcp_server_ids IS '绑定 MCP 服务标识列表（历史冗余 JSONB，以资产关联表为准）';
+COMMENT ON COLUMN platform_admin.agent_app_version.skill_names IS '绑定技能名称列表（历史冗余 JSONB，以资产关联表为准）';
+COMMENT ON COLUMN platform_admin.agent_app_version.kb_ids IS '绑定知识库 ID 列表（历史冗余 JSONB，以资产关联表为准）';
+COMMENT ON COLUMN platform_admin.agent_app_version.memory_config IS '对话记忆与摘要策略配置（JSONB）';
+COMMENT ON COLUMN platform_admin.agent_app_version.guardrail_config IS '安全护栏与联网搜索等策略配置（JSONB）';
+COMMENT ON COLUMN platform_admin.agent_app_version.graph_dsl IS '图编排或多智能体编排 DSL 定义（JSONB）';
+COMMENT ON COLUMN platform_admin.agent_app_version.opening_statement IS '对话开场白文案';
+COMMENT ON COLUMN platform_admin.agent_app_version.suggested_questions IS '推荐引导问题列表（JSONB 数组）';
+COMMENT ON COLUMN platform_admin.agent_app_version.published_at IS '版本发布时间';
+COMMENT ON COLUMN platform_admin.agent_app_version.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.agent_app_version.updated_at IS '更新时间';
+
 -- Agent 应用历史重复正式版本重编号审计映射表（DEP-01：保留旧号到新号映射便于追溯）
 CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_renumber_log (
     id             UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -287,6 +466,14 @@ CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_renumber_log (
     migrated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uk_agent_app_ver_renumber_ver UNIQUE (version_id)
 );
+
+COMMENT ON TABLE platform_admin.agent_app_version_renumber_log IS 'Agent 应用历史重复正式版本重编号审计映射表';
+COMMENT ON COLUMN platform_admin.agent_app_version_renumber_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.agent_app_version_renumber_log.app_id IS '所属 Agent 应用 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version_renumber_log.version_id IS '被重编号的 Agent 应用版本 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version_renumber_log.old_version_no IS '重编号前的旧版本号';
+COMMENT ON COLUMN platform_admin.agent_app_version_renumber_log.new_version_no IS '重编号后的新版本号';
+COMMENT ON COLUMN platform_admin.agent_app_version_renumber_log.migrated_at IS '重编号迁移时间';
 
 -- 幂等清理历史重复正式版本号（优先保留已发布指针或最新记录，主键 id 不变确保发布指针与资产关联无损）
 DO $$
@@ -364,6 +551,16 @@ CREATE INDEX IF NOT EXISTS idx_agent_app_ver_asset_ver
     ON platform_admin.agent_app_version_asset(version_id, asset_type, sort_order);
 CREATE INDEX IF NOT EXISTS idx_agent_app_ver_asset_lookup
     ON platform_admin.agent_app_version_asset(tenant_id, asset_type, asset_id);
+
+COMMENT ON TABLE platform_admin.agent_app_version_asset IS 'Agent 应用版本多对多资产绑定表（3NF）';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.app_id IS '所属 Agent 应用 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.version_id IS '所属 Agent 应用版本 ID';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.asset_type IS '绑定资产类型（KB / TOOL / MCP / SKILL）';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.asset_id IS '绑定资产唯一标识';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.sort_order IS '排序序号（升序）';
+COMMENT ON COLUMN platform_admin.agent_app_version_asset.created_at IS '创建时间';
 
 -- 幂等回填历史 agent_app_version JSONB 数组中的多对多资产绑定至关联表
 DO $$
@@ -446,6 +643,15 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_role_asset_grant_lookup
     ON platform_admin.role_asset_grant(tenant_id, asset_type, asset_id);
 
+COMMENT ON TABLE platform_admin.role_asset_grant IS '角色与 AI 资产白名单授权关联表';
+COMMENT ON COLUMN platform_admin.role_asset_grant.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.role_asset_grant.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.role_asset_grant.role_code IS '角色编码';
+COMMENT ON COLUMN platform_admin.role_asset_grant.asset_type IS '资产类型（AGENT / TOOL / MCP / KB / SKILL）';
+COMMENT ON COLUMN platform_admin.role_asset_grant.asset_id IS '被授权资产唯一标识';
+COMMENT ON COLUMN platform_admin.role_asset_grant.created_by IS '授权操作人用户 ID';
+COMMENT ON COLUMN platform_admin.role_asset_grant.created_at IS '授权创建时间';
+
 -- AI Token 配额规则表（支持租户默认 / 组织 / 角色 / 个人 / 工作流组织池多级配额）
 CREATE TABLE IF NOT EXISTS platform_admin.ai_token_quota_policy (
     id                  UUID           PRIMARY KEY DEFAULT uuidv7(),
@@ -468,6 +674,23 @@ CREATE TABLE IF NOT EXISTS platform_admin.ai_token_quota_policy (
 
 CREATE INDEX IF NOT EXISTS idx_ai_quota_policy_lookup
     ON platform_admin.ai_token_quota_policy(tenant_id, status, scope_type);
+
+COMMENT ON TABLE platform_admin.ai_token_quota_policy IS 'AI Token 多级配额与超限控制规则表';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.scope_type IS '配额生效范围类型（TENANT / ORG / ROLE / USER / WORKFLOW_ORG）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.target_id IS '配额目标对象 ID';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.target_name IS '配额目标对象名称快照';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.daily_token_limit IS '每日 Token 上限（-1 表示不限制）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.monthly_token_limit IS '每月 Token 上限（-1 表示不限制）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.monthly_cost_limit IS '每月估算费用上限（-1 表示不限制）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.exceed_action IS '超限处置策略（BLOCK / WARN）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.warn_threshold_pct IS '预警百分比阈值（如 80 表示 80%）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.status IS '规则状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.remark IS '备注说明';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.created_at IS '创建时间';
+COMMENT ON COLUMN platform_admin.ai_token_quota_policy.updated_at IS '更新时间';
 
 -- AI Token 周期用量汇总账本（日/月原子累加，支撑看板排行与缓存冷启动恢复）
 CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_ledger (
@@ -492,6 +715,24 @@ CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_ledger (
 
 CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_period
     ON platform_admin.ai_token_usage_ledger(tenant_id, usage_scene, period_type, period_key);
+
+COMMENT ON TABLE platform_admin.ai_token_usage_ledger IS 'AI Token 日/月周期用量汇总账本表';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.usage_scene IS '使用场景（CHAT / WORKFLOW / EVAL 等）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.owner_type IS '归属主体类型（USER / ORG / TENANT）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.owner_id IS '归属主体 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.owner_name IS '归属主体名称快照';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.period_type IS '统计周期类型（DAY / MONTH）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.period_key IS '统计周期标识（如 YYYY-MM-DD 或 YYYY-MM）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.prompt_tokens IS '累计输入 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.completion_tokens IS '累计输出 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.cached_tokens IS '累计缓存命中 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.total_tokens IS '累计总 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.estimated_cost IS '累计估算费用';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.request_count IS '累计调用次数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.warned IS '当前周期是否已触发过超阈值预警';
+COMMENT ON COLUMN platform_admin.ai_token_usage_ledger.updated_at IS '最后更新时间';
 
 -- AI Token 逐笔消耗明细流水表（支撑按人、按成本组织、按流程、按模型多维统计）
 CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_log (
@@ -531,6 +772,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_ai_token_usage_log_run_id
     ON platform_admin.ai_token_usage_log(tenant_id, run_id)
     WHERE run_id IS NOT NULL AND run_id <> '';
 
+COMMENT ON TABLE platform_admin.ai_token_usage_log IS 'AI Token 逐笔消耗明细流水表';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.tenant_id IS '租户 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.usage_scene IS '使用场景（CHAT / WORKFLOW / EVAL 等）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.cost_org_id IS '成本归属组织机构 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.cost_org_name IS '成本归属组织机构名称快照';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.user_id IS '触发用户 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.username IS '触发用户名快照';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.biz_type IS '关联业务类型（如 AGENT_APP / WORKFLOW）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.biz_id IS '关联业务对象 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.biz_name IS '关联业务对象名称快照';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.run_id IS '关联运行批次 ID（防重幂等键）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.trace_id IS '全链路追踪 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.model_definition_id IS '关联模型定义 ID';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.model_name IS '调用模型名称快照';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.provider_type IS '供应商协议类型快照';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.prompt_tokens IS '本次输入 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.completion_tokens IS '本次输出 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.cached_tokens IS '本次缓存命中 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.total_tokens IS '本次总 Token 数';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.estimated_cost IS '本次估算费用';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.latency_ms IS '模型调用耗时（毫秒）';
+COMMENT ON COLUMN platform_admin.ai_token_usage_log.created_at IS '记录创建时间';
+
 -- =====================================================================
 -- 2. system_admin（用户、角色、菜单按钮权限、技能授权、组织机构）
 -- =====================================================================
@@ -547,6 +812,18 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_user (
     updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+COMMENT ON TABLE system_admin.sys_user IS '系统用户基础信息表';
+COMMENT ON COLUMN system_admin.sys_user.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_user.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_user.username IS '登录用户名（全局唯一）';
+COMMENT ON COLUMN system_admin.sys_user.password_hash IS '密码摘要（PBKDF2WithHmacSHA256）';
+COMMENT ON COLUMN system_admin.sys_user.nickname IS '用户显示昵称';
+COMMENT ON COLUMN system_admin.sys_user.email IS '电子邮箱';
+COMMENT ON COLUMN system_admin.sys_user.status IS '账号状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN system_admin.sys_user.last_active_org_id IS '上次激活的组织机构 ID（重登优先恢复）';
+COMMENT ON COLUMN system_admin.sys_user.created_at IS '创建时间';
+COMMENT ON COLUMN system_admin.sys_user.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS system_admin.sys_role (
     id          UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -558,6 +835,17 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role (
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+COMMENT ON TABLE system_admin.sys_role IS '系统角色与数据权限范围定义表';
+COMMENT ON COLUMN system_admin.sys_role.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_role.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_role.role_code IS '角色唯一编码';
+COMMENT ON COLUMN system_admin.sys_role.role_name IS '角色名称';
+COMMENT ON COLUMN system_admin.sys_role.description IS '角色描述';
+COMMENT ON COLUMN system_admin.sys_role.is_admin IS '是否为系统管理员角色';
+COMMENT ON COLUMN system_admin.sys_role.data_scope IS '数据权限范围（ALL / CUSTOM / ORG_AND_CHILD / ORG / SELF）';
+COMMENT ON COLUMN system_admin.sys_role.created_at IS '创建时间';
+COMMENT ON COLUMN system_admin.sys_role.updated_at IS '更新时间';
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_permission (
     id          UUID          PRIMARY KEY DEFAULT uuidv7(),
@@ -582,6 +870,23 @@ ALTER TABLE system_admin.sys_permission
     ADD COLUMN IF NOT EXISTS link_url    VARCHAR(1024) NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS i18n_labels JSONB         NOT NULL DEFAULT '{}'::jsonb;
 
+COMMENT ON TABLE system_admin.sys_permission IS '系统目录、菜单与按钮权限资源表';
+COMMENT ON COLUMN system_admin.sys_permission.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_permission.perm_code IS '权限唯一标识编码';
+COMMENT ON COLUMN system_admin.sys_permission.perm_name IS '权限或菜单默认显示名称';
+COMMENT ON COLUMN system_admin.sys_permission.perm_type IS '权限节点类型（DIR / MENU / BUTTON）';
+COMMENT ON COLUMN system_admin.sys_permission.parent_code IS '父级权限编码（根节点为空串）';
+COMMENT ON COLUMN system_admin.sys_permission.route_path IS '前端路由路径';
+COMMENT ON COLUMN system_admin.sys_permission.component IS '前端视图组件标识';
+COMMENT ON COLUMN system_admin.sys_permission.link_type IS '链接打开方式（INTERNAL / IFRAME / EXTERNAL）';
+COMMENT ON COLUMN system_admin.sys_permission.link_url IS '外链或内嵌 IFRAME 目标地址';
+COMMENT ON COLUMN system_admin.sys_permission.i18n_labels IS '多语言显示名称映射（JSONB，如 {"en-US":"..."}）';
+COMMENT ON COLUMN system_admin.sys_permission.icon IS '菜单图标名称';
+COMMENT ON COLUMN system_admin.sys_permission.visible IS '是否在侧边栏菜单可见';
+COMMENT ON COLUMN system_admin.sys_permission.status IS '权限状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN system_admin.sys_permission.sort_order IS '排序序号（升序）';
+COMMENT ON COLUMN system_admin.sys_permission.created_at IS '创建时间';
+
 CREATE TABLE IF NOT EXISTS system_admin.sys_user_assignment (
     id             UUID        PRIMARY KEY DEFAULT uuidv7(),
     tenant_id      VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -601,6 +906,18 @@ CREATE INDEX IF NOT EXISTS idx_sys_assignment_user_org
 CREATE INDEX IF NOT EXISTS idx_sys_assignment_org
     ON system_admin.sys_user_assignment(tenant_id, org_id);
 
+COMMENT ON TABLE system_admin.sys_user_assignment IS '用户-组织-角色任职关联表（支持多组织兼职）';
+COMMENT ON COLUMN system_admin.sys_user_assignment.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_user_assignment.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_user_assignment.user_id IS '用户 ID';
+COMMENT ON COLUMN system_admin.sys_user_assignment.org_id IS '任职组织机构 ID';
+COMMENT ON COLUMN system_admin.sys_user_assignment.role_code IS '任职角色编码';
+COMMENT ON COLUMN system_admin.sys_user_assignment.position_title IS '岗位或职务头衔';
+COMMENT ON COLUMN system_admin.sys_user_assignment.is_primary IS '是否为主任职组织';
+COMMENT ON COLUMN system_admin.sys_user_assignment.status IS '任职状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN system_admin.sys_user_assignment.created_at IS '创建时间';
+COMMENT ON COLUMN system_admin.sys_user_assignment.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_org_scope (
     id         UUID        PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -613,6 +930,13 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role_org_scope (
 CREATE INDEX IF NOT EXISTS idx_sys_role_org_scope_role
     ON system_admin.sys_role_org_scope(tenant_id, role_code);
 
+COMMENT ON TABLE system_admin.sys_role_org_scope IS '角色自定义数据权限组织范围关联表';
+COMMENT ON COLUMN system_admin.sys_role_org_scope.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_role_org_scope.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_role_org_scope.role_code IS '角色编码';
+COMMENT ON COLUMN system_admin.sys_role_org_scope.org_id IS '授权可见的组织机构 ID';
+COMMENT ON COLUMN system_admin.sys_role_org_scope.created_at IS '创建时间';
+
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
     id         UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -624,6 +948,13 @@ CREATE TABLE IF NOT EXISTS system_admin.sys_role_permission (
 
 CREATE INDEX IF NOT EXISTS idx_sys_role_perm_role
     ON system_admin.sys_role_permission(tenant_id, role_code);
+
+COMMENT ON TABLE system_admin.sys_role_permission IS '角色与菜单按钮权限关联表';
+COMMENT ON COLUMN system_admin.sys_role_permission.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_role_permission.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_role_permission.role_code IS '角色编码';
+COMMENT ON COLUMN system_admin.sys_role_permission.perm_code IS '授权权限标识编码';
+COMMENT ON COLUMN system_admin.sys_role_permission.created_at IS '创建时间';
 
 CREATE TABLE IF NOT EXISTS system_admin.sys_role_skill_grant (
     id         UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -667,6 +998,14 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_sys_role_skill_grant_role
     ON system_admin.sys_role_skill_grant(tenant_id, role_code);
 
+COMMENT ON TABLE system_admin.sys_role_skill_grant IS '角色与 AI 技能授权关联表';
+COMMENT ON COLUMN system_admin.sys_role_skill_grant.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_role_skill_grant.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_role_skill_grant.role_code IS '角色编码';
+COMMENT ON COLUMN system_admin.sys_role_skill_grant.skill_name IS '被授权技能名称';
+COMMENT ON COLUMN system_admin.sys_role_skill_grant.created_by IS '授权操作人用户 ID';
+COMMENT ON COLUMN system_admin.sys_role_skill_grant.created_at IS '授权创建时间';
+
 CREATE TABLE IF NOT EXISTS system_admin.sys_org (
     id         UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -690,6 +1029,22 @@ CREATE INDEX IF NOT EXISTS idx_sys_org_sort
     ON system_admin.sys_org(tenant_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_sys_org_leader
     ON system_admin.sys_org(tenant_id, leader_id);
+
+COMMENT ON TABLE system_admin.sys_org IS '组织机构树表';
+COMMENT ON COLUMN system_admin.sys_org.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_org.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_org.org_code IS '组织机构唯一编码';
+COMMENT ON COLUMN system_admin.sys_org.org_name IS '组织机构名称';
+COMMENT ON COLUMN system_admin.sys_org.parent_id IS '上级组织机构 ID（根节点为空）';
+COMMENT ON COLUMN system_admin.sys_org.parent_ids IS '祖先路径 ID 列表（逗号分隔，根节点为空串）';
+COMMENT ON COLUMN system_admin.sys_org.leader_id IS '组织负责人用户 ID';
+COMMENT ON COLUMN system_admin.sys_org.phone IS '联系电话';
+COMMENT ON COLUMN system_admin.sys_org.email IS '联系邮箱';
+COMMENT ON COLUMN system_admin.sys_org.sort_order IS '排序序号（升序）';
+COMMENT ON COLUMN system_admin.sys_org.status IS '组织状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN system_admin.sys_org.remark IS '备注说明';
+COMMENT ON COLUMN system_admin.sys_org.created_at IS '创建时间';
+COMMENT ON COLUMN system_admin.sys_org.updated_at IS '更新时间';
 
 -- =====================================================================
 -- 3. agent_runtime（会话、消息、检查点、长期记忆）
@@ -720,6 +1075,23 @@ CREATE INDEX IF NOT EXISTS idx_chat_session_org
 ALTER TABLE agent_runtime.chat_session ADD COLUMN IF NOT EXISTS agent_app_id UUID;
 ALTER TABLE agent_runtime.chat_session ADD COLUMN IF NOT EXISTS agent_version_id UUID;
 
+COMMENT ON TABLE agent_runtime.chat_session IS '对话会话主表';
+COMMENT ON COLUMN agent_runtime.chat_session.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN agent_runtime.chat_session.tenant_id IS '租户 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.user_id IS '所属用户 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.title IS '会话标题';
+COMMENT ON COLUMN agent_runtime.chat_session.agent_app_id IS '关联 Agent 应用 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.agent_version_id IS '关联 Agent 应用版本 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.model_definition_id IS '当前选用模型定义 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.web_search_enabled IS '是否开启联网搜索';
+COMMENT ON COLUMN agent_runtime.chat_session.rolling_summary IS '会话历史滚动摘要内容';
+COMMENT ON COLUMN agent_runtime.chat_session.summary_until_msg_id IS '滚动摘要覆盖的最后一条消息 ID';
+COMMENT ON COLUMN agent_runtime.chat_session.is_pinned IS '是否置顶会话';
+COMMENT ON COLUMN agent_runtime.chat_session.pinned_at IS '置顶操作时间';
+COMMENT ON COLUMN agent_runtime.chat_session.created_at IS '创建时间';
+COMMENT ON COLUMN agent_runtime.chat_session.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS agent_runtime.chat_message (
     id                UUID        PRIMARY KEY DEFAULT uuidv7(),
     session_id        UUID        NOT NULL,
@@ -742,6 +1114,21 @@ CREATE INDEX IF NOT EXISTS idx_chat_message_session
 ALTER TABLE agent_runtime.chat_message ADD COLUMN IF NOT EXISTS prompt_tokens BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE agent_runtime.chat_message ADD COLUMN IF NOT EXISTS completion_tokens BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE agent_runtime.chat_message ADD COLUMN IF NOT EXISTS cached_tokens BIGINT NOT NULL DEFAULT 0;
+
+COMMENT ON TABLE agent_runtime.chat_message IS '对话消息明细表';
+COMMENT ON COLUMN agent_runtime.chat_message.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN agent_runtime.chat_message.session_id IS '所属会话 ID';
+COMMENT ON COLUMN agent_runtime.chat_message.role IS '消息角色（USER / ASSISTANT / TOOL / SYSTEM）';
+COMMENT ON COLUMN agent_runtime.chat_message.content IS '消息正文内容';
+COMMENT ON COLUMN agent_runtime.chat_message.thinking_content IS '模型深度思考过程内容';
+COMMENT ON COLUMN agent_runtime.chat_message.thought_steps IS '工具调用与推理轨迹步骤（JSONB 数组）';
+COMMENT ON COLUMN agent_runtime.chat_message.citations IS '知识库与联网引用来源列表（JSONB 数组）';
+COMMENT ON COLUMN agent_runtime.chat_message.attachments IS '消息附件元数据列表（JSONB 数组）';
+COMMENT ON COLUMN agent_runtime.chat_message.prompt_tokens IS '输入 Token 消耗数';
+COMMENT ON COLUMN agent_runtime.chat_message.completion_tokens IS '输出 Token 消耗数';
+COMMENT ON COLUMN agent_runtime.chat_message.cached_tokens IS '缓存命中 Token 数';
+COMMENT ON COLUMN agent_runtime.chat_message.status IS '消息生成状态（STREAMING / DONE / CANCELLED / ERROR）';
+COMMENT ON COLUMN agent_runtime.chat_message.created_at IS '消息创建时间';
 
 -- 幂等回填历史 chat_message.token_usage JSONB 中的 Token 数值至标准 BIGINT 列
 DO $$
@@ -782,6 +1169,20 @@ CREATE INDEX IF NOT EXISTS idx_agent_run_session_status
 CREATE INDEX IF NOT EXISTS idx_agent_run_status_hb
     ON agent_runtime.agent_run(status, heartbeat_at);
 
+COMMENT ON TABLE agent_runtime.agent_run IS 'Agent 对话运行实例与分布式心跳表';
+COMMENT ON COLUMN agent_runtime.agent_run.run_id IS '运行批次主键 ID';
+COMMENT ON COLUMN agent_runtime.agent_run.tenant_id IS '租户 ID';
+COMMENT ON COLUMN agent_runtime.agent_run.user_id IS '发起用户 ID';
+COMMENT ON COLUMN agent_runtime.agent_run.session_id IS '所属对话会话 ID';
+COMMENT ON COLUMN agent_runtime.agent_run.user_msg_id IS '关联用户提问消息 ID';
+COMMENT ON COLUMN agent_runtime.agent_run.assistant_msg_id IS '关联助手回复消息 ID';
+COMMENT ON COLUMN agent_runtime.agent_run.node_id IS '当前执行实例节点标识';
+COMMENT ON COLUMN agent_runtime.agent_run.status IS '运行状态（RUNNING / WAITING_APPROVAL / DONE / CANCELLED / ERROR）';
+COMMENT ON COLUMN agent_runtime.agent_run.error_message IS '失败异常信息';
+COMMENT ON COLUMN agent_runtime.agent_run.heartbeat_at IS '最近一次运行心跳时间';
+COMMENT ON COLUMN agent_runtime.agent_run.started_at IS '运行开始时间';
+COMMENT ON COLUMN agent_runtime.agent_run.finished_at IS '运行结束时间';
+
 CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
     thread_id            VARCHAR(128) NOT NULL,
     checkpoint_id        VARCHAR(128) NOT NULL,
@@ -792,6 +1193,15 @@ CREATE TABLE IF NOT EXISTS agent_runtime.graph_checkpoint (
     created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     PRIMARY KEY (thread_id, checkpoint_id)
 );
+
+COMMENT ON TABLE agent_runtime.graph_checkpoint IS '图编排运行时检查点状态快照表';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.thread_id IS '执行线程或会话标识';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.checkpoint_id IS '检查点唯一标识';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.parent_checkpoint_id IS '上游父检查点标识';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.node_name IS '生成该检查点的图节点名称';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.state_payload IS '图状态数据快照（JSONB）';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.metadata IS '检查点扩展元数据（JSONB）';
+COMMENT ON COLUMN agent_runtime.graph_checkpoint.created_at IS '创建时间';
 
 CREATE TABLE IF NOT EXISTS agent_runtime.tool_execution_record (
     id                UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -819,6 +1229,24 @@ CREATE INDEX IF NOT EXISTS idx_tool_exec_run_status
 CREATE INDEX IF NOT EXISTS idx_tool_exec_user_pending
     ON agent_runtime.tool_execution_record(tenant_id, user_id, status, created_at DESC);
 
+COMMENT ON TABLE agent_runtime.tool_execution_record IS 'Agent 工具调用幂等与人工审批记录表';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.tenant_id IS '租户 ID';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.idempotency_key IS '工具调用幂等防重键（租户内唯一）';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.run_id IS '所属 Agent 运行批次 ID';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.session_id IS '所属对话会话 ID';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.user_id IS '触发用户 ID';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.endpoint_code IS '目标集成接口或工具编码';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.http_method IS '目标调用 HTTP 方法';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.params_json IS '工具调用入参（JSONB）';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.status IS '执行状态（PENDING_APPROVAL / APPROVED / REJECTED / RUNNING / SUCCEEDED / FAILED）';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.result_payload IS '工具返回结果载荷';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.approved_by IS '审批人用户 ID';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.approved_at IS '审批处理时间';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.reject_reason IS '审批拒绝原因';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.created_at IS '创建时间';
+COMMENT ON COLUMN agent_runtime.tool_execution_record.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS agent_runtime.long_term_memory (
     id                UUID        PRIMARY KEY DEFAULT uuidv7(),
     tenant_id         VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -840,6 +1268,24 @@ CREATE TABLE IF NOT EXISTS agent_runtime.long_term_memory (
 
 CREATE INDEX IF NOT EXISTS idx_ltm_user_status
     ON agent_runtime.long_term_memory(tenant_id, user_id, status);
+
+COMMENT ON TABLE agent_runtime.long_term_memory IS 'Agent 长期记忆存储表（支持向量语义召回）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.tenant_id IS '租户 ID';
+COMMENT ON COLUMN agent_runtime.long_term_memory.user_id IS '记忆归属用户 ID';
+COMMENT ON COLUMN agent_runtime.long_term_memory.agent_id IS '关联 Agent 标识';
+COMMENT ON COLUMN agent_runtime.long_term_memory.scope IS '记忆作用域（USER / WORKSPACE / SESSION）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.category IS '记忆类别（PROFILE / FACT / EPISODIC）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.content IS '记忆正文内容';
+COMMENT ON COLUMN agent_runtime.long_term_memory.embedding IS '记忆内容语义向量';
+COMMENT ON COLUMN agent_runtime.long_term_memory.importance IS '记忆重要度评分（0~1）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.source_session_id IS '提取来源会话 ID';
+COMMENT ON COLUMN agent_runtime.long_term_memory.access_count IS '累计命中访问次数';
+COMMENT ON COLUMN agent_runtime.long_term_memory.last_accessed_at IS '最近一次召回访问时间';
+COMMENT ON COLUMN agent_runtime.long_term_memory.expires_at IS '记忆过期时间（为空表示永不过期）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.status IS '记忆状态（ACTIVE / ARCHIVED / DELETED）';
+COMMENT ON COLUMN agent_runtime.long_term_memory.created_at IS '创建时间';
+COMMENT ON COLUMN agent_runtime.long_term_memory.updated_at IS '更新时间';
 
 -- =====================================================================
 -- 4. retrieval（知识库、文档文件、混合检索文档分块）
@@ -874,6 +1320,26 @@ ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS visibility_scope V
 ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS ingestion_config JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE retrieval.knowledge_base ADD COLUMN IF NOT EXISTS retrieval_config JSONB NOT NULL DEFAULT '{}'::jsonb;
 
+COMMENT ON TABLE retrieval.knowledge_base IS '企业知识库配置主表';
+COMMENT ON COLUMN retrieval.knowledge_base.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.knowledge_base.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.knowledge_base.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN retrieval.knowledge_base.user_id IS '创建人或归属用户 ID';
+COMMENT ON COLUMN retrieval.knowledge_base.name IS '知识库名称';
+COMMENT ON COLUMN retrieval.knowledge_base.description IS '知识库简介与用途说明';
+COMMENT ON COLUMN retrieval.knowledge_base.embedding_model_id IS '绑定向量化（Embedding）模型 ID';
+COMMENT ON COLUMN retrieval.knowledge_base.rerank_model_id IS '绑定重排（Rerank）模型 ID';
+COMMENT ON COLUMN retrieval.knowledge_base.embedding_dim IS '向量维度（如 768 / 1024 / 1536）';
+COMMENT ON COLUMN retrieval.knowledge_base.visibility_scope IS '可见性范围（PRIVATE / ORG / TENANT）';
+COMMENT ON COLUMN retrieval.knowledge_base.chunk_strategy IS '文档分块策略（RECURSIVE / MARKDOWN / PARAGRAPH / FIXED / PARENT_CHILD）';
+COMMENT ON COLUMN retrieval.knowledge_base.chunk_delimiter IS '自定义分段分隔符';
+COMMENT ON COLUMN retrieval.knowledge_base.chunk_size IS '单分块目标字符长度';
+COMMENT ON COLUMN retrieval.knowledge_base.chunk_overlap IS '相邻分块重叠字符长度';
+COMMENT ON COLUMN retrieval.knowledge_base.ingestion_config IS '文档解析与入库增强配置（JSONB）';
+COMMENT ON COLUMN retrieval.knowledge_base.retrieval_config IS '混合检索、重排与过滤阈值配置（JSONB）';
+COMMENT ON COLUMN retrieval.knowledge_base.created_at IS '创建时间';
+COMMENT ON COLUMN retrieval.knowledge_base.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS retrieval.document_file (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -905,6 +1371,25 @@ CREATE INDEX IF NOT EXISTS idx_doc_file_kb
     ON retrieval.document_file(kb_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_doc_file_session
     ON retrieval.document_file(session_id, created_at DESC);
+
+COMMENT ON TABLE retrieval.document_file IS '知识库与对话临时附件文档元数据表';
+COMMENT ON COLUMN retrieval.document_file.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.document_file.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.document_file.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN retrieval.document_file.user_id IS '上传人用户 ID';
+COMMENT ON COLUMN retrieval.document_file.kb_id IS '所属知识库 ID（临时对话附件为空）';
+COMMENT ON COLUMN retrieval.document_file.session_id IS '临时对话附件关联会话 ID（知识库文档为空）';
+COMMENT ON COLUMN retrieval.document_file.file_name IS '原始文件名称';
+COMMENT ON COLUMN retrieval.document_file.file_type IS '文件类型或扩展名';
+COMMENT ON COLUMN retrieval.document_file.file_size IS '文件大小（字节）';
+COMMENT ON COLUMN retrieval.document_file.file_object_id IS '关联统一文件服务对象 ID';
+COMMENT ON COLUMN retrieval.document_file.storage_path IS '文件存储路径';
+COMMENT ON COLUMN retrieval.document_file.content_hash IS '文件内容摘要（用于去重校验）';
+COMMENT ON COLUMN retrieval.document_file.parse_status IS '解析入库状态（PENDING / PARSING / READY / FAILED）';
+COMMENT ON COLUMN retrieval.document_file.chunk_count IS '已切分生成的分块总数';
+COMMENT ON COLUMN retrieval.document_file.error_message IS '解析失败原因说明';
+COMMENT ON COLUMN retrieval.document_file.created_at IS '创建时间';
+COMMENT ON COLUMN retrieval.document_file.updated_at IS '更新时间';
 
 CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
     id              UUID        PRIMARY KEY DEFAULT uuidv7(),
@@ -961,6 +1446,25 @@ UPDATE retrieval.document_chunk
 SET embedding_dim = vector_dims(embedding)
 WHERE embedding IS NOT NULL AND embedding_dim IS NULL;
 
+COMMENT ON TABLE retrieval.document_chunk IS '文档分块与混合检索索引表（支持向量、全文与三元组检索）';
+COMMENT ON COLUMN retrieval.document_chunk.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.document_chunk.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.document_chunk.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN retrieval.document_chunk.kb_id IS '所属知识库 ID';
+COMMENT ON COLUMN retrieval.document_chunk.doc_id IS '所属文档文件 ID';
+COMMENT ON COLUMN retrieval.document_chunk.session_id IS '关联临时对话会话 ID';
+COMMENT ON COLUMN retrieval.document_chunk.parent_chunk_id IS '父分块 ID（父子分块模式下子块指向父块）';
+COMMENT ON COLUMN retrieval.document_chunk.chunk_type IS '分块类型（STANDARD / PARENT / CHILD）';
+COMMENT ON COLUMN retrieval.document_chunk.chunk_index IS '文档内顺序分块编号';
+COMMENT ON COLUMN retrieval.document_chunk.content IS '分块原文展示内容';
+COMMENT ON COLUMN retrieval.document_chunk.index_content IS '用于向量化与全文检索的增强索引文本';
+COMMENT ON COLUMN retrieval.document_chunk.metadata IS '分块元数据（JSONB，如页码、标题层级等）';
+COMMENT ON COLUMN retrieval.document_chunk.embedding IS '分块语义向量';
+COMMENT ON COLUMN retrieval.document_chunk.embedding_dim IS '语义向量维度';
+COMMENT ON COLUMN retrieval.document_chunk.token_count IS '分块估算 Token 数';
+COMMENT ON COLUMN retrieval.document_chunk.content_tsv IS '全文检索词向量（TSVECTOR）';
+COMMENT ON COLUMN retrieval.document_chunk.created_at IS '创建时间';
+
 -- 4.1 RAG 检索评测集、Query 标注、实验运行批次与 Top-20 候选归因明细（无物理外键）
 CREATE TABLE IF NOT EXISTS retrieval.rag_eval_dataset (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -979,6 +1483,19 @@ CREATE TABLE IF NOT EXISTS retrieval.rag_eval_dataset (
 CREATE INDEX IF NOT EXISTS idx_rag_eval_dataset_tenant_kb
     ON retrieval.rag_eval_dataset (tenant_id, kb_id, updated_at DESC);
 
+COMMENT ON TABLE retrieval.rag_eval_dataset IS 'RAG 检索评测数据集主表';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.user_id IS '创建人用户 ID';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.kb_id IS '关联目标知识库 ID';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.name IS '评测集名称';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.description IS '评测集描述说明';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.query_count IS '评测集包含的 Query 总数';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.ood_count IS '其中域外拒答（OOD）用例数';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.created_at IS '创建时间';
+COMMENT ON COLUMN retrieval.rag_eval_dataset.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS retrieval.rag_eval_query (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -996,6 +1513,20 @@ CREATE TABLE IF NOT EXISTS retrieval.rag_eval_query (
 
 CREATE INDEX IF NOT EXISTS idx_rag_eval_query_dataset
     ON retrieval.rag_eval_query (tenant_id, dataset_id, created_at ASC);
+
+COMMENT ON TABLE retrieval.rag_eval_query IS 'RAG 检索评测 Query 与标准答案标注表';
+COMMENT ON COLUMN retrieval.rag_eval_query.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.rag_eval_query.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.rag_eval_query.dataset_id IS '所属评测数据集 ID';
+COMMENT ON COLUMN retrieval.rag_eval_query.query_text IS '评测查询问题文本';
+COMMENT ON COLUMN retrieval.rag_eval_query.is_ood IS '是否为域外无答案（OOD）测试问题';
+COMMENT ON COLUMN retrieval.rag_eval_query.gold_doc_ids IS '标准答案文档 ID 列表（JSONB 数组）';
+COMMENT ON COLUMN retrieval.rag_eval_query.gold_doc_names IS '标准答案文档名称列表（JSONB 数组）';
+COMMENT ON COLUMN retrieval.rag_eval_query.gold_chunk_ids IS '标准答案分块 ID 列表（JSONB 数组）';
+COMMENT ON COLUMN retrieval.rag_eval_query.tags IS '用例分类标签列表（JSONB 数组）';
+COMMENT ON COLUMN retrieval.rag_eval_query.remark IS '标注备注说明';
+COMMENT ON COLUMN retrieval.rag_eval_query.created_at IS '创建时间';
+COMMENT ON COLUMN retrieval.rag_eval_query.updated_at IS '更新时间';
 
 CREATE TABLE IF NOT EXISTS retrieval.rag_eval_run (
     id               UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -1022,6 +1553,26 @@ CREATE INDEX IF NOT EXISTS idx_rag_eval_run_tenant_dataset
     ON retrieval.rag_eval_run (tenant_id, dataset_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_rag_eval_run_tenant_kb
     ON retrieval.rag_eval_run (tenant_id, kb_id, created_at DESC);
+
+COMMENT ON TABLE retrieval.rag_eval_run IS 'RAG 检索评测实验运行批次表';
+COMMENT ON COLUMN retrieval.rag_eval_run.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.rag_eval_run.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.rag_eval_run.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN retrieval.rag_eval_run.user_id IS '发起人用户 ID';
+COMMENT ON COLUMN retrieval.rag_eval_run.dataset_id IS '关联评测数据集 ID';
+COMMENT ON COLUMN retrieval.rag_eval_run.kb_id IS '关联知识库 ID';
+COMMENT ON COLUMN retrieval.rag_eval_run.run_name IS '实验运行批次名称';
+COMMENT ON COLUMN retrieval.rag_eval_run.status IS '运行状态（PENDING / RUNNING / COMPLETED / CANCELLED / FAILED）';
+COMMENT ON COLUMN retrieval.rag_eval_run.total_count IS '本次评测总用例数';
+COMMENT ON COLUMN retrieval.rag_eval_run.completed_count IS '已完成评测用例数';
+COMMENT ON COLUMN retrieval.rag_eval_run.trace_top_n IS '记录候选归因明细的 Top-N 数量';
+COMMENT ON COLUMN retrieval.rag_eval_run.config_snapshot IS '评测时检索与重排参数快照（JSONB）';
+COMMENT ON COLUMN retrieval.rag_eval_run.summary_metrics IS '汇总评测指标（JSONB，如 Hit@K、MRR、NDCG）';
+COMMENT ON COLUMN retrieval.rag_eval_run.error_message IS '运行失败错误信息';
+COMMENT ON COLUMN retrieval.rag_eval_run.started_at IS '评测开始时间';
+COMMENT ON COLUMN retrieval.rag_eval_run.finished_at IS '评测结束时间';
+COMMENT ON COLUMN retrieval.rag_eval_run.created_at IS '创建时间';
+COMMENT ON COLUMN retrieval.rag_eval_run.updated_at IS '更新时间';
 
 CREATE TABLE IF NOT EXISTS retrieval.rag_eval_result (
     id                UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -1055,6 +1606,33 @@ CREATE INDEX IF NOT EXISTS idx_rag_eval_result_run_error
     ON retrieval.rag_eval_result (tenant_id, run_id, auto_error_type, reviewed);
 CREATE INDEX IF NOT EXISTS idx_rag_eval_result_run_query
     ON retrieval.rag_eval_result (tenant_id, run_id, query_id);
+
+COMMENT ON TABLE retrieval.rag_eval_result IS 'RAG 检索评测逐条用例结果与候选归因明细表';
+COMMENT ON COLUMN retrieval.rag_eval_result.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN retrieval.rag_eval_result.tenant_id IS '租户 ID';
+COMMENT ON COLUMN retrieval.rag_eval_result.run_id IS '所属评测运行批次 ID';
+COMMENT ON COLUMN retrieval.rag_eval_result.dataset_id IS '所属评测数据集 ID';
+COMMENT ON COLUMN retrieval.rag_eval_result.query_id IS '关联评测 Query ID';
+COMMENT ON COLUMN retrieval.rag_eval_result.query_text IS '评测问题文本快照';
+COMMENT ON COLUMN retrieval.rag_eval_result.is_ood IS '是否为域外无答案（OOD）问题';
+COMMENT ON COLUMN retrieval.rag_eval_result.gold_doc_ids IS '标准答案文档 ID 快照（JSONB）';
+COMMENT ON COLUMN retrieval.rag_eval_result.gold_doc_names IS '标准答案文档名称快照（JSONB）';
+COMMENT ON COLUMN retrieval.rag_eval_result.hit_at_1 IS 'Hit@1 命中指标';
+COMMENT ON COLUMN retrieval.rag_eval_result.hit_at_5 IS 'Hit@5 命中指标';
+COMMENT ON COLUMN retrieval.rag_eval_result.recall_at_10 IS 'Recall@10 召回率指标';
+COMMENT ON COLUMN retrieval.rag_eval_result.mrr_at_10 IS 'MRR@10 平均倒数排名指标';
+COMMENT ON COLUMN retrieval.rag_eval_result.ndcg_at_10 IS 'NDCG@10 归一化折损累计增益指标';
+COMMENT ON COLUMN retrieval.rag_eval_result.ood_rejected IS '域外问题是否成功拒答';
+COMMENT ON COLUMN retrieval.rag_eval_result.latency_ms IS '单条检索耗时（毫秒）';
+COMMENT ON COLUMN retrieval.rag_eval_result.auto_error_type IS '系统自动归因的错误类型（PASS 或具体召回/重排错误类型）';
+COMMENT ON COLUMN retrieval.rag_eval_result.human_error_type IS '人工复核标注的错误类型';
+COMMENT ON COLUMN retrieval.rag_eval_result.human_note IS '人工复核备注';
+COMMENT ON COLUMN retrieval.rag_eval_result.reviewed IS '是否已完成人工复核';
+COMMENT ON COLUMN retrieval.rag_eval_result.route_metrics IS '各召回通道耗时与命中统计（JSONB）';
+COMMENT ON COLUMN retrieval.rag_eval_result.gold_trace IS '标准答案在各检索阶段的排名轨迹（JSONB）';
+COMMENT ON COLUMN retrieval.rag_eval_result.top_candidates IS 'Top-N 候选分块详情与打分快照（JSONB）';
+COMMENT ON COLUMN retrieval.rag_eval_result.created_at IS '创建时间';
+COMMENT ON COLUMN retrieval.rag_eval_result.updated_at IS '更新时间';
 
 -- =====================================================================
 -- 5. audit_center（数据变更审计、Agent 全链路轨迹、实时告警、冷热归档）
@@ -1098,6 +1676,34 @@ CREATE INDEX IF NOT EXISTS idx_audit_dc_actor
     ON audit_center.audit_data_change(actor_type, actor_name);
 CREATE INDEX IF NOT EXISTS idx_audit_dc_org
     ON audit_center.audit_data_change(tenant_id, org_id, created_at DESC);
+
+COMMENT ON TABLE audit_center.audit_data_change IS '关键业务数据变更防篡改审计日志表';
+COMMENT ON COLUMN audit_center.audit_data_change.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN audit_center.audit_data_change.seq_no IS '全局单调递增审计序列号（用于哈希链顺序校验）';
+COMMENT ON COLUMN audit_center.audit_data_change.tenant_id IS '租户 ID';
+COMMENT ON COLUMN audit_center.audit_data_change.org_id IS '操作人所属组织机构 ID';
+COMMENT ON COLUMN audit_center.audit_data_change.biz_module IS '业务模块标识';
+COMMENT ON COLUMN audit_center.audit_data_change.biz_table IS '变更业务表名或实体标识';
+COMMENT ON COLUMN audit_center.audit_data_change.biz_id IS '变更业务记录主键 ID';
+COMMENT ON COLUMN audit_center.audit_data_change.action IS '操作动作类型（CREATE / UPDATE / DELETE 等）';
+COMMENT ON COLUMN audit_center.audit_data_change.actor_type IS '操作主体类型（USER / AGENT / SYSTEM）';
+COMMENT ON COLUMN audit_center.audit_data_change.actor_id IS '操作主体 ID';
+COMMENT ON COLUMN audit_center.audit_data_change.actor_name IS '操作主体名称';
+COMMENT ON COLUMN audit_center.audit_data_change.actor_role IS '操作主体角色列表';
+COMMENT ON COLUMN audit_center.audit_data_change.trace_id IS '全链路追踪 ID';
+COMMENT ON COLUMN audit_center.audit_data_change.session_id IS '关联会话 ID';
+COMMENT ON COLUMN audit_center.audit_data_change.client_ip IS '客户端来源 IP 地址';
+COMMENT ON COLUMN audit_center.audit_data_change.request_uri IS '触发变更的请求路径';
+COMMENT ON COLUMN audit_center.audit_data_change.before_data IS '变更前数据快照（JSON 文本）';
+COMMENT ON COLUMN audit_center.audit_data_change.after_data IS '变更后数据快照（JSON 文本）';
+COMMENT ON COLUMN audit_center.audit_data_change.executed_sql IS '执行的 SQL 或操作摘要';
+COMMENT ON COLUMN audit_center.audit_data_change.affected_rows IS '受影响记录行数';
+COMMENT ON COLUMN audit_center.audit_data_change.reason IS '变更原因说明';
+COMMENT ON COLUMN audit_center.audit_data_change.ticket_no IS '关联审批单号或工单号';
+COMMENT ON COLUMN audit_center.audit_data_change.prev_hash IS '上一条审计记录的防篡改哈希值';
+COMMENT ON COLUMN audit_center.audit_data_change.record_hash IS '当前审计记录的防篡改哈希值';
+COMMENT ON COLUMN audit_center.audit_data_change.archived IS '是否已冷归档';
+COMMENT ON COLUMN audit_center.audit_data_change.created_at IS '审计记录创建时间';
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
     id               UUID           PRIMARY KEY DEFAULT uuidv7(),
@@ -1156,6 +1762,51 @@ CREATE INDEX IF NOT EXISTS idx_audit_at_step_risk
 CREATE INDEX IF NOT EXISTS idx_audit_at_org
     ON audit_center.audit_agent_trace(tenant_id, org_id, created_at DESC);
 
+COMMENT ON TABLE audit_center.audit_agent_trace IS 'Agent 全链路执行与合规防篡改审计轨迹表';
+COMMENT ON COLUMN audit_center.audit_agent_trace.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN audit_center.audit_agent_trace.seq_no IS '全局单调递增审计序列号（用于哈希链校验）';
+COMMENT ON COLUMN audit_center.audit_agent_trace.tenant_id IS '租户 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.session_id IS '关联对话会话 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.turn_id IS '对话轮次 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.step_id IS '执行步骤 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.step_type IS '轨迹步骤类型（LLM / TOOL / HANDOFF / GUARDRAIL / APPROVAL 等）';
+COMMENT ON COLUMN audit_center.audit_agent_trace.trace_id IS '全链路追踪 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.actor_id IS '发起用户 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.actor_name IS '发起用户名称';
+COMMENT ON COLUMN audit_center.audit_agent_trace.agent_name IS '当前执行 Agent 名称';
+COMMENT ON COLUMN audit_center.audit_agent_trace.source_agent IS '多智能体交接源 Agent';
+COMMENT ON COLUMN audit_center.audit_agent_trace.target_agent IS '多智能体交接目标 Agent';
+COMMENT ON COLUMN audit_center.audit_agent_trace.handoff_summary IS '多智能体交接摘要';
+COMMENT ON COLUMN audit_center.audit_agent_trace.handoff_status IS '交接状态';
+COMMENT ON COLUMN audit_center.audit_agent_trace.tool_name IS '调用工具名称';
+COMMENT ON COLUMN audit_center.audit_agent_trace.tool_args IS '工具调用入参摘要';
+COMMENT ON COLUMN audit_center.audit_agent_trace.tool_result IS '工具返回结果摘要';
+COMMENT ON COLUMN audit_center.audit_agent_trace.risk_level IS '风险等级（LOW / MEDIUM / HIGH / CRITICAL）';
+COMMENT ON COLUMN audit_center.audit_agent_trace.model_name IS '调用模型名称';
+COMMENT ON COLUMN audit_center.audit_agent_trace.prompt_version IS '使用 Prompt 版本标识';
+COMMENT ON COLUMN audit_center.audit_agent_trace.model_params IS '模型推理参数摘要';
+COMMENT ON COLUMN audit_center.audit_agent_trace.input_tokens IS '输入 Token 数';
+COMMENT ON COLUMN audit_center.audit_agent_trace.output_tokens IS '输出 Token 数';
+COMMENT ON COLUMN audit_center.audit_agent_trace.total_tokens IS '总 Token 数';
+COMMENT ON COLUMN audit_center.audit_agent_trace.estimated_cost IS '估算调用费用';
+COMMENT ON COLUMN audit_center.audit_agent_trace.latency_ms IS '步骤执行耗时（毫秒）';
+COMMENT ON COLUMN audit_center.audit_agent_trace.status IS '步骤执行状态（SUCCESS / FAILED / BLOCKED 等）';
+COMMENT ON COLUMN audit_center.audit_agent_trace.error_message IS '失败错误信息';
+COMMENT ON COLUMN audit_center.audit_agent_trace.approval_status IS '人工审批状态';
+COMMENT ON COLUMN audit_center.audit_agent_trace.approver_id IS '审批人用户 ID';
+COMMENT ON COLUMN audit_center.audit_agent_trace.approver_name IS '审批人名称';
+COMMENT ON COLUMN audit_center.audit_agent_trace.approval_comment IS '审批意见';
+COMMENT ON COLUMN audit_center.audit_agent_trace.guardrail_type IS '触发的安全护栏类型';
+COMMENT ON COLUMN audit_center.audit_agent_trace.blocked IS '是否被安全护栏拦截';
+COMMENT ON COLUMN audit_center.audit_agent_trace.guardrail_detail IS '安全护栏检测详情';
+COMMENT ON COLUMN audit_center.audit_agent_trace.input_summary IS '输入内容脱敏摘要';
+COMMENT ON COLUMN audit_center.audit_agent_trace.output_summary IS '输出内容脱敏摘要';
+COMMENT ON COLUMN audit_center.audit_agent_trace.prev_hash IS '上一条审计记录的防篡改哈希值';
+COMMENT ON COLUMN audit_center.audit_agent_trace.record_hash IS '当前审计记录的防篡改哈希值';
+COMMENT ON COLUMN audit_center.audit_agent_trace.archived IS '是否已冷归档';
+COMMENT ON COLUMN audit_center.audit_agent_trace.created_at IS '审计记录创建时间';
+
 CREATE TABLE IF NOT EXISTS audit_center.audit_login_log (
     id             UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1185,6 +1836,25 @@ CREATE INDEX IF NOT EXISTS idx_audit_login_ip_status_time
 CREATE INDEX IF NOT EXISTS idx_audit_login_archived_time
     ON audit_center.audit_login_log(archived, created_at ASC);
 
+COMMENT ON TABLE audit_center.audit_login_log IS '用户登录与登出安全审计日志表';
+COMMENT ON COLUMN audit_center.audit_login_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN audit_center.audit_login_log.tenant_id IS '租户 ID';
+COMMENT ON COLUMN audit_center.audit_login_log.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN audit_center.audit_login_log.user_id IS '用户 ID';
+COMMENT ON COLUMN audit_center.audit_login_log.username IS '登录用户名';
+COMMENT ON COLUMN audit_center.audit_login_log.event_type IS '认证事件类型（LOGIN / LOGOUT / REFRESH 等）';
+COMMENT ON COLUMN audit_center.audit_login_log.login_method IS '认证方式（PASSWORD / OAUTH2 / SSO 等）';
+COMMENT ON COLUMN audit_center.audit_login_log.client_id IS 'OAuth2 客户端标识';
+COMMENT ON COLUMN audit_center.audit_login_log.status IS '认证结果状态（SUCCESS / FAILED）';
+COMMENT ON COLUMN audit_center.audit_login_log.failure_reason IS '登录失败原因';
+COMMENT ON COLUMN audit_center.audit_login_log.client_ip IS '客户端来源 IP 地址';
+COMMENT ON COLUMN audit_center.audit_login_log.user_agent IS '原始浏览器 User-Agent';
+COMMENT ON COLUMN audit_center.audit_login_log.browser IS '解析后的浏览器名称';
+COMMENT ON COLUMN audit_center.audit_login_log.os IS '解析后的操作系统名称';
+COMMENT ON COLUMN audit_center.audit_login_log.trace_id IS '全链路追踪 ID';
+COMMENT ON COLUMN audit_center.audit_login_log.archived IS '是否已冷归档';
+COMMENT ON COLUMN audit_center.audit_login_log.created_at IS '记录创建时间';
+
 CREATE TABLE IF NOT EXISTS audit_center.audit_alert (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1205,6 +1875,22 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_alert (
 CREATE INDEX IF NOT EXISTS idx_audit_alert_status
     ON audit_center.audit_alert(status, created_at DESC);
 
+COMMENT ON TABLE audit_center.audit_alert IS '审计风控实时告警记录表';
+COMMENT ON COLUMN audit_center.audit_alert.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN audit_center.audit_alert.tenant_id IS '租户 ID';
+COMMENT ON COLUMN audit_center.audit_alert.alert_type IS '告警类型（如 TOKEN_SPIKE / TOOL_FAILURE / GUARDRAIL / LOGIN_BRUTE）';
+COMMENT ON COLUMN audit_center.audit_alert.severity IS '告警严重级别（LOW / MEDIUM / HIGH / CRITICAL）';
+COMMENT ON COLUMN audit_center.audit_alert.title IS '告警标题';
+COMMENT ON COLUMN audit_center.audit_alert.detail IS '告警详细说明';
+COMMENT ON COLUMN audit_center.audit_alert.trace_id IS '关联全链路追踪 ID';
+COMMENT ON COLUMN audit_center.audit_alert.session_id IS '关联会话 ID';
+COMMENT ON COLUMN audit_center.audit_alert.actor_name IS '触发告警的操作主体名称';
+COMMENT ON COLUMN audit_center.audit_alert.status IS '告警处置状态（OPEN / ACKNOWLEDGED / RESOLVED / IGNORED）';
+COMMENT ON COLUMN audit_center.audit_alert.handled_by IS '处置人用户标识';
+COMMENT ON COLUMN audit_center.audit_alert.handled_comment IS '处置备注说明';
+COMMENT ON COLUMN audit_center.audit_alert.handled_at IS '处置完成时间';
+COMMENT ON COLUMN audit_center.audit_alert.created_at IS '告警产生时间';
+
 CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
     id           UUID         PRIMARY KEY DEFAULT uuidv7(),
     audit_type   VARCHAR(64)  NOT NULL,
@@ -1216,6 +1902,17 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
     status       VARCHAR(32)  NOT NULL DEFAULT 'SUCCESS',
     created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+COMMENT ON TABLE audit_center.audit_archive_log IS '审计日志冷热分层归档批次记录表';
+COMMENT ON COLUMN audit_center.audit_archive_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN audit_center.audit_archive_log.audit_type IS '归档审计日志类型（DATA_CHANGE / AGENT_TRACE / LOGIN_LOG）';
+COMMENT ON COLUMN audit_center.audit_archive_log.cutoff_time IS '本次归档截止时间点';
+COMMENT ON COLUMN audit_center.audit_archive_log.record_count IS '本次归档记录条数';
+COMMENT ON COLUMN audit_center.audit_archive_log.archive_path IS '归档文件存储路径';
+COMMENT ON COLUMN audit_center.audit_archive_log.file_sha256 IS '归档文件 SHA-256 完整性校验值';
+COMMENT ON COLUMN audit_center.audit_archive_log.triggered_by IS '触发归档的操作人或任务标识';
+COMMENT ON COLUMN audit_center.audit_archive_log.status IS '归档执行状态（SUCCESS / FAILED）';
+COMMENT ON COLUMN audit_center.audit_archive_log.created_at IS '归档记录创建时间';
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_policy_config (
     id                            UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -1231,6 +1928,20 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_policy_config (
     updated_by                    VARCHAR(128) NOT NULL DEFAULT 'system',
     updated_at                    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+COMMENT ON TABLE audit_center.audit_policy_config IS '租户级审计风控告警阈值与冷热留存策略配置表';
+COMMENT ON COLUMN audit_center.audit_policy_config.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN audit_center.audit_policy_config.tenant_id IS '租户 ID（每租户唯一）';
+COMMENT ON COLUMN audit_center.audit_policy_config.session_token_spike_threshold IS '单会话 Token 突增告警阈值';
+COMMENT ON COLUMN audit_center.audit_policy_config.tool_failure_window_minutes IS '工具连续失败检测滑动窗口（分钟）';
+COMMENT ON COLUMN audit_center.audit_policy_config.tool_failure_threshold IS '窗口内工具失败次数告警阈值';
+COMMENT ON COLUMN audit_center.audit_policy_config.guardrail_window_minutes IS '安全护栏触发检测滑动窗口（分钟）';
+COMMENT ON COLUMN audit_center.audit_policy_config.guardrail_threshold IS '窗口内护栏拦截次数告警阈值';
+COMMENT ON COLUMN audit_center.audit_policy_config.login_failure_window_minutes IS '登录失败爆破检测滑动窗口（分钟）';
+COMMENT ON COLUMN audit_center.audit_policy_config.login_failure_threshold IS '窗口内登录失败次数告警阈值';
+COMMENT ON COLUMN audit_center.audit_policy_config.hot_retention_days IS '热数据在线留存天数';
+COMMENT ON COLUMN audit_center.audit_policy_config.updated_by IS '最后更新操作人';
+COMMENT ON COLUMN audit_center.audit_policy_config.updated_at IS '最后更新时间';
 
 -- =====================================================================
 -- 5.5 file_storage（统一对象存储文件元数据，底层对接 MinIO）
@@ -1269,6 +1980,27 @@ CREATE INDEX IF NOT EXISTS idx_file_object_sha256
     ON file_storage.file_object (tenant_id, sha256)
     WHERE sha256 IS NOT NULL AND deleted = FALSE;
 
+COMMENT ON TABLE file_storage.file_object IS '统一对象存储文件元数据表';
+COMMENT ON COLUMN file_storage.file_object.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN file_storage.file_object.tenant_id IS '租户 ID';
+COMMENT ON COLUMN file_storage.file_object.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN file_storage.file_object.bucket_name IS '存储桶名称';
+COMMENT ON COLUMN file_storage.file_object.object_key IS '对象存储路径键（桶内唯一）';
+COMMENT ON COLUMN file_storage.file_object.original_name IS '原始上传文件名';
+COMMENT ON COLUMN file_storage.file_object.extension IS '文件扩展名（不含点号）';
+COMMENT ON COLUMN file_storage.file_object.content_type IS '文件 MIME 类型';
+COMMENT ON COLUMN file_storage.file_object.size_bytes IS '文件字节大小';
+COMMENT ON COLUMN file_storage.file_object.sha256 IS '文件内容 SHA-256 摘要';
+COMMENT ON COLUMN file_storage.file_object.biz_type IS '业务归属分类（如 GENERAL / KB / CHAT / AVATAR）';
+COMMENT ON COLUMN file_storage.file_object.access_level IS '访问权限级别（PRIVATE / PUBLIC）';
+COMMENT ON COLUMN file_storage.file_object.upload_status IS '上传状态（INIT / READY / FAILED）';
+COMMENT ON COLUMN file_storage.file_object.uploader_id IS '上传人用户 ID';
+COMMENT ON COLUMN file_storage.file_object.uploader_name IS '上传人显示名称';
+COMMENT ON COLUMN file_storage.file_object.remark IS '文件备注说明';
+COMMENT ON COLUMN file_storage.file_object.deleted IS '逻辑删除标记';
+COMMENT ON COLUMN file_storage.file_object.created_at IS '创建时间';
+COMMENT ON COLUMN file_storage.file_object.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS file_storage.file_biz_relation (
     id          UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1284,6 +2016,17 @@ CREATE TABLE IF NOT EXISTS file_storage.file_biz_relation (
 
 CREATE INDEX IF NOT EXISTS idx_file_biz_rel_biz
     ON file_storage.file_biz_relation (tenant_id, biz_type, biz_id, biz_field, sort_order ASC);
+
+COMMENT ON TABLE file_storage.file_biz_relation IS '文件对象与业务单据多对多关联表';
+COMMENT ON COLUMN file_storage.file_biz_relation.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN file_storage.file_biz_relation.tenant_id IS '租户 ID';
+COMMENT ON COLUMN file_storage.file_biz_relation.file_id IS '关联文件对象 ID';
+COMMENT ON COLUMN file_storage.file_biz_relation.biz_type IS '业务模块或单据类型';
+COMMENT ON COLUMN file_storage.file_biz_relation.biz_id IS '业务单据主键 ID';
+COMMENT ON COLUMN file_storage.file_biz_relation.biz_field IS '业务单据附件字段分组标识';
+COMMENT ON COLUMN file_storage.file_biz_relation.sort_order IS '排序序号（升序）';
+COMMENT ON COLUMN file_storage.file_biz_relation.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN file_storage.file_biz_relation.created_at IS '创建时间';
 
 -- 底层存储对象延迟物理清理与故障补偿任务队列（FILE-01：多实例安全认领与重启恢复）
 CREATE TABLE IF NOT EXISTS file_storage.file_gc_task (
@@ -1306,6 +2049,19 @@ CREATE INDEX IF NOT EXISTS idx_file_gc_task_claim
 
 CREATE INDEX IF NOT EXISTS idx_file_gc_task_bucket_key
     ON file_storage.file_gc_task (bucket_name, object_key);
+
+COMMENT ON TABLE file_storage.file_gc_task IS '底层存储对象延迟物理清理与故障补偿任务表';
+COMMENT ON COLUMN file_storage.file_gc_task.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN file_storage.file_gc_task.bucket_name IS '待清理对象所在存储桶名称';
+COMMENT ON COLUMN file_storage.file_gc_task.object_key IS '待清理对象存储路径键';
+COMMENT ON COLUMN file_storage.file_gc_task.status IS '任务状态（PENDING / PROCESSING / DONE / FAILED）';
+COMMENT ON COLUMN file_storage.file_gc_task.retry_count IS '已重试次数';
+COMMENT ON COLUMN file_storage.file_gc_task.next_retry_at IS '下次可调度重试时间';
+COMMENT ON COLUMN file_storage.file_gc_task.lease_owner IS '当前认领执行的实例标识';
+COMMENT ON COLUMN file_storage.file_gc_task.lease_until IS '执行租约过期时间';
+COMMENT ON COLUMN file_storage.file_gc_task.last_error IS '最近一次清理失败错误信息';
+COMMENT ON COLUMN file_storage.file_gc_task.created_at IS '任务创建时间';
+COMMENT ON COLUMN file_storage.file_gc_task.updated_at IS '任务更新时间';
 CREATE INDEX IF NOT EXISTS idx_file_biz_rel_file
     ON file_storage.file_biz_relation (tenant_id, file_id);
 
@@ -1485,6 +2241,26 @@ CREATE TABLE IF NOT EXISTS auth_center.oauth2_registered_client (
 CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_registered_client_id
     ON auth_center.oauth2_registered_client (client_id);
 
+COMMENT ON TABLE auth_center.oauth2_registered_client IS 'OAuth2 / OIDC 注册客户端配置表';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.client_id IS '客户端唯一标识';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.client_id_issued_at IS '客户端标识签发时间';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.client_secret IS '客户端密钥（加密存储）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.client_secret_expires_at IS '客户端密钥过期时间';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.client_name IS '客户端展示名称';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.client_authentication_methods IS '允许的客户端认证方式（逗号分隔）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.authorization_grant_types IS '允许的 OAuth2 授权模式（逗号分隔）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.redirect_uris IS '授权回调白名单地址（逗号分隔）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.post_logout_redirect_uris IS '登出后重定向白名单地址（逗号分隔）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.scopes IS '允许申请的权限范围（逗号分隔）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.access_token_ttl_seconds IS '访问令牌有效期（秒）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.refresh_token_ttl_seconds IS '刷新令牌有效期（秒）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.require_proof_key IS '是否强制启用 PKCE 校验';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.require_authorization_consent IS '是否需要用户手动确认授权同意页';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.enabled IS '是否启用该客户端';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.created_at IS '创建时间';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.updated_at IS '更新时间';
+
 CREATE TABLE IF NOT EXISTS auth_center.oauth2_authorization_consent (
     id                   UUID          PRIMARY KEY DEFAULT uuidv7(),
     registered_client_id VARCHAR(100)  NOT NULL,
@@ -1495,6 +2271,13 @@ CREATE TABLE IF NOT EXISTS auth_center.oauth2_authorization_consent (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_consent_client_principal
     ON auth_center.oauth2_authorization_consent (registered_client_id, principal_name);
+
+COMMENT ON TABLE auth_center.oauth2_authorization_consent IS 'OAuth2 用户授权同意记录表';
+COMMENT ON COLUMN auth_center.oauth2_authorization_consent.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN auth_center.oauth2_authorization_consent.registered_client_id IS '关联 OAuth2 注册客户端 ID';
+COMMENT ON COLUMN auth_center.oauth2_authorization_consent.principal_name IS '已授权主体用户名';
+COMMENT ON COLUMN auth_center.oauth2_authorization_consent.authorities IS '用户同意授予的权限范围列表（逗号分隔）';
+COMMENT ON COLUMN auth_center.oauth2_authorization_consent.created_at IS '授权创建时间';
 
 -- 7.1 默认 OAuth2 客户端种子数据
 INSERT INTO auth_center.oauth2_registered_client
@@ -1561,6 +2344,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_notify_message_event
 CREATE INDEX IF NOT EXISTS idx_notify_message_biz
     ON notify_center.notify_message (tenant_id, biz_type, biz_id);
 
+COMMENT ON TABLE notify_center.notify_message IS '站内信与系统通知消息主体表';
+COMMENT ON COLUMN notify_center.notify_message.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN notify_center.notify_message.tenant_id IS '租户 ID';
+COMMENT ON COLUMN notify_center.notify_message.org_id IS '关联组织机构 ID';
+COMMENT ON COLUMN notify_center.notify_message.biz_event_id IS '业务事件幂等防重标识（租户内唯一）';
+COMMENT ON COLUMN notify_center.notify_message.category IS '消息分类（SYSTEM / AUDIT_ALERT / APPROVAL / AGENT_TASK / SECURITY）';
+COMMENT ON COLUMN notify_center.notify_message.level IS '重要级别（INFO / WARNING / URGENT）';
+COMMENT ON COLUMN notify_center.notify_message.channel IS '发送通道（INBOX / EMAIL / WEBHOOK）';
+COMMENT ON COLUMN notify_center.notify_message.title IS '消息标题';
+COMMENT ON COLUMN notify_center.notify_message.content IS '消息正文内容';
+COMMENT ON COLUMN notify_center.notify_message.biz_type IS '关联业务类型';
+COMMENT ON COLUMN notify_center.notify_message.biz_id IS '关联业务对象 ID';
+COMMENT ON COLUMN notify_center.notify_message.link_url IS '前端点击跳转链接路径';
+COMMENT ON COLUMN notify_center.notify_message.sender_id IS '发送人用户 ID（系统通知可为空）';
+COMMENT ON COLUMN notify_center.notify_message.sender_name IS '发送人展示名称';
+COMMENT ON COLUMN notify_center.notify_message.extra_json IS '扩展元数据（JSON 文本）';
+COMMENT ON COLUMN notify_center.notify_message.created_at IS '消息创建时间';
+
 CREATE TABLE IF NOT EXISTS notify_center.notify_recipient (
     id           UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id    VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1577,6 +2378,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_notify_recipient_msg_user
 
 CREATE INDEX IF NOT EXISTS idx_notify_recipient_inbox
     ON notify_center.notify_recipient (tenant_id, recipient_id, deleted, is_read, created_at DESC);
+
+COMMENT ON TABLE notify_center.notify_recipient IS '站内信接收人与已读状态投递表';
+COMMENT ON COLUMN notify_center.notify_recipient.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN notify_center.notify_recipient.tenant_id IS '租户 ID';
+COMMENT ON COLUMN notify_center.notify_recipient.message_id IS '关联消息主体 ID';
+COMMENT ON COLUMN notify_center.notify_recipient.recipient_id IS '接收人用户 ID';
+COMMENT ON COLUMN notify_center.notify_recipient.is_read IS '是否已读';
+COMMENT ON COLUMN notify_center.notify_recipient.read_at IS '标记已读时间';
+COMMENT ON COLUMN notify_center.notify_recipient.deleted IS '逻辑删除标记';
+COMMENT ON COLUMN notify_center.notify_recipient.created_at IS '投递创建时间';
 
 -- 8.1 管理员站内信发送按钮权限种子数据
 INSERT INTO system_admin.sys_permission (id, perm_code, perm_name, perm_type, parent_code, route_path, component, icon, visible, status, sort_order)
@@ -1635,6 +2446,37 @@ CREATE INDEX IF NOT EXISTS idx_job_info_scan
     ON job_center.job_info (status, next_trigger_time)
     WHERE deleted = FALSE;
 
+COMMENT ON TABLE job_center.job_info IS '分布式定时任务配置主表';
+COMMENT ON COLUMN job_center.job_info.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN job_center.job_info.tenant_id IS '租户 ID';
+COMMENT ON COLUMN job_center.job_info.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN job_center.job_info.owner_user_id IS '任务负责人用户 ID';
+COMMENT ON COLUMN job_center.job_info.job_code IS '任务唯一编码（租户内未删除唯一）';
+COMMENT ON COLUMN job_center.job_info.job_name IS '任务名称';
+COMMENT ON COLUMN job_center.job_info.job_group IS '任务分组（platform / ai / biz）';
+COMMENT ON COLUMN job_center.job_info.executor_type IS '执行器类型（BEAN / HTTP）';
+COMMENT ON COLUMN job_center.job_info.service_name IS '目标微服务名称（BEAN 模式）';
+COMMENT ON COLUMN job_center.job_info.handler_name IS '处理器名称（@CudxJob 名称或 HTTP URL）';
+COMMENT ON COLUMN job_center.job_info.job_param IS '任务执行参数（JSON 文本）';
+COMMENT ON COLUMN job_center.job_info.schedule_type IS '调度类型（CRON / FIX_RATE / ONCE）';
+COMMENT ON COLUMN job_center.job_info.schedule_conf IS '调度配置（Cron 表达式 / 间隔秒数 / 单次执行时间）';
+COMMENT ON COLUMN job_center.job_info.route_strategy IS '路由策略（ROUND_ROBIN / RANDOM / FIRST / FAILOVER / SHARDING_BROADCAST）';
+COMMENT ON COLUMN job_center.job_info.block_strategy IS '阻塞处理策略（DISCARD_LATER / SERIAL / COVER_EARLY）';
+COMMENT ON COLUMN job_center.job_info.misfire_strategy IS '过期补偿策略（IGNORE / FIRE_ONCE_NOW）';
+COMMENT ON COLUMN job_center.job_info.timeout_seconds IS '执行超时时间（秒）';
+COMMENT ON COLUMN job_center.job_info.retry_count IS '失败最大重试次数';
+COMMENT ON COLUMN job_center.job_info.alarm_user_ids IS '告警接收人用户 ID 列表（逗号分隔）';
+COMMENT ON COLUMN job_center.job_info.status IS '调度状态（0=暂停 / 1=运行中）';
+COMMENT ON COLUMN job_center.job_info.schedule_version IS '调度配置与启停版本号（并发防失写乐观校验）';
+COMMENT ON COLUMN job_center.job_info.last_trigger_time IS '上次触发时间';
+COMMENT ON COLUMN job_center.job_info.next_trigger_time IS '下次计划触发时间';
+COMMENT ON COLUMN job_center.job_info.remark IS '任务备注说明';
+COMMENT ON COLUMN job_center.job_info.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN job_center.job_info.created_at IS '创建时间';
+COMMENT ON COLUMN job_center.job_info.updated_by IS '最后更新人用户 ID';
+COMMENT ON COLUMN job_center.job_info.updated_at IS '最后更新时间';
+COMMENT ON COLUMN job_center.job_info.deleted IS '逻辑删除标记';
+
 CREATE TABLE IF NOT EXISTS job_center.job_log (
     id                UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1667,11 +2509,41 @@ CREATE INDEX IF NOT EXISTS idx_job_log_job_time
 CREATE INDEX IF NOT EXISTS idx_job_log_status_time
     ON job_center.job_log (handle_status, trigger_time);
 
+COMMENT ON TABLE job_center.job_log IS '分布式定时任务调度与执行明细日志表';
+COMMENT ON COLUMN job_center.job_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN job_center.job_log.tenant_id IS '租户 ID';
+COMMENT ON COLUMN job_center.job_log.job_id IS '关联定时任务 ID';
+COMMENT ON COLUMN job_center.job_log.job_code IS '任务编码快照';
+COMMENT ON COLUMN job_center.job_log.job_name IS '任务名称快照';
+COMMENT ON COLUMN job_center.job_log.trigger_type IS '触发方式（CRON / MANUAL / RETRY / API）';
+COMMENT ON COLUMN job_center.job_log.trigger_user_id IS '手动触发操作人用户 ID';
+COMMENT ON COLUMN job_center.job_log.trace_id IS '全链路追踪 ID';
+COMMENT ON COLUMN job_center.job_log.executor_address IS '实际执行节点地址';
+COMMENT ON COLUMN job_center.job_log.handler_name IS '执行处理器名称快照';
+COMMENT ON COLUMN job_center.job_log.job_param IS '本次执行参数快照';
+COMMENT ON COLUMN job_center.job_log.shard_index IS '分片广播当前分片索引';
+COMMENT ON COLUMN job_center.job_log.shard_total IS '分片广播总分片数';
+COMMENT ON COLUMN job_center.job_log.retry_attempt IS '当前第几次重试（0 表示首次）';
+COMMENT ON COLUMN job_center.job_log.trigger_time IS '调度触发时间';
+COMMENT ON COLUMN job_center.job_log.trigger_status IS '调度投递状态（PENDING / SUCCESS / FAILED）';
+COMMENT ON COLUMN job_center.job_log.trigger_msg IS '调度投递结果说明';
+COMMENT ON COLUMN job_center.job_log.handle_start_time IS '执行器开始执行时间';
+COMMENT ON COLUMN job_center.job_log.handle_end_time IS '执行器结束执行时间';
+COMMENT ON COLUMN job_center.job_log.duration_ms IS '业务执行耗时（毫秒）';
+COMMENT ON COLUMN job_center.job_log.handle_status IS '业务执行状态（WAITING / RUNNING / SUCCESS / FAILED / TIMEOUT / KILLED）';
+COMMENT ON COLUMN job_center.job_log.handle_msg IS '业务执行输出或错误详情';
+COMMENT ON COLUMN job_center.job_log.created_at IS '日志创建时间';
+
 CREATE TABLE IF NOT EXISTS job_center.job_scheduler_lock (
     lock_name    VARCHAR(64) PRIMARY KEY,
     locked_until TIMESTAMPTZ NOT NULL,
     locked_by    VARCHAR(128) NOT NULL
 );
+
+COMMENT ON TABLE job_center.job_scheduler_lock IS '分布式定时任务调度器互斥租约锁表';
+COMMENT ON COLUMN job_center.job_scheduler_lock.lock_name IS '锁名称主键';
+COMMENT ON COLUMN job_center.job_scheduler_lock.locked_until IS '锁租约到期时间';
+COMMENT ON COLUMN job_center.job_scheduler_lock.locked_by IS '持锁调度实例标识';
 
 -- 9.1 定时任务独立一级菜单与按钮权限种子数据
 INSERT INTO system_admin.sys_permission
@@ -1821,6 +2693,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_dict_type_code
     ON system_admin.sys_dict_type (tenant_id, dict_code)
     WHERE deleted = FALSE;
 
+COMMENT ON TABLE system_admin.sys_dict_type IS '平台数据字典类型主表';
+COMMENT ON COLUMN system_admin.sys_dict_type.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_dict_type.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_dict_type.dict_code IS '字典类型唯一编码';
+COMMENT ON COLUMN system_admin.sys_dict_type.dict_name IS '字典类型名称';
+COMMENT ON COLUMN system_admin.sys_dict_type.status IS '字典状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN system_admin.sys_dict_type.system_built_in IS '是否为系统内置字典（内置字典受删除保护）';
+COMMENT ON COLUMN system_admin.sys_dict_type.remark IS '备注说明';
+COMMENT ON COLUMN system_admin.sys_dict_type.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN system_admin.sys_dict_type.created_at IS '创建时间';
+COMMENT ON COLUMN system_admin.sys_dict_type.updated_by IS '最后更新人用户 ID';
+COMMENT ON COLUMN system_admin.sys_dict_type.updated_at IS '最后更新时间';
+COMMENT ON COLUMN system_admin.sys_dict_type.deleted IS '逻辑删除标记';
+
 CREATE TABLE IF NOT EXISTS system_admin.sys_dict_item (
     id          UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -1847,6 +2733,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_dict_item_val
 CREATE INDEX IF NOT EXISTS idx_sys_dict_item_code
     ON system_admin.sys_dict_item (tenant_id, dict_code, sort_order)
     WHERE deleted = FALSE;
+
+COMMENT ON TABLE system_admin.sys_dict_item IS '平台数据字典项明细表';
+COMMENT ON COLUMN system_admin.sys_dict_item.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN system_admin.sys_dict_item.tenant_id IS '租户 ID';
+COMMENT ON COLUMN system_admin.sys_dict_item.dict_code IS '所属字典类型编码';
+COMMENT ON COLUMN system_admin.sys_dict_item.item_label IS '字典项默认展示文本';
+COMMENT ON COLUMN system_admin.sys_dict_item.item_value IS '字典项实际存储值';
+COMMENT ON COLUMN system_admin.sys_dict_item.tag_type IS '前端标签语义色（primary / success / warning / danger / info / 空）';
+COMMENT ON COLUMN system_admin.sys_dict_item.css_class IS '自定义样式类名';
+COMMENT ON COLUMN system_admin.sys_dict_item.is_default IS '是否为默认选中项';
+COMMENT ON COLUMN system_admin.sys_dict_item.sort_order IS '排序序号（升序）';
+COMMENT ON COLUMN system_admin.sys_dict_item.status IS '字典项状态（ACTIVE / DISABLED）';
+COMMENT ON COLUMN system_admin.sys_dict_item.remark IS '备注说明';
+COMMENT ON COLUMN system_admin.sys_dict_item.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN system_admin.sys_dict_item.created_at IS '创建时间';
+COMMENT ON COLUMN system_admin.sys_dict_item.updated_by IS '最后更新人用户 ID';
+COMMENT ON COLUMN system_admin.sys_dict_item.updated_at IS '最后更新时间';
+COMMENT ON COLUMN system_admin.sys_dict_item.deleted IS '逻辑删除标记';
 
 -- 10.1 字典管理菜单与按钮权限（挂载在系统管理 menu:system 下）
 INSERT INTO system_admin.sys_permission
@@ -2106,6 +3010,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_definition_code
 CREATE INDEX IF NOT EXISTS idx_wf_definition_status
     ON workflow_center.wf_definition (tenant_id, status, deleted);
 
+COMMENT ON TABLE workflow_center.wf_definition IS '统一 DAG 工作流定义主表';
+COMMENT ON COLUMN workflow_center.wf_definition.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_definition.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_definition.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN workflow_center.wf_definition.cost_org_id IS 'AI Token 成本归属组织机构 ID';
+COMMENT ON COLUMN workflow_center.wf_definition.flow_code IS '流程唯一编码（租户内未删除唯一）';
+COMMENT ON COLUMN workflow_center.wf_definition.flow_name IS '流程名称';
+COMMENT ON COLUMN workflow_center.wf_definition.category IS '流程分类（APPROVAL / AI_PIPELINE / HYBRID）';
+COMMENT ON COLUMN workflow_center.wf_definition.icon IS '流程展示图标';
+COMMENT ON COLUMN workflow_center.wf_definition.description IS '流程用途描述';
+COMMENT ON COLUMN workflow_center.wf_definition.current_version IS '当前最新已发布版本号';
+COMMENT ON COLUMN workflow_center.wf_definition.draft_graph IS '草稿态流程拓扑图定义（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_definition.draft_form IS '草稿态发起表单结构定义（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_definition.status IS '流程状态（DRAFT / PUBLISHED / DISABLED）';
+COMMENT ON COLUMN workflow_center.wf_definition.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_definition.created_at IS '创建时间';
+COMMENT ON COLUMN workflow_center.wf_definition.updated_by IS '最后更新人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_definition.updated_at IS '最后更新时间';
+COMMENT ON COLUMN workflow_center.wf_definition.deleted IS '逻辑删除标记';
+
 CREATE TABLE IF NOT EXISTS workflow_center.wf_definition_version (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -2119,6 +3043,16 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_definition_version (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_def_version
     ON workflow_center.wf_definition_version (definition_id, version);
+
+COMMENT ON TABLE workflow_center.wf_definition_version IS '工作流不可变已发布版本快照表';
+COMMENT ON COLUMN workflow_center.wf_definition_version.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_definition_version.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_definition_version.definition_id IS '所属工作流定义 ID';
+COMMENT ON COLUMN workflow_center.wf_definition_version.version IS '发布版本号';
+COMMENT ON COLUMN workflow_center.wf_definition_version.graph_json IS '已发布流程拓扑图快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_definition_version.form_schema IS '已发布发起表单结构快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_definition_version.published_by IS '发布人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_definition_version.published_at IS '发布时间';
 
 CREATE TABLE IF NOT EXISTS workflow_center.wf_instance (
     id               UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -2161,6 +3095,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_instance_tenant_request_id
     ON workflow_center.wf_instance (tenant_id, request_id)
     WHERE request_id IS NOT NULL AND request_id <> '';
 
+COMMENT ON TABLE workflow_center.wf_instance IS '工作流运行实例主表';
+COMMENT ON COLUMN workflow_center.wf_instance.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_instance.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_instance.org_id IS '发起所属组织机构 ID';
+COMMENT ON COLUMN workflow_center.wf_instance.definition_id IS '关联工作流定义 ID';
+COMMENT ON COLUMN workflow_center.wf_instance.version IS '发起时锁定的流程版本号';
+COMMENT ON COLUMN workflow_center.wf_instance.flow_code IS '流程编码快照';
+COMMENT ON COLUMN workflow_center.wf_instance.flow_name IS '流程名称快照';
+COMMENT ON COLUMN workflow_center.wf_instance.title IS '流程实例标题';
+COMMENT ON COLUMN workflow_center.wf_instance.biz_key IS '外部关联业务单据号';
+COMMENT ON COLUMN workflow_center.wf_instance.request_id IS '流程发起幂等请求 ID（租户内唯一）';
+COMMENT ON COLUMN workflow_center.wf_instance.request_digest IS '发起请求参数摘要（用于幂等冲突校验）';
+COMMENT ON COLUMN workflow_center.wf_instance.starter_id IS '流程发起人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_instance.starter_name IS '流程发起人名称快照';
+COMMENT ON COLUMN workflow_center.wf_instance.status IS '实例运行状态（RUNNING / WAITING_HUMAN / WAITING_ACTION / COMPLETED / REJECTED / CANCELLED / FAILED）';
+COMMENT ON COLUMN workflow_center.wf_instance.current_node_ids IS '当前活跃节点 ID 列表（JSONB 数组）';
+COMMENT ON COLUMN workflow_center.wf_instance.form_data IS '发起表单填写数据（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_instance.variables IS '流程上下文运行变量（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_instance.frozen_dependencies IS '在途实例冻结的外部依赖与版本快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_instance.error_message IS '异常终止错误信息';
+COMMENT ON COLUMN workflow_center.wf_instance.started_at IS '流程发起时间';
+COMMENT ON COLUMN workflow_center.wf_instance.finished_at IS '流程结束时间';
+COMMENT ON COLUMN workflow_center.wf_instance.updated_at IS '最后更新时间';
+
 CREATE TABLE IF NOT EXISTS workflow_center.wf_node_execution (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id     VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -2180,6 +3138,22 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_node_execution (
 
 CREATE INDEX IF NOT EXISTS idx_wf_node_exec_inst
     ON workflow_center.wf_node_execution (instance_id, started_at ASC);
+
+COMMENT ON TABLE workflow_center.wf_node_execution IS '工作流节点执行轨迹明细表';
+COMMENT ON COLUMN workflow_center.wf_node_execution.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_node_execution.instance_id IS '所属流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_node_execution.node_id IS '拓扑图节点 ID';
+COMMENT ON COLUMN workflow_center.wf_node_execution.node_name IS '节点名称快照';
+COMMENT ON COLUMN workflow_center.wf_node_execution.node_type IS '节点类型（START / END / APPROVAL / CONDITION / AI_LLM 等）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.status IS '节点执行状态（RUNNING / WAITING / COMPLETED / REJECTED / FAILED / CANCELLED）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.input_data IS '节点输入上下文快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.output_data IS '节点输出结果快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.token_usage IS 'AI 节点 Token 消耗统计（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.duration_ms IS '节点执行耗时（毫秒）';
+COMMENT ON COLUMN workflow_center.wf_node_execution.error_message IS '节点执行失败错误信息';
+COMMENT ON COLUMN workflow_center.wf_node_execution.started_at IS '节点开始执行时间';
+COMMENT ON COLUMN workflow_center.wf_node_execution.finished_at IS '节点结束执行时间';
 
 CREATE TABLE IF NOT EXISTS workflow_center.wf_task (
     id                UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -2215,6 +3189,29 @@ CREATE INDEX IF NOT EXISTS idx_wf_task_assignee
 
 CREATE INDEX IF NOT EXISTS idx_wf_task_instance
     ON workflow_center.wf_task (instance_id, node_execution_id);
+
+COMMENT ON TABLE workflow_center.wf_task IS '工作流人工审批待办任务表';
+COMMENT ON COLUMN workflow_center.wf_task.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_task.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_task.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN workflow_center.wf_task.instance_id IS '所属流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_task.node_execution_id IS '所属节点执行记录 ID';
+COMMENT ON COLUMN workflow_center.wf_task.flow_name IS '流程名称快照';
+COMMENT ON COLUMN workflow_center.wf_task.instance_title IS '流程实例标题快照';
+COMMENT ON COLUMN workflow_center.wf_task.starter_name IS '发起人名称快照';
+COMMENT ON COLUMN workflow_center.wf_task.node_id IS '审批节点 ID';
+COMMENT ON COLUMN workflow_center.wf_task.node_name IS '审批节点名称';
+COMMENT ON COLUMN workflow_center.wf_task.assignee_id IS '审批办理人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_task.assignee_name IS '审批办理人名称快照';
+COMMENT ON COLUMN workflow_center.wf_task.approval_mode IS '多人审批模式（ANY=或签 / ALL=会签 / SEQUENTIAL=依次审批）';
+COMMENT ON COLUMN workflow_center.wf_task.sequence_order IS '依次审批顺序序号';
+COMMENT ON COLUMN workflow_center.wf_task.status IS '待办任务状态（PENDING / WAITING_TURN / APPROVED / REJECTED / TRANSFERRED / CANCELLED / EXPIRED）';
+COMMENT ON COLUMN workflow_center.wf_task.comment IS '审批意见';
+COMMENT ON COLUMN workflow_center.wf_task.action_id IS '关联受控外部写动作 ID（若为动作审批）';
+COMMENT ON COLUMN workflow_center.wf_task.remind_at IS '最近一次催办时间';
+COMMENT ON COLUMN workflow_center.wf_task.due_at IS '审批超时截止时间';
+COMMENT ON COLUMN workflow_center.wf_task.created_at IS '待办创建时间';
+COMMENT ON COLUMN workflow_center.wf_task.handled_at IS '审批办理完成时间';
 
 -- 工作流受控外部写动作表（Wave 1 G1/G2：主键 id 即跨重试/跨 Run 稳定 action_id）
 CREATE TABLE IF NOT EXISTS workflow_center.wf_controlled_action (
@@ -2261,6 +3258,37 @@ CREATE INDEX IF NOT EXISTS idx_wf_controlled_action_inst
 CREATE INDEX IF NOT EXISTS idx_wf_controlled_action_status
     ON workflow_center.wf_controlled_action (status, updated_at ASC);
 
+COMMENT ON TABLE workflow_center.wf_controlled_action IS '工作流受控外部写动作状态与幂等执行表';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.id IS '主键 ID（即跨重试/跨 Run 稳定 action_id，UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.instance_id IS '所属流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.node_execution_id IS '关联节点执行记录 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.run_id IS '关联 Agent 运行批次 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.source_agent_app_id IS '发起动作的来源 Agent 应用 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.source_agent_app_code IS '发起动作的来源 Agent 应用编码';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.source_agent_node_exec_id IS '发起动作的来源 Agent 节点执行记录 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.action_code IS '受控写动作契约编码';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.action_version IS '受控写动作契约版本';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.endpoint_code IS '目标外部集成接口编码';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.biz_object_id IS '目标业务对象 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.biz_object_version IS '目标业务对象版本号（用于乐观并发校验）';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.normalized_params IS '规范化后的执行入参快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.params_hash IS '规范化入参 SHA-256 摘要';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.starter_id IS '动作发起人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.approver_id IS '审批通过人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.approved_at IS '审批通过时间';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.status IS '动作状态机状态（PENDING_APPROVAL / APPROVED / EXECUTING / CONFIRMED_EFFECTIVE / FAILED / NEEDS_RECONCILE / REJECTED 等）';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.external_receipt_id IS '外部系统返回的业务回执编号';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.external_message IS '外部系统返回摘要或错误信息';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.writeback_status IS '本地业务回写补偿状态（PENDING / DONE / FAILED）';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.reconcile_assignee IS '待人工对账核销处理人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.attempt_count IS '已尝试调用外部系统次数';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.lease_owner IS '当前执行租约持有实例标识';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.lease_until IS '执行租约过期时间';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.created_at IS '创建时间';
+COMMENT ON COLUMN workflow_center.wf_controlled_action.updated_at IS '更新时间';
+
 -- 受控动作确认生效后的本地回写 Outbox 补偿表（Wave 1 G2）
 CREATE TABLE IF NOT EXISTS workflow_center.wf_outbox_event (
     id            UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -2285,6 +3313,21 @@ CREATE INDEX IF NOT EXISTS idx_wf_outbox_pending
     ON workflow_center.wf_outbox_event (status, next_retry_at ASC)
     WHERE status IN ('PENDING', 'PROCESSING');
 
+COMMENT ON TABLE workflow_center.wf_outbox_event IS '受控动作确认生效后的本地回写 Outbox 事务补偿表';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.action_id IS '关联受控外部写动作 ID';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.instance_id IS '关联流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.event_type IS 'Outbox 事件类型';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.dedup_key IS '事件幂等去重键（租户内唯一）';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.payload_json IS '事件载荷数据（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.status IS '投递补偿状态（PENDING / PROCESSING / DONE / FAILED）';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.retry_count IS '已重试次数';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.next_retry_at IS '下次可调度重试时间';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.last_error IS '最近一次执行失败错误信息';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.created_at IS '创建时间';
+COMMENT ON COLUMN workflow_center.wf_outbox_event.updated_at IS '更新时间';
+
 -- 受控动作本地回写防重账本表（Wave 1 G2：与 Outbox 同事务按 dedup_key 幂等落库）
 CREATE TABLE IF NOT EXISTS workflow_center.wf_action_writeback_ledger (
     id                  UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -2299,6 +3342,16 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_action_writeback_ledger (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_writeback_ledger_dedup
     ON workflow_center.wf_action_writeback_ledger (tenant_id, dedup_key);
+
+COMMENT ON TABLE workflow_center.wf_action_writeback_ledger IS '受控动作本地回写幂等防重账本表';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.dedup_key IS '回写防重唯一键（租户内唯一）';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.action_id IS '关联受控外部写动作 ID';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.instance_id IS '关联流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.external_receipt_id IS '外部系统业务回执编号';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.payload_json IS '回写业务载荷快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_action_writeback_ledger.created_at IS '入账时间';
 
 CREATE TABLE IF NOT EXISTS workflow_center.wf_cc_record (
     id             UUID         PRIMARY KEY DEFAULT uuidv7(),
@@ -2316,6 +3369,19 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_cc_record (
 
 CREATE INDEX IF NOT EXISTS idx_wf_cc_user
     ON workflow_center.wf_cc_record (tenant_id, user_id, is_read, created_at DESC);
+
+COMMENT ON TABLE workflow_center.wf_cc_record IS '工作流抄送记录表';
+COMMENT ON COLUMN workflow_center.wf_cc_record.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_cc_record.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_cc_record.instance_id IS '所属流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_cc_record.node_id IS '触发抄送的节点 ID';
+COMMENT ON COLUMN workflow_center.wf_cc_record.flow_name IS '流程名称快照';
+COMMENT ON COLUMN workflow_center.wf_cc_record.instance_title IS '流程实例标题快照';
+COMMENT ON COLUMN workflow_center.wf_cc_record.user_id IS '抄送接收人用户 ID';
+COMMENT ON COLUMN workflow_center.wf_cc_record.user_name IS '抄送接收人名称快照';
+COMMENT ON COLUMN workflow_center.wf_cc_record.is_read IS '是否已读';
+COMMENT ON COLUMN workflow_center.wf_cc_record.read_at IS '标记已读时间';
+COMMENT ON COLUMN workflow_center.wf_cc_record.created_at IS '抄送创建时间';
 
 CREATE TABLE IF NOT EXISTS workflow_center.wf_listener_log (
     id UUID PRIMARY KEY,
@@ -2342,6 +3408,28 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_listener_log (
 
 CREATE INDEX IF NOT EXISTS idx_wf_listener_log_instance
     ON workflow_center.wf_listener_log (tenant_id, instance_id, created_at DESC);
+
+COMMENT ON TABLE workflow_center.wf_listener_log IS '工作流事件监听器回调执行日志表';
+COMMENT ON COLUMN workflow_center.wf_listener_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_listener_log.event_id IS '监听事件唯一标识';
+COMMENT ON COLUMN workflow_center.wf_listener_log.instance_id IS '所属流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_listener_log.node_id IS '触发事件的节点 ID';
+COMMENT ON COLUMN workflow_center.wf_listener_log.node_name IS '触发事件的节点名称';
+COMMENT ON COLUMN workflow_center.wf_listener_log.event_type IS '监听事件类型（如 NODE_ENTER / NODE_LEAVE / FLOW_END）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.target_type IS '回调目标类型（SERVICE / ENDPOINT）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.target_service IS '目标内部微服务名';
+COMMENT ON COLUMN workflow_center.wf_listener_log.handler_code IS '内部服务监听器处理器编码';
+COMMENT ON COLUMN workflow_center.wf_listener_log.endpoint_code IS '外部集成接口编码';
+COMMENT ON COLUMN workflow_center.wf_listener_log.exec_mode IS '执行模式（SYNC / ASYNC）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.failure_policy IS '失败策略（IGNORE / FAIL_FLOW / RETRY）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.status IS '执行结果状态（SUCCESS / FAILED）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.request_payload IS '请求载荷（JSON 文本）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.response_payload IS '响应载荷（JSON 文本）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.error_message IS '失败错误信息';
+COMMENT ON COLUMN workflow_center.wf_listener_log.duration_ms IS '回调执行耗时（毫秒）';
+COMMENT ON COLUMN workflow_center.wf_listener_log.retry_count IS '重试次数';
+COMMENT ON COLUMN workflow_center.wf_listener_log.created_at IS '日志创建时间';
 
 -- 11.1 工作流中心一级目录、菜单与按钮权限种子数据
 INSERT INTO system_admin.sys_permission
@@ -2468,6 +3556,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_int_system_tenant_code
     ON integration_center.int_system (tenant_id, system_code)
     WHERE deleted = FALSE;
 
+COMMENT ON TABLE integration_center.int_system IS '外部集成系统连接配置表';
+COMMENT ON COLUMN integration_center.int_system.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN integration_center.int_system.tenant_id IS '租户 ID';
+COMMENT ON COLUMN integration_center.int_system.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN integration_center.int_system.system_code IS '外部系统唯一编码（租户内未删除唯一）';
+COMMENT ON COLUMN integration_center.int_system.system_name IS '外部系统名称';
+COMMENT ON COLUMN integration_center.int_system.base_url IS '外部系统基础服务地址';
+COMMENT ON COLUMN integration_center.int_system.default_protocol IS '默认通信协议（REST / SOAP / GRAPHQL 等）';
+COMMENT ON COLUMN integration_center.int_system.auth_type IS '认证方式（NONE / API_KEY / BEARER / BASIC / OAUTH2 等）';
+COMMENT ON COLUMN integration_center.int_system.auth_config_enc IS '加密存储的认证配置（JSON 密文）';
+COMMENT ON COLUMN integration_center.int_system.timeout_ms IS '默认调用超时时间（毫秒）';
+COMMENT ON COLUMN integration_center.int_system.description IS '系统用途描述';
+COMMENT ON COLUMN integration_center.int_system.status IS '系统状态（ENABLED / DISABLED）';
+COMMENT ON COLUMN integration_center.int_system.controlled_write_action IS '是否默认归属受控外部写动作体系';
+COMMENT ON COLUMN integration_center.int_system.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN integration_center.int_system.created_at IS '创建时间';
+COMMENT ON COLUMN integration_center.int_system.updated_by IS '最后更新人用户 ID';
+COMMENT ON COLUMN integration_center.int_system.updated_at IS '最后更新时间';
+COMMENT ON COLUMN integration_center.int_system.deleted IS '逻辑删除标记';
+
 CREATE TABLE IF NOT EXISTS integration_center.int_endpoint (
     id UUID PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
@@ -2503,6 +3611,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_int_endpoint_tenant_code
 CREATE INDEX IF NOT EXISTS idx_int_endpoint_system
     ON integration_center.int_endpoint (tenant_id, system_id)
     WHERE deleted = FALSE;
+
+COMMENT ON TABLE integration_center.int_endpoint IS '外部集成接口端点定义表';
+COMMENT ON COLUMN integration_center.int_endpoint.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN integration_center.int_endpoint.tenant_id IS '租户 ID';
+COMMENT ON COLUMN integration_center.int_endpoint.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN integration_center.int_endpoint.system_id IS '所属外部系统 ID';
+COMMENT ON COLUMN integration_center.int_endpoint.endpoint_code IS '接口唯一编码（租户内未删除唯一）';
+COMMENT ON COLUMN integration_center.int_endpoint.endpoint_name IS '接口名称';
+COMMENT ON COLUMN integration_center.int_endpoint.protocol IS '接口协议类型（REST / SOAP / GRAPHQL 等）';
+COMMENT ON COLUMN integration_center.int_endpoint.http_method IS 'HTTP 请求方法（GET / POST / PUT / DELETE 等）';
+COMMENT ON COLUMN integration_center.int_endpoint.path IS '相对请求路径';
+COMMENT ON COLUMN integration_center.int_endpoint.soap_action IS 'SOAP 协议 SOAPAction 头';
+COMMENT ON COLUMN integration_center.int_endpoint.content_type IS '请求 Content-Type';
+COMMENT ON COLUMN integration_center.int_endpoint.headers_template IS '请求头参数模板（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_endpoint.query_template IS 'URL 查询参数模板（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_endpoint.body_template IS '请求体内容模板';
+COMMENT ON COLUMN integration_center.int_endpoint.success_rule IS '响应成功判定规则（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_endpoint.extract_rules IS '响应字段提取规则（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_endpoint.timeout_ms IS '接口级超时时间（毫秒，0 表示沿用系统默认）';
+COMMENT ON COLUMN integration_center.int_endpoint.description IS '接口功能描述';
+COMMENT ON COLUMN integration_center.int_endpoint.status IS '接口状态（ENABLED / DISABLED）';
+COMMENT ON COLUMN integration_center.int_endpoint.controlled_write_action IS '是否受控写动作（需经审批与幂等保护）';
+COMMENT ON COLUMN integration_center.int_endpoint.created_by IS '创建人用户 ID';
+COMMENT ON COLUMN integration_center.int_endpoint.created_at IS '创建时间';
+COMMENT ON COLUMN integration_center.int_endpoint.updated_by IS '最后更新人用户 ID';
+COMMENT ON COLUMN integration_center.int_endpoint.updated_at IS '最后更新时间';
+COMMENT ON COLUMN integration_center.int_endpoint.deleted IS '逻辑删除标记';
 
 CREATE TABLE IF NOT EXISTS integration_center.int_invoke_log (
     id UUID PRIMARY KEY,
@@ -2545,6 +3680,34 @@ ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS controlled_
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS org_id UUID;
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS sanitized_flag BOOLEAN;
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS has_extra_headers BOOLEAN;
+
+COMMENT ON TABLE integration_center.int_invoke_log IS '外部集成接口调用追踪日志表';
+COMMENT ON COLUMN integration_center.int_invoke_log.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN integration_center.int_invoke_log.tenant_id IS '租户 ID';
+COMMENT ON COLUMN integration_center.int_invoke_log.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN integration_center.int_invoke_log.system_id IS '所属外部系统 ID';
+COMMENT ON COLUMN integration_center.int_invoke_log.system_code IS '外部系统编码快照';
+COMMENT ON COLUMN integration_center.int_invoke_log.endpoint_id IS '调用接口 ID';
+COMMENT ON COLUMN integration_center.int_invoke_log.endpoint_code IS '调用接口编码快照';
+COMMENT ON COLUMN integration_center.int_invoke_log.endpoint_name IS '调用接口名称快照';
+COMMENT ON COLUMN integration_center.int_invoke_log.protocol IS '调用协议类型';
+COMMENT ON COLUMN integration_center.int_invoke_log.caller_module IS '调用来源模块（DEBUG / AGENT / WORKFLOW / JOB 等）';
+COMMENT ON COLUMN integration_center.int_invoke_log.caller_ref_id IS '调用来源业务关联 ID';
+COMMENT ON COLUMN integration_center.int_invoke_log.request_url IS '实际请求完整 URL';
+COMMENT ON COLUMN integration_center.int_invoke_log.http_method IS '实际 HTTP 方法';
+COMMENT ON COLUMN integration_center.int_invoke_log.request_headers IS '脱敏后的请求头（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_invoke_log.request_body IS '脱敏后的请求体';
+COMMENT ON COLUMN integration_center.int_invoke_log.request_params IS '业务调用入参（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_invoke_log.status_code IS '外部接口 HTTP 响应状态码';
+COMMENT ON COLUMN integration_center.int_invoke_log.response_body IS '外部接口响应体内容';
+COMMENT ON COLUMN integration_center.int_invoke_log.extracted_data IS '按提取规则解析出的结构化数据（JSON 文本）';
+COMMENT ON COLUMN integration_center.int_invoke_log.success IS '本次调用是否成功';
+COMMENT ON COLUMN integration_center.int_invoke_log.error_message IS '调用失败错误信息';
+COMMENT ON COLUMN integration_center.int_invoke_log.duration_ms IS '调用耗时（毫秒）';
+COMMENT ON COLUMN integration_center.int_invoke_log.sanitized_flag IS '日志敏感字段是否已完成脱敏处理';
+COMMENT ON COLUMN integration_center.int_invoke_log.has_extra_headers IS '调用时是否携带了调用方透传的额外请求头';
+COMMENT ON COLUMN integration_center.int_invoke_log.created_by IS '触发人用户 ID';
+COMMENT ON COLUMN integration_center.int_invoke_log.created_at IS '调用发生时间';
 
 INSERT INTO system_admin.sys_permission
     (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
@@ -2859,6 +4022,46 @@ CREATE INDEX IF NOT EXISTS idx_agent_trace_run_user
 CREATE INDEX IF NOT EXISTS idx_agent_trace_run_flags
     ON agent_runtime.agent_trace_run (tenant_id, has_error, has_hitl, started_at DESC);
 
+COMMENT ON TABLE agent_runtime.agent_trace_run IS 'Agent 全链路可观测性运行汇总表（Trace Run）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.run_id IS '运行批次唯一 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.trace_id IS '全链路追踪 Trace ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.tenant_id IS '租户 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.user_id IS '发起用户 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.username IS '发起用户名快照';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.session_id IS '关联会话 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.source_scene IS '触发来源场景（CHAT / WORKFLOW / EVAL / API）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.agent_app_id IS '关联 Agent 应用 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.agent_code IS '关联 Agent 应用编码';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.agent_version IS '关联 Agent 应用版本号';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.prompt_version IS '关联 Prompt 版本标识';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.model_name IS '主模型名称快照';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.provider_type IS '模型供应商类型快照';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.status IS '运行状态（RUNNING / SUCCESS / FAILED / CANCELLED / WAITING_HITL）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.error_message IS '失败错误信息';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.has_error IS '本次链路是否包含异常 Span';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.has_hitl IS '本次链路是否触发人工介入（HITL）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.input_preview IS '用户输入摘要预览';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.output_preview IS '最终输出摘要预览';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.ttft_ms IS '首字延迟 TTFT（毫秒）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.total_duration_ms IS '总执行耗时（毫秒）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.prompt_tokens IS '累计输入 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.completion_tokens IS '累计输出 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.cached_tokens IS '累计缓存命中 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.total_tokens IS '累计总 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.estimated_cost IS '累计估算费用';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.span_count IS '包含的子 Span 总数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.tool_call_count IS '工具调用总次数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.tool_error_count IS '工具调用失败次数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.rag_call_count IS '知识库检索调用次数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.rag_hit_count IS '知识库检索累计命中片段数';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.metadata IS '链路扩展元数据（JSONB）';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.started_at IS '链路开始时间';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.ended_at IS '链路结束时间';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.created_at IS '记录创建时间';
+COMMENT ON COLUMN agent_runtime.agent_trace_run.updated_at IS '记录更新时间';
+
 CREATE TABLE IF NOT EXISTS agent_runtime.agent_trace_span (
     id                UUID           PRIMARY KEY DEFAULT uuidv7(),
     span_id           VARCHAR(64)    NOT NULL,
@@ -2899,6 +4102,39 @@ CREATE INDEX IF NOT EXISTS idx_agent_trace_span_run
     ON agent_runtime.agent_trace_span (run_id, started_at ASC, seq_no ASC);
 CREATE INDEX IF NOT EXISTS idx_agent_trace_span_tenant_type
     ON agent_runtime.agent_trace_span (tenant_id, span_type, started_at DESC);
+
+COMMENT ON TABLE agent_runtime.agent_trace_span IS 'Agent 全链路可观测性层级化 Span 节点明细表';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.span_id IS 'Span 节点唯一标识';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.parent_span_id IS '父级 Span 节点标识（根节点为空）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.run_id IS '所属运行批次 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.trace_id IS '全链路追踪 Trace ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.tenant_id IS '租户 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.span_type IS 'Span 节点类型（LLM / TOOL / RAG / GUARDRAIL / HITL / GRAPH_NODE 等）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.span_name IS 'Span 节点展示名称';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.status IS '节点执行状态（RUNNING / SUCCESS / FAILED / BLOCKED）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.seq_no IS '同 Run 内顺序序号';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.started_at IS '节点开始时间';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.ended_at IS '节点结束时间';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.duration_ms IS '节点执行耗时（毫秒）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.ttft_ms IS '首字延迟 TTFT（毫秒，仅 LLM 节点）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.model_name IS '调用模型名称';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.prompt_version IS '使用 Prompt 版本标识';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.prompt_tokens IS '输入 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.completion_tokens IS '输出 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.cached_tokens IS '缓存命中 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.total_tokens IS '总 Token 数';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.estimated_cost IS '估算费用';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.tool_name IS '调用工具名称';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.idempotent_hit IS '是否命中工具调用幂等缓存';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.rag_hit_count IS '检索命中文档分块数量';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.error_code IS '失败错误码';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.error_message IS '失败错误信息';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.input_payload IS '节点输入载荷快照（JSONB）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.output_payload IS '节点输出载荷快照（JSONB）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.metadata IS '节点扩展元数据（JSONB）';
+COMMENT ON COLUMN agent_runtime.agent_trace_span.created_at IS '记录创建时间';
 
 -- Agent Trace Explorer 数据字典与菜单权限种子
 INSERT INTO system_admin.sys_dict_type
@@ -2961,6 +4197,8 @@ ALTER TABLE system_admin.sys_permission
 
 ALTER TABLE system_admin.sys_dict_item
     ADD COLUMN IF NOT EXISTS i18n_labels JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+COMMENT ON COLUMN system_admin.sys_dict_item.i18n_labels IS '多语言字典项展示标签映射（JSONB，如 {"en-US":"..."}）';
 
 -- 预置内置菜单英文译文（幂等合并，不覆盖管理员手工修改）
 UPDATE system_admin.sys_permission p
@@ -3352,5 +4590,21 @@ CREATE TABLE IF NOT EXISTS workflow_center.wf_biz_document_status (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_wf_biz_document_status_obj
     ON workflow_center.wf_biz_document_status (tenant_id, biz_object_type, biz_object_id);
+
+COMMENT ON TABLE workflow_center.wf_biz_document_status IS '受控写动作本地业务单据状态回写投影表';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.id IS '主键 ID（UUIDv7）';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.tenant_id IS '租户 ID';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.org_id IS '所属组织机构 ID';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.biz_object_type IS '业务单据对象类型（如 ORDER）';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.biz_object_id IS '业务单据唯一 ID';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.biz_object_version IS '业务单据最新版本号';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.business_status IS '单据当前业务生效状态（如 CONFIRMED_EFFECTIVE）';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.last_instance_id IS '最近一次更新该单据的流程实例 ID';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.last_action_id IS '最近一次生效的受控动作 ID';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.last_action_code IS '最近一次生效的受控动作编码';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.last_external_receipt_id IS '最近一次外部系统业务回执编号';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.payload_snapshot IS '最近一次回写业务载荷快照（JSONB）';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.created_at IS '创建时间';
+COMMENT ON COLUMN workflow_center.wf_biz_document_status.updated_at IS '更新时间';
 
 COMMIT;

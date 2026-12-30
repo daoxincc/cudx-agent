@@ -17,13 +17,24 @@ import java.util.UUID;
 @TableName("system_admin.sys_role_skill_grant")
 public class SysRoleSkillGrantEntity {
 
+    /** 主键 ID（UUIDv7） */
     @TableId(type = IdType.INPUT)
     private UUID id;
+
+    /** 所属租户 ID */
     private String tenantId;
+
+    /** 角色编码 */
     private String roleCode;
+
+    /** 授权的 Agent 技能名称 */
     private String skillName;
+
+    /** 授权操作人 */
     @TableField(fill = FieldFill.INSERT)
     private String createdBy;
+
+    /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

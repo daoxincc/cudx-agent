@@ -25,15 +25,20 @@ import java.util.UUID;
 @TableName("system_admin.sys_org")
 public class SysOrgEntity {
 
+    /** 主键 ID（UUIDv7） */
     @TableId(type = IdType.INPUT)
     private UUID id;
 
+    /** 所属租户 ID */
     private String tenantId;
 
+    /** 组织机构编码（全局唯一） */
     private String orgCode;
 
+    /** 组织机构名称 */
     private String orgName;
 
+    /** 上级组织机构 ID（顶级节点为 null） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private UUID parentId;
 
@@ -44,19 +49,26 @@ public class SysOrgEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private UUID leaderId;
 
+    /** 联系电话 */
     private String phone;
 
+    /** 联系邮箱 */
     private String email;
 
+    /** 排序号（升序） */
     private Integer sortOrder;
 
+    /** 状态：ACTIVE / DISABLED */
     private String status;
 
+    /** 备注说明 */
     private String remark;
 
+    /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 
+    /** 最后更新时间 */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 }

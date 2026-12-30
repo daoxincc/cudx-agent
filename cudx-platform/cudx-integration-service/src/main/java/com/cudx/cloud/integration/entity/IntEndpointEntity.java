@@ -22,17 +22,23 @@ import java.util.UUID;
 @TableName("integration_center.int_endpoint")
 public class IntEndpointEntity {
 
+    /** 主键 ID（UUIDv7） */
     @TableId(type = IdType.INPUT)
     private UUID id;
 
+    /** 租户 ID */
     private String tenantId;
 
+    /** 所属组织 ID */
     private UUID orgId;
 
+    /** 所属外部系统连接器 ID */
     private UUID systemId;
 
+    /** 接口唯一编码 */
     private String endpointCode;
 
+    /** 接口显示名称 */
     private String endpointName;
 
     /** 协议类型：REST / SOAP_1_1 / SOAP_1_2 */
@@ -68,25 +74,32 @@ public class IntEndpointEntity {
     /** 接口级超时毫秒（0 表示继承所属系统超时） */
     private Integer timeoutMs;
 
+    /** 接口功能描述 */
     private String description;
 
+    /** 接口启停状态（ENABLED / DISABLED） */
     private String status;
 
     /** 是否为受控外部写动作端点（为 true 时仅允许携带合法 HMAC 凭据的受控动作入口调用） */
     private Boolean controlledWriteAction;
 
+    /** 创建人 */
     @TableField(fill = FieldFill.INSERT)
     private String createdBy;
 
+    /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 
+    /** 最近更新人 */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private String updatedBy;
 
+    /** 最近更新时间 */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private OffsetDateTime updatedAt;
 
+    /** 逻辑删除标记 */
     @TableLogic(value = "false", delval = "true")
     private Boolean deleted;
 }

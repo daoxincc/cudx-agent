@@ -20,30 +20,74 @@ import java.util.UUID;
 @TableName("job_center.job_log")
 public class JobLogEntity {
 
+    /** 主键 ID（UUIDv7） */
     @TableId(type = IdType.INPUT)
     private UUID id;
 
+    /** 租户 ID */
     private String tenantId;
+
+    /** 关联定时任务 ID */
     private UUID jobId;
+
+    /** 定时任务编码快照 */
     private String jobCode;
+
+    /** 定时任务名称快照 */
     private String jobName;
+
+    /** 触发方式（CRON / MANUAL / RETRY / API） */
     private String triggerType;
+
+    /** 手动触发人用户 ID */
     private UUID triggerUserId;
+
+    /** 分布式链路追踪 ID */
     private String traceId;
+
+    /** 实际调度命中的执行器地址 */
     private String executorAddress;
+
+    /** 任务处理器名称快照 */
     private String handlerName;
+
+    /** 本次执行的任务参数快照 */
     private String jobParam;
+
+    /** 分片索引（从 0 开始） */
     private Integer shardIndex;
+
+    /** 分片总数 */
     private Integer shardTotal;
+
+    /** 当前重试次数序号（0 表示首次执行） */
     private Integer retryAttempt;
+
+    /** 调度触发时间 */
     private OffsetDateTime triggerTime;
+
+    /** 调度触发状态（PENDING / SUCCESS / FAILED） */
     private String triggerStatus;
+
+    /** 调度触发结果说明 */
     private String triggerMsg;
+
+    /** 执行器开始处理时间 */
     private OffsetDateTime handleStartTime;
+
+    /** 执行器结束处理时间 */
     private OffsetDateTime handleEndTime;
+
+    /** 任务执行耗时（毫秒） */
     private Long durationMs;
+
+    /** 执行结果状态（WAITING / RUNNING / SUCCESS / FAILED / TIMEOUT / KILLED） */
     private String handleStatus;
+
+    /** 执行结果详情或异常日志 */
     private String handleMsg;
+
+    /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }

@@ -20,11 +20,20 @@ import java.util.UUID;
 @TableName("system_admin.sys_role_org_scope")
 public class SysRoleOrgScopeEntity {
 
+    /** 主键 ID（UUIDv7） */
     @TableId(type = IdType.INPUT)
     private UUID id;
+
+    /** 所属租户 ID */
     private String tenantId;
+
+    /** 角色编码 */
     private String roleCode;
+
+    /** 授权可访问的组织机构 ID */
     private UUID orgId;
+
+    /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 }
