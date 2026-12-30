@@ -142,15 +142,49 @@ class WorkflowTaskTimeoutJobTest {
         verify(taskMapper).update(any());
         assertEquals(fixedDueAt, remindTask.getDueAt());
 
-        // 普通非受控节点仍可按策略 AUTO_APPROVE
-        ArgumentCaptor<HandleTaskRequest> approveCaptor = ArgumentCaptor.forClass(HandleTaskRequest.class);
-        verify(runtimeService).handleTask(any(), eq(normalApproveTask.getId()), approveCaptor.capture());
-        assertEquals(TaskHandleAction.APPROVE, approveCaptor.getValue().action());
+        // 普通非受控节点按策略走专用系统超时自动通过入口（不触发人工入口的 TASK_EXPIRED 拒绝）
+        verify(taskActionSupport).autoApproveOverdueTask(any(), eq(normalApproveTask.getId()), anyString());
 
         // 受控写动作节点禁用 AUTO_APPROVE，强制走 expireAndRejectTask
         verify(runtimeService, never()).handleTask(any(), eq(controlledApproveTask.getId()), any());
+        verify(taskActionSupport, never()).autoApproveOverdueTask(any(), eq(controlledApproveTask.getId()), anyString());
         verify(taskActionSupport).expireAndRejectTask(eq(controlledApproveTask.getId()), anyString());
         verify(taskActionSupport).expireAndRejectTask(eq(rejectTask.getId()), anyString());
+    }
+
+    @Test
+    void handleTimeoutTasks_overdueRemindRespectsRemindAtInterval() {
+        WfTaskEntity overdueRemindTask = overdueTask("node_remind");
+        // remindAt 仍在 24 小时后，本轮扫描不应再次发信
+        overdueRemindTask.setRemindAt(OffsetDateTime.now().plusHours(24));
+
+        Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
+        emptyRemindPage.setRecords(List.of());
+        Page<WfTaskEntity> overduePage = new Page<>(1, 100);
+        overduePage.setRecords(List.of(overdueRemindTask));
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class)))
+                .thenReturn(emptyRemindPage, overduePage);
+
+        UUID defId = UUID.randomUUID();
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        when(instanceMapper.selectById(any())).thenReturn(inst);
+
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(version);
+        when(workflowEngine.parseGraph("{}")).thenReturn(new WorkflowGraph(List.of(
+                new WorkflowGraph.WorkflowNode("node_remind", "APPROVAL", "催办节点", Map.of(), Map.of("timeoutAction", "REMIND"))
+        ), List.of()));
+
+        JobContext ctx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-2");
+        JobResult res = job.handleTimeoutTasks(ctx);
+
+        assertTrue(res.ok());
+        assertTrue(res.message().contains("催办 0"));
+        verify(noticeSender, never()).send(any());
     }
 
     private WfTaskEntity overdueTask(String nodeId) {

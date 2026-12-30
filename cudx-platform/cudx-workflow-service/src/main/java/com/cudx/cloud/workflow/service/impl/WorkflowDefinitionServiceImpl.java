@@ -368,6 +368,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 validateAllJoinReachability(graph, node, reachable, nodeDisplay);
             }
         }
+        assertNoCyclesInReachableGraph(graph, startNode.id(), validNodeIds);
     }
 
     private void validateConditionNodeBranches(
@@ -440,6 +441,38 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             }
         }
         return visited;
+    }
+
+    /**
+     * 基于三色 DFS 检查从 START 可达子图是否存在有向环（含审批回路），确保发布版本严格满足 DAG 约束。
+     */
+    private void assertNoCyclesInReachableGraph(WorkflowGraph graph, String startNodeId, Set<String> validNodeIds) {
+        CycleCheckState state = new CycleCheckState(validNodeIds, new LinkedHashSet<>(), new LinkedHashSet<>());
+        dfsCheckCycle(graph, startNodeId, state);
+    }
+
+    private record CycleCheckState(Set<String> validNodeIds, Set<String> visiting, Set<String> visited) {}
+
+    private void dfsCheckCycle(WorkflowGraph graph, String nodeId, CycleCheckState state) {
+        if (nodeId == null || state.visited().contains(nodeId)) {
+            return;
+        }
+        if (!state.visiting().add(nodeId)) {
+            WorkflowGraph.WorkflowNode cycleNode = graph.findNode(nodeId);
+            String display = (cycleNode != null && cycleNode.label() != null && !cycleNode.label().isBlank())
+                    ? cycleNode.label()
+                    : nodeId;
+            // 流程画布存在循环连线（节点【{0}】形成回路），请移除回路后再发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_CYCLE_DETECTED, display);
+        }
+        for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(nodeId, null)) {
+            String target = edge.target();
+            if (target != null && state.validNodeIds().contains(target)) {
+                dfsCheckCycle(graph, target, state);
+            }
+        }
+        state.visiting().remove(nodeId);
+        state.visited().add(nodeId);
     }
 
     private boolean isAllJoinNode(WorkflowGraph.WorkflowNode node) {

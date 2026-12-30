@@ -67,7 +67,10 @@ class ControlledActionG1AcceptanceTest {
     static void initTableInfo() {
         MybatisConfiguration configuration = new MybatisConfiguration();
         configuration.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), WfControlledActionEntity.class);
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
+        TableInfoHelper.initTableInfo(assistant, WfControlledActionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, com.cudx.cloud.workflow.entity.WfOutboxEventEntity.class);
+        TableInfoHelper.initTableInfo(assistant, com.cudx.cloud.workflow.entity.WfNodeExecutionEntity.class);
     }
 
     @BeforeEach
@@ -498,5 +501,78 @@ class ControlledActionG1AcceptanceTest {
         assertEquals(false, claimed);
         verify(integrationClient, never()).invoke(any());
         verify(actionMapper).update(any());
+    }
+
+    @Test
+    @DisplayName("外部写入已 CONFIRMED 但本地回写耗尽失败时，retryFailedWriteback 仅补做本地回写并恢复流程，绝不重发外部写入")
+    void retryFailedWriteback_restoresFailedNodeAndCompletesWritebackWithoutReinvokingExternal() {
+        com.cudx.cloud.workflow.mapper.WfOutboxEventMapper outboxMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfOutboxEventMapper.class);
+        com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper ledgerMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper.class);
+        com.cudx.cloud.workflow.mapper.WfInstanceMapper instanceMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
+        com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper versionMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper.class);
+        com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper nodeExecMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper.class);
+        com.cudx.cloud.workflow.engine.WorkflowEngine workflowEngine =
+                mock(com.cudx.cloud.workflow.engine.WorkflowEngine.class);
+
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, guard, ExternalResultQueryPort.DEFAULT_UNKNOWN, objectMapper
+        );
+        coordinator.setNodeExecutionMapper(nodeExecMapper);
+
+        UUID instId = UUID.randomUUID();
+        UUID nodeExecId = UUID.randomUUID();
+        UUID outboxId = UUID.randomUUID();
+        approvedAction.setInstanceId(instId);
+        approvedAction.setNodeExecutionId(nodeExecId);
+        approvedAction.setStatus(ControlledActionStatus.CONFIRMED.name());
+        approvedAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_FAILED);
+        approvedAction.setExternalReceiptId("EXT-RECEIPT-99");
+
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity failedNode =
+                new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        failedNode.setId(nodeExecId);
+        failedNode.setNodeId("approve-1");
+        failedNode.setStatus("FAILED");
+
+        com.cudx.cloud.workflow.entity.WfInstanceEntity failedInst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
+        failedInst.setId(instId);
+        failedInst.setDefinitionId(UUID.randomUUID());
+        failedInst.setVersion(1);
+        failedInst.setStatus(com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus.FAILED.name());
+
+        com.cudx.cloud.workflow.entity.WfOutboxEventEntity failedOutbox =
+                new com.cudx.cloud.workflow.entity.WfOutboxEventEntity();
+        failedOutbox.setId(outboxId);
+        failedOutbox.setInstanceId(instId);
+        failedOutbox.setActionId(actionId);
+        failedOutbox.setEventType(WorkflowControlledActionCoordinator.EVENT_ACTION_CONFIRMED_WRITEBACK);
+        failedOutbox.setDedupKey("action-wb:" + actionId);
+        failedOutbox.setStatus(WorkflowControlledActionCoordinator.OUTBOX_PENDING);
+
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.cudx.cloud.workflow.entity.WfOutboxEventEntity> outboxPage =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 1);
+        outboxPage.setRecords(List.of(failedOutbox));
+
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(nodeExecMapper.selectById(nodeExecId)).thenReturn(failedNode);
+        when(instanceMapper.selectById(instId)).thenReturn(failedInst);
+        when(outboxMapper.selectPage(any(), any())).thenReturn(outboxPage);
+        when(outboxMapper.selectById(outboxId)).thenReturn(failedOutbox);
+        when(outboxMapper.lockByIdForUpdate(outboxId)).thenReturn(failedOutbox);
+        when(ledgerMapper.insertIgnoreConflict(any())).thenReturn(1);
+
+        WfControlledActionEntity result = coordinator.retryFailedWriteback(actionId, "admin");
+        assertNotNull(result);
+        assertEquals(com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus.WAITING_ACTION.name(), failedInst.getStatus());
+        verify(integrationClient, never()).invoke(any());
+        verify(ledgerMapper).insertIgnoreConflict(any());
+        verify(nodeExecMapper).update(any());
     }
 }

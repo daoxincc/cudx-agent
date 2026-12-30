@@ -32,6 +32,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     DEFINITION_GRAPH_EDGE_TARGET_MISSING(400, "workflow.definition.graph_edge_target_missing", "流程节点【{0}】的下游连线指向了不存在的目标节点【{1}】"),
     DEFINITION_GRAPH_CONDITION_BRANCH_UNCONNECTED(400, "workflow.definition.graph_condition_branch_unconnected", "条件分支节点【{0}】的分支【{1}】未连接下游节点"),
     DEFINITION_GRAPH_JOIN_INCOMING_UNREACHABLE(400, "workflow.definition.graph_join_incoming_unreachable", "并行汇聚节点【{0}】存在不可达的上游分支，无法完成汇聚"),
+    DEFINITION_GRAPH_CYCLE_DETECTED(400, "workflow.definition.graph_cycle_detected", "流程画布存在循环连线（节点【{0}】形成回路），请移除回路后再发布"),
     DEFINITION_START_NODE_MISSING(400, "workflow.definition.start_node_missing", "流程定义中未找到起始节点"),
     VERSION_NOT_FOUND(404, "workflow.version.not_found", "指定工作流发布版本不存在: definitionId={0}, version={1}"),
     VERSION_GRAPH_PARSE_FAILED(400, "workflow.version.graph_parse_failed", "工作流版本流程图解析失败"),
@@ -96,6 +97,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     CONTROLLED_ACTION_RECONCILE_ASSIGNEE_FORBIDDEN(403, "workflow.action.reconcile_assignee_forbidden", "仅指定对账人（{0}）或管理员有权裁决该受控动作"),
     CONTROLLED_ACTION_RECONCILE_RECEIPT_REQUIRED(400, "workflow.action.reconcile_receipt_required", "裁决为外部已生效时必须提供外部回执号"),
     CONTROLLED_ACTION_RECONCILE_DECISION_UNSUPPORTED(400, "workflow.action.reconcile_decision_unsupported", "不支持的对账裁决结论：{0}"),
+    CONTROLLED_ACTION_WRITEBACK_RETRY_NOT_ALLOWED(409, "workflow.action.writeback_retry_not_allowed", "仅外部已确认生效且本地回写失败（WRITEBACK_FAILED）的受控动作支持补做本地回写，当前状态={0}，回写状态={1}"),
 
     // 审批任务处理
     TASK_ACTION_REQUIRED(400, "workflow.task.action_required", "审批动作不能为空"),

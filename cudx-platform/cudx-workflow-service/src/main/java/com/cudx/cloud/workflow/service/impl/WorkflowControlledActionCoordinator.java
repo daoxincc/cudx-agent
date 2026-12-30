@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceReceiptPatchRequest;
@@ -614,6 +615,129 @@ public class WorkflowControlledActionCoordinator {
             output.put("writebackStatus", WRITEBACK_DONE);
             resumeWorkflowForAction(action, true, "回写完成补偿续跑", output);
         }
+    }
+
+    /**
+     * 针对“外部写入已确认生效，但本地回写重试耗尽（WRITEBACK_FAILED）”的受控动作，
+     * 不重发外部写入请求，仅重置本地回写 Outbox 与节点/实例挂起态并立即补做本地回写与流程续跑。
+     *
+     * @param actionId 受控动作 ID
+     * @param operator 操作人标识
+     * @return 恢复后的受控动作实体
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WfControlledActionEntity retryFailedWriteback(UUID actionId, String operator) {
+        if (actionId == null) {
+            // 受控动作 ID 不能为空
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_ID_REQUIRED);
+        }
+        WfControlledActionEntity pre = actionMapper.selectById(actionId);
+        if (pre == null) {
+            // 受控动作记录不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECORD_NOT_FOUND);
+        }
+        // 严格遵守全局锁序 wf_instance -> wf_controlled_action
+        if (pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
+        WfControlledActionEntity action = actionMapper.lockByIdForUpdate(actionId);
+        if (action == null) {
+            // 受控动作记录不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_RECORD_NOT_FOUND);
+        }
+        ControlledActionStatus status = parseStatus(action.getStatus());
+        if (!status.isConfirmedEffective() || !WRITEBACK_FAILED.equals(action.getWritebackStatus())) {
+            // 仅外部已确认生效且本地回写失败（WRITEBACK_FAILED）的受控动作支持补做本地回写
+            throw BusinessException.of(
+                    WorkflowErrorCode.CONTROLLED_ACTION_WRITEBACK_RETRY_NOT_ALLOWED,
+                    action.getStatus(),
+                    action.getWritebackStatus()
+            );
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        // 1. 重置动作回写状态为 PENDING
+        actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getId, actionId)
+                .set(WfControlledActionEntity::getWritebackStatus, WRITEBACK_PENDING)
+                .set(WfControlledActionEntity::getExternalMessage,
+                        "人工触发本地回写恢复（操作人：" + safeStr(operator) + "）")
+                .set(WfControlledActionEntity::getUpdatedAt, now));
+
+        // 2. 恢复节点执行记录与流程实例至 WAITING_ACTION（仅恢复因回写失败而收敛为 FAILED 的记录）
+        if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
+            WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
+            if (nodeExec != null && "FAILED".equals(nodeExec.getStatus())) {
+                nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getId, nodeExec.getId())
+                        .eq(WfNodeExecutionEntity::getStatus, "FAILED")
+                        .set(WfNodeExecutionEntity::getStatus, "WAITING_ACTION")
+                        .set(WfNodeExecutionEntity::getErrorMessage, null)
+                        .set(WfNodeExecutionEntity::getFinishedAt, null));
+                if (action.getInstanceId() != null) {
+                    WfInstanceEntity instance = instanceMapper.selectById(action.getInstanceId());
+                    if (instance != null && WorkflowInstanceStatus.FAILED.name().equals(instance.getStatus())) {
+                        instance.setStatus(WorkflowInstanceStatus.WAITING_ACTION.name());
+                        instance.setCurrentNodeIds(writeJsonSafe(List.of(nodeExec.getNodeId())));
+                        instance.setErrorMessage(null);
+                        instance.setFinishedAt(null);
+                        instance.setUpdatedAt(now);
+                        instanceMapper.updateById(instance);
+                    }
+                }
+            }
+        }
+
+        // 3. 重新激活失败的 Outbox 事件（若不存在则补建一条），并立即尝试投递执行一次本地回写与流程续跑
+        List<WfOutboxEventEntity> existingOutboxes = outboxMapper.selectPage(
+                new Page<>(1, 1, false),
+                new LambdaQueryWrapper<WfOutboxEventEntity>()
+                        .eq(WfOutboxEventEntity::getActionId, actionId)
+                        .eq(WfOutboxEventEntity::getEventType, EVENT_ACTION_CONFIRMED_WRITEBACK)
+                        .orderByDesc(WfOutboxEventEntity::getUpdatedAt)
+        ).getRecords();
+        WfOutboxEventEntity outbox = (existingOutboxes != null && !existingOutboxes.isEmpty())
+                ? existingOutboxes.getFirst()
+                : null;
+        UUID outboxId;
+        if (outbox != null) {
+            outboxId = outbox.getId();
+            outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                    .eq(WfOutboxEventEntity::getId, outboxId)
+                    .set(WfOutboxEventEntity::getStatus, OUTBOX_PENDING)
+                    .set(WfOutboxEventEntity::getRetryCount, 0)
+                    .set(WfOutboxEventEntity::getNextRetryAt, now)
+                    .set(WfOutboxEventEntity::getLastError, null)
+                    .set(WfOutboxEventEntity::getUpdatedAt, now));
+        } else {
+            WfOutboxEventEntity newEvent = new WfOutboxEventEntity();
+            outboxId = UuidV7Util.nextId();
+            newEvent.setId(outboxId);
+            newEvent.setTenantId(action.getTenantId());
+            newEvent.setInstanceId(action.getInstanceId());
+            newEvent.setActionId(action.getId());
+            newEvent.setEventType(EVENT_ACTION_CONFIRMED_WRITEBACK);
+            newEvent.setDedupKey("action-wb:" + action.getId());
+            newEvent.setPayloadJson(writeJsonSafe(Map.of(
+                    "actionId", action.getId().toString(),
+                    "externalReceiptId", safeStr(action.getExternalReceiptId()),
+                    "retriedBy", safeStr(operator)
+            )));
+            newEvent.setStatus(OUTBOX_PENDING);
+            newEvent.setRetryCount(0);
+            newEvent.setNextRetryAt(now);
+            newEvent.setCreatedAt(now);
+            newEvent.setUpdatedAt(now);
+            outboxMapper.insert(newEvent);
+        }
+
+        try {
+            processOutboxEvent(outboxId);
+        } catch (Exception ex) {
+            log.warn("Immediate writeback retry failed for action {}, will be retried by recovery job: {}",
+                    actionId, ex.getMessage());
+        }
+        return actionMapper.selectById(actionId);
     }
 
     private ControlledActionStatus applyExternalOutcomeLocked(

@@ -80,6 +80,24 @@ public class WorkflowControlledActionController {
         return R.ok(coordinator.reconcileAction(actionId, req, operator));
     }
 
+    /**
+     * 补做本地回写并恢复流程推进（仅用于外部写入已确认生效但本地回写重试耗尽的受控动作，绝不重发外部写入）。
+     */
+    @Operation(summary = "补做受控动作本地回写并恢复流程")
+    @RequirePermission("workflow:action:reconcile")
+    @PostMapping("/{actionId}/retry-writeback")
+    public R<WfControlledActionEntity> retryWriteback(@PathVariable UUID actionId) {
+        UserContext user = requireAuthenticated();
+        WfControlledActionEntity existing = actionMapper.selectById(actionId);
+        if (existing == null || !user.tenantId().equals(existing.getTenantId())) {
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
+        }
+        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
+        String operator = user.username() != null && !user.username().isBlank() ? user.username() : user.userId();
+        return R.ok(coordinator.retryFailedWriteback(actionId, operator));
+    }
+
     private UserContext requireAuthenticated() {
         UserContext user = UserContextHolder.get();
         if (user == null || !user.isAuthenticated()) {

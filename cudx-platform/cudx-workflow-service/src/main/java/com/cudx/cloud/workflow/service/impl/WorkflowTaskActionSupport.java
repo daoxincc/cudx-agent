@@ -161,6 +161,30 @@ public class WorkflowTaskActionSupport {
      */
     @Transactional(rollbackFor = Exception.class)
     public WfInstanceEntity handleTask(UserContext user, UUID taskId, HandleTaskRequest req) {
+        return handleTaskInternal(user, taskId, req, false);
+    }
+
+    /**
+     * 系统超时调度自动通过指定已到期的普通审批任务（不适用于绑定受控外部动作的任务）。
+     *
+     * @param systemUser 系统调度上下文
+     * @param taskId     审批任务 ID
+     * @param comment    超时自动通过意见
+     * @return 更新后的流程实例
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WfInstanceEntity autoApproveOverdueTask(UserContext systemUser, UUID taskId, String comment) {
+        String safeComment = (comment != null && !comment.isBlank()) ? comment.trim() : "审批超时，系统自动通过";
+        return handleTaskInternal(systemUser, taskId,
+                new HandleTaskRequest(TaskHandleAction.APPROVE, safeComment, null), true);
+    }
+
+    private WfInstanceEntity handleTaskInternal(
+            UserContext user,
+            UUID taskId,
+            HandleTaskRequest req,
+            boolean allowOverdueSystemApprove
+    ) {
         if (req == null || req.action() == null) {
             // 审批动作不能为空
             throw BusinessException.of(WorkflowErrorCode.TASK_ACTION_REQUIRED);
@@ -176,9 +200,17 @@ public class WorkflowTaskActionSupport {
         }
 
         // 先定位所属实例并获取实例级排他锁，拿锁后重读 task 与 instance 校验最新状态，防止并发会签或并行分支覆盖实例状态
-        WfTaskEntity preTask = requirePendingTask(user, taskId);
+        WfTaskEntity preTask = requirePendingTask(user, taskId, allowOverdueSystemApprove);
+        if (allowOverdueSystemApprove && preTask.getActionId() != null) {
+            // 受控写动作任务禁止超时自动通过
+            throw BusinessException.of(WorkflowErrorCode.TASK_EXPIRED);
+        }
         instanceMapper.lockInstanceExclusive(preTask.getInstanceId());
-        WfTaskEntity task = requirePendingTask(user, taskId);
+        WfTaskEntity task = requirePendingTask(user, taskId, allowOverdueSystemApprove);
+        if (allowOverdueSystemApprove && task.getActionId() != null) {
+            // 受控写动作任务禁止超时自动通过
+            throw BusinessException.of(WorkflowErrorCode.TASK_EXPIRED);
+        }
         WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
         if (instance == null || !WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus())) {
             // 对应流程实例当前不在待审批状态
@@ -718,6 +750,10 @@ public class WorkflowTaskActionSupport {
     }
 
     private WfTaskEntity requirePendingTask(UserContext user, UUID taskId) {
+        return requirePendingTask(user, taskId, false);
+    }
+
+    private WfTaskEntity requirePendingTask(UserContext user, UUID taskId, boolean allowOverdue) {
         WfTaskEntity task = taskMapper.selectOne(
                 new LambdaQueryWrapper<WfTaskEntity>()
                         .eq(WfTaskEntity::getTenantId, normalizeTenant(user.tenantId()))
@@ -731,7 +767,8 @@ public class WorkflowTaskActionSupport {
             // 该任务已处理或已失效
             throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED);
         }
-        if (task.getDueAt() != null && OffsetDateTime.now().isAfter(task.getDueAt())) {
+        if (!allowOverdue && task.getDueAt() != null && OffsetDateTime.now().isAfter(task.getDueAt())
+                && isHardExpireTask(task)) {
             // 该审批任务已超时失效，禁止继续办理
             throw BusinessException.of(WorkflowErrorCode.TASK_EXPIRED);
         }
@@ -740,6 +777,39 @@ public class WorkflowTaskActionSupport {
             throw BusinessException.of(WorkflowErrorCode.TASK_NOT_ASSIGNED_APPROVER);
         }
         return task;
+    }
+
+    /**
+     * 判断当前逾期待办是否属于硬截止失效策略：
+     * 受控写动作任务一律硬截止；普通审批节点仅在配置 AUTO_REJECT / AUTO_APPROVE 时硬截止，
+     * 配置为 REMIND（仅催办）时允许审批人在逾期后继续人工办理。
+     */
+    private boolean isHardExpireTask(WfTaskEntity task) {
+        if (task.getActionId() != null) {
+            return true;
+        }
+        WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
+        if (instance == null || instance.getDefinitionId() == null || instance.getVersion() == null) {
+            return false;
+        }
+        WfDefinitionVersionEntity version = versionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, instance.getDefinitionId())
+                        .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion())
+        );
+        if (version == null || version.getGraphJson() == null) {
+            return false;
+        }
+        WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
+        WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(task.getNodeId()) : null;
+        if (node == null) {
+            return false;
+        }
+        Object raw = node.safeConfig().get("timeoutAction");
+        String timeoutAction = raw != null && !String.valueOf(raw).isBlank()
+                ? String.valueOf(raw).trim().toUpperCase(Locale.ROOT)
+                : "REMIND";
+        return "AUTO_REJECT".equals(timeoutAction) || "AUTO_APPROVE".equals(timeoutAction);
     }
 
     private record TaskCloneSpec(

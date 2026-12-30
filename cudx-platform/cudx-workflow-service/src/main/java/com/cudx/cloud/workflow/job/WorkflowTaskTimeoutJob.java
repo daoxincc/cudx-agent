@@ -133,8 +133,12 @@ public class WorkflowTaskTimeoutJob {
                 }
                 if ("AUTO_APPROVE".equals(action)) {
                     UserContext sysUser = buildSystemUser(task);
-                    runtimeService.handleTask(sysUser, task.getId(),
-                            new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
+                    if (taskActionSupport != null) {
+                        taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
+                    } else {
+                        runtimeService.handleTask(sysUser, task.getId(),
+                                new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
+                    }
                     autoApproved++;
                 } else if ("AUTO_REJECT".equals(action) || controlledActionTask) {
                     if (taskActionSupport != null) {
@@ -146,12 +150,15 @@ public class WorkflowTaskTimeoutJob {
                         log.error("WorkflowTaskActionSupport unavailable to expire overdue task {}", task.getId());
                     }
                 } else {
-                    sendRemindNotice(task);
-                    taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
-                            .eq(WfTaskEntity::getId, task.getId())
-                            .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                            .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
-                    reminded++;
+                    // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰
+                    if (task.getRemindAt() == null || !now.isBefore(task.getRemindAt())) {
+                        sendRemindNotice(task);
+                        taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                                .eq(WfTaskEntity::getId, task.getId())
+                                .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                                .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+                        reminded++;
+                    }
                 }
             } catch (Exception ex) {
                 failed++;

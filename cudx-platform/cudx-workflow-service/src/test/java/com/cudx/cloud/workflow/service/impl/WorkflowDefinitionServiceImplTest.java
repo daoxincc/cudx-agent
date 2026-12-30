@@ -270,6 +270,30 @@ class WorkflowDefinitionServiceImplTest {
         when(workflowEngine.parseGraph(any())).thenReturn(missingTargetEdgeGraph);
         BusinessException missingTargetEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
         assertEquals("workflow.definition.graph_edge_target_missing", missingTargetEx.getMessageCode());
+
+        // 6. 包含审批回路（条件 -> 审批 -> 回到同一条件）被 DAG 环检测拦截
+        WorkflowGraph cyclicApprovalGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件判断", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "loop", "label", "继续审批"),
+                                        Map.of("id", "done", "label", "结束", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("approve_1", "APPROVAL", "复审节点", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "approve_1", "loop", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "approve_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "end_1", "done", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(cyclicApprovalGraph);
+        BusinessException cycleEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_cycle_detected", cycleEx.getMessageCode());
     }
 
     private UserContext sampleUser() {

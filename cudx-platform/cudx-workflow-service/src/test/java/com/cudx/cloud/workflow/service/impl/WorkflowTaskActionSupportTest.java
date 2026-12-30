@@ -480,6 +480,39 @@ class WorkflowTaskActionSupportTest {
         verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
     }
 
+    @Test
+    @DisplayName("普通审批已超期时，系统超时自动通过入口 autoApproveOverdueTask 可正常通过并推进流程")
+    void autoApproveOverdueTask_succeedsForOverdueNormalTask() {
+        UserContext sysUser = user("u-1", "系统超时调度", true);
+        WfTaskEntity overdueTask = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        overdueTask.setDueAt(java.time.OffsetDateTime.now().minusHours(2));
+        WfInstanceEntity instance = buildWaitingInstance(overdueTask.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("timeoutAction", "AUTO_APPROVE"));
+        stubApprovalEnvironment(overdueTask, instance, graph, List.of(overdueTask));
+
+        taskSupport.autoApproveOverdueTask(sysUser, overdueTask.getId(), "审批超时，系统自动通过");
+
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), overdueTask.getStatus());
+        verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
+    }
+
+    @Test
+    @DisplayName("配置 REMIND 仅催办策略的审批任务逾期后，审批人仍可正常人工点击同意办理")
+    void handleTask_allowsManualApproveWhenOverdueUnderRemindPolicy() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity overdueRemindTask = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        overdueRemindTask.setDueAt(java.time.OffsetDateTime.now().minusHours(3));
+        WfInstanceEntity instance = buildWaitingInstance(overdueRemindTask.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("timeoutAction", "REMIND"));
+        stubApprovalEnvironment(overdueRemindTask, instance, graph, List.of(overdueRemindTask));
+
+        taskSupport.handleTask(approver, overdueRemindTask.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "逾期补办同意", Map.of()));
+
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), overdueRemindTask.getStatus());
+        verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
+    }
+
     private void stubApprovalEnvironment(
             WfTaskEntity task,
             WfInstanceEntity instance,
