@@ -29,6 +29,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -209,7 +210,30 @@ public class WorkflowEngine {
      * @param targetNodeId 目标节点 ID
      */
     public void jumpToNode(WfInstanceEntity instance, WorkflowGraph graph, String targetNodeId) {
-        clearJoinVariables(instance, graph);
+        jumpToNodes(instance, graph, targetNodeId != null ? List.of(targetNodeId) : List.of());
+    }
+
+    /**
+     * 从多个目标节点同时重新推进流程（用于失败重试时增量恢复失败节点与被连带取消的内/外层并行分支）。
+     * <p>
+     * 仅清理从 {@code targetNodeIds} 正向可达的下游 {@code PARALLEL(JOIN)} 变量，
+     * 完整保留位于重试起点上游、已执行完成的 {@code JOIN} 节点输出变量。
+     * </p>
+     *
+     * @param instance      流程实例
+     * @param graph         流程 DAG 图
+     * @param targetNodeIds 待重新推进的目标节点 ID 集合
+     */
+    public void jumpToNodes(WfInstanceEntity instance, WorkflowGraph graph, Collection<String> targetNodeIds) {
+        Set<String> normalizedTargets = new LinkedHashSet<>();
+        if (targetNodeIds != null) {
+            for (String id : targetNodeIds) {
+                if (id != null && !id.isBlank()) {
+                    normalizedTargets.add(id.trim());
+                }
+            }
+        }
+        clearDownstreamJoinVariables(instance, graph, normalizedTargets);
         OffsetDateTime now = OffsetDateTime.now();
         instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
         instance.setErrorMessage(null);
@@ -229,22 +253,32 @@ public class WorkflowEngine {
         }
         instanceMapper.update(resetWrapper);
 
-        Deque<String> queue = new ArrayDeque<>();
-        queue.add(targetNodeId);
+        Deque<String> queue = new ArrayDeque<>(normalizedTargets);
         advance(instance, graph, queue, new LinkedHashSet<>());
     }
 
-    private void clearJoinVariables(WfInstanceEntity instance, WorkflowGraph graph) {
-        if (instance == null || graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
+    /**
+     * 仅清理从本次跳转起点集合正向可达（含自身）的 PARALLEL(JOIN) 节点变量，
+     * 避免汇聚后下游节点重试时误清上游已完成 JOIN 的输出数据。
+     */
+    private void clearDownstreamJoinVariables(
+            WfInstanceEntity instance,
+            WorkflowGraph graph,
+            Set<String> startNodeIds
+    ) {
+        if (instance == null || graph == null || graph.nodes() == null || graph.nodes().isEmpty()
+                || startNodeIds == null || startNodeIds.isEmpty()) {
             return;
         }
         Map<String, Object> variables = readVariables(instance.getVariables());
         if (variables.isEmpty()) {
             return;
         }
+        Set<String> downstreamNodes = collectDownstreamNodeIds(graph, startNodeIds);
         boolean removed = false;
         for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
-            if (isParallelJoinNode(node, parseNodeTypeOrNull(node != null ? node.type() : null))
+            if (node != null && downstreamNodes.contains(node.id())
+                    && isParallelJoinNode(node, parseNodeTypeOrNull(node.type()))
                     && variables.remove(node.id()) != null) {
                 removed = true;
             }
@@ -252,6 +286,25 @@ public class WorkflowEngine {
         if (removed) {
             instance.setVariables(writeJsonSafe(variables));
         }
+    }
+
+    private Set<String> collectDownstreamNodeIds(WorkflowGraph graph, Set<String> startNodeIds) {
+        Set<String> visited = new LinkedHashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        for (String startId : startNodeIds) {
+            if (startId != null && visited.add(startId)) {
+                queue.add(startId);
+            }
+        }
+        while (!queue.isEmpty()) {
+            String curr = queue.poll();
+            for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(curr, null)) {
+                if (edge.target() != null && visited.add(edge.target())) {
+                    queue.add(edge.target());
+                }
+            }
+        }
+        return visited;
     }
 
     private WorkflowNodeType parseNodeTypeOrNull(String raw) {

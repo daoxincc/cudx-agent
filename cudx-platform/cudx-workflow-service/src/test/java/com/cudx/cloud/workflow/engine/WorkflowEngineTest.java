@@ -625,6 +625,47 @@ class WorkflowEngineTest {
         org.junit.jupiter.api.Assertions.assertFalse(instance.getVariables().contains("ALREADY_JOINED"));
     }
 
+    @Test
+    @DisplayName("汇聚后的下游节点重试时，保留上游已完成 JOIN 的输出变量；仅清理重试起点下游的 JOIN 变量")
+    void jumpToNode_preservesUpstreamCompletedJoinVariablesWhileClearingDownstreamJoin() {
+        java.util.concurrent.atomic.AtomicReference<Object> seenJoinVar = new java.util.concurrent.atomic.AtomicReference<>();
+        WorkflowEngine retryEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> NodeExecutionResult.continueWith(Map.of("mode", "JOIN"))),
+                        stubExecutor(WorkflowNodeType.AI_LLM, ctx -> {
+                            seenJoinVar.set(ctx.variables().get("join-upstream"));
+                            return NodeExecutionResult.continueWith(Map.of("done", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("join-upstream", WorkflowNodeType.PARALLEL.name(), "上游汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL")),
+                        node("post-node", WorkflowNodeType.AI_LLM, "汇聚后节点"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "join-upstream", null),
+                        edge("e2", "join-upstream", "post-node", null),
+                        edge("e3", "post-node", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.FAILED.name());
+        instance.setVariables("{\"join-upstream\":{\"mode\":\"JOIN\",\"arrivedBranches\":2,\"requiredBranches\":2}}");
+
+        retryEngine.jumpToNode(instance, graph, "post-node");
+
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        org.junit.jupiter.api.Assertions.assertNotNull(seenJoinVar.get());
+        assertTrue(String.valueOf(seenJoinVar.get()).contains("arrivedBranches=2"));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

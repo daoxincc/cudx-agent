@@ -493,4 +493,148 @@ class WorkflowRuntimeAndDetailViewTest {
             com.cudx.cloud.common.security.UserContextHolder.clear();
         }
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryFailedInstance_recoversOrdinaryBranchWithoutRerunningConfirmedDoneControlledAction() {
+        UUID instId = UUID.randomUUID();
+        UUID defId = UUID.randomUUID();
+        UUID actionExecId = UUID.randomUUID();
+        OffsetDateTime failedAt = OffsetDateTime.now().minusSeconds(10);
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setStarterId("u1");
+        inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+
+        WfNodeExecutionEntity failedExec = new WfNodeExecutionEntity();
+        failedExec.setId(UUID.randomUUID());
+        failedExec.setInstanceId(instId);
+        failedExec.setNodeId("branch_a");
+        failedExec.setStatus("FAILED");
+        failedExec.setFinishedAt(failedAt);
+
+        WfNodeExecutionEntity cancelledActionExec = new WfNodeExecutionEntity();
+        cancelledActionExec.setId(actionExecId);
+        cancelledActionExec.setInstanceId(instId);
+        cancelledActionExec.setNodeId("branch_b");
+        cancelledActionExec.setStatus("CANCELLED");
+        cancelledActionExec.setFinishedAt(failedAt);
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{}");
+        WorkflowGraph parallelGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", "HTTP", "普通分支A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("branch_b", "APPROVAL", "受控分支B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_1", "PARALLEL", "汇聚", Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "branch_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "branch_a", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "branch_b", "join_1", null, "")
+                )
+        );
+
+        com.cudx.cloud.workflow.mapper.WfControlledActionMapper actionMapper =
+                org.mockito.Mockito.mock(com.cudx.cloud.workflow.mapper.WfControlledActionMapper.class);
+        com.cudx.cloud.workflow.entity.WfControlledActionEntity doneAction =
+                new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
+        doneAction.setId(UUID.randomUUID());
+        doneAction.setInstanceId(instId);
+        doneAction.setNodeExecutionId(actionExecId);
+        doneAction.setStatus(com.cudx.cloud.api.workflow.enums.ControlledActionStatus.CONFIRMED.name());
+        doneAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_DONE);
+
+        WorkflowRuntimeServiceImpl runtimeWithActions = new WorkflowRuntimeServiceImpl(
+                definitionMapper, versionMapper, instanceMapper, nodeExecutionMapper, taskMapper,
+                workflowEngine, workflowFormService, objectMapper, detailViewSupport,
+                taskActionSupport, ccSupport, actionMapper, null
+        );
+
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inst);
+        Page<WfNodeExecutionEntity> failedPage = new Page<>(1, 1);
+        failedPage.setRecords(List.of(failedExec));
+        when(nodeExecutionMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(failedPage);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(workflowEngine.parseGraph("{}")).thenReturn(parallelGraph);
+        when(actionMapper.lockAllByInstanceIdForUpdate(instId)).thenReturn(List.of(doneAction));
+        when(nodeExecutionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cancelledActionExec));
+        when(instanceMapper.selectById(instId)).thenReturn(inst);
+
+        WfInstanceEntity result = runtimeWithActions.retryFailedInstance(user("u1", true), instId);
+        assertNotNull(result);
+        // 受控分支 B 的节点从 CANCELLED 恢复为 COMPLETED，且只重跑 branch_a + 推进 join_1，绝不重跑 branch_b
+        verify(nodeExecutionMapper).update(any(LambdaUpdateWrapper.class));
+        verify(workflowEngine).jumpToNodes(eq(inst), eq(parallelGraph), eq(List.of("branch_a", "join_1")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryFailedInstance_nestedParallelRestoresCancelledOuterAndInnerSiblings() {
+        UUID instId = UUID.randomUUID();
+        UUID defId = UUID.randomUUID();
+        OffsetDateTime failedAt = OffsetDateTime.now().minusSeconds(8);
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setStarterId("u1");
+        inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+
+        WfNodeExecutionEntity innerFailed = new WfNodeExecutionEntity();
+        innerFailed.setId(UUID.randomUUID());
+        innerFailed.setInstanceId(instId);
+        innerFailed.setNodeId("inner_b2");
+        innerFailed.setStatus("FAILED");
+        innerFailed.setFinishedAt(failedAt);
+
+        WfNodeExecutionEntity cancelledInnerB1 = new WfNodeExecutionEntity();
+        cancelledInnerB1.setId(UUID.randomUUID());
+        cancelledInnerB1.setInstanceId(instId);
+        cancelledInnerB1.setNodeId("inner_b1");
+        cancelledInnerB1.setStatus("CANCELLED");
+        cancelledInnerB1.setFinishedAt(failedAt);
+
+        WfNodeExecutionEntity cancelledOuterA = new WfNodeExecutionEntity();
+        cancelledOuterA.setId(UUID.randomUUID());
+        cancelledOuterA.setInstanceId(instId);
+        cancelledOuterA.setNodeId("outer_a");
+        cancelledOuterA.setStatus("CANCELLED");
+        cancelledOuterA.setFinishedAt(failedAt);
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{}");
+        WorkflowGraph nestedGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("outer_fork", "PARALLEL", "外层分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("outer_a", "APPROVAL", "外层分支A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_fork", "PARALLEL", "内层分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("inner_b1", "APPROVAL", "内层分支B1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_b2", "HTTP", "内层分支B2", Map.of(), Map.of())
+                ),
+                List.of()
+        );
+
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inst);
+        Page<WfNodeExecutionEntity> failedPage = new Page<>(1, 1);
+        failedPage.setRecords(List.of(innerFailed));
+        when(nodeExecutionMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(failedPage);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(workflowEngine.parseGraph("{}")).thenReturn(nestedGraph);
+        when(nodeExecutionMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(cancelledInnerB1, cancelledOuterA));
+        when(instanceMapper.selectById(instId)).thenReturn(inst);
+
+        WfInstanceEntity result = runtimeService.retryFailedInstance(user("u1", true), instId);
+        assertNotNull(result);
+        verify(workflowEngine).jumpToNodes(eq(inst), eq(nestedGraph), eq(List.of("inner_b2", "inner_b1", "outer_a")));
+    }
 }

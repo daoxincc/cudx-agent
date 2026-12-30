@@ -862,36 +862,46 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
-        String retryNodeId = resolveRetryStartNodeId(graph, failedExec.getNodeId());
-        boolean rollbackToUpstreamFork = !retryNodeId.equals(failedExec.getNodeId());
-        assertControlledActionsSafeForRetry(instanceId, failedExec.getId(), rollbackToUpstreamFork);
-        workflowEngine.jumpToNode(instance, graph, retryNodeId);
+        List<WfControlledActionEntity> lockedActions =
+                assertControlledActionsSafeForRetry(instanceId, failedExec.getId());
+        List<String> retryNodeIds = buildIncrementalRetryNodeIds(
+                new RetryRecoveryInput(instanceId, graph, failedExec, lockedActions));
+        if (retryNodeIds.size() == 1) {
+            workflowEngine.jumpToNode(instance, graph, retryNodeIds.get(0));
+        } else {
+            workflowEngine.jumpToNodes(instance, graph, retryNodeIds);
+        }
         return instanceMapper.selectById(instanceId);
     }
+
+    private record RetryRecoveryInput(
+            UUID instanceId,
+            WorkflowGraph graph,
+            WfNodeExecutionEntity failedExec,
+            List<WfControlledActionEntity> lockedActions
+    ) {}
 
     /**
      * 失败重试前按全局锁序检查同实例受控外部动作状态：
      * <ul>
      *   <li>若存在在途或结果未明动作（EXECUTING/ACCEPTED/RESULT_UNKNOWN），一律禁止重试；</li>
-     *   <li>若重试需回退至上游 FORK 且同实例已存在确认生效的外部动作，或待重试的失败节点本身已绑定确认生效的外部动作
-     *       （例如外部已生效但本地回写重试耗尽），一律禁止重跑以防重复写入。</li>
+     *   <li>若待重试的失败节点本身已绑定确认生效的外部动作，或同实例存在已确认生效但本地回写尚未完成（非 DONE）的外部动作，
+     *       一律禁止直接重试，须先完成或补做本地回写；</li>
+     *   <li>对于其他分支已 CONFIRMED + WRITEBACK_DONE 的受控动作，不再阻断重试，由精准增量恢复保留其已生效结果。</li>
      * </ul>
      */
-    private void assertControlledActionsSafeForRetry(
+    private List<WfControlledActionEntity> assertControlledActionsSafeForRetry(
             UUID instanceId,
-            UUID failedNodeExecutionId,
-            boolean rollbackToUpstreamFork
+            UUID failedNodeExecutionId
     ) {
         if (controlledActionMapper == null || instanceId == null) {
-            return;
+            return List.of();
         }
         List<WfControlledActionEntity> lockedActions =
                 controlledActionMapper.lockAllByInstanceIdForUpdate(instanceId);
         if (lockedActions == null || lockedActions.isEmpty()) {
-            return;
+            return List.of();
         }
-        boolean hasConfirmed = false;
-        boolean failedNodeHasConfirmedAction = false;
         for (WfControlledActionEntity act : lockedActions) {
             String st = act != null ? act.getStatus() : null;
             if (ControlledActionStatus.EXECUTING.name().equals(st)
@@ -902,53 +912,118 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
             if (ControlledActionStatus.CONFIRMED.name().equals(st)
                     || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)) {
-                hasConfirmed = true;
-                if (failedNodeExecutionId != null && failedNodeExecutionId.equals(act.getNodeExecutionId())) {
-                    failedNodeHasConfirmedAction = true;
+                boolean isFailedNodeAction = failedNodeExecutionId != null
+                        && failedNodeExecutionId.equals(act.getNodeExecutionId());
+                boolean writebackDone = WorkflowControlledActionCoordinator.WRITEBACK_DONE.equals(
+                        act.getWritebackStatus());
+                if (isFailedNodeAction || !writebackDone) {
+                    // 当前并行分支存在已确认生效的外部受控动作，禁止回退分叉节点重跑以防重复写入
+                    throw BusinessException.of(WorkflowErrorCode.INSTANCE_RETRY_BLOCKED_BY_CONFIRMED_ACTION);
                 }
             }
         }
-        if ((rollbackToUpstreamFork && hasConfirmed) || failedNodeHasConfirmedAction) {
-            // 当前并行分支存在已确认生效的外部受控动作，禁止回退分叉节点重跑以防重复写入
-            throw BusinessException.of(WorkflowErrorCode.INSTANCE_RETRY_BLOCKED_BY_CONFIRMED_ACTION);
-        }
+        return lockedActions;
     }
 
     /**
-     * 解析失败重试的起点节点：若失败节点位于并行分叉（FORK）下游，则回退至最近上游 FORK 重新分叉，
-     * 避免兄弟分支在失败收敛时已被取消导致后续 JOIN(ALL) 永久等待。
+     * 构建精准增量重试起点列表：
+     * <ol>
+     *   <li>以失败节点本身为核心重试起点（不回退重跑已完成的分支，也不重跑已生效的受控动作）；</li>
+     *   <li>扫描同实例在本次失败收敛窗口内被连带取消（CANCELLED）的所有非 JOIN 兄弟节点（同时覆盖嵌套并行的内层与外层）：
+     *       <ul>
+     *         <li>若该兄弟节点已绑定 CONFIRMED + WRITEBACK_DONE 受控动作：将其执行记录恢复为 COMPLETED 并将其下游加入推进队列；</li>
+     *         <li>否则将该兄弟节点本身加入本轮重试起点，一并恢复派单。</li>
+     *       </ul>
+     *   </li>
+     * </ol>
      */
-    private String resolveRetryStartNodeId(WorkflowGraph graph, String failedNodeId) {
-        if (graph == null || failedNodeId == null || failedNodeId.isBlank()) {
-            return failedNodeId;
+    private List<String> buildIncrementalRetryNodeIds(RetryRecoveryInput input) {
+        UUID instanceId = input.instanceId();
+        WorkflowGraph graph = input.graph();
+        WfNodeExecutionEntity failedExec = input.failedExec();
+
+        Set<String> retryNodeIds = new LinkedHashSet<>();
+        if (failedExec.getNodeId() != null && !failedExec.getNodeId().isBlank()) {
+            retryNodeIds.add(failedExec.getNodeId());
         }
-        Set<String> visited = new LinkedHashSet<>();
-        Deque<String> queue = new ArrayDeque<>();
-        queue.add(failedNodeId);
-        visited.add(failedNodeId);
-        while (!queue.isEmpty()) {
-            String currentId = queue.poll();
-            for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(currentId)) {
-                String sourceId = edge.source();
-                if (sourceId == null || !visited.add(sourceId)) {
-                    continue;
-                }
-                WorkflowGraph.WorkflowNode sourceNode = graph.findNode(sourceId);
-                if (sourceNode != null && WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(sourceNode.type())) {
-                    Object rawMode = sourceNode.safeConfig().get("mode");
-                    String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
-                    if ("FORK".equals(mode)) {
-                        return sourceId;
-                    }
-                    // 若先遇到更近的 JOIN，说明失败节点已处于并行汇聚之后，可直接从失败节点本身重试
-                    if ("JOIN".equals(mode)) {
-                        continue;
-                    }
-                }
-                queue.add(sourceId);
+
+        // 收集已 CONFIRMED + WRITEBACK_DONE 的动作，按 nodeExecutionId 索引
+        Map<UUID, WfControlledActionEntity> doneActionByExecId = new LinkedHashMap<>();
+        for (WfControlledActionEntity act : input.lockedActions()) {
+            if (act == null || act.getNodeExecutionId() == null) {
+                continue;
+            }
+            boolean confirmed = ControlledActionStatus.CONFIRMED.name().equals(act.getStatus())
+                    || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(act.getStatus());
+            if (confirmed && WorkflowControlledActionCoordinator.WRITEBACK_DONE.equals(act.getWritebackStatus())) {
+                doneActionByExecId.put(act.getNodeExecutionId(), act);
             }
         }
-        return failedNodeId;
+
+        OffsetDateTime failedAt = failedExec.getFinishedAt();
+        if (failedAt == null || instanceId == null) {
+            return new java.util.ArrayList<>(retryNodeIds);
+        }
+
+        List<WfNodeExecutionEntity> cancelledExecs = nodeExecutionMapper.selectList(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                        .ge(WfNodeExecutionEntity::getFinishedAt, failedAt.minusSeconds(5))
+                        .le(WfNodeExecutionEntity::getFinishedAt, failedAt.plusSeconds(5))
+                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+                        .orderByDesc(WfNodeExecutionEntity::getId)
+        );
+        if (cancelledExecs == null || cancelledExecs.isEmpty()) {
+            return new java.util.ArrayList<>(retryNodeIds);
+        }
+
+        // 按 nodeId 去重取最新一条被本次失败连带取消的兄弟执行记录
+        Map<String, WfNodeExecutionEntity> latestCancelledByNode = new LinkedHashMap<>();
+        for (WfNodeExecutionEntity exec : cancelledExecs) {
+            if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(failedExec.getNodeId())) {
+                continue;
+            }
+            WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(exec.getNodeId()) : null;
+            if (isParallelJoinNode(node)) {
+                continue;
+            }
+            latestCancelledByNode.putIfAbsent(exec.getNodeId(), exec);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        for (WfNodeExecutionEntity cancelled : latestCancelledByNode.values()) {
+            if (doneActionByExecId.containsKey(cancelled.getId())) {
+                // 该分支受控动作已生效且本地回写 DONE：严禁重跑审批或二次外部写入，直接恢复节点为 COMPLETED 并续推下游
+                nodeExecutionMapper.update(
+                        new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                                .eq(WfNodeExecutionEntity::getId, cancelled.getId())
+                                .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                                .set(WfNodeExecutionEntity::getStatus, "COMPLETED")
+                                .set(WfNodeExecutionEntity::getFinishedAt, now)
+                );
+                if (graph != null) {
+                    for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(cancelled.getNodeId(), null)) {
+                        if (edge.target() != null && !edge.target().isBlank()) {
+                            retryNodeIds.add(edge.target());
+                        }
+                    }
+                }
+            } else {
+                // 无已生效外部动作的内/外层被取消兄弟分支：加入本轮重试起点一并恢复派单
+                retryNodeIds.add(cancelled.getNodeId());
+            }
+        }
+        return new java.util.ArrayList<>(retryNodeIds);
+    }
+
+    private boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node) {
+        if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
+            return false;
+        }
+        Object rawMode = node.safeConfig().get("mode");
+        String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
+        return "JOIN".equals(mode);
     }
 
     @Override
