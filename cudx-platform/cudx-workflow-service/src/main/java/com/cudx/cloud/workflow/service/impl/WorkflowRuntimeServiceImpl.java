@@ -972,27 +972,41 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         Set<String> restoredCompletedNodeIds = new LinkedHashSet<>();
         OffsetDateTime failedAt = failedExec.getFinishedAt();
         if (failedAt != null && instanceId != null) {
-            List<WfNodeExecutionEntity> cancelledExecs = nodeExecutionMapper.selectList(
+            List<WfNodeExecutionEntity> allExecs = nodeExecutionMapper.selectList(
                     new LambdaQueryWrapper<WfNodeExecutionEntity>()
                             .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                            .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
-                            .ge(WfNodeExecutionEntity::getFinishedAt, failedAt.minusSeconds(5))
-                            .le(WfNodeExecutionEntity::getFinishedAt, failedAt.plusSeconds(5))
                             .orderByDesc(WfNodeExecutionEntity::getStartedAt)
                             .orderByDesc(WfNodeExecutionEntity::getId)
             );
-            if (cancelledExecs != null && !cancelledExecs.isEmpty()) {
-                // 按 nodeId 去重取最新一条被本次失败连带取消的兄弟执行记录
-                Map<String, WfNodeExecutionEntity> latestCancelledByNode = new LinkedHashMap<>();
-                for (WfNodeExecutionEntity exec : cancelledExecs) {
-                    if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(failedExec.getNodeId())) {
+            if (allExecs != null && !allExecs.isEmpty()) {
+                // 先按 nodeId 取每个节点的最新一条执行记录，彻底屏蔽已被后续 COMPLETED 覆盖的历史 CANCELLED 记录
+                Map<String, WfNodeExecutionEntity> latestByNode = new LinkedHashMap<>();
+                for (WfNodeExecutionEntity exec : allExecs) {
+                    if (exec == null || exec.getNodeId() == null) {
                         continue;
                     }
-                    WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(exec.getNodeId()) : null;
+                    latestByNode.putIfAbsent(exec.getNodeId(), exec);
+                }
+                // 仅保留最新状态仍为 CANCELLED 且落于本次失败收敛窗口 [failedAt, failedAt + 5s] 内的非 JOIN 兄弟节点
+                Map<String, WfNodeExecutionEntity> latestCancelledByNode = new LinkedHashMap<>();
+                for (WfNodeExecutionEntity latest : latestByNode.values()) {
+                    if (latest.getNodeId().equals(failedExec.getNodeId())) {
+                        continue;
+                    }
+                    if (!WorkflowTaskStatus.CANCELLED.name().equals(latest.getStatus())) {
+                        continue;
+                    }
+                    OffsetDateTime cancelledAt = latest.getFinishedAt();
+                    if (cancelledAt == null
+                            || cancelledAt.isBefore(failedAt)
+                            || cancelledAt.isAfter(failedAt.plusSeconds(5))) {
+                        continue;
+                    }
+                    WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(latest.getNodeId()) : null;
                     if (isParallelJoinNode(node)) {
                         continue;
                     }
-                    latestCancelledByNode.putIfAbsent(exec.getNodeId(), exec);
+                    latestCancelledByNode.put(latest.getNodeId(), latest);
                 }
 
                 OffsetDateTime now = OffsetDateTime.now();

@@ -711,4 +711,74 @@ class WorkflowRuntimeAndDetailViewTest {
         verify(workflowEngine).jumpToNodes(eq(inst), eq(nestedGraph),
                 eq(List.of("inner_b1", "outer_a", "inner_b2", "inner_join")));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryFailedInstance_skipsSiblingCompletedAfterEarlierCancelWithinFiveSeconds() {
+        UUID instId = UUID.randomUUID();
+        UUID defId = UUID.randomUUID();
+        OffsetDateTime firstFailedAt = OffsetDateTime.now().minusSeconds(4);
+        OffsetDateTime secondFailedAt = firstFailedAt.plusSeconds(2);
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setStarterId("u1");
+        inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+
+        WfNodeExecutionEntity secondFailedExec = new WfNodeExecutionEntity();
+        secondFailedExec.setId(UUID.randomUUID());
+        secondFailedExec.setInstanceId(instId);
+        secondFailedExec.setNodeId("branch_a");
+        secondFailedExec.setStatus("FAILED");
+        secondFailedExec.setFinishedAt(secondFailedAt);
+
+        // 第一次重试后分支 B 已重新审批通过（最新记录为 COMPLETED）
+        WfNodeExecutionEntity branchBCompleted = new WfNodeExecutionEntity();
+        branchBCompleted.setId(UUID.randomUUID());
+        branchBCompleted.setInstanceId(instId);
+        branchBCompleted.setNodeId("branch_b");
+        branchBCompleted.setStatus("COMPLETED");
+        branchBCompleted.setStartedAt(firstFailedAt.plusSeconds(1));
+        branchBCompleted.setFinishedAt(firstFailedAt.plusSeconds(1));
+
+        // 第一次失败在 2 秒前取消的旧记录（仍在 5 秒内，但既已被 COMPLETED 覆盖，又早于本次 secondFailedAt）
+        WfNodeExecutionEntity branchBOldCancelled = new WfNodeExecutionEntity();
+        branchBOldCancelled.setId(UUID.randomUUID());
+        branchBOldCancelled.setInstanceId(instId);
+        branchBOldCancelled.setNodeId("branch_b");
+        branchBOldCancelled.setStatus("CANCELLED");
+        branchBOldCancelled.setStartedAt(firstFailedAt.minusSeconds(1));
+        branchBOldCancelled.setFinishedAt(firstFailedAt);
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{}");
+        WorkflowGraph parallelGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", "HTTP", "分支A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("branch_b", "APPROVAL", "分支B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_1", "PARALLEL", "汇聚", Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of()
+        );
+
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inst);
+        Page<WfNodeExecutionEntity> failedPage = new Page<>(1, 1);
+        failedPage.setRecords(List.of(secondFailedExec));
+        when(nodeExecutionMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(failedPage);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(workflowEngine.parseGraph("{}")).thenReturn(parallelGraph);
+        // 模拟按 startedAt DESC 排序返回：最新 COMPLETED 排在旧 CANCELLED 之前
+        when(nodeExecutionMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(secondFailedExec, branchBCompleted, branchBOldCancelled));
+        when(instanceMapper.selectById(instId)).thenReturn(inst);
+
+        WfInstanceEntity result = runtimeService.retryFailedInstance(user("u1", true), instId);
+        assertNotNull(result);
+        // 仅重跑 branch_a，严禁捞回已审批通过的 branch_b 重复派单
+        verify(workflowEngine).jumpToNode(eq(inst), eq(parallelGraph), eq("branch_a"));
+    }
 }
