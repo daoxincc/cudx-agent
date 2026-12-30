@@ -334,4 +334,95 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("lisi", names.get("u2"));
         assertFalse(names.containsKey(" "));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_skipsAlreadySucceededSyncListenerOnRetryAndReusesDeterministicEventId() {
+        List<WfListenerLogEntity> persistedLogs = new java.util.concurrent.CopyOnWriteArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+
+        // 模拟 wf_listener_log 查询：按 eventId 返回 status=SUCCESS 的记录
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> params = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(l -> "SUCCESS".equals(l.getStatus()) && params.contains(l.getEventId()))
+                    .toList();
+        });
+
+        List<String> firstEventIds = new java.util.ArrayList<>();
+        List<String> secondEventIds = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger secondAttempt = new java.util.concurrent.atomic.AtomicInteger(0);
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            String ep = req.endpointCode();
+            String eventId = String.valueOf(req.params().get("eventId"));
+            if ("ep-first".equals(ep)) {
+                firstEventIds.add(eventId);
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 8L,
+                        "{\"fromFirst\":\"ok-1\"}", Map.of("fromFirst", "ok-1"), null
+                ));
+            }
+            secondEventIds.add(eventId);
+            if (secondAttempt.incrementAndGet() == 1) {
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 500, IntegrationProtocol.REST, 8L,
+                        "", Map.of(), "第二监听器临时失败"
+                ));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 8L,
+                    "{\"fromSecond\":\"ok-2\"}", Map.of("fromSecond", "ok-2"), null
+            ));
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setBizKey("BIZ-IDEMPOTENT");
+        inst.setFlowCode("FLOW-1");
+        inst.setFlowName("测试流程");
+        inst.setFormData("{}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_action", "APPROVAL", "受控节点", Map.of(), Map.of(
+                "listeners", List.of(
+                        Map.of("enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-first", "execMode", "SYNC", "failurePolicy", "BLOCK"),
+                        Map.of("enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-second", "execMode", "SYNC", "failurePolicy", "BLOCK")
+                )
+        ));
+        String executionKey = UUID.randomUUID().toString();
+
+        // 第一次执行：ep-first 成功并独立事务落库 SUCCESS，ep-second 以 BLOCK 失败抛出 BusinessException
+        assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                        new LinkedHashMap<>(), executionKey)));
+        assertEquals(1, firstEventIds.size());
+        assertEquals(1, secondEventIds.size());
+
+        // 第二次重试（相同 executionKey）：ep-first 必须跳过不再重复调用，且回写变量 fromFirst 仍被恢复；
+        // ep-second 使用相同 eventId 重试并成功
+        Map<String, Object> retryVars = new LinkedHashMap<>();
+        Map<String, Object> writeBack = dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "张三", "",
+                        retryVars, executionKey));
+
+        assertEquals(1, firstEventIds.size(), "已成功的第一个监听器在重试时绝不应被重复调用");
+        assertEquals(2, secondEventIds.size(), "失败的第二个监听器应重试执行");
+        assertEquals(secondEventIds.get(0), secondEventIds.get(1), "第二个监听器重试必须复用相同的确定性 eventId");
+        assertEquals("ok-1", writeBack.get("fromFirst"), "跳过第一个监听器时必须恢复其已回写变量");
+        assertEquals("ok-2", writeBack.get("fromSecond"));
+    }
 }

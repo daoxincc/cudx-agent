@@ -574,11 +574,12 @@ class WorkflowRuntimeAndDetailViewTest {
         when(workflowEngine.parseGraph("{}")).thenReturn(parallelGraph);
         when(actionMapper.lockAllByInstanceIdForUpdate(instId)).thenReturn(List.of(doneAction));
         when(nodeExecutionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cancelledActionExec));
+        when(nodeExecutionMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(instanceMapper.selectById(instId)).thenReturn(inst);
 
         WfInstanceEntity result = runtimeWithActions.retryFailedInstance(user("u1", true), instId);
         assertNotNull(result);
-        // 受控分支 B 的节点从 CANCELLED 恢复为 COMPLETED，回填 externalReceiptId，且只重跑 branch_a + 推进 join_1，绝不重跑 branch_b
+        // 受控分支 B 的节点从 CANCELLED 恢复为 COMPLETED，回填 externalReceiptId，补发 NODE_COMPLETE，且只重跑 branch_a + 推进 join_1
         org.mockito.ArgumentCaptor<LambdaUpdateWrapper<WfNodeExecutionEntity>> execUpdateCaptor =
                 org.mockito.ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(nodeExecutionMapper).update(execUpdateCaptor.capture());
@@ -591,6 +592,8 @@ class WorkflowRuntimeAndDetailViewTest {
                 "实例变量中该节点输出必须同步更新 externalReceiptId");
         assertTrue(inst.getVariables().contains(WorkflowControlledActionCoordinator.WRITEBACK_DONE),
                 "实例变量中该节点输出必须包含 writebackStatus=DONE");
+        verify(workflowEngine).dispatchNodeCompleteListener(
+                eq(inst), eq(parallelGraph.findNode("branch_b")), eq(cancelledActionExec.getId()), any());
         verify(workflowEngine).jumpToNodes(eq(inst), eq(parallelGraph), eq(List.of("branch_a", "join_1")));
     }
 

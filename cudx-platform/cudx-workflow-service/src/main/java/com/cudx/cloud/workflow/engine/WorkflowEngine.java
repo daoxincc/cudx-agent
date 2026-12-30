@@ -502,7 +502,8 @@ public class WorkflowEngine {
                 if (!reusedExecution) {
                     listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
                             instance, node, WorkflowListenerEventType.NODE_ENTER, null,
-                            instance.getStarterId(), instance.getStarterName(), "", variables));
+                            instance.getStarterId(), instance.getStarterName(), "", variables,
+                            execution.getId() != null ? execution.getId().toString() : null));
                 }
 
                 NodeExecutionContext ctx = new NodeExecutionContext(instance, graph, node, execution, variables);
@@ -563,7 +564,8 @@ public class WorkflowEngine {
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
                     listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
                             instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
-                            instance.getStarterId(), instance.getStarterName(), "", variables));
+                            instance.getStarterId(), instance.getStarterName(), "", variables,
+                            execution.getId() != null ? execution.getId().toString() : null));
                     if (queue.isEmpty() && waitingNodes.isEmpty()) {
                         completeOrFailIfUnjoined(instance, variables);
                         return;
@@ -591,7 +593,8 @@ public class WorkflowEngine {
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
                     listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
                             instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
-                            instance.getStarterId(), instance.getStarterName(), "", variables));
+                            instance.getStarterId(), instance.getStarterName(), "", variables,
+                            execution.getId() != null ? execution.getId().toString() : null));
                     if (nextEdges.isEmpty()) {
                         if (queue.isEmpty() && waitingNodes.isEmpty()) {
                             completeOrFailIfUnjoined(instance, variables);
@@ -761,11 +764,7 @@ public class WorkflowEngine {
 
         // 受控动作确认生效且本地回写完成后，审批节点才真正完结，此时派发 NODE_COMPLETE 监听器
         WorkflowGraph.WorkflowNode completedNode = graph.findNode(nodeExec.getNodeId());
-        if (completedNode != null) {
-            listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
-                    instance, completedNode, WorkflowListenerEventType.NODE_COMPLETE, null,
-                    instance.getStarterId(), instance.getStarterName(), "", variables));
-        }
+        dispatchNodeCompleteListener(instance, completedNode, nodeExec.getId(), variables);
 
         List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(nodeExec.getNodeId(), null);
         if (nextEdges.isEmpty()) {
@@ -780,6 +779,30 @@ public class WorkflowEngine {
         instance.setVariables(writeJsonSafe(variables));
         List<String> nextNodeIds = nextEdges.stream().map(WorkflowGraph.WorkflowEdge::target).toList();
         advance(instance, graph, new ArrayDeque<>(nextNodeIds), remainingWaiting);
+    }
+
+    /**
+     * 派发指定节点执行记录对应的 {@code NODE_COMPLETE} 监听器（携带 {@code nodeExecutionId} 确定性幂等作用域），
+     * 供正常续跑及并行重试恢复已回写受控动作节点复用，确保不漏发且回滚重试不重复触发。
+     *
+     * @param instance        流程实例
+     * @param node            已完成的节点定义
+     * @param nodeExecutionId 节点执行记录 ID
+     * @param variables       当前流程变量上下文（同步监听器回写变量会直接合并到此 Map）
+     */
+    public void dispatchNodeCompleteListener(
+            WfInstanceEntity instance,
+            WorkflowGraph.WorkflowNode node,
+            UUID nodeExecutionId,
+            Map<String, Object> variables
+    ) {
+        if (instance == null || node == null) {
+            return;
+        }
+        listenerDispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
+                instance.getStarterId(), instance.getStarterName(), "", variables,
+                nodeExecutionId != null ? nodeExecutionId.toString() : null));
     }
 
     /**

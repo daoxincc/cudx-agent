@@ -1077,7 +1077,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                                 doneAction.getExternalReceiptId() != null ? doneAction.getExternalReceiptId() : "");
                         actionOutput.put("writebackStatus", WorkflowControlledActionCoordinator.WRITEBACK_DONE);
                         String actionOutputJson = writeJsonSafe(actionOutput);
-                        nodeExecutionMapper.update(
+                        int restored = nodeExecutionMapper.update(
                                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                                         .eq(WfNodeExecutionEntity::getId, cancelled.getId())
                                         .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
@@ -1091,6 +1091,11 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                             instanceVariables = readVariablesMap(instance.getVariables());
                         }
                         instanceVariables.put(cancelled.getNodeId(), actionOutput);
+                        if (restored > 0 && graph != null) {
+                            WorkflowGraph.WorkflowNode completedNode = graph.findNode(cancelled.getNodeId());
+                            workflowEngine.dispatchNodeCompleteListener(
+                                    instance, completedNode, cancelled.getId(), instanceVariables);
+                        }
                         variablesUpdated = true;
                         if (graph != null) {
                             for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(cancelled.getNodeId(), null)) {

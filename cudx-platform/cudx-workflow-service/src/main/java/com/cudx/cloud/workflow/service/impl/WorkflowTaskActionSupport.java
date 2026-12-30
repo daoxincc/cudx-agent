@@ -337,7 +337,7 @@ public class WorkflowTaskActionSupport {
             if (finishNodeExecution(task.getNodeExecutionId(), "COMPLETED", now)) {
                 if (currentNode != null) {
                     triggerNodeListenerAndPersistVars(instance, currentNode, WorkflowListenerEventType.NODE_COMPLETE,
-                            new TaskListenerInput(task.getId(), user, comment));
+                            new TaskListenerInput(task.getId(), user, comment, task.getNodeExecutionId()));
                 }
                 workflowEngine.resumeAfterNode(instance, graph, task.getNodeId());
                 WfInstanceEntity refreshed = instanceMapper.selectById(instance.getId());
@@ -1445,7 +1445,11 @@ public class WorkflowTaskActionSupport {
         }
     }
 
-    private record TaskListenerInput(UUID taskId, UserContext user, String comment) {}
+    private record TaskListenerInput(UUID taskId, UserContext user, String comment, UUID executionScopeId) {
+        private TaskListenerInput(UUID taskId, UserContext user, String comment) {
+            this(taskId, user, comment, taskId);
+        }
+    }
 
     private void triggerNodeListenerAndPersistVars(
             WfInstanceEntity instance,
@@ -1457,9 +1461,11 @@ public class WorkflowTaskActionSupport {
         UserContext user = input.user();
         String operatorName = (user.username() != null && !user.username().isBlank())
                 ? user.username() : user.userId();
+        String scopeKey = input.executionScopeId() != null ? input.executionScopeId().toString() : null;
         Map<String, Object> writeBack = listenerDispatcher.dispatch(
                 new WorkflowListenerDispatcher.ListenerTriggerContext(
-                        instance, node, eventType, input.taskId(), user.userId(), operatorName, input.comment(), variables));
+                        instance, node, eventType, input.taskId(), user.userId(), operatorName, input.comment(),
+                        variables, scopeKey));
         if (!writeBack.isEmpty()) {
             variables.putAll(writeBack);
             instance.setVariables(writeJsonSafe(variables));

@@ -38,6 +38,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -91,8 +92,26 @@ public class WorkflowListenerDispatcher {
             String operatorId,
             String operatorName,
             String comment,
-            Map<String, Object> variables
-    ) {}
+            Map<String, Object> variables,
+            String executionKey
+    ) {
+        /**
+         * 兼容历史 8 参构造：若传入 {@code taskId} 则自动以其作为幂等作用域键。
+         */
+        public ListenerTriggerContext(
+                WfInstanceEntity instance,
+                WorkflowGraph.WorkflowNode node,
+                WorkflowListenerEventType eventType,
+                UUID taskId,
+                String operatorId,
+                String operatorName,
+                String comment,
+                Map<String, Object> variables
+        ) {
+            this(instance, node, eventType, taskId, operatorId, operatorName, comment, variables,
+                    taskId != null ? taskId.toString() : null);
+        }
+    }
 
     private record ListenerSpec(
             boolean enabled,
@@ -127,11 +146,37 @@ public class WorkflowListenerDispatcher {
                 : readJsonMap(ctx.instance().getVariables());
         Map<String, Object> writeBackVariables = new LinkedHashMap<>();
 
-        for (ListenerSpec spec : specs) {
-            WorkflowListenerEvent event = buildEvent(ctx, spec, formData, varsSnapshot);
+        String safeTenant = (ctx.instance().getTenantId() != null && !ctx.instance().getTenantId().isBlank())
+                ? ctx.instance().getTenantId()
+                : TenantConstants.DEFAULT_TENANT;
+        boolean hasDeterministicScope = ctx.executionKey() != null && !ctx.executionKey().isBlank();
+
+        EventDataSnapshot dataSnapshot = new EventDataSnapshot(formData, varsSnapshot);
+
+        for (int specIndex = 0; specIndex < specs.size(); specIndex++) {
+            ListenerSpec spec = specs.get(specIndex);
+            String eventId = resolveEventId(ctx, spec, specIndex);
             if (spec.execMode() == WorkflowListenerExecMode.ASYNC) {
+                WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
                 dispatchAsyncAfterCommit(spec, event);
             } else {
+                // 若具备确定性执行作用域且同 (tenantId, eventId) 已有独立事务落库的 SUCCESS 审计记录，
+                // 说明前一次因后续监听器 BLOCK 回滚前已真实调用成功，直接短路跳过远程调用并复用已回写变量
+                if (hasDeterministicScope) {
+                    WfListenerLogEntity succeededLog = findSucceededListenerLog(safeTenant, eventId);
+                    if (succeededLog != null) {
+                        Map<String, Object> cachedVars = extractResultVariables(succeededLog.getResponsePayload());
+                        if (!cachedVars.isEmpty()) {
+                            writeBackVariables.putAll(cachedVars);
+                            varsSnapshot.putAll(cachedVars);
+                            if (ctx.variables() != null) {
+                                ctx.variables().putAll(cachedVars);
+                            }
+                        }
+                        continue;
+                    }
+                }
+                WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
                 WorkflowListenerResult result = invokeAndRecord(spec, event, true);
                 if (result.success() && result.variables() != null && !result.variables().isEmpty()) {
                     writeBackVariables.putAll(result.variables());
@@ -501,15 +546,79 @@ public class WorkflowListenerDispatcher {
         return matched;
     }
 
+    /**
+     * 基于确定性执行作用域计算稳定幂等 {@code eventId}；无作用域时退化为随机 UUIDv7。
+     */
+    private String resolveEventId(ListenerTriggerContext ctx, ListenerSpec spec, int specIndex) {
+        if (ctx.executionKey() == null || ctx.executionKey().isBlank()) {
+            return UuidV7Util.nextId().toString();
+        }
+        WfInstanceEntity inst = ctx.instance();
+        String tenantId = inst.getTenantId() != null && !inst.getTenantId().isBlank()
+                ? inst.getTenantId()
+                : TenantConstants.DEFAULT_TENANT;
+        String seed = String.join("|",
+                tenantId,
+                inst.getId() != null ? inst.getId().toString() : "",
+                ctx.node().id() != null ? ctx.node().id() : "",
+                ctx.executionKey().trim(),
+                ctx.eventType().name(),
+                spec.targetType().name(),
+                spec.targetService() != null ? spec.targetService() : "",
+                spec.handlerCode() != null ? spec.handlerCode() : "",
+                spec.endpointCode() != null ? spec.endpointCode() : "",
+                String.valueOf(specIndex));
+        return UUID.nameUUIDFromBytes(seed.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /**
+     * 查询同租户同确定性 {@code eventId} 是否已有独立事务落库的 {@code SUCCESS} 审计记录。
+     */
+    private WfListenerLogEntity findSucceededListenerLog(String tenantId, String eventId) {
+        if (logMapper == null || eventId == null || eventId.isBlank()) {
+            return null;
+        }
+        List<WfListenerLogEntity> logs = logMapper.selectList(
+                new LambdaQueryWrapper<WfListenerLogEntity>()
+                        .eq(WfListenerLogEntity::getTenantId, tenantId)
+                        .eq(WfListenerLogEntity::getEventId, eventId)
+                        .eq(WfListenerLogEntity::getStatus, "SUCCESS")
+        );
+        if (logs == null || logs.isEmpty()) {
+            return null;
+        }
+        return logs.getFirst();
+    }
+
+    /**
+     * 从已成功监听器日志的响应载荷中恢复同步回写变量。
+     */
+    private Map<String, Object> extractResultVariables(String responsePayload) {
+        if (responsePayload == null || responsePayload.isBlank()) {
+            return Map.of();
+        }
+        try {
+            WorkflowListenerResult cached = objectMapper.readValue(responsePayload, WorkflowListenerResult.class);
+            if (cached != null && cached.success() && cached.variables() != null && !cached.variables().isEmpty()) {
+                return cached.variables();
+            }
+        } catch (Exception ex) {
+            log.debug("Failed to deserialize cached listener result payload: {}", ex.getMessage());
+        }
+        return Map.of();
+    }
+
+    private record EventDataSnapshot(Map<String, Object> formData, Map<String, Object> variables) {}
+
     private WorkflowListenerEvent buildEvent(
+            String eventId,
             ListenerTriggerContext ctx,
             ListenerSpec spec,
-            Map<String, Object> formData,
-            Map<String, Object> variables
+            EventDataSnapshot snapshot
     ) {
         WfInstanceEntity inst = ctx.instance();
         return new WorkflowListenerEvent(
-                UuidV7Util.nextId().toString(),
+                eventId,
                 ctx.eventType().name(),
                 inst.getTenantId() != null ? inst.getTenantId() : TenantConstants.DEFAULT_TENANT,
                 inst.getOrgId() != null ? inst.getOrgId().toString() : "",
@@ -524,8 +633,8 @@ public class WorkflowListenerDispatcher {
                 ctx.operatorId() != null ? ctx.operatorId() : "",
                 ctx.operatorName() != null ? ctx.operatorName() : "",
                 ctx.comment() != null ? ctx.comment() : "",
-                formData,
-                variables,
+                snapshot.formData(),
+                snapshot.variables(),
                 spec.extraParams()
         );
     }
