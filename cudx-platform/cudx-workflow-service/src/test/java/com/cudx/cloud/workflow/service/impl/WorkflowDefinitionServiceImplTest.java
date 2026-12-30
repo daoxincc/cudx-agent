@@ -416,6 +416,60 @@ class WorkflowDefinitionServiceImplTest {
         assertEquals(1, published.getCurrentVersion());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_rejectsThreeWayPairwiseOverlappingButGloballyDisjointJoinAll() {
+        UUID id = UUID.randomUUID();
+        UserContext user = sampleUser();
+        WfDefinitionEntity entity = new WfDefinitionEntity();
+        entity.setId(id);
+        entity.setTenantId("tenant-1");
+        entity.setStatus("DRAFT");
+        entity.setCurrentVersion(0);
+        entity.setDraftGraph("{}");
+        entity.setDraftForm("[]");
+
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(entity);
+
+        // 条件 3 个出口分别触发 A+B、B+C、A+C：两两交集非空，但任意单个出口都无法集齐 A、B、C
+        WorkflowGraph threeWayDeadlockGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "三路条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "ab", "label", "触发A+B"),
+                                        Map.of("id", "bc", "label", "触发B+C"),
+                                        Map.of("id", "ac", "label", "触发A+C", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("node_a", "HTTP", "节点A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("node_b", "HTTP", "节点B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("node_c", "HTTP", "节点C", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_all", "PARALLEL", "全量汇聚", Map.of(), Map.of(
+                                "mode", "JOIN", "joinStrategy", "ALL"
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "node_a", "ab", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "node_b", "ab", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "node_b", "bc", ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_1", "node_c", "bc", ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "cond_1", "node_a", "ac", ""),
+                        new WorkflowGraph.WorkflowEdge("e7", "cond_1", "node_c", "ac", ""),
+                        new WorkflowGraph.WorkflowEdge("e8", "node_a", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e9", "node_b", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e10", "node_c", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e11", "join_all", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(threeWayDeadlockGraph);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_join_mutually_exclusive_branches", ex.getMessageCode());
+    }
+
     private UserContext sampleUser() {
         UUID orgId = UUID.randomUUID();
         return new UserContext(

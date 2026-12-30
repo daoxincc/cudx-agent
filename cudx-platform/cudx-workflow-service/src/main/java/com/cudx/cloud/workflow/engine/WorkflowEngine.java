@@ -260,8 +260,12 @@ public class WorkflowEngine {
     }
 
     /**
-     * 仅清理从本次跳转起点集合正向可达（含自身）的 PARALLEL(JOIN) 节点变量，
-     * 避免汇聚后下游节点重试时误清上游已完成 JOIN 的输出数据。
+     * 仅清理从本次跳转起点集合正向可达（含自身）且尚未在本轮完成的 PARALLEL(JOIN) 节点变量：
+     * <ul>
+     *   <li>上游已完成 JOIN 的变量天然不在 {@code downstreamNodes} 中，予以保留；</li>
+     *   <li>对于虽在下游但本轮已 COMPLETED 且本次跳转不会重跑其共同上游 FORK 的 JOIN（如 JOIN(ANY) 已完成后迟到分支重试），
+     *       因到达时会返回 ALREADY_JOINED 跳过执行，同样保留其已有汇聚输出变量，避免下游读取缺失。</li>
+     * </ul>
      */
     private void clearDownstreamJoinVariables(
             WfInstanceEntity instance,
@@ -277,17 +281,84 @@ public class WorkflowEngine {
             return;
         }
         Set<String> downstreamNodes = collectDownstreamNodeIds(graph, startNodeIds);
+        List<WfNodeExecutionEntity> cachedExecutions = null;
         boolean removed = false;
         for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
-            if (node != null && downstreamNodes.contains(node.id())
-                    && isParallelJoinNode(node, parseNodeTypeOrNull(node.type()))
-                    && variables.remove(node.id()) != null) {
+            if (node == null || !downstreamNodes.contains(node.id())
+                    || !isParallelJoinNode(node, parseNodeTypeOrNull(node.type()))
+                    || !variables.containsKey(node.id())) {
+                continue;
+            }
+            Set<String> upstreamForkIds = findCommonUpstreamForkNodeIds(graph, node.id());
+            boolean willReenterFork = false;
+            for (String forkId : upstreamForkIds) {
+                if (downstreamNodes.contains(forkId)) {
+                    willReenterFork = true;
+                    break;
+                }
+            }
+            if (!willReenterFork && instance.getId() != null) {
+                if (cachedExecutions == null) {
+                    cachedExecutions = nodeExecutionMapper.selectList(
+                            new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                                    .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
+                                    .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+                                    .orderByDesc(WfNodeExecutionEntity::getId)
+                    );
+                    if (cachedExecutions == null) {
+                        cachedExecutions = List.of();
+                    }
+                }
+                if (isJoinCompletedInCurrentRound(cachedExecutions, upstreamForkIds, node.id())) {
+                    continue;
+                }
+            }
+            if (variables.remove(node.id()) != null) {
                 removed = true;
             }
         }
         if (removed) {
             instance.setVariables(writeJsonSafe(variables));
         }
+    }
+
+    /**
+     * 与 {@code ParallelNodeExecutor} 保持一致的水位线语义：仅以共同上游 FORK 完成记录和 RETURNED 记录作为本轮重置点，
+     * 判断指定 JOIN 节点在本轮是否已完成（不含迟到分支的 FAILED 记录）。
+     */
+    private boolean isJoinCompletedInCurrentRound(
+            List<WfNodeExecutionEntity> executions,
+            Set<String> upstreamForkIds,
+            String joinNodeId
+    ) {
+        if (executions == null || executions.isEmpty()) {
+            return false;
+        }
+        WfNodeExecutionEntity latestJoinCompleted = null;
+        for (WfNodeExecutionEntity exec : executions) {
+            if (exec != null && joinNodeId.equals(exec.getNodeId())
+                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus())) {
+                latestJoinCompleted = exec;
+                break;
+            }
+        }
+        if (latestJoinCompleted == null) {
+            return false;
+        }
+        WfNodeExecutionEntity latestResetAnchor = null;
+        for (WfNodeExecutionEntity exec : executions) {
+            if (exec == null) {
+                continue;
+            }
+            boolean isReset = "RETURNED".equalsIgnoreCase(exec.getStatus())
+                    || (upstreamForkIds.contains(exec.getNodeId())
+                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus()));
+            if (isReset) {
+                latestResetAnchor = exec;
+                break;
+            }
+        }
+        return latestResetAnchor == null || compareExecutionOrder(latestJoinCompleted, latestResetAnchor) > 0;
     }
 
     private Set<String> collectDownstreamNodeIds(WorkflowGraph graph, Set<String> startNodeIds) {

@@ -782,6 +782,87 @@ class WorkflowEngineTest {
                 "Action.FAILED 必须保留已入队的 JOIN 节点");
     }
 
+    @Test
+    @DisplayName("JOIN(ANY) 本轮已完成后迟到分支重试，保留汇聚输出变量供后续节点读取")
+    void jumpToNode_preservesCompletedJoinAnyOutputWhenLateBranchRetries() {
+        java.util.concurrent.atomic.AtomicReference<Object> seenJoinOutput = new java.util.concurrent.atomic.AtomicReference<>();
+        WorkflowEngine retryEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> {
+                            if ("join-any".equals(ctx.node().id())) {
+                                // 模拟本轮 JOIN(ANY) 已完成，迟到分支返回 ALREADY_JOINED
+                                return NodeExecutionResult.waitJoin(Map.of("mode", "JOIN", "status", "ALREADY_JOINED"));
+                            }
+                            return NodeExecutionResult.continueWith(Map.of("mode", "FORK"));
+                        }),
+                        stubExecutor(WorkflowNodeType.AI_LLM, ctx -> {
+                            if ("late-after-b".equals(ctx.node().id())) {
+                                seenJoinOutput.set(ctx.variables().get("join-any"));
+                            }
+                            return NodeExecutionResult.continueWith(Map.of("ok", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("fork-1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        node("branch-a", WorkflowNodeType.AI_LLM, "分支A"),
+                        node("branch-b", WorkflowNodeType.AI_LLM, "迟到分支B"),
+                        node("late-after-b", WorkflowNodeType.AI_LLM, "B下游读取汇聚结果"),
+                        new WorkflowGraph.WorkflowNode("join-any", "PARALLEL", "任一汇聚", Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ANY")),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "fork-1", null),
+                        edge("e2", "fork-1", "branch-a", null),
+                        edge("e3", "fork-1", "branch-b", null),
+                        edge("e4", "branch-a", "join-any", null),
+                        edge("e5", "branch-b", "join-any", null),
+                        edge("e6", "branch-b", "late-after-b", null),
+                        edge("e7", "join-any", "end", null),
+                        edge("e8", "late-after-b", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.FAILED.name());
+        instance.setVariables("{\"join-any\":{\"mode\":\"JOIN\",\"joinStrategy\":\"ANY\",\"arrivedBranches\":1}}");
+
+        java.time.OffsetDateTime t0 = java.time.OffsetDateTime.now().minusSeconds(10);
+        WfNodeExecutionEntity forkDone = new WfNodeExecutionEntity();
+        forkDone.setId(UUID.randomUUID());
+        forkDone.setInstanceId(instance.getId());
+        forkDone.setNodeId("fork-1");
+        forkDone.setStatus("COMPLETED");
+        forkDone.setStartedAt(t0);
+
+        WfNodeExecutionEntity joinDone = new WfNodeExecutionEntity();
+        joinDone.setId(UUID.randomUUID());
+        joinDone.setInstanceId(instance.getId());
+        joinDone.setNodeId("join-any");
+        joinDone.setStatus("COMPLETED");
+        joinDone.setStartedAt(t0.plusSeconds(1));
+
+        WfNodeExecutionEntity branchBFailed = new WfNodeExecutionEntity();
+        branchBFailed.setId(UUID.randomUUID());
+        branchBFailed.setInstanceId(instance.getId());
+        branchBFailed.setNodeId("branch-b");
+        branchBFailed.setStatus("FAILED");
+        branchBFailed.setStartedAt(t0.plusSeconds(2));
+
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(branchBFailed, joinDone, forkDone));
+
+        retryEngine.jumpToNode(instance, graph, "branch-b");
+
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        org.junit.jupiter.api.Assertions.assertNotNull(seenJoinOutput.get());
+        assertTrue(String.valueOf(seenJoinOutput.get()).contains("joinStrategy=ANY"));
+        assertTrue(instance.getVariables().contains("joinStrategy"));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

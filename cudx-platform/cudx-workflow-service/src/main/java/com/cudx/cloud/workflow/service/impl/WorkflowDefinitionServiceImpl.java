@@ -525,20 +525,28 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                     sourceToBranches.put(srcId, branches);
                 }
             }
-            List<Set<String>> branchSets = new ArrayList<>(sourceToBranches.values());
-            for (int i = 0; i < branchSets.size(); i++) {
-                for (int j = i + 1; j < branchSets.size(); j++) {
-                    if (isDisjoint(branchSets.get(i), branchSets.get(j))) {
-                        String condDisplay = (condNode.label() != null && !condNode.label().isBlank())
-                                ? condNode.label()
-                                : condNode.id();
-                        // 并行汇聚节点【{0}】包含来自条件节点【{1}】的互斥入边分支，无法同时到达；请先使用任一汇聚（ANY）合流后再接入全量汇聚（ALL）
-                        throw BusinessException.of(
-                                WorkflowErrorCode.DEFINITION_GRAPH_JOIN_MUTUALLY_EXCLUSIVE_BRANCHES,
-                                joinDisplay,
-                                condDisplay
-                        );
+            if (sourceToBranches.size() > 1) {
+                Set<String> commonBranches = null;
+                for (Set<String> branches : sourceToBranches.values()) {
+                    if (commonBranches == null) {
+                        commonBranches = new LinkedHashSet<>(branches);
+                    } else {
+                        commonBranches.retainAll(branches);
                     }
+                    if (commonBranches.isEmpty()) {
+                        break;
+                    }
+                }
+                if (commonBranches == null || commonBranches.isEmpty()) {
+                    String condDisplay = (condNode.label() != null && !condNode.label().isBlank())
+                            ? condNode.label()
+                            : condNode.id();
+                    // 并行汇聚节点【{0}】包含来自条件节点【{1}】的互斥入边分支，无法同时到达；请先使用任一汇聚（ANY）合流后再接入全量汇聚（ALL）
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_JOIN_MUTUALLY_EXCLUSIVE_BRANCHES,
+                            joinDisplay,
+                            condDisplay
+                    );
                 }
             }
         }
@@ -608,15 +616,6 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             result.put(entry.getKey(), reached);
         }
         return result;
-    }
-
-    private boolean isDisjoint(Set<String> first, Set<String> second) {
-        for (String item : first) {
-            if (second.contains(item)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private Set<String> collectReachableNodeIds(WorkflowGraph graph, String startNodeId, Set<String> validNodeIds) {
