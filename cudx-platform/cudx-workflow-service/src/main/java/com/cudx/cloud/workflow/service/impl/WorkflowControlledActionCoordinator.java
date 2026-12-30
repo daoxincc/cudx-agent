@@ -21,11 +21,13 @@ import com.cudx.cloud.workflow.entity.WfActionWritebackLedgerEntity;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
 import com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -89,6 +91,13 @@ public class WorkflowControlledActionCoordinator {
     private final TransactionTemplate requiresNewTxTemplate;
     private final WorkflowReleaseBundleClient releaseBundleClient;
     private final ObjectMapper objectMapper;
+    private WfNodeExecutionMapper nodeExecutionMapper;
+
+    /** 可选注入节点执行记录 Mapper，用于在认领前校验绑定节点是否已被驳回或取消。 */
+    @Autowired(required = false)
+    public void setNodeExecutionMapper(WfNodeExecutionMapper nodeExecutionMapper) {
+        this.nodeExecutionMapper = nodeExecutionMapper;
+    }
 
     public WorkflowControlledActionCoordinator(
             WfControlledActionMapper actionMapper,
@@ -188,6 +197,20 @@ public class WorkflowControlledActionCoordinator {
                 return null;
             }
             OffsetDateTime now = OffsetDateTime.now();
+            // 校验受控动作绑定的节点执行记录是否仍处于 WAITING_ACTION，防止并行驳回/失败后认领已取消分支的旧动作
+            if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
+                WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
+                if (nodeExec == null || !"WAITING_ACTION".equals(nodeExec.getStatus())) {
+                    actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                            .eq(WfControlledActionEntity::getId, actionId)
+                            .eq(WfControlledActionEntity::getStatus, ControlledActionStatus.APPROVED.name())
+                            .set(WfControlledActionEntity::getStatus, ControlledActionStatus.CANCELLED.name())
+                            .set(WfControlledActionEntity::getExternalMessage,
+                                    "关联节点执行记录已取消或失效，自动取消尚未执行的受控外部动作")
+                            .set(WfControlledActionEntity::getUpdatedAt, now));
+                    return null;
+                }
+            }
             int nextAttempt = (action.getAttemptCount() != null ? action.getAttemptCount() : 0) + 1;
             actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
                     .eq(WfControlledActionEntity::getId, actionId)

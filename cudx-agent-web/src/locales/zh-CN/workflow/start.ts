@@ -15,5 +15,8 @@ export default {
   submitStart: '提交发起',
   fixFormErrors: '请先修正表单中的校验错误',
   startedSuccess: '流程「{title}」已发起（当前状态：{status}）',
-  startFailed: '发起流程失败'
+  startFailed: '发起流程失败',
+  loadMetaFailed: '加载已发布流程表单失败',
+  loadMetaFailedTip: '无法获取当前已发布版本的发起表单与字段权限，为避免提交错误版本表单，已禁止提交。请点击重试。',
+  retryLoadMeta: '重新加载'
 } as const

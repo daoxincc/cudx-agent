@@ -451,4 +451,52 @@ class ControlledActionG1AcceptanceTest {
         assertEquals("agent-a-frozen", serverMeta.get("agentAppCode"));
         assertEquals(frozenAgentAVerId.toString(), serverMeta.get("agentAppVersionId"));
     }
+
+    @Test
+    @DisplayName("并行驳回后旧分支节点已 CANCELLED，协调器认领 APPROVED 受控动作时必须拒绝认领并自动取消")
+    void claimAndExecuteApproved_cancelsAndSkipsWhenNodeExecutionCancelled() {
+        com.cudx.cloud.workflow.mapper.WfOutboxEventMapper outboxMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfOutboxEventMapper.class);
+        com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper ledgerMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfActionWritebackLedgerMapper.class);
+        com.cudx.cloud.workflow.mapper.WfInstanceMapper instanceMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
+        com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper versionMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper.class);
+        com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper nodeExecMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper.class);
+        com.cudx.cloud.workflow.engine.WorkflowEngine workflowEngine =
+                mock(com.cudx.cloud.workflow.engine.WorkflowEngine.class);
+
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, guard, ExternalResultQueryPort.DEFAULT_UNKNOWN, objectMapper
+        );
+        coordinator.setNodeExecutionMapper(nodeExecMapper);
+
+        UUID instId = UUID.randomUUID();
+        UUID nodeExecId = UUID.randomUUID();
+        approvedAction.setInstanceId(instId);
+        approvedAction.setNodeExecutionId(nodeExecId);
+        approvedAction.setStatus(ControlledActionStatus.APPROVED.name());
+
+        com.cudx.cloud.workflow.entity.WfInstanceEntity inst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
+        inst.setId(instId);
+        inst.setStatus(com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus.WAITING_HUMAN.name());
+
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity cancelledNode =
+                new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        cancelledNode.setId(nodeExecId);
+        cancelledNode.setStatus("CANCELLED");
+
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+        when(instanceMapper.selectById(instId)).thenReturn(inst);
+        when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
+        when(nodeExecMapper.selectById(nodeExecId)).thenReturn(cancelledNode);
+
+        boolean claimed = coordinator.claimAndExecuteApproved(actionId, "worker-1");
+        assertEquals(false, claimed);
+        verify(integrationClient, never()).invoke(any());
+        verify(actionMapper).update(any());
+    }
 }

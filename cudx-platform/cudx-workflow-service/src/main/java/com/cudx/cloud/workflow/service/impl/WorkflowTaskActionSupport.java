@@ -249,10 +249,11 @@ public class WorkflowTaskActionSupport {
 
         ApprovalMode mode = parseApprovalMode(task.getApprovalMode());
         boolean nodeCompleted = false;
-        // 优先检查是否存在由“前加签 / 后加签”产生的待唤醒任务
+        // 优先检查是否存在由“前加签 / 后加签”产生的待唤醒任务（按 sequenceOrder 升序，同序号按创建时间兜底）
         WfTaskEntity nextWaitingTurn = siblingTasks.stream()
                 .filter(t -> WorkflowTaskStatus.WAITING_TURN.name().equals(t.getStatus()))
-                .min(Comparator.comparingInt(WfTaskEntity::getSequenceOrder))
+                .min(Comparator.comparingInt((WfTaskEntity t) -> t.getSequenceOrder() != null ? t.getSequenceOrder() : Integer.MAX_VALUE)
+                        .thenComparing(WfTaskEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .orElse(null);
 
         if (mode == ApprovalMode.SEQUENTIAL) {
@@ -392,6 +393,8 @@ public class WorkflowTaskActionSupport {
 
         if (mode == AddSignMode.BEFORE) {
             int baseOrder = task.getSequenceOrder() != null ? task.getSequenceOrder() : 1;
+            // 先将同节点中原本排在当前任务之后的 WAITING_TURN 任务序号整体后移 1 位，避免与后移后的当前任务撞号
+            shiftWaitingTurnOrders(task.getNodeExecutionId(), baseOrder + 1, task.getId());
             String addSignComment = "前加签给 " + targetName + (comment.isBlank() ? "" : "：" + comment);
             int updatedTaskRows = taskMapper.update(
                     new LambdaUpdateWrapper<WfTaskEntity>()
@@ -403,7 +406,7 @@ public class WorkflowTaskActionSupport {
             );
             if (updatedTaskRows == 0) {
                 // 该任务已处理或已失效
-            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
+                throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
             }
             task.setStatus(WorkflowTaskStatus.WAITING_TURN.name());
             task.setSequenceOrder(baseOrder + 1);
@@ -416,6 +419,8 @@ public class WorkflowTaskActionSupport {
                     "您收到一条前加签任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，加签人：" + user.username());
         } else {
             int nextOrder = (task.getSequenceOrder() != null ? task.getSequenceOrder() : 1) + 1;
+            // 先将同节点中原本 sequenceOrder >= nextOrder 的 WAITING_TURN 任务序号整体后移 1 位，保证 A -> C -> B 严格有序
+            shiftWaitingTurnOrders(task.getNodeExecutionId(), nextOrder, task.getId());
             WfTaskEntity afterTask = cloneTaskForAssignee(new TaskCloneSpec(
                     task, targetId, targetName, nextOrder, WorkflowTaskStatus.WAITING_TURN.name(), now));
             afterTask.setComment("由 " + user.username() + " 后加签" + (comment.isBlank() ? "" : "：" + comment));
@@ -492,8 +497,11 @@ public class WorkflowTaskActionSupport {
         );
         finishNodeExecution(task.getNodeExecutionId(), "RETURNED", now);
         markControlledActionStatusIfBound(task.getActionId(), ControlledActionStatus.REJECTED, now);
-        // 关闭同实例下其它尚未完结的并行审批或汇聚网关执行记录，避免跨轮次残留 WAITING / WAITING_JOIN
+        // 关闭同实例下其它尚未完结的并行审批或汇聚网关执行记录，避免跨轮次残留 WAITING / WAITING_JOIN / WAITING_ACTION
         cancelOtherActiveExecutions(instance.getId(), task.getNodeExecutionId(), now);
+        // 联动取消同实例其他分支尚未进入外部执行期的受控动作（含已 APPROVED 但尚未认领的动作）
+        cancelOtherUnexecutedControlledActions(instance.getId(), task.getActionId(),
+                "流程已被驳回退回，取消同实例其他分支尚未执行的受控外部动作", now);
         clearJoinVariables(instance, graph, now);
 
         if (WorkflowNodeType.START.name().equalsIgnoreCase(targetNode.type())) {
@@ -526,6 +534,24 @@ public class WorkflowTaskActionSupport {
         if (task.getDueAt() == null || now.isBefore(task.getDueAt())) {
             return false;
         }
+        // 前置实例与节点状态守卫：若实例已不在 WAITING_HUMAN（例如已 FAILED/COMPLETED/CANCELLED），严禁超时覆写为 REJECTED
+        WfInstanceEntity instance = instanceMapper.selectById(task.getInstanceId());
+        WfNodeExecutionEntity nodeExec = task.getNodeExecutionId() != null
+                ? nodeExecutionMapper.selectById(task.getNodeExecutionId())
+                : null;
+        boolean instanceWaitingHuman = instance != null
+                && WorkflowInstanceStatus.WAITING_HUMAN.name().equals(instance.getStatus());
+        boolean nodeWaiting = nodeExec == null || "WAITING".equals(nodeExec.getStatus());
+        if (!instanceWaitingHuman || !nodeWaiting) {
+            taskMapper.update(
+                    new LambdaUpdateWrapper<WfTaskEntity>()
+                            .eq(WfTaskEntity::getId, task.getId())
+                            .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                            .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                            .set(WfTaskEntity::getHandledAt, now)
+            );
+            return false;
+        }
         String safeReason = (reason != null && !reason.isBlank()) ? reason.trim() : "审批超时，系统自动驳回";
         int updated = taskMapper.update(
                 new LambdaUpdateWrapper<WfTaskEntity>()
@@ -550,15 +576,18 @@ public class WorkflowTaskActionSupport {
         nodeExecutionMapper.update(
                 new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, task.getInstanceId())
-                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN"))
+                        .in(WfNodeExecutionEntity::getStatus, List.of("RUNNING", "WAITING", "WAITING_JOIN", "WAITING_ACTION"))
                         .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.EXPIRED.name())
                         .set(WfNodeExecutionEntity::getFinishedAt, now)
         );
         markControlledActionStatusIfBound(task.getActionId(), ControlledActionStatus.EXPIRED, now);
+        cancelOtherUnexecutedControlledActions(task.getInstanceId(), task.getActionId(),
+                "流程审批超时自动驳回，取消同实例其他尚未执行的受控外部动作", now);
 
         instanceMapper.update(
                 new LambdaUpdateWrapper<WfInstanceEntity>()
                         .eq(WfInstanceEntity::getId, task.getInstanceId())
+                        .eq(WfInstanceEntity::getStatus, WorkflowInstanceStatus.WAITING_HUMAN.name())
                         .set(WfInstanceEntity::getStatus, WorkflowInstanceStatus.REJECTED.name())
                         .set(WfInstanceEntity::getCurrentNodeIds, "[]")
                         .set(WfInstanceEntity::getErrorMessage, safeReason)
@@ -566,6 +595,66 @@ public class WorkflowTaskActionSupport {
                         .set(WfInstanceEntity::getUpdatedAt, now)
         );
         return true;
+    }
+
+    /**
+     * 将同节点下所有 {@code sequenceOrder >= fromOrder} 的 {@code WAITING_TURN} 任务序号整体后移 1 位，
+     * 确保前加签与后加签后依次审批顺序严格单调唯一。
+     */
+    private void shiftWaitingTurnOrders(UUID nodeExecutionId, int fromOrder, UUID excludeTaskId) {
+        if (nodeExecutionId == null) {
+            return;
+        }
+        List<WfTaskEntity> trailingTasks = taskMapper.selectList(
+                new LambdaQueryWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getNodeExecutionId, nodeExecutionId)
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.WAITING_TURN.name())
+                        .ge(WfTaskEntity::getSequenceOrder, fromOrder)
+                        .orderByDesc(WfTaskEntity::getSequenceOrder)
+        );
+        if (trailingTasks == null || trailingTasks.isEmpty()) {
+            return;
+        }
+        for (WfTaskEntity trailing : trailingTasks) {
+            if (trailing.getId() != null && trailing.getId().equals(excludeTaskId)) {
+                continue;
+            }
+            int currentOrder = trailing.getSequenceOrder() != null ? trailing.getSequenceOrder() : fromOrder;
+            int shiftedOrder = currentOrder + 1;
+            taskMapper.update(
+                    new LambdaUpdateWrapper<WfTaskEntity>()
+                            .eq(WfTaskEntity::getId, trailing.getId())
+                            .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.WAITING_TURN.name())
+                            .set(WfTaskEntity::getSequenceOrder, shiftedOrder)
+            );
+            trailing.setSequenceOrder(shiftedOrder);
+        }
+    }
+
+    /**
+     * 取消同实例下尚未进入外部执行期的其他受控外部动作（含 {@code PENDING_APPROVAL} 与已 {@code APPROVED} 未认领动作）。
+     */
+    private void cancelOtherUnexecutedControlledActions(
+            UUID instanceId,
+            UUID excludeActionId,
+            String reason,
+            OffsetDateTime now
+    ) {
+        if (controlledActionMapper == null || instanceId == null) {
+            return;
+        }
+        LambdaUpdateWrapper<WfControlledActionEntity> wrapper = new LambdaUpdateWrapper<WfControlledActionEntity>()
+                .eq(WfControlledActionEntity::getInstanceId, instanceId)
+                .in(WfControlledActionEntity::getStatus, List.of(
+                        ControlledActionStatus.PENDING_APPROVAL.name(),
+                        ControlledActionStatus.APPROVED.name()))
+                .set(WfControlledActionEntity::getStatus, ControlledActionStatus.CANCELLED.name())
+                .set(WfControlledActionEntity::getExternalMessage, reason)
+                .set(WfControlledActionEntity::getUpdatedAt, now);
+        if (excludeActionId != null) {
+            wrapper.ne(WfControlledActionEntity::getId, excludeActionId);
+        }
+        controlledActionMapper.update(wrapper);
     }
 
     private void markControlledActionApprovedIfBound(WfTaskEntity task, UserContext user, OffsetDateTime now) {

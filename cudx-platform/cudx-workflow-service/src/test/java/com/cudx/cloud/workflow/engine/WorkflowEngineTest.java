@@ -6,10 +6,14 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * {@link WorkflowEngine} DAG 工作流状态机推进、条件分支、人工挂起/唤醒、并行收敛与防环保护单元测试。
@@ -42,6 +47,10 @@ class WorkflowEngineTest {
     private WfInstanceMapper instanceMapper;
     @Mock
     private WfNodeExecutionMapper nodeExecutionMapper;
+    @Mock
+    private WfTaskMapper taskMapper;
+    @Mock
+    private WfControlledActionMapper controlledActionMapper;
     @Mock
     private WorkflowListenerDispatcher listenerDispatcher;
 
@@ -55,6 +64,8 @@ class WorkflowEngineTest {
         config.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(config, "");
         TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfTaskEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfControlledActionEntity.class);
     }
 
     @BeforeEach
@@ -71,6 +82,8 @@ class WorkflowEngineTest {
                 List.of(startExec, conditionExec, approvalExec, endExec),
                 instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
         );
+        engine.setTaskMapper(taskMapper);
+        engine.setControlledActionMapper(controlledActionMapper);
     }
 
     @Test
@@ -223,6 +236,49 @@ class WorkflowEngineTest {
 
         engine.jumpToNode(instance, graph, "end");
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+    }
+
+    @Test
+    @DisplayName("条件节点命中未接线的分支出口时，实例收敛为 FAILED 而非提前 COMPLETED")
+    void start_failsWhenConditionMatchedBranchUnconnected() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("cond", WorkflowNodeType.CONDITION, "金额分支"),
+                        node("end-low", WorkflowNodeType.END, "低额结束")
+                ),
+                List.of(
+                        edge("e1", "start", "cond", null),
+                        edge("e2", "cond", "end-low", "low")
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        engine.start(instance, graph);
+
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        assertTrue(instance.getErrorMessage().contains("未连接下游节点"));
+        verify(taskMapper, atLeastOnce()).update(any(LambdaUpdateWrapper.class));
+        verify(controlledActionMapper, atLeastOnce()).update(any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    @DisplayName("到达 END 节点时若仍存在未收敛的 WAITING_JOIN 节点，实例收敛为 FAILED 而非错误 COMPLETED")
+    void start_failsWhenEndReachedWithActiveWaitingJoin() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(edge("e1", "start", "end", null))
+        );
+        WfInstanceEntity instance = buildInstance();
+        when(nodeExecutionMapper.selectCount(any())).thenReturn(1L);
+
+        engine.start(instance, graph);
+
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        assertTrue(instance.getErrorMessage().contains("WAITING_JOIN"));
     }
 
     private NodeExecutor stubExecutor(

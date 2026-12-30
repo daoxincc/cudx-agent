@@ -7,6 +7,7 @@ import com.cudx.cloud.common.mybatis.handler.PostgresUuidTypeHandler;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.workflow.enums.AddSignMode;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
@@ -22,11 +23,13 @@ import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
@@ -48,6 +51,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -72,6 +76,8 @@ class WorkflowTaskActionSupportTest {
     @Mock
     private WfTaskMapper taskMapper;
     @Mock
+    private WfControlledActionMapper controlledActionMapper;
+    @Mock
     private WorkflowEngine workflowEngine;
     @Mock
     private WorkflowFormService workflowFormService;
@@ -94,6 +100,8 @@ class WorkflowTaskActionSupportTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
         TableInfoHelper.initTableInfo(assistant, WfTaskEntity.class);
         TableInfoHelper.initTableInfo(assistant, WfNodeExecutionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfControlledActionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, WfInstanceEntity.class);
     }
 
     @BeforeEach
@@ -103,8 +111,10 @@ class WorkflowTaskActionSupportTest {
                 workflowEngine, workflowFormService, participantResolver,
                 listenerDispatcher, noticeSender, objectMapper
         );
+        taskSupport.setControlledActionMapper(controlledActionMapper);
         lenient().when(taskMapper.update(any())).thenReturn(1);
         lenient().when(nodeExecutionMapper.update(any())).thenReturn(1);
+        lenient().when(controlledActionMapper.update(any())).thenReturn(1);
     }
 
     @Test
@@ -314,6 +324,93 @@ class WorkflowTaskActionSupportTest {
                         new HandleTaskRequest(TaskHandleAction.APPROVE, "并发同意", Map.of())));
         assertEquals(409, conflict.getCode());
         verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("依次审批后加签 C 时，将原后续审批人 B 序号后移为 3，保证 A(1) -> C(2) -> B(3) 严格顺序")
+    void addSignTask_afterModeShiftsTrailingWaitingTurnOrder() {
+        UserContext userA = user("u-a", "A", false);
+        WfTaskEntity taskA = buildTask("u-a", ApprovalMode.SEQUENTIAL, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity taskB = buildTask("u-b", ApprovalMode.SEQUENTIAL, WorkflowTaskStatus.WAITING_TURN, 2);
+        taskB.setInstanceId(taskA.getInstanceId());
+        taskB.setNodeExecutionId(taskA.getNodeExecutionId());
+
+        when(taskMapper.selectOne(any())).thenReturn(taskA);
+        when(taskMapper.selectList(any())).thenReturn(List.of(taskB));
+
+        taskSupport.addSignTask(userA, taskA.getId(), new AddSignTaskRequest(AddSignMode.AFTER, "u-c", "C", "补充审批"));
+
+        assertEquals(3, taskB.getSequenceOrder());
+        ArgumentCaptor<WfTaskEntity> insertedCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
+        verify(taskMapper).insert(insertedCaptor.capture());
+        assertEquals("u-c", insertedCaptor.getValue().getAssigneeId());
+        assertEquals(2, insertedCaptor.getValue().getSequenceOrder());
+        assertEquals(WorkflowTaskStatus.WAITING_TURN.name(), insertedCaptor.getValue().getStatus());
+    }
+
+    @Test
+    @DisplayName("依次审批前加签 C 时，原审批人 A 后移为 2 且后续审批人 B 后移为 3，保证 C(1) -> A(2) -> B(3)")
+    void addSignTask_beforeModeShiftsCurrentAndTrailingWaitingTurnOrder() {
+        UserContext userA = user("u-a", "A", false);
+        WfTaskEntity taskA = buildTask("u-a", ApprovalMode.SEQUENTIAL, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity taskB = buildTask("u-b", ApprovalMode.SEQUENTIAL, WorkflowTaskStatus.WAITING_TURN, 2);
+        taskB.setInstanceId(taskA.getInstanceId());
+        taskB.setNodeExecutionId(taskA.getNodeExecutionId());
+
+        when(taskMapper.selectOne(any())).thenReturn(taskA);
+        when(taskMapper.selectList(any())).thenReturn(List.of(taskB));
+
+        taskSupport.addSignTask(userA, taskA.getId(), new AddSignTaskRequest(AddSignMode.BEFORE, "u-c", "C", "先请C把关"));
+
+        assertEquals(2, taskA.getSequenceOrder());
+        assertEquals(3, taskB.getSequenceOrder());
+        ArgumentCaptor<WfTaskEntity> insertedCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
+        verify(taskMapper).insert(insertedCaptor.capture());
+        assertEquals("u-c", insertedCaptor.getValue().getAssigneeId());
+        assertEquals(1, insertedCaptor.getValue().getSequenceOrder());
+        assertEquals(WorkflowTaskStatus.PENDING.name(), insertedCaptor.getValue().getStatus());
+    }
+
+    @Test
+    @DisplayName("实例已处于 FAILED 状态时，遗留待办超时到期不会将实例覆写为 REJECTED")
+    void expireAndRejectTask_doesNotOverwriteFailedInstance() {
+        WfTaskEntity staleTask = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        staleTask.setDueAt(java.time.OffsetDateTime.now().minusMinutes(5));
+        WfInstanceEntity failedInstance = buildWaitingInstance(staleTask.getInstanceId());
+        failedInstance.setStatus(WorkflowInstanceStatus.FAILED.name());
+
+        when(taskMapper.selectById(staleTask.getId())).thenReturn(staleTask);
+        when(instanceMapper.selectById(staleTask.getInstanceId())).thenReturn(failedInstance);
+
+        boolean expired = taskSupport.expireAndRejectTask(staleTask.getId(), "审批超时");
+
+        assertFalse(expired);
+        verify(instanceMapper, never()).update(any());
+        verify(taskMapper, atLeastOnce()).update(any());
+    }
+
+    @Test
+    @DisplayName("并行驳回时联动取消同实例其他分支尚未执行的受控外部动作")
+    void returnTask_cancelsOtherBranchControlledActions() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfInstanceEntity instance = buildWaitingInstance(task.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("rejectStrategy", "TO_START"));
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        version.setFormSchema("[]");
+
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        when(instanceMapper.selectById(instance.getId())).thenReturn(instance);
+        when(versionMapper.selectOne(any())).thenReturn(version);
+        when(workflowEngine.parseGraph(any())).thenReturn(graph);
+        WfNodeExecutionEntity startExec = new WfNodeExecutionEntity();
+        startExec.setId(UUID.randomUUID());
+        when(workflowEngine.pauseAtStartNode(eq(instance), any())).thenReturn(startExec);
+
+        taskSupport.returnTask(approver, task.getId(), new ReturnTaskRequest("start", "资料不完整"));
+
+        verify(controlledActionMapper, atLeastOnce()).update(any());
     }
 
     private void stubApprovalEnvironment(

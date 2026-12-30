@@ -9,6 +9,7 @@ import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowTraceStartRequest;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
@@ -63,10 +64,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -824,8 +829,46 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
-        workflowEngine.jumpToNode(instance, graph, failedExec.getNodeId());
+        String retryNodeId = resolveRetryStartNodeId(graph, failedExec.getNodeId());
+        workflowEngine.jumpToNode(instance, graph, retryNodeId);
         return instanceMapper.selectById(instanceId);
+    }
+
+    /**
+     * 解析失败重试的起点节点：若失败节点位于并行分叉（FORK）下游，则回退至最近上游 FORK 重新分叉，
+     * 避免兄弟分支在失败收敛时已被取消导致后续 JOIN(ALL) 永久等待。
+     */
+    private String resolveRetryStartNodeId(WorkflowGraph graph, String failedNodeId) {
+        if (graph == null || failedNodeId == null || failedNodeId.isBlank()) {
+            return failedNodeId;
+        }
+        Set<String> visited = new LinkedHashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(failedNodeId);
+        visited.add(failedNodeId);
+        while (!queue.isEmpty()) {
+            String currentId = queue.poll();
+            for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(currentId)) {
+                String sourceId = edge.source();
+                if (sourceId == null || !visited.add(sourceId)) {
+                    continue;
+                }
+                WorkflowGraph.WorkflowNode sourceNode = graph.findNode(sourceId);
+                if (sourceNode != null && WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(sourceNode.type())) {
+                    Object rawMode = sourceNode.safeConfig().get("mode");
+                    String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
+                    if ("FORK".equals(mode)) {
+                        return sourceId;
+                    }
+                    // 若先遇到更近的 JOIN，说明失败节点已处于并行汇聚之后，可直接从失败节点本身重试
+                    if ("JOIN".equals(mode)) {
+                        continue;
+                    }
+                }
+                queue.add(sourceId);
+            }
+        }
+        return failedNodeId;
     }
 
     @Override

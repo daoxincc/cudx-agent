@@ -3,18 +3,25 @@ package com.cudx.cloud.workflow.engine;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowInstanceStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
+import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
+import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -58,6 +65,20 @@ public class WorkflowEngine {
     private final WfNodeExecutionMapper nodeExecutionMapper;
     private final WorkflowListenerDispatcher listenerDispatcher;
     private final ObjectMapper objectMapper;
+    private WfTaskMapper taskMapper;
+    private WfControlledActionMapper controlledActionMapper;
+
+    /** 可选注入审批任务 Mapper，用于实例失败收敛时清理并行分支残留待办。 */
+    @Autowired(required = false)
+    public void setTaskMapper(WfTaskMapper taskMapper) {
+        this.taskMapper = taskMapper;
+    }
+
+    /** 可选注入受控动作 Mapper，用于实例失败收敛时取消尚未执行的外部动作。 */
+    @Autowired(required = false)
+    public void setControlledActionMapper(WfControlledActionMapper controlledActionMapper) {
+        this.controlledActionMapper = controlledActionMapper;
+    }
 
     public WorkflowEngine(
             List<NodeExecutor> executors,
@@ -119,7 +140,7 @@ public class WorkflowEngine {
         List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(completedNodeId, null);
         if (nextEdges.isEmpty()) {
             if (waitingNodes.isEmpty()) {
-                completeInstance(instance, readVariables(instance.getVariables()));
+                completeOrFailIfUnjoined(instance, readVariables(instance.getVariables()));
             } else {
                 saveWaitingState(instance, waitingNodes, readVariables(instance.getVariables()));
             }
@@ -344,7 +365,7 @@ public class WorkflowEngine {
                             instance, node, WorkflowListenerEventType.NODE_COMPLETE, null,
                             instance.getStarterId(), instance.getStarterName(), "", variables));
                     if (queue.isEmpty() && waitingNodes.isEmpty()) {
-                        completeInstance(instance, variables);
+                        completeOrFailIfUnjoined(instance, variables);
                         return;
                     }
                 } else {
@@ -357,9 +378,18 @@ public class WorkflowEngine {
                             instance.getStarterId(), instance.getStarterName(), "", variables));
                     List<WorkflowGraph.WorkflowEdge> nextEdges =
                             graph.findOutgoingEdges(node.id(), result.branchHandle());
-                    if (nextEdges.isEmpty() && queue.isEmpty() && waitingNodes.isEmpty()) {
-                        completeInstance(instance, variables);
-                        return;
+                    if (nextEdges.isEmpty()) {
+                        if (nodeType == WorkflowNodeType.CONDITION) {
+                            String branchHint = result.branchHandle() != null && !result.branchHandle().isBlank()
+                                    ? result.branchHandle()
+                                    : "默认分支";
+                            failInstance(instance, "条件节点[" + execution.getNodeName() + "]命中的分支[" + branchHint + "]未连接下游节点");
+                            return;
+                        }
+                        if (queue.isEmpty() && waitingNodes.isEmpty()) {
+                            completeOrFailIfUnjoined(instance, variables);
+                            return;
+                        }
                     }
                     for (WorkflowGraph.WorkflowEdge edge : nextEdges) {
                         queue.add(edge.target());
@@ -386,7 +416,7 @@ public class WorkflowEngine {
         if (!waitingNodes.isEmpty()) {
             saveWaitingState(instance, waitingNodes, variables);
         } else {
-            completeInstance(instance, variables);
+            completeOrFailIfUnjoined(instance, variables);
         }
     }
 
@@ -495,7 +525,7 @@ public class WorkflowEngine {
         List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(nodeExec.getNodeId(), null);
         if (nextEdges.isEmpty()) {
             if (remainingWaiting.isEmpty()) {
-                completeInstance(instance, variables);
+                completeOrFailIfUnjoined(instance, variables);
             } else {
                 saveWaitingState(instance, remainingWaiting, variables);
             }
@@ -584,6 +614,30 @@ public class WorkflowEngine {
         }
     }
 
+    /**
+     * 完结前校验是否存在未收敛的并行汇聚节点（WAITING_JOIN）：
+     * 若无任何剩余活跃待办/队列可再触发汇聚，则属于并行汇聚死锁/漏汇，必须收敛为 FAILED 而非错误 COMPLETED。
+     */
+    private void completeOrFailIfUnjoined(WfInstanceEntity instance, Map<String, Object> variables) {
+        if (hasActiveWaitingJoinExecution(instance.getId())) {
+            failInstance(instance, "流程存在未收敛的并行汇聚节点（WAITING_JOIN），无法正常完结");
+            return;
+        }
+        completeInstance(instance, variables);
+    }
+
+    private boolean hasActiveWaitingJoinExecution(UUID instanceId) {
+        if (instanceId == null) {
+            return false;
+        }
+        Long count = nodeExecutionMapper.selectCount(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .eq(WfNodeExecutionEntity::getStatus, STATUS_WAITING_JOIN)
+        );
+        return count != null && count > 0;
+    }
+
     private void completeInstance(WfInstanceEntity instance, Map<String, Object> variables) {
         OffsetDateTime now = OffsetDateTime.now();
         instance.setStatus(WorkflowInstanceStatus.COMPLETED.name());
@@ -596,6 +650,41 @@ public class WorkflowEngine {
 
     private void failInstance(WfInstanceEntity instance, String errorMessage) {
         OffsetDateTime now = OffsetDateTime.now();
+        // 同步收敛同实例下并行分支遗留的待办、未完结节点与尚未执行的受控外部动作，防止孤儿待办滞留或超时覆写实例状态
+        if (taskMapper != null && instance.getId() != null) {
+            taskMapper.update(
+                    new LambdaUpdateWrapper<WfTaskEntity>()
+                            .eq(WfTaskEntity::getInstanceId, instance.getId())
+                            .in(WfTaskEntity::getStatus, List.of(
+                                    WorkflowTaskStatus.PENDING.name(),
+                                    WorkflowTaskStatus.WAITING_TURN.name()))
+                            .set(WfTaskEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                            .set(WfTaskEntity::getHandledAt, now)
+            );
+        }
+        if (instance.getId() != null) {
+            nodeExecutionMapper.update(
+                    new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                            .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
+                            .in(WfNodeExecutionEntity::getStatus, List.of(
+                                    STATUS_RUNNING, STATUS_WAITING, STATUS_WAITING_JOIN, STATUS_WAITING_ACTION))
+                            .set(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                            .set(WfNodeExecutionEntity::getFinishedAt, now)
+            );
+        }
+        if (controlledActionMapper != null && instance.getId() != null) {
+            controlledActionMapper.update(
+                    new LambdaUpdateWrapper<WfControlledActionEntity>()
+                            .eq(WfControlledActionEntity::getInstanceId, instance.getId())
+                            .in(WfControlledActionEntity::getStatus, List.of(
+                                    ControlledActionStatus.PENDING_APPROVAL.name(),
+                                    ControlledActionStatus.APPROVED.name()))
+                            .set(WfControlledActionEntity::getStatus, ControlledActionStatus.CANCELLED.name())
+                            .set(WfControlledActionEntity::getExternalMessage,
+                                    "流程执行失败，自动取消尚未执行的受控外部动作")
+                            .set(WfControlledActionEntity::getUpdatedAt, now)
+            );
+        }
         instance.setStatus(WorkflowInstanceStatus.FAILED.name());
         instance.setCurrentNodeIds("[]");
         instance.setErrorMessage(errorMessage);

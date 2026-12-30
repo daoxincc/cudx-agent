@@ -8,7 +8,6 @@ import {
   type WorkflowDefinition
 } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
-import { logWarn } from '@/utils/errorLog'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
@@ -27,6 +26,7 @@ const { t } = useI18n()
 const visible = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
+const loadError = ref('')
 const activeDef = ref<WorkflowDefinition | null>(null)
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
@@ -43,32 +43,44 @@ const dialogTitle = computed(() =>
     : t('workflow.start.dialogTitleDefault')
 )
 
-async function open(def: WorkflowDefinition) {
-  activeDef.value = def
-  title.value = ''
-  bizKey.value = ''
+async function loadStartMeta(def: WorkflowDefinition) {
+  loadError.value = ''
+  formSchema.value = createEmptyFormSchema()
   fieldPermissions.value = {}
   for (const key of Object.keys(formData)) {
     delete formData[key]
   }
-  visible.value = true
   loading.value = true
   try {
     const meta = await workflowApi.getStartMeta(def.id)
     formSchema.value = parseFormSchema(meta.formSchema)
     fieldPermissions.value = meta.fieldPermissions || {}
-  } catch (err: unknown) {
-    logWarn('WorkflowStartDialog', '加载流程发起元数据失败，已降级使用草稿表单定义', err)
-    formSchema.value = parseFormSchema(def.draftForm)
-    fieldPermissions.value = {}
-  } finally {
     Object.assign(formData, buildInitialFormData(formSchema.value))
+  } catch (err: unknown) {
+    // 加载已发布流程表单失败
+    showApiError(err, t('workflow.start.loadMetaFailed'))
+    // 无法获取当前已发布版本的发起表单与字段权限，为避免提交错误版本表单，已禁止提交。请点击重试。
+    loadError.value = t('workflow.start.loadMetaFailedTip')
+  } finally {
     loading.value = false
   }
 }
 
-async function handleSubmit() {
+async function open(def: WorkflowDefinition) {
+  activeDef.value = def
+  title.value = ''
+  bizKey.value = ''
+  visible.value = true
+  await loadStartMeta(def)
+}
+
+async function handleRetryLoad() {
   if (!activeDef.value) return
+  await loadStartMeta(activeDef.value)
+}
+
+async function handleSubmit() {
+  if (!activeDef.value || loadError.value) return
   const valid = await formRendererRef.value?.validate()
   if (valid === false) {
     // 请先修正表单中的校验错误
@@ -123,8 +135,20 @@ defineExpose({ open })
       <!-- 申请表单 -->
       <el-divider content-position="left">{{ t('workflow.start.applicationForm') }}</el-divider>
 
+      <div v-if="loadError" class="start-meta-error">
+        <!-- 加载已发布流程表单失败 -->
+        <el-alert :title="t('workflow.start.loadMetaFailed')" :description="loadError" type="error" :closable="false" show-icon />
+        <div class="start-meta-error-actions">
+          <el-button type="primary" plain :loading="loading" @click="handleRetryLoad">
+            <!-- 重新加载 -->
+            {{ t('workflow.start.retryLoadMeta') }}
+          </el-button>
+        </div>
+      </div>
+
       <!-- 该流程无需填写额外表单字段，可直接提交发起 -->
       <WorkflowFormRenderer
+        v-else
         ref="formRendererRef"
         :schema="formSchema"
         :model-value="formData"
@@ -137,10 +161,23 @@ defineExpose({ open })
     <template #footer>
       <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="loading" @click="handleSubmit">
+      <el-button type="primary" :loading="submitting" :disabled="loading || Boolean(loadError)" @click="handleSubmit">
         <!-- 提交发起 -->
         {{ t('workflow.start.submitStart') }}
       </el-button>
     </template>
   </CudxDialog>
 </template>
+
+<style scoped>
+.start-meta-error {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.start-meta-error-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+</style>

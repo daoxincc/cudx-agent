@@ -15,5 +15,8 @@ export default {
   submitStart: 'Submit & Start',
   fixFormErrors: 'Please fix the validation errors in the form first',
   startedSuccess: 'Workflow "{title}" started (Status: {status})',
-  startFailed: 'Failed to start workflow'
+  startFailed: 'Failed to start workflow',
+  loadMetaFailed: 'Failed to load published workflow form',
+  loadMetaFailedTip: 'Unable to load the published start form and field permissions. Submission is disabled to prevent submitting an outdated form. Please retry.',
+  retryLoadMeta: 'Retry'
 } as const

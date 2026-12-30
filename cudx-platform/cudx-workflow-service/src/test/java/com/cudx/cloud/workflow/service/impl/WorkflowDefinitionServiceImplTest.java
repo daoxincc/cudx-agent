@@ -149,19 +149,27 @@ class WorkflowDefinitionServiceImplTest {
         WfDefinitionEntity updated = service.update(user, id, new SaveDefinitionRequest("expense_flow", "新版报销", "AI_PIPELINE", "Cpu", "新描述", null));
         assertEquals("AI_PIPELINE", updated.getCategory());
 
-        // 保存画布（校验必须有 START 节点）
-        WorkflowGraph validGraph = new WorkflowGraph(
+        // 保存草稿画布（允许仅含 START 节点）
+        WorkflowGraph draftOnlyStart = new WorkflowGraph(
                 List.of(new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of())),
                 List.of()
         );
-        when(workflowEngine.parseGraph(any())).thenReturn(validGraph);
+        when(workflowEngine.parseGraph(any())).thenReturn(draftOnlyStart);
         service.saveGraph(user, id, new SaveGraphRequest("{\"nodes\":[{\"id\":\"start_1\",\"type\":\"START\"}]}", "[]"));
 
         // 未发布前不能切换为 PUBLISHED
         assertThrows(BusinessException.class, () -> service.toggleStatus(user, id, "PUBLISHED"));
         assertThrows(BusinessException.class, () -> service.toggleStatus(user, id, "UNKNOWN"));
 
-        // 发布新版本
+        // 发布新版本（需要完整 START -> END 图）
+        WorkflowGraph publishableGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(new WorkflowGraph.WorkflowEdge("e1", "start_1", "end_1", null, ""))
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(publishableGraph);
         WfDefinitionEntity published = service.publish(user, id);
         assertEquals(1, published.getCurrentVersion());
         assertEquals("PUBLISHED", published.getStatus());
@@ -173,6 +181,68 @@ class WorkflowDefinitionServiceImplTest {
 
         service.delete(user, id);
         verify(definitionMapper).update(any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void publish_rejectsInvalidGraphConfigurations() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setFlowCode("check_flow");
+        existing.setCurrentVersion(0);
+        existing.setDraftGraph("{}");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+
+        // 1. 缺少 END 节点
+        when(workflowEngine.parseGraph(any())).thenReturn(new WorkflowGraph(
+                List.of(new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of())),
+                List.of()
+        ));
+        BusinessException noEndEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_end_node_required", noEndEx.getMessageCode());
+
+        // 2. 条件节点存在未接线分支
+        WorkflowGraph unconnectedCondGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "金额判断", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "high", "label", "高额"),
+                                        Map.of("id", "default", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "high", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(unconnectedCondGraph);
+        BusinessException condEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branch_unconnected", condEx.getMessageCode());
+
+        // 3. 并行 ALL 汇聚存在不可达上游入边
+        WorkflowGraph unreachableJoinGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("orphan_1", "APPROVAL", "孤立审批", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_1", "PARALLEL", "全量汇聚", Map.of(), Map.of(
+                                "mode", "JOIN", "joinStrategy", "ALL"
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "orphan_1", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "join_1", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(unreachableJoinGraph);
+        BusinessException joinEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_join_incoming_unreachable", joinEx.getMessageCode());
     }
 
     private UserContext sampleUser() {

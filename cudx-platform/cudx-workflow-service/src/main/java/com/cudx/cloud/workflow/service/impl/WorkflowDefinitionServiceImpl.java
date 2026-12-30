@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -27,8 +28,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -226,7 +232,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @DataChangeAudit("发布流程新版本")
     public WfDefinitionEntity publish(UserContext user, UUID id) {
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
-        validateGraph(existing.getDraftGraph());
+        validateGraphForPublish(existing.getDraftGraph());
 
         int nextVersion = (existing.getCurrentVersion() != null ? existing.getCurrentVersion() : 0) + 1;
         OffsetDateTime now = OffsetDateTime.now();
@@ -289,7 +295,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         return getByIdInternal(user != null ? user.tenantId() : null, id, user);
     }
 
-    private void validateGraph(String graphJson) {
+    private WorkflowGraph validateGraph(String graphJson) {
         WorkflowGraph graph;
         try {
             graph = workflowEngine.parseGraph(graphJson);
@@ -305,6 +311,129 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             // 流程画布必须包含一个开始节点（START）
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_START_NODE_REQUIRED);
         }
+        return graph;
+    }
+
+    /**
+     * 发布版本前的严格图结构校验：禁止缺少结束节点、断头节点、未接线的条件分支以及存在不可达入边的并行汇聚节点。
+     */
+    private void validateGraphForPublish(String graphJson) {
+        WorkflowGraph graph = validateGraph(graphJson);
+        WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
+
+        boolean hasEndNode = graph.nodes().stream()
+                .anyMatch(n -> n != null && WorkflowNodeType.END.name().equalsIgnoreCase(n.type()));
+        if (!hasEndNode) {
+            // 流程画布必须包含至少一个结束节点（END）
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_END_NODE_REQUIRED);
+        }
+
+        Set<String> reachable = collectReachableNodeIds(graph, startNode.id());
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (node == null || node.id() == null || !reachable.contains(node.id())) {
+                continue;
+            }
+            if (WorkflowNodeType.END.name().equalsIgnoreCase(node.type())) {
+                continue;
+            }
+            String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();
+            if (WorkflowNodeType.CONDITION.name().equalsIgnoreCase(node.type())) {
+                validateConditionNodeBranches(graph, node, nodeDisplay);
+            } else {
+                List<WorkflowGraph.WorkflowEdge> outgoing = graph.findOutgoingEdges(node.id(), null);
+                if (outgoing.isEmpty()) {
+                    // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
+                    throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
+                }
+            }
+            if (isAllJoinNode(node)) {
+                validateAllJoinReachability(graph, node, reachable, nodeDisplay);
+            }
+        }
+    }
+
+    private void validateConditionNodeBranches(
+            WorkflowGraph graph,
+            WorkflowGraph.WorkflowNode node,
+            String nodeDisplay
+    ) {
+        Object rawBranches = node.safeConfig().get("branches");
+        if (rawBranches instanceof List<?> branches && !branches.isEmpty()) {
+            for (Object item : branches) {
+                if (!(item instanceof Map<?, ?> branchMap)) {
+                    continue;
+                }
+                Object rawId = branchMap.get("id");
+                String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
+                if (branchId.isBlank()) {
+                    continue;
+                }
+                Object rawLabel = branchMap.get("label");
+                String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
+                        ? String.valueOf(rawLabel).trim()
+                        : branchId;
+                List<WorkflowGraph.WorkflowEdge> matched = graph.findOutgoingEdges(node.id(), branchId);
+                if (matched.isEmpty()) {
+                    // 条件分支节点【{0}】的分支【{1}】未连接下游节点
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_UNCONNECTED,
+                            nodeDisplay,
+                            branchLabel
+                    );
+                }
+            }
+            return;
+        }
+        if (graph.findOutgoingEdges(node.id(), null).isEmpty()) {
+            // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
+        }
+    }
+
+    private void validateAllJoinReachability(
+            WorkflowGraph graph,
+            WorkflowGraph.WorkflowNode joinNode,
+            Set<String> reachable,
+            String nodeDisplay
+    ) {
+        List<WorkflowGraph.WorkflowEdge> incoming = graph.findIncomingEdges(joinNode.id());
+        for (WorkflowGraph.WorkflowEdge edge : incoming) {
+            if (edge.source() == null || !reachable.contains(edge.source())) {
+                // 并行汇聚节点【{0}】存在不可达的上游分支，无法完成汇聚
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_GRAPH_JOIN_INCOMING_UNREACHABLE,
+                        nodeDisplay
+                );
+            }
+        }
+    }
+
+    private Set<String> collectReachableNodeIds(WorkflowGraph graph, String startNodeId) {
+        Set<String> visited = new LinkedHashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(startNodeId);
+        visited.add(startNodeId);
+        while (!queue.isEmpty()) {
+            String current = queue.poll();
+            for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(current, null)) {
+                if (edge.target() != null && visited.add(edge.target())) {
+                    queue.add(edge.target());
+                }
+            }
+        }
+        return visited;
+    }
+
+    private boolean isAllJoinNode(WorkflowGraph.WorkflowNode node) {
+        if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
+            return false;
+        }
+        Object rawMode = node.safeConfig().get("mode");
+        if (rawMode == null || !"JOIN".equalsIgnoreCase(String.valueOf(rawMode).trim())) {
+            return false;
+        }
+        Object rawStrategy = node.safeConfig().get("joinStrategy");
+        return rawStrategy == null || !"ANY".equalsIgnoreCase(String.valueOf(rawStrategy).trim());
     }
 
     private String normalizeCategory(String raw) {
