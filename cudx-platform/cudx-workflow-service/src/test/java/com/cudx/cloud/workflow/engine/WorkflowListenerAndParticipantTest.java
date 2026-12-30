@@ -1070,4 +1070,101 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("RCPT-SECOND", latestDoc.get("externalReceiptId"));
         assertEquals("v2", latestDoc.get("bizObjectVersion"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_reinvokesSyncValidationListenerWithNewEventIdWhenFormDataChangesOnSameTaskResubmit() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.List<Object> observedQuantities = new java.util.ArrayList<>();
+        java.util.List<String> observedQtyEventIds = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean secondBlockerEnabled = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            if ("ep-qty-check".equals(req.endpointCode())) {
+                Object qty = req.params().get("quantity");
+                observedQuantities.add(qty);
+                observedQtyEventIds.add(String.valueOf(req.params().get("eventId")));
+                int qtyVal = qty instanceof Number num ? num.intValue() : Integer.parseInt(String.valueOf(qty));
+                if (qtyVal > 10) {
+                    return R.ok(new IntegrationInvokeResponse(
+                            UUID.randomUUID(), false, 400, IntegrationProtocol.REST, 5L, "{}",
+                            Map.of(), "数量超限：" + qtyVal));
+                }
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                        Map.of("qtyChecked", qtyVal), null));
+            }
+            if (secondBlockerEnabled.get()) {
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 400, IntegrationProtocol.REST, 5L, "{}",
+                        Map.of(), "后续预算校验拦截"));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                    Map.of("budgetOk", true), null));
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> "SUCCESS".equals(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setFormData("{\"quantity\":5,\"note\":\"ok\"}");
+        inst.setVariables("{}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_qty", "APPROVAL", "数量审批", Map.of(), Map.of(
+                "listeners", List.of(
+                        Map.of("enabled", true, "eventType", "TASK_APPROVED", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-qty-check", "execMode", "SYNC", "failurePolicy", "BLOCK"),
+                        Map.of("enabled", true, "eventType", "TASK_APPROVED", "targetType", "INTEGRATION",
+                                "endpointCode", "ep-budget-check", "execMode", "SYNC", "failurePolicy", "BLOCK")
+                )
+        ));
+        UUID sameTaskId = UUID.randomUUID();
+
+        // 1. 首次提交 quantity=5：数量校验通过并落库 SUCCESS，后续预算校验拦截回滚
+        BusinessException firstEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.TASK_APPROVED, sameTaskId, "u1", "审批人", "同意",
+                        new LinkedHashMap<>(), sameTaskId.toString())));
+        assertEquals("workflow.listener.blocked", firstEx.getMessageCode());
+        assertEquals(List.of(5), observedQuantities);
+
+        // 2. 解除后续拦截，但将同一待办的表单改为 quantity=99 重提：
+        //    必须生成新的 eventId 并重新调用数量校验监听器拦截，绝不能复用 quantity=5 的成功日志
+        secondBlockerEnabled.set(false);
+        inst.setFormData("{\"quantity\":99,\"note\":\"ok\"}");
+        BusinessException modifiedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.TASK_APPROVED, sameTaskId, "u1", "审批人", "同意",
+                        new LinkedHashMap<>(), sameTaskId.toString())));
+        assertEquals("workflow.listener.blocked", modifiedEx.getMessageCode());
+        assertEquals(List.of(5, 99), observedQuantities);
+        assertEquals(2, observedQtyEventIds.size());
+        org.junit.jupiter.api.Assertions.assertNotEquals(observedQtyEventIds.get(0), observedQtyEventIds.get(1));
+
+        // 3. 若将表单改回 quantity=5（即使 JSON 键序不同），同一待办原样重试应复用原 SUCCESS 结果不重复调用
+        inst.setFormData("{\"note\":\"ok\",\"quantity\":5}");
+        Map<String, Object> reused = dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.TASK_APPROVED, sameTaskId, "u1", "审批人", "同意",
+                        new LinkedHashMap<>(), sameTaskId.toString()));
+        assertEquals(List.of(5, 99), observedQuantities);
+        assertEquals(5, reused.get("qtyChecked"));
+        assertEquals(true, reused.get("budgetOk"));
+    }
 }

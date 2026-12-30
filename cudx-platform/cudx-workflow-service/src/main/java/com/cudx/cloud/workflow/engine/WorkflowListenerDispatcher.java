@@ -54,14 +54,18 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -222,10 +226,11 @@ public class WorkflowListenerDispatcher {
         boolean hasDeterministicScope = ctx.executionKey() != null && !ctx.executionKey().isBlank();
 
         EventDataSnapshot dataSnapshot = new EventDataSnapshot(formData, varsSnapshot);
+        String inputDigest = computeInputDigest(formData, ctx.comment());
 
         for (int specIndex = 0; specIndex < specs.size(); specIndex++) {
             ListenerSpec spec = specs.get(specIndex);
-            String eventId = resolveEventId(ctx, spec, specIndex);
+            String eventId = resolveEventId(ctx, spec, specIndex, inputDigest);
             if (spec.execMode() == WorkflowListenerExecMode.ASYNC) {
                 WorkflowListenerEvent event = buildEvent(eventId, ctx, spec, dataSnapshot);
                 dispatchAsyncAfterCommit(spec, event);
@@ -685,14 +690,23 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 基于确定性执行作用域计算稳定幂等 {@code eventId}；无作用域时退化为随机 UUIDv7。
+     * 基于确定性执行作用域与输入指纹计算稳定幂等 {@code eventId}；无作用域时退化为随机 UUIDv7。
+     * <p>
+     * 纳入规范化表单与审批意见指纹后，原样重试将命中同一 {@code eventId} 防重放，
+     * 而修改表单或意见后重提同一待办将生成全新 {@code eventId}，避免复用旧输入的校验结果或被外部系统幂等表误吞。
      *
-     * @param ctx       监听器触发上下文
-     * @param spec      监听器规格配置
-     * @param specIndex 监听器在节点配置中的声明序号
+     * @param ctx         监听器触发上下文
+     * @param spec        监听器规格配置
+     * @param specIndex   监听器在节点配置中的声明序号
+     * @param inputDigest 本次触发的规范化输入指纹（表单 + 审批意见）
      * @return 唯一事件 ID 字符串
      */
-    private String resolveEventId(ListenerTriggerContext ctx, ListenerSpec spec, int specIndex) {
+    private String resolveEventId(
+            ListenerTriggerContext ctx,
+            ListenerSpec spec,
+            int specIndex,
+            String inputDigest
+    ) {
         if (ctx.executionKey() == null || ctx.executionKey().isBlank()) {
             return UuidV7Util.nextId().toString();
         }
@@ -701,7 +715,7 @@ public class WorkflowListenerDispatcher {
                 ? inst.getTenantId()
                 : TenantConstants.DEFAULT_TENANT;
         return computeDeterministicEventId(
-                new DeterministicEventScope(tenantId, inst.getId(), ctx.node().id(), ctx.executionKey().trim()),
+                new DeterministicEventScope(tenantId, inst.getId(), ctx.node().id(), ctx.executionKey().trim(), inputDigest),
                 ctx.eventType(),
                 spec,
                 specIndex
@@ -709,14 +723,21 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 确定性监听器事件 ID 的计算作用域（租户 + 实例 + 节点 + 执行作用域键）。
+     * 确定性监听器事件 ID 的计算作用域（租户 + 实例 + 节点 + 执行作用域键 + 可选输入指纹）。
      *
      * @param tenantId     租户 ID
      * @param instanceId   流程实例 ID
      * @param nodeId       节点 ID
      * @param executionKey 节点执行 ID 或任务 ID
+     * @param inputDigest  规范化输入指纹（为空时按历史 10 段格式计算，用于向后兼容存量日志）
      */
-    private record DeterministicEventScope(String tenantId, UUID instanceId, String nodeId, String executionKey) {}
+    private record DeterministicEventScope(
+            String tenantId,
+            UUID instanceId,
+            String nodeId,
+            String executionKey,
+            String inputDigest
+    ) {}
 
     /**
      * 基于作用域、事件类型、监听器目标及声明序号计算稳定的确定性 UUIDv3 事件标识。
@@ -733,7 +754,7 @@ public class WorkflowListenerDispatcher {
             ListenerSpec spec,
             int specIndex
     ) {
-        String seed = String.join("|",
+        String baseSeed = String.join("|",
                 scope.tenantId(),
                 scope.instanceId() != null ? scope.instanceId().toString() : "",
                 scope.nodeId() != null ? scope.nodeId() : "",
@@ -744,7 +765,57 @@ public class WorkflowListenerDispatcher {
                 spec.handlerCode() != null ? spec.handlerCode() : "",
                 spec.endpointCode() != null ? spec.endpointCode() : "",
                 String.valueOf(specIndex));
+        String seed = (scope.inputDigest() != null && !scope.inputDigest().isBlank())
+                ? baseSeed + "|" + scope.inputDigest()
+                : baseSeed;
         return UUID.nameUUIDFromBytes(seed.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /**
+     * 对本次监听器触发的表单数据（递归按键排序规范化）与审批意见计算 SHA-256 指纹。
+     *
+     * @param formData 流程表单数据
+     * @param comment  审批意见（可为空）
+     * @return 64 位小写十六进制 SHA-256 摘要
+     */
+    private String computeInputDigest(Map<String, Object> formData, String comment) {
+        Object canonicalForm = canonicalizeForDigest(formData != null ? formData : Map.of());
+        String canonicalJson = writeJsonSafe(canonicalForm);
+        String safeComment = comment != null ? comment : "";
+        String payload = canonicalJson + "\n" + safeComment;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(payload.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", ex);
+        }
+    }
+
+    /**
+     * 递归规范化待摘要对象：Map 按键字典序排序，List 保持元素顺序并递归规范化，消除 JSON 键序差异。
+     *
+     * @param value 待规范化对象
+     * @return 规范化后的对象
+     */
+    private Object canonicalizeForDigest(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            TreeMap<String, Object> sorted = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    sorted.put(String.valueOf(entry.getKey()), canonicalizeForDigest(entry.getValue()));
+                }
+            }
+            return sorted;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> normalized = new ArrayList<>(list.size());
+            for (Object item : list) {
+                normalized.add(canonicalizeForDigest(item));
+            }
+            return normalized;
+        }
+        return value;
     }
 
     /**
@@ -1102,12 +1173,14 @@ public class WorkflowListenerDispatcher {
      * @param spec         命中的监听器规格
      * @param specIndex    监听器在节点配置中的下标（未命中为 -1）
      * @param executionKey 反向匹配出的确定性执行作用域键
+     * @param inputDigest  反向匹配命中的输入指纹（命中旧版无指纹格式时为空串）
      * @param ambiguous    是否存在无法消解的多配置歧义
      */
     private record SpecMatchResult(
             ListenerSpec spec,
             int specIndex,
             String executionKey,
+            String inputDigest,
             boolean ambiguous
     ) {}
 
@@ -1149,12 +1222,12 @@ public class WorkflowListenerDispatcher {
     ) {
         List<ListenerSpec> allSpecs = input.allSpecs();
         if (allSpecs.isEmpty()) {
-            return new SpecMatchResult(null, -1, null, false);
+            return new SpecMatchResult(null, -1, null, "", false);
         }
         WfListenerLogEntity oldLog = input.oldLog();
         WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
         if (eventType == null) {
-            return new SpecMatchResult(null, -1, null, false);
+            return new SpecMatchResult(null, -1, null, "", false);
         }
         WorkflowListenerTargetType targetType = WorkflowListenerTargetType.parseOrDefault(oldLog.getTargetType());
         String targetService = asString(oldLog.getTargetService());
@@ -1172,10 +1245,11 @@ public class WorkflowListenerDispatcher {
             }
         }
         if (matchingIndices.isEmpty()) {
-            return new SpecMatchResult(null, -1, null, false);
+            return new SpecMatchResult(null, -1, null, "", false);
         }
 
         // 1. 优先用候选 executionKey（节点执行 ID / 任务 ID）与 specIndex 反向精确匹配确定性 eventId
+        //    先按含当前输入指纹的新格式匹配，再兼容历史不含输入指纹的旧格式
         Set<String> candidateKeys = new LinkedHashSet<>();
         for (WfNodeExecutionEntity exec : nodeExecutions) {
             if (exec.getId() != null) {
@@ -1188,13 +1262,20 @@ public class WorkflowListenerDispatcher {
         }
         String targetEventId = asString(oldLog.getEventId());
         if (!targetEventId.isBlank()) {
-            for (String execKey : candidateKeys) {
-                DeterministicEventScope scope = new DeterministicEventScope(
-                        input.tenantId(), input.instance().getId(), oldLog.getNodeId(), execKey);
-                for (int idx : matchingIndices) {
-                    String computed = computeDeterministicEventId(scope, eventType, allSpecs.get(idx), idx);
-                    if (targetEventId.equals(computed)) {
-                        return new SpecMatchResult(allSpecs.get(idx), idx, execKey, false);
+            String currentInputDigest = computeInputDigest(
+                    readJsonMap(input.instance().getFormData()),
+                    prefixFields.getOrDefault("comment", "")
+            );
+            List<String> candidateDigests = List.of(currentInputDigest, "");
+            for (String digest : candidateDigests) {
+                for (String execKey : candidateKeys) {
+                    DeterministicEventScope scope = new DeterministicEventScope(
+                            input.tenantId(), input.instance().getId(), oldLog.getNodeId(), execKey, digest);
+                    for (int idx : matchingIndices) {
+                        String computed = computeDeterministicEventId(scope, eventType, allSpecs.get(idx), idx);
+                        if (targetEventId.equals(computed)) {
+                            return new SpecMatchResult(allSpecs.get(idx), idx, execKey, digest, false);
+                        }
                     }
                 }
             }
@@ -1203,7 +1284,7 @@ public class WorkflowListenerDispatcher {
         // 2. 无法通过确定性 eventId 命中时，仅在唯一匹配或所有匹配项 extraParams 完全一致时放行
         if (matchingIndices.size() == 1) {
             int onlyIdx = matchingIndices.getFirst();
-            return new SpecMatchResult(allSpecs.get(onlyIdx), onlyIdx, null, false);
+            return new SpecMatchResult(allSpecs.get(onlyIdx), onlyIdx, null, "", false);
         }
         Map<String, Object> firstExtra = allSpecs.get(matchingIndices.getFirst()).extraParams();
         boolean allIdentical = true;
@@ -1214,10 +1295,10 @@ public class WorkflowListenerDispatcher {
             }
         }
         if (!allIdentical) {
-            return new SpecMatchResult(null, -1, null, true);
+            return new SpecMatchResult(null, -1, null, "", true);
         }
         int firstIdx = matchingIndices.getFirst();
-        return new SpecMatchResult(allSpecs.get(firstIdx), firstIdx, null, false);
+        return new SpecMatchResult(allSpecs.get(firstIdx), firstIdx, null, "", false);
     }
 
     /**
@@ -1269,7 +1350,8 @@ public class WorkflowListenerDispatcher {
         if (eventType != null && specMatch.specIndex() > 0
                 && specMatch.executionKey() != null && !specMatch.executionKey().isBlank()) {
             DeterministicEventScope scope = new DeterministicEventScope(
-                    input.tenantId(), input.instance().getId(), oldLog.getNodeId(), specMatch.executionKey());
+                    input.tenantId(), input.instance().getId(), oldLog.getNodeId(),
+                    specMatch.executionKey(), specMatch.inputDigest());
             for (int i = 0; i < specMatch.specIndex(); i++) {
                 ListenerSpec prevSpec = input.allSpecs().get(i);
                 if (prevSpec.execMode() == WorkflowListenerExecMode.ASYNC) {
