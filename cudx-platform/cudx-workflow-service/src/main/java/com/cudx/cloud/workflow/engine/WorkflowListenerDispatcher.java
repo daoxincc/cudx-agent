@@ -21,6 +21,7 @@ import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.enums.WorkflowListenerLogStatus;
+import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
@@ -595,6 +596,7 @@ public class WorkflowListenerDispatcher {
             // 监听器执行日志不存在
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_NOT_FOUND);
         }
+        assertReconcileInstanceAccess(safeTenant, currentLog);
         if (!WorkflowListenerLogStatus.IN_PROGRESS.name().equalsIgnoreCase(currentLog.getStatus())) {
             // 仅允许对结果未确认（IN_PROGRESS）的监听器日志进行人工核实对账，当前状态={0}
             throw BusinessException.of(WorkflowErrorCode.LISTENER_RECONCILE_STATUS_NOT_ALLOWED, currentLog.getStatus());
@@ -616,6 +618,32 @@ public class WorkflowListenerDispatcher {
         }
         logService.updateInNewTransaction(currentLog);
         return currentLog;
+    }
+
+    /**
+     * 校验当前登录用户对目标监听器日志所属流程实例的数据权限范围（防同租户跨部门/跨范围越权对账）。
+     *
+     * @param tenantId 租户 ID
+     * @param logEntity 目标监听器日志实体
+     */
+    private void assertReconcileInstanceAccess(String tenantId, WfListenerLogEntity logEntity) {
+        if (UserContextHolder.get() == null) {
+            return;
+        }
+        if (instanceMapper == null || logEntity.getInstanceId() == null) {
+            // 流程实例不存在
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_NOT_FOUND);
+        }
+        WfInstanceEntity inst = instanceMapper.selectOne(
+                new LambdaQueryWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getTenantId, tenantId)
+                        .eq(WfInstanceEntity::getId, logEntity.getInstanceId())
+        );
+        if (inst == null) {
+            // 流程实例不存在
+            throw BusinessException.of(WorkflowErrorCode.INSTANCE_NOT_FOUND);
+        }
+        DataScopeValidator.assertCanAccess(inst.getOrgId(), inst.getStarterId());
     }
 
     /**
@@ -772,7 +800,7 @@ public class WorkflowListenerDispatcher {
                 return new TargetInvocationOutcome(WorkflowListenerResult.fail("目标服务返回空响应"), true);
             }
             if (resp.code() != 200 && resp.code() != 0) {
-                boolean uncertain = resp.code() == 504;
+                boolean uncertain = resp.code() == 502 || resp.code() == 504;
                 return new TargetInvocationOutcome(
                         WorkflowListenerResult.fail(resp.message() != null ? resp.message() : "目标服务返回错误码 " + resp.code()),
                         uncertain);
@@ -891,7 +919,8 @@ public class WorkflowListenerDispatcher {
                 return true;
             }
             if (cur instanceof HttpStatusCodeException statusEx) {
-                return statusEx.getStatusCode().value() == 504;
+                int code = statusEx.getStatusCode().value();
+                return code == 502 || code == 504;
             }
             if (cur instanceof ResourceAccessException) {
                 hasResourceAccess = true;
@@ -902,7 +931,7 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 判断集成中心返回的失败响应是否属于响应超时等结果不确定态。
+     * 判断集成中心返回的失败响应是否属于响应超时、网关 502/504 等结果不确定态。
      *
      * @param data 集成中心调用响应
      * @return 结果不确定返回 true
@@ -911,15 +940,17 @@ public class WorkflowListenerDispatcher {
         if (data == null) {
             return true;
         }
-        if (data.statusCode() == 504) {
+        if (data.statusCode() == 502 || data.statusCode() == 504) {
             return true;
         }
         String msg = data.errorMessage() != null ? data.errorMessage().toLowerCase(Locale.ROOT) : "";
-        if (msg.contains("connection refused") || msg.contains("unknown host") || msg.contains("no route to host")) {
+        if (msg.contains("connection refused") || msg.contains("unknown host") || msg.contains("no route to host")
+                || msg.contains("连接被拒绝") || msg.contains("目标地址不可达")) {
             return false;
         }
         if (data.statusCode() <= 0) {
             return msg.contains("timeout") || msg.contains("timed out") || msg.contains("超时")
+                    || msg.contains("结果待核实") || msg.contains("通信异常")
                     || msg.contains("eof") || msg.contains("connection reset");
         }
         return false;

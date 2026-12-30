@@ -6,8 +6,10 @@ import com.cudx.cloud.api.job.annotation.CudxJob;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
@@ -125,6 +127,15 @@ public class WorkflowControlledActionRecoveryJob {
                 if (coordinator.processOutboxEvent(event.getId())) {
                     outboxDone++;
                 }
+            } catch (BusinessException ex) {
+                if (isWaitingManualReconciliation(ex)) {
+                    log.warn("Outbox 续跑等待监听器人工核实/修复，保留 PENDING 不扣减重试配额: eventId={}, code={}, error={}",
+                            event.getId(), ex.getMessageCode(), ex.getMessage());
+                    coordinator.deferOutboxForReconciliation(event.getId(), ex.getMessage());
+                } else {
+                    log.warn("Outbox 事件回写失败: eventId={}, error={}", event.getId(), ex.getMessage());
+                    coordinator.recordOutboxFailure(event.getId(), ex.getMessage());
+                }
             } catch (Exception ex) {
                 log.warn("Outbox 事件回写失败: eventId={}, error={}", event.getId(), ex.getMessage());
                 coordinator.recordOutboxFailure(event.getId(), ex.getMessage());
@@ -147,5 +158,20 @@ public class WorkflowControlledActionRecoveryJob {
         String summary = String.format("受控动作恢复巡检完成：认领 %d，外部核对 %d，Outbox 回写 %d，续跑检查 %d",
                 claimed, verified, outboxDone, resumed);
         return JobResult.success(summary);
+    }
+
+    /**
+     * 判断异常是否属于等待人工核实对账或历史载荷修复的阻塞态（不应扣减自动续跑重试配额）。
+     *
+     * @param ex 业务异常
+     * @return 属于等待人工处理态返回 true
+     */
+    private boolean isWaitingManualReconciliation(BusinessException ex) {
+        if (ex == null || ex.getMessageCode() == null) {
+            return false;
+        }
+        String code = ex.getMessageCode();
+        return WorkflowErrorCode.LISTENER_EXECUTION_OUTCOME_UNCERTAIN.messageCode().equals(code)
+                || WorkflowErrorCode.LISTENER_RESULT_PAYLOAD_CORRUPTED.messageCode().equals(code);
     }
 }

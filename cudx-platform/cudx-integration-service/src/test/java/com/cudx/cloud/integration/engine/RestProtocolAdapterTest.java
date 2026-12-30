@@ -169,7 +169,8 @@ class RestProtocolAdapterTest {
                 sys, ep, new AuthResolver.ResolvedAuth(Map.of(), Map.of()), Map.of(), Map.of()));
         assertFalse(res.success());
         assertEquals(0, res.statusCode());
-        assertTrue(res.errorMessage().contains("超时或网络不可达"));
+        assertTrue(res.errorMessage().contains("连接被拒绝或目标地址不可达"));
+        assertFalse(res.errorMessage().contains("超时"));
     }
 
     private IntSystemEntity buildSystem(String url) {

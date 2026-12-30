@@ -316,7 +316,12 @@ export const workflowApi = {
   listInstanceListenerLogs: (instanceId: string) =>
     request<WorkflowListenerLog[]>(`/api/v1/workflow/listeners/logs?instanceId=${encodeURIComponent(instanceId)}`),
   retryListenerLog: (logId: string) =>
-    request<WorkflowListenerLog>(`/api/v1/workflow/listeners/logs/${logId}/retry`, { method: 'POST' })
+    request<WorkflowListenerLog>(`/api/v1/workflow/listeners/logs/${logId}/retry`, { method: 'POST' }),
+  reconcileListenerLog: (logId: string, body: WorkflowListenerLogReconcileRequest) =>
+    request<WorkflowListenerLog>(`/api/v1/workflow/listeners/logs/${logId}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    })
 }
 
 export type WorkflowListenerEventType =
@@ -376,11 +381,17 @@ export interface WorkflowListenerLog {
   endpointCode: string
   execMode: WorkflowListenerExecMode
   failurePolicy: WorkflowListenerFailurePolicy
-  status: 'SUCCESS' | 'FAILED'
+  status: 'SUCCESS' | 'FAILED' | 'IN_PROGRESS'
   requestPayload: string
   responsePayload: string
   errorMessage: string
   durationMs: number
   retryCount: number
   createdAt: string
+}
+
+export interface WorkflowListenerLogReconcileRequest {
+  outcome: 'SUCCESS' | 'FAILED'
+  variables?: Record<string, unknown>
+  remark?: string
 }

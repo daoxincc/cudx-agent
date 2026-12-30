@@ -78,7 +78,7 @@ public class WorkflowListenerController {
 
     @Operation(summary = "人工核实对账结果未确认（IN_PROGRESS）的业务监听执行记录")
     @PostMapping("/logs/{logId}/reconcile")
-    @RequirePermission("menu:workflow:instances")
+    @RequirePermission("workflow:action:reconcile")
     public R<WfListenerLogEntity> reconcileLog(
             @PathVariable UUID logId,
             @RequestBody ListenerLogReconcileRequest request

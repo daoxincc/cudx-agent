@@ -2236,4 +2236,167 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("workflow.listener.execution_outcome_uncertain", secondEx.getMessageCode());
         assertEquals(1, invokeCount.get());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dispatch_keepsInProgressOnHttp502AndMarksFailedOnConnectionRefused() {
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger calls502 = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicInteger callsRefused = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest req = inv.getArgument(0);
+            if ("ep-502".equals(req.endpointCode())) {
+                calls502.incrementAndGet();
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 502, IntegrationProtocol.REST, 10L, "",
+                        Map.of(), "外部接口返回异常状态（HTTP 502）"));
+            }
+            if (callsRefused.incrementAndGet() == 1) {
+                return R.ok(new IntegrationInvokeResponse(
+                        UUID.randomUUID(), false, 0, IntegrationProtocol.REST, 5L, "",
+                        Map.of(), "外部 REST 接口连接被拒绝或目标地址不可达"));
+            }
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 5L, "{}",
+                    Map.of("recovered", true), null));
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfListenerLogEntity src = inv.getArgument(0);
+            WfListenerLogEntity copy = new WfListenerLogEntity();
+            copy.setId(src.getId());
+            copy.setTenantId(src.getTenantId());
+            copy.setEventId(src.getEventId());
+            copy.setInstanceId(src.getInstanceId());
+            copy.setNodeId(src.getNodeId());
+            copy.setEventType(src.getEventType());
+            copy.setTargetType(src.getTargetType());
+            copy.setEndpointCode(src.getEndpointCode());
+            copy.setStatus(src.getStatus());
+            copy.setRequestPayload(src.getRequestPayload());
+            copy.setResponsePayload(src.getResponsePayload());
+            persistedLogs.add(copy);
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfListenerLogEntity src = inv.getArgument(0);
+            persistedLogs.stream().filter(e -> e.getId().equals(src.getId())).findFirst().ifPresent(existing -> {
+                existing.setStatus(src.getStatus());
+                existing.setResponsePayload(src.getResponsePayload());
+                existing.setErrorMessage(src.getErrorMessage());
+            });
+            return null;
+        }).when(logService).updateInNewTransaction(any(WfListenerLogEntity.class));
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> values.contains(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper
+        );
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(UUID.randomUUID());
+        inst.setTenantId("t1");
+        inst.setFormData("{}");
+        inst.setVariables("{}");
+
+        // 1. HTTP 502 属于网关转发不确定态：必须保留 IN_PROGRESS 且抛 409，自动续跑绝不重调
+        WorkflowGraph.WorkflowNode node502 = new WorkflowGraph.WorkflowNode("appr_502", "APPROVAL", "502节点", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                        "endpointCode", "ep-502", "execMode", "SYNC", "failurePolicy", "BLOCK"
+                ))
+        ));
+        String exec502 = UUID.randomUUID().toString();
+        BusinessException ex502 = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node502, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                        new LinkedHashMap<>(), exec502)));
+        assertEquals(409, ex502.getCode());
+        assertEquals("workflow.listener.execution_outcome_uncertain", ex502.getMessageCode());
+        assertEquals("IN_PROGRESS", persistedLogs.getFirst().getStatus());
+        assertEquals(1, calls502.get());
+
+        // 2. 连接被拒绝属于请求未送达的确定失败：记为 FAILED，服务恢复后允许自动重试成功
+        WorkflowGraph.WorkflowNode nodeRefused = new WorkflowGraph.WorkflowNode("appr_refused", "APPROVAL", "拒连节点", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                        "endpointCode", "ep-refused", "execMode", "SYNC", "failurePolicy", "BLOCK"
+                ))
+        ));
+        String execRefused = UUID.randomUUID().toString();
+        BusinessException refusedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, nodeRefused, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                        new LinkedHashMap<>(), execRefused)));
+        assertEquals("workflow.listener.blocked", refusedEx.getMessageCode());
+        assertEquals("FAILED", persistedLogs.getLast().getStatus());
+
+        Map<String, Object> retriedVars = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, nodeRefused, WorkflowListenerEventType.NODE_COMPLETE, null, "u1", "审批人", "",
+                new LinkedHashMap<>(), execRefused));
+        assertEquals(true, retriedVars.get("recovered"));
+        assertEquals(2, callsRefused.get());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reconcileInProgressLog_enforcesInstanceDataScopeWhenUserContextPresent() {
+        com.cudx.cloud.workflow.mapper.WfInstanceMapper instanceMapper =
+                org.mockito.Mockito.mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
+        UUID logId = UUID.randomUUID();
+        UUID instId = UUID.randomUUID();
+        UUID otherOrgId = UUID.randomUUID();
+        UUID myOrgId = UUID.randomUUID();
+
+        WfListenerLogEntity inProgress = new WfListenerLogEntity();
+        inProgress.setId(logId);
+        inProgress.setTenantId("t1");
+        inProgress.setInstanceId(instId);
+        inProgress.setNodeId("appr_scope");
+        inProgress.setEventId("evt-scope-1");
+        inProgress.setEventType("NODE_COMPLETE");
+        inProgress.setTargetType("INTEGRATION");
+        inProgress.setEndpointCode("ep-scope");
+        inProgress.setStatus("IN_PROGRESS");
+
+        WfInstanceEntity otherDeptInstance = new WfInstanceEntity();
+        otherDeptInstance.setId(instId);
+        otherDeptInstance.setTenantId("t1");
+        otherDeptInstance.setOrgId(otherOrgId);
+        otherDeptInstance.setStarterId("other-user");
+
+        when(logMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inProgress);
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(otherDeptInstance);
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper,
+                instanceMapper, null
+        );
+        com.cudx.cloud.common.security.UserContext selfOnlyUser = new com.cudx.cloud.common.security.UserContext(
+                "u-self", "self-user", "t1",
+                java.util.Set.of("USER"),
+                java.util.Set.of("workflow:action:reconcile"),
+                false,
+                myOrgId.toString(),
+                "测试部门",
+                com.cudx.cloud.common.security.DataScopeType.SELF,
+                java.util.Set.of(myOrgId.toString())
+        );
+        com.cudx.cloud.common.security.UserContextHolder.set(selfOnlyUser);
+        try {
+            BusinessException forbidden = assertThrows(BusinessException.class, () -> dispatcher.reconcileInProgressLog(
+                    "t1", logId,
+                    new com.cudx.cloud.workflow.dto.ListenerLogReconcileRequest("SUCCESS", Map.of(), "越权核实")));
+            assertEquals(403, forbidden.getCode());
+            org.mockito.Mockito.verifyNoInteractions(logService);
+        } finally {
+            com.cudx.cloud.common.security.UserContextHolder.clear();
+        }
+    }
 }

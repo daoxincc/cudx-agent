@@ -14,11 +14,17 @@ import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 标准 HTTP REST 协议适配器（支持安全出站防 SSRF、禁重定向、JSON 防注入模板插值、响应体上限与字段路径提取）。
@@ -123,12 +129,38 @@ public class RestProtocolAdapter implements ProtocolAdapter {
             );
         } catch (Exception ex) {
             long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
-            log.warn("REST 外部接口调用失败: endpointCode={}, reason={}", endpoint.getEndpointCode(), ex.getMessage());
+            String errorMsg = classifyTransportErrorMessage(ex);
+            log.warn("REST 外部接口调用失败: endpointCode={}, classified={}, reason={}",
+                    endpoint.getEndpointCode(), errorMsg, ex.getMessage());
             return new ProtocolExecutionResult(
                     false, 0, requestUrl, methodStr, headers, renderedBody,
-                    "", Map.of(), "外部 REST 接口调用超时或网络不可达", durationMs
+                    "", Map.of(), errorMsg, durationMs
             );
         }
+    }
+
+    /**
+     * 按异常原因链区分“建连失败（请求未送达，可安全重试）”与“响应超时/通信中断（结果不确定，需人工核实）”。
+     *
+     * @param ex 传输层异常
+     * @return 面向调用方的结构化错误说明
+     */
+    private String classifyTransportErrorMessage(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof ConnectException
+                    || cur instanceof UnknownHostException
+                    || cur instanceof NoRouteToHostException) {
+                return "外部 REST 接口连接被拒绝或目标地址不可达";
+            }
+            if (cur instanceof HttpTimeoutException
+                    || cur instanceof SocketTimeoutException
+                    || cur instanceof TimeoutException) {
+                return "外部 REST 接口响应超时";
+            }
+            cur = cur.getCause();
+        }
+        return "外部 REST 接口通信异常（结果待核实）";
     }
 
     /**

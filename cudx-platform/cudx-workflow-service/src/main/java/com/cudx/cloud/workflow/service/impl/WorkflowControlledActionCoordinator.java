@@ -543,6 +543,37 @@ public class WorkflowControlledActionCoordinator {
     }
 
     /**
+     * 当 Outbox 续跑因监听器结果未确认（{@code IN_PROGRESS}）或历史响应载荷损坏而需要等待人工核实对账时，
+     * 仅记录原因并温和推迟下次巡检时间，**不递增重试计数**，避免等待人工处理期间耗尽重试配额导致流程被误判为 FAILED。
+     *
+     * @param outboxId Outbox 事件 ID
+     * @param reason   等待人工处理的原因说明
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deferOutboxForReconciliation(UUID outboxId, String reason) {
+        WfOutboxEventEntity pre = outboxMapper.selectById(outboxId);
+        if (pre == null || WorkflowOutboxStatus.DONE.name().equals(pre.getStatus())
+                || WorkflowOutboxStatus.FAILED.name().equals(pre.getStatus())) {
+            return;
+        }
+        if (pre.getInstanceId() != null) {
+            instanceMapper.lockInstanceExclusive(pre.getInstanceId());
+        }
+        WfOutboxEventEntity event = outboxMapper.lockByIdForUpdate(outboxId);
+        if (event == null || WorkflowOutboxStatus.DONE.name().equals(event.getStatus())
+                || WorkflowOutboxStatus.FAILED.name().equals(event.getStatus())) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        outboxMapper.update(new LambdaUpdateWrapper<WfOutboxEventEntity>()
+                .eq(WfOutboxEventEntity::getId, event.getId())
+                .set(WfOutboxEventEntity::getStatus, WorkflowOutboxStatus.PENDING.name())
+                .set(WfOutboxEventEntity::getNextRetryAt, now.plusSeconds(30L))
+                .set(WfOutboxEventEntity::getLastError, safeStr(reason))
+                .set(WfOutboxEventEntity::getUpdatedAt, now));
+    }
+
+    /**
      * 记录 Outbox 回写失败并在重试耗尽时收敛动作与流程实例为 FAILED。
      *
      * @param outboxId Outbox 事件 ID

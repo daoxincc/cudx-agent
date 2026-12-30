@@ -192,6 +192,13 @@ async function handleRetryListenerLog(logItem: WorkflowListenerLog) {
   }
 }
 
+function handleReconciledListenerLog(updated: WorkflowListenerLog) {
+  const idx = listenerLogs.value.findIndex((item) => item.id === updated.id)
+  if (idx >= 0) {
+    listenerLogs.value.splice(idx, 1, updated)
+  }
+}
+
 async function open(instanceId: string, task?: WorkflowTask) {
   activeTask.value = task || null
   comment.value = ''
@@ -383,6 +390,7 @@ defineExpose({ open })
             :logs="listenerLogs"
             :retrying-id="retryingListenerId"
             @retry="handleRetryListenerLog"
+            @reconciled="handleReconciledListenerLog"
           />
         </template>
 
