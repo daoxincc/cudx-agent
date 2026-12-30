@@ -509,6 +509,7 @@ class WorkflowRuntimeAndDetailViewTest {
         inst.setVersion(1);
         inst.setStarterId("u1");
         inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+        inst.setVariables("{\"branch_b\":{\"status\":\"WAITING_ACTION\"}}");
 
         WfNodeExecutionEntity failedExec = new WfNodeExecutionEntity();
         failedExec.setId(UUID.randomUUID());
@@ -548,6 +549,7 @@ class WorkflowRuntimeAndDetailViewTest {
         doneAction.setId(UUID.randomUUID());
         doneAction.setInstanceId(instId);
         doneAction.setNodeExecutionId(actionExecId);
+        doneAction.setExternalReceiptId("EXT-RCPT-888");
         doneAction.setStatus(com.cudx.cloud.api.workflow.enums.ControlledActionStatus.CONFIRMED.name());
         doneAction.setWritebackStatus(WorkflowControlledActionCoordinator.WRITEBACK_DONE);
 
@@ -569,8 +571,19 @@ class WorkflowRuntimeAndDetailViewTest {
 
         WfInstanceEntity result = runtimeWithActions.retryFailedInstance(user("u1", true), instId);
         assertNotNull(result);
-        // 受控分支 B 的节点从 CANCELLED 恢复为 COMPLETED，且只重跑 branch_a + 推进 join_1，绝不重跑 branch_b
-        verify(nodeExecutionMapper).update(any(LambdaUpdateWrapper.class));
+        // 受控分支 B 的节点从 CANCELLED 恢复为 COMPLETED，回填 externalReceiptId，且只重跑 branch_a + 推进 join_1，绝不重跑 branch_b
+        org.mockito.ArgumentCaptor<LambdaUpdateWrapper<WfNodeExecutionEntity>> execUpdateCaptor =
+                org.mockito.ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(nodeExecutionMapper).update(execUpdateCaptor.capture());
+        String sqlSet = execUpdateCaptor.getValue().getSqlSet();
+        assertTrue(sqlSet.contains("output_data"), "恢复已完成受控动作节点必须同步更新 output_data");
+        assertTrue(execUpdateCaptor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(v -> String.valueOf(v).contains("EXT-RCPT-888")),
+                "节点 output_data 必须包含 externalReceiptId");
+        assertTrue(inst.getVariables().contains("EXT-RCPT-888"),
+                "实例变量中该节点输出必须同步更新 externalReceiptId");
+        assertTrue(inst.getVariables().contains(WorkflowControlledActionCoordinator.WRITEBACK_DONE),
+                "实例变量中该节点输出必须包含 writebackStatus=DONE");
         verify(workflowEngine).jumpToNodes(eq(inst), eq(parallelGraph), eq(List.of("branch_a", "join_1")));
     }
 
@@ -588,6 +601,7 @@ class WorkflowRuntimeAndDetailViewTest {
         inst.setVersion(1);
         inst.setStarterId("u1");
         inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+        inst.setVariables("{\"branch_b\":{\"status\":\"WAITING_ACTION\"}}");
 
         WfNodeExecutionEntity innerFailed = new WfNodeExecutionEntity();
         innerFailed.setId(UUID.randomUUID());
@@ -636,5 +650,64 @@ class WorkflowRuntimeAndDetailViewTest {
         WfInstanceEntity result = runtimeService.retryFailedInstance(user("u1", true), instId);
         assertNotNull(result);
         verify(workflowEngine).jumpToNodes(eq(inst), eq(nestedGraph), eq(List.of("inner_b2", "inner_b1", "outer_a")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryFailedInstance_recoversUnstartedQueuedSiblingFromFailedOutput() {
+        UUID instId = UUID.randomUUID();
+        UUID defId = UUID.randomUUID();
+        OffsetDateTime failedAt = OffsetDateTime.now().minusSeconds(6);
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setStarterId("u1");
+        inst.setStatus(WorkflowInstanceStatus.FAILED.name());
+
+        WfNodeExecutionEntity innerFailed = new WfNodeExecutionEntity();
+        innerFailed.setId(UUID.randomUUID());
+        innerFailed.setInstanceId(instId);
+        innerFailed.setNodeId("inner_b1");
+        innerFailed.setStatus("FAILED");
+        innerFailed.setFinishedAt(failedAt);
+        innerFailed.setOutputData("{\"pendingQueueNodeIds\":[\"inner_b2\",\"inner_join\"]}");
+
+        WfNodeExecutionEntity cancelledOuterA = new WfNodeExecutionEntity();
+        cancelledOuterA.setId(UUID.randomUUID());
+        cancelledOuterA.setInstanceId(instId);
+        cancelledOuterA.setNodeId("outer_a");
+        cancelledOuterA.setStatus("CANCELLED");
+        cancelledOuterA.setFinishedAt(failedAt);
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setGraphJson("{}");
+        WorkflowGraph nestedGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("outer_fork", "PARALLEL", "外层分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("outer_a", "APPROVAL", "外层分支A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_fork", "PARALLEL", "内层分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("inner_b1", "HTTP", "内层分支B1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_b2", "APPROVAL", "内层分支B2", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("inner_join", "PARALLEL", "内层汇聚", Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of()
+        );
+
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inst);
+        Page<WfNodeExecutionEntity> failedPage = new Page<>(1, 1);
+        failedPage.setRecords(List.of(innerFailed));
+        when(nodeExecutionMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(failedPage);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(workflowEngine.parseGraph("{}")).thenReturn(nestedGraph);
+        when(nodeExecutionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cancelledOuterA));
+        when(instanceMapper.selectById(instId)).thenReturn(inst);
+
+        WfInstanceEntity result = runtimeService.retryFailedInstance(user("u1", true), instId);
+        assertNotNull(result);
+        // 应同时恢复失败节点 inner_b1、已取消的外层分支 outer_a 以及失败时尚在队列中未建档的 inner_b2（跳过 inner_join）
+        verify(workflowEngine).jumpToNodes(eq(inst), eq(nestedGraph), eq(List.of("inner_b1", "outer_a", "inner_b2")));
     }
 }

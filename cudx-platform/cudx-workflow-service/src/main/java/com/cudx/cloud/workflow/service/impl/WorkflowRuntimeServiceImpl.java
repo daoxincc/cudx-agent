@@ -26,6 +26,7 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
@@ -82,6 +83,9 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
+
+    private static final String JSONB_TYPE_HANDLER_MAPPING =
+            "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
 
     private final WfDefinitionMapper definitionMapper;
     private final WfDefinitionVersionMapper versionMapper;
@@ -865,7 +869,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         List<WfControlledActionEntity> lockedActions =
                 assertControlledActionsSafeForRetry(instanceId, failedExec.getId());
         List<String> retryNodeIds = buildIncrementalRetryNodeIds(
-                new RetryRecoveryInput(instanceId, graph, failedExec, lockedActions));
+                new RetryRecoveryInput(instance, graph, failedExec, lockedActions));
         if (retryNodeIds.size() == 1) {
             workflowEngine.jumpToNode(instance, graph, retryNodeIds.get(0));
         } else {
@@ -875,7 +879,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     }
 
     private record RetryRecoveryInput(
-            UUID instanceId,
+            WfInstanceEntity instance,
             WorkflowGraph graph,
             WfNodeExecutionEntity failedExec,
             List<WfControlledActionEntity> lockedActions
@@ -931,14 +935,19 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
      *   <li>以失败节点本身为核心重试起点（不回退重跑已完成的分支，也不重跑已生效的受控动作）；</li>
      *   <li>扫描同实例在本次失败收敛窗口内被连带取消（CANCELLED）的所有非 JOIN 兄弟节点（同时覆盖嵌套并行的内层与外层）：
      *       <ul>
-     *         <li>若该兄弟节点已绑定 CONFIRMED + WRITEBACK_DONE 受控动作：将其执行记录恢复为 COMPLETED 并将其下游加入推进队列；</li>
+     *         <li>若该兄弟节点已绑定 CONFIRMED + WRITEBACK_DONE 受控动作：将其执行记录恢复为 COMPLETED、
+     *             同步回填完成输出（含 actionId / externalReceiptId / writebackStatus）至节点输出与实例变量，
+     *             并将其下游加入推进队列；</li>
      *         <li>否则将该兄弟节点本身加入本轮重试起点，一并恢复派单。</li>
      *       </ul>
      *   </li>
+     *   <li>合并失败瞬间仍停留在引擎队列中、尚未出队建档的兄弟节点（来自失败节点 {@code output_data.pendingQueueNodeIds}），
+     *       确保未启动的并行分支不被遗漏。</li>
      * </ol>
      */
     private List<String> buildIncrementalRetryNodeIds(RetryRecoveryInput input) {
-        UUID instanceId = input.instanceId();
+        WfInstanceEntity instance = input.instance();
+        UUID instanceId = instance != null ? instance.getId() : null;
         WorkflowGraph graph = input.graph();
         WfNodeExecutionEntity failedExec = input.failedExec();
 
@@ -960,61 +969,133 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
         }
 
+        Set<String> restoredCompletedNodeIds = new LinkedHashSet<>();
         OffsetDateTime failedAt = failedExec.getFinishedAt();
-        if (failedAt == null || instanceId == null) {
-            return new java.util.ArrayList<>(retryNodeIds);
+        if (failedAt != null && instanceId != null) {
+            List<WfNodeExecutionEntity> cancelledExecs = nodeExecutionMapper.selectList(
+                    new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                            .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                            .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                            .ge(WfNodeExecutionEntity::getFinishedAt, failedAt.minusSeconds(5))
+                            .le(WfNodeExecutionEntity::getFinishedAt, failedAt.plusSeconds(5))
+                            .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+                            .orderByDesc(WfNodeExecutionEntity::getId)
+            );
+            if (cancelledExecs != null && !cancelledExecs.isEmpty()) {
+                // 按 nodeId 去重取最新一条被本次失败连带取消的兄弟执行记录
+                Map<String, WfNodeExecutionEntity> latestCancelledByNode = new LinkedHashMap<>();
+                for (WfNodeExecutionEntity exec : cancelledExecs) {
+                    if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(failedExec.getNodeId())) {
+                        continue;
+                    }
+                    WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(exec.getNodeId()) : null;
+                    if (isParallelJoinNode(node)) {
+                        continue;
+                    }
+                    latestCancelledByNode.putIfAbsent(exec.getNodeId(), exec);
+                }
+
+                OffsetDateTime now = OffsetDateTime.now();
+                Map<String, Object> instanceVariables = null;
+                boolean variablesUpdated = false;
+                for (WfNodeExecutionEntity cancelled : latestCancelledByNode.values()) {
+                    WfControlledActionEntity doneAction = doneActionByExecId.get(cancelled.getId());
+                    if (doneAction != null) {
+                        // 该分支受控动作已生效且本地回写 DONE：严禁重跑审批或二次外部写入，
+                        // 直接恢复节点为 COMPLETED、回填与正常续跑一致的完成输出（含 externalReceiptId）并续推下游
+                        Map<String, Object> actionOutput = new LinkedHashMap<>();
+                        actionOutput.put("actionId", doneAction.getId().toString());
+                        actionOutput.put("externalReceiptId",
+                                doneAction.getExternalReceiptId() != null ? doneAction.getExternalReceiptId() : "");
+                        actionOutput.put("writebackStatus", WorkflowControlledActionCoordinator.WRITEBACK_DONE);
+                        String actionOutputJson = writeJsonSafe(actionOutput);
+                        nodeExecutionMapper.update(
+                                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                                        .eq(WfNodeExecutionEntity::getId, cancelled.getId())
+                                        .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
+                                        .set(WfNodeExecutionEntity::getStatus, "COMPLETED")
+                                        .set(WfNodeExecutionEntity::getOutputData, actionOutputJson,
+                                                JSONB_TYPE_HANDLER_MAPPING)
+                                        .set(WfNodeExecutionEntity::getFinishedAt, now)
+                        );
+                        restoredCompletedNodeIds.add(cancelled.getNodeId());
+                        if (instanceVariables == null) {
+                            instanceVariables = readVariablesMap(instance.getVariables());
+                        }
+                        instanceVariables.put(cancelled.getNodeId(), actionOutput);
+                        variablesUpdated = true;
+                        if (graph != null) {
+                            for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(cancelled.getNodeId(), null)) {
+                                if (edge.target() != null && !edge.target().isBlank()) {
+                                    retryNodeIds.add(edge.target());
+                                }
+                            }
+                        }
+                    } else {
+                        // 无已生效外部动作的内/外层被取消兄弟分支：加入本轮重试起点一并恢复派单
+                        retryNodeIds.add(cancelled.getNodeId());
+                    }
+                }
+                if (variablesUpdated) {
+                    instance.setVariables(writeJsonSafe(instanceVariables));
+                }
+            }
         }
 
-        List<WfNodeExecutionEntity> cancelledExecs = nodeExecutionMapper.selectList(
-                new LambdaQueryWrapper<WfNodeExecutionEntity>()
-                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
-                        .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
-                        .ge(WfNodeExecutionEntity::getFinishedAt, failedAt.minusSeconds(5))
-                        .le(WfNodeExecutionEntity::getFinishedAt, failedAt.plusSeconds(5))
-                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
-                        .orderByDesc(WfNodeExecutionEntity::getId)
-        );
-        if (cancelledExecs == null || cancelledExecs.isEmpty()) {
-            return new java.util.ArrayList<>(retryNodeIds);
-        }
-
-        // 按 nodeId 去重取最新一条被本次失败连带取消的兄弟执行记录
-        Map<String, WfNodeExecutionEntity> latestCancelledByNode = new LinkedHashMap<>();
-        for (WfNodeExecutionEntity exec : cancelledExecs) {
-            if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(failedExec.getNodeId())) {
+        // 合并失败瞬间仍停留在引擎队列中、尚未出队建档的并行兄弟节点（跳过 JOIN 与已恢复完成的节点）
+        for (String queuedNodeId : extractPendingQueueNodeIds(failedExec.getOutputData())) {
+            if (queuedNodeId == null || queuedNodeId.isBlank()
+                    || restoredCompletedNodeIds.contains(queuedNodeId)) {
                 continue;
             }
-            WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(exec.getNodeId()) : null;
+            WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(queuedNodeId) : null;
             if (isParallelJoinNode(node)) {
                 continue;
             }
-            latestCancelledByNode.putIfAbsent(exec.getNodeId(), exec);
-        }
-
-        OffsetDateTime now = OffsetDateTime.now();
-        for (WfNodeExecutionEntity cancelled : latestCancelledByNode.values()) {
-            if (doneActionByExecId.containsKey(cancelled.getId())) {
-                // 该分支受控动作已生效且本地回写 DONE：严禁重跑审批或二次外部写入，直接恢复节点为 COMPLETED 并续推下游
-                nodeExecutionMapper.update(
-                        new LambdaUpdateWrapper<WfNodeExecutionEntity>()
-                                .eq(WfNodeExecutionEntity::getId, cancelled.getId())
-                                .eq(WfNodeExecutionEntity::getStatus, WorkflowTaskStatus.CANCELLED.name())
-                                .set(WfNodeExecutionEntity::getStatus, "COMPLETED")
-                                .set(WfNodeExecutionEntity::getFinishedAt, now)
-                );
-                if (graph != null) {
-                    for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(cancelled.getNodeId(), null)) {
-                        if (edge.target() != null && !edge.target().isBlank()) {
-                            retryNodeIds.add(edge.target());
-                        }
-                    }
-                }
-            } else {
-                // 无已生效外部动作的内/外层被取消兄弟分支：加入本轮重试起点一并恢复派单
-                retryNodeIds.add(cancelled.getNodeId());
-            }
+            retryNodeIds.add(queuedNodeId);
         }
         return new java.util.ArrayList<>(retryNodeIds);
+    }
+
+    private List<String> extractPendingQueueNodeIds(String outputDataJson) {
+        if (outputDataJson == null || outputDataJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            Map<String, Object> outputMap = objectMapper.readValue(
+                    outputDataJson, new TypeReference<Map<String, Object>>() {});
+            Object raw = outputMap != null ? outputMap.get(WorkflowEngine.OUTPUT_KEY_PENDING_QUEUE_NODES) : null;
+            if (!(raw instanceof List<?> list) || list.isEmpty()) {
+                return List.of();
+            }
+            List<String> result = new java.util.ArrayList<>(list.size());
+            for (Object item : list) {
+                if (item != null) {
+                    String s = String.valueOf(item).trim();
+                    if (!s.isBlank()) {
+                        result.add(s);
+                    }
+                }
+            }
+            return result;
+        } catch (Exception ex) {
+            log.debug("Failed to parse pendingQueueNodeIds from failed node output: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    private Map<String, Object> readVariablesMap(String variablesJson) {
+        if (variablesJson == null || variablesJson.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(
+                    variablesJson, new TypeReference<Map<String, Object>>() {});
+            return parsed != null ? new LinkedHashMap<>(parsed) : new LinkedHashMap<>();
+        } catch (Exception ex) {
+            log.debug("Failed to parse instance variables JSON: {}", ex.getMessage());
+            return new LinkedHashMap<>();
+        }
     }
 
     private boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node) {

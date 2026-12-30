@@ -666,6 +666,62 @@ class WorkflowEngineTest {
         assertTrue(String.valueOf(seenJoinVar.get()).contains("arrivedBranches=2"));
     }
 
+    @Test
+    @DisplayName("并行分叉内前序节点直接失败时，将队列中尚未出队的兄弟节点写入失败记录 output_data")
+    void start_recordsPendingQueuedSiblingsOnFailureOutput() {
+        java.util.List<WfNodeExecutionEntity> persistedExecs = new java.util.ArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfNodeExecutionEntity exec = inv.getArgument(0);
+            persistedExecs.add(exec);
+            return 1;
+        }).when(nodeExecutionMapper).insert(any(WfNodeExecutionEntity.class));
+
+        WorkflowEngine queueEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> NodeExecutionResult.continueWith(Map.of("mode", "FORK"))),
+                        stubExecutor(WorkflowNodeType.AI_LLM, ctx -> {
+                            if ("inner-fail".equals(ctx.node().id())) {
+                                throw new IllegalStateException("内层首节点失败");
+                            }
+                            return NodeExecutionResult.continueWith(Map.of("ok", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("fork-1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        node("inner-fail", WorkflowNodeType.AI_LLM, "内层失败节点"),
+                        node("inner-queued", WorkflowNodeType.AI_LLM, "内层队列中兄弟"),
+                        new WorkflowGraph.WorkflowNode("join-1", "PARALLEL", "汇聚", Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL")),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "fork-1", null),
+                        edge("e2", "fork-1", "inner-fail", null),
+                        edge("e3", "fork-1", "inner-queued", null),
+                        edge("e4", "inner-fail", "join-1", null),
+                        edge("e5", "inner-queued", "join-1", null),
+                        edge("e6", "join-1", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        queueEngine.start(instance, graph);
+
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        WfNodeExecutionEntity failedExec = persistedExecs.stream()
+                .filter(e -> "inner-fail".equals(e.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("FAILED", failedExec.getStatus());
+        assertTrue(failedExec.getOutputData().contains(WorkflowEngine.OUTPUT_KEY_PENDING_QUEUE_NODES));
+        assertTrue(failedExec.getOutputData().contains("inner-queued"));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

@@ -11,7 +11,6 @@ import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
-import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -60,6 +59,9 @@ public class WorkflowEngine {
             "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
     private static final String STATUS_COMPLETED = "COMPLETED";
     private static final String STATUS_FAILED = "FAILED";
+    /** 失败节点输出中记录“失败瞬间内存队列中尚未出队的节点 ID 列表”的受保护键名，供增量重试完整恢复前沿。 */
+    public static final String OUTPUT_KEY_PENDING_QUEUE_NODES = "pendingQueueNodeIds";
+
     private static final String PARALLEL_MODE_JOIN = "JOIN";
     private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
@@ -494,6 +496,7 @@ public class WorkflowEngine {
                         execution.setDurationMs(durationMs);
                         execution.setErrorMessage(errMsg);
                         execution.setFinishedAt(now);
+                        attachPendingQueueToFailureOutput(execution, graph, queue);
                         persistExecutionState(execution, isJoinNode && !reusedExecution);
                         failInstance(instance, errMsg, variables);
                         return;
@@ -527,6 +530,7 @@ public class WorkflowEngine {
                 execution.setDurationMs(durationMs);
                 execution.setErrorMessage(ex.getMessage());
                 execution.setFinishedAt(now);
+                attachPendingQueueToFailureOutput(execution, graph, queue);
                 persistExecutionState(execution, isJoinNode && !reusedExecution);
                 failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + ex.getMessage(), variables);
                 return;
@@ -561,6 +565,37 @@ public class WorkflowEngine {
             return null;
         }
         return page.getRecords().getFirst();
+    }
+
+    /**
+     * 将失败瞬间尚未出队的非 JOIN 兄弟节点记录到失败节点的 {@code output_data} 中，
+     * 避免并行分支在队列里尚未落库时因上游/兄弟节点先失败而在重试时丢失。
+     */
+    private void attachPendingQueueToFailureOutput(
+            WfNodeExecutionEntity execution,
+            WorkflowGraph graph,
+            Deque<String> queue
+    ) {
+        if (execution == null || queue == null || queue.isEmpty()) {
+            return;
+        }
+        Set<String> pendingNodeIds = new LinkedHashSet<>();
+        for (String queuedId : queue) {
+            if (queuedId == null || queuedId.isBlank() || queuedId.equals(execution.getNodeId())) {
+                continue;
+            }
+            WorkflowGraph.WorkflowNode queuedNode = graph != null ? graph.findNode(queuedId) : null;
+            if (queuedNode != null && isParallelJoinNode(queuedNode, parseNodeTypeOrNull(queuedNode.type()))) {
+                continue;
+            }
+            pendingNodeIds.add(queuedId);
+        }
+        if (pendingNodeIds.isEmpty()) {
+            return;
+        }
+        Map<String, Object> output = readVariables(execution.getOutputData());
+        output.put(OUTPUT_KEY_PENDING_QUEUE_NODES, List.copyOf(pendingNodeIds));
+        execution.setOutputData(writeJsonSafe(output));
     }
 
     private void persistExecutionState(WfNodeExecutionEntity execution, boolean shouldInsert) {
