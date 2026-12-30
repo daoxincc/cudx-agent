@@ -12,7 +12,7 @@ import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
-import com.cudx.cloud.workflow.service.impl.WorkflowControlledActionCoordinator;
+import com.cudx.cloud.workflow.controlledaction.WorkflowControlledActionCoordinator;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import org.junit.jupiter.api.BeforeAll;

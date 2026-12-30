@@ -21,7 +21,7 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfListenerLogMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
-import com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler;
+import com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.ObjectMapper;
 

@@ -303,9 +303,9 @@ class WorkflowListenerAndParticipantTest extends AbstractWorkflowListenerTestSup
         firstAction.setBizObjectId("ORD-SAME-01");
         firstAction.setBizObjectVersion("v1");
         firstAction.setExternalReceiptId("RCPT-FIRST");
-        Map<String, Object> firstRecord = com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+        Map<String, Object> firstRecord = com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler
                 .buildWritebackRecord(firstAction, java.time.OffsetDateTime.now());
-        com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+        com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler
                 .applyWritebackToVariables(vars, firstAction, firstRecord);
 
         com.cudx.cloud.workflow.entity.WfControlledActionEntity secondAction = new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
@@ -315,9 +315,9 @@ class WorkflowListenerAndParticipantTest extends AbstractWorkflowListenerTestSup
         secondAction.setBizObjectId("ORD-SAME-01");
         secondAction.setBizObjectVersion("v2");
         secondAction.setExternalReceiptId("RCPT-SECOND");
-        Map<String, Object> secondRecord = com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+        Map<String, Object> secondRecord = com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler
                 .buildWritebackRecord(secondAction, java.time.OffsetDateTime.now());
-        com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler
+        com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler
                 .applyWritebackToVariables(vars, secondAction, secondRecord);
 
         assertEquals("RCPT-SECOND", vars.get("lastExternalReceiptId"));

@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.service.impl;
+package com.cudx.cloud.workflow.controlledaction;
 
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;

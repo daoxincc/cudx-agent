@@ -37,6 +37,7 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import com.cudx.cloud.workflow.task.WorkflowTaskActionSupport;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import org.junit.jupiter.api.BeforeAll;

@@ -10,7 +10,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
-import com.cudx.cloud.workflow.service.impl.WorkflowControlledActionCoordinator;
+import com.cudx.cloud.workflow.controlledaction.WorkflowControlledActionCoordinator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;

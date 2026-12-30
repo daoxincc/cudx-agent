@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.service.impl;
+package com.cudx.cloud.workflow.controlledaction;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;

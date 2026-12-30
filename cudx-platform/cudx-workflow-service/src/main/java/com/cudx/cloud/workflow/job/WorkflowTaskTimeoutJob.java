@@ -25,7 +25,7 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
 import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
-import com.cudx.cloud.workflow.service.impl.WorkflowTaskActionSupport;
+import com.cudx.cloud.workflow.task.WorkflowTaskActionSupport;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;

@@ -13,7 +13,7 @@ import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
-import com.cudx.cloud.workflow.service.impl.WorkflowControlledActionCoordinator;
+import com.cudx.cloud.workflow.controlledaction.WorkflowControlledActionCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 

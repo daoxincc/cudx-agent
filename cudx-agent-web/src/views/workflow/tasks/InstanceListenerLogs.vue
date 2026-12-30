@@ -133,7 +133,7 @@ async function handleSubmitReconcile() {
             <!-- 重试 -->
             {{ t('workflow.tasks.listener.retry') }}
           </el-button>
-          <AuthPermission v-if="item.status === 'IN_PROGRESS'" code="workflow:action:reconcile">
+          <AuthPermission v-if="item.status === 'IN_PROGRESS'" perm="workflow:action:reconcile">
             <el-button
               size="small"
               type="primary"

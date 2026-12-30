@@ -469,7 +469,7 @@ public class SystemMenuServiceImpl implements SystemMenuService {
                 row.getParentCode() != null ? row.getParentCode() : "",
                 row.getRoutePath() != null ? row.getRoutePath() : "",
                 row.getComponent() != null ? row.getComponent() : "",
-                normalizeLinkType(row.getLinkType()),
+                MenuLinkType.parseOrDefault(row.getLinkType()).name(),
                 row.getLinkUrl() != null ? row.getLinkUrl() : "",
                 row.getIcon() != null ? row.getIcon() : "",
                 !Boolean.FALSE.equals(row.getVisible()),

@@ -3552,6 +3552,9 @@ CREATE TABLE IF NOT EXISTS integration_center.int_system (
     deleted BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+ALTER TABLE integration_center.int_system ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE integration_center.int_system ADD COLUMN IF NOT EXISTS controlled_write_action BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uk_int_system_tenant_code
     ON integration_center.int_system (tenant_id, system_code)
     WHERE deleted = FALSE;
@@ -3603,6 +3606,9 @@ CREATE TABLE IF NOT EXISTS integration_center.int_endpoint (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS org_id UUID;
+ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS controlled_write_action BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_int_endpoint_tenant_code
     ON integration_center.int_endpoint (tenant_id, endpoint_code)
@@ -3674,9 +3680,6 @@ CREATE INDEX IF NOT EXISTS idx_int_invoke_log_tenant_time
 CREATE INDEX IF NOT EXISTS idx_int_invoke_log_endpoint
     ON integration_center.int_invoke_log (tenant_id, endpoint_code, created_at DESC);
 
-ALTER TABLE integration_center.int_system ADD COLUMN IF NOT EXISTS org_id UUID;
-ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS org_id UUID;
-ALTER TABLE integration_center.int_endpoint ADD COLUMN IF NOT EXISTS controlled_write_action BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS org_id UUID;
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS sanitized_flag BOOLEAN;
 ALTER TABLE integration_center.int_invoke_log ADD COLUMN IF NOT EXISTS has_extra_headers BOOLEAN;
