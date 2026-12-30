@@ -316,12 +316,18 @@ public class WorkflowEngine {
                 return;
             }
 
-            // 并行多条路径汇入同一审批节点时，若该节点已存在活动等待执行（WAITING / WAITING_ACTION），
-            // 严禁重复创建第二条执行记录并重复派单，保持单份待办等待审批收敛
-            if (nodeType == WorkflowNodeType.APPROVAL
-                    && (waitingNodes.contains(node.id()) || hasActiveWaitingExecution(instance.getId(), node.id()))) {
-                waitingNodes.add(node.id());
-                continue;
+            // 并行多条路径汇入同一审批节点时：
+            // 1) 若该节点已存在活动等待执行（WAITING / WAITING_ACTION），严禁重复派单；
+            // 2) 若该共享审批节点（多入边）在本轮已 COMPLETED 过（A 分支先审批完、B 分支后到达），跳过重复派单
+            if (nodeType == WorkflowNodeType.APPROVAL) {
+                if (waitingNodes.contains(node.id()) || hasActiveWaitingExecution(instance.getId(), node.id())) {
+                    waitingNodes.add(node.id());
+                    continue;
+                }
+                if (graph.findIncomingEdges(node.id()).size() > 1
+                        && hasCompletedInCurrentRound(instance, graph, node.id())) {
+                    continue;
+                }
             }
 
             OffsetDateTime nodeStart = OffsetDateTime.now();
@@ -738,6 +744,84 @@ public class WorkflowEngine {
             return;
         }
         completeInstance(instance, variables);
+    }
+
+    /**
+     * 判断共享审批节点在当前执行轮次中是否已经完成过：
+     * 取该节点最新 COMPLETED 记录，与本轮重置水位线（最新 RETURNED / FAILED / 上游共同 FORK 完成记录）比较，
+     * 仅当 COMPLETED 严格晚于所有重置水位线时视为本轮已完成，避免驳回重跑或失败重试被误跳过。
+     */
+    private boolean hasCompletedInCurrentRound(WfInstanceEntity instance, WorkflowGraph graph, String nodeId) {
+        if (instance == null || instance.getId() == null || nodeId == null || nodeId.isBlank()) {
+            return false;
+        }
+        List<WfNodeExecutionEntity> executions = nodeExecutionMapper.selectList(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
+                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+                        .orderByDesc(WfNodeExecutionEntity::getId)
+        );
+        if (executions == null || executions.isEmpty()) {
+            return false;
+        }
+        WfNodeExecutionEntity latestCompleted = null;
+        for (WfNodeExecutionEntity exec : executions) {
+            if (exec != null && nodeId.equals(exec.getNodeId())
+                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus())) {
+                latestCompleted = exec;
+                break;
+            }
+        }
+        if (latestCompleted == null) {
+            return false;
+        }
+        Set<String> upstreamForkIds = findUpstreamForkNodeIds(graph, nodeId);
+        WfNodeExecutionEntity latestResetAnchor = null;
+        for (WfNodeExecutionEntity exec : executions) {
+            if (exec == null) {
+                continue;
+            }
+            boolean isReset = "RETURNED".equalsIgnoreCase(exec.getStatus())
+                    || STATUS_FAILED.equalsIgnoreCase(exec.getStatus())
+                    || (upstreamForkIds.contains(exec.getNodeId())
+                    && STATUS_COMPLETED.equalsIgnoreCase(exec.getStatus()));
+            if (isReset) {
+                latestResetAnchor = exec;
+                break;
+            }
+        }
+        return latestResetAnchor == null || compareExecutionOrder(latestCompleted, latestResetAnchor) > 0;
+    }
+
+    private Set<String> findUpstreamForkNodeIds(WorkflowGraph graph, String nodeId) {
+        Set<String> forks = new LinkedHashSet<>();
+        if (graph == null || nodeId == null) {
+            return forks;
+        }
+        for (String ancestorId : graph.findAncestorNodeIds(nodeId)) {
+            WorkflowGraph.WorkflowNode ancestor = graph.findNode(ancestorId);
+            if (ancestor != null && WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(ancestor.type())) {
+                Object rawMode = ancestor.safeConfig().get("mode");
+                String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
+                if ("FORK".equals(mode)) {
+                    forks.add(ancestorId);
+                }
+            }
+        }
+        return forks;
+    }
+
+    private int compareExecutionOrder(WfNodeExecutionEntity left, WfNodeExecutionEntity right) {
+        if (left.getStartedAt() != null && right.getStartedAt() != null) {
+            int cmp = left.getStartedAt().compareTo(right.getStartedAt());
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        if (left.getId() != null && right.getId() != null) {
+            return left.getId().compareTo(right.getId());
+        }
+        return 0;
     }
 
     private boolean hasActiveWaitingExecution(UUID instanceId, String nodeId) {

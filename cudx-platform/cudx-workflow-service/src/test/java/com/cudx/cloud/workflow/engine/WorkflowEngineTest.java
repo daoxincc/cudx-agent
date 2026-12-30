@@ -458,6 +458,59 @@ class WorkflowEngineTest {
         assertTrue(String.valueOf(seenUpstreamOnRetry.get()).contains("DOC-99"));
     }
 
+    @Test
+    @DisplayName("A 分支先完成共享审批后 B 分支再到达时，不再重复派单并正常完结")
+    void resumeAfterNode_skipsAlreadyCompletedSharedApprovalInCurrentRound() {
+        java.util.concurrent.atomic.AtomicInteger sharedInvokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        WorkflowEngine sharedEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> {
+                            if ("approve-shared".equals(ctx.node().id())) {
+                                sharedInvokeCount.incrementAndGet();
+                            }
+                            return NodeExecutionResult.waitHuman(Map.of("pending", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("branch-a", WorkflowNodeType.APPROVAL, "分支A"),
+                        node("branch-b", WorkflowNodeType.APPROVAL, "分支B"),
+                        node("approve-shared", WorkflowNodeType.APPROVAL, "共享审批"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "branch-a", null),
+                        edge("e2", "start", "branch-b", null),
+                        edge("e3", "branch-a", "approve-shared", null),
+                        edge("e4", "branch-b", "approve-shared", null),
+                        edge("e5", "approve-shared", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds("[\"branch-b\"]");
+
+        // 模拟 A 分支已先到达 approve-shared 并审批 COMPLETED
+        WfNodeExecutionEntity completedShared = new WfNodeExecutionEntity();
+        completedShared.setId(UUID.randomUUID());
+        completedShared.setInstanceId(instance.getId());
+        completedShared.setNodeId("approve-shared");
+        completedShared.setStatus("COMPLETED");
+        completedShared.setStartedAt(java.time.OffsetDateTime.now().minusSeconds(10));
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(completedShared));
+
+        // B 分支后完成到达 approve-shared：不应再次派单，流程干净完结
+        sharedEngine.resumeAfterNode(instance, graph, "branch-b");
+
+        assertEquals(0, sharedInvokeCount.get());
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

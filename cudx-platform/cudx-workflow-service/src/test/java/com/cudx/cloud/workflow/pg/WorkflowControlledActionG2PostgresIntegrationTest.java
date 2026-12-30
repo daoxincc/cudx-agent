@@ -676,6 +676,8 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         WorkflowParticipantResolver participantResolver = mock(WorkflowParticipantResolver.class);
         when(participantResolver.resolve(any(), any(), any()))
                 .thenReturn(List.of(new WorkflowParticipantResolver.ResolvedParticipant("u-approver", "审批人")));
+        when(participantResolver.resolveUserDisplayNames(any(), any()))
+                .thenReturn(Map.of("u-approver", "审批人", "u-delegate", "受托审批人"));
         NoticeSender noticeSender = mock(NoticeSender.class);
 
         ApprovalNodeExecutor approvalExecutor = new ApprovalNodeExecutor(
