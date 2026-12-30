@@ -18,7 +18,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
 - **严禁物理外键**（禁止 `FOREIGN KEY` / `REFERENCES`），级联与一致性在 Service 层事务内维护。
 - **主键与 Schema**：微服务独占 Schema；主键统一使用时间有序 `UUIDv7`（`UuidV7Util.nextId()` + PostgreSQL 18 `DEFAULT uuidv7()`，禁止 `UUID.randomUUID()`），MyBatis-Plus 统一 `@TableId(type = IdType.INPUT)`。
 - **单文件初始化**：全部 Schema、表、索引、菜单及种子数据同步维护到 `deploy/postgres/init.sql`（幂等），禁止用 `JdbcTemplate` 替代业务 CRUD。
-- **表注释与列注释**：创建新表或新增列时，**必须**同步编写完整的中文表注释与列注释（PostgreSQL `COMMENT ON TABLE` / `COMMENT ON COLUMN`），清晰说明业务语义及枚举/状态取值，严禁出现无注释的裸表或裸列。
+- **表注释、列注释与 Entity 属性注释**：创建新表或新增列时，**必须**同步编写完整的中文表注释与列注释（PostgreSQL `COMMENT ON TABLE` / `COMMENT ON COLUMN`），清晰说明业务语义及枚举/状态取值，严禁出现无注释的裸表或裸列；对应 `Entity` 类及其全部属性须同步编写中文 `/** ... */` 注释并与库表注释语义一致。
 - **查询约束**：禁止 `SELECT *`；禁止 `.last("LIMIT " + n)` 字符串拼接，限量/分页一律使用 `selectPage(new Page<>(1, n, false), wrapper)`；树形表必须维护 `parent_ids`；高频名称翻译走 Redis 批量缓存，避免 N+1。
 - **JSONB 与三范式（3NF）建模边界**：固定高频聚合/过滤数值列（如 Token 统计）与需要反向引用查询的多对多实体关联（如 `agent_app_version_asset`）**必须**使用标准关系列或中间关联表，严禁塞入 `JSONB`；`JSONB` 仅限动态异构配置/DSL 与整存整取的只读快照/执行载荷；`@Select` 返回 `Map` 含 `JSONB` 列时必须显式 `col::text`，严禁透出 `PGobject`。
 - **局部更新防并发覆盖**：状态流转、异步回调、调度/执行回写、人工终止等可能多方并发更新同一行不同字段组的场景，**严禁** `selectById` + `updateById(entity)` 全实体回写（防并发失写 Lost Update）；必须使用单参重载 `mapper.update(new LambdaUpdateWrapper<T>().eq(...).set(...))`（禁止冗余写成 `mapper.update(null, wrapper)`）仅更新当前职责所属列，必要时在 `WHERE` 中加前置状态做 CAS 保护。`updateById` 仅限单写源表单全量编辑。
@@ -38,7 +38,7 @@ description: CUDX Agent 后端开发规范（Java 21 / Spring Boot 4 / MyBatis-P
   - 状态、类型、模式、动作等固定字符串值（含跨服务契约 DTO/Command/VO 与模块内业务字段）必须定义为强类型枚举，**严禁散落裸 `String` 魔法值**（跨服务放 `cudx-*-api` 的 `enums` 包，全局放 `cudx-common` 的 `enums` 包，模块私有放 `enums` 包）；
   - `0` / `1` / `2` 等具业务含义的数字编码、开关标记、默认阈值等必须集中收敛至 `constant/` 包下的常量类（`public final class *Constants` + 私有构造；若为完整状态/类型集合亦可封装为带 `code` 的枚举），**严禁以裸数字散落在代码各处**。
 - **对象拷贝**：拷贝 Java `record` 时统一用 `CudxBeanUtil.copyProperties`（禁止直接调用 Hutool `BeanUtil.copyProperties` 拷贝 `record`）；类型不一致字段在 `CopyOptions` 中忽略并单独赋值。
-- **中文 Javadoc**：所有接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
+- **中文 Javadoc**：所有 `Entity` 类及其全部属性、接口、`record`、实现类方法、Controller 接口及核心私有方法均须具备简洁准确的中文 `/** ... */` 注释。
 
 ## 4. 契约、跨服务调用、安全与审计
 - **统一响应、统一 API 前缀 & Jackson 3**：普通接口返回 `R<T>`（Java Record，取值用 `data()` / `code()` / `messageCode()` / `message()`；成功时 `messageCode` 为 `null` 不序列化，失败时稳定输出语义化 `messageCode` 与本地化 `message`），分页返回 `PageResult<T>`；Servlet 微服务 `@RestController` 由 `cudx-common` 自动挂载 `/api/v1` 前缀（`cudx.web.api.*`），**严禁在业务 Controller 中重复硬编码 `/api/v1`**（协议根路径或自定义前缀用 `@IgnoreApiPrefix`，`v2` 显式写 `/api/v2/...` 自动豁免）；使用 Jackson 3（`tools.jackson.*`），请求体 `record` 中可选布尔/数值字段必须用包装类型（`Boolean`、`Integer`）。
