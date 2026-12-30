@@ -449,6 +449,7 @@ class WorkflowRuntimeAndDetailViewTest {
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("definitionId", defId.toString());
         payload.put("bizKey", "BIZ-1");
+        payload.put("title", "");
         payload.put("formData", com.cudx.cloud.common.security.ControlledActionTokenSigner.canonicalizeValue(formData));
         String expectedDigest;
         try {
@@ -780,5 +781,60 @@ class WorkflowRuntimeAndDetailViewTest {
         assertNotNull(result);
         // 仅重跑 branch_a，严禁捞回已审批通过的 branch_b 重复派单
         verify(workflowEngine).jumpToNode(eq(inst), eq(parallelGraph), eq("branch_a"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startInstance_rejectsIdempotentRetryWhenExplicitTitleDiffers() {
+        UUID defId = UUID.randomUUID();
+        String requestId = "req-title-diff-001";
+        Map<String, Object> formData = Map.of("reason", "采购");
+        Map<String, Object> originalPayload = new java.util.LinkedHashMap<>();
+        originalPayload.put("definitionId", defId.toString());
+        originalPayload.put("bizKey", "BIZ-9");
+        originalPayload.put("title", "原始标题");
+        originalPayload.put("formData",
+                com.cudx.cloud.common.security.ControlledActionTokenSigner.canonicalizeValue(formData));
+        String originalDigest;
+        try {
+            originalDigest = com.cudx.cloud.common.security.ControlledActionTokenSigner.sha256Hex(
+                    objectMapper.writeValueAsString(originalPayload));
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+
+        WfInstanceEntity existing = new WfInstanceEntity();
+        existing.setId(UUID.randomUUID());
+        existing.setTenantId("t1");
+        existing.setDefinitionId(defId);
+        existing.setVersion(1);
+        existing.setStarterId("u1");
+        existing.setTitle("原始标题");
+        existing.setRequestId(requestId);
+        existing.setRequestDigest(originalDigest);
+        existing.setStatus(WorkflowInstanceStatus.RUNNING.name());
+
+        WfDefinitionVersionEntity frozenV1 = new WfDefinitionVersionEntity();
+        frozenV1.setDefinitionId(defId);
+        frozenV1.setVersion(1);
+        frozenV1.setGraphJson("{\"nodes\":[],\"edges\":[]}");
+        frozenV1.setFormSchema("[]");
+
+        WorkflowGraph frozenGraph = new WorkflowGraph(List.of(), List.of());
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(frozenV1);
+        when(workflowEngine.parseGraph(frozenV1.getGraphJson())).thenReturn(frozenGraph);
+        when(workflowFormService.filterAndValidateForStart("[]", frozenGraph, formData)).thenReturn(formData);
+
+        UserContext starter = user("u1", false);
+        com.cudx.cloud.common.security.UserContextHolder.set(starter);
+        try {
+            BusinessException ex = assertThrows(BusinessException.class, () -> runtimeService.startInstance(
+                    starter, new StartInstanceRequest(defId, "修改后的标题", "BIZ-9", formData, requestId)));
+            assertEquals(409, ex.getCode());
+            assertEquals("workflow.instance.idempotent_digest_mismatch", ex.getMessageCode());
+        } finally {
+            com.cudx.cloud.common.security.UserContextHolder.clear();
+        }
     }
 }

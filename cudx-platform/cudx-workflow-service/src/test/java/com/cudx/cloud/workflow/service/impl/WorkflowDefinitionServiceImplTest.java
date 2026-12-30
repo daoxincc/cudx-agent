@@ -470,6 +470,107 @@ class WorkflowDefinitionServiceImplTest {
         assertEquals("workflow.definition.graph_join_mutually_exclusive_branches", ex.getMessageCode());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_rejectsEndNodeWithOutgoingEdge() {
+        UUID id = UUID.randomUUID();
+        UserContext user = sampleUser();
+        WfDefinitionEntity entity = new WfDefinitionEntity();
+        entity.setId(id);
+        entity.setTenantId("tenant-1");
+        entity.setStatus("DRAFT");
+        entity.setCurrentVersion(0);
+        entity.setDraftGraph("{}");
+        entity.setDraftForm("[]");
+
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(entity);
+
+        WorkflowGraph endWithOutgoingGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_1", "APPROVAL", "审批", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "end_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "end_1", "appr_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "appr_1", "end_2", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(endWithOutgoingGraph);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_end_node_outgoing_forbidden", ex.getMessageCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_rejectsConcurrentFanInWithoutJoinButAllowsMutuallyExclusiveConditionMerge() {
+        UUID id = UUID.randomUUID();
+        UserContext user = sampleUser();
+        WfDefinitionEntity entity = new WfDefinitionEntity();
+        entity.setId(id);
+        entity.setTenantId("tenant-1");
+        entity.setStatus("DRAFT");
+        entity.setCurrentVersion(0);
+        entity.setDraftGraph("{}");
+        entity.setDraftForm("[]");
+
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(entity);
+
+        // 1. 两条并行分支直接连入同一个 HTTP 节点，缺少显式 JOIN：拒绝发布
+        WorkflowGraph concurrentHttpGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("appr_a", "APPROVAL", "审批A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_b", "APPROVAL", "审批B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("http_1", "HTTP", "回调接口", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "appr_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "appr_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "appr_a", "http_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "appr_b", "http_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "http_1", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(concurrentHttpGraph);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", ex.getMessageCode());
+
+        // 2. 同一条件节点的互斥出口各自经过节点后合流到同一 HTTP 节点（单轮只会到达一条）：允许发布
+        WorkflowGraph exclusiveMergeGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "yes", "label", "是"),
+                                        Map.of("id", "no", "label", "否", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("appr_a", "APPROVAL", "审批A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_b", "APPROVAL", "审批B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("http_1", "HTTP", "回调接口", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "appr_a", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "appr_b", "no", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "appr_a", "http_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "appr_b", "http_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "http_1", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(exclusiveMergeGraph);
+        WfDefinitionEntity published = service.publish(user, id);
+        assertEquals("PUBLISHED", published.getStatus());
+    }
+
     private UserContext sampleUser() {
         UUID orgId = UUID.randomUUID();
         return new UserContext(

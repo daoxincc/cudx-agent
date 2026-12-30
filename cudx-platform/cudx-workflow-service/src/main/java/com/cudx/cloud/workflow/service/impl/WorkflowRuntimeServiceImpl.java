@@ -321,15 +321,16 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 : workflowEngine.parseGraph(version.getGraphJson());
         Map<String, Object> formMap = workflowFormService.filterAndValidateForStart(
                 version.getFormSchema(), graph, req.formData());
+        String normalizedExplicitTitle = req.title() != null ? req.title().trim() : "";
         String requestDigest = normalizedRequestId != null
-                ? computeStartRequestDigest(def.getId(), normalizedBizKey, formMap)
+                ? computeStartRequestDigest(def.getId(), normalizedBizKey, normalizedExplicitTitle, formMap)
                 : null;
         Map<String, Object> rootVariables = new LinkedHashMap<>();
         rootVariables.put("start", formMap);
 
         String starterName = (user.username() != null && !user.username().isBlank()) ? user.username() : user.userId();
-        String title = (req.title() != null && !req.title().isBlank())
-                ? req.title().trim()
+        String title = !normalizedExplicitTitle.isBlank()
+                ? normalizedExplicitTitle
                 : starterName + " 发起的「" + def.getFlowName() + "」";
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -612,7 +613,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         } else {
             formMap = req.formData() != null ? new LinkedHashMap<>(req.formData()) : Map.of();
         }
-        String expectedDigest = computeStartRequestDigest(existing.getDefinitionId(), normalizedBizKey, formMap);
+        String normalizedExplicitTitle = req.title() != null ? req.title().trim() : "";
+        String expectedDigest = computeStartRequestDigest(
+                existing.getDefinitionId(), normalizedBizKey, normalizedExplicitTitle, formMap);
         return verifyAndReturnIdempotentInstance(existing, expectedDigest);
     }
 
@@ -625,10 +628,16 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         return existing;
     }
 
-    private String computeStartRequestDigest(UUID definitionId, String bizKey, Map<String, Object> formMap) {
+    private String computeStartRequestDigest(
+            UUID definitionId,
+            String bizKey,
+            String title,
+            Map<String, Object> formMap
+    ) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("definitionId", definitionId.toString());
         payload.put("bizKey", bizKey != null ? bizKey : "");
+        payload.put("title", title != null ? title : "");
         payload.put("formData", ControlledActionTokenSigner.canonicalizeValue(formMap != null ? formMap : Map.of()));
         return ControlledActionTokenSigner.sha256Hex(writeJsonSafe(payload));
     }

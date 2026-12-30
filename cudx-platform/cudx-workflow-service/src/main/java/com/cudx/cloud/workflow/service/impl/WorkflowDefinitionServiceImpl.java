@@ -390,11 +390,18 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             if (node == null || node.id() == null || !reachable.contains(node.id())) {
                 continue;
             }
-            if (WorkflowNodeType.END.name().equalsIgnoreCase(node.type())) {
-                continue;
-            }
             String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();
             List<WorkflowGraph.WorkflowEdge> outgoing = graph.findOutgoingEdges(node.id(), null);
+            if (WorkflowNodeType.END.name().equalsIgnoreCase(node.type())) {
+                if (!outgoing.isEmpty()) {
+                    // 结束节点【{0}】不允许连接下游节点，请移除其出边
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_END_NODE_OUTGOING_FORBIDDEN,
+                            nodeDisplay
+                    );
+                }
+                continue;
+            }
             for (WorkflowGraph.WorkflowEdge edge : outgoing) {
                 if (edge.target() == null || edge.target().isBlank() || !validNodeIds.contains(edge.target())) {
                     // 流程节点【{0}】的下游连线指向了不存在的目标节点【{1}】
@@ -417,6 +424,18 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             }
         }
         assertNoCyclesInReachableGraph(graph, startNode.id(), validNodeIds);
+
+        FanInCheckContext fanInCtx = new FanInCheckContext(graph, startNode.id(), validNodeIds, reachable);
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (node == null || node.id() == null || !reachable.contains(node.id())) {
+                continue;
+            }
+            if (WorkflowNodeType.END.name().equalsIgnoreCase(node.type()) || isParallelJoinNode(node)) {
+                continue;
+            }
+            String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();
+            assertNoConcurrentFanInWithoutJoin(fanInCtx, node, nodeDisplay);
+        }
     }
 
     private void validateConditionNodeBranches(
@@ -550,6 +569,108 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 }
             }
         }
+    }
+
+    private record FanInCheckContext(
+            WorkflowGraph graph,
+            String startNodeId,
+            Set<String> validNodeIds,
+            Set<String> reachable
+    ) {}
+
+    /**
+     * 校验非并行汇聚（非 JOIN）、非结束（非 END）节点不存在可并发到达的多条入边：
+     * 仅允许来自同一 CONDITION 节点互斥分支的入边合流；若两条入边可并发到达（如来自并行 FORK），
+     * 必须先经过显式 PARALLEL(JOIN) 节点声明 ALL/ANY 汇聚策略，防止 HTTP/AI 等节点被重复执行。
+     */
+    private void assertNoConcurrentFanInWithoutJoin(
+            FanInCheckContext ctx,
+            WorkflowGraph.WorkflowNode targetNode,
+            String targetDisplay
+    ) {
+        List<WorkflowGraph.WorkflowEdge> reachableIncoming = new ArrayList<>();
+        for (WorkflowGraph.WorkflowEdge edge : ctx.graph().findIncomingEdges(targetNode.id())) {
+            if (edge != null && edge.source() != null && ctx.reachable().contains(edge.source())) {
+                reachableIncoming.add(edge);
+            }
+        }
+        if (reachableIncoming.size() <= 1) {
+            return;
+        }
+        for (int i = 0; i < reachableIncoming.size(); i++) {
+            for (int j = i + 1; j < reachableIncoming.size(); j++) {
+                if (!areIncomingEdgesMutuallyExclusive(ctx, reachableIncoming.get(i), reachableIncoming.get(j))) {
+                    // 流程节点【{0}】存在可并发到达的多条上游入边，请先使用并行汇聚节点（JOIN）合流后再连接
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_CONCURRENT_FAN_IN_REQUIRES_JOIN,
+                            targetDisplay
+                    );
+                }
+            }
+        }
+    }
+
+    private boolean areIncomingEdgesMutuallyExclusive(
+            FanInCheckContext ctx,
+            WorkflowGraph.WorkflowEdge first,
+            WorkflowGraph.WorkflowEdge second
+    ) {
+        String s1 = first.source();
+        String s2 = second.source();
+        if (s1.equals(s2)) {
+            WorkflowGraph.WorkflowNode srcNode = ctx.graph().findNode(s1);
+            if (srcNode != null && WorkflowNodeType.CONDITION.name().equalsIgnoreCase(srcNode.type())) {
+                String h1 = first.sourceHandle() != null ? first.sourceHandle().trim() : "";
+                String h2 = second.sourceHandle() != null ? second.sourceHandle().trim() : "";
+                return !h1.isBlank() && !h2.isBlank() && !h1.equals(h2);
+            }
+            return false;
+        }
+        for (WorkflowGraph.WorkflowNode condNode : ctx.graph().nodes()) {
+            if (condNode == null || condNode.id() == null
+                    || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(condNode.type())) {
+                continue;
+            }
+            Set<String> bypassReachable = collectReachableSkippingNode(
+                    ctx.graph(), ctx.startNodeId(), condNode.id(), ctx.validNodeIds());
+            if (bypassReachable.contains(s1) || bypassReachable.contains(s2)) {
+                continue;
+            }
+            Map<String, Set<String>> branchReachability = collectConditionBranchReachability(
+                    ctx.graph(), condNode.id(), ctx.validNodeIds());
+            Set<String> branches1 = new LinkedHashSet<>();
+            Set<String> branches2 = new LinkedHashSet<>();
+            for (Map.Entry<String, Set<String>> entry : branchReachability.entrySet()) {
+                if (entry.getValue().contains(s1)) {
+                    branches1.add(entry.getKey());
+                }
+                if (entry.getValue().contains(s2)) {
+                    branches2.add(entry.getKey());
+                }
+            }
+            if (!branches1.isEmpty() && !branches2.isEmpty()) {
+                boolean disjoint = true;
+                for (String b : branches1) {
+                    if (branches2.contains(b)) {
+                        disjoint = false;
+                        break;
+                    }
+                }
+                if (disjoint) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isParallelJoinNode(WorkflowGraph.WorkflowNode node) {
+        if (node == null || !WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
+            return false;
+        }
+        Object rawMode = node.safeConfig().get("mode");
+        String mode = rawMode != null ? String.valueOf(rawMode).trim().toUpperCase(Locale.ROOT) : "FORK";
+        return "JOIN".equals(mode);
     }
 
     private Set<String> collectReachableSkippingNode(
