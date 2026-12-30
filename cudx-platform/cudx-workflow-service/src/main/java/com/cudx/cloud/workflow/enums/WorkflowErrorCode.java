@@ -109,6 +109,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     TASK_TRANSFER_TARGET_REQUIRED(400, "workflow.task.transfer_target_required", "请选择转办接收人"),
     TASK_TRANSFER_TO_SELF_FORBIDDEN(400, "workflow.task.transfer_to_self_forbidden", "不能转办给当前处理人自己"),
     TASK_ADD_SIGN_TARGET_REQUIRED(400, "workflow.task.add_sign_target_required", "请选择被加签人"),
+    TASK_TARGET_USER_NOT_FOUND(400, "workflow.task.target_user_not_found", "指定的接收人不存在或不可用，无法派发审批任务"),
     TASK_RETURN_COMMENT_REQUIRED(400, "workflow.task.return_comment_required", "驳回时请填写驳回意见"),
     TASK_RETURN_BLOCKED_BY_ACTIVE_ACTION(409, "workflow.task.return_blocked_by_active_action", "当前流程存在执行中或已确认生效的外部受控动作，禁止驳回退回，请先完成核对或人工对账"),
     TASK_NOT_FOUND(404, "workflow.task.not_found", "审批任务不存在"),

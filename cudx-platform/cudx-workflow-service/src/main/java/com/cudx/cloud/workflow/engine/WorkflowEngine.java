@@ -137,7 +137,10 @@ public class WorkflowEngine {
      */
     public void resumeAfterNode(WfInstanceEntity instance, WorkflowGraph graph, String completedNodeId) {
         Set<String> waitingNodes = readCurrentNodeIds(instance.getCurrentNodeIds());
-        waitingNodes.remove(completedNodeId);
+        // 仅当该节点已无其他活动等待执行记录时，才从等待集合中移除，防止同节点遗留未办理待办时提前完结
+        if (!hasActiveWaitingExecution(instance.getId(), completedNodeId)) {
+            waitingNodes.remove(completedNodeId);
+        }
 
         List<WorkflowGraph.WorkflowEdge> nextEdges = graph.findOutgoingEdges(completedNodeId, null);
         if (nextEdges.isEmpty()) {
@@ -296,21 +299,29 @@ public class WorkflowEngine {
 
         while (!queue.isEmpty()) {
             if (++steps > maxSteps) {
-                failInstance(instance, "流程执行步数超过上限（" + maxSteps + "），请检查连线是否存在死循环");
+                failInstance(instance, "流程执行步数超过上限（" + maxSteps + "），请检查连线是否存在死循环", variables);
                 return;
             }
             String nodeId = queue.poll();
             WorkflowGraph.WorkflowNode node = graph.findNode(nodeId);
             if (node == null) {
-                failInstance(instance, "未找到节点定义: " + nodeId);
+                failInstance(instance, "未找到节点定义: " + nodeId, variables);
                 return;
             }
 
             WorkflowNodeType nodeType = parseNodeType(node.type());
             NodeExecutor executor = executorMap.get(nodeType);
             if (executor == null) {
-                failInstance(instance, "暂不支持的节点类型: " + node.type());
+                failInstance(instance, "暂不支持的节点类型: " + node.type(), variables);
                 return;
+            }
+
+            // 并行多条路径汇入同一审批节点时，若该节点已存在活动等待执行（WAITING / WAITING_ACTION），
+            // 严禁重复创建第二条执行记录并重复派单，保持单份待办等待审批收敛
+            if (nodeType == WorkflowNodeType.APPROVAL
+                    && (waitingNodes.contains(node.id()) || hasActiveWaitingExecution(instance.getId(), node.id()))) {
+                waitingNodes.add(node.id());
+                continue;
             }
 
             OffsetDateTime nodeStart = OffsetDateTime.now();
@@ -378,7 +389,7 @@ public class WorkflowEngine {
                     execution.setErrorMessage(errMsg);
                     execution.setFinishedAt(now);
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
-                    failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + errMsg);
+                    failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + errMsg, variables);
                     return;
                 } else if (result.action() == NodeExecutionResult.Action.WAIT_HUMAN) {
                     // 人工节点尚未完成，不写入引擎派单毫秒耗时，待审批完成时统一计算真实停留时长
@@ -424,7 +435,7 @@ public class WorkflowEngine {
                         execution.setErrorMessage(errMsg);
                         execution.setFinishedAt(now);
                         persistExecutionState(execution, isJoinNode && !reusedExecution);
-                        failInstance(instance, errMsg);
+                        failInstance(instance, errMsg, variables);
                         return;
                     }
                     execution.setStatus(STATUS_COMPLETED);
@@ -457,7 +468,7 @@ public class WorkflowEngine {
                 execution.setErrorMessage(ex.getMessage());
                 execution.setFinishedAt(now);
                 persistExecutionState(execution, isJoinNode && !reusedExecution);
-                failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + ex.getMessage());
+                failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + ex.getMessage(), variables);
                 return;
             }
         }
@@ -723,10 +734,23 @@ public class WorkflowEngine {
                             .set(WfNodeExecutionEntity::getErrorMessage, errMsg)
                             .set(WfNodeExecutionEntity::getFinishedAt, now)
             );
-            failInstance(instance, errMsg);
+            failInstance(instance, errMsg, variables);
             return;
         }
         completeInstance(instance, variables);
+    }
+
+    private boolean hasActiveWaitingExecution(UUID instanceId, String nodeId) {
+        if (instanceId == null || nodeId == null || nodeId.isBlank()) {
+            return false;
+        }
+        Long count = nodeExecutionMapper.selectCount(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .eq(WfNodeExecutionEntity::getNodeId, nodeId)
+                        .in(WfNodeExecutionEntity::getStatus, List.of(STATUS_WAITING, STATUS_WAITING_ACTION))
+        );
+        return count != null && count > 0;
     }
 
     private boolean hasActiveWaitingJoinExecution(UUID instanceId) {
@@ -752,6 +776,10 @@ public class WorkflowEngine {
     }
 
     private void failInstance(WfInstanceEntity instance, String errorMessage) {
+        failInstance(instance, errorMessage, null);
+    }
+
+    private void failInstance(WfInstanceEntity instance, String errorMessage, Map<String, Object> variables) {
         OffsetDateTime now = OffsetDateTime.now();
         // 同步收敛同实例下并行分支遗留的待办、未完结节点与尚未执行的受控外部动作，防止孤儿待办滞留或超时覆写实例状态
         if (taskMapper != null && instance.getId() != null) {
@@ -790,6 +818,10 @@ public class WorkflowEngine {
         }
         instance.setStatus(WorkflowInstanceStatus.FAILED.name());
         instance.setCurrentNodeIds("[]");
+        // 保留本轮已成功执行的同轮上游节点输出，确保下游故障恢复后重试仍可读取上游数据
+        if (variables != null) {
+            instance.setVariables(writeJsonSafe(variables));
+        }
         instance.setErrorMessage(errorMessage);
         instance.setFinishedAt(now);
         instance.setUpdatedAt(now);

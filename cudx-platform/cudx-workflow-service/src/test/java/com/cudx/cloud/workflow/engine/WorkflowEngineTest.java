@@ -375,6 +375,89 @@ class WorkflowEngineTest {
         org.junit.jupiter.api.Assertions.assertNull(instance.getFinishedAt());
     }
 
+    @Test
+    @DisplayName("两条并行路径直连同一个审批节点时，只派发一次执行记录，避免重复派单与提前完结")
+    void start_deduplicatesSharedApprovalNodeWhenReachedByTwoParallelPaths() {
+        java.util.concurrent.atomic.AtomicInteger approvalInvokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        WorkflowEngine countingEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> {
+                            approvalInvokeCount.incrementAndGet();
+                            return NodeExecutionResult.waitHuman(Map.of("pending", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("approve-shared", WorkflowNodeType.APPROVAL, "共享审批"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "approve-shared", null),
+                        edge("e2", "start", "approve-shared", null),
+                        edge("e3", "approve-shared", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        countingEngine.start(instance, graph);
+
+        assertEquals(1, approvalInvokeCount.get());
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        assertEquals("[\"approve-shared\"]", instance.getCurrentNodeIds());
+    }
+
+    @Test
+    @DisplayName("同轮上游节点执行成功后下游失败，failInstance 持久化上游变量，重试下游时仍可读取")
+    void start_persistsUpstreamVariablesOnFailureSoRetryCanReadThem() {
+        java.util.concurrent.atomic.AtomicBoolean shouldFail = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicReference<Object> seenUpstreamOnRetry = new java.util.concurrent.atomic.AtomicReference<>();
+        WorkflowEngine retryEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.CONDITION, ctx ->
+                                NodeExecutionResult.continueBranch("next", Map.of("docId", "DOC-99"))),
+                        stubExecutor(WorkflowNodeType.AI_LLM, ctx -> {
+                            if (shouldFail.get()) {
+                                throw new IllegalStateException("下游临时故障");
+                            }
+                            seenUpstreamOnRetry.set(ctx.variables().get("step-1"));
+                            return NodeExecutionResult.continueWith(Map.of("ok", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("step-1", WorkflowNodeType.CONDITION, "上游产出"),
+                        node("step-2", WorkflowNodeType.AI_LLM, "下游消费"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "step-1", null),
+                        edge("e2", "step-1", "step-2", "next"),
+                        edge("e3", "step-2", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        retryEngine.start(instance, graph);
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        assertTrue(instance.getVariables().contains("DOC-99"), "失败落库必须保留上游输出变量");
+
+        shouldFail.set(false);
+        retryEngine.jumpToNode(instance, graph, "step-2");
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        org.junit.jupiter.api.Assertions.assertNotNull(seenUpstreamOnRetry.get());
+        assertTrue(String.valueOf(seenUpstreamOnRetry.get()).contains("DOC-99"));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

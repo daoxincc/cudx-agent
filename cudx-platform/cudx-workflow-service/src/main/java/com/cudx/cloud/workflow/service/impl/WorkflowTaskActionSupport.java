@@ -377,7 +377,7 @@ public class WorkflowTaskActionSupport {
 
         OffsetDateTime now = OffsetDateTime.now();
         String targetId = req.targetUserId().trim();
-        String targetName = resolveDisplayNameOrFallback(task.getTenantId(), targetId, req.targetUserName());
+        String targetName = resolveVerifiedUserDisplayName(task.getTenantId(), targetId);
         String comment = req.comment() != null ? req.comment().trim() : "";
 
         String transferComment = "转办给 " + targetName + (comment.isBlank() ? "" : "：" + comment);
@@ -426,7 +426,7 @@ public class WorkflowTaskActionSupport {
 
         OffsetDateTime now = OffsetDateTime.now();
         String targetId = req.userId().trim();
-        String targetName = resolveDisplayNameOrFallback(task.getTenantId(), targetId, req.userName());
+        String targetName = resolveVerifiedUserDisplayName(task.getTenantId(), targetId);
         String comment = req.comment() != null ? req.comment().trim() : "";
 
         if (mode == AddSignMode.BEFORE) {
@@ -1187,6 +1187,19 @@ public class WorkflowTaskActionSupport {
         } catch (IllegalArgumentException ex) {
             return ApprovalMode.ANY;
         }
+    }
+
+    /**
+     * 强制通过用户中心核实目标接收人存在且有效，严禁轻信前端传入的显示名称或对不存在的用户静默回退派单。
+     */
+    private String resolveVerifiedUserDisplayName(String tenantId, String userId) {
+        Map<String, String> map = participantResolver.resolveUserDisplayNames(tenantId, List.of(userId));
+        String resolved = map != null ? map.get(userId) : null;
+        if (resolved == null || resolved.isBlank()) {
+            // 指定的接收人不存在或不可用，无法派发审批任务
+            throw BusinessException.of(WorkflowErrorCode.TASK_TARGET_USER_NOT_FOUND);
+        }
+        return resolved.trim();
     }
 
     private String resolveDisplayNameOrFallback(String tenantId, String userId, String providedName) {

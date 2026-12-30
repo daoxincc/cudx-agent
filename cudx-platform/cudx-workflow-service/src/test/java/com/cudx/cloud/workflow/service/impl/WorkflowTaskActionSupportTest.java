@@ -115,6 +115,20 @@ class WorkflowTaskActionSupportTest {
         lenient().when(taskMapper.update(any())).thenReturn(1);
         lenient().when(nodeExecutionMapper.update(any())).thenReturn(1);
         lenient().when(controlledActionMapper.update(any())).thenReturn(1);
+        lenient().when(participantResolver.resolveUserDisplayNames(any(), any())).thenAnswer(inv -> {
+            java.util.Collection<String> ids = inv.getArgument(1);
+            java.util.Map<String, String> resolved = new java.util.LinkedHashMap<>();
+            if (ids != null) {
+                for (String id : ids) {
+                    if ("u-expert".equals(id)) {
+                        resolved.put(id, "法务专家");
+                    } else if ("u-c".equals(id)) {
+                        resolved.put(id, "C");
+                    }
+                }
+            }
+            return resolved;
+        });
     }
 
     @Test
@@ -597,6 +611,30 @@ class WorkflowTaskActionSupportTest {
         org.junit.jupiter.api.Assertions.assertTrue(
                 sqlSet != null && sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"),
                 "output_data 更新必须指定 PgJsonbStringTypeHandler，实际 sqlSet=" + sqlSet);
+    }
+
+    @Test
+    @DisplayName("转办或加签指定不存在的接收人时，即使前端传入显示名称也拒绝派单并返回 400")
+    void transferAndAddSign_rejectsUnverifiedTargetUserEvenWithProvidedName() {
+        UserContext approver = user("u-1", "alice", false);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        when(taskMapper.selectOne(any())).thenReturn(task);
+
+        BusinessException transferEx = assertThrows(BusinessException.class,
+                () -> taskSupport.transferTask(approver, task.getId(),
+                        new TransferTaskRequest("u-ghost-999", "伪造用户", "请处理")));
+        assertEquals(400, transferEx.getCode());
+        assertEquals("workflow.task.target_user_not_found", transferEx.getMessageCode());
+
+        BusinessException addSignEx = assertThrows(BusinessException.class,
+                () -> taskSupport.addSignTask(approver, task.getId(),
+                        new AddSignTaskRequest(AddSignMode.BEFORE, "u-ghost-999", "伪造用户", "请先审")));
+        assertEquals(400, addSignEx.getCode());
+        assertEquals("workflow.task.target_user_not_found", addSignEx.getMessageCode());
+
+        assertEquals(WorkflowTaskStatus.PENDING.name(), task.getStatus());
+        verify(taskMapper, never()).insert(any(WfTaskEntity.class));
+        verify(taskMapper, never()).update(any());
     }
 
     private void stubApprovalEnvironment(
