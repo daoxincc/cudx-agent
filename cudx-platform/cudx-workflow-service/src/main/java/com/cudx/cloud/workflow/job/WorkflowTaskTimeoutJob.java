@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 工作流审批超时自动处理定时任务处理器。
@@ -44,6 +45,9 @@ import java.util.Set;
 @Slf4j
 @Component
 public class WorkflowTaskTimeoutJob {
+
+    private static final int BATCH_SIZE = 100;
+    private static final int MAX_PAGES_PER_RUN = 50;
 
     private final WfTaskMapper taskMapper;
     private final WfInstanceMapper instanceMapper;
@@ -88,86 +92,117 @@ public class WorkflowTaskTimeoutJob {
         int autoApproved = 0;
         int autoRejected = 0;
         int failed = 0;
+        int scannedOverdue = 0;
 
-        // 1. 独立催办扫描（remind_at <= now 且尚未到达硬截止时间 due_at）：仅推进 remind_at，绝不顺延 due_at
-        List<WfTaskEntity> remindTasks = taskMapper.selectPage(
-                new Page<>(1, 100, false),
-                new LambdaQueryWrapper<WfTaskEntity>()
-                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                        .isNotNull(WfTaskEntity::getRemindAt)
-                        .le(WfTaskEntity::getRemindAt, now)
-        ).getRecords();
-        for (WfTaskEntity task : remindTasks) {
-            if (task.getDueAt() != null && !now.isBefore(task.getDueAt())) {
-                continue;
+        // 1. 独立催办扫描（remind_at <= now 且尚未到达硬截止时间 due_at）：按主键 id 稳定游标分页，避免仅扫首页漏任务
+        UUID lastRemindId = null;
+        for (int page = 0; page < MAX_PAGES_PER_RUN; page++) {
+            LambdaQueryWrapper<WfTaskEntity> remindQuery = new LambdaQueryWrapper<WfTaskEntity>()
+                    .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                    .isNotNull(WfTaskEntity::getRemindAt)
+                    .le(WfTaskEntity::getRemindAt, now)
+                    .and(w -> w.isNull(WfTaskEntity::getDueAt).or().gt(WfTaskEntity::getDueAt, now))
+                    .orderByAsc(WfTaskEntity::getId);
+            if (lastRemindId != null) {
+                remindQuery.gt(WfTaskEntity::getId, lastRemindId);
             }
-            try {
-                sendRemindNotice(task);
-                taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
-                        .eq(WfTaskEntity::getId, task.getId())
-                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                        .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
-                reminded++;
-            } catch (Exception ex) {
-                failed++;
-                log.warn("Failed to remind workflow task {}: {}", task.getId(), ex.getMessage(), ex);
+            List<WfTaskEntity> remindTasks = taskMapper.selectPage(
+                    new Page<>(1, BATCH_SIZE, false), remindQuery).getRecords();
+            if (remindTasks == null || remindTasks.isEmpty()) {
+                break;
             }
+            for (WfTaskEntity task : remindTasks) {
+                if (task.getDueAt() != null && !now.isBefore(task.getDueAt())) {
+                    continue;
+                }
+                try {
+                    sendRemindNotice(task);
+                    taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                            .eq(WfTaskEntity::getId, task.getId())
+                            .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                            .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+                    reminded++;
+                } catch (Exception ex) {
+                    failed++;
+                    log.warn("Failed to remind workflow task {}: {}", task.getId(), ex.getMessage(), ex);
+                }
+            }
+            UUID nextCursor = remindTasks.get(remindTasks.size() - 1).getId();
+            if (remindTasks.size() < BATCH_SIZE || nextCursor == null || nextCursor.equals(lastRemindId)) {
+                break;
+            }
+            lastRemindId = nextCursor;
         }
 
-        // 2. 硬截止时间到期扫描（due_at <= now）
-        List<WfTaskEntity> overdueTasks = taskMapper.selectPage(
-                new Page<>(1, 100, false),
-                new LambdaQueryWrapper<WfTaskEntity>()
-                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                        .isNotNull(WfTaskEntity::getDueAt)
-                        .le(WfTaskEntity::getDueAt, now)
-        ).getRecords();
+        // 2. 硬截止时间到期扫描（due_at <= now）：按主键 id 稳定游标分页，防止未到提醒间隔的 REMIND 任务占满首页饿死后续任务
+        UUID lastOverdueId = null;
+        for (int page = 0; page < MAX_PAGES_PER_RUN; page++) {
+            LambdaQueryWrapper<WfTaskEntity> overdueQuery = new LambdaQueryWrapper<WfTaskEntity>()
+                    .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                    .isNotNull(WfTaskEntity::getDueAt)
+                    .le(WfTaskEntity::getDueAt, now)
+                    .orderByAsc(WfTaskEntity::getId);
+            if (lastOverdueId != null) {
+                overdueQuery.gt(WfTaskEntity::getId, lastOverdueId);
+            }
+            List<WfTaskEntity> overdueTasks = taskMapper.selectPage(
+                    new Page<>(1, BATCH_SIZE, false), overdueQuery).getRecords();
+            if (overdueTasks == null || overdueTasks.isEmpty()) {
+                break;
+            }
+            scannedOverdue += overdueTasks.size();
 
-        for (WfTaskEntity task : overdueTasks) {
-            try {
-                String action = resolveTimeoutAction(task);
-                boolean controlledActionTask = task.getActionId() != null;
-                if (controlledActionTask && "AUTO_APPROVE".equals(action)) {
-                    // 受控写动作任务强制关闭 AUTO_APPROVE，到期一律转入自动驳回失效
-                    action = "AUTO_REJECT";
-                }
-                if ("AUTO_APPROVE".equals(action)) {
-                    UserContext sysUser = buildSystemUser(task);
-                    if (taskActionSupport != null) {
-                        taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
-                    } else {
-                        runtimeService.handleTask(sysUser, task.getId(),
-                                new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
+            for (WfTaskEntity task : overdueTasks) {
+                try {
+                    String action = resolveTimeoutAction(task);
+                    boolean controlledActionTask = task.getActionId() != null;
+                    if (controlledActionTask && "AUTO_APPROVE".equals(action)) {
+                        // 受控写动作任务强制关闭 AUTO_APPROVE，到期一律转入自动驳回失效
+                        action = "AUTO_REJECT";
                     }
-                    autoApproved++;
-                } else if ("AUTO_REJECT".equals(action) || controlledActionTask) {
-                    if (taskActionSupport != null) {
-                        if (taskActionSupport.expireAndRejectTask(task.getId(), "审批超时，系统自动驳回失效")) {
-                            autoRejected++;
+                    if ("AUTO_APPROVE".equals(action)) {
+                        UserContext sysUser = buildSystemUser(task);
+                        if (taskActionSupport != null) {
+                            taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
+                        } else {
+                            runtimeService.handleTask(sysUser, task.getId(),
+                                    new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
+                        }
+                        autoApproved++;
+                    } else if ("AUTO_REJECT".equals(action) || controlledActionTask) {
+                        if (taskActionSupport != null) {
+                            if (taskActionSupport.expireAndRejectTask(task.getId(), "审批超时，系统自动驳回失效")) {
+                                autoRejected++;
+                            }
+                        } else {
+                            failed++;
+                            log.error("WorkflowTaskActionSupport unavailable to expire overdue task {}", task.getId());
                         }
                     } else {
-                        failed++;
-                        log.error("WorkflowTaskActionSupport unavailable to expire overdue task {}", task.getId());
+                        // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰
+                        if (task.getRemindAt() == null || !now.isBefore(task.getRemindAt())) {
+                            sendRemindNotice(task);
+                            taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                                    .eq(WfTaskEntity::getId, task.getId())
+                                    .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                                    .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+                            reminded++;
+                        }
                     }
-                } else {
-                    // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰
-                    if (task.getRemindAt() == null || !now.isBefore(task.getRemindAt())) {
-                        sendRemindNotice(task);
-                        taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
-                                .eq(WfTaskEntity::getId, task.getId())
-                                .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                                .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
-                        reminded++;
-                    }
+                } catch (Exception ex) {
+                    failed++;
+                    log.warn("Failed to process overdue workflow task {}: {}", task.getId(), ex.getMessage(), ex);
                 }
-            } catch (Exception ex) {
-                failed++;
-                log.warn("Failed to process overdue workflow task {}: {}", task.getId(), ex.getMessage(), ex);
             }
+            UUID nextCursor = overdueTasks.get(overdueTasks.size() - 1).getId();
+            if (overdueTasks.size() < BATCH_SIZE || nextCursor == null || nextCursor.equals(lastOverdueId)) {
+                break;
+            }
+            lastOverdueId = nextCursor;
         }
 
         String summary = String.format("扫描超时任务 %d 条：催办 %d，自动通过 %d，自动驳回 %d，失败 %d",
-                overdueTasks.size(), reminded, autoApproved, autoRejected, failed);
+                scannedOverdue, reminded, autoApproved, autoRejected, failed);
         return JobResult.success(summary);
     }
 

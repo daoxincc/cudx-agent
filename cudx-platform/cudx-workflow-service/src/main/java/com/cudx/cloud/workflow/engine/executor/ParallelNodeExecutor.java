@@ -8,7 +8,10 @@ import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -42,9 +45,16 @@ public class ParallelNodeExecutor implements NodeExecutor {
     private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final WfNodeExecutionMapper nodeExecutionMapper;
+    private final ObjectMapper objectMapper;
+
+    @Autowired
+    public ParallelNodeExecutor(WfNodeExecutionMapper nodeExecutionMapper, ObjectMapper objectMapper) {
+        this.nodeExecutionMapper = nodeExecutionMapper;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+    }
 
     public ParallelNodeExecutor(WfNodeExecutionMapper nodeExecutionMapper) {
-        this.nodeExecutionMapper = nodeExecutionMapper;
+        this(nodeExecutionMapper, new ObjectMapper());
     }
 
     @Override
@@ -113,28 +123,71 @@ public class ParallelNodeExecutor implements NodeExecutor {
             latestBySource.putIfAbsent(exec.getNodeId(), exec);
         }
 
-        Set<String> completedSourceIds = new LinkedHashSet<>();
-        for (String sourceId : requiredSources) {
-            WfNodeExecutionEntity latestSrc = latestBySource.get(sourceId);
+        int arrivedBranches = 0;
+        for (WorkflowGraph.WorkflowEdge edge : incomingEdges) {
+            WfNodeExecutionEntity latestSrc = latestBySource.get(edge.source());
             if (latestSrc == null || !STATUS_COMPLETED.equalsIgnoreCase(latestSrc.getStatus())) {
                 continue;
             }
             if (latestFork != null && !isNotBefore(latestSrc, latestFork)) {
                 continue;
             }
-            completedSourceIds.add(sourceId);
+            if (!isIncomingEdgeTraversed(context.graph(), edge, latestSrc)) {
+                continue;
+            }
+            arrivedBranches++;
         }
 
+        int requiredBranches = incomingEdges.size();
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("mode", MODE_JOIN);
         output.put("joinStrategy", STRATEGY_ALL);
-        output.put("arrivedBranches", completedSourceIds.size());
-        output.put("requiredBranches", requiredSources.size());
+        output.put("arrivedBranches", arrivedBranches);
+        output.put("requiredBranches", requiredBranches);
 
-        if (completedSourceIds.size() < requiredSources.size()) {
+        if (arrivedBranches < requiredBranches) {
             return NodeExecutionResult.waitJoin(output);
         }
         return NodeExecutionResult.continueWith(output);
+    }
+
+    /**
+     * 校验汇聚入边是否在本轮实际被命中走过。
+     * <p>若入边源节点为条件分支（CONDITION）且该边声明了 {@code sourceHandle}，必须核对源节点
+     * {@code outputData.matchedBranchId} 与当前边 {@code sourceHandle} 一致，防止条件走其他出口时被误计入汇聚。</p>
+     */
+    private boolean isIncomingEdgeTraversed(
+            WorkflowGraph graph,
+            WorkflowGraph.WorkflowEdge edge,
+            WfNodeExecutionEntity sourceExecution
+    ) {
+        if (edge == null || edge.source() == null) {
+            return false;
+        }
+        WorkflowGraph.WorkflowNode sourceNode = graph != null ? graph.findNode(edge.source()) : null;
+        if (sourceNode == null || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(sourceNode.type())) {
+            return true;
+        }
+        String expectedHandle = edge.sourceHandle();
+        if (expectedHandle == null || expectedHandle.isBlank()) {
+            return true;
+        }
+        String matchedBranchId = extractMatchedBranchId(sourceExecution.getOutputData());
+        return expectedHandle.equals(matchedBranchId);
+    }
+
+    private String extractMatchedBranchId(String outputDataJson) {
+        if (outputDataJson == null || outputDataJson.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> outputMap = objectMapper.readValue(
+                    outputDataJson, new TypeReference<Map<String, Object>>() {});
+            Object matched = outputMap != null ? outputMap.get("matchedBranchId") : null;
+            return matched != null ? String.valueOf(matched).trim() : null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     /**

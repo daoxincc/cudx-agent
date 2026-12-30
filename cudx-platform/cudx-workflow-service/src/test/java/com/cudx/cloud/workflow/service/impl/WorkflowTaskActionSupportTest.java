@@ -513,6 +513,82 @@ class WorkflowTaskActionSupportTest {
         verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
     }
 
+    @Test
+    @DisplayName("或签（ANY）前加签：B 先同意不会错误唤醒 A，C 同意才唤醒 A 且不提前推进")
+    void anyMode_beforeAddSign_isolatesParallelChains() {
+        UserContext userA = user("u-a", "A", false);
+        UserContext userB = user("u-b", "B", false);
+        WfTaskEntity taskA = buildTask("u-a", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity taskB = buildTask("u-b", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 2);
+        taskB.setInstanceId(taskA.getInstanceId());
+        taskB.setNodeExecutionId(taskA.getNodeExecutionId());
+
+        WfNodeExecutionEntity nodeExec = new WfNodeExecutionEntity();
+        nodeExec.setId(taskA.getNodeExecutionId());
+        nodeExec.setOutputData("{}");
+        when(nodeExecutionMapper.selectById(taskA.getNodeExecutionId())).thenReturn(nodeExec);
+        when(taskMapper.selectOne(any())).thenReturn(taskA);
+
+        // A 前加签给 C：记录 C -> A 唤醒链
+        taskSupport.addSignTask(userA, taskA.getId(), new AddSignTaskRequest(AddSignMode.BEFORE, "u-c", "C", "请先审"));
+        ArgumentCaptor<WfTaskEntity> insertedCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
+        verify(taskMapper).insert(insertedCaptor.capture());
+        WfTaskEntity taskC = insertedCaptor.getValue();
+        assertEquals(WorkflowTaskStatus.WAITING_TURN.name(), taskA.getStatus());
+
+        // 场景 1：C 先同意 -> 精准唤醒 A（变为 PENDING），节点不提前推进
+        WfInstanceEntity instance = buildWaitingInstance(taskA.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of());
+        stubApprovalEnvironment(taskC, instance, graph, List.of(taskC, taskA, taskB));
+        taskSupport.handleTask(user("u-c", "C", false), taskC.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "C同意", Map.of()));
+        assertEquals(WorkflowTaskStatus.PENDING.name(), taskA.getStatus());
+        verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
+
+        // 场景 2：复原为 C=PENDING, A=WAITING_TURN, B=PENDING，B 先同意 -> 直接完成或签并取消 A 与 C，绝不唤醒 A
+        taskC.setStatus(WorkflowTaskStatus.PENDING.name());
+        taskA.setStatus(WorkflowTaskStatus.WAITING_TURN.name());
+        stubApprovalEnvironment(taskB, instance, graph, List.of(taskC, taskA, taskB));
+        taskSupport.handleTask(userB, taskB.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "B直接同意", Map.of()));
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), taskB.getStatus());
+        assertEquals(WorkflowTaskStatus.CANCELLED.name(), taskA.getStatus());
+        assertEquals(WorkflowTaskStatus.CANCELLED.name(), taskC.getStatus());
+        verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
+    }
+
+    @Test
+    @DisplayName("会签（ALL）前加签：B 先同意不得跨链唤醒 A，只有前加签人 C 同意才唤醒 A")
+    void allMode_beforeAddSign_bApproveDoesNotWakeUpA() {
+        UserContext userA = user("u-a", "A", false);
+        UserContext userB = user("u-b", "B", false);
+        WfTaskEntity taskA = buildTask("u-a", ApprovalMode.ALL, WorkflowTaskStatus.PENDING, 1);
+        WfTaskEntity taskB = buildTask("u-b", ApprovalMode.ALL, WorkflowTaskStatus.PENDING, 2);
+        taskB.setInstanceId(taskA.getInstanceId());
+        taskB.setNodeExecutionId(taskA.getNodeExecutionId());
+
+        WfNodeExecutionEntity nodeExec = new WfNodeExecutionEntity();
+        nodeExec.setId(taskA.getNodeExecutionId());
+        nodeExec.setOutputData("{}");
+        when(nodeExecutionMapper.selectById(taskA.getNodeExecutionId())).thenReturn(nodeExec);
+        when(taskMapper.selectOne(any())).thenReturn(taskA);
+
+        taskSupport.addSignTask(userA, taskA.getId(), new AddSignTaskRequest(AddSignMode.BEFORE, "u-c", "C", "会签前加签"));
+        ArgumentCaptor<WfTaskEntity> insertedCaptor = ArgumentCaptor.forClass(WfTaskEntity.class);
+        verify(taskMapper).insert(insertedCaptor.capture());
+        WfTaskEntity taskC = insertedCaptor.getValue();
+
+        WfInstanceEntity instance = buildWaitingInstance(taskA.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("passRatio", 100));
+        stubApprovalEnvironment(taskB, instance, graph, List.of(taskC, taskA, taskB));
+
+        // B 先同意：A 必须保持 WAITING_TURN，绝不能被跨链唤醒
+        taskSupport.handleTask(userB, taskB.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "B同意", Map.of()));
+        assertEquals(WorkflowTaskStatus.WAITING_TURN.name(), taskA.getStatus());
+        verify(workflowEngine, never()).resumeAfterNode(any(), any(), any());
+    }
+
     private void stubApprovalEnvironment(
             WfTaskEntity task,
             WfInstanceEntity instance,

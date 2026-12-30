@@ -187,6 +187,54 @@ class WorkflowTaskTimeoutJobTest {
         verify(noticeSender, never()).send(any());
     }
 
+    @Test
+    void handleTimeoutTasks_paginatesBeyondFirstPageWhenRemindTasksFillFirstPage() {
+        List<WfTaskEntity> firstPageRemindTasks = new java.util.ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            WfTaskEntity t = overdueTask("node_remind");
+            t.setRemindAt(OffsetDateTime.now().plusHours(12));
+            firstPageRemindTasks.add(t);
+        }
+        WfTaskEntity secondPageApproveTask = overdueTask("node_approve");
+        WfTaskEntity secondPageRejectTask = overdueTask("node_reject");
+
+        Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
+        emptyRemindPage.setRecords(List.of());
+        Page<WfTaskEntity> overduePage1 = new Page<>(1, 100);
+        overduePage1.setRecords(firstPageRemindTasks);
+        Page<WfTaskEntity> overduePage2 = new Page<>(1, 100);
+        overduePage2.setRecords(List.of(secondPageApproveTask, secondPageRejectTask));
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class)))
+                .thenReturn(emptyRemindPage, overduePage1, overduePage2);
+
+        UUID defId = UUID.randomUUID();
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        when(instanceMapper.selectById(any())).thenReturn(inst);
+
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(version);
+        when(workflowEngine.parseGraph("{}")).thenReturn(new WorkflowGraph(List.of(
+                new WorkflowGraph.WorkflowNode("node_remind", "APPROVAL", "催办节点", Map.of(), Map.of("timeoutAction", "REMIND")),
+                new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "自动通过节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE")),
+                new WorkflowGraph.WorkflowNode("node_reject", "APPROVAL", "自动驳回节点", Map.of(), Map.of("timeoutAction", "AUTO_REJECT"))
+        ), List.of()));
+        when(taskActionSupport.expireAndRejectTask(any(), anyString())).thenReturn(true);
+
+        JobContext ctx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-3");
+        JobResult res = job.handleTimeoutTasks(ctx);
+
+        assertTrue(res.ok());
+        assertTrue(res.message().contains("扫描超时任务 102 条"));
+        assertTrue(res.message().contains("自动通过 1"));
+        assertTrue(res.message().contains("自动驳回 1"));
+        verify(taskActionSupport).autoApproveOverdueTask(any(), eq(secondPageApproveTask.getId()), anyString());
+        verify(taskActionSupport).expireAndRejectTask(eq(secondPageRejectTask.getId()), anyString());
+    }
+
     private WfTaskEntity overdueTask(String nodeId) {
         WfTaskEntity task = new WfTaskEntity();
         task.setId(UUID.randomUUID());

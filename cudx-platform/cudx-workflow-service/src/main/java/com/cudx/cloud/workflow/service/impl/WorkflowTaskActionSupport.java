@@ -70,6 +70,8 @@ import java.util.UUID;
 @Component
 public class WorkflowTaskActionSupport {
 
+    private static final String ADD_SIGN_LINKS_KEY = "addSignLinks";
+
     private final WfDefinitionVersionMapper versionMapper;
     private final WfInstanceMapper instanceMapper;
     private final WfNodeExecutionMapper nodeExecutionMapper;
@@ -281,37 +283,37 @@ public class WorkflowTaskActionSupport {
 
         ApprovalMode mode = parseApprovalMode(task.getApprovalMode());
         boolean nodeCompleted = false;
-        // 优先检查是否存在由“前加签 / 后加签”产生的待唤醒任务（按 sequenceOrder 升序，同序号按创建时间兜底）
-        WfTaskEntity nextWaitingTurn = siblingTasks.stream()
-                .filter(t -> WorkflowTaskStatus.WAITING_TURN.name().equals(t.getStatus()))
-                .min(Comparator.comparingInt((WfTaskEntity t) -> t.getSequenceOrder() != null ? t.getSequenceOrder() : Integer.MAX_VALUE)
-                        .thenComparing(WfTaskEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
-                .orElse(null);
 
         if (mode == ApprovalMode.SEQUENTIAL) {
+            WfTaskEntity nextWaitingTurn = findNextSequentialWaitingTurn(siblingTasks);
             if (nextWaitingTurn != null) {
                 activateNextTurnTask(nextWaitingTurn, instance);
             } else {
                 nodeCompleted = true;
             }
-        } else if (nextWaitingTurn != null) {
-            activateNextTurnTask(nextWaitingTurn, instance);
-        } else if (mode == ApprovalMode.ANY) {
-            cancelRemainingTasks(siblingTasks, task.getId(), now);
-            nodeCompleted = true;
-        } else if (mode == ApprovalMode.ALL) {
-            int passRatio = resolvePassRatio(graph, task.getNodeId());
-            List<WfTaskEntity> validTasks = siblingTasks.stream()
-                    .filter(t -> !WorkflowTaskStatus.TRANSFERRED.name().equals(t.getStatus())
-                            && !WorkflowTaskStatus.CANCELLED.name().equals(t.getStatus()))
-                    .toList();
-            long approvedCount = validTasks.stream()
-                    .filter(t -> WorkflowTaskStatus.APPROVED.name().equals(t.getStatus()))
-                    .count();
-            int totalCount = Math.max(1, validTasks.size());
-            if (approvedCount * 100 >= (long) totalCount * passRatio) {
+        } else {
+            // 非依次审批（ANY / ALL）模式下，仅唤醒明确挂接在当前任务加签链上的直接后继，
+            // 严禁另一条并行分支（如或签/会签中的审批人 B）跨链唤醒 A 的前/后加签待办
+            WfTaskEntity linkedWaitingTurn = findLinkedWaitingTurnTask(task, siblingTasks);
+            if (linkedWaitingTurn != null) {
+                activateNextTurnTask(linkedWaitingTurn, instance);
+            } else if (mode == ApprovalMode.ANY) {
                 cancelRemainingTasks(siblingTasks, task.getId(), now);
                 nodeCompleted = true;
+            } else if (mode == ApprovalMode.ALL) {
+                int passRatio = resolvePassRatio(graph, task.getNodeId());
+                List<WfTaskEntity> validTasks = siblingTasks.stream()
+                        .filter(t -> !WorkflowTaskStatus.TRANSFERRED.name().equals(t.getStatus())
+                                && !WorkflowTaskStatus.CANCELLED.name().equals(t.getStatus()))
+                        .toList();
+                long approvedCount = validTasks.stream()
+                        .filter(t -> WorkflowTaskStatus.APPROVED.name().equals(t.getStatus()))
+                        .count();
+                int totalCount = Math.max(1, validTasks.size());
+                if (approvedCount * 100 >= (long) totalCount * passRatio) {
+                    cancelRemainingTasks(siblingTasks, task.getId(), now);
+                    nodeCompleted = true;
+                }
             }
         }
 
@@ -395,6 +397,7 @@ public class WorkflowTaskActionSupport {
         WfTaskEntity newTask = cloneTaskForAssignee(new TaskCloneSpec(
                 task, targetId, targetName, task.getSequenceOrder(), WorkflowTaskStatus.PENDING.name(), now));
         taskMapper.insert(newTask);
+        migrateAddSignLinkOnTransfer(task.getNodeExecutionId(), task.getId(), newTask.getId());
         notifyAssignee(newTask,
                 "您收到一条转办审批任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，转办人：" + user.username());
     }
@@ -447,6 +450,7 @@ public class WorkflowTaskActionSupport {
             WfTaskEntity beforeTask = cloneTaskForAssignee(new TaskCloneSpec(
                     task, targetId, targetName, baseOrder, WorkflowTaskStatus.PENDING.name(), now));
             taskMapper.insert(beforeTask);
+            recordAddSignLink(task.getNodeExecutionId(), beforeTask.getId(), task.getId());
             notifyAssignee(beforeTask,
                     "您收到一条前加签任务【" + task.getFlowName() + " - " + task.getNodeName() + "】，加签人：" + user.username());
         } else {
@@ -457,6 +461,7 @@ public class WorkflowTaskActionSupport {
                     task, targetId, targetName, nextOrder, WorkflowTaskStatus.WAITING_TURN.name(), now));
             afterTask.setComment("由 " + user.username() + " 后加签" + (comment.isBlank() ? "" : "：" + comment));
             taskMapper.insert(afterTask);
+            recordAddSignLink(task.getNodeExecutionId(), task.getId(), afterTask.getId());
         }
     }
 
@@ -851,6 +856,148 @@ public class WorkflowTaskActionSupport {
         nextTurn.setStatus(WorkflowTaskStatus.PENDING.name());
         taskMapper.updateById(nextTurn);
         notifyAssignee(nextTurn, "轮到您审批流程【" + instance.getFlowName() + " - " + nextTurn.getNodeName() + "】");
+    }
+
+    /**
+     * 按依次审批（SEQUENTIAL）顺序查找下一位待唤醒任务。
+     */
+    private WfTaskEntity findNextSequentialWaitingTurn(List<WfTaskEntity> siblingTasks) {
+        return siblingTasks.stream()
+                .filter(t -> WorkflowTaskStatus.WAITING_TURN.name().equals(t.getStatus()))
+                .min(Comparator.comparingInt((WfTaskEntity t) -> t.getSequenceOrder() != null ? t.getSequenceOrder() : Integer.MAX_VALUE)
+                        .thenComparing(WfTaskEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .orElse(null);
+    }
+
+    /**
+     * 查找当前任务在加签链中的直接后继 WAITING_TURN 任务。
+     * <p>若节点执行记录中维护了 {@code addSignLinks}，则严格按前驱任务 ID 精确匹配直接后继，
+     * 防止或签/会签中其他并行审批人提前唤醒无关审批链的挂起任务。</p>
+     */
+    private WfTaskEntity findLinkedWaitingTurnTask(WfTaskEntity currentTask, List<WfTaskEntity> siblingTasks) {
+        if (currentTask == null || currentTask.getId() == null) {
+            return null;
+        }
+        Map<String, String> links = loadAddSignLinks(currentTask.getNodeExecutionId());
+        if (!links.isEmpty()) {
+            String nextTaskId = links.get(currentTask.getId().toString());
+            if (nextTaskId == null || nextTaskId.isBlank()) {
+                return null;
+            }
+            return siblingTasks.stream()
+                    .filter(t -> t.getId() != null && nextTaskId.equals(t.getId().toString()))
+                    .filter(t -> WorkflowTaskStatus.WAITING_TURN.name().equals(t.getStatus()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        // 兼容升级前未写入 addSignLinks 的历史单链数据：仅当不存在其他并行 PENDING 任务时才允许兜底唤醒
+        boolean hasOtherPending = siblingTasks.stream()
+                .anyMatch(t -> !currentTask.getId().equals(t.getId())
+                        && WorkflowTaskStatus.PENDING.name().equals(t.getStatus()));
+        if (hasOtherPending) {
+            return null;
+        }
+        return findNextSequentialWaitingTurn(siblingTasks);
+    }
+
+    /**
+     * 在节点执行记录 {@code outputData.addSignLinks} 中登记 {@code predecessorId -> successorId} 的加签唤醒链。
+     */
+    private void recordAddSignLink(UUID nodeExecutionId, UUID predecessorId, UUID successorId) {
+        if (nodeExecutionId == null || predecessorId == null || successorId == null) {
+            return;
+        }
+        WfNodeExecutionEntity execution = nodeExecutionMapper.selectById(nodeExecutionId);
+        if (execution == null) {
+            return;
+        }
+        Map<String, Object> outputMap = readJsonMap(execution.getOutputData());
+        Map<String, String> links = extractAddSignLinks(outputMap);
+        String predKey = predecessorId.toString();
+        String succKey = successorId.toString();
+        String existingNext = links.get(predKey);
+        if (existingNext != null && !existingNext.isBlank() && !existingNext.equals(succKey)) {
+            links.put(succKey, existingNext);
+        }
+        links.put(predKey, succKey);
+        outputMap.put(ADD_SIGN_LINKS_KEY, links);
+        String serialized = writeJsonSafe(outputMap);
+        execution.setOutputData(serialized);
+        nodeExecutionMapper.update(
+                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
+                        .set(WfNodeExecutionEntity::getOutputData, serialized)
+        );
+    }
+
+    /**
+     * 任务转办时同步迁移 {@code addSignLinks} 中的前驱/后继任务 ID，确保转办后依然能精准唤醒后续加签人。
+     */
+    private void migrateAddSignLinkOnTransfer(UUID nodeExecutionId, UUID oldTaskId, UUID newTaskId) {
+        if (nodeExecutionId == null || oldTaskId == null || newTaskId == null) {
+            return;
+        }
+        WfNodeExecutionEntity execution = nodeExecutionMapper.selectById(nodeExecutionId);
+        if (execution == null) {
+            return;
+        }
+        Map<String, Object> outputMap = readJsonMap(execution.getOutputData());
+        Map<String, String> links = extractAddSignLinks(outputMap);
+        if (links.isEmpty()) {
+            return;
+        }
+        String oldKey = oldTaskId.toString();
+        String newKey = newTaskId.toString();
+        boolean changed = false;
+        if (links.containsKey(oldKey)) {
+            String target = links.remove(oldKey);
+            links.put(newKey, target);
+            changed = true;
+        }
+        for (Map.Entry<String, String> entry : links.entrySet()) {
+            if (oldKey.equals(entry.getValue())) {
+                entry.setValue(newKey);
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return;
+        }
+        outputMap.put(ADD_SIGN_LINKS_KEY, links);
+        String serialized = writeJsonSafe(outputMap);
+        execution.setOutputData(serialized);
+        nodeExecutionMapper.update(
+                new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getId, nodeExecutionId)
+                        .set(WfNodeExecutionEntity::getOutputData, serialized)
+        );
+    }
+
+    private Map<String, String> loadAddSignLinks(UUID nodeExecutionId) {
+        if (nodeExecutionId == null) {
+            return Map.of();
+        }
+        WfNodeExecutionEntity execution = nodeExecutionMapper.selectById(nodeExecutionId);
+        if (execution == null) {
+            return Map.of();
+        }
+        return extractAddSignLinks(readJsonMap(execution.getOutputData()));
+    }
+
+    private Map<String, String> extractAddSignLinks(Map<String, Object> outputMap) {
+        Map<String, String> links = new LinkedHashMap<>();
+        if (outputMap == null) {
+            return links;
+        }
+        Object raw = outputMap.get(ADD_SIGN_LINKS_KEY);
+        if (raw instanceof Map<?, ?> rawMap) {
+            for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    links.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+                }
+            }
+        }
+        return links;
     }
 
     private int resolvePassRatio(WorkflowGraph graph, String nodeId) {

@@ -262,6 +262,69 @@ class ParallelNodeExecutorTest {
         assertEquals(2, res.output().get("requiredBranches"));
     }
 
+    @Test
+    @DisplayName("条件分支未命中通往 JOIN(ALL) 的出口时，不得将其 COMPLETED 记录误计为已到达")
+    void joinAll_ignoresConditionBranchWhenOtherBranchMatched() {
+        WorkflowGraph condJoinGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", WorkflowNodeType.PARALLEL.name(), "分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", WorkflowNodeType.APPROVAL.name(), "分支A",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", WorkflowNodeType.CONDITION.name(), "条件判断",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("other_node", WorkflowNodeType.END.name(), "旁路结束",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_1", WorkflowNodeType.PARALLEL.name(), "汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "branch_a", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_1", "join_1", "branch_yes", "走汇聚"),
+                        new WorkflowGraph.WorkflowEdge("e6", "cond_1", "other_node", "branch_no", "走旁路")
+                )
+        );
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(1);
+
+        // 条件节点走了 branch_no（未走入 join_1），尽管其状态为 COMPLETED，但不得计入汇聚
+        WfNodeExecutionEntity condMissed = exec(instance.getId(), "cond_1", "COMPLETED", t0.plusSeconds(20));
+        condMissed.setOutputData("{\"matchedBranchId\":\"branch_no\"}");
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(30)),
+                condMissed,
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        ));
+
+        WfNodeExecutionEntity current = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(31));
+        NodeExecutionResult missedRes = executor.execute(new NodeExecutionContext(
+                instance, condJoinGraph, condJoinGraph.findNode("join_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.WAIT_JOIN, missedRes.action());
+        assertEquals(1, missedRes.output().get("arrivedBranches"));
+        assertEquals(2, missedRes.output().get("requiredBranches"));
+
+        // 条件节点真正命中 branch_yes 时，才计入 2/2 并放行
+        WfNodeExecutionEntity condHit = exec(instance.getId(), "cond_1", "COMPLETED", t0.plusSeconds(20));
+        condHit.setOutputData("{\"matchedBranchId\":\"branch_yes\"}");
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(30)),
+                condHit,
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        ));
+
+        NodeExecutionResult hitRes = executor.execute(new NodeExecutionContext(
+                instance, condJoinGraph, condJoinGraph.findNode("join_1"), current, new LinkedHashMap<>()));
+
+        assertEquals(NodeExecutionResult.Action.CONTINUE, hitRes.action());
+        assertEquals(2, hitRes.output().get("arrivedBranches"));
+        assertEquals(2, hitRes.output().get("requiredBranches"));
+    }
+
     private WorkflowGraph forkJoinGraph(String joinStrategy) {
         return new WorkflowGraph(
                 List.of(
