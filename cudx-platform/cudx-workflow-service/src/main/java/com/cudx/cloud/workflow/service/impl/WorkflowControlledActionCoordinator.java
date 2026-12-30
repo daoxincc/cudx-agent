@@ -619,18 +619,43 @@ public class WorkflowControlledActionCoordinator {
 
     /**
      * 针对“外部写入已确认生效，但本地回写重试耗尽（WRITEBACK_FAILED）”的受控动作，
-     * 不重发外部写入请求，仅重置本地回写 Outbox 与节点/实例挂起态并立即补做本地回写与流程续跑。
+     * 不重发外部写入请求，采用两阶段独立事务：
+     * <ol>
+     *   <li><b>独立事务 1</b>：重置动作回写状态与 Outbox 为 PENDING，恢复节点/实例挂起态，并识别先前失败时被连带取消的未完成并行兄弟分支；</li>
+     *   <li><b>独立事务 2</b>：在新事务中执行防重本地回写与流程续跑（若本地回写再次异常，该事务完整回滚，绝不提前提交防重账本），
+     *       回写成功后若存在未完成并行兄弟分支，则重新调度兄弟分支以保证 JOIN(ALL) 正常收齐。</li>
+     * </ol>
      *
      * @param actionId 受控动作 ID
      * @param operator 操作人标识
      * @return 恢复后的受控动作实体
      */
-    @Transactional(rollbackFor = Exception.class)
     public WfControlledActionEntity retryFailedWriteback(UUID actionId, String operator) {
         if (actionId == null) {
             // 受控动作 ID 不能为空
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_ID_REQUIRED);
         }
+
+        // 阶段 1：独立事务重置 Outbox、恢复失败节点/实例挂起态，并重新调度因本次失败被连带取消的未完成并行兄弟分支
+        WritebackRetryPlan plan = runInNewTx(() -> prepareWritebackRetryInTx(actionId, operator));
+
+        // 阶段 2：在全新独立事务中执行本次防重本地回写与续跑；若业务回写再次抛异常，独立事务完整回滚（含防重账本），
+        // 绝不污染阶段 1 已提交的恢复态，交由定时巡检继续重试
+        try {
+            runInNewTx(() -> {
+                processOutboxEvent(plan.outboxId());
+                return null;
+            });
+        } catch (Exception ex) {
+            log.warn("Immediate writeback retry failed for action {} (rolled back cleanly), will be retried by recovery job: {}",
+                    actionId, ex.getMessage());
+        }
+        return actionMapper.selectById(actionId);
+    }
+
+    private record WritebackRetryPlan(UUID outboxId, UUID instanceId) {}
+
+    private WritebackRetryPlan prepareWritebackRetryInTx(UUID actionId, String operator) {
         WfControlledActionEntity pre = actionMapper.selectById(actionId);
         if (pre == null) {
             // 受控动作记录不存在
@@ -664,10 +689,15 @@ public class WorkflowControlledActionCoordinator {
                         "人工触发本地回写恢复（操作人：" + safeStr(operator) + "）")
                 .set(WfControlledActionEntity::getUpdatedAt, now));
 
-        // 2. 恢复节点执行记录与流程实例至 WAITING_ACTION（仅恢复因回写失败而收敛为 FAILED 的记录）
+        // 2. 恢复节点执行记录与流程实例至 WAITING_ACTION，并识别因本次失败被连带取消的未完成并行兄弟节点
+        List<String> cancelledSiblings = List.of();
         if (nodeExecutionMapper != null && action.getNodeExecutionId() != null) {
             WfNodeExecutionEntity nodeExec = nodeExecutionMapper.selectById(action.getNodeExecutionId());
             if (nodeExec != null && "FAILED".equals(nodeExec.getStatus())) {
+                if (action.getInstanceId() != null) {
+                    cancelledSiblings = findCancelledParallelSiblingNodeIds(
+                            action.getInstanceId(), nodeExec.getNodeId(), nodeExec.getFinishedAt());
+                }
                 nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getId, nodeExec.getId())
                         .eq(WfNodeExecutionEntity::getStatus, "FAILED")
@@ -683,12 +713,18 @@ public class WorkflowControlledActionCoordinator {
                         instance.setFinishedAt(null);
                         instance.setUpdatedAt(now);
                         instanceMapper.updateById(instance);
+                        if (!cancelledSiblings.isEmpty()) {
+                            WorkflowGraph graph = loadInstanceGraph(instance);
+                            if (graph != null) {
+                                workflowEngine.resumeCancelledSiblingNodes(instance, graph, cancelledSiblings);
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 3. 重新激活失败的 Outbox 事件（若不存在则补建一条），并立即尝试投递执行一次本地回写与流程续跑
+        // 3. 重新激活失败的 Outbox 事件（若不存在则补建一条）
         List<WfOutboxEventEntity> existingOutboxes = outboxMapper.selectPage(
                 new Page<>(1, 1, false),
                 new LambdaQueryWrapper<WfOutboxEventEntity>()
@@ -730,14 +766,67 @@ public class WorkflowControlledActionCoordinator {
             newEvent.setUpdatedAt(now);
             outboxMapper.insert(newEvent);
         }
+        return new WritebackRetryPlan(outboxId, action.getInstanceId());
+    }
 
-        try {
-            processOutboxEvent(outboxId);
-        } catch (Exception ex) {
-            log.warn("Immediate writeback retry failed for action {}, will be retried by recovery job: {}",
-                    actionId, ex.getMessage());
+    /**
+     * 找出在本次失败收敛时被连带取消的未完成并行兄弟分支节点（排除当前动作节点与 PARALLEL 网关节点），
+     * 供补回写恢复阶段重新派发待办或续跑，防止 JOIN(ALL) 永久缺分支。
+     */
+    private List<String> findCancelledParallelSiblingNodeIds(
+            UUID instanceId,
+            String actionNodeId,
+            OffsetDateTime failedAt
+    ) {
+        if (nodeExecutionMapper == null || instanceId == null) {
+            return List.of();
         }
-        return actionMapper.selectById(actionId);
+        List<WfNodeExecutionEntity> execs = nodeExecutionMapper.selectList(
+                new LambdaQueryWrapper<WfNodeExecutionEntity>()
+                        .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
+                        .orderByDesc(WfNodeExecutionEntity::getStartedAt)
+        );
+        if (execs == null || execs.isEmpty()) {
+            return List.of();
+        }
+        java.util.LinkedHashSet<String> siblings = new java.util.LinkedHashSet<>();
+        java.util.Set<String> seenNodeIds = new java.util.HashSet<>();
+        for (WfNodeExecutionEntity exec : execs) {
+            if (exec == null || exec.getNodeId() == null || exec.getNodeId().equals(actionNodeId)) {
+                continue;
+            }
+            if (!seenNodeIds.add(exec.getNodeId())) {
+                continue;
+            }
+            if (!"CANCELLED".equalsIgnoreCase(exec.getStatus())) {
+                continue;
+            }
+            if ("PARALLEL".equalsIgnoreCase(exec.getNodeType())) {
+                continue;
+            }
+            // 若已知失败时刻，仅恢复在失败前后 5 秒窗口内被本次失败收敛连带取消的节点，避免误捞历史轮次取消记录
+            if (failedAt != null && exec.getFinishedAt() != null
+                    && Math.abs(java.time.Duration.between(failedAt, exec.getFinishedAt()).getSeconds()) > 5L) {
+                continue;
+            }
+            siblings.add(exec.getNodeId());
+        }
+        return List.copyOf(siblings);
+    }
+
+    private WorkflowGraph loadInstanceGraph(WfInstanceEntity instance) {
+        if (instance == null || instance.getDefinitionId() == null || instance.getVersion() == null) {
+            return null;
+        }
+        WfDefinitionVersionEntity version = versionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, instance.getDefinitionId())
+                        .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion())
+        );
+        if (version == null || version.getGraphJson() == null) {
+            return null;
+        }
+        return workflowEngine.parseGraph(version.getGraphJson());
     }
 
     private ControlledActionStatus applyExternalOutcomeLocked(

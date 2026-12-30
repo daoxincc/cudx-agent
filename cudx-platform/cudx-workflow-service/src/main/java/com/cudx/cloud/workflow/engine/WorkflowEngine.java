@@ -547,6 +547,46 @@ public class WorkflowEngine {
     }
 
     /**
+     * 在受控动作本地回写恢复成功后，重新调度因先前失败收敛而被取消的未完成并行兄弟分支节点，
+     * 避免并行汇聚节点（JOIN ALL）因兄弟分支待办已取消而再次死锁失败。
+     *
+     * @param instance       已加行锁的流程实例
+     * @param graph          实例启动时绑定的流程版本 DAG 图
+     * @param siblingNodeIds 待重新调度的未完成并行兄弟节点 ID 列表
+     */
+    public void resumeCancelledSiblingNodes(
+            WfInstanceEntity instance,
+            WorkflowGraph graph,
+            List<String> siblingNodeIds
+    ) {
+        if (instance == null || graph == null || siblingNodeIds == null || siblingNodeIds.isEmpty()) {
+            return;
+        }
+        String currentStatus = instance.getStatus();
+        if (WorkflowInstanceStatus.COMPLETED.name().equals(currentStatus)
+                || WorkflowInstanceStatus.REJECTED.name().equals(currentStatus)
+                || WorkflowInstanceStatus.CANCELLED.name().equals(currentStatus)) {
+            return;
+        }
+        Set<String> waitingNodes = readCurrentNodeIds(instance.getCurrentNodeIds());
+        Deque<String> queue = new ArrayDeque<>();
+        for (String nodeId : siblingNodeIds) {
+            if (nodeId != null && !nodeId.isBlank() && !waitingNodes.contains(nodeId)) {
+                queue.add(nodeId);
+            }
+        }
+        if (queue.isEmpty()) {
+            return;
+        }
+        instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
+        instance.setErrorMessage(null);
+        instance.setFinishedAt(null);
+        instance.setUpdatedAt(OffsetDateTime.now());
+        instanceMapper.updateById(instance);
+        advance(instance, graph, queue, waitingNodes);
+    }
+
+    /**
      * 受控动作回写续跑载荷。
      *
      * @param succeeded 是否确认生效且本地回写成功
