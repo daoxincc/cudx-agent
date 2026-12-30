@@ -611,6 +611,27 @@ class WorkflowDefinitionServiceImplTest {
         when(workflowEngine.parseGraph(any())).thenReturn(unconfiguredCondIndirectFanInGraph);
         BusinessException indirectEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
         assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", indirectEx.getMessageCode());
+
+        // 5. 两条并行分支直连同一个 END 节点（无显式 JOIN）：禁止发布，避免重复触发完成监听器
+        WorkflowGraph concurrentEndFanInGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("appr_a", "APPROVAL", "审批A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_b", "APPROVAL", "审批B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "appr_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "appr_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "appr_a", "end_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "appr_b", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(concurrentEndFanInGraph);
+        BusinessException endFanInEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", endFanInEx.getMessageCode());
     }
 
     private UserContext sampleUser() {

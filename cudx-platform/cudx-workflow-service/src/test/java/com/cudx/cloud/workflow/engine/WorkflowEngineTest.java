@@ -863,6 +863,52 @@ class WorkflowEngineTest {
         assertTrue(instance.getVariables().contains("joinStrategy"));
     }
 
+    @Test
+    @DisplayName("存量并行分支直连同一 END：仍有其他并行分支等待时不提前触发 END 监听器，最后一条分支到达仅触发一次")
+    void resumeAfterNode_parallelBranchesToSameEndDispatchesEndListenerOnlyOnce() {
+        WorkflowEngine endEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> NodeExecutionResult.continueWith(Map.of("mode", "FORK"))),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> NodeExecutionResult.waitHuman(Map.of())),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("fork-1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        node("appr-a", WorkflowNodeType.APPROVAL, "审批A"),
+                        node("appr-b", WorkflowNodeType.APPROVAL, "审批B"),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "fork-1", null),
+                        edge("e2", "fork-1", "appr-a", null),
+                        edge("e3", "fork-1", "appr-b", null),
+                        edge("e4", "appr-a", "end", null),
+                        edge("e5", "appr-b", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds("[\"appr-a\",\"appr-b\"]");
+
+        // 第一条分支 appr-a 审批通过到达 end，此时 appr-b 仍在等待 -> 不得提前触发 END 节点与 NODE_COMPLETE 监听器
+        endEngine.resumeAfterNode(instance, graph, "appr-a");
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
+        verify(listenerDispatcher, never()).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "end".equals(ctx.node().id())));
+
+        // 第二条分支 appr-b 审批通过到达 end，无其他等待分支 -> 触发一次 END 节点与 NODE_COMPLETE 监听器并完结
+        endEngine.resumeAfterNode(instance, graph, "appr-b");
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
+        verify(listenerDispatcher, org.mockito.Mockito.times(1)).dispatch(org.mockito.ArgumentMatchers.argThat(
+                ctx -> ctx != null && "end".equals(ctx.node().id())
+                        && ctx.eventType() == com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType.NODE_COMPLETE));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

@@ -113,7 +113,7 @@ public final class WorkflowGraphValidator {
             if (node == null || node.id() == null || !reachable.contains(node.id())) {
                 continue;
             }
-            if (WorkflowNodeType.END.name().equalsIgnoreCase(node.type()) || isParallelJoinNode(node)) {
+            if (isParallelJoinNode(node)) {
                 continue;
             }
             String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();

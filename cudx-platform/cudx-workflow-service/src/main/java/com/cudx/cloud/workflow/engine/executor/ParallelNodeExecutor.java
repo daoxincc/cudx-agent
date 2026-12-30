@@ -168,9 +168,14 @@ public class ParallelNodeExecutor implements NodeExecutor {
     }
 
     /**
-     * 校验汇聚入边是否在本轮实际被命中走过。
-     * <p>若入边源节点为条件分支（CONDITION）且该边声明了 {@code sourceHandle}，必须核对源节点
-     * {@code outputData.matchedBranchId} 与当前边 {@code sourceHandle} 一致，防止条件走其他出口时被误计入汇聚。</p>
+     * 校验汇聚入边是否在本轮实际被命中走过（与 {@link WorkflowGraph#findOutgoingEdges(String, String)} 严格同构）。
+     * <p>
+     * 若入边源节点为条件分支（CONDITION）：
+     * <ul>
+     *   <li>当源节点未产出有效 {@code matchedBranchId}（如空配置条件节点沿全量出边透传）时，所有出边均视为实际走过；</li>
+     *   <li>当源节点产出了非空 {@code matchedBranchId} 时，仅 {@code sourceHandle} 与之完全一致的入边才视为走过，
+     *       无句柄入边或其他句柄入边一律返回 {@code false}。</li>
+     * </ul>
      */
     private boolean isIncomingEdgeTraversed(
             WorkflowGraph graph,
@@ -184,12 +189,11 @@ public class ParallelNodeExecutor implements NodeExecutor {
         if (sourceNode == null || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(sourceNode.type())) {
             return true;
         }
-        String expectedHandle = edge.sourceHandle();
-        if (expectedHandle == null || expectedHandle.isBlank()) {
+        String matchedBranchId = extractMatchedBranchId(sourceExecution.getOutputData());
+        if (matchedBranchId == null || matchedBranchId.isBlank()) {
             return true;
         }
-        String matchedBranchId = extractMatchedBranchId(sourceExecution.getOutputData());
-        return expectedHandle.equals(matchedBranchId);
+        return matchedBranchId.equals(edge.sourceHandle());
     }
 
     private String extractMatchedBranchId(String outputDataJson) {

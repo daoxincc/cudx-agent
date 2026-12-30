@@ -456,6 +456,14 @@ public class WorkflowEngine {
                 }
             }
 
+            // 存量在途并行多分支直连同一 END 节点兜底（仅针对多入边 END，避免误伤 JOIN(ANY) -> END 单入边放行）：
+            // 仍有其他分支在队列或等待中时，不提前落库 END 执行记录或派发 NODE_ENTER / NODE_COMPLETE 监听器
+            if (nodeType == WorkflowNodeType.END
+                    && graph.findIncomingEdges(node.id()).size() > 1
+                    && (!queue.isEmpty() || !waitingNodes.isEmpty())) {
+                continue;
+            }
+
             OffsetDateTime nodeStart = OffsetDateTime.now();
             boolean isJoinNode = isParallelJoinNode(node, nodeType);
             WfNodeExecutionEntity existingJoin = isJoinNode

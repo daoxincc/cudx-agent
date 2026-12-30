@@ -369,6 +369,83 @@ class ParallelNodeExecutorTest {
         assertEquals(2, res.output().get("requiredBranches"));
     }
 
+    @Test
+    @DisplayName("JOIN(ALL) 条件入边：空配置条件节点沿带 sourceHandle 边到达时必须计入，已配置条件走别处时无句柄边不得误计")
+    void joinAll_conditionEdgeMatchesEngineRoutingSemantics() {
+        WfInstanceEntity instance = sampleInstance();
+        OffsetDateTime t0 = OffsetDateTime.now().minusMinutes(1);
+
+        // 场景 1：空配置条件节点（无 matchedBranchId）经带 sourceHandle 的边连向 JOIN(ALL) -> 实际已走过，必须计为 2/2
+        WorkflowGraph emptyCondGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", WorkflowNodeType.PARALLEL.name(), "分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", WorkflowNodeType.APPROVAL.name(), "分支A",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_empty", WorkflowNodeType.CONDITION.name(), "空条件",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_1", WorkflowNodeType.PARALLEL.name(), "汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "cond_empty", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "branch_a", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_empty", "join_1", "legacy_handle", "")
+                )
+        );
+        WfNodeExecutionEntity emptyCondExec = exec(instance.getId(), "cond_empty", "COMPLETED", t0.plusSeconds(20));
+        emptyCondExec.setOutputData("{\"matchedBranch\":\"\",\"reason\":\"no branches configured\"}");
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(30)),
+                emptyCondExec,
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        ));
+        WfNodeExecutionEntity current1 = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(31));
+        NodeExecutionResult res1 = executor.execute(new NodeExecutionContext(
+                instance, emptyCondGraph, emptyCondGraph.findNode("join_1"), current1, new LinkedHashMap<>()));
+        assertEquals(NodeExecutionResult.Action.CONTINUE, res1.action());
+        assertEquals(2, res1.output().get("arrivedBranches"));
+        assertEquals(2, res1.output().get("requiredBranches"));
+
+        // 场景 2：已配置条件节点命中了通往别处的 other_branch，指向 JOIN(ALL) 的入边无 sourceHandle -> 不得误计，仍为 1/2
+        WorkflowGraph configuredCondGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start", WorkflowNodeType.START.name(), "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", WorkflowNodeType.PARALLEL.name(), "分叉",
+                                Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("branch_a", WorkflowNodeType.APPROVAL.name(), "分支A",
+                                Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_cfg", WorkflowNodeType.CONDITION.name(), "条件",
+                                Map.of(), Map.of("branches", List.of(Map.of("id", "other_branch", "isDefault", true)))),
+                        new WorkflowGraph.WorkflowNode("join_1", WorkflowNodeType.PARALLEL.name(), "汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL"))
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "branch_a", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "cond_cfg", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "branch_a", "join_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_cfg", "join_1", null, "")
+                )
+        );
+        WfNodeExecutionEntity condHitOther = exec(instance.getId(), "cond_cfg", "COMPLETED", t0.plusSeconds(20));
+        condHitOther.setOutputData("{\"matchedBranchId\":\"other_branch\"}");
+        when(nodeExecutionMapper.selectList(any())).thenReturn(List.of(
+                exec(instance.getId(), "branch_a", "COMPLETED", t0.plusSeconds(30)),
+                condHitOther,
+                exec(instance.getId(), "fork_1", "COMPLETED", t0.plusSeconds(10))
+        ));
+        WfNodeExecutionEntity current2 = exec(instance.getId(), "join_1", "RUNNING", t0.plusSeconds(31));
+        NodeExecutionResult res2 = executor.execute(new NodeExecutionContext(
+                instance, configuredCondGraph, configuredCondGraph.findNode("join_1"), current2, new LinkedHashMap<>()));
+        assertEquals(NodeExecutionResult.Action.WAIT_JOIN, res2.action());
+        assertEquals(1, res2.output().get("arrivedBranches"));
+        assertEquals(2, res2.output().get("requiredBranches"));
+    }
+
     private WorkflowGraph forkJoinGraph(String joinStrategy) {
         return new WorkflowGraph(
                 List.of(
