@@ -569,6 +569,48 @@ class WorkflowDefinitionServiceImplTest {
         when(workflowEngine.parseGraph(any())).thenReturn(exclusiveMergeGraph);
         WfDefinitionEntity published = service.publish(user, id);
         assertEquals("PUBLISHED", published.getStatus());
+
+        // 3. 条件节点未配置 branches，两条带不同 sourceHandle 的出边指向同一 HTTP 节点（运行时会并发扇出）：禁止发布
+        WorkflowGraph unconfiguredCondFanInGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "空配置条件", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("http_1", "HTTP", "回调接口", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "http_1", "branch_a", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "http_1", "branch_b", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "http_1", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(unconfiguredCondFanInGraph);
+        BusinessException unconfiguredEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", unconfiguredEx.getMessageCode());
+
+        // 4. 条件节点未配置 branches，经由两个不同中间节点间接合流到同一 HTTP 节点：同样禁止发布
+        WorkflowGraph unconfiguredCondIndirectFanInGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "空配置条件", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_a", "APPROVAL", "审批A", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_b", "APPROVAL", "审批B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("http_1", "HTTP", "回调接口", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "appr_a", "branch_a", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "appr_b", "branch_b", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "appr_a", "http_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "appr_b", "http_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "http_1", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(unconfiguredCondIndirectFanInGraph);
+        BusinessException indirectEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", indirectEx.getMessageCode());
     }
 
     private UserContext sampleUser() {

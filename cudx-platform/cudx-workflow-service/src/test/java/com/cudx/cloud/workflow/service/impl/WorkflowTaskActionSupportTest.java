@@ -637,6 +637,58 @@ class WorkflowTaskActionSupportTest {
         verify(taskMapper, never()).update(any());
     }
 
+    @Test
+    @DisplayName("超时自动驳回：更新 current_node_ids JSONB 绑定 PgJsonbStringTypeHandler，且仅阻塞在途/未完成回写动作")
+    void expireAndRejectTask_bindsJsonbTypeHandlerAndAllowsCompletedWritebackAction() {
+        com.cudx.cloud.workflow.mapper.WfControlledActionMapper actionMapper =
+                org.mockito.Mockito.mock(com.cudx.cloud.workflow.mapper.WfControlledActionMapper.class);
+        taskSupport.setControlledActionMapper(actionMapper);
+
+        WfTaskEntity overdueTask = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        overdueTask.setDueAt(java.time.OffsetDateTime.now().minusMinutes(10));
+        WfInstanceEntity instance = buildWaitingInstance(overdueTask.getInstanceId());
+        WfNodeExecutionEntity nodeExec = new WfNodeExecutionEntity();
+        nodeExec.setId(overdueTask.getNodeExecutionId());
+        nodeExec.setStatus("WAITING");
+
+        when(taskMapper.selectById(overdueTask.getId())).thenReturn(overdueTask);
+        when(instanceMapper.selectById(overdueTask.getInstanceId())).thenReturn(instance);
+        when(nodeExecutionMapper.selectById(overdueTask.getNodeExecutionId())).thenReturn(nodeExec);
+        when(taskMapper.update(any())).thenReturn(1);
+
+        // 1. 同实例存在 CONFIRMED 但本地回写仍是 PENDING 的动作 -> 必须跳过超时自动驳回
+        com.cudx.cloud.workflow.entity.WfControlledActionEntity pendingWriteback =
+                new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
+        pendingWriteback.setStatus(com.cudx.cloud.api.workflow.enums.ControlledActionStatus.CONFIRMED.name());
+        pendingWriteback.setWritebackStatus("PENDING");
+        when(actionMapper.lockAllByInstanceIdForUpdate(overdueTask.getInstanceId()))
+                .thenReturn(List.of(pendingWriteback));
+
+        org.junit.jupiter.api.Assertions.assertFalse(
+                taskSupport.expireAndRejectTask(overdueTask.getId(), "审批超时"));
+        verify(instanceMapper, never()).update(any());
+
+        // 2. 上游动作已 CONFIRMED 且 writebackStatus=DONE -> 放行超时自动驳回，且 current_node_ids 绑定 JSONB TypeHandler
+        com.cudx.cloud.workflow.entity.WfControlledActionEntity doneAction =
+                new com.cudx.cloud.workflow.entity.WfControlledActionEntity();
+        doneAction.setStatus(com.cudx.cloud.api.workflow.enums.ControlledActionStatus.CONFIRMED.name());
+        doneAction.setWritebackStatus("DONE");
+        when(actionMapper.lockAllByInstanceIdForUpdate(overdueTask.getInstanceId()))
+                .thenReturn(List.of(doneAction));
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                taskSupport.expireAndRejectTask(overdueTask.getId(), "审批超时"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<WfInstanceEntity>> instCaptor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(instanceMapper).update(instCaptor.capture());
+        String sqlSet = instCaptor.getValue().getSqlSet();
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqlSet != null && sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"),
+                "current_node_ids 更新必须指定 PgJsonbStringTypeHandler，实际 sqlSet=" + sqlSet);
+    }
+
     private void stubApprovalEnvironment(
             WfTaskEntity task,
             WfInstanceEntity instance,

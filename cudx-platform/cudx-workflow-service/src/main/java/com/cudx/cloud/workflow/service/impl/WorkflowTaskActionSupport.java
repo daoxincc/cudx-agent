@@ -72,6 +72,7 @@ import java.util.UUID;
 public class WorkflowTaskActionSupport {
 
     private static final String ADD_SIGN_LINKS_KEY = "addSignLinks";
+    private static final String WRITEBACK_STATUS_DONE = "DONE";
     private static final String JSONB_TYPE_HANDLER_MAPPING =
             "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
 
@@ -596,9 +597,10 @@ public class WorkflowTaskActionSupport {
             );
             return false;
         }
-        // 若同实例已有在途或已确认生效的外部受控动作，禁止超时自动驳回覆写实例状态，避免外部已写入与流程已驳回不一致
-        if (hasActiveControlledActionLocked(task.getInstanceId())) {
-            log.warn("Skip auto-expire task {} for instance {}: active or confirmed controlled action exists",
+        // 若同实例仍有在途、结果未知或尚未完成本地回写的受控动作，暂跳过超时自动驳回，避免打断未收口的外部写入；
+        // 已 CONFIRMED/RECONCILED_CONFIRMED 且 writebackStatus=DONE 的历史动作已完成落账，且超时自动驳回直接终结实例不会重跑上游，应放行收敛。
+        if (hasInFlightOrPendingWritebackActionLocked(task.getInstanceId())) {
+            log.warn("Skip auto-expire task {} for instance {}: in-flight or pending-writeback controlled action exists",
                     task.getId(), task.getInstanceId());
             return false;
         }
@@ -639,7 +641,7 @@ public class WorkflowTaskActionSupport {
                         .eq(WfInstanceEntity::getId, task.getInstanceId())
                         .eq(WfInstanceEntity::getStatus, WorkflowInstanceStatus.WAITING_HUMAN.name())
                         .set(WfInstanceEntity::getStatus, WorkflowInstanceStatus.REJECTED.name())
-                        .set(WfInstanceEntity::getCurrentNodeIds, "[]")
+                        .set(WfInstanceEntity::getCurrentNodeIds, "[]", JSONB_TYPE_HANDLER_MAPPING)
                         .set(WfInstanceEntity::getErrorMessage, safeReason)
                         .set(WfInstanceEntity::getFinishedAt, now)
                         .set(WfInstanceEntity::getUpdatedAt, now)
@@ -682,7 +684,8 @@ public class WorkflowTaskActionSupport {
     }
 
     /**
-     * 在已持有 {@code wf_instance} 排他锁的前提下，按固定锁序加锁检查同实例是否存在在途或已确认生效的外部受控动作。
+     * 在已持有 {@code wf_instance} 排他锁的前提下，按固定锁序加锁检查同实例是否存在在途或已确认生效的外部受控动作
+     * （供驳回退回重提使用，防止退回后重跑已生效动作）。
      */
     private boolean hasActiveControlledActionLocked(UUID instanceId) {
         if (controlledActionMapper == null || instanceId == null) {
@@ -700,6 +703,41 @@ public class WorkflowTaskActionSupport {
                     || ControlledActionStatus.CONFIRMED.name().equals(st)
                     || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st)
                     || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 在已持有 {@code wf_instance} 排他锁的前提下，按固定锁序加锁检查同实例是否存在仍在途、结果未知
+     * 或本地回写尚未完成的受控外部动作（供超时自动驳回使用）。
+     * <p>
+     * 已经 {@code CONFIRMED / RECONCILED_CONFIRMED} 且 {@code writebackStatus == DONE} 的历史动作已完成落账，
+     * 不会因为后续审批节点超时终结为 {@code REJECTED} 而被重复执行或破坏一致性，因此不予阻塞。
+     */
+    private boolean hasInFlightOrPendingWritebackActionLocked(UUID instanceId) {
+        if (controlledActionMapper == null || instanceId == null) {
+            return false;
+        }
+        List<WfControlledActionEntity> lockedActions =
+                controlledActionMapper.lockAllByInstanceIdForUpdate(instanceId);
+        if (lockedActions == null || lockedActions.isEmpty()) {
+            return false;
+        }
+        for (WfControlledActionEntity act : lockedActions) {
+            if (act == null) {
+                continue;
+            }
+            String st = act.getStatus();
+            if (ControlledActionStatus.EXECUTING.name().equals(st)
+                    || ControlledActionStatus.ACCEPTED.name().equals(st)
+                    || ControlledActionStatus.RESULT_UNKNOWN.name().equals(st)) {
+                return true;
+            }
+            if ((ControlledActionStatus.CONFIRMED.name().equals(st)
+                    || ControlledActionStatus.RECONCILED_CONFIRMED.name().equals(st))
+                    && !WRITEBACK_STATUS_DONE.equalsIgnoreCase(act.getWritebackStatus())) {
                 return true;
             }
         }

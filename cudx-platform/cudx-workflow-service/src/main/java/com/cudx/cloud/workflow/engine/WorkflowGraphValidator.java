@@ -201,7 +201,8 @@ public final class WorkflowGraphValidator {
 
         for (WorkflowGraph.WorkflowNode condNode : graph.nodes()) {
             if (condNode == null || condNode.id() == null
-                    || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(condNode.type())) {
+                    || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(condNode.type())
+                    || !hasConfiguredConditionBranches(condNode)) {
                 continue;
             }
             Set<String> bypassReachable = collectReachableSkippingNode(graph, startNodeId, condNode.id(), validNodeIds);
@@ -298,7 +299,9 @@ public final class WorkflowGraphValidator {
         String s2 = second.source();
         if (s1.equals(s2)) {
             WorkflowGraph.WorkflowNode srcNode = ctx.graph().findNode(s1);
-            if (srcNode != null && WorkflowNodeType.CONDITION.name().equalsIgnoreCase(srcNode.type())) {
+            if (srcNode != null
+                    && WorkflowNodeType.CONDITION.name().equalsIgnoreCase(srcNode.type())
+                    && hasConfiguredConditionBranches(srcNode)) {
                 String h1 = first.sourceHandle() != null ? first.sourceHandle().trim() : "";
                 String h2 = second.sourceHandle() != null ? second.sourceHandle().trim() : "";
                 return !h1.isBlank() && !h2.isBlank() && !h1.equals(h2);
@@ -307,7 +310,8 @@ public final class WorkflowGraphValidator {
         }
         for (WorkflowGraph.WorkflowNode condNode : ctx.graph().nodes()) {
             if (condNode == null || condNode.id() == null
-                    || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(condNode.type())) {
+                    || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(condNode.type())
+                    || !hasConfiguredConditionBranches(condNode)) {
                 continue;
             }
             Set<String> bypassReachable = collectReachableSkippingNode(
@@ -338,6 +342,32 @@ public final class WorkflowGraphValidator {
                 if (disjoint) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断条件节点是否配置了至少一条有效分支（带非空 {@code id}）。
+     * <p>
+     * 与 {@link com.cudx.cloud.workflow.engine.executor.ConditionNodeExecutor} 运行时语义对齐：
+     * 未配置有效分支的条件节点在运行时会沿全部出边并发透传，不能按互斥分支网关处理。
+     */
+    private static boolean hasConfiguredConditionBranches(WorkflowGraph.WorkflowNode condNode) {
+        if (condNode == null) {
+            return false;
+        }
+        Object rawBranches = condNode.safeConfig().get("branches");
+        if (!(rawBranches instanceof List<?> branches) || branches.isEmpty()) {
+            return false;
+        }
+        for (Object item : branches) {
+            if (!(item instanceof Map<?, ?> branchMap)) {
+                continue;
+            }
+            Object rawId = branchMap.get("id");
+            if (rawId != null && !String.valueOf(rawId).trim().isBlank()) {
+                return true;
             }
         }
         return false;
