@@ -450,6 +450,7 @@ public class WorkflowEngine {
                     execution.setDurationMs(durationMs);
                     execution.setErrorMessage(errMsg);
                     execution.setFinishedAt(now);
+                    attachPendingQueueToFailureOutput(execution, queue);
                     persistExecutionState(execution, isJoinNode && !reusedExecution);
                     failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + errMsg, variables);
                     return;
@@ -496,7 +497,7 @@ public class WorkflowEngine {
                         execution.setDurationMs(durationMs);
                         execution.setErrorMessage(errMsg);
                         execution.setFinishedAt(now);
-                        attachPendingQueueToFailureOutput(execution, graph, queue);
+                        attachPendingQueueToFailureOutput(execution, queue);
                         persistExecutionState(execution, isJoinNode && !reusedExecution);
                         failInstance(instance, errMsg, variables);
                         return;
@@ -530,7 +531,7 @@ public class WorkflowEngine {
                 execution.setDurationMs(durationMs);
                 execution.setErrorMessage(ex.getMessage());
                 execution.setFinishedAt(now);
-                attachPendingQueueToFailureOutput(execution, graph, queue);
+                attachPendingQueueToFailureOutput(execution, queue);
                 persistExecutionState(execution, isJoinNode && !reusedExecution);
                 failInstance(instance, "节点[" + execution.getNodeName() + "]执行失败: " + ex.getMessage(), variables);
                 return;
@@ -568,12 +569,11 @@ public class WorkflowEngine {
     }
 
     /**
-     * 将失败瞬间尚未出队的非 JOIN 兄弟节点记录到失败节点的 {@code output_data} 中，
-     * 避免并行分支在队列里尚未落库时因上游/兄弟节点先失败而在重试时丢失。
+     * 将失败瞬间尚未出队的所有节点（含兄弟分支与已入队的 JOIN 节点）记录到失败节点的 {@code output_data} 中，
+     * 避免并行分支或已入队的汇聚节点在失败返回时丢失。
      */
     private void attachPendingQueueToFailureOutput(
             WfNodeExecutionEntity execution,
-            WorkflowGraph graph,
             Deque<String> queue
     ) {
         if (execution == null || queue == null || queue.isEmpty()) {
@@ -582,10 +582,6 @@ public class WorkflowEngine {
         Set<String> pendingNodeIds = new LinkedHashSet<>();
         for (String queuedId : queue) {
             if (queuedId == null || queuedId.isBlank() || queuedId.equals(execution.getNodeId())) {
-                continue;
-            }
-            WorkflowGraph.WorkflowNode queuedNode = graph != null ? graph.findNode(queuedId) : null;
-            if (queuedNode != null && isParallelJoinNode(queuedNode, parseNodeTypeOrNull(queuedNode.type()))) {
                 continue;
             }
             pendingNodeIds.add(queuedId);

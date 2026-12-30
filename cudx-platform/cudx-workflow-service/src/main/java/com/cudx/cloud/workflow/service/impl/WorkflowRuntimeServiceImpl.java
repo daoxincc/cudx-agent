@@ -1042,14 +1042,10 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             }
         }
 
-        // 合并失败瞬间仍停留在引擎队列中、尚未出队建档的并行兄弟节点（跳过 JOIN 与已恢复完成的节点）
+        // 合并失败瞬间仍停留在引擎队列中、尚未出队的节点（含未启动兄弟分支与已入队的 JOIN 节点）
         for (String queuedNodeId : extractPendingQueueNodeIds(failedExec.getOutputData())) {
             if (queuedNodeId == null || queuedNodeId.isBlank()
                     || restoredCompletedNodeIds.contains(queuedNodeId)) {
-                continue;
-            }
-            WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(queuedNodeId) : null;
-            if (isParallelJoinNode(node)) {
                 continue;
             }
             retryNodeIds.add(queuedNodeId);

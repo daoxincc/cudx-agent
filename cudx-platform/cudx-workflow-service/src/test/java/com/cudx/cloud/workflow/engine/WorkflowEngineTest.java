@@ -722,6 +722,66 @@ class WorkflowEngineTest {
         assertTrue(failedExec.getOutputData().contains("inner-queued"));
     }
 
+    @Test
+    @DisplayName("节点返回 Action.FAILED 时，同时保留队列中尚未开始的兄弟分支与已入队的 JOIN 节点")
+    void start_recordsPendingQueuedSiblingsAndJoinWhenNodeReturnsFailed() {
+        java.util.List<WfNodeExecutionEntity> persistedExecs = new java.util.ArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfNodeExecutionEntity exec = inv.getArgument(0);
+            persistedExecs.add(exec);
+            return 1;
+        }).when(nodeExecutionMapper).insert(any(WfNodeExecutionEntity.class));
+
+        WorkflowEngine queueEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx -> NodeExecutionResult.continueWith(Map.of("mode", "FORK"))),
+                        stubExecutor(WorkflowNodeType.AI_LLM, ctx -> {
+                            if ("branch-fail".equals(ctx.node().id())) {
+                                return NodeExecutionResult.failed("HTTP 502");
+                            }
+                            return NodeExecutionResult.continueWith(Map.of("ok", true));
+                        }),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        new WorkflowGraph.WorkflowNode("fork-1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        node("branch-ok", WorkflowNodeType.AI_LLM, "已完成分支"),
+                        node("branch-fail", WorkflowNodeType.AI_LLM, "返回FAILED的分支"),
+                        node("branch-queued", WorkflowNodeType.AI_LLM, "队列中未开始分支"),
+                        new WorkflowGraph.WorkflowNode("join-1", "PARALLEL", "汇聚", Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ALL")),
+                        node("end", WorkflowNodeType.END, "结束")
+                ),
+                List.of(
+                        edge("e1", "start", "fork-1", null),
+                        edge("e2", "fork-1", "branch-ok", null),
+                        edge("e3", "fork-1", "branch-fail", null),
+                        edge("e4", "fork-1", "branch-queued", null),
+                        edge("e5", "branch-ok", "join-1", null),
+                        edge("e6", "branch-queued", "join-1", null),
+                        edge("e7", "join-1", "end", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+
+        queueEngine.start(instance, graph);
+
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), instance.getStatus());
+        WfNodeExecutionEntity failedExec = persistedExecs.stream()
+                .filter(e -> "branch-fail".equals(e.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("FAILED", failedExec.getStatus());
+        assertTrue(failedExec.getOutputData().contains("branch-queued"),
+                "Action.FAILED 必须保留队列中未开始的兄弟分支");
+        assertTrue(failedExec.getOutputData().contains("join-1"),
+                "Action.FAILED 必须保留已入队的 JOIN 节点");
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn

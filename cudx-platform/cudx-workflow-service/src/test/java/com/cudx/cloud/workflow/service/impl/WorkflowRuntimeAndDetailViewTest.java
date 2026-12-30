@@ -707,7 +707,8 @@ class WorkflowRuntimeAndDetailViewTest {
 
         WfInstanceEntity result = runtimeService.retryFailedInstance(user("u1", true), instId);
         assertNotNull(result);
-        // 应同时恢复失败节点 inner_b1、已取消的外层分支 outer_a 以及失败时尚在队列中未建档的 inner_b2（跳过 inner_join）
-        verify(workflowEngine).jumpToNodes(eq(inst), eq(nestedGraph), eq(List.of("inner_b1", "outer_a", "inner_b2")));
+        // 应同时恢复失败节点 inner_b1、已取消的外层分支 outer_a 以及失败时尚在队列中的 inner_b2 和已入队的 inner_join
+        verify(workflowEngine).jumpToNodes(eq(inst), eq(nestedGraph),
+                eq(List.of("inner_b1", "outer_a", "inner_b2", "inner_join")));
     }
 }
