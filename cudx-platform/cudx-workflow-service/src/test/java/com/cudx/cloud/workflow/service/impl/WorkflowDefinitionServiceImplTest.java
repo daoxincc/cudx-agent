@@ -328,6 +328,94 @@ class WorkflowDefinitionServiceImplTest {
         assertEquals("workflow.definition.graph_cycle_detected", cycleEx.getMessageCode());
     }
 
+    @Test
+    void publish_rejectsMutuallyExclusiveConditionBranchesIntoAllJoinAndAllowsMergedPath() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setFlowCode("mutually_exclusive_join");
+        existing.setCurrentVersion(0);
+        existing.setDraftGraph("{}");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+
+        // 互斥审批路径直接汇入 JOIN(ALL)：ApprA1 与 ApprA2 互斥，必然卡死在 2/3，发布必须拦截
+        WorkflowGraph exclusiveGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件分流", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "b1", "label", "分支1"),
+                                        Map.of("id", "b2", "label", "分支2", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("appr_a1", "APPROVAL", "审批A1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_a2", "APPROVAL", "审批A2", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_b", "APPROVAL", "审批B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_all", "PARALLEL", "全量汇聚", Map.of(), Map.of(
+                                "mode", "JOIN", "joinStrategy", "ALL"
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "appr_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "appr_a1", "b1", ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_1", "appr_a2", "b2", ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "appr_a1", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e7", "appr_a2", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e8", "appr_b", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e9", "join_all", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(exclusiveGraph);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_join_mutually_exclusive_branches", ex.getMessageCode());
+
+        // 正确画法：先通过 JOIN(ANY) 合并互斥审批分支，再接入 JOIN(ALL)，应允许正常发布
+        WorkflowGraph mergedGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("fork_1", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK")),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件分流", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "b1", "label", "分支1"),
+                                        Map.of("id", "b2", "label", "分支2", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("appr_a1", "APPROVAL", "审批A1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_a2", "APPROVAL", "审批A2", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_any", "PARALLEL", "条件合流", Map.of(), Map.of(
+                                "mode", "JOIN", "joinStrategy", "ANY"
+                        )),
+                        new WorkflowGraph.WorkflowNode("appr_b", "APPROVAL", "审批B", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("join_all", "PARALLEL", "全量汇聚", Map.of(), Map.of(
+                                "mode", "JOIN", "joinStrategy", "ALL"
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "fork_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "fork_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "fork_1", "appr_b", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "appr_a1", "b1", ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_1", "appr_a2", "b2", ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "appr_a1", "join_any", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e7", "appr_a2", "join_any", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e8", "join_any", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e9", "appr_b", "join_all", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e10", "join_all", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(mergedGraph);
+        WfDefinitionEntity published = service.publish(user, id);
+        assertEquals("PUBLISHED", published.getStatus());
+        assertEquals(1, published.getCurrentVersion());
+    }
+
     private UserContext sampleUser() {
         UUID orgId = UUID.randomUUID();
         return new UserContext(

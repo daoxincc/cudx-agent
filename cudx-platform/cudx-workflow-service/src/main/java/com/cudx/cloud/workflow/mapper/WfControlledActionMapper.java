@@ -55,4 +55,23 @@ public interface WfControlledActionMapper extends BaseMapper<WfControlledActionE
             FOR UPDATE
             """)
     java.util.List<WfControlledActionEntity> lockAllByInstanceIdForUpdate(@Param("instanceId") UUID instanceId);
+
+    /**
+     * 查询已完成本地回写（{@code WRITEBACK_DONE}）但关联节点执行记录仍停留在 {@code WAITING_ACTION}
+     * 尚未推进下游的受控动作 ID 列表，避免已完结历史动作占用恢复巡检名额。
+     *
+     * @param limit 单批最大条数
+     * @return 待补偿续跑的受控动作 ID 列表
+     */
+    @Select("""
+            SELECT a.id
+            FROM workflow_center.wf_controlled_action a
+            INNER JOIN workflow_center.wf_node_execution ne ON ne.id = a.node_execution_id
+            WHERE a.status IN ('CONFIRMED', 'RECONCILED_CONFIRMED')
+              AND a.writeback_status = 'DONE'
+              AND ne.status = 'WAITING_ACTION'
+            ORDER BY a.updated_at ASC, a.id ASC
+            LIMIT #{limit}
+            """)
+    java.util.List<UUID> selectPendingResumeActionIds(@Param("limit") int limit);
 }

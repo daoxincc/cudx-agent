@@ -30,7 +30,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -411,6 +413,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             }
             if (isAllJoinNode(node)) {
                 validateAllJoinReachability(graph, node, reachable, nodeDisplay);
+                assertNoMutuallyExclusiveJoinInputs(graph, startNode.id(), node, validNodeIds);
             }
         }
         assertNoCyclesInReachableGraph(graph, startNode.id(), validNodeIds);
@@ -470,6 +473,150 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 );
             }
         }
+    }
+
+    /**
+     * 校验全量汇聚节点（JOIN ALL）的多个入边源节点之间不存在来自同一条件节点的互斥路径：
+     * 若两个不同入边源节点都必须经过某个条件节点 {@code c}，且各自可达分支集合无交集，则单轮执行绝不可能同时到达。
+     */
+    private void assertNoMutuallyExclusiveJoinInputs(
+            WorkflowGraph graph,
+            String startNodeId,
+            WorkflowGraph.WorkflowNode joinNode,
+            Set<String> validNodeIds
+    ) {
+        Set<String> joinSources = new LinkedHashSet<>();
+        for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(joinNode.id())) {
+            if (edge != null && edge.source() != null && !edge.source().isBlank()) {
+                joinSources.add(edge.source());
+            }
+        }
+        if (joinSources.size() <= 1) {
+            return;
+        }
+        String joinDisplay = (joinNode.label() != null && !joinNode.label().isBlank())
+                ? joinNode.label()
+                : joinNode.id();
+
+        for (WorkflowGraph.WorkflowNode condNode : graph.nodes()) {
+            if (condNode == null || condNode.id() == null
+                    || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(condNode.type())) {
+                continue;
+            }
+            Set<String> bypassReachable = collectReachableSkippingNode(graph, startNodeId, condNode.id(), validNodeIds);
+            Map<String, Set<String>> branchReachability = collectConditionBranchReachability(graph, condNode.id(), validNodeIds);
+            if (branchReachability.size() <= 1) {
+                continue;
+            }
+
+            // 收集必须经过该条件节点的入边源节点及其对应的条件分支集合
+            Map<String, Set<String>> sourceToBranches = new LinkedHashMap<>();
+            for (String srcId : joinSources) {
+                if (bypassReachable.contains(srcId)) {
+                    continue;
+                }
+                Set<String> branches = new LinkedHashSet<>();
+                for (Map.Entry<String, Set<String>> entry : branchReachability.entrySet()) {
+                    if (entry.getValue().contains(srcId)) {
+                        branches.add(entry.getKey());
+                    }
+                }
+                if (!branches.isEmpty()) {
+                    sourceToBranches.put(srcId, branches);
+                }
+            }
+            List<Set<String>> branchSets = new ArrayList<>(sourceToBranches.values());
+            for (int i = 0; i < branchSets.size(); i++) {
+                for (int j = i + 1; j < branchSets.size(); j++) {
+                    if (isDisjoint(branchSets.get(i), branchSets.get(j))) {
+                        String condDisplay = (condNode.label() != null && !condNode.label().isBlank())
+                                ? condNode.label()
+                                : condNode.id();
+                        // 并行汇聚节点【{0}】包含来自条件节点【{1}】的互斥入边分支，无法同时到达；请先使用任一汇聚（ANY）合流后再接入全量汇聚（ALL）
+                        throw BusinessException.of(
+                                WorkflowErrorCode.DEFINITION_GRAPH_JOIN_MUTUALLY_EXCLUSIVE_BRANCHES,
+                                joinDisplay,
+                                condDisplay
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    private Set<String> collectReachableSkippingNode(
+            WorkflowGraph graph,
+            String startNodeId,
+            String skipNodeId,
+            Set<String> validNodeIds
+    ) {
+        Set<String> visited = new LinkedHashSet<>();
+        if (startNodeId == null || startNodeId.equals(skipNodeId)) {
+            return visited;
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(startNodeId);
+        visited.add(startNodeId);
+        while (!queue.isEmpty()) {
+            String current = queue.poll();
+            for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(current, null)) {
+                String target = edge.target();
+                if (target != null && !target.equals(skipNodeId)
+                        && validNodeIds.contains(target) && visited.add(target)) {
+                    queue.add(target);
+                }
+            }
+        }
+        return visited;
+    }
+
+    private Map<String, Set<String>> collectConditionBranchReachability(
+            WorkflowGraph graph,
+            String condNodeId,
+            Set<String> validNodeIds
+    ) {
+        Map<String, List<String>> branchStarts = new LinkedHashMap<>();
+        int idx = 0;
+        for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(condNodeId, null)) {
+            if (edge.target() == null || !validNodeIds.contains(edge.target())) {
+                continue;
+            }
+            String key = (edge.sourceHandle() != null && !edge.sourceHandle().isBlank())
+                    ? edge.sourceHandle().trim()
+                    : "__edge_" + idx;
+            idx++;
+            branchStarts.computeIfAbsent(key, k -> new ArrayList<>()).add(edge.target());
+        }
+        Map<String, Set<String>> result = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : branchStarts.entrySet()) {
+            Set<String> reached = new LinkedHashSet<>();
+            Deque<String> queue = new ArrayDeque<>();
+            for (String target : entry.getValue()) {
+                if (reached.add(target)) {
+                    queue.add(target);
+                }
+            }
+            while (!queue.isEmpty()) {
+                String current = queue.poll();
+                for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(current, null)) {
+                    String next = edge.target();
+                    if (next != null && validNodeIds.contains(next) && reached.add(next)) {
+                        queue.add(next);
+                    }
+                }
+            }
+            result.put(entry.getKey(), reached);
+        }
+        return result;
+    }
+
+    private boolean isDisjoint(Set<String> first, Set<String> second) {
+        for (String item : first) {
+            if (second.contains(item)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Set<String> collectReachableNodeIds(WorkflowGraph graph, String startNodeId, Set<String> validNodeIds) {

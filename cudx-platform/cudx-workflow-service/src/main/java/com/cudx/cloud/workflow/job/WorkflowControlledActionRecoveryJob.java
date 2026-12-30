@@ -130,22 +130,16 @@ public class WorkflowControlledActionRecoveryJob {
             }
         }
 
-        // 4. 补偿续跑已完成回写但引擎尚未推进的动作
-        List<WfControlledActionEntity> doneActions = actionMapper.selectPage(
-                new Page<>(1, BATCH_SIZE, false),
-                new LambdaQueryWrapper<WfControlledActionEntity>()
-                        .in(WfControlledActionEntity::getStatus, List.of(
-                                ControlledActionStatus.CONFIRMED.name(),
-                                ControlledActionStatus.RECONCILED_CONFIRMED.name()))
-                        .eq(WfControlledActionEntity::getWritebackStatus, WorkflowControlledActionCoordinator.WRITEBACK_DONE)
-                        .orderByDesc(WfControlledActionEntity::getUpdatedAt)
-        ).getRecords();
-        for (WfControlledActionEntity action : doneActions) {
-            try {
-                coordinator.resumeActionIfWritebackDone(action.getId());
-                resumed++;
-            } catch (Exception ex) {
-                log.warn("Failed to compensate resume action {}: {}", action.getId(), ex.getMessage());
+        // 4. 补偿续跑已完成回写但关联节点仍停留在 WAITING_ACTION 的动作（过滤已完结历史动作，防止占位饿死）
+        List<UUID> pendingResumeActionIds = actionMapper.selectPendingResumeActionIds(BATCH_SIZE);
+        if (pendingResumeActionIds != null) {
+            for (UUID actionId : pendingResumeActionIds) {
+                try {
+                    coordinator.resumeActionIfWritebackDone(actionId);
+                    resumed++;
+                } catch (Exception ex) {
+                    log.warn("Failed to compensate resume action {}: {}", actionId, ex.getMessage());
+                }
             }
         }
 

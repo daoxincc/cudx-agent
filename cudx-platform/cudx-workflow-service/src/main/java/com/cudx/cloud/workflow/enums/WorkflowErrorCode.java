@@ -32,6 +32,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     DEFINITION_GRAPH_EDGE_TARGET_MISSING(400, "workflow.definition.graph_edge_target_missing", "流程节点【{0}】的下游连线指向了不存在的目标节点【{1}】"),
     DEFINITION_GRAPH_CONDITION_BRANCH_UNCONNECTED(400, "workflow.definition.graph_condition_branch_unconnected", "条件分支节点【{0}】的分支【{1}】未连接下游节点"),
     DEFINITION_GRAPH_JOIN_INCOMING_UNREACHABLE(400, "workflow.definition.graph_join_incoming_unreachable", "并行汇聚节点【{0}】存在不可达的上游分支，无法完成汇聚"),
+    DEFINITION_GRAPH_JOIN_MUTUALLY_EXCLUSIVE_BRANCHES(400, "workflow.definition.graph_join_mutually_exclusive_branches", "并行汇聚节点【{0}】包含来自条件节点【{1}】的互斥入边分支，无法同时到达；请先使用任一汇聚（ANY）合流后再接入全量汇聚（ALL）"),
     DEFINITION_GRAPH_CYCLE_DETECTED(400, "workflow.definition.graph_cycle_detected", "流程画布存在循环连线（节点【{0}】形成回路），请移除回路后再发布"),
     DEFINITION_START_NODE_MISSING(400, "workflow.definition.start_node_missing", "流程定义中未找到起始节点"),
     VERSION_NOT_FOUND(404, "workflow.version.not_found", "指定工作流发布版本不存在: definitionId={0}, version={1}"),

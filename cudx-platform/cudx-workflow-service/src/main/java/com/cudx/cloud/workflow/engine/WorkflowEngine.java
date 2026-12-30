@@ -374,15 +374,16 @@ public class WorkflowEngine {
                 long durationMs = Math.max(0L, now.toInstant().toEpochMilli() - effectiveStart.toInstant().toEpochMilli());
 
                 Map<String, Object> output = result.output() != null ? result.output() : Map.of();
-                if (!output.isEmpty() && nodeType != WorkflowNodeType.START) {
-                    variables.put(node.id(), output);
-                }
 
-                // JOIN(ANY) 迟到分支静默忽略，不再产生多余的 WAITING_JOIN 轨迹记录
+                // JOIN(ANY) 迟到分支静默忽略，既不覆盖已完成的汇聚输出变量，也不产生多余的 WAITING_JOIN 轨迹记录
                 if (isJoinNode && !reusedExecution
                         && result.action() == NodeExecutionResult.Action.WAIT_JOIN
                         && JOIN_STATUS_ALREADY_JOINED.equals(String.valueOf(output.get("status")))) {
                     continue;
+                }
+
+                if (!output.isEmpty() && nodeType != WorkflowNodeType.START) {
+                    variables.put(node.id(), output);
                 }
 
                 execution.setOutputData(writeJsonSafe(output));

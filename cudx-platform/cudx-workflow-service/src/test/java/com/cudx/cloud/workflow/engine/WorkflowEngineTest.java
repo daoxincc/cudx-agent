@@ -586,6 +586,45 @@ class WorkflowEngineTest {
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instance.getStatus());
     }
 
+    @Test
+    @DisplayName("JOIN(ANY) 迟到分支返回 ALREADY_JOINED 时，不得覆盖实例变量中已完成的汇聚输出")
+    void resumeAfterNode_lateJoinAnyBranchDoesNotOverwriteExistingJoinVariables() {
+        WorkflowEngine joinEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.PARALLEL, ctx ->
+                                NodeExecutionResult.waitJoin(Map.of("mode", "JOIN", "status", "ALREADY_JOINED"))),
+                        stubExecutor(WorkflowNodeType.APPROVAL, ctx -> NodeExecutionResult.waitHuman(Map.of())),
+                        stubExecutor(WorkflowNodeType.END, ctx -> NodeExecutionResult.completeWorkflow(Map.of()))
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("branch-b", WorkflowNodeType.APPROVAL, "分支B"),
+                        new WorkflowGraph.WorkflowNode("join-1", WorkflowNodeType.PARALLEL.name(), "任一汇聚",
+                                Map.of(), Map.of("mode", "JOIN", "joinStrategy", "ANY")),
+                        node("after-join", WorkflowNodeType.APPROVAL, "下游审批")
+                ),
+                List.of(
+                        edge("e1", "start", "branch-b", null),
+                        edge("e2", "branch-b", "join-1", null),
+                        edge("e3", "join-1", "after-join", null)
+                )
+        );
+        WfInstanceEntity instance = buildInstance();
+        instance.setStatus(WorkflowInstanceStatus.WAITING_HUMAN.name());
+        instance.setCurrentNodeIds("[\"branch-b\",\"after-join\"]");
+        instance.setVariables("{\"join-1\":{\"mode\":\"JOIN\",\"joinStrategy\":\"ANY\",\"arrivedBranches\":1,\"requiredBranches\":2}}");
+
+        joinEngine.resumeAfterNode(instance, graph, "branch-b");
+
+        assertTrue(instance.getVariables().contains("\"joinStrategy\":\"ANY\""));
+        assertTrue(instance.getVariables().contains("\"arrivedBranches\":1"));
+        org.junit.jupiter.api.Assertions.assertFalse(instance.getVariables().contains("ALREADY_JOINED"));
+    }
+
     private NodeExecutor stubExecutor(
             WorkflowNodeType type,
             java.util.function.Function<NodeExecutionContext, NodeExecutionResult> fn
