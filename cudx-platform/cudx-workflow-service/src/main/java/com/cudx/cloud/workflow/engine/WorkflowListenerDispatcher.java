@@ -23,10 +23,14 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;
+import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfListenerLogMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
@@ -37,6 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -66,6 +72,8 @@ public class WorkflowListenerDispatcher {
     private final WfListenerLogMapper logMapper;
     private final WorkflowListenerLogService logService;
     private final ObjectMapper objectMapper;
+    private final WfInstanceMapper instanceMapper;
+    private final WfDefinitionVersionMapper definitionVersionMapper;
 
     public WorkflowListenerDispatcher(
             @LoadBalanced RestClient.Builder loadBalancedRestClientBuilder,
@@ -75,12 +83,29 @@ public class WorkflowListenerDispatcher {
             WorkflowListenerLogService logService,
             ObjectMapper objectMapper
     ) {
+        this(loadBalancedRestClientBuilder, discoveryClient, integrationClient,
+                logMapper, logService, objectMapper, null, null);
+    }
+
+    @Autowired
+    public WorkflowListenerDispatcher(
+            @LoadBalanced RestClient.Builder loadBalancedRestClientBuilder,
+            DiscoveryClient discoveryClient,
+            IntegrationClient integrationClient,
+            WfListenerLogMapper logMapper,
+            WorkflowListenerLogService logService,
+            ObjectMapper objectMapper,
+            WfInstanceMapper instanceMapper,
+            WfDefinitionVersionMapper definitionVersionMapper
+    ) {
         this.loadBalancedRestClientBuilder = loadBalancedRestClientBuilder;
         this.discoveryClient = discoveryClient;
         this.integrationClient = integrationClient;
         this.logMapper = logMapper;
         this.logService = logService;
         this.objectMapper = objectMapper;
+        this.instanceMapper = instanceMapper;
+        this.definitionVersionMapper = definitionVersionMapper;
     }
 
     /**
@@ -377,13 +402,7 @@ public class WorkflowListenerDispatcher {
             // 该监听器日志已执行成功，无需重复重试
             throw BusinessException.of(WorkflowErrorCode.LISTENER_LOG_ALREADY_SUCCEEDED);
         }
-        WorkflowListenerEvent event;
-        try {
-            event = objectMapper.readValue(oldLog.getRequestPayload(), WorkflowListenerEvent.class);
-        } catch (Exception ex) {
-            // 原始事件载荷解析失败，无法重放：{0}
-            throw BusinessException.of(WorkflowErrorCode.LISTENER_PAYLOAD_PARSE_FAILED, ex.getMessage());
-        }
+        WorkflowListenerEvent event = resolveEventForRetry(safeTenant, oldLog);
         ListenerSpec spec = new ListenerSpec(
                 true,
                 WorkflowListenerEventType.parseOrNull(oldLog.getEventType()),
@@ -404,6 +423,7 @@ public class WorkflowListenerDispatcher {
         oldLog.setStatus(result.success()
                 ? WorkflowListenerLogStatus.SUCCESS.name()
                 : WorkflowListenerLogStatus.FAILED.name());
+        oldLog.setRequestPayload(writeJsonSafe(event));
         oldLog.setResponsePayload(writeJsonSafe(result));
         oldLog.setErrorMessage(result.success() ? "" : (result.message() != null ? result.message() : "重试失败"));
         oldLog.setDurationMs(durationMs);
@@ -762,6 +782,168 @@ public class WorkflowListenerDispatcher {
 
     private String asString(Object val) {
         return val != null ? String.valueOf(val).trim() : "";
+    }
+
+    /**
+     * 解析手工重试所需的监听事件载荷；若旧版本截断导致 {@code request_payload} 无法反序列化，
+     * 则基于流程实例与发布版本快照重建完整事件载荷，打通存量双截断日志的恢复闭环。
+     */
+    private WorkflowListenerEvent resolveEventForRetry(String tenantId, WfListenerLogEntity oldLog) {
+        try {
+            return objectMapper.readValue(oldLog.getRequestPayload(), WorkflowListenerEvent.class);
+        } catch (Exception parseEx) {
+            WorkflowListenerEvent rebuilt = rebuildEventFromInstanceSnapshot(tenantId, oldLog);
+            if (rebuilt != null) {
+                log.warn("Rebuilt truncated listener request payload from instance snapshot: logId={}, eventId={}, instanceId={}",
+                        oldLog.getId(), oldLog.getEventId(), oldLog.getInstanceId());
+                return rebuilt;
+            }
+            // 原始事件载荷解析失败，无法重放：{0}
+            throw BusinessException.of(WorkflowErrorCode.LISTENER_PAYLOAD_PARSE_FAILED, parseEx.getMessage());
+        }
+    }
+
+    /**
+     * 当历史日志的 {@code request_payload} 因旧版截断损坏时，结合 {@code wf_instance}、
+     * {@code wf_definition_version} 快照及截断前缀中的标量字段重建权威 {@link WorkflowListenerEvent}。
+     */
+    private WorkflowListenerEvent rebuildEventFromInstanceSnapshot(String tenantId, WfListenerLogEntity oldLog) {
+        if (instanceMapper == null || oldLog.getInstanceId() == null) {
+            return null;
+        }
+        WfInstanceEntity inst = instanceMapper.selectOne(
+                new LambdaQueryWrapper<WfInstanceEntity>()
+                        .eq(WfInstanceEntity::getTenantId, tenantId)
+                        .eq(WfInstanceEntity::getId, oldLog.getInstanceId())
+        );
+        if (inst == null) {
+            return null;
+        }
+        Map<String, String> prefixFields = extractScalarPrefixFields(oldLog.getRequestPayload());
+        WorkflowGraph.WorkflowNode node = loadNodeFromVersionSnapshot(tenantId, inst, oldLog.getNodeId());
+        String nodeType = (node != null && node.type() != null)
+                ? node.type()
+                : prefixFields.getOrDefault("nodeType", "");
+        String nodeName = (oldLog.getNodeName() != null && !oldLog.getNodeName().isBlank())
+                ? oldLog.getNodeName()
+                : (node != null && node.label() != null ? node.label() : asString(oldLog.getNodeId()));
+        Map<String, Object> extraParams = findMatchingExtraParams(node, oldLog);
+
+        return new WorkflowListenerEvent(
+                oldLog.getEventId(),
+                oldLog.getEventType(),
+                tenantId,
+                inst.getOrgId() != null ? inst.getOrgId().toString() : "",
+                inst.getId().toString(),
+                inst.getBizKey() != null ? inst.getBizKey() : "",
+                inst.getFlowCode() != null ? inst.getFlowCode() : "",
+                inst.getFlowName() != null ? inst.getFlowName() : "",
+                oldLog.getNodeId(),
+                nodeName,
+                nodeType,
+                prefixFields.getOrDefault("taskId", ""),
+                prefixFields.getOrDefault("operatorId", ""),
+                prefixFields.getOrDefault("operatorName", ""),
+                prefixFields.getOrDefault("comment", ""),
+                readJsonMap(inst.getFormData()),
+                readJsonMap(inst.getVariables()),
+                extraParams
+        );
+    }
+
+    private WorkflowGraph.WorkflowNode loadNodeFromVersionSnapshot(
+            String tenantId,
+            WfInstanceEntity inst,
+            String nodeId
+    ) {
+        if (definitionVersionMapper == null || inst.getDefinitionId() == null || inst.getVersion() == null
+                || nodeId == null || nodeId.isBlank()) {
+            return null;
+        }
+        WfDefinitionVersionEntity ver = definitionVersionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getTenantId, tenantId)
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, inst.getDefinitionId())
+                        .eq(WfDefinitionVersionEntity::getVersion, inst.getVersion())
+        );
+        if (ver == null || ver.getGraphJson() == null || ver.getGraphJson().isBlank()) {
+            return null;
+        }
+        try {
+            WorkflowGraph graph = objectMapper.readValue(ver.getGraphJson(), WorkflowGraph.class);
+            return graph != null ? graph.findNode(nodeId) : null;
+        } catch (Exception ex) {
+            log.warn("Failed to parse workflow graph snapshot for listener replay: definitionId={}, version={}, error={}",
+                    inst.getDefinitionId(), inst.getVersion(), ex.getMessage());
+            return null;
+        }
+    }
+
+    private Map<String, Object> findMatchingExtraParams(WorkflowGraph.WorkflowNode node, WfListenerLogEntity oldLog) {
+        if (node == null) {
+            return Map.of();
+        }
+        WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
+        if (eventType == null) {
+            return Map.of();
+        }
+        WorkflowListenerTargetType targetType = WorkflowListenerTargetType.parseOrDefault(oldLog.getTargetType());
+        String targetService = asString(oldLog.getTargetService());
+        String handlerCode = asString(oldLog.getHandlerCode());
+        String endpointCode = asString(oldLog.getEndpointCode());
+        for (ListenerSpec spec : extractListeners(node, eventType)) {
+            if (spec.targetType() == targetType
+                    && targetService.equals(asString(spec.targetService()))
+                    && handlerCode.equals(asString(spec.handlerCode()))
+                    && endpointCode.equals(asString(spec.endpointCode()))) {
+                return spec.extraParams() != null ? spec.extraParams() : Map.of();
+            }
+        }
+        return Map.of();
+    }
+
+    /**
+     * 使用流式 {@link JsonParser} 从截断的旧版 JSON 前缀中安全提取位于 {@code formData}/{@code variables} 之前的顶级字符串标量字段，
+     * 遇到截断边界即停止，避免正则回溯风险并正确还原 JSON 转义字符。
+     */
+    private Map<String, String> extractScalarPrefixFields(String rawJson) {
+        Map<String, String> extracted = new LinkedHashMap<>();
+        if (rawJson == null || rawJson.isBlank()) {
+            return extracted;
+        }
+        try (JsonParser parser = objectMapper.createParser(rawJson)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return extracted;
+            }
+            while (true) {
+                JsonToken token = parser.nextToken();
+                if (token == null || token == JsonToken.END_OBJECT) {
+                    break;
+                }
+                if (token != JsonToken.PROPERTY_NAME) {
+                    break;
+                }
+                String fieldName = parser.currentName();
+                JsonToken valueToken = parser.nextToken();
+                if (valueToken == null) {
+                    break;
+                }
+                if (valueToken == JsonToken.VALUE_STRING) {
+                    if ("nodeType".equals(fieldName)
+                            || "taskId".equals(fieldName)
+                            || "operatorId".equals(fieldName)
+                            || "operatorName".equals(fieldName)
+                            || "comment".equals(fieldName)) {
+                        extracted.put(fieldName, parser.getString());
+                    }
+                } else if (valueToken == JsonToken.START_OBJECT || valueToken == JsonToken.START_ARRAY) {
+                    parser.skipChildren();
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Stopped prefix scalar extraction at truncated boundary: {}", ex.getMessage());
+        }
+        return extracted;
     }
 
     private String truncate(String s, int maxLen) {

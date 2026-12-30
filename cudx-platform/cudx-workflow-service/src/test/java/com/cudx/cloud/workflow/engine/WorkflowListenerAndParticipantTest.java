@@ -711,4 +711,127 @@ class WorkflowListenerAndParticipantTest {
         assertEquals("workflow.listener.log_already_succeeded", alreadyOk.getMessageCode());
         assertEquals(2, invokeCount.get());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retryLog_rebuildsEventFromInstanceAndVersionWhenBothRequestAndResponseWereTruncated() {
+        com.cudx.cloud.workflow.mapper.WfInstanceMapper instanceMapper =
+                org.mockito.Mockito.mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
+        com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper versionMapper =
+                org.mockito.Mockito.mock(com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper.class);
+
+        java.util.List<WfListenerLogEntity> persistedLogs = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger invokeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicReference<com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest> lastReq =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        String largeFormText = "F".repeat(22_000);
+        String largeRespVar = "R".repeat(24_000);
+
+        when(integrationClient.invoke(any())).thenAnswer(inv -> {
+            invokeCount.incrementAndGet();
+            lastReq.set(inv.getArgument(0));
+            return R.ok(new IntegrationInvokeResponse(
+                    UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 10L, "{}",
+                    Map.of("recoveredBig", largeRespVar), null));
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            persistedLogs.add(inv.getArgument(0));
+            return null;
+        }).when(logService).saveInNewTransaction(any(WfListenerLogEntity.class));
+        org.mockito.Mockito.doAnswer(inv -> {
+            WfListenerLogEntity updated = inv.getArgument(0);
+            persistedLogs.removeIf(e -> e.getId().equals(updated.getId()));
+            persistedLogs.add(updated);
+            return null;
+        }).when(logService).updateInNewTransaction(any(WfListenerLogEntity.class));
+
+        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenAnswer(inv -> {
+            LambdaQueryWrapper<WfListenerLogEntity> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return persistedLogs.stream()
+                    .filter(e -> "SUCCESS".equals(e.getStatus()) && values.contains(e.getEventId()))
+                    .toList();
+        });
+        when(logMapper.selectOne(any(LambdaQueryWrapper.class))).thenAnswer(inv ->
+                persistedLogs.isEmpty() ? null : persistedLogs.getFirst());
+
+        UUID defId = UUID.randomUUID();
+        UUID instId = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setId(instId);
+        inst.setTenantId("t1");
+        inst.setOrgId(orgId);
+        inst.setDefinitionId(defId);
+        inst.setVersion(1);
+        inst.setBizKey("BIZ-TRUNC-01");
+        inst.setFlowCode("FLOW-TRUNC");
+        inst.setFlowName("双截断恢复流程");
+        inst.setFormData("{\"bigField\":\"" + largeFormText + "\"}");
+        inst.setVariables("{\"ctxFlag\":\"ok\"}");
+
+        WorkflowGraph.WorkflowNode node = new WorkflowGraph.WorkflowNode("appr_both", "APPROVAL", "双截断节点", Map.of(), Map.of(
+                "listeners", List.of(Map.of(
+                        "enabled", true, "eventType", "NODE_COMPLETE", "targetType", "INTEGRATION",
+                        "endpointCode", "ep-both", "execMode", "SYNC", "failurePolicy", "BLOCK",
+                        "extraParams", Map.of("channel", "erp-sync")
+                ))
+        ));
+        com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity ver = new com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity();
+        ver.setId(UUID.randomUUID());
+        ver.setTenantId("t1");
+        ver.setDefinitionId(defId);
+        ver.setVersion(1);
+        ver.setGraphJson(objectMapper.writeValueAsString(new WorkflowGraph(List.of(node), List.of())));
+
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(inst);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+
+        WorkflowListenerDispatcher dispatcher = new WorkflowListenerDispatcher(
+                loopbackBuilder(), discoveryClient, integrationClient, logMapper, logService, objectMapper,
+                instanceMapper, versionMapper
+        );
+        String executionKey = UUID.randomUUID().toString();
+
+        // 1. 首次执行后，按旧版 20,000 字符截断规则同时截断 requestPayload 与 responsePayload
+        dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u-op", "运维人", "同意通过",
+                new LinkedHashMap<>(Map.of("ctxFlag", "ok")), executionKey));
+        assertEquals(1, invokeCount.get());
+        WfListenerLogEntity legacyLog = persistedLogs.getFirst();
+        legacyLog.setRequestPayload(legacyLog.getRequestPayload().substring(0, 20_000) + "...(truncated)");
+        legacyLog.setResponsePayload(legacyLog.getResponsePayload().substring(0, 20_000) + "...(truncated)");
+
+        // 2. 自动续跑保持 fail-closed
+        BusinessException corruptedEx = assertThrows(BusinessException.class, () -> dispatcher.dispatch(
+                new WorkflowListenerDispatcher.ListenerTriggerContext(
+                        inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u-op", "运维人", "同意通过",
+                        new LinkedHashMap<>(Map.of("ctxFlag", "ok")), executionKey)));
+        assertEquals("workflow.listener.result_payload_corrupted", corruptedEx.getMessageCode());
+
+        // 3. 手工重试应基于实例快照+版本快照+截断前缀重建完整事件，重放成功并写回完整请求与响应
+        WfListenerLogEntity repaired = dispatcher.retryLog("t1", legacyLog.getId());
+        assertEquals("SUCCESS", repaired.getStatus());
+        assertEquals(1, repaired.getRetryCount());
+        assertEquals(2, invokeCount.get());
+        assertFalse(repaired.getRequestPayload().endsWith("...(truncated)"));
+        assertFalse(repaired.getResponsePayload().endsWith("...(truncated)"));
+
+        Map<String, Object> replayedParams = lastReq.get().params();
+        assertEquals(largeFormText, replayedParams.get("bigField"));
+        assertEquals("erp-sync", replayedParams.get("channel"));
+        assertEquals("u-op", replayedParams.get("operatorId"));
+        assertEquals("运维人", replayedParams.get("operatorName"));
+        assertEquals("同意通过", replayedParams.get("comment"));
+        assertEquals("APPROVAL", replayedParams.get("nodeType"));
+        assertEquals("BIZ-TRUNC-01", replayedParams.get("bizKey"));
+
+        // 4. 修复后自动续跑恢复完整变量，不再重复调用外部接口
+        Map<String, Object> resumedVars = dispatcher.dispatch(new WorkflowListenerDispatcher.ListenerTriggerContext(
+                inst, node, WorkflowListenerEventType.NODE_COMPLETE, null, "u-op", "运维人", "同意通过",
+                new LinkedHashMap<>(Map.of("ctxFlag", "ok")), executionKey));
+        assertEquals(largeRespVar, resumedVars.get("recoveredBig"));
+        assertEquals(2, invokeCount.get());
+    }
 }
