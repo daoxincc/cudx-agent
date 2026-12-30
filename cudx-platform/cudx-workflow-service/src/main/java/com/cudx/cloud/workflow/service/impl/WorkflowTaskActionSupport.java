@@ -184,11 +184,6 @@ public class WorkflowTaskActionSupport {
             // 对应流程实例当前不在待审批状态
             throw BusinessException.of(WorkflowErrorCode.TASK_INSTANCE_NOT_WAITING_HUMAN);
         }
-        // 严格遵守全局锁序 wf_instance -> wf_controlled_action：若同实例已有在途或已生效外部动作，禁止驳回退回
-        if (hasActiveControlledActionLocked(instance.getId())) {
-            // 当前流程存在执行中或已确认生效的外部受控动作，禁止驳回退回，请先完成核对或人工对账
-            throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_BLOCKED_BY_ACTIVE_ACTION);
-        }
 
         WfDefinitionVersionEntity version = loadVersion(instance.getDefinitionId(), instance.getVersion());
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());

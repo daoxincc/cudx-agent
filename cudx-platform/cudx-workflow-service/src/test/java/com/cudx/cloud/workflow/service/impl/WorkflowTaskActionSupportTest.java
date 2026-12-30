@@ -457,6 +457,29 @@ class WorkflowTaskActionSupportTest {
         verify(taskMapper, never()).update(any());
     }
 
+    @Test
+    @DisplayName("前置受控外部动作已 CONFIRMED 生效后，后续审批节点点击同意可正常通过推进流程")
+    void handleTask_allowsApproveAfterPreviousControlledActionConfirmed() {
+        UserContext approver = user("u-2", "bob", false);
+        WfTaskEntity nextTask = buildTask("u-2", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        WfInstanceEntity instance = buildWaitingInstance(nextTask.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of());
+        stubApprovalEnvironment(nextTask, instance, graph, List.of(nextTask));
+
+        WfControlledActionEntity confirmed = new WfControlledActionEntity();
+        confirmed.setId(UUID.randomUUID());
+        confirmed.setInstanceId(instance.getId());
+        confirmed.setStatus(ControlledActionStatus.CONFIRMED.name());
+        lenient().when(controlledActionMapper.lockAllByInstanceIdForUpdate(instance.getId()))
+                .thenReturn(List.of(confirmed));
+
+        taskSupport.handleTask(approver, nextTask.getId(),
+                new HandleTaskRequest(TaskHandleAction.APPROVE, "同意继续", Map.of()));
+
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), nextTask.getStatus());
+        verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
+    }
+
     private void stubApprovalEnvironment(
             WfTaskEntity task,
             WfInstanceEntity instance,

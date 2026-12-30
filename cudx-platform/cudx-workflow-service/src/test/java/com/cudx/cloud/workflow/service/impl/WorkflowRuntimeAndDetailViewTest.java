@@ -297,6 +297,18 @@ class WorkflowRuntimeAndDetailViewTest {
                 () -> runtimeWithActions.retryFailedInstance(user("u1", true), instId));
         assertEquals(409, retryBlocked.getCode());
         assertEquals("workflow.instance.retry_blocked_by_confirmed_action", retryBlocked.getMessageCode());
+
+        // 串行流程：外部动作已 CONFIRMED 但本地回写耗尽导致该节点 FAILED 时，直接重试原失败节点同样被 409 拦截防重复写入
+        UUID failedNodeExecId = UUID.randomUUID();
+        failedExec.setId(failedNodeExecId);
+        failedExec.setNodeId("n1");
+        confirmedAction.setNodeExecutionId(failedNodeExecId);
+        when(workflowEngine.parseGraph(ver.getGraphJson())).thenReturn(graph);
+
+        BusinessException serialRetryBlocked = assertThrows(BusinessException.class,
+                () -> runtimeWithActions.retryFailedInstance(user("u1", true), instId));
+        assertEquals(409, serialRetryBlocked.getCode());
+        assertEquals("workflow.instance.retry_blocked_by_confirmed_action", serialRetryBlocked.getMessageCode());
     }
 
     @Test
