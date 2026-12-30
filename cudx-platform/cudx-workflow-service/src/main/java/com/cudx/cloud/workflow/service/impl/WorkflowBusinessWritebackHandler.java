@@ -69,20 +69,9 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
     @Override
     public Map<String, Object> applyBusinessWriteback(WfControlledActionEntity action, WfOutboxEventEntity event) {
         OffsetDateTime now = OffsetDateTime.now();
-        String bizObjectId = action.getBizObjectId() != null && !action.getBizObjectId().isBlank()
-                ? action.getBizObjectId().trim()
-                : action.getId().toString();
+        String bizObjectId = resolveBizObjectId(action);
         String bizObjectType = resolveBizObjectType(action.getActionCode());
-
-        Map<String, Object> record = new LinkedHashMap<>();
-        record.put("actionId", action.getId().toString());
-        record.put("actionCode", safe(action.getActionCode()));
-        record.put("bizObjectType", bizObjectType);
-        record.put("bizObjectId", bizObjectId);
-        record.put("bizObjectVersion", safe(action.getBizObjectVersion()));
-        record.put("externalReceiptId", safe(action.getExternalReceiptId()));
-        record.put("businessStatus", STATUS_CONFIRMED_EFFECTIVE);
-        record.put("writebackAt", now.toString());
+        Map<String, Object> record = buildWritebackRecord(action, now);
 
         // 1. 同事务原子回写试点业务单据状态表 wf_biz_document_status
         if (bizDocumentStatusMapper != null) {
@@ -110,11 +99,7 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
             WfInstanceEntity instance = instanceMapper.selectById(action.getInstanceId());
             if (instance != null) {
                 Map<String, Object> vars = parseJsonMap(instance.getVariables());
-                Map<String, Object> writebacks = extractMap(vars.get("businessWriteback"));
-                writebacks.put(bizObjectId, record);
-                vars.put("businessWriteback", writebacks);
-                vars.put("lastExternalReceiptId", safe(action.getExternalReceiptId()));
-                vars.put("lastBusinessWritebackStatus", STATUS_CONFIRMED_EFFECTIVE);
+                applyWritebackToVariables(vars, action, record);
 
                 LambdaUpdateWrapper<WfInstanceEntity> update = new LambdaUpdateWrapper<WfInstanceEntity>()
                         .eq(WfInstanceEntity::getId, instance.getId())
@@ -130,7 +115,63 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         return record;
     }
 
-    private String resolveBizObjectType(String actionCode) {
+    /**
+     * 解析受控动作对应的业务单据标识（为空时退化为动作主键）。
+     *
+     * @param action 受控动作记录
+     * @return 业务单据标识
+     */
+    public static String resolveBizObjectId(WfControlledActionEntity action) {
+        return action.getBizObjectId() != null && !action.getBizObjectId().isBlank()
+                ? action.getBizObjectId().trim()
+                : action.getId().toString();
+    }
+
+    /**
+     * 按统一契约构建受控动作本地业务回写摘要（同时供实时回写与历史截断日志重放复用，杜绝双轨漂移）。
+     *
+     * @param action      已确认外部生效的受控动作记录
+     * @param writebackAt 回写时间（为空时取当前时间）
+     * @return 本地业务回写摘要映射
+     */
+    public static Map<String, Object> buildWritebackRecord(WfControlledActionEntity action, OffsetDateTime writebackAt) {
+        OffsetDateTime effectiveTime = writebackAt != null ? writebackAt : OffsetDateTime.now();
+        String bizObjectId = resolveBizObjectId(action);
+        String bizObjectType = resolveBizObjectType(action.getActionCode());
+
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("actionId", action.getId().toString());
+        record.put("actionCode", safeValue(action.getActionCode()));
+        record.put("bizObjectType", bizObjectType);
+        record.put("bizObjectId", bizObjectId);
+        record.put("bizObjectVersion", safeValue(action.getBizObjectVersion()));
+        record.put("externalReceiptId", safeValue(action.getExternalReceiptId()));
+        record.put("businessStatus", STATUS_CONFIRMED_EFFECTIVE);
+        record.put("writebackAt", effectiveTime.toString());
+        return record;
+    }
+
+    /**
+     * 将业务回写摘要按统一契约并入流程实例变量映射。
+     *
+     * @param vars   流程实例变量映射
+     * @param action 受控动作记录
+     * @param record 业务回写摘要
+     */
+    public static void applyWritebackToVariables(
+            Map<String, Object> vars,
+            WfControlledActionEntity action,
+            Map<String, Object> record
+    ) {
+        String bizObjectId = resolveBizObjectId(action);
+        Map<String, Object> writebacks = extractMapStatic(vars.get("businessWriteback"));
+        writebacks.putIfAbsent(bizObjectId, record);
+        vars.put("businessWriteback", writebacks);
+        vars.putIfAbsent("lastExternalReceiptId", safeValue(action.getExternalReceiptId()));
+        vars.putIfAbsent("lastBusinessWritebackStatus", STATUS_CONFIRMED_EFFECTIVE);
+    }
+
+    private static String resolveBizObjectType(String actionCode) {
         if (actionCode == null || actionCode.isBlank()) {
             return DEFAULT_BIZ_OBJECT_TYPE;
         }
@@ -146,7 +187,7 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
         return DEFAULT_BIZ_OBJECT_TYPE;
     }
 
-    private Map<String, Object> extractMap(Object raw) {
+    private static Map<String, Object> extractMapStatic(Object raw) {
         if (raw instanceof Map<?, ?> map) {
             Map<String, Object> copy = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
@@ -157,6 +198,10 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
             return copy;
         }
         return new LinkedHashMap<>();
+    }
+
+    private static String safeValue(String value) {
+        return value != null ? value : "";
     }
 
     private Map<String, Object> parseJsonMap(String json) {

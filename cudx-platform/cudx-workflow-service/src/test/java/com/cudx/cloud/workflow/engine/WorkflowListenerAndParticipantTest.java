@@ -940,6 +940,9 @@ class WorkflowListenerAndParticipantTest {
         action.setTenantId("t1");
         action.setInstanceId(instId);
         action.setNodeExecutionId(nodeExecId);
+        action.setActionCode("order.modify");
+        action.setBizObjectId("ORD-2026-888");
+        action.setBizObjectVersion("v3");
         action.setStatus("CONFIRMED");
         action.setExternalReceiptId("EXT-RCPT-999");
 
@@ -953,7 +956,7 @@ class WorkflowListenerAndParticipantTest {
                 instanceMapper, versionMapper, nodeExecMapper, actionMapper
         );
 
-        // 1. 首次在内存带着回执执行两个同 endpointCode 监听器，随后把第二条日志（phase=second）按旧版规则双截断
+        // 1. 首次在内存带着回执执行两个同 endpointCode 监听器，随后把两条日志都按旧版规则双截断
         Map<String, Object> runtimeVars = new LinkedHashMap<>();
         runtimeVars.put("base", "yes");
         runtimeVars.put("appr_same_ep", Map.of(
@@ -966,12 +969,24 @@ class WorkflowListenerAndParticipantTest {
                 runtimeVars, nodeExecId.toString()));
         assertEquals(2, persistedLogs.size());
 
+        WfListenerLogEntity firstLog = persistedLogs.get(0);
         WfListenerLogEntity secondLog = persistedLogs.get(1);
         String secondEventId = secondLog.getEventId();
+        firstLog.setRequestPayload(firstLog.getRequestPayload().substring(0, 20_000) + "...(truncated)");
+        firstLog.setResponsePayload("{\"success\":true,\"variables\":{\"firstToken\":\"TOK...(truncated)");
         secondLog.setRequestPayload(secondLog.getRequestPayload().substring(0, 20_000) + "...(truncated)");
         secondLog.setResponsePayload(secondLog.getResponsePayload().substring(0, 20_000) + "...(truncated)");
 
-        // 2. 手工重放第二条截断日志：必须命中 phase=second、带回原始 externalReceiptId / writebackStatus 与前序 firstToken
+        // 2. 前序第一条日志已损坏时，尝试先重放第二条日志必须按 fail-closed 拦截，防止带着缺失变量污染缓存
+        BusinessException outOfOrderEx = assertThrows(BusinessException.class,
+                () -> dispatcher.retryLog("t1", secondLog.getId()));
+        assertEquals("workflow.listener.result_payload_corrupted", outOfOrderEx.getMessageCode());
+
+        // 3. 先按序修复第一条日志，再手工重放第二条截断日志：
+        //    必须命中 phase=second、带回原始 externalReceiptId / writebackStatus、两处 businessWriteback 与前序 firstToken
+        WfListenerLogEntity repairedFirst = dispatcher.retryLog("t1", firstLog.getId());
+        assertEquals("SUCCESS", repairedFirst.getStatus());
+
         WfListenerLogEntity repaired = dispatcher.retryLog("t1", secondLog.getId());
         assertEquals("SUCCESS", repaired.getStatus());
         assertEquals(secondEventId, lastReq.get().params().get("eventId"));
@@ -979,11 +994,24 @@ class WorkflowListenerAndParticipantTest {
 
         Map<String, Object> replayedVars = (Map<String, Object>) lastReq.get().params().get("variables");
         assertEquals("TOK-1", replayedVars.get("firstToken"));
+        assertEquals("EXT-RCPT-999", replayedVars.get("lastExternalReceiptId"));
+        assertEquals("CONFIRMED_EFFECTIVE", replayedVars.get("lastBusinessWritebackStatus"));
+        Map<String, Object> instWritebacks = (Map<String, Object>) replayedVars.get("businessWriteback");
+        org.junit.jupiter.api.Assertions.assertNotNull(instWritebacks);
+        Map<String, Object> instOrdWb = (Map<String, Object>) instWritebacks.get("ORD-2026-888");
+        org.junit.jupiter.api.Assertions.assertNotNull(instOrdWb);
+        assertEquals("EXT-RCPT-999", instOrdWb.get("externalReceiptId"));
+        assertEquals("CONFIRMED_EFFECTIVE", instOrdWb.get("businessStatus"));
+
         Map<String, Object> nodeOutput = (Map<String, Object>) replayedVars.get("appr_same_ep");
         org.junit.jupiter.api.Assertions.assertNotNull(nodeOutput);
         assertEquals(actionId.toString(), nodeOutput.get("actionId"));
         assertEquals("EXT-RCPT-999", nodeOutput.get("externalReceiptId"));
         assertEquals("DONE", nodeOutput.get("writebackStatus"));
+        Map<String, Object> nodeWb = (Map<String, Object>) nodeOutput.get("businessWriteback");
+        org.junit.jupiter.api.Assertions.assertNotNull(nodeWb);
+        assertEquals("ORD-2026-888", nodeWb.get("bizObjectId"));
+        assertEquals("CONFIRMED_EFFECTIVE", nodeWb.get("businessStatus"));
 
         // 3. 若日志 eventId 无法反定位到唯一 specIndex 且同接口多监听器配置存在差异，必须 fail-closed 拒绝重放
         WfListenerLogEntity ambiguousLog = new WfListenerLogEntity();

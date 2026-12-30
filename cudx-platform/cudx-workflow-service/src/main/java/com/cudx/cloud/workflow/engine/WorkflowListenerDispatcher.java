@@ -35,6 +35,7 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfListenerLogMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
+import com.cudx.cloud.workflow.service.impl.WorkflowBusinessWritebackHandler;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.client.ServiceInstance;
@@ -893,11 +894,18 @@ public class WorkflowListenerDispatcher {
         Map<String, Object> extraParams = (specMatch.spec() != null && specMatch.spec().extraParams() != null)
                 ? specMatch.spec().extraParams()
                 : Map.of();
+        WfControlledActionEntity confirmedAction = (eventType == WorkflowListenerEventType.NODE_COMPLETE
+                && controlledActionMapper != null)
+                ? resolveConfirmedActionForNode(tenantId, inst.getId(), specMatch.executionKey(), nodeExecutions)
+                : null;
         Map<String, Object> variables = enrichVariablesForReplay(
                 new ReplayMatchInput(tenantId, inst, oldLog, allSpecs),
                 specMatch,
-                nodeExecutions
+                confirmedAction
         );
+        String bizKey = (inst.getBizKey() != null && !inst.getBizKey().isBlank())
+                ? inst.getBizKey()
+                : (confirmedAction != null ? WorkflowBusinessWritebackHandler.resolveBizObjectId(confirmedAction) : "");
 
         return new WorkflowListenerEvent(
                 oldLog.getEventId(),
@@ -905,7 +913,7 @@ public class WorkflowListenerDispatcher {
                 tenantId,
                 inst.getOrgId() != null ? inst.getOrgId().toString() : "",
                 inst.getId().toString(),
-                inst.getBizKey() != null ? inst.getBizKey() : "",
+                bizKey,
                 inst.getFlowCode() != null ? inst.getFlowCode() : "",
                 inst.getFlowName() != null ? inst.getFlowName() : "",
                 oldLog.getNodeId(),
@@ -1032,37 +1040,44 @@ public class WorkflowListenerDispatcher {
     }
 
     /**
-     * 补齐因外层事务回滚尚未落库到 {@code wf_instance.variables} 的节点受控动作回执与前序已成功同步监听器回写变量。
+     * 补齐因外层事务回滚尚未落库到 {@code wf_instance.variables} 的节点受控动作回执、业务回写结果与前序已成功同步监听器回写变量；
+     * 若前序同步监听器存在响应载荷损坏的 {@code SUCCESS} 日志，按 fail-closed 立即阻断，强制先按序修复前序日志再重放后续日志。
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> enrichVariablesForReplay(
             ReplayMatchInput input,
             SpecMatchResult specMatch,
-            List<WfNodeExecutionEntity> nodeExecutions
+            WfControlledActionEntity confirmedAction
     ) {
         Map<String, Object> variables = readJsonMap(input.instance().getVariables());
         WfListenerLogEntity oldLog = input.oldLog();
         WorkflowListenerEventType eventType = WorkflowListenerEventType.parseOrNull(oldLog.getEventType());
 
-        // 1. 若为 NODE_COMPLETE，补齐受控动作确认回执（externalReceiptId / writebackStatus / actionId）
-        if (eventType == WorkflowListenerEventType.NODE_COMPLETE && controlledActionMapper != null) {
-            WfControlledActionEntity confirmedAction = resolveConfirmedActionForNode(
-                    input.tenantId(), input.instance().getId(), specMatch.executionKey(), nodeExecutions);
-            if (confirmedAction != null && oldLog.getNodeId() != null && !oldLog.getNodeId().isBlank()) {
-                Map<String, Object> nodeOutput = new LinkedHashMap<>();
-                Object existing = variables.get(oldLog.getNodeId());
-                if (existing instanceof Map<?, ?> existingMap) {
-                    nodeOutput.putAll((Map<String, Object>) existingMap);
-                }
-                nodeOutput.putIfAbsent("actionId", confirmedAction.getId().toString());
-                nodeOutput.putIfAbsent("externalReceiptId",
-                        confirmedAction.getExternalReceiptId() != null ? confirmedAction.getExternalReceiptId() : "");
-                nodeOutput.putIfAbsent("writebackStatus", ControlledActionWritebackStatus.DONE.name());
-                variables.put(oldLog.getNodeId(), nodeOutput);
+        // 1. 若为 NODE_COMPLETE，补齐受控动作确认回执与两处业务回写结果（节点输出 + 实例变量）
+        if (eventType == WorkflowListenerEventType.NODE_COMPLETE
+                && confirmedAction != null && oldLog.getNodeId() != null && !oldLog.getNodeId().isBlank()) {
+            OffsetDateTime writebackAt = confirmedAction.getUpdatedAt() != null
+                    ? confirmedAction.getUpdatedAt()
+                    : OffsetDateTime.now();
+            Map<String, Object> bizWritebackRecord =
+                    WorkflowBusinessWritebackHandler.buildWritebackRecord(confirmedAction, writebackAt);
+            WorkflowBusinessWritebackHandler.applyWritebackToVariables(variables, confirmedAction, bizWritebackRecord);
+
+            Map<String, Object> nodeOutput = new LinkedHashMap<>();
+            Object existing = variables.get(oldLog.getNodeId());
+            if (existing instanceof Map<?, ?> existingMap) {
+                nodeOutput.putAll((Map<String, Object>) existingMap);
             }
+            nodeOutput.putIfAbsent("actionId", confirmedAction.getId().toString());
+            nodeOutput.putIfAbsent("externalReceiptId",
+                    confirmedAction.getExternalReceiptId() != null ? confirmedAction.getExternalReceiptId() : "");
+            nodeOutput.putIfAbsent("writebackStatus", ControlledActionWritebackStatus.DONE.name());
+            nodeOutput.putIfAbsent("businessWriteback", bizWritebackRecord);
+            variables.put(oldLog.getNodeId(), nodeOutput);
         }
 
-        // 2. 若精确命中了 specIndex > 0，按顺序合并前序已成功同步监听器尚未落库的回写变量
+        // 2. 若精确命中了 specIndex > 0，按顺序合并前序同步监听器尚未落库的回写变量；
+        //    若前序存在响应载荷损坏的 SUCCESS 日志，直接 fail-closed 报错，防止带着缺失变量重放后续监听器
         if (eventType != null && specMatch.specIndex() > 0
                 && specMatch.executionKey() != null && !specMatch.executionKey().isBlank()) {
             DeterministicEventScope scope = new DeterministicEventScope(
@@ -1073,7 +1088,7 @@ public class WorkflowListenerDispatcher {
                     continue;
                 }
                 String prevEventId = computeDeterministicEventId(scope, eventType, prevSpec, i);
-                WfListenerLogEntity prevLog = findUsableSucceededListenerLog(input.tenantId(), prevEventId);
+                WfListenerLogEntity prevLog = findSucceededListenerLog(input.tenantId(), prevEventId);
                 if (prevLog != null) {
                     Map<String, Object> prevVars = extractResultVariables(prevEventId, prevLog.getResponsePayload());
                     if (!prevVars.isEmpty()) {
