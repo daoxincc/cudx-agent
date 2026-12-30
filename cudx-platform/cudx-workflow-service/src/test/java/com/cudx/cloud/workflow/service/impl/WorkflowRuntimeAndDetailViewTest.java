@@ -146,7 +146,13 @@ class WorkflowRuntimeAndDetailViewTest {
         ver.setGraphJson("{\"nodes\":[],\"edges\":[]}");
         ver.setFormSchema("[]");
 
-        WorkflowGraph graph = new WorkflowGraph(List.of(), List.of());
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(new WorkflowGraph.WorkflowEdge("e1", "start_1", "end_1", null, ""))
+        );
         when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(published);
         when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
         when(workflowEngine.parseGraph(ver.getGraphJson())).thenReturn(graph);
@@ -836,5 +842,128 @@ class WorkflowRuntimeAndDetailViewTest {
         } finally {
             com.cudx.cloud.common.security.UserContextHolder.clear();
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startInstance_allowsLegacyDigestRetryWhenTitleMatchesAndRejectsWhenTitleDiffers() {
+        UUID defId = UUID.randomUUID();
+        String requestId = "req-legacy-digest-001";
+        Map<String, Object> formData = Map.of("reason", "出差");
+        // 旧版摘要：仅含 definitionId / bizKey / formData，不含 title
+        Map<String, Object> legacyPayload = new java.util.LinkedHashMap<>();
+        legacyPayload.put("definitionId", defId.toString());
+        legacyPayload.put("bizKey", "BIZ-OLD");
+        legacyPayload.put("formData",
+                com.cudx.cloud.common.security.ControlledActionTokenSigner.canonicalizeValue(formData));
+        String legacyDigest;
+        try {
+            legacyDigest = com.cudx.cloud.common.security.ControlledActionTokenSigner.sha256Hex(
+                    objectMapper.writeValueAsString(legacyPayload));
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+
+        WfDefinitionVersionEntity frozenV1 = new WfDefinitionVersionEntity();
+        frozenV1.setDefinitionId(defId);
+        frozenV1.setVersion(1);
+        frozenV1.setGraphJson("{\"nodes\":[],\"edges\":[]}");
+        frozenV1.setFormSchema("[]");
+
+        WorkflowGraph frozenGraph = new WorkflowGraph(List.of(), List.of());
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(frozenV1);
+        when(workflowEngine.parseGraph(frozenV1.getGraphJson())).thenReturn(frozenGraph);
+        when(workflowFormService.filterAndValidateForStart("[]", frozenGraph, formData)).thenReturn(formData);
+
+        UserContext starter = user("u1", false);
+        com.cudx.cloud.common.security.UserContextHolder.set(starter);
+        try {
+            // 1. 存量带显式标题的旧请求：原样带相同标题重试放行，改标题返回 409
+            WfInstanceEntity withExplicitTitle = new WfInstanceEntity();
+            withExplicitTitle.setId(UUID.randomUUID());
+            withExplicitTitle.setTenantId("t1");
+            withExplicitTitle.setDefinitionId(defId);
+            withExplicitTitle.setVersion(1);
+            withExplicitTitle.setStarterId("u1");
+            withExplicitTitle.setStarterName("u1");
+            withExplicitTitle.setFlowName("出差审批");
+            withExplicitTitle.setTitle("北京出差申请");
+            withExplicitTitle.setRequestId(requestId);
+            withExplicitTitle.setRequestDigest(legacyDigest);
+            withExplicitTitle.setStatus(WorkflowInstanceStatus.RUNNING.name());
+            when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(withExplicitTitle);
+
+            WfInstanceEntity sameTitleRes = runtimeService.startInstance(
+                    starter, new StartInstanceRequest(defId, "北京出差申请", "BIZ-OLD", formData, requestId));
+            assertEquals(withExplicitTitle.getId(), sameTitleRes.getId());
+
+            BusinessException diffTitleEx = assertThrows(BusinessException.class, () -> runtimeService.startInstance(
+                    starter, new StartInstanceRequest(defId, "上海出差申请", "BIZ-OLD", formData, requestId)));
+            assertEquals(409, diffTitleEx.getCode());
+
+            // 2. 存量不带标题（系统默认标题）的旧请求：原样不带标题重试放行
+            WfInstanceEntity withDefaultTitle = new WfInstanceEntity();
+            withDefaultTitle.setId(UUID.randomUUID());
+            withDefaultTitle.setTenantId("t1");
+            withDefaultTitle.setDefinitionId(defId);
+            withDefaultTitle.setVersion(1);
+            withDefaultTitle.setStarterId("u1");
+            withDefaultTitle.setStarterName("u1");
+            withDefaultTitle.setFlowName("出差审批");
+            withDefaultTitle.setTitle("u1 发起的「出差审批」");
+            withDefaultTitle.setRequestId(requestId);
+            withDefaultTitle.setRequestDigest(legacyDigest);
+            withDefaultTitle.setStatus(WorkflowInstanceStatus.RUNNING.name());
+            when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(withDefaultTitle);
+
+            WfInstanceEntity defaultTitleRes = runtimeService.startInstance(
+                    starter, new StartInstanceRequest(defId, "", "BIZ-OLD", formData, requestId));
+            assertEquals(withDefaultTitle.getId(), defaultTitleRes.getId());
+        } finally {
+            com.cudx.cloud.common.security.UserContextHolder.clear();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startInstance_blocksLegacyPublishedDefectiveGraphOnNewInstanceStart() {
+        UUID defId = UUID.randomUUID();
+        com.cudx.cloud.workflow.entity.WfDefinitionEntity def = new com.cudx.cloud.workflow.entity.WfDefinitionEntity();
+        def.setId(defId);
+        def.setTenantId("t1");
+        def.setFlowCode("legacy_flow");
+        def.setFlowName("历史缺陷流程");
+        def.setStatus("PUBLISHED");
+        def.setCurrentVersion(1);
+        def.setDeleted(false);
+
+        WfDefinitionVersionEntity ver = new WfDefinitionVersionEntity();
+        ver.setDefinitionId(defId);
+        ver.setVersion(1);
+        ver.setGraphJson("{\"legacy\":true}");
+        ver.setFormSchema("[]");
+
+        // 升级前已发布的 END 带出边缺陷图
+        WorkflowGraph endWithOutgoing = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("appr_1", "APPROVAL", "审批", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "end_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "end_1", "appr_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "appr_1", "end_2", null, "")
+                )
+        );
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(def);
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(ver);
+        when(workflowEngine.parseGraph(ver.getGraphJson())).thenReturn(endWithOutgoing);
+
+        UserContext starter = user("u1", false);
+        BusinessException ex = assertThrows(BusinessException.class, () -> runtimeService.startInstance(
+                starter, new StartInstanceRequest(defId, "发起测试", "BIZ-1", Map.of(), null)));
+        assertEquals("workflow.definition.graph_end_node_outgoing_forbidden", ex.getMessageCode());
     }
 }

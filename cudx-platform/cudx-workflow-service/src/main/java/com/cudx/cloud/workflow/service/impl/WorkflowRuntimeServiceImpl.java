@@ -36,6 +36,7 @@ import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
+import com.cudx.cloud.workflow.engine.WorkflowGraphValidator;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
@@ -319,6 +320,8 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         WorkflowGraph graph = version == defaultVersion
                 ? defaultGraph
                 : workflowEngine.parseGraph(version.getGraphJson());
+        // 复用与发布一致的图结构校验，阻断升级前已发布的缺陷版本继续发起新实例（不影响在途实例与幂等查询）
+        WorkflowGraphValidator.validateForPublish(graph);
         Map<String, Object> formMap = workflowFormService.filterAndValidateForStart(
                 version.getFormSchema(), graph, req.formData());
         String normalizedExplicitTitle = req.title() != null ? req.title().trim() : "";
@@ -387,7 +390,9 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
             if (inserted == 0) {
                 WfInstanceEntity concurrentExisting = findInstanceByRequestId(tenantId, normalizedRequestId);
                 if (concurrentExisting != null) {
-                    return verifyAndReturnIdempotentInstance(concurrentExisting, requestDigest);
+                    String legacyDigest = computeLegacyStartRequestDigest(def.getId(), normalizedBizKey, formMap);
+                    return verifyAndReturnIdempotentInstance(
+                            concurrentExisting, requestDigest, legacyDigest, normalizedExplicitTitle);
                 }
                 // 并发幂等发起冲突，请重试查询流程实例
                 throw BusinessException.of(WorkflowErrorCode.INSTANCE_CONCURRENT_IDEMPOTENT_CONFLICT);
@@ -616,16 +621,48 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         String normalizedExplicitTitle = req.title() != null ? req.title().trim() : "";
         String expectedDigest = computeStartRequestDigest(
                 existing.getDefinitionId(), normalizedBizKey, normalizedExplicitTitle, formMap);
-        return verifyAndReturnIdempotentInstance(existing, expectedDigest);
+        String legacyDigest = computeLegacyStartRequestDigest(
+                existing.getDefinitionId(), normalizedBizKey, formMap);
+        return verifyAndReturnIdempotentInstance(existing, expectedDigest, legacyDigest, normalizedExplicitTitle);
     }
 
-    private WfInstanceEntity verifyAndReturnIdempotentInstance(WfInstanceEntity existing, String expectedDigest) {
+    private WfInstanceEntity verifyAndReturnIdempotentInstance(
+            WfInstanceEntity existing,
+            String expectedDigest,
+            String legacyDigest,
+            String normalizedExplicitTitle
+    ) {
         DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
-        if (existing.getRequestDigest() == null || !existing.getRequestDigest().equalsIgnoreCase(expectedDigest)) {
+        String storedDigest = existing.getRequestDigest();
+        if (storedDigest == null) {
             // 同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用
             throw BusinessException.of(WorkflowErrorCode.INSTANCE_IDEMPOTENT_DIGEST_MISMATCH);
         }
-        return existing;
+        if (storedDigest.equalsIgnoreCase(expectedDigest)) {
+            return existing;
+        }
+        // 兼容升级前不含 title 字段的存量摘要：命中旧摘要且标题一致时放行，修改标题仍返回 409
+        if (legacyDigest != null
+                && storedDigest.equalsIgnoreCase(legacyDigest)
+                && isLegacyTitleConsistent(existing, normalizedExplicitTitle)) {
+            return existing;
+        }
+        // 同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用
+        throw BusinessException.of(WorkflowErrorCode.INSTANCE_IDEMPOTENT_DIGEST_MISMATCH);
+    }
+
+    private boolean isLegacyTitleConsistent(WfInstanceEntity existing, String normalizedExplicitTitle) {
+        String existingTitle = existing.getTitle() != null ? existing.getTitle().trim() : "";
+        if (normalizedExplicitTitle != null && !normalizedExplicitTitle.isBlank()) {
+            return normalizedExplicitTitle.equals(existingTitle);
+        }
+        if (existingTitle.isBlank()) {
+            return true;
+        }
+        String starterName = existing.getStarterName() != null ? existing.getStarterName() : "";
+        String flowName = existing.getFlowName() != null ? existing.getFlowName() : "";
+        String defaultTitle = starterName + " 发起的「" + flowName + "」";
+        return defaultTitle.equals(existingTitle);
     }
 
     private String computeStartRequestDigest(
@@ -638,6 +675,14 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         payload.put("definitionId", definitionId.toString());
         payload.put("bizKey", bizKey != null ? bizKey : "");
         payload.put("title", title != null ? title : "");
+        payload.put("formData", ControlledActionTokenSigner.canonicalizeValue(formMap != null ? formMap : Map.of()));
+        return ControlledActionTokenSigner.sha256Hex(writeJsonSafe(payload));
+    }
+
+    private String computeLegacyStartRequestDigest(UUID definitionId, String bizKey, Map<String, Object> formMap) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("definitionId", definitionId.toString());
+        payload.put("bizKey", bizKey != null ? bizKey : "");
         payload.put("formData", ControlledActionTokenSigner.canonicalizeValue(formMap != null ? formMap : Map.of()));
         return ControlledActionTokenSigner.sha256Hex(writeJsonSafe(payload));
     }
