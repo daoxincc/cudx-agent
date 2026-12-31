@@ -29,6 +29,7 @@ import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
 import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
 import com.cudx.cloud.job.service.JobInfoService;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.ObjectUtils;
@@ -176,7 +177,12 @@ public class JobInfoServiceImpl implements JobInfoService {
                 : null);
         entity.setDeleted(false);
 
-        jobInfoMapper.insert(entity);
+        try {
+            jobInfoMapper.insert(entity);
+        } catch (DuplicateKeyException ex) {
+            // 任务编码已存在
+            throw translateCodeConflict(ex, JobErrorCode.JOB_CODE_ALREADY_EXISTS, code);
+        }
         if (entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING) {
             JobTransactionActions.afterCommit(schedulerEngine::wakeUp);
         }
@@ -214,7 +220,7 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setUpdatedBy(currentUsername());
         entity.setUpdatedAt(now);
         // 只写表单字段和本次计划，显式清除切换执行模式后不再使用的服务名。
-        jobInfoMapper.update(scheduleUpdate(entity)
+        LambdaUpdateWrapper<JobInfoEntity> changes = scheduleUpdate(entity)
                 .set(JobInfoEntity::getJobCode, entity.getJobCode())
                 .set(JobInfoEntity::getJobName, entity.getJobName())
                 .set(JobInfoEntity::getJobGroup, entity.getJobGroup())
@@ -230,7 +236,13 @@ public class JobInfoServiceImpl implements JobInfoService {
                 .set(JobInfoEntity::getTimeoutSeconds, entity.getTimeoutSeconds())
                 .set(JobInfoEntity::getRetryCount, entity.getRetryCount())
                 .set(JobInfoEntity::getAlarmUserIds, entity.getAlarmUserIds())
-                .set(JobInfoEntity::getRemark, entity.getRemark()));
+                .set(JobInfoEntity::getRemark, entity.getRemark());
+        try {
+            jobInfoMapper.update(changes);
+        } catch (DuplicateKeyException ex) {
+            // 任务编码已被占用
+            throw translateCodeConflict(ex, JobErrorCode.JOB_CODE_OCCUPIED, code);
+        }
         if (entity.getNextTriggerTime() != null) {
             JobTransactionActions.afterCommit(schedulerEngine::wakeUp);
         }
@@ -575,5 +587,23 @@ public class JobInfoServiceImpl implements JobInfoService {
             // 字段长度不能超过指定字符数
             throw BusinessException.of(JobErrorCode.TEXT_TOO_LONG, field, limit);
         }
+    }
+
+    /**
+     * 预检查与写入之间仍可能发生并发抢占，仅转换任务编码唯一索引冲突。
+     *
+     * @param failure 写入异常
+     * @param error 新增或编辑对应的业务错误
+     * @param code 任务编码
+     * @return 对应的业务异常或其他约束产生的原始异常
+     */
+    private RuntimeException translateCodeConflict(DuplicateKeyException failure, JobErrorCode error, String code) {
+        String detail = failure.getMostSpecificCause().getMessage();
+        if (detail == null || !detail.contains("\"uk_job_info_code\"")) {
+            return failure;
+        }
+        log.debug("并发写入任务时编码已被占用", failure);
+        // 任务编码已存在或已被占用
+        return BusinessException.of(error, code);
     }
 }

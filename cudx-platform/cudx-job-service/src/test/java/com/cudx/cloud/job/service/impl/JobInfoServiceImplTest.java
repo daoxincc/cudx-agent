@@ -16,6 +16,8 @@ import com.cudx.cloud.job.dto.ExecutorServiceVO;
 import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.enums.JobErrorCode;
+import org.springframework.dao.DuplicateKeyException;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
@@ -362,5 +364,33 @@ class JobInfoServiceImplTest {
         request.setRemark("");
         request.setJobParam("a\0b");
         assertThrows(BusinessException.class, () -> service.create(request));
+    }
+
+    /** 预检查通过后，并发写入占用相同编码也应得到既有业务错误。 */
+    @Test
+    void translatesConcurrentCodeConflicts() {
+        JobInfoSaveRequest request = validBeanRequest("race", JobStatusConstants.STATUS_RUNNING);
+        DuplicateKeyException conflict = new DuplicateKeyException("duplicate key", new java.sql.SQLException("unique constraint \"uk_job_info_code\""));
+        when(jobInfoMapper.insert(any(JobInfoEntity.class))).thenThrow(conflict);
+        BusinessException createError = assertThrows(BusinessException.class, () -> service.create(request));
+        assertEquals(JobErrorCode.JOB_CODE_ALREADY_EXISTS.messageCode(), createError.getMessageCode());
+
+        JobInfoEntity existing = new JobInfoEntity();
+        existing.setId(UUID.randomUUID());
+        existing.setTenantId("default");
+        existing.setJobCode("before");
+        when(jobInfoMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(jobInfoMapper.update(any(LambdaUpdateWrapper.class))).thenThrow(conflict);
+        BusinessException editError = assertThrows(BusinessException.class, () -> service.update(existing.getId(), request));
+        assertEquals(JobErrorCode.JOB_CODE_OCCUPIED.messageCode(), editError.getMessageCode());
+        verify(schedulerEngine, never()).wakeUp();
+    }
+
+    /** 主键冲突不得误报为编码占用。 */
+    @Test
+    void preservesOtherUniqueConflicts() {
+        when(jobInfoMapper.insert(any(JobInfoEntity.class))).thenThrow(new DuplicateKeyException("job_info_pkey"));
+        assertThrows(DuplicateKeyException.class,
+                () -> service.create(validBeanRequest("race", JobStatusConstants.STATUS_STOPPED)));
     }
 }
