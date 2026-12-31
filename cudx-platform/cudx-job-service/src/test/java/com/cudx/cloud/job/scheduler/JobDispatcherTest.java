@@ -165,7 +165,7 @@ class JobDispatcherTest {
         verify(jobLogMapper).insert(okCaptor.capture());
         assertEquals(3, okCaptor.getValue().getScheduleVersion());
         ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(jobLogMapper).update(updates.capture());
+        verify(jobLogMapper, times(2)).update(updates.capture());
         assertTrue(updates.getValue().getSqlSegment().contains("handle_status"));
         assertTrue(updates.getValue().getSqlSet().contains("handle_end_time"));
         assertEquals("SUCCESS", okCaptor.getValue().getHandleStatus());
@@ -281,11 +281,11 @@ class JobDispatcherTest {
 
     @Test
     void completedHttpRequestOnlyUpdatesReceiptWhenAlreadyKilled() {
-        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(0, 1);
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1, 0, 1);
         JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/missing");
         dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
         ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(jobLogMapper, times(2)).update(updates.capture());
+        verify(jobLogMapper, times(3)).update(updates.capture());
         assertTrue(updates.getValue().getSqlSet().contains("trigger_status"));
         assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
         org.mockito.Mockito.verifyNoInteractions(alarmService);
@@ -310,6 +310,10 @@ class JobDispatcherTest {
             dispatcher.dispatch(new JobDispatcher.DispatchCommand(
                     beanJob(strategy), JobTriggerType.CRON, null, null, 0, claimed));
         }
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(
+                beanJob("FIRST"), JobTriggerType.MANUAL, null, null, 0));
+        JobInfoEntity http = httpJob("http://127.0.0.1:" + serverPort + "/api/v1/job-executor/run");
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(http, JobTriggerType.MANUAL, null, null, 0));
         assertEquals(0, hits.get());
         org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
@@ -379,11 +383,11 @@ class JobDispatcherTest {
     void shouldNotAlarmForUnknownReceiptAfterKill() {
         when(discoveryClient.getInstances("cudx-worker"))
                 .thenReturn(List.of(instance("worker", "127.0.0.1", serverPort, true)));
-        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(0, 1);
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1, 0, 1);
         dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("FIRST"), JobTriggerType.MANUAL, null, null, 0));
         ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(jobLogMapper, times(2)).update(updates.capture());
-        assertTrue(updates.getAllValues().getFirst().getSqlSegment().contains("handle_status"));
+        verify(jobLogMapper, times(3)).update(updates.capture());
+        assertTrue(updates.getAllValues().get(1).getSqlSegment().contains("handle_status"));
         assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
         org.mockito.Mockito.verifyNoInteractions(alarmService);
     }

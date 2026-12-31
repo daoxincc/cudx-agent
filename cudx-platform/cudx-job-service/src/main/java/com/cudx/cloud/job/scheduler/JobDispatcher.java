@@ -347,7 +347,7 @@ public class JobDispatcher {
         JobInfoEntity job = cmd.job();
         String baseUrl = instance.getUri().toString();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, shard, baseUrl, allowReuse);
-        if (logEntity == cmd.claimedLog() && !prepareDelivery(logEntity, baseUrl)) {
+        if (!prepareDelivery(logEntity, baseUrl)) {
             return logEntity.getId();
         }
 
@@ -418,6 +418,7 @@ public class JobDispatcher {
                 .eq(JobLogEntity::getId, entry.getId())
                 .eq(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name())
                 .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(), JobTriggerStatus.DISPATCHING.name())
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.DISPATCHING.name())
                 .set(JobLogEntity::getShardIndex, entry.getShardIndex())
                 .set(JobLogEntity::getShardTotal, entry.getShardTotal())
                 .set(JobLogEntity::getExecutorAddress, address)) > 0;
@@ -591,7 +592,7 @@ public class JobDispatcher {
         JobInfoEntity job = cmd.job();
         String param = cmd.overrideParam();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, job.getHandlerName(), true);
-        if (logEntity == cmd.claimedLog() && !prepareDelivery(logEntity, job.getHandlerName())) {
+        if (!prepareDelivery(logEntity, job.getHandlerName())) {
             return logEntity.getId();
         }
         logEntity.setHandleStartTime(OffsetDateTime.now());
