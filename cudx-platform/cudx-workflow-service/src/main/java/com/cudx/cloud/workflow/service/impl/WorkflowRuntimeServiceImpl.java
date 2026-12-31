@@ -304,14 +304,19 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                         .orderByAsc(WfTaskEntity::getCreatedAt)
                         .orderByAsc(WfTaskEntity::getSequenceOrder)
         );
-        assertCanViewInstance(user, instance, tasks);
+        boolean isCcRecipient = ccSupport != null
+                && user != null
+                && user.userId() != null
+                && ccSupport.hasCcRecord(user.tenantId(), instance.getId(), user.userId());
+        assertCanViewInstance(user, instance, tasks, isCcRecipient);
         String graphJson = version != null ? version.getGraphJson() : "{\"nodes\":[],\"edges\":[]}";
         String formSchema = version != null ? version.getFormSchema() : "[]";
         WorkflowGraph graph = workflowEngine.parseGraph(graphJson);
 
         Map<String, String> fieldPermissions = detailViewSupport.resolveDetailFieldPermissions(
                 user, instance, taskId,
-                new WorkflowDetailViewSupport.DetailPermissionContext(formSchema, graph, executions, tasks));
+                new WorkflowDetailViewSupport.DetailPermissionContext(
+                        formSchema, graph, executions, tasks, isCcRecipient));
 
         Map<String, Object> rawFormData = readJsonMap(instance.getFormData());
         Map<String, Object> maskedFormData = workflowFormService.maskHiddenFields(rawFormData, fieldPermissions);
@@ -527,11 +532,17 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
     /**
      * 校验当前用户是否有权查看指定流程实例详情（放行发起人、管理员、任务经办人、抄送人及数据权限覆盖范围内的成员）。
      *
-     * @param user     当前登录用户上下文
-     * @param instance 流程实例实体
-     * @param tasks    流程实例下的审批任务列表
+     * @param user          当前登录用户上下文
+     * @param instance      流程实例实体
+     * @param tasks         流程实例下的审批任务列表
+     * @param isCcRecipient 当前用户是否为该实例的抄送接收人
      */
-    private void assertCanViewInstance(UserContext user, WfInstanceEntity instance, List<WfTaskEntity> tasks) {
+    private void assertCanViewInstance(
+            UserContext user,
+            WfInstanceEntity instance,
+            List<WfTaskEntity> tasks,
+            boolean isCcRecipient
+    ) {
         if (user == null || !user.isAuthenticated()) {
             // 未登录或身份凭证无效
             throw BusinessException.of(WorkflowErrorCode.CREDENTIALS_INVALID);
@@ -550,7 +561,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
         if (DataScopeValidator.canAccess(user, instance.getOrgId(), instance.getStarterId())) {
             return;
         }
-        if (ccSupport != null && ccSupport.hasCcRecord(user.tenantId(), instance.getId(), user.userId())) {
+        if (isCcRecipient) {
             return;
         }
         // 无权查看该流程实例详情

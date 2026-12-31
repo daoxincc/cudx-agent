@@ -21,5 +21,11 @@ export default {
   retryLoadMeta: 'Retry',
   confirmNewRequestTitle: 'Confirm New Submission',
   confirmNewRequestMessage: 'The outcome of your previous submission is still unconfirmed and the request details have changed. Continuing will use a new request ID and may create a duplicate workflow. Please check "Initiated by Me" first. Continue anyway?',
-  confirmNewRequestButton: 'Submit as New'
+  confirmNewRequestButton: 'Submit as New',
+  uncertainRecordTitle: 'Previous submission outcome is unconfirmed',
+  uncertainRecordDesc: 'Your last submission may have timed out before a response was received. To avoid duplicates, check "Initiated by Me" first or restore the previous request ID to retry. Dismiss this notice if you intend to start a brand-new workflow.',
+  restoreAndRetry: 'Restore & Retry Previous',
+  goCheckMyStarted: 'Check "Initiated by Me"',
+  dismissUncertainRecord: 'Dismiss & Start New',
+  uncertainRecordRestored: 'Previous form data and request ID restored. Click submit to retry safely.'
 } as const

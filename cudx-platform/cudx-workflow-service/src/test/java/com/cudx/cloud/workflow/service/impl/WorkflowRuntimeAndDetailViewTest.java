@@ -122,6 +122,12 @@ class WorkflowRuntimeAndDetailViewTest {
                 null, null, DataScopeType.ALL, Set.of());
     }
 
+    private UserContext scopedUser(String id, DataScopeType scope) {
+        return new UserContext(id, id, "t1",
+                Set.of("USER"), Set.of(), false,
+                null, null, scope, Set.of());
+    }
+
     @Test
     void shouldGetStartMetaAndStartInstanceAndValidatePublishStatus() {
         UUID defId = UUID.randomUUID();
@@ -357,11 +363,76 @@ class WorkflowRuntimeAndDetailViewTest {
                 .thenReturn(Map.of("a", "HIDDEN", "b", "READONLY"));
 
         Map<String, String> unionPerms = detailViewSupport.resolveDetailFieldPermissions(
-                user("u1", false), inst, null,
+                user("admin-1", true), inst, null,
                 new WorkflowDetailViewSupport.DetailPermissionContext("[]", graph, List.of(doneStart, doneApproval), List.of())
         );
         assertEquals("READONLY", unionPerms.get("a"));
         assertEquals("READONLY", unionPerms.get("b"));
+
+        // 抄送接收人同样获取已完成节点的可见并集
+        Map<String, String> ccPerms = detailViewSupport.resolveDetailFieldPermissions(
+                scopedUser("cc-1", DataScopeType.SELF), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext("[]", graph, List.of(doneStart, doneApproval), List.of(), true)
+        );
+        assertEquals("READONLY", ccPerms.get("a"));
+        assertEquals("READONLY", ccPerms.get("b"));
+
+        // 全局数据权限（DataScopeType.ALL）同样获取已完成节点的可见并集
+        Map<String, String> allOrgPerms = detailViewSupport.resolveDetailFieldPermissions(
+                scopedUser("global-viewer", DataScopeType.ALL), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext("[]", graph, List.of(doneStart, doneApproval), List.of(), false)
+        );
+        assertEquals("READONLY", allOrgPerms.get("a"));
+        assertEquals("READONLY", allOrgPerms.get("b"));
+
+        // 纯审批人（含部门数据权限）去掉 taskId 时仅可见本人参与节点（n1），无法越权看到 START 节点的 a 字段
+        WfTaskEntity approverTask = new WfTaskEntity();
+        approverTask.setId(UUID.randomUUID());
+        approverTask.setInstanceId(inst.getId());
+        approverTask.setNodeId("n1");
+        approverTask.setAssigneeId("approver-1");
+        approverTask.setStatus("PENDING");
+        Map<String, String> approverWithoutTaskId = detailViewSupport.resolveDetailFieldPermissions(
+                scopedUser("approver-1", DataScopeType.ORG), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext(
+                        "[]", graph, List.of(doneStart, doneApproval), List.of(approverTask), false)
+        );
+        assertEquals("HIDDEN", approverWithoutTaskId.get("a"));
+        assertEquals("READONLY", approverWithoutTaskId.get("b"));
+
+        // 纯发起人查看详情时仅可见 START 节点，无法看到审批节点对发起人隐藏的 b 字段
+        inst.setStarterId("starter-1");
+        Map<String, String> starterPerms = detailViewSupport.resolveDetailFieldPermissions(
+                scopedUser("starter-1", DataScopeType.SELF), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext(
+                        "[]", graph, List.of(doneStart, doneApproval), List.of(approverTask), false)
+        );
+        assertEquals("READONLY", starterPerms.get("a"));
+        assertEquals("HIDDEN", starterPerms.get("b"));
+
+        // 发起人兼任审批人时，可见本人 START + n1 节点并集
+        WfTaskEntity selfApprovalTask = new WfTaskEntity();
+        selfApprovalTask.setId(UUID.randomUUID());
+        selfApprovalTask.setInstanceId(inst.getId());
+        selfApprovalTask.setNodeId("n1");
+        selfApprovalTask.setAssigneeId("starter-1");
+        selfApprovalTask.setStatus("APPROVED");
+        Map<String, String> dualRolePerms = detailViewSupport.resolveDetailFieldPermissions(
+                scopedUser("starter-1", DataScopeType.SELF), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext(
+                        "[]", graph, List.of(doneStart, doneApproval), List.of(selfApprovalTask), false)
+        );
+        assertEquals("READONLY", dualRolePerms.get("a"));
+        assertEquals("READONLY", dualRolePerms.get("b"));
+
+        // 纯部门数据权限查看者（非管理员/全局/抄送/发起/审批参与者）仅按 START 节点只读
+        Map<String, String> deptViewerPerms = detailViewSupport.resolveDetailFieldPermissions(
+                scopedUser("dept-viewer", DataScopeType.ORG), inst, null,
+                new WorkflowDetailViewSupport.DetailPermissionContext(
+                        "[]", graph, List.of(doneStart, doneApproval), List.of(approverTask), false)
+        );
+        assertEquals("READONLY", deptViewerPerms.get("a"));
+        assertEquals("HIDDEN", deptViewerPerms.get("secret"));
 
         // 任务与抄送委托覆盖
         UserContext u = user("u1", false);

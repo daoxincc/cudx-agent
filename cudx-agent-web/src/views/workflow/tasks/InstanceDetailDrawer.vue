@@ -49,7 +49,6 @@ const { t } = useI18n()
 
 const visible = shallowRef(false)
 const loading = shallowRef(false)
-const submitting = shallowRef(false)
 const loadError = shallowRef('')
 const detail = ref<WorkflowInstanceDetail | null>(null)
 const activeInstanceId = shallowRef('')
@@ -63,12 +62,16 @@ const actionDialogRef = ref<InstanceType<typeof TaskAdvancedActionDialog> | null
 const listenerLogs = ref<WorkflowListenerLog[]>([])
 const retryingListenerId = shallowRef<string | null>(null)
 
-/** 递增请求序号：每次打开、重载或关闭抽屉递增，防止乱序异步响应覆盖当前任务上下文 */
-let requestSeq = 0
+/** 递增请求序号：每次打开、重载或关闭抽屉递增，防止乱序异步响应与在途提交覆盖当前任务上下文 */
+const activeRequestSeq = shallowRef(0)
+/** 按请求序号隔离在途提交状态，避免旧任务提交阻塞或清理新任务状态 */
+const submittingSeqs = ref<Set<number>>(new Set())
+
+const isCurrentSubmitting = computed(() => submittingSeqs.value.has(activeRequestSeq.value))
 
 watch(visible, (isOpen) => {
   if (!isOpen) {
-    requestSeq += 1
+    activeRequestSeq.value += 1
     loading.value = false
   }
 })
@@ -169,7 +172,7 @@ const isPendingTask = computed(
     Boolean(activeTask.value && activeTask.value.status === 'PENDING') &&
     isDetailMatched.value
 )
-const canSubmitHandle = computed(() => isPendingTask.value && !submitting.value)
+const canSubmitHandle = computed(() => isPendingTask.value && !isCurrentSubmitting.value)
 const isStartNodeTask = computed(() => {
   if (!activeTask.value || !detail.value) return false
   const exec = detail.value.executions.find((e) => e.id === activeTask.value?.nodeExecutionId)
@@ -237,12 +240,13 @@ function resetDetailState() {
 }
 
 async function loadDetail(instanceId: string, task?: WorkflowTask) {
-  const currentSeq = ++requestSeq
+  const currentSeq = activeRequestSeq.value + 1
+  activeRequestSeq.value = currentSeq
   resetDetailState()
   loading.value = true
   try {
     const res = await workflowApi.getInstanceDetail(instanceId, task?.id)
-    if (currentSeq !== requestSeq || !visible.value) {
+    if (currentSeq !== activeRequestSeq.value || !visible.value) {
       return
     }
     detail.value = res
@@ -250,13 +254,13 @@ async function loadDetail(instanceId: string, task?: WorkflowTask) {
       workflowApi
         .listInstanceListenerLogs(instanceId)
         .then((logs) => {
-          if (currentSeq !== requestSeq || !visible.value) {
+          if (currentSeq !== activeRequestSeq.value || !visible.value) {
             return
           }
           listenerLogs.value = logs || []
         })
         .catch((err: unknown) => {
-          if (currentSeq !== requestSeq || !visible.value) {
+          if (currentSeq !== activeRequestSeq.value || !visible.value) {
             return
           }
           logWarn('InstanceDetailDrawer', '加载流程实例监听器日志失败，已降级为空列表', err)
@@ -274,7 +278,7 @@ async function loadDetail(instanceId: string, task?: WorkflowTask) {
     }
     Object.assign(editableFormData, buildInitialFormData(formSchema.value, rawData))
   } catch (err: unknown) {
-    if (currentSeq !== requestSeq || !visible.value) {
+    if (currentSeq !== activeRequestSeq.value || !visible.value) {
       return
     }
     // 加载流程详情失败
@@ -282,7 +286,7 @@ async function loadDetail(instanceId: string, task?: WorkflowTask) {
     // 流程详情加载失败，为避免误操作已禁用审批操作，请点击重新加载。
     loadError.value = t('workflow.tasks.detail.loadFailedTip')
   } finally {
-    if (currentSeq === requestSeq) {
+    if (currentSeq === activeRequestSeq.value) {
       loading.value = false
     }
   }
@@ -302,15 +306,34 @@ async function handleRetryLoad() {
 }
 
 function openAdvancedAction(mode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN', initialComment = '') {
-  if (!canSubmitHandle.value) return
-  actionDialogRef.value?.open(mode, initialComment)
+  if (!canSubmitHandle.value || !activeTask.value) return
+  actionDialogRef.value?.open(mode, initialComment, {
+    requestSeq: activeRequestSeq.value,
+    taskId: activeTask.value.id
+  })
+}
+
+function addSubmittingSeq(seq: number) {
+  const next = new Set(submittingSeqs.value)
+  next.add(seq)
+  submittingSeqs.value = next
+}
+
+function removeSubmittingSeq(seq: number) {
+  if (!submittingSeqs.value.has(seq)) return
+  const next = new Set(submittingSeqs.value)
+  next.delete(seq)
+  submittingSeqs.value = next
 }
 
 async function handleApprove() {
   if (!canSubmitHandle.value || !activeTask.value || !detail.value) return
-  const submitSeq = requestSeq
+  const submitSeq = activeRequestSeq.value
   const submitTaskId = activeTask.value.id
   const submitInstanceId = detail.value.instance.id
+  const submitIsStartNode = isStartNodeTask.value
+  const submitComment = comment.value.trim()
+  const submitFormData = hasEditableFields.value ? { ...editableFormData } : undefined
   if (hasEditableFields.value) {
     const valid = await formRendererRef.value?.validate()
     if (valid === false) {
@@ -320,7 +343,7 @@ async function handleApprove() {
     }
     // 异步表单校验完成后再次核对当前任务与实例归属，防止切换抽屉后误提交
     if (
-      submitSeq !== requestSeq ||
+      submitSeq !== activeRequestSeq.value ||
       !visible.value ||
       !canSubmitHandle.value ||
       activeTask.value?.id !== submitTaskId ||
@@ -329,27 +352,44 @@ async function handleApprove() {
       return
     }
   }
-  submitting.value = true
+  addSubmittingSeq(submitSeq)
   try {
     await workflowApi.handleTask(submitTaskId, {
       action: 'APPROVE',
-      comment: comment.value.trim(),
-      formData: hasEditableFields.value ? { ...editableFormData } : undefined
+      comment: submitComment,
+      formData: submitFormData
     })
     // 已修改并重新提交流程 / 已同意并推进流程
-    ElMessage.success(isStartNodeTask.value ? t('workflow.tasks.detail.resubmitSuccess') : t('workflow.tasks.detail.approveSuccess'))
-    visible.value = false
+    ElMessage.success(
+      submitIsStartNode ? t('workflow.tasks.detail.resubmitSuccess') : t('workflow.tasks.detail.approveSuccess')
+    )
+    if (
+      submitSeq === activeRequestSeq.value &&
+      visible.value &&
+      activeTask.value?.id === submitTaskId &&
+      detail.value?.instance?.id === submitInstanceId
+    ) {
+      visible.value = false
+    }
     emit('handled')
   } catch (err: unknown) {
     // 重新提交失败 / 审批提交失败
-    showApiError(err, isStartNodeTask.value ? t('workflow.tasks.detail.resubmitFailed') : t('workflow.tasks.detail.approveFailed'))
+    showApiError(
+      err,
+      submitIsStartNode ? t('workflow.tasks.detail.resubmitFailed') : t('workflow.tasks.detail.approveFailed')
+    )
   } finally {
-    submitting.value = false
+    removeSubmittingSeq(submitSeq)
   }
 }
 
-function handleAdvancedSubmitted() {
-  visible.value = false
+function handleAdvancedSubmitted(payload?: { requestSeq: number; taskId: string }) {
+  if (
+    !payload ||
+    (payload.requestSeq === activeRequestSeq.value && visible.value && activeTask.value?.id === payload.taskId)
+  ) {
+    visible.value = false
+  }
   emit('handled')
 }
 
@@ -522,7 +562,7 @@ defineExpose({ open })
               <!-- 驳回 -->
               {{ t('workflow.tasks.detail.reject') }}
             </el-button>
-            <el-button type="primary" :icon="Check" :loading="submitting" :disabled="!canSubmitHandle" @click="handleApprove">
+            <el-button type="primary" :icon="Check" :loading="isCurrentSubmitting" :disabled="!canSubmitHandle" @click="handleApprove">
               <!-- 重新提交 / 同意 -->
               {{ isStartNodeTask ? t('workflow.tasks.detail.resubmit') : t('workflow.tasks.detail.approve') }}
             </el-button>

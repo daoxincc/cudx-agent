@@ -1,5 +1,7 @@
 package com.cudx.cloud.workflow.form;
 
+import java.math.BigDecimal;
+
 /**
  * 解析后的扁平表单字段定义（兼容 v1 平铺数组与 v2 栅格布局 Schema）。
  *
@@ -23,8 +25,8 @@ public record FormFieldDef(
         String requiredMessage,
         Integer minLength,
         Integer maxLength,
-        Double min,
-        Double max,
+        BigDecimal min,
+        BigDecimal max,
         String pattern,
         String patternMessage
 ) {}

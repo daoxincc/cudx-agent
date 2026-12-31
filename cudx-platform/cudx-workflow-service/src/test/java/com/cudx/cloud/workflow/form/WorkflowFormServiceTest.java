@@ -119,7 +119,7 @@ class WorkflowFormServiceTest {
         );
         // title 在审批节点为只读，不得被修改；amount 与 comment 可编辑且产生变更留痕
         assertEquals("采购申请", result.mergedFormData().get("title"));
-        assertEquals(200, result.mergedFormData().get("amount"));
+        assertEquals(0, new BigDecimal("200").compareTo((BigDecimal) result.mergedFormData().get("amount")));
         assertEquals("同意采购", result.mergedFormData().get("comment"));
         assertEquals(2, result.changes().size());
 
@@ -203,6 +203,63 @@ class WorkflowFormServiceTest {
         );
         assertDoesNotThrow(() -> service.validateAutoApproveRequiredFields(
                 new WorkflowGraph(List.of(start, safeApprove), List.of()), V2_SCHEMA));
+    }
+
+    @Test
+    void shouldValidateAndCompareNumbersWithDecimalPrecision() {
+        String schema = """
+                {
+                  "version": 2,
+                  "items": [
+                    { "field": "amount", "label": "金额", "widget": "NUMBER", "rules": { "min": 1, "max": 100 } },
+                    { "field": "readonlyAmt", "label": "锁定金额", "widget": "NUMBER" }
+                  ]
+                }
+                """;
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode(
+                                "approve_1", "APPROVAL", "审批", Map.of(),
+                                Map.of("fieldPermissions", Map.of("amount", "EDIT", "readonlyAmt", "READONLY"))
+                        )
+                ),
+                List.of()
+        );
+
+        // 等于上限与等于下限均应通过
+        Map<String, Object> atMax = service.filterAndValidateForStart(schema, graph, Map.of("amount", "100"));
+        assertEquals(0, new java.math.BigDecimal("100").compareTo((java.math.BigDecimal) atMax.get("amount")));
+        Map<String, Object> atMin = service.filterAndValidateForStart(schema, graph, Map.of("amount", "1"));
+        assertEquals(0, new java.math.BigDecimal("1").compareTo((java.math.BigDecimal) atMin.get("amount")));
+
+        // 略超上限与略低于下限（double 精度下会被舍入到边界）必须被精确拒绝
+        BusinessException overMax = assertThrows(BusinessException.class,
+                () -> service.filterAndValidateForStart(schema, graph, Map.of("amount", "100.000000000000001")));
+        assertEquals("workflow.form.field_max_value", overMax.getMessageCode());
+
+        BusinessException underMin = assertThrows(BusinessException.class,
+                () -> service.filterAndValidateForStart(schema, graph, Map.of("amount", "0.9999999999999999")));
+        assertEquals("workflow.form.field_min_value", underMin.getMessageCode());
+
+        // 超大指数字符串仍应被有限量级护栏拒绝
+        BusinessException hugeExp = assertThrows(BusinessException.class,
+                () -> service.filterAndValidateForStart(schema, graph, Map.of("amount", "1e10000000")));
+        assertEquals("workflow.form.field_number_invalid", hugeExp.getMessageCode());
+
+        // 审批阶段仅末位发生微小变化必须被识别为实际变更（不因 double 舍入漏判），只读字段不得被篡改
+        WorkflowFormService.FormMergeResult mergeRes = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        schema, graph, "approve_1",
+                        Map.of("amount", new BigDecimal("50"), "readonlyAmt", new BigDecimal("100")),
+                        Map.of("amount", "50.000000000000001", "readonlyAmt", "100.000000000000001"),
+                        true
+                )
+        );
+        assertEquals(1, mergeRes.changes().size());
+        assertEquals("amount", mergeRes.changes().getFirst().field());
+        assertEquals(0, new BigDecimal("50.000000000000001").compareTo((BigDecimal) mergeRes.mergedFormData().get("amount")));
+        assertEquals(0, new BigDecimal("100").compareTo((BigDecimal) mergeRes.mergedFormData().get("readonlyAmt")));
     }
 
     private WorkflowGraph sampleGraph() {

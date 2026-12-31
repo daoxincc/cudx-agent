@@ -44,6 +44,23 @@ const SAMPLE_DEF: WorkflowDefinition = {
   updatedAt: '2026-12-31T08:00:00Z'
 }
 
+const SAMPLE_DEF_B: WorkflowDefinition = {
+  ...SAMPLE_DEF,
+  id: 'def-2',
+  flowCode: 'leave',
+  flowName: '请假审批'
+}
+
+function createDeferred<T>() {
+  let resolve!: (val: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 function mountDialog() {
   return mount(StartDialog, {
     global: {
@@ -81,9 +98,10 @@ function mountDialog() {
   })
 }
 
-describe('StartDialog (WF-06)', () => {
+describe('StartDialog (WF-06, WF-08 & WF-11)', () => {
   beforeEach(() => {
     i18n.global.locale.value = 'zh-CN'
+    window.sessionStorage.clear()
     vi.clearAllMocks()
     vi.mocked(workflowApi.getStartMeta).mockResolvedValue({
       definitionId: 'def-1',
@@ -163,6 +181,133 @@ describe('StartDialog (WF-06)', () => {
     const rotatedReqId = vi.mocked(workflowApi.startInstance).mock.calls[3][0].requestId
     expect(rotatedReqId).toBeTruthy()
     expect(rotatedReqId).not.toBe(firstReqId)
+
+    wrapper.unmount()
+  })
+
+  it('prevents stale meta response or failure from unlocking or corrupting switched definition (WF-08)', async () => {
+    const metaA = createDeferred<any>()
+    const metaB = createDeferred<any>()
+    vi.mocked(workflowApi.getStartMeta).mockImplementation((defId: string) =>
+      defId === 'def-1' ? metaA.promise : metaB.promise
+    )
+
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+
+    // 1. A 先返回：打开 A 未完成即切 B，此时让 A 返回成功，B 的提交按钮必须仍为禁用
+    const openA = vm.open(SAMPLE_DEF)
+    const openB = vm.open(SAMPLE_DEF_B)
+    metaA.resolve({
+      definitionId: 'def-1',
+      flowCode: 'expense',
+      flowName: '费用报销',
+      version: 1,
+      formSchema: '[]',
+      fieldPermissions: {}
+    })
+    await openA
+    await flushPromises()
+
+    const submitBtnWhileBLoading = wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!
+    expect(submitBtnWhileBLoading.attributes('disabled')).toBeDefined()
+
+    // B 随后返回成功，此时 B 的提交按钮才可用
+    metaB.resolve({
+      definitionId: 'def-2',
+      flowCode: 'leave',
+      flowName: '请假审批',
+      version: 1,
+      formSchema: '[]',
+      fieldPermissions: {}
+    })
+    await openB
+    await flushPromises()
+    expect(wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.attributes('disabled')).toBeUndefined()
+
+    // 2. A 后返回失败：重新打开 A、立即切 B，让 B 先成功，再让 A 失败，B 仍保持可用且无加载错误
+    const metaA2 = createDeferred<any>()
+    const metaB2 = createDeferred<any>()
+    vi.mocked(workflowApi.getStartMeta).mockImplementation((defId: string) =>
+      defId === 'def-1' ? metaA2.promise : metaB2.promise
+    )
+    const openA2 = vm.open(SAMPLE_DEF)
+    const openB2 = vm.open(SAMPLE_DEF_B)
+    metaB2.resolve({
+      definitionId: 'def-2',
+      flowCode: 'leave',
+      flowName: '请假审批',
+      version: 1,
+      formSchema: '[]',
+      fieldPermissions: {}
+    })
+    await openB2
+    await flushPromises()
+
+    metaA2.reject(new Error('stale A failed'))
+    await openA2
+    await flushPromises()
+    expect(wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('重新加载')
+
+    wrapper.unmount()
+  })
+
+  it('preserves uncertain submission across dialog close/reopen and supports restore-retry or dismiss-new (WF-11)', async () => {
+    vi.mocked(workflowApi.startInstance)
+      .mockRejectedValueOnce(new ApiError('timeout', 504, 504, 'TIMEOUT'))
+      .mockResolvedValueOnce({
+        id: 'inst-1',
+        definitionId: 'def-1',
+        version: 1,
+        flowCode: 'expense',
+        flowName: '费用报销',
+        title: '超时报销单',
+        bizKey: 'BIZ-01',
+        starterId: 'u1',
+        starterName: '张三',
+        status: 'RUNNING',
+        currentNodeIds: '[]',
+        formData: '{}',
+        startedAt: '2026-12-31T08:00:00Z',
+        updatedAt: '2026-12-31T08:00:00Z'
+      })
+
+    const wrapper = mountDialog()
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    const inputs = wrapper.findAll('input')
+    await inputs[0].setValue('超时报销单')
+    await inputs[1].setValue('BIZ-01')
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    const firstReqId = vi.mocked(workflowApi.startInstance).mock.calls[0][0].requestId
+
+    // 关闭弹窗后重新打开同一流程：应展示待核对提示条
+    await wrapper.findAll('button').find((b) => b.text().includes('取消'))!.trigger('click')
+    await flushPromises()
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    const restoreBtn = wrapper.findAll('button').find((b) => b.text().includes('恢复上次内容重试'))
+    expect(restoreBtn).toBeDefined()
+
+    // 点击「恢复上次内容重试」后再次提交，应复用原 requestId
+    await restoreBtn!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    expect(workflowApi.startInstance).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].requestId).toBe(firstReqId)
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].title).toBe('超时报销单')
+
+    // 成功后会话记录应自动清理，再次打开不再提示
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+    expect(wrapper.findAll('button').find((b) => b.text().includes('恢复上次内容重试'))).toBeUndefined()
 
     wrapper.unmount()
   })

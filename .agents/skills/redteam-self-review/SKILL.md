@@ -62,12 +62,14 @@ description: >-
 - [ ] **防覆盖**：请求体、模型结构化输出 JSON、外部回调载荷中若注入同名字段（如 `agentAppId`、`_serverMeta`、`frozenDependencies`），能否覆盖服务端元数据？
 - [ ] **局部编辑防清除**：更新配置/端点接口在请求体未传受控保护布尔字段（`null`）时，是否保持原值而非覆写为 `false`？
 - [ ] **内部接口封口**：新增 `controller/internal/*InternalController` 是否已同步到 `cudx-gateway/src/main/resources/application.yml` 的 `blocked-internal-paths`？
+- [ ] **省略可选参数防权限放大**：详情或查询接口允许省略可选上下文参数（如 `taskId`）时，其回退权限视角是否严格按查看者身份收口，确保**绝不宽于**显式传参时的权限边界，杜绝普通参与者通过去掉可选参数绕过字段隐藏或数据脱敏？
 
 ---
 
 ### 第 4 步：单源真相（SSOT）与双轨漂移检查
 - [ ] 评测/预览/调试/重试路径是否与生产路径共用**同一套请求构建、模型协议分流、默认参数合并与输出契约校验**？若暂时不能完全合并，是否已对齐全部参数与断言并记录收口计划？
 - [ ] 新增或修改的表/列/种子数据是否已同步到 `deploy/postgres/init.sql`（含存量表所需的 `ADD COLUMN IF NOT EXISTS`），且可在**干净空库**与**存量库重复执行**下无错通过？
+- [ ] **数值校验、存储与判等同源**：金额/数量等数值字段的上下界校验、输入规范化、变更对比与防篡改判等是否统一使用 `BigDecimal.compareTo`（并配有限量级护栏防 `NaN` / `Infinity` / 超大指数 DoS），不存在“校验用 `double`、存储用 `BigDecimal`”的双轨精度漂移？
 - [ ] 集成测试是否直接复用 `init.sql` 或与 `init.sql` 列定义完全一致（而非依赖本地开发库已有表）？
 
 ---

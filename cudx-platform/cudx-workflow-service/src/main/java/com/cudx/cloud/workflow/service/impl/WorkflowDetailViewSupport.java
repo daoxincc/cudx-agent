@@ -60,22 +60,44 @@ public class WorkflowDetailViewSupport {
     /**
      * 详情权限解析上下文。
      *
-     * @param formSchema 表单 Schema JSON
-     * @param graph      流程定义图模型
-     * @param executions 节点执行轨迹列表
-     * @param tasks      审批任务列表
+     * @param formSchema    表单 Schema JSON
+     * @param graph         流程定义图模型
+     * @param executions    节点执行轨迹列表
+     * @param tasks         审批任务列表
+     * @param isCcRecipient 当前查看用户是否为该流程实例的抄送接收人
      */
     public record DetailPermissionContext(
             String formSchema,
             WorkflowGraph graph,
             List<WfNodeExecutionEntity> executions,
-            List<WfTaskEntity> tasks
-    ) {}
+            List<WfTaskEntity> tasks,
+            boolean isCcRecipient
+    ) {
+        /**
+         * 便捷构造方法（默认非抄送接收人）。
+         *
+         * @param formSchema 表单 Schema JSON
+         * @param graph      流程定义图模型
+         * @param executions 节点执行轨迹列表
+         * @param tasks      审批任务列表
+         */
+        public DetailPermissionContext(
+                String formSchema,
+                WorkflowGraph graph,
+                List<WfNodeExecutionEntity> executions,
+                List<WfTaskEntity> tasks
+        ) {
+            this(formSchema, graph, executions, tasks, false);
+        }
+    }
 
     /**
      * 按查看身份与节点解析表单字段权限：
-     * 1. 传入当前用户（或管理员）的 taskId：待办按节点原始权限，已办/历史任务仅保留 HIDDEN，其余降级为 READONLY；
-     * 2. 未传 taskId（监控/发起/抄送视角）：按已流转完成的表单节点取可见/可编辑并集并降级为 READONLY。
+     * 1. 传入当前用户（或管理员）的有效 taskId：待办按节点原始权限，已办/历史任务仅保留 HIDDEN，其余降级为 READONLY；
+     * 2. 未传 taskId（或 taskId 无效）：
+     *    - 管理员、全局数据权限（canAccessAllOrgs）或抄送接收人：取全流程已完成表单节点的可见并集并降级为 READONLY；
+     *    - 发起人及/或审批任务经办人：仅取本人所属节点（START 及本人经办任务节点）的可见并集并降级为 READONLY，避免去掉 taskId 绕过节点隐藏字段；
+     *    - 纯部门数据权限查看者：仅按 START 节点权限降级为 READONLY。
      *
      * @param user     当前查看用户
      * @param instance 流程实例
@@ -93,7 +115,8 @@ public class WorkflowDetailViewSupport {
             for (WfTaskEntity task : ctx.tasks()) {
                 if (taskId.equals(task.getId())
                         && instance.getId().equals(task.getInstanceId())
-                        && (user.userId().equals(task.getAssigneeId()) || isAdmin(user))) {
+                        && ((user != null && user.userId() != null && user.userId().equals(task.getAssigneeId()))
+                        || isAdmin(user))) {
                     FieldPermission defaultPerm = isStartNode(ctx.graph(), task.getNodeId())
                             ? FieldPermission.EDIT
                             : FieldPermission.READONLY;
@@ -104,7 +127,10 @@ public class WorkflowDetailViewSupport {
                 }
             }
         }
-        return resolveCompletedNodesUnionPermissions(ctx);
+        if (isAdmin(user) || (user != null && user.canAccessAllOrgs()) || ctx.isCcRecipient()) {
+            return resolveCompletedNodesUnionPermissions(ctx);
+        }
+        return resolveViewerScopedPermissions(user, instance, ctx);
     }
 
     /**
@@ -356,6 +382,46 @@ public class WorkflowDetailViewSupport {
     }
 
     /**
+     * 按非管理员/非抄送查看者本人所属节点（发起人对应 START，任务经办人对应其经办节点）计算可见字段并集并降级为只读；
+     * 纯部门数据权限查看者（既非发起人也非任务经办人）仅按 START 节点权限降级为只读。
+     *
+     * @param user     当前查看用户
+     * @param instance 流程实例
+     * @param ctx      详情权限解析上下文
+     * @return 字段权限映射
+     */
+    private Map<String, String> resolveViewerScopedPermissions(
+            UserContext user,
+            WfInstanceEntity instance,
+            DetailPermissionContext ctx
+    ) {
+        Set<String> ownedNodeIds = new LinkedHashSet<>();
+        String userId = user != null ? user.userId() : null;
+        if (userId != null && instance != null && userId.equals(instance.getStarterId())) {
+            WorkflowGraph.WorkflowNode startNode = ctx.graph() != null ? ctx.graph().findStartNode() : null;
+            if (startNode != null && startNode.id() != null && !startNode.id().isBlank()) {
+                ownedNodeIds.add(startNode.id());
+            }
+        }
+        if (userId != null && instance != null && ctx.tasks() != null) {
+            for (WfTaskEntity task : ctx.tasks()) {
+                if (instance.getId().equals(task.getInstanceId())
+                        && userId.equals(task.getAssigneeId())
+                        && task.getNodeId() != null
+                        && !task.getNodeId().isBlank()) {
+                    ownedNodeIds.add(task.getNodeId());
+                }
+            }
+        }
+        if (ownedNodeIds.isEmpty()) {
+            Map<String, String> startPerms = workflowFormService.resolveStartPermissionNames(
+                    ctx.formSchema(), ctx.graph());
+            return downgradeNonHiddenToReadonly(startPerms);
+        }
+        return resolveNodesUnionPermissions(ctx, ownedNodeIds);
+    }
+
+    /**
      * 计算已流转完成的表单节点（START/APPROVAL）的字段可见性并集，并统一降级为只读（未流转时回退到开始节点权限）。
      *
      * @param ctx 详情权限解析上下文
@@ -381,10 +447,19 @@ public class WorkflowDetailViewSupport {
                     ctx.formSchema(), ctx.graph());
             return downgradeNonHiddenToReadonly(startPerms);
         }
+        return resolveNodesUnionPermissions(ctx, completedFormNodeIds);
+    }
 
-        // 只要任一已完成节点可见，即在监控/历史视角下按 READONLY 展示，否则保持 HIDDEN
+    /**
+     * 对指定节点集合的字段可见性取并集（任一节点非 HIDDEN 即为 READONLY，否则保持 HIDDEN）。
+     *
+     * @param ctx     详情权限解析上下文
+     * @param nodeIds 目标节点 ID 集合
+     * @return 字段权限并集映射
+     */
+    private Map<String, String> resolveNodesUnionPermissions(DetailPermissionContext ctx, Set<String> nodeIds) {
         Map<String, String> unionPerms = new LinkedHashMap<>();
-        for (String nodeId : completedFormNodeIds) {
+        for (String nodeId : nodeIds) {
             FieldPermission defaultPerm = isStartNode(ctx.graph(), nodeId)
                     ? FieldPermission.EDIT
                     : FieldPermission.READONLY;
@@ -474,13 +549,14 @@ public class WorkflowDetailViewSupport {
     }
 
     /**
-     * 判断当前用户是否拥有系统内置管理员角色。
+     * 判断当前用户是否具备管理员身份或系统内置管理员角色。
      *
      * @param user 当前登录用户上下文
-     * @return 拥有管理员角色返回 {@code true}
+     * @return 拥有管理员身份或角色返回 {@code true}
      */
     private boolean isAdmin(UserContext user) {
-        return user != null && user.roles() != null
-                && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase);
+        return user != null && (user.admin()
+                || (user.roles() != null
+                && user.roles().stream().anyMatch(BuiltInRoleConstants.ROLE_ADMIN::equalsIgnoreCase)));
     }
 }

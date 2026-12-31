@@ -21,5 +21,11 @@ export default {
   retryLoadMeta: '重新加载',
   confirmNewRequestTitle: '确认作为新申请提交',
   confirmNewRequestMessage: '上一次提交结果尚未确认，您已修改提交内容。继续提交将使用新的请求号，可能导致重复申请。请先在「我发起的」核对原申请状态，确认仍要继续提交吗？',
-  confirmNewRequestButton: '确认新发起'
+  confirmNewRequestButton: '确认新发起',
+  uncertainRecordTitle: '检测到上一次发起结果尚未确认',
+  uncertainRecordDesc: '上一次提交可能因网络超时或异常未收到确认结果。为避免重复申请，建议先前往「我发起的」核对，或直接恢复原请求号重试；如确定要发起一笔全新申请，请点击忽略。',
+  restoreAndRetry: '恢复上次内容重试',
+  goCheckMyStarted: '前往「我发起的」核对',
+  dismissUncertainRecord: '忽略，发起新申请',
+  uncertainRecordRestored: '已恢复上次提交内容与请求号，确认后可直接点击提交重试'
 } as const

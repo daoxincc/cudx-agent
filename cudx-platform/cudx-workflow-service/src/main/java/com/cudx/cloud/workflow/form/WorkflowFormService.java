@@ -12,6 +12,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -325,8 +326,8 @@ public class WorkflowFormService {
             double val = num.doubleValue();
             return Double.isFinite(val) && val > 0;
         }
-        Double parsed = parseDoubleSafe(String.valueOf(rawTimeoutHours));
-        return parsed != null && parsed > 0;
+        BigDecimal parsed = parseBigDecimalSafe(String.valueOf(rawTimeoutHours));
+        return parsed != null && parsed.compareTo(BigDecimal.ZERO) > 0;
     }
 
     /**
@@ -373,14 +374,22 @@ public class WorkflowFormService {
         }
 
         if ("NUMBER".equalsIgnoreCase(def.widget())) {
-            double num = parseNumber(val, def.label());
-            if (def.min() != null && num < def.min()) {
+            BigDecimal num = normalizeNumber(val, def.label());
+            if (def.min() != null && num.compareTo(def.min()) < 0) {
                 // 「{0}」不能小于 {1}
-                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_MIN_VALUE, def.label(), def.min());
+                throw BusinessException.of(
+                        WorkflowErrorCode.FORM_FIELD_MIN_VALUE,
+                        def.label(),
+                        def.min().stripTrailingZeros().toPlainString()
+                );
             }
-            if (def.max() != null && num > def.max()) {
+            if (def.max() != null && num.compareTo(def.max()) > 0) {
                 // 「{0}」不能大于 {1}
-                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_MAX_VALUE, def.label(), def.max());
+                throw BusinessException.of(
+                        WorkflowErrorCode.FORM_FIELD_MAX_VALUE,
+                        def.label(),
+                        def.max().stripTrailingZeros().toPlainString()
+                );
             }
             return;
         }
@@ -430,44 +439,52 @@ public class WorkflowFormService {
     }
 
     /**
-     * 将数字字段值解析并规范化为有限数值对象，拒绝 {@code NaN}、无穷大、溢出及非法数字字符串。
+     * 将数字字段值解析并规范化为有限 {@link BigDecimal}，拒绝 {@code NaN}、无穷大、超大指数溢出及非法数字字符串。
      *
      * @param val   原始字段值
      * @param label 字段展示名称（用于报错提示）
-     * @return 有限数值对象
+     * @return 有限十进制数值对象
      */
-    private Number normalizeNumber(Object val, String label) {
+    private BigDecimal normalizeNumber(Object val, String label) {
         if (val instanceof Number number) {
-            double d = number.doubleValue();
-            if (!Double.isFinite(d)) {
+            BigDecimal converted = toBigDecimalOrNull(number);
+            if (converted == null || !Double.isFinite(converted.doubleValue())) {
                 // 「{0}」必须为有效数字
                 throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
             }
-            return number;
+            return converted;
         }
         String trimmed = String.valueOf(val).trim();
-        try {
-            double d = Double.parseDouble(trimmed);
-            if (!Double.isFinite(d)) {
-                // 「{0}」必须为有效数字
-                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
-            }
-            return new BigDecimal(trimmed);
-        } catch (NumberFormatException ex) {
+        BigDecimal parsed = parseBigDecimalSafe(trimmed);
+        if (parsed == null) {
             // 「{0}」必须为有效数字
             throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
         }
+        return parsed;
     }
 
     /**
-     * 将表单值解析为有限双精度浮点数，非法数字或非有限值时抛出字段格式异常。
+     * 将任意有限 {@link Number} 安全转换为 {@link BigDecimal}（非有限浮点返回 {@code null}）。
      *
-     * @param val   原始字段值
-     * @param label 字段展示名称（用于报错提示）
-     * @return 解析得到的有限双精度浮点数
+     * @param number 原始数值对象
+     * @return 对应的十进制数值对象，非有限或不支持时返回 null
      */
-    private double parseNumber(Object val, String label) {
-        return normalizeNumber(val, label).doubleValue();
+    private BigDecimal toBigDecimalOrNull(Number number) {
+        if (number == null) {
+            return null;
+        }
+        if (number instanceof BigDecimal bd) {
+            return Double.isFinite(bd.doubleValue()) ? bd : null;
+        }
+        if (number instanceof BigInteger bi) {
+            BigDecimal bd = new BigDecimal(bi);
+            return Double.isFinite(bd.doubleValue()) ? bd : null;
+        }
+        if (number instanceof Byte || number instanceof Short || number instanceof Integer || number instanceof Long) {
+            return BigDecimal.valueOf(number.longValue());
+        }
+        double d = number.doubleValue();
+        return Double.isFinite(d) ? BigDecimal.valueOf(d) : null;
     }
 
     /**
@@ -507,6 +524,11 @@ public class WorkflowFormService {
             return true;
         }
         if (a instanceof Number n1 && b instanceof Number n2) {
+            BigDecimal d1 = toBigDecimalOrNull(n1);
+            BigDecimal d2 = toBigDecimalOrNull(n2);
+            if (d1 != null && d2 != null) {
+                return d1.compareTo(d2) == 0;
+            }
             return Double.compare(n1.doubleValue(), n2.doubleValue()) == 0;
         }
         return false;
@@ -581,8 +603,8 @@ public class WorkflowFormService {
                 String requiredMsg = rules != null ? text(rules, "requiredMessage", "") : "";
                 Integer minLen = rules != null ? nullableInt(rules.get("minLength")) : null;
                 Integer maxLen = rules != null ? nullableInt(rules.get("maxLength")) : null;
-                Double min = rules != null ? nullableDouble(rules.get("min")) : null;
-                Double max = rules != null ? nullableDouble(rules.get("max")) : null;
+                BigDecimal min = rules != null ? nullableBigDecimal(rules.get("min")) : null;
+                BigDecimal max = rules != null ? nullableBigDecimal(rules.get("max")) : null;
                 String pattern = rules != null ? text(rules, "pattern", "") : "";
                 String patternMsg = rules != null ? text(rules, "patternMessage", "") : "";
                 target.add(new FormFieldDef(
@@ -663,20 +685,20 @@ public class WorkflowFormService {
     }
 
     /**
-     * 安全读取可空浮点型 JSON 节点，空白或非法数字返回 {@code null}。
+     * 安全读取可空高精度数值 JSON 节点，空白、非有限值或非法数字返回 {@code null}。
      *
      * @param node 目标 JSON 节点
-     * @return 解析得到的双精度浮点数，为空或非法时返回 null
+     * @return 解析得到的有限十进制数值，为空或非法时返回 null
      */
-    private Double nullableDouble(JsonNode node) {
+    private BigDecimal nullableBigDecimal(JsonNode node) {
         if (node == null || node.isNull() || node.asText().isBlank()) {
             return null;
         }
         if (node.isNumber()) {
-            double val = node.asDouble();
-            return Double.isFinite(val) ? val : null;
+            BigDecimal val = node.decimalValue();
+            return Double.isFinite(val.doubleValue()) ? val : null;
         }
-        return parseDoubleSafe(node.asText());
+        return parseBigDecimalSafe(node.asText());
     }
 
     /**
@@ -694,15 +716,23 @@ public class WorkflowFormService {
     }
 
     /**
-     * 安全解析浮点数字符串，格式异常时返回 {@code null}。
+     * 安全解析有限十进制数字字符串，拒绝 {@code NaN}、无穷大、超大指数溢出与非法格式。
      *
-     * @param raw 原始浮点数字符串
-     * @return 解析得到的双精度浮点数，格式非法时返回 null
+     * @param raw 原始数字字符串
+     * @return 解析得到的有限十进制数值，格式非法或溢出时返回 null
      */
-    private Double parseDoubleSafe(String raw) {
+    private BigDecimal parseBigDecimalSafe(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
         try {
-            double val = Double.parseDouble(raw.trim());
-            return Double.isFinite(val) ? val : null;
+            // 先校验可表示为有限双精度量级，防止 NaN/Infinity 及超大指数字符串引发精度计算风险
+            double d = Double.parseDouble(trimmed);
+            if (!Double.isFinite(d)) {
+                return null;
+            }
+            return new BigDecimal(trimmed);
         } catch (NumberFormatException ex) {
             return null;
         }

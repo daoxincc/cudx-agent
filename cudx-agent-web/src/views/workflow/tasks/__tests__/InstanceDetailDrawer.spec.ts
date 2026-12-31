@@ -261,4 +261,49 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
     expect(workflowApi.handleTask).toHaveBeenCalledWith('task-1', expect.objectContaining({ action: 'APPROVE' }))
     wrapper.unmount()
   })
+
+  it('does not close the newly opened task B drawer when previous approval A completes later (WF-09)', async () => {
+    const taskA = makeTask('task-A', 'inst-A', '采购单 A')
+    const taskB = makeTask('task-B', 'inst-B', '采购单 B')
+    const approveDeferredA = createDeferred<any>()
+
+    vi.mocked(workflowApi.getInstanceDetail).mockImplementation((instanceId: string) =>
+      Promise.resolve(instanceId === 'inst-A' ? makeDetail(taskA, 100) : makeDetail(taskB, 200))
+    )
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockResolvedValue([])
+    vi.mocked(workflowApi.handleTask).mockReturnValueOnce(approveDeferredA.promise)
+
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as { open: (id: string, task?: WorkflowTask) => Promise<void> }
+
+    // 打开 A 并点击同意（请求暂缓返回）
+    await vm.open('inst-A', taskA)
+    await flushPromises()
+    const approveBtnA = wrapper.findAll('button').find((b) => b.text().includes('同意'))!
+    await approveBtnA.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenCalledWith('task-A', expect.objectContaining({ action: 'APPROVE' }))
+
+    // 在 A 尚未返回时切换到 B，确认标题为 B 且 B 的同意按钮可用
+    await vm.open('inst-B', taskB)
+    await flushPromises()
+    expect(wrapper.find('.drawer-title').text()).toBe('采购单 B')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('同意'))!.attributes('disabled')).toBeUndefined()
+
+    // 让 A 成功返回：应触发 handled 刷新列表，但不能关闭 B 抽屉
+    approveDeferredA.resolve({
+      id: 'inst-A',
+      status: 'COMPLETED',
+      currentNodeIds: '[]',
+      updatedAt: '2026-12-31T08:05:00Z'
+    })
+    await flushPromises()
+
+    expect(wrapper.emitted('handled')?.length).toBe(1)
+    expect(wrapper.find('.cudx-drawer').exists()).toBe(true)
+    expect(wrapper.find('.drawer-title').text()).toBe('采购单 B')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('同意'))!.attributes('disabled')).toBeUndefined()
+
+    wrapper.unmount()
+  })
 })

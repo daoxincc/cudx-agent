@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { workflowApi, type WorkflowTask } from '@/api/workflow'
@@ -16,6 +16,11 @@ export interface ReturnableNodeItem {
   nodeType: string
 }
 
+export interface AdvancedActionSubmitContext {
+  requestSeq: number
+  taskId: string
+}
+
 const props = defineProps<{
   activeTask: WorkflowTask | null
   returnableNodes: ReturnableNodeItem[]
@@ -24,7 +29,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  submitted: []
+  submitted: [payload: AdvancedActionSubmitContext]
 }>()
 
 const { t } = useI18n()
@@ -32,7 +37,17 @@ const { getLabel: getDictLabel } = useDict('wf_reject_strategy')
 
 const visible = shallowRef(false)
 const mode = shallowRef<'TRANSFER' | 'ADD_SIGN' | 'RETURN'>('TRANSFER')
-const submitting = shallowRef(false)
+const dialogSeq = shallowRef(0)
+const submittingDialogSeqs = ref<Set<number>>(new Set())
+const openContext = ref<AdvancedActionSubmitContext | null>(null)
+
+const isCurrentSubmitting = computed(() => submittingDialogSeqs.value.has(dialogSeq.value))
+
+watch(visible, (isOpen) => {
+  if (!isOpen) {
+    dialogSeq.value += 1
+  }
+})
 
 const form = reactive({
   userId: '' as string | null,
@@ -60,87 +75,120 @@ function handleSelectUserChange(
   form.userName = item?.nickname || item?.username || ''
 }
 
-function open(actionMode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN', initialComment = '') {
+function open(
+  actionMode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN',
+  initialComment = '',
+  context?: AdvancedActionSubmitContext
+) {
+  dialogSeq.value += 1
   mode.value = actionMode
   form.userId = ''
   form.userName = ''
   form.addSignMode = 'BEFORE'
   form.targetNodeId = props.returnableNodes[0]?.nodeId || ''
   form.comment = actionMode === 'RETURN' ? initialComment.trim() : ''
+  openContext.value = context || (props.activeTask ? { requestSeq: 0, taskId: props.activeTask.id } : null)
   visible.value = true
 }
 
+function addSubmittingDialogSeq(seq: number) {
+  const next = new Set(submittingDialogSeqs.value)
+  next.add(seq)
+  submittingDialogSeqs.value = next
+}
+
+function removeSubmittingDialogSeq(seq: number) {
+  if (!submittingDialogSeqs.value.has(seq)) return
+  const next = new Set(submittingDialogSeqs.value)
+  next.delete(seq)
+  submittingDialogSeqs.value = next
+}
+
 async function submit() {
-  if (!props.activeTask) return
-  if (mode.value === 'TRANSFER') {
-    if (!form.userId) {
+  const targetTaskId = openContext.value?.taskId || props.activeTask?.id
+  if (!targetTaskId || isCurrentSubmitting.value) return
+  const submitDialogSeq = dialogSeq.value
+  const submitContext: AdvancedActionSubmitContext = {
+    requestSeq: openContext.value?.requestSeq ?? 0,
+    taskId: targetTaskId
+  }
+  const submitMode = mode.value
+  const submitAddSignMode = form.addSignMode
+  const submitTargetNodeId = form.targetNodeId
+  const submitComment = form.comment.trim()
+  const submitUserId = form.userId ? String(form.userId) : ''
+  const submitUserName = form.userName
+  const submitReturnTarget = props.returnableNodes.find((item) => item.nodeId === submitTargetNodeId)
+  if (submitMode === 'TRANSFER') {
+    if (!submitUserId) {
       // 请选择转办接收人
       ElMessage.warning(t('workflow.tasks.advancedAction.selectTransferUser'))
       return
     }
-  } else if (mode.value === 'ADD_SIGN') {
-    if (!form.userId) {
+  } else if (submitMode === 'ADD_SIGN') {
+    if (!submitUserId) {
       // 请选择被加签人
       ElMessage.warning(t('workflow.tasks.advancedAction.selectAddSignUser'))
       return
     }
-  } else if (mode.value === 'RETURN') {
-    if (!form.targetNodeId) {
+  } else if (submitMode === 'RETURN') {
+    if (!submitTargetNodeId) {
       // 请选择驳回退回的目标节点
       ElMessage.warning(t('workflow.tasks.advancedAction.selectReturnNode'))
       return
     }
-    if (!form.comment.trim()) {
+    if (!submitComment) {
       // 驳回时请填写驳回意见
       ElMessage.warning(t('workflow.tasks.advancedAction.enterReturnComment'))
       return
     }
   }
-  submitting.value = true
+  addSubmittingDialogSeq(submitDialogSeq)
   try {
-    if (mode.value === 'TRANSFER') {
-      await workflowApi.transferTask(props.activeTask.id, {
-        targetUserId: String(form.userId),
-        targetUserName: form.userName,
-        comment: form.comment.trim()
+    if (submitMode === 'TRANSFER') {
+      await workflowApi.transferTask(targetTaskId, {
+        targetUserId: submitUserId,
+        targetUserName: submitUserName,
+        comment: submitComment
       })
       // 任务已转办
       ElMessage.success(t('workflow.tasks.advancedAction.transferSuccess'))
-    } else if (mode.value === 'ADD_SIGN') {
-      await workflowApi.addSignTask(props.activeTask.id, {
-        mode: form.addSignMode,
-        userId: String(form.userId),
-        userName: form.userName,
-        comment: form.comment.trim()
+    } else if (submitMode === 'ADD_SIGN') {
+      await workflowApi.addSignTask(targetTaskId, {
+        mode: submitAddSignMode,
+        userId: submitUserId,
+        userName: submitUserName,
+        comment: submitComment
       })
       ElMessage.success(
-        form.addSignMode === 'BEFORE'
+        submitAddSignMode === 'BEFORE'
           // 已发起前加签
           ? t('workflow.tasks.advancedAction.beforeAddSignSuccess')
           // 已添加后加签
           : t('workflow.tasks.advancedAction.afterAddSignSuccess')
       )
     } else {
-      await workflowApi.returnTask(props.activeTask.id, {
-        targetNodeId: form.targetNodeId,
-        comment: form.comment.trim()
+      await workflowApi.returnTask(targetTaskId, {
+        targetNodeId: submitTargetNodeId,
+        comment: submitComment
       })
-      const target = props.returnableNodes.find((item) => item.nodeId === form.targetNodeId)
       ElMessage.success(
-        target?.nodeType === 'START'
+        submitReturnTarget?.nodeType === 'START'
           // 已驳回给发起人修改后重新提交
           ? t('workflow.tasks.advancedAction.returnToStarterSuccess')
           // 已驳回至目标节点
           : t('workflow.tasks.advancedAction.returnToNodeSuccess')
       )
     }
-    visible.value = false
-    emit('submitted')
+    if (submitDialogSeq === dialogSeq.value && visible.value) {
+      visible.value = false
+    }
+    emit('submitted', submitContext)
   } catch (err: unknown) {
     // 操作提交失败
     showApiError(err, t('workflow.tasks.advancedAction.submitFailed'))
   } finally {
-    submitting.value = false
+    removeSubmittingDialogSeq(submitDialogSeq)
   }
 }
 
@@ -228,7 +276,8 @@ defineExpose({ open })
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <el-button
         :type="mode === 'RETURN' ? 'danger' : 'primary'"
-        :loading="submitting"
+        :loading="isCurrentSubmitting"
+        :disabled="isCurrentSubmitting"
         @click="submit"
       >
         <!-- 确认驳回 / 确认提交 -->
