@@ -78,7 +78,7 @@ public class CudxJobExecutorController {
             @RequestBody JobKillRequest request
     ) {
         verifyToken(jobToken);
-        return R.ok(request != null && executionEngine.kill(request.logId()));
+        return R.ok(request != null && request.jobId() != null && executionEngine.kill(request.jobId(), request.logId()));
     }
 
     /**

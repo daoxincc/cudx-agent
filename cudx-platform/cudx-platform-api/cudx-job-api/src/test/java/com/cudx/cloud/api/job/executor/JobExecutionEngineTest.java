@@ -1,6 +1,8 @@
 package com.cudx.cloud.api.job.executor;
 
 import com.cudx.cloud.api.job.annotation.CudxJob;
+import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
+import com.cudx.cloud.api.job.dto.JobKillRequest;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.dto.JobExecuteRequest;
 import com.cudx.cloud.api.job.enums.JobBlockStrategy;
@@ -537,6 +539,29 @@ class JobExecutionEngineTest {
             queued.getFirst().run();
             assertEquals(List.of(JobHandleStatus.RUNNING, JobHandleStatus.FAILED),
                     results.stream().map(JobCallbackRequest::handleStatus).toList());
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    /** 远程终止请求必须同时命中任务与执行日志。 */
+    @Test
+    void remoteKillRequiresMatchingJobAndLog() {
+        var registry = registerSample(new SampleHandler(null, null, new AtomicInteger()));
+        List<JobCallbackRequest> results = new ArrayList<>();
+        var engine = new JobExecutionEngine(registry, results::add, manualExecutor(new ArrayList<>()));
+        var props = new CudxJobExecutorProperties();
+        props.setAccessToken("test");
+        var controller = new CudxJobExecutorController(engine, registry, props);
+        UUID job = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        try {
+            engine.submit(buildRequest(job, id, JobBlockStrategy.SERIAL));
+            assertFalse(controller.kill("test", new JobKillRequest(UUID.randomUUID(), id)).data());
+            assertFalse(controller.kill("test", new JobKillRequest(null, id)).data());
+            assertTrue(results.isEmpty());
+            assertTrue(controller.kill("test", new JobKillRequest(job, id)).data());
+            assertEquals(JobHandleStatus.KILLED, results.getFirst().handleStatus());
         } finally {
             engine.shutdown();
         }

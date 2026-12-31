@@ -227,11 +227,22 @@ public class JobExecutionEngine {
      * @return 若命中并触发中断返回 {@code true}
      */
     public boolean kill(UUID logId) {
+        return kill(null, logId);
+    }
+
+    /**
+     * 按同一份执行记录核对任务归属并终止，避免查验与取消之间切换目标。
+     *
+     * @param jobId 预期任务编号，仅本地按日志终止时可为空
+     * @param logId 本次执行日志编号
+     * @return 是否成功发起取消
+     */
+    boolean kill(UUID jobId, UUID logId) {
         if (logId == null) {
             return false;
         }
         RunningTask task = runningByLogId.get(logId);
-        if (task == null || task.isDone()) {
+        if (task == null || task.isDone() || (jobId != null && !jobId.equals(task.jobId))) {
             return false;
         }
         return cancelTask(task, "已被管理员/调度中心手动终止");
