@@ -17,14 +17,13 @@ import java.io.StringWriter;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -51,7 +50,8 @@ public class JobExecutionEngine {
     private static final Logger log = LoggerFactory.getLogger(JobExecutionEngine.class);
     private static final String TRACE_ID_KEY = "traceId";
     private static final int MAX_MSG_CHARS = 32_000;
-    private static final int MAX_RECENT_LOG_IDS = 4096;
+    /** 单实例保存的最近完成日志编号上限。 */
+    static final int MAX_RECENT_LOG_IDS = 4096;
 
     private final JobHandlerRegistry registry;
     private final JobCallbackSink callbackSink;
@@ -66,9 +66,10 @@ public class JobExecutionEngine {
     private final Map<UUID, RunningTask> runningByLogId = new ConcurrentHashMap<>();
     /** 同一任务全部运行及排队记录，仅在按任务编号原子更新时访问组内集合。 */
     private final Map<UUID, ActiveGroup> activeByJobId = new ConcurrentHashMap<>();
-    /** 有界已受理 logId 集合（用于同实例 HTTP 回执丢失重投时的幂等防重） */
-    private final Set<UUID> recentAcceptedLogIds = ConcurrentHashMap.newKeySet();
-    private final Queue<UUID> recentAcceptedOrder = new ConcurrentLinkedQueue<>();
+    /** 受理中和运行中的日志编号，避免长任务被滑动窗口提前淘汰。 */
+    private final Set<UUID> pendingLogIds = new HashSet<>();
+    /** 仅保留最近结束的日志编号，与活动编号共用同一把锁。 */
+    private final LinkedHashSet<UUID> recentCompletedLogIds = new LinkedHashSet<>();
 
     /**
      * 构造执行器运行引擎（默认使用虚拟线程执行器）。
@@ -104,8 +105,8 @@ public class JobExecutionEngine {
      * @return 受理结果说明
      */
     public String submit(JobExecuteRequest request) {
-        if (request == null || request.logId() == null || !StringUtils.hasText(request.handlerName())) {
-            throw new IllegalArgumentException("无效的任务执行请求：logId 与 handlerName 不能为空");
+        if (request == null || request.jobId() == null || request.logId() == null || !StringUtils.hasText(request.handlerName())) {
+            throw new IllegalArgumentException("无效的任务执行请求：jobId、logId 与 handlerName 不能为空");
         }
         JobHandlerRegistry.RegisteredJobHandler handler = registry.get(request.handlerName());
         if (handler == null) {
@@ -155,6 +156,7 @@ public class JobExecutionEngine {
 
         RunningTask blockingTask = discardedByRef.get();
         if (blockingTask != null) {
+            completeLogId(request.logId());
             String msg = "命中阻塞策略 DISCARD_LATER：前序任务(logId=" + blockingTask.logId + ")仍在运行，本次调度已丢弃";
             reportQuietly(new JobCallbackRequest(
                     request.logId(), JobHandleStatus.FAILED, msg, OffsetDateTime.now(), OffsetDateTime.now(), 0L));
@@ -223,17 +225,25 @@ public class JobExecutionEngine {
      * @return 首次受理返回 {@code true}，重复受理返回 {@code false}
      */
     private boolean markLogIdAccepted(UUID logId) {
-        if (!recentAcceptedLogIds.add(logId)) {
-            return false;
+        synchronized (pendingLogIds) {
+            return !recentCompletedLogIds.contains(logId) && pendingLogIds.add(logId);
         }
-        recentAcceptedOrder.add(logId);
-        while (recentAcceptedOrder.size() > MAX_RECENT_LOG_IDS) {
-            UUID oldest = recentAcceptedOrder.poll();
-            if (oldest != null && !runningByLogId.containsKey(oldest)) {
-                recentAcceptedLogIds.remove(oldest);
+    }
+
+    /**
+     * 原子地将活动编号移入有界完成窗口，避免重复投递在切换期间穿透。
+     *
+     * @param logId 已结束或已丢弃的日志编号
+     */
+    private void completeLogId(UUID logId) {
+        synchronized (pendingLogIds) {
+            if (pendingLogIds.remove(logId)) {
+                recentCompletedLogIds.add(logId);
+                if (recentCompletedLogIds.size() > MAX_RECENT_LOG_IDS) {
+                    recentCompletedLogIds.removeFirst();
+                }
             }
         }
-        return true;
     }
 
     /**
@@ -260,11 +270,14 @@ public class JobExecutionEngine {
      * @param task 目标任务实例
      */
     private void cleanupTaskHolders(RunningTask task) {
-        runningByLogId.remove(task.logId, task);
+        if (!runningByLogId.remove(task.logId, task)) {
+            return;
+        }
         activeByJobId.computeIfPresent(task.jobId, (id, group) -> {
             group.tasks.remove(task);
             return group.tasks.isEmpty() ? null : group;
         });
+        completeLogId(task.logId);
     }
 
     /**

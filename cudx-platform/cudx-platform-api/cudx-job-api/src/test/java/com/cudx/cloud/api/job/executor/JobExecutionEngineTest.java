@@ -223,7 +223,13 @@ class JobExecutionEngineTest {
         AtomicInteger invokeCount = new AtomicInteger(0);
         JobHandlerRegistry registry = registerSample(new SampleHandler(null, null, invokeCount));
         List<JobCallbackRequest> callbacks = Collections.synchronizedList(new ArrayList<>());
-        JobExecutionEngine engine = new JobExecutionEngine(registry, callbacks::add);
+        CountDownLatch completed = new CountDownLatch(1);
+        JobExecutionEngine engine = new JobExecutionEngine(registry, event -> {
+            callbacks.add(event);
+            if (event.handleStatus() == JobHandleStatus.SUCCESS) {
+                completed.countDown();
+            }
+        });
         try {
             UUID jobId = UUID.randomUUID();
             UUID logId = UUID.randomUUID();
@@ -231,6 +237,8 @@ class JobExecutionEngineTest {
             String second = engine.submit(buildRequest(jobId, logId, JobBlockStrategy.DISCARD_LATER));
             assertTrue(first.contains("已受理"));
             assertTrue(second.contains("幂等忽略"));
+            assertTrue(completed.await(2, TimeUnit.SECONDS));
+            assertEquals(1, invokeCount.get());
         } finally {
             engine.shutdown();
         }
@@ -322,6 +330,63 @@ class JobExecutionEngineTest {
         } finally {
             release.countDown();
             engine.shutdown();
+        }
+    }
+
+    /** 无效任务编号不能占用幂等键，修正后的原日志应能受理。 */
+    @Test
+    void shouldValidateJobIdBeforeAcceptingLogId() throws Exception {
+        UUID logId = UUID.randomUUID();
+        CountDownLatch entered = new CountDownLatch(1);
+        JobExecutionEngine engine = new JobExecutionEngine(
+                registerSample(new SampleHandler(entered, null, new AtomicInteger())), event -> { });
+        try {
+            assertThrows(IllegalArgumentException.class,
+                    () -> engine.submit(buildRequest(null, logId, JobBlockStrategy.SERIAL)));
+            engine.submit(buildRequest(UUID.randomUUID(), logId, JobBlockStrategy.SERIAL));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    /** 长时间排队跨越整个去重窗口时，运行期防重和完成后的淘汰均应生效。 */
+    @Test
+    void shouldEvictLongLivedLogOnlyAfterItsCompletionWindow() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        UUID queuedId = UUID.randomUUID();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        JobExecutionEngine engine = new JobExecutionEngine(
+                registerSample(new SampleHandler(entered, release, new AtomicInteger())),
+                event -> { }, Executors.newSingleThreadExecutor());
+        try {
+            engine.submit(buildRequest(jobId, UUID.randomUUID(), JobBlockStrategy.SERIAL));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            JobExecuteRequest queued = buildRequest(jobId, queuedId, JobBlockStrategy.SERIAL);
+            engine.submit(queued);
+            fillCompletionWindow(engine, jobId);
+            assertTrue(engine.submit(queued).contains("幂等忽略"));
+            assertTrue(engine.kill(queuedId));
+            assertTrue(engine.submit(queued).contains("幂等忽略"));
+            fillCompletionWindow(engine, jobId);
+            assertTrue(engine.submit(queued).contains("已受理"));
+            assertTrue(engine.kill(queuedId));
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
+
+    /**
+     * 以同步丢弃的执行记录填满完成窗口。
+     *
+     * @param engine 执行引擎
+     * @param jobId 运行中的任务编号
+     */
+    private void fillCompletionWindow(JobExecutionEngine engine, UUID jobId) {
+        for (int index = 0; index < JobExecutionEngine.MAX_RECENT_LOG_IDS; index++) {
+            engine.submit(buildRequest(jobId, UUID.randomUUID(), JobBlockStrategy.DISCARD_LATER));
         }
     }
 }
