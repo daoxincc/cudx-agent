@@ -7,6 +7,7 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.dto.JobLogQuery;
@@ -75,6 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -816,5 +818,24 @@ class JobSchedulerPostgresIntegrationTest {
         assertNull(running.getDurationMs());
         logs.handleCallback(new JobCallbackRequest(id, JobHandleStatus.SUCCESS, "完成", start, start.plusSeconds(1), 1000L));
         assertEquals(JobHandleStatus.SUCCESS.name(), logMapper.selectById(id).getHandleStatus());
+    }
+
+    /** 任务操作权限不能替代租户级日志清理权限，受限组织也不能触发全租户清理。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void restrictsTenantCleanupActions() {
+        UUID id = insertJob("tenant_cleanup", 0, null);
+        JobInfoEntity job = jobInfoMapper.selectById(id);
+        String org = job.getOrgId().toString();
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id).set(JobInfoEntity::getHandlerName, JobLogService.CLEAN_HANDLER));
+        UserContext operator = new UserContext(job.getOwnerUserId().toString(), "operator", TEST_TENANT,
+                Set.of(), Set.of("job:info:trigger", "job:info:toggle"), false, org, "ORG", DataScopeType.ALL, Set.of(org));
+        UserContext limited = new UserContext(job.getOwnerUserId().toString(), "operator", TEST_TENANT,
+                Set.of(), Set.of("job:info:trigger", "job:log:clean"), false, org, "ORG", DataScopeType.ORG, Set.of(org));
+        assertThrows(BusinessException.class, () -> UserContextHolder.runWith(operator, () -> jobs.triggerOnce(id, null)));
+        assertThrows(BusinessException.class, () -> UserContextHolder.runWith(limited, () -> jobs.triggerOnce(id, null)));
+        assertThrows(BusinessException.class, () -> UserContextHolder.runWith(operator, () -> jobs.start(id)));
+        verifyNoInteractions(dispatcher);
     }
 }

@@ -252,7 +252,7 @@ class JobInfoServiceImplTest {
         req.setJobName("测试任务-" + code);
         req.setExecutorType("BEAN");
         req.setServiceName("cudx-job-service");
-        req.setHandlerName("jobLogCleanJob");
+        req.setHandlerName("demoHandler");
         req.setScheduleType("FIX_RATE");
         req.setScheduleConf("60");
         req.setStatus(status);
@@ -406,5 +406,19 @@ class JobInfoServiceImplTest {
         request.setHandlerName(null);
         assertThrows(BusinessException.class, () -> service.create(request));
         verify(jobInfoMapper, never()).insert(any(JobInfoEntity.class));
+    }
+
+    /** 校验保存时的清理权限，同时覆盖处理器名称带有首尾空白的情况。 */
+    @Test
+    void requiresTenantCleanupPermissionOnSave() {
+        JobInfoSaveRequest request = validBeanRequest("clean", JobStatusConstants.STATUS_RUNNING);
+        request.setHandlerName(" jobLogCleanJob ");
+        assertThrows(BusinessException.class, () -> service.create(request));
+        assertThrows(BusinessException.class, () -> service.update(UUID.randomUUID(), request));
+        verify(jobInfoMapper, never()).insert(any(JobInfoEntity.class));
+        String org = UUID.randomUUID().toString();
+        UserContextHolder.set(new UserContext(UUID.randomUUID().toString(), "operator", "default",
+                Set.of(), Set.of("job:log:clean"), false, org, "ORG", DataScopeType.ALL, Set.of(org)));
+        assertEquals("jobLogCleanJob", service.create(request).getHandlerName());
     }
 }

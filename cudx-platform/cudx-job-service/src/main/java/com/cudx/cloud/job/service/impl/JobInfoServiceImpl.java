@@ -9,6 +9,7 @@ import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
@@ -29,6 +30,7 @@ import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
 import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
 import com.cudx.cloud.job.service.JobInfoService;
+import com.cudx.cloud.job.service.JobLogService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -263,6 +265,7 @@ public class JobInfoServiceImpl implements JobInfoService {
     @DataChangeAudit("启动定时任务")
     public JobInfoEntity start(UUID id) {
         JobInfoEntity entity = loadJob(id, true);
+        checkCleanupAccess(entity.getHandlerName());
         // 行锁内识别重复启动，保留现有计划及已预读的版本。缺失计划时仍允许重新计算。
         if (entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING
                 && entity.getNextTriggerTime() != null) {
@@ -298,6 +301,7 @@ public class JobInfoServiceImpl implements JobInfoService {
     @Override
     public UUID triggerOnce(UUID id, String overrideParam) {
         JobInfoEntity entity = getById(id);
+        checkCleanupAccess(entity.getHandlerName());
         validateText("jobParam", overrideParam, null);
         UserContext user = UserContextHolder.get();
         UUID triggerUserId = parseUuid(user != null ? user.userId() : null);
@@ -400,6 +404,7 @@ public class JobInfoServiceImpl implements JobInfoService {
         validateText("jobGroup", request.getJobGroup(), MAX_JOB_GROUP_LENGTH);
         validateText("serviceName", request.getServiceName(), MAX_SERVICE_NAME_LENGTH);
         validateText("handlerName", request.getHandlerName(), MAX_HANDLER_NAME_LENGTH);
+        checkCleanupAccess(request.getHandlerName());
         validateText("scheduleConf", request.getScheduleConf(), MAX_SCHEDULE_CONF_LENGTH);
         validateText("remark", request.getRemark(), MAX_REMARK_LENGTH);
         validateText("jobParam", request.getJobParam(), null);
@@ -618,5 +623,21 @@ public class JobInfoServiceImpl implements JobInfoService {
         log.debug("并发写入任务时编码已被占用", failure);
         // 任务编码已存在或已被占用
         return BusinessException.of(error, code);
+    }
+
+    /**
+     * 内置清理处理器按执行记录的租户清理全部组织日志，配置与触发均需相应权限。
+     *
+     * @param handlerName 任务处理器名称
+     */
+    private void checkCleanupAccess(String handlerName) {
+        if (handlerName == null || !JobLogService.CLEAN_HANDLER.equals(handlerName.trim())) {
+            return;
+        }
+        UserContext user = UserContextHolder.requireUser();
+        if (!user.canAccessAllOrgs() || !user.hasAnyPermission(JobLogService.CLEAN_PERMISSION)) {
+            // 权限不足：当前账号缺少所需操作权限
+            throw BusinessException.of(CommonErrorCode.AUTH_PERMISSION_DENIED);
+        }
     }
 }

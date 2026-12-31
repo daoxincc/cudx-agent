@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import CudxDialog from '@/components/CudxDialog.vue'
 import { jobApi, type JobInfoItem } from '@/api/job'
 import { showApiError } from '@/utils/http'
+import { canUseJobHandler } from './handlerAccess'
 
 const { t } = useI18n()
 
@@ -24,7 +25,7 @@ function open(row: JobInfoItem) {
 }
 
 async function confirmTrigger() {
-  if (!target.value) return
+  if (!target.value || !canUseJobHandler(target.value.handlerName)) return
   triggering.value = true
   try {
     const logId = await jobApi.triggerJob(target.value.id, param.value)
@@ -61,7 +62,7 @@ defineExpose({ open })
       <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <!-- 立即执行 -->
-      <el-button type="primary" :loading="triggering" @click="confirmTrigger">{{ t('ops.jobs.trigger.runNow') }}</el-button>
+      <el-button type="primary" :disabled="!target || !canUseJobHandler(target.handlerName)" :loading="triggering" @click="confirmTrigger">{{ t('ops.jobs.trigger.runNow') }}</el-button>
     </template>
   </CudxDialog>
 </template>

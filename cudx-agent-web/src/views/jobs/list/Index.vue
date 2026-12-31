@@ -23,6 +23,7 @@ import JobForm from './Form.vue'
 import TriggerDialog from './TriggerDialog.vue'
 import { jobApi, type ExecutorServiceItem, type JobInfoItem } from '@/api/job'
 import { showApiError } from '@/utils/http'
+import { canUseJobHandler } from './handlerAccess'
 
 defineOptions({ name: 'JobListView' })
 
@@ -242,11 +243,11 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="260" fixed="right">
         <template #default="{ row }">
-          <AuthPermission perm="job:info:trigger">
+          <AuthPermission v-if="canUseJobHandler(row.handlerName)" perm="job:info:trigger">
             <!-- 执行 -->
             <el-button link size="small" type="primary" :icon="CaretRight" @click="triggerDialogRef?.open(row)">{{ t('ops.jobs.list.actionTrigger') }}</el-button>
           </AuthPermission>
-          <AuthPermission perm="job:info:toggle">
+          <AuthPermission v-if="row.status === 1 || canUseJobHandler(row.handlerName)" perm="job:info:toggle">
             <el-button
               link
               size="small"

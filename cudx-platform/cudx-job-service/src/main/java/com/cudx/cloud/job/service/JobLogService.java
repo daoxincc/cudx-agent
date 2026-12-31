@@ -15,6 +15,9 @@ public interface JobLogService {
     /** 内置历史日志清理处理器标识。 */
     String CLEAN_HANDLER = "jobLogCleanJob";
 
+    /** 清理任务日志的功能权限。 */
+    String CLEAN_PERMISSION = "job:log:clean";
+
     /**
      * 分页查询任务执行日志。
      *

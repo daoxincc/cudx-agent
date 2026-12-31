@@ -84,7 +84,7 @@ public class JobLogController {
      * @return 清理的日志条数
      */
     @Operation(summary = "清理历史执行日志")
-    @RequirePermission("job:log:clean")
+    @RequirePermission(JobLogService.CLEAN_PERMISSION)
     @DeleteMapping("/clean")
     public R<Integer> clean(@RequestParam(value = "retentionDays", defaultValue = "30") int retentionDays) {
         return R.ok(jobLogService.cleanBeforeDays(retentionDays));

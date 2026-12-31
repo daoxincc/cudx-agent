@@ -15,6 +15,7 @@ import {
   type JobInfoSavePayload
 } from '@/api/job'
 import { showApiError } from '@/utils/http'
+import { canUseJobHandler } from './handlerAccess'
 
 const { t } = useI18n()
 
@@ -76,7 +77,7 @@ const alarmUserIdList = computed<string[]>({
 const currentServiceHandlers = computed(() => {
   if (!form.serviceName) return []
   const found = props.executors.find((e) => e.serviceName === form.serviceName)
-  return found?.handlers ?? []
+  return found?.handlers?.filter((handler) => canUseJobHandler(handler.handlerName)) ?? []
 })
 
 const rules = computed<FormRules>(() => ({
@@ -160,6 +161,11 @@ async function onSubmit() {
   if (!formRef.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
+  if (!canUseJobHandler(form.handlerName)) {
+    // 您没有权限执行该操作
+    ElMessage.warning(t('common.httpError.403'))
+    return
+  }
 
   if (form.executorType === 'BEAN' && !form.serviceName) {
     // BEAN 模式下请选择或输入目标执行服务
