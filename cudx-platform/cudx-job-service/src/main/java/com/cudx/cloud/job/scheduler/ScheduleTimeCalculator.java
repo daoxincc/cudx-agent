@@ -9,12 +9,10 @@ import org.springframework.util.StringUtils;
 
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,8 +24,8 @@ import java.util.Locale;
 @Component
 public class ScheduleTimeCalculator {
 
-    /** 数据库时间戳可存储的最大公历年份。 */
-    private static final int MAX_TIMESTAMP_YEAR = 294276;
+    /** 数据库时间戳的最后一个可存储微秒，按绝对时间比较以处理跨年偏移。 */
+    private static final OffsetDateTime MAX_TIMESTAMP = OffsetDateTime.parse("+294276-12-31T23:59:59.999999Z");
 
     private static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter LOCAL_DT_FMT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
@@ -134,11 +132,15 @@ public class ScheduleTimeCalculator {
      */
     private OffsetDateTime parseOnceTime(String raw) {
         try {
-            if (raw.contains(" ")) {
-                return LocalDateTime.parse(raw, LOCAL_DT_FMT).atZone(SHANGHAI_ZONE).toOffsetDateTime();
+            OffsetDateTime target = raw.contains(" ")
+                    ? LocalDateTime.parse(raw, LOCAL_DT_FMT).atZone(SHANGHAI_ZONE).toOffsetDateTime()
+                    : OffsetDateTime.parse(raw);
+            if (target.isAfter(MAX_TIMESTAMP)) {
+                // 一次性任务时间格式无效
+                throw BusinessException.of(JobErrorCode.ONCE_TIME_INVALID);
             }
-            return OffsetDateTime.parse(raw);
-        } catch (DateTimeParseException ex) {
+            return target;
+        } catch (DateTimeException ex) {
             // 一次性任务时间格式无效
             throw BusinessException.of(JobErrorCode.ONCE_TIME_INVALID);
         }
@@ -159,7 +161,7 @@ public class ScheduleTimeCalculator {
                 throw BusinessException.of(JobErrorCode.FIX_RATE_MIN_INTERVAL);
             }
             OffsetDateTime next = from.plusSeconds(seconds);
-            if (next.withOffsetSameInstant(ZoneOffset.UTC).getYear() > MAX_TIMESTAMP_YEAR) {
+            if (next.isAfter(MAX_TIMESTAMP)) {
                 // 固定频率间隔超出可用范围
                 throw BusinessException.of(JobErrorCode.FIX_RATE_INVALID_INTEGER);
             }

@@ -90,4 +90,15 @@ class ScheduleTimeCalculatorTest {
         OffsetDateTime base = OffsetDateTime.parse("2030-01-01T00:00:00Z");
         assertEquals(base.plusSeconds(2147483648L), calculator.computeNext("FIX_RATE", "2147483648", base));
     }
+
+    /** 数据库按绝对时间存储，跨年偏移和极端年份都应在入库前校验。 */
+    @Test
+    void rejectsUnstorableOnceTimeAfterOffsetConversion() {
+        assertThrows(BusinessException.class, () -> calculator.validate("ONCE", "+294277-01-01T00:00:00Z"));
+        assertThrows(BusinessException.class, () -> calculator.validate("ONCE", "+294276-12-31T23:30:00-01:00"));
+        assertThrows(BusinessException.class, () -> calculator.validate("ONCE", "+999999999-12-31T23:30:00-01:00"));
+        assertThrows(BusinessException.class, () -> calculator.validate("ONCE", "+294276-12-31T23:59:59.999999999Z"));
+        calculator.validate("ONCE", "+294276-12-31T23:59:59.999999Z");
+        calculator.validate("ONCE", "+294277-01-01T00:30:00+01:00");
+    }
 }
