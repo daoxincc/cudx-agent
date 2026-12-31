@@ -36,4 +36,11 @@ public class CudxJobSchedulerProperties {
      * 无到期任务时的最大自适应休眠时长（秒），用于降低空闲期轮询数据库压力。
      */
     private int maxIdleSleepSeconds = 15;
+
+    /** 普通执行器派发并发上限。 */
+    private int dispatchConcurrency = 32;
+    /** 同步 HTTP 调用并发上限。 */
+    private int httpConcurrency = 8;
+    /** 重试派发并发上限。 */
+    private int retryConcurrency = 8;
 }

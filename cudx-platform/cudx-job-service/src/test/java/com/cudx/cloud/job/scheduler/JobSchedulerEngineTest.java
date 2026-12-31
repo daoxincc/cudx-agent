@@ -220,4 +220,29 @@ class JobSchedulerEngineTest {
             engine.stop();
         }
     }
+
+    /** 同步请求占满线程时普通任务及重试仍能派发。 */
+    @Test
+    void isolatesHttpAndRetryWorkers() throws Exception {
+        var release = new java.util.concurrent.CompletableFuture<Void>();
+        var started = new java.util.concurrent.CountDownLatch(properties.getHttpConcurrency());
+        var other = new java.util.concurrent.CountDownLatch(2);
+        JobInfoEntity job = new JobInfoEntity();
+        job.setExecutorType("HTTP");
+        try {
+            for (int i = 0; i < properties.getHttpConcurrency(); i++) {
+                engine.enqueue(job, false, () -> {
+                    started.countDown();
+                    release.join();
+                });
+            }
+            assertEquals(true, started.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            engine.enqueue(job, true, other::countDown);
+            engine.enqueue(new JobInfoEntity(), false, other::countDown);
+            assertEquals(true, other.await(3, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            release.complete(null);
+            engine.stop();
+        }
+    }
 }

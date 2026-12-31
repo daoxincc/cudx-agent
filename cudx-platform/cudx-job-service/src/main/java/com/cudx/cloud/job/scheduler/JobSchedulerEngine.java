@@ -27,7 +27,10 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.job.enums.JobExecutorType;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -66,6 +69,10 @@ public class JobSchedulerEngine {
     private final String instanceId;
     private final ScheduledExecutorService loopExecutor;
     private final ScheduledExecutorService triggerWheel;
+    /** 同步 HTTP、普通执行器和重试分别限流，计时线程不等待网络。 */
+    private final ExecutorService normalPool;
+    private final ExecutorService httpPool;
+    private final ExecutorService retryPool;
     private final AtomicBoolean running = new AtomicBoolean(false);
     /** 扫描开始、结束和唤醒共用短临界区，数据库操作在锁外执行。 */
     private final Object scanLock = new Object();
@@ -94,6 +101,9 @@ public class JobSchedulerEngine {
             TransactionTemplate transactionTemplate
     ) {
         this.properties = properties;
+        normalPool = dispatchPool(properties.getDispatchConcurrency());
+        httpPool = dispatchPool(properties.getHttpConcurrency());
+        retryPool = dispatchPool(properties.getRetryConcurrency());
         this.jobInfoMapper = jobInfoMapper;
         this.jobLogMapper = jobLogMapper;
         this.timeCalculator = timeCalculator;
@@ -161,6 +171,19 @@ public class JobSchedulerEngine {
             Thread.currentThread().interrupt();
             triggerWheel.shutdownNow();
         }
+        List<ExecutorService> pools = List.of(normalPool, httpPool, retryPool);
+        pools.forEach(ExecutorService::shutdown);
+        for (ExecutorService pool : pools) {
+            try {
+                if (!pool.awaitTermination(20, TimeUnit.SECONDS)) {
+                    log.warn("派发线程池排空超时，未启动数量={}", pool.shutdownNow().size());
+                }
+            } catch (InterruptedException ex) {
+                log.warn("等待派发结束时被中断", ex);
+                pool.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /**
@@ -192,7 +215,7 @@ public class JobSchedulerEngine {
             log.warn("调度引擎正在关闭，跳过任务重试调度: jobCode={}", job.getJobCode());
             return;
         }
-        triggerWheel.schedule(() -> {
+        triggerWheel.schedule(() -> enqueue(job, true, () -> {
             try {
                 ClaimedDispatch claimed = transactionTemplate.execute(status -> claimRetryInTx(job, previous, nextAttempt));
                 if (claimed != null) {
@@ -202,7 +225,7 @@ public class JobSchedulerEngine {
             } catch (Exception ex) {
                 log.error("定时任务重试派发失败: jobCode={}, reason={}", job.getJobCode(), ex.getMessage(), ex);
             }
-        }, Math.max(1L, delaySeconds), TimeUnit.SECONDS);
+        }), Math.max(1L, delaySeconds), TimeUnit.SECONDS);
     }
 
     /**
@@ -485,7 +508,7 @@ public class JobSchedulerEngine {
      */
     private void schedulePlannedTrigger(PlannedTrigger item) {
         UUID jobId = item.job().getId();
-        triggerWheel.schedule(() -> {
+        triggerWheel.schedule(() -> enqueue(item.job(), false, () -> {
             try {
                 // 到达触发时刻前先在事务内锁行核验 schedule_version 与状态，避免任务在预读窗口内被暂停或修改后仍被派发
                 ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(item));
@@ -500,7 +523,7 @@ public class JobSchedulerEngine {
                 log.error("定时任务计划派发失败: jobCode={}, reason={}",
                         item.job().getJobCode(), ex.getMessage(), ex);
             }
-        }, Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
+        }), Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -588,5 +611,29 @@ public class JobSchedulerEngine {
             boolean onceSchedule,
             int claimedScheduleVersion
     ) {
+    }
+
+    /**
+     * 创建独立限流的派发线程池。
+     *
+     * @param concurrency 最大并发数
+     * @return 派发线程池
+     */
+    private ExecutorService dispatchPool(int concurrency) {
+        return Executors.newFixedThreadPool(Math.max(1, concurrency),
+                Thread.ofVirtual().name("cudx-job-dispatch-", 0).factory());
+    }
+
+    /**
+     * 根据调用方式隔离同步慢请求和重试。
+     *
+     * @param job 任务定义
+     * @param retry 是否重试
+     * @param action 认领与派发操作
+     */
+    void enqueue(JobInfoEntity job, boolean retry, Runnable action) {
+        ExecutorService pool = retry ? retryPool
+                : JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType()) ? httpPool : normalPool;
+        pool.execute(UserContextHolder.wrap(action));
     }
 }
