@@ -164,7 +164,7 @@ class JobInfoServiceImplTest {
         assertEquals("new-code", updated.getJobCode());
         assertEquals(JobStatusConstants.STATUS_STOPPED, updated.getStatus());
         assertNull(updated.getNextTriggerTime());
-        verify(jobInfoMapper).updateById(updated);
+        assertEquals(1, updated.getScheduleVersion());
         verify(jobInfoMapper).update(any(LambdaUpdateWrapper.class));
         verify(schedulerEngine, never()).wakeUp();
     }
@@ -253,5 +253,14 @@ class JobInfoServiceImplTest {
         req.setTimeoutSeconds(30);
         req.setRetryCount(2);
         return req;
+    }
+
+    @Test
+    void runningJobRequiresFutureTimeOnCreation() {
+        JobInfoSaveRequest request = validBeanRequest("expired", JobStatusConstants.STATUS_RUNNING);
+        request.setScheduleType("ONCE");
+        request.setScheduleConf("2000-01-01 00:00:00");
+        assertThrows(BusinessException.class, () -> service.create(request));
+        verify(schedulerEngine, never()).wakeUp();
     }
 }

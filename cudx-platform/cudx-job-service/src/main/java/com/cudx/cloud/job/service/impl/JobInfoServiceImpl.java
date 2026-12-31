@@ -31,8 +31,6 @@ import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
 import com.cudx.cloud.job.service.JobInfoService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
@@ -100,10 +98,21 @@ public class JobInfoServiceImpl implements JobInfoService {
 
     @Override
     public JobInfoEntity getById(UUID id) {
+        return loadJob(id, false);
+    }
+
+    /**
+     * 修改任务前锁定当前租户的有效记录，避免并发启停和编辑使用旧版本。
+     *
+     * @param id 任务标识
+     * @param lock 是否加行锁
+     * @return 已完成数据权限检查的任务
+     */
+    private JobInfoEntity loadJob(UUID id, boolean lock) {
         String tenantId = currentTenant();
         JobInfoEntity entity = jobInfoMapper.selectOne(new LambdaQueryWrapper<JobInfoEntity>()
                 .eq(JobInfoEntity::getTenantId, tenantId)
-                .eq(JobInfoEntity::getId, id));
+                .eq(JobInfoEntity::getId, id).last(lock, "FOR UPDATE"));
         if (entity == null) {
             // 定时任务不存在
             throw BusinessException.of(JobErrorCode.JOB_NOT_FOUND);
@@ -139,13 +148,13 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setStatus(request.getStatus() != null && request.getStatus() == JobStatusConstants.STATUS_RUNNING
                 ? JobStatusConstants.STATUS_RUNNING : JobStatusConstants.STATUS_STOPPED);
         entity.setNextTriggerTime(entity.getStatus() == JobStatusConstants.STATUS_RUNNING
-                ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
+                ? requireNextTime(entity, now)
                 : null);
         entity.setDeleted(false);
 
         jobInfoMapper.insert(entity);
         if (entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING) {
-            schedulerEngine.wakeUp();
+            JobTransactionActions.afterCommit(schedulerEngine::wakeUp);
         }
         return entity;
     }
@@ -155,7 +164,7 @@ public class JobInfoServiceImpl implements JobInfoService {
     @DataChangeAudit(value = "编辑定时任务", snapshot = true)
     public JobInfoEntity update(UUID id, JobInfoSaveRequest request) {
         validateRequest(request);
-        JobInfoEntity entity = getById(id);
+        JobInfoEntity entity = loadJob(id, true);
         String code = request.getJobCode().trim();
         if (!code.equals(entity.getJobCode())) {
             long exists = jobInfoMapper.selectCount(new LambdaQueryWrapper<JobInfoEntity>()
@@ -175,17 +184,31 @@ public class JobInfoServiceImpl implements JobInfoService {
                     ? JobStatusConstants.STATUS_RUNNING : JobStatusConstants.STATUS_STOPPED);
         }
         entity.setNextTriggerTime(entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING
-                ? timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now)
+                ? requireNextTime(entity, now)
                 : null);
-        entity.setScheduleVersion((entity.getScheduleVersion() != null ? entity.getScheduleVersion() : 0) + 1);
 
-        jobInfoMapper.updateById(entity);
-        if (entity.getNextTriggerTime() == null) {
-            jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
-                    .eq(JobInfoEntity::getId, id)
-                    .set(JobInfoEntity::getNextTriggerTime, null));
-        } else {
-            schedulerEngine.wakeUp();
+        entity.setUpdatedBy(currentUsername());
+        entity.setUpdatedAt(now);
+        // 只写表单字段和本次计划，显式清除切换执行模式后不再使用的服务名。
+        jobInfoMapper.update(scheduleUpdate(entity)
+                .set(JobInfoEntity::getJobCode, entity.getJobCode())
+                .set(JobInfoEntity::getJobName, entity.getJobName())
+                .set(JobInfoEntity::getJobGroup, entity.getJobGroup())
+                .set(JobInfoEntity::getExecutorType, entity.getExecutorType())
+                .set(JobInfoEntity::getServiceName, entity.getServiceName())
+                .set(JobInfoEntity::getHandlerName, entity.getHandlerName())
+                .set(JobInfoEntity::getJobParam, entity.getJobParam())
+                .set(JobInfoEntity::getScheduleType, entity.getScheduleType())
+                .set(JobInfoEntity::getScheduleConf, entity.getScheduleConf())
+                .set(JobInfoEntity::getRouteStrategy, entity.getRouteStrategy())
+                .set(JobInfoEntity::getBlockStrategy, entity.getBlockStrategy())
+                .set(JobInfoEntity::getMisfireStrategy, entity.getMisfireStrategy())
+                .set(JobInfoEntity::getTimeoutSeconds, entity.getTimeoutSeconds())
+                .set(JobInfoEntity::getRetryCount, entity.getRetryCount())
+                .set(JobInfoEntity::getAlarmUserIds, entity.getAlarmUserIds())
+                .set(JobInfoEntity::getRemark, entity.getRemark()));
+        if (entity.getNextTriggerTime() != null) {
+            JobTransactionActions.afterCommit(schedulerEngine::wakeUp);
         }
         return entity;
     }
@@ -202,25 +225,16 @@ public class JobInfoServiceImpl implements JobInfoService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("启动定时任务")
     public JobInfoEntity start(UUID id) {
-        JobInfoEntity entity = getById(id);
+        JobInfoEntity entity = loadJob(id, true);
         OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime next = timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now);
-        if (next == null) {
-            // 当前调度配置不存在未来可触发时间，无法启动
-            throw BusinessException.of(JobErrorCode.NO_FUTURE_TRIGGER_TIME);
-        }
+        OffsetDateTime next = requireNextTime(entity, now);
         String operator = currentUsername();
         entity.setStatus(JobStatusConstants.STATUS_RUNNING);
         entity.setNextTriggerTime(next);
         entity.setUpdatedBy(operator);
         entity.setUpdatedAt(now);
-        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
-                .eq(JobInfoEntity::getId, id)
-                .set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_RUNNING)
-                .set(JobInfoEntity::getNextTriggerTime, next)
-                .set(JobInfoEntity::getUpdatedBy, operator)
-                .set(JobInfoEntity::getUpdatedAt, now));
-        schedulerEngine.wakeUp();
+        jobInfoMapper.update(scheduleUpdate(entity));
+        JobTransactionActions.afterCommit(schedulerEngine::wakeUp);
         return entity;
     }
 
@@ -228,31 +242,14 @@ public class JobInfoServiceImpl implements JobInfoService {
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("暂停定时任务")
     public JobInfoEntity stop(UUID id) {
-        JobInfoEntity entity = getById(id);
+        JobInfoEntity entity = loadJob(id, true);
         OffsetDateTime now = OffsetDateTime.now();
         String operator = currentUsername();
         entity.setStatus(JobStatusConstants.STATUS_STOPPED);
         entity.setNextTriggerTime(null);
         entity.setUpdatedBy(operator);
         entity.setUpdatedAt(now);
-        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
-                .eq(JobInfoEntity::getId, id)
-                .set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED)
-                .set(JobInfoEntity::getNextTriggerTime, null)
-                .setSql("schedule_version = COALESCE(schedule_version, 0) + 1")
-                .set(JobInfoEntity::getUpdatedBy, operator)
-                .set(JobInfoEntity::getUpdatedAt, now));
-        // 本机预读计划撤回延迟至事务提交后执行，避免事务回滚误取消正在运行的调度计划
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    schedulerEngine.cancelPlanned(id);
-                }
-            });
-        } else {
-            schedulerEngine.cancelPlanned(id);
-        }
+        jobInfoMapper.update(scheduleUpdate(entity));
         return entity;
     }
 
@@ -456,5 +453,39 @@ public class JobInfoServiceImpl implements JobInfoService {
         } catch (IllegalArgumentException ex) {
             return null;
         }
+    }
+
+    /**
+     * 构建调度计划变更，仅写当前租户的调度字段。
+     *
+     * @param entity 锁定后生成的新计划
+     * @return 局部更新条件
+     */
+    private LambdaUpdateWrapper<JobInfoEntity> scheduleUpdate(JobInfoEntity entity) {
+        entity.setScheduleVersion((entity.getScheduleVersion() != null ? entity.getScheduleVersion() : 0) + 1);
+        return new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, entity.getId())
+                .eq(JobInfoEntity::getTenantId, entity.getTenantId())
+                .set(JobInfoEntity::getStatus, entity.getStatus())
+                .set(JobInfoEntity::getNextTriggerTime, entity.getNextTriggerTime())
+                .set(JobInfoEntity::getScheduleVersion, entity.getScheduleVersion())
+                .set(JobInfoEntity::getUpdatedAt, entity.getUpdatedAt())
+                .set(JobInfoEntity::getUpdatedBy, entity.getUpdatedBy());
+    }
+
+    /**
+     * 校验运行中的任务存在下一次触发时间。
+     *
+     * @param entity 任务配置
+     * @param now 计算基准
+     * @return 下一次触发时间
+     */
+    private OffsetDateTime requireNextTime(JobInfoEntity entity, OffsetDateTime now) {
+        OffsetDateTime next = timeCalculator.computeNext(entity.getScheduleType(), entity.getScheduleConf(), now);
+        if (next == null) {
+            // 任务没有未来可用的触发时间
+            throw BusinessException.of(JobErrorCode.NO_FUTURE_TRIGGER_TIME);
+        }
+        return next;
     }
 }

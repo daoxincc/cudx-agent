@@ -3,6 +3,7 @@ package com.cudx.cloud.job.scheduler;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
@@ -20,14 +21,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.InetAddress;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -68,9 +67,11 @@ public class JobSchedulerEngine {
     private final ScheduledExecutorService loopExecutor;
     private final ScheduledExecutorService triggerWheel;
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final AtomicBoolean scanInProgress = new AtomicBoolean(false);
+    /** 扫描开始、结束和唤醒共用短临界区，数据库操作在锁外执行。 */
+    private final Object scanLock = new Object();
+    private boolean scanInProgress;
+    private boolean wakeRequested;
     private final AtomicReference<ScheduledFuture<?>> nextScanFuture = new AtomicReference<>();
-    private final ConcurrentMap<UUID, Set<ScheduledFuture<?>>> plannedFutures = new ConcurrentHashMap<>();
 
     /**
      * 构造高可用分布式调度引擎。
@@ -169,11 +170,13 @@ public class JobSchedulerEngine {
         if (!running.get() || loopExecutor.isShutdown()) {
             return;
         }
-        ScheduledFuture<?> existing = nextScanFuture.getAndSet(null);
-        if (existing != null) {
-            existing.cancel(false);
+        synchronized (scanLock) {
+            if (scanInProgress) {
+                wakeRequested = true;
+            } else {
+                scheduleNextScan(0L);
+            }
         }
-        scheduleNextScan(0L);
     }
 
     /**
@@ -248,8 +251,11 @@ public class JobSchedulerEngine {
      * 执行单轮到期任务预读扫描，将抢占到的任务投入时间轮并计算下一轮自适应休眠时长。
      */
     private void scanAndScheduleOnce() {
-        if (!running.get() || !scanInProgress.compareAndSet(false, true)) {
-            return;
+        synchronized (scanLock) {
+            if (!running.get() || scanInProgress) {
+                return;
+            }
+            scanInProgress = true;
         }
         long nextDelayMs = MIN_SCAN_DELAY_MS;
         try {
@@ -274,9 +280,10 @@ public class JobSchedulerEngine {
             log.warn("定时任务调度扫描轮次执行异常: {}", ex.getMessage());
             nextDelayMs = MIN_SCAN_DELAY_MS;
         } finally {
-            scanInProgress.set(false);
-            if (running.get()) {
-                scheduleNextScan(nextDelayMs);
+            synchronized (scanLock) {
+                scanInProgress = false;
+                scheduleNextScan(wakeRequested ? 0L : nextDelayMs);
+                wakeRequested = false;
             }
         }
     }
@@ -311,27 +318,28 @@ public class JobSchedulerEngine {
 
             boolean onceSchedule = JobScheduleType.ONCE.name().equalsIgnoreCase(job.getScheduleType());
             int claimedScheduleVersion = job.getScheduleVersion() != null ? job.getScheduleVersion() : 0;
+            OffsetDateTime base = isMisfire || scheduledAt == null ? dbNow : scheduledAt;
+            OffsetDateTime nextTime = null;
+            try {
+                if (!onceSchedule) {
+                    nextTime = timeCalculator.computeNext(job.getScheduleType(), job.getScheduleConf(), base);
+                }
+            } catch (BusinessException | IllegalArgumentException | DateTimeException | ArithmeticException ex) {
+                // 仅隔离无效配置，数据库故障仍交由事务统一回滚。
+                shouldFire = false;
+                log.error("任务调度配置无效，已暂停该任务: jobId={}", job.getId(), ex);
+            }
             if (shouldFire) {
                 long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(dbNow, scheduledAt).toMillis()) : 0L;
                 planned.add(new PlannedTrigger(job, delayMs, dbNow, onceSchedule, claimedScheduleVersion));
                 job.setLastTriggerTime(dbNow);
                 uw.set(JobInfoEntity::getLastTriggerTime, dbNow);
             }
-
-            if (onceSchedule) {
+            job.setNextTriggerTime(nextTime);
+            uw.set(JobInfoEntity::getNextTriggerTime, nextTime);
+            if (nextTime == null) {
                 job.setStatus(JobStatusConstants.STATUS_STOPPED);
-                job.setNextTriggerTime(null);
-                uw.set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED)
-                        .set(JobInfoEntity::getNextTriggerTime, null);
-            } else {
-                OffsetDateTime base = isMisfire ? dbNow : (scheduledAt != null ? scheduledAt : dbNow);
-                OffsetDateTime nextTime = timeCalculator.computeNext(job.getScheduleType(), job.getScheduleConf(), base);
-                job.setNextTriggerTime(nextTime);
-                uw.set(JobInfoEntity::getNextTriggerTime, nextTime);
-                if (nextTime == null) {
-                    job.setStatus(JobStatusConstants.STATUS_STOPPED);
-                    uw.set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED);
-                }
+                uw.set(JobInfoEntity::getStatus, JobStatusConstants.STATUS_STOPPED);
             }
             // 定向局部更新调度时间与状态字段，支持显式置 NULL 且不覆盖管理端并发修改的配置字段
             jobInfoMapper.update(uw);
@@ -466,33 +474,13 @@ public class JobSchedulerEngine {
     }
 
     /**
-     * 取消本实例时间轮中指定任务尚未执行的预读计划（用于任务暂停或删除时即时撤回）。
-     *
-     * @param jobId 任务 ID
-     */
-    public void cancelPlanned(UUID jobId) {
-        if (jobId == null) {
-            return;
-        }
-        Set<ScheduledFuture<?>> futures = plannedFutures.remove(jobId);
-        if (futures != null) {
-            for (ScheduledFuture<?> future : futures) {
-                if (future != null && !future.isDone()) {
-                    future.cancel(false);
-                }
-            }
-        }
-    }
-
-    /**
      * 将预读认领的触发计划投递至时间轮，到达触发点后先通过数据库行锁二次裁决再下发执行器。
      *
      * @param item 预读触发计划项
      */
     private void schedulePlannedTrigger(PlannedTrigger item) {
         UUID jobId = item.job().getId();
-        AtomicReference<ScheduledFuture<?>> futureRef = new AtomicReference<>();
-        ScheduledFuture<?> future = triggerWheel.schedule(() -> {
+        triggerWheel.schedule(() -> {
             try {
                 // 到达触发时刻前先在事务内锁行核验 schedule_version 与状态，避免任务在预读窗口内被暂停或修改后仍被派发
                 ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(item));
@@ -506,31 +494,8 @@ public class JobSchedulerEngine {
             } catch (Exception ex) {
                 log.error("定时任务计划派发失败: jobCode={}, reason={}",
                         item.job().getJobCode(), ex.getMessage(), ex);
-            } finally {
-                removePlannedFuture(jobId, futureRef.get());
             }
         }, Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
-        futureRef.set(future);
-        plannedFutures.computeIfAbsent(jobId, k -> ConcurrentHashMap.newKeySet()).add(future);
-        if (future.isDone()) {
-            removePlannedFuture(jobId, future);
-        }
-    }
-
-    /**
-     * 从本机待触发计划映射表中清理已结束或取消的定时任务句柄。
-     *
-     * @param jobId  任务 ID
-     * @param future 已结束的调度句柄
-     */
-    private void removePlannedFuture(UUID jobId, ScheduledFuture<?> future) {
-        if (jobId == null || future == null) {
-            return;
-        }
-        plannedFutures.computeIfPresent(jobId, (k, set) -> {
-            set.remove(future);
-            return set.isEmpty() ? null : set;
-        });
     }
 
     /**

@@ -175,4 +175,20 @@ class JobSchedulerEngineTest {
         verify(alarmService).sendFailureAlarm(any(), any(), any());
         engine.stop();
     }
+
+    @Test
+    void wakeUpDuringScanOverridesIdleSleep() {
+        when(jobInfoMapper.lockDueJobs(anyInt(), anyInt())).thenReturn(List.of());
+        when(jobInfoMapper.selectSecondsUntilNextTrigger()).thenAnswer(inv -> {
+            engine.wakeUp();
+            return 60L;
+        }).thenReturn(60L);
+        ReflectionTestUtils.setField(engine, "running", new java.util.concurrent.atomic.AtomicBoolean(true));
+        try {
+            ReflectionTestUtils.invokeMethod(engine, "scanAndScheduleOnce");
+            verify(jobInfoMapper, org.mockito.Mockito.timeout(2000).atLeast(2)).lockDueJobs(anyInt(), anyInt());
+        } finally {
+            engine.stop();
+        }
+    }
 }
