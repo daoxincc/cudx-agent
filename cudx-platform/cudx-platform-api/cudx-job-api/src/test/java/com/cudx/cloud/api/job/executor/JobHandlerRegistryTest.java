@@ -84,4 +84,26 @@ class JobHandlerRegistryTest {
         var handler = register(factory.getProxy()).get("proxied");
         assertEquals("执行完成", handler.invoke(null).message());
     }
+
+    /** 泛型接口经过代理后，调用方法的返回类型可能被擦除为 Object。 */
+    public interface ResultWorker<T> {
+        /** @return 处理器执行结果 */
+        T run();
+    }
+
+    /** 代理不能将缺失的任务执行结果转换为成功。 */
+    @Test
+    void missingResultBehindGenericProxyIsFailure() throws Exception {
+        class MissingWorker implements ResultWorker<JobResult> {
+            /** @return 模拟处理器未返回结果 */
+            @Override
+            @CudxJob("missingProxy")
+            public JobResult run() {
+                return null;
+            }
+        }
+        var factory = new ProxyFactory(new MissingWorker());
+        var handler = register(factory.getProxy()).get("missingProxy");
+        assertFalse(handler.invoke(null).ok());
+    }
 }

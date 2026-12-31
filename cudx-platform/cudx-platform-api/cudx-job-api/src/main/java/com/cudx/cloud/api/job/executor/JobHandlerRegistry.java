@@ -178,7 +178,9 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             if (rawResult instanceof String str) {
                 return JobResult.success(str);
             }
-            if (method.getReturnType() == JobResult.class) {
+            // 代理接口可能将泛型返回值擦除为 Object，按实现方法的声明判断空结果。
+            Method targetMethod = AopUtils.getMostSpecificMethod(method, AopUtils.getTargetClass(bean));
+            if (targetMethod.getReturnType() == JobResult.class) {
                 return JobResult.fail("处理器未返回任务执行结果");
             }
             return JobResult.success();
