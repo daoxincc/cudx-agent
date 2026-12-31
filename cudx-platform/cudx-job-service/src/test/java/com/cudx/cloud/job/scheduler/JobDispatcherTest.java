@@ -408,4 +408,22 @@ class JobDispatcherTest {
         assertTrue(dispatcher.discoverExecutors().getFirst().handlers().isEmpty());
         assertEquals(0, hits.get());
     }
+
+    /** 同步 HTTP 任务应采用任务配置的等待时间。 */
+    @Test
+    void shouldHonorHttpTimeout() {
+        mockServer.createContext("/slow", exchange -> {
+            try (exchange) {
+                java.util.concurrent.locks.LockSupport.parkNanos(java.time.Duration.ofSeconds(2).toNanos());
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/slow");
+        job.setTimeoutSeconds(1);
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<JobLogEntity> logs = ArgumentCaptor.forClass(JobLogEntity.class);
+        verify(jobLogMapper).insert(logs.capture());
+        assertEquals("TIMEOUT", logs.getValue().getHandleStatus());
+        verify(alarmService).sendFailureAlarm(eq(job), any(), contains("超时"));
+    }
 }

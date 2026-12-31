@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -40,6 +41,7 @@ import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
@@ -96,23 +98,7 @@ public class JobDispatcher {
         this.jobLogMapper = jobLogMapper;
         this.executorProperties = executorProperties;
         this.alarmService = alarmService;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
-            /**
-             * 执行器请求携带内部认证信息，只允许访问选中的目标。
-             *
-             * @param connection 当前连接
-             * @param httpMethod 请求方法
-             * @throws IOException 初始化连接失败
-             */
-            @Override
-            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
-                super.prepareConnection(connection, httpMethod);
-                connection.setInstanceFollowRedirects(false);
-            }
-        };
-        factory.setConnectTimeout(Duration.ofSeconds(5));
-        factory.setReadTimeout(Duration.ofSeconds(15));
-        this.directRestClient = RestClient.builder().requestFactory(factory)
+        this.directRestClient = RestClient.builder().requestFactory(requestFactory(15))
                 .defaultStatusHandler(status -> !status.is2xxSuccessful(), (request, response) -> {
                     var status = response.getStatusCode();
                     throw new RestClientResponseException("HTTP " + status.value(), status, "", null, null, null);
@@ -612,7 +598,9 @@ public class JobDispatcher {
 
         long startMs = System.currentTimeMillis();
         try {
-            String responseBody = directRestClient.post()
+            Integer timeout = logEntity.getTimeoutSeconds();
+            int seconds = timeout != null && timeout > 0 ? timeout : 60;
+            String responseBody = directRestClient.mutate().requestFactory(requestFactory(seconds)).build().post()
                     .uri(URI.create(job.getHandlerName()))
                     .header("X-Trace-Id", logEntity.getTraceId())
                     .contentType(MediaType.APPLICATION_JSON)
@@ -637,15 +625,19 @@ public class JobDispatcher {
                 }
                 return logEntity.getId();
             }
-            logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
+            boolean timedOut = NestedExceptionUtils.getMostSpecificCause(ex) instanceof SocketTimeoutException;
+            if (timedOut) {
+                err = "HTTP 任务响应超时，执行结果待确认";
+            }
+            logEntity.setTriggerStatus(timedOut ? JobTriggerStatus.UNKNOWN.name() : JobTriggerStatus.FAILED.name());
             logEntity.setTriggerMsg(err);
-            logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
+            logEntity.setHandleStatus(timedOut ? JobHandleStatus.TIMEOUT.name() : JobHandleStatus.FAILED.name());
             logEntity.setHandleEndTime(end);
             logEntity.setDurationMs(System.currentTimeMillis() - startMs);
             logEntity.setHandleMsg(err);
         }
         // 持久化异常不能被当作 HTTP 调用失败再次写入。
-        if (finishDispatch(logEntity) && JobHandleStatus.FAILED.name().equals(logEntity.getHandleStatus())) {
+        if (finishDispatch(logEntity) && !JobHandleStatus.SUCCESS.name().equals(logEntity.getHandleStatus())) {
             alarmService.sendFailureAlarm(job, logEntity, logEntity.getHandleMsg());
         }
         return logEntity.getId();
@@ -786,5 +778,32 @@ public class JobDispatcher {
             }
             return result.isEmpty() ? "HTTP " + status.value() : result.toString();
         }
+    }
+
+    /**
+     * 独立配置每次请求的等待时长，避免并发任务相互修改超时设置。
+     *
+     * @param seconds 等待响应的秒数
+     * @return 禁止跳转的请求工厂
+     */
+    private static SimpleClientHttpRequestFactory requestFactory(int seconds) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            /**
+             * 执行器请求携带内部认证信息，只允许访问选中的目标。
+             *
+             * @param connection 当前连接
+             * @param httpMethod 请求方法
+             * @throws IOException 初始化连接失败
+             */
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        factory.setConnectTimeout(Duration.ofSeconds(Math.min(5, seconds)));
+        // 底层套接字的超时参数是有符号整型毫秒值。
+        factory.setReadTimeout((int) Math.min(Integer.MAX_VALUE, Duration.ofSeconds(seconds).toMillis()));
+        return factory;
     }
 }
