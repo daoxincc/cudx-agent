@@ -31,6 +31,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ConcurrentLruCache;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -54,7 +55,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -69,6 +69,8 @@ public class JobDispatcher {
 
     /** HTTP 执行结果在日志中保留的最大字符数。 */
     private static final int HTTP_RESULT_LIMIT = 4000;
+    /** 每个调度实例保留的活跃任务轮询计数上限。 */
+    static final int ROUND_ROBIN_CAPACITY = 4096;
     private static final Logger log = LoggerFactory.getLogger(JobDispatcher.class);
     private static final ParameterizedTypeReference<R<String>> R_STRING_TYPE = new ParameterizedTypeReference<>() {};
     private static final ParameterizedTypeReference<R<Boolean>> R_BOOLEAN_TYPE = new ParameterizedTypeReference<>() {};
@@ -79,7 +81,9 @@ public class JobDispatcher {
     private final CudxJobExecutorProperties executorProperties;
     private final JobAlarmService alarmService;
     private final RestClient directRestClient;
-    private final Map<UUID, AtomicInteger> roundRobinCounters = new ConcurrentHashMap<>();
+    // 按任务编号分散初始位置，避免频繁淘汰时所有新任务都落到首节点。
+    private final ConcurrentLruCache<UUID, AtomicInteger> roundRobinCounters =
+            new ConcurrentLruCache<>(ROUND_ROBIN_CAPACITY, id -> new AtomicInteger(id.hashCode()));
 
     /**
      * 构造任务执行分发器。
@@ -698,7 +702,7 @@ public class JobDispatcher {
             return instances.get(ThreadLocalRandom.current().nextInt(instances.size()));
         }
         int idx = Math.floorMod(
-                roundRobinCounters.computeIfAbsent(jobId, k -> new AtomicInteger(0)).getAndIncrement(),
+                roundRobinCounters.get(jobId).getAndIncrement(),
                 instances.size()
         );
         return instances.get(idx);

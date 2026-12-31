@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.api.job.config.CudxJobExecutorMetadataPostProcessor;
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
+import com.cudx.cloud.job.enums.JobRouteStrategy;
 import com.cudx.cloud.job.dto.ExecutorServiceVO;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
@@ -23,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cloud.client.DefaultServiceInstance;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -435,5 +437,32 @@ class JobDispatcherTest {
         verify(jobLogMapper).insert(logs.capture());
         assertEquals("TIMEOUT", logs.getValue().getHandleStatus());
         verify(alarmService).sendFailureAlarm(eq(job), any(), contains("超时"));
+    }
+
+    /** 轮询状态应保留活跃任务，并回收已长期不用的任务。 */
+    @Test
+    void shouldEvictIdleRoundRobinCounters() {
+        List<ServiceInstance> nodes = List.of(instance("a", "localhost", 8001, true),
+                instance("b", "localhost", 8002, true));
+        UUID idle = new UUID(0, 2);
+        UUID active = new UUID(0, 4);
+        assertEquals(nodes.getFirst(), route(idle, nodes));
+        for (int i = 0; i < 5000; i++) {
+            route(UUID.randomUUID(), nodes);
+            assertEquals(nodes.get(i % nodes.size()), route(active, nodes));
+        }
+        assertEquals(nodes.getFirst(), route(idle, nodes));
+    }
+
+    /**
+     * 不发起网络请求，仅验证节点选择。
+     *
+     * @param id 任务编号
+     * @param nodes 执行节点
+     * @return 命中的节点
+     */
+    private ServiceInstance route(UUID id, List<ServiceInstance> nodes) {
+        return ReflectionTestUtils.invokeMethod(dispatcher, "selectSingleInstance", id, nodes,
+                JobRouteStrategy.ROUND_ROBIN);
     }
 }
