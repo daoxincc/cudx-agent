@@ -3,6 +3,10 @@ package com.cudx.cloud.api.job.config;
 import com.cudx.cloud.api.job.client.JobCallbackClient;
 import com.cudx.cloud.api.job.executor.CudxJobExecutorController;
 import com.cudx.cloud.api.job.executor.JobCallbackSink;
+import com.cudx.cloud.api.job.executor.JobCallbackOutbox;
+import org.springframework.beans.factory.annotation.Value;
+import tools.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
 import com.cudx.cloud.api.job.executor.JobExecutionEngine;
 import com.cudx.cloud.api.job.executor.JobHandlerRegistry;
 import org.springframework.beans.factory.ObjectProvider;
@@ -51,10 +55,28 @@ public class CudxJobExecutorAutoConfiguration {
     ) {
         return request -> {
             JobCallbackClient client = callbackClientProvider.getIfAvailable();
-            if (client != null) {
-                client.reportCallback(properties.getAccessToken(), request);
+            if (client == null) {
+                throw new IllegalStateException("任务回调客户端未注册");
+            }
+            var result = client.reportCallback(properties.getAccessToken(), request);
+            if (result == null || result.code() != 0) {
+                throw new IllegalStateException("任务回调未被接收");
             }
         };
+    }
+
+    /**
+     * 注册本地持久化回调补偿器，执行器应配置独立的持久目录。
+     *
+     * @param sink 实际回调入口
+     * @param mapper 消息转换器
+     * @param directory 回调存储目录
+     * @return 回调补偿器
+     */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    public JobCallbackOutbox jobCallbackOutbox(JobCallbackSink sink, ObjectMapper mapper,
+            @Value("${cudx.job.executor.callback-directory:${user.home}/.cudx/job-callbacks/${spring.application.name:default}}") String directory) {
+        return new JobCallbackOutbox(sink, mapper, Path.of(directory));
     }
 
     /**
@@ -66,8 +88,8 @@ public class CudxJobExecutorAutoConfiguration {
      */
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnMissingBean
-    public JobExecutionEngine jobExecutionEngine(JobHandlerRegistry registry, JobCallbackSink callbackSink) {
-        return new JobExecutionEngine(registry, callbackSink);
+    public JobExecutionEngine jobExecutionEngine(JobHandlerRegistry registry, JobCallbackOutbox callbackSink) {
+        return new JobExecutionEngine(registry, callbackSink::report);
     }
 
     /**
