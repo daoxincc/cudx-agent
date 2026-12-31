@@ -31,6 +31,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -294,7 +295,6 @@ public class JobDispatcher {
         JobInfoEntity job = cmd.job();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, null, true);
 
-        StringBuilder errorTrace = new StringBuilder();
         for (ServiceInstance instance : instances) {
             String baseUrl = instance.getUri().toString();
             if (!prepareDelivery(logEntity, baseUrl)) {
@@ -306,7 +306,7 @@ public class JobDispatcher {
             } catch (Exception ex) {
                 if (!isDefinitelyNotDelivered(ex)) {
                     // 读超时或响应中断时首个实例可能已受理，禁止自动切换下一实例以免重复执行
-                    String unknownMsg = "FAILOVER 节点 [" + baseUrl + "] 响应异常（投递结果待确认，已停止切换其他实例）：" + ex.getMessage();
+                    String unknownMsg = "执行器响应异常，投递结果待确认，已停止切换其他实例";
                     log.warn("故障转移节点投递结果待确认，已停止切换其他实例: baseUrl={}, jobCode={}, logId={}, reason={}",
                             baseUrl, job.getJobCode(), logEntity.getId(), ex.getMessage());
                     if (updateTriggerUnknown(logEntity, baseUrl, unknownMsg)) {
@@ -315,15 +315,14 @@ public class JobDispatcher {
                     return logEntity.getId();
                 }
                 log.warn("故障转移节点不可达，继续尝试下一实例: baseUrl={}, jobCode={}, reason={}", baseUrl, job.getJobCode(), ex.getMessage());
-                errorTrace.append("[").append(baseUrl).append("] ").append(ex.getMessage()).append("; ");
                 continue;
             }
             // 持久化回执失败不能解释为连接失败，更不能据此向下一节点重发。
-            updateTriggerSuccess(logEntity.getId(), baseUrl, "FAILOVER 命中节点 " + baseUrl + "：" + ack);
+            updateTriggerSuccess(logEntity.getId(), baseUrl, "故障转移派发成功：" + ack);
             return logEntity.getId();
         }
 
-        String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均不可达：" + errorTrace;
+        String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均不可达";
         if (updateTriggerFailure(job, logEntity, finalErr)) {
             alarmService.sendFailureAlarm(job, logEntity, finalErr);
         }
@@ -352,14 +351,14 @@ public class JobDispatcher {
             ack = postRunRequest(baseUrl, cmd, logEntity, shard);
         } catch (Exception ex) {
             if (!isDefinitelyNotDelivered(ex)) {
-                String unknownMsg = "触发执行器节点 [" + baseUrl + "] 回执异常（投递结果待确认）：" + ex.getMessage();
-                log.warn("任务派发回执异常，投递结果待确认: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), unknownMsg);
+                String unknownMsg = "执行器回执异常，投递结果待确认";
+                log.warn("任务派发回执异常，投递结果待确认: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getClass().getSimpleName());
                 if (updateTriggerUnknown(logEntity, baseUrl, unknownMsg)) {
                     alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
                 }
             } else {
-                String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
-                log.warn("任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), err);
+                String err = "无法连接任务执行器";
+                log.warn("任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getClass().getSimpleName());
                 if (updateTriggerFailure(job, logEntity, err)) {
                     alarmService.sendFailureAlarm(job, logEntity, err);
                 }
@@ -592,8 +591,9 @@ public class JobDispatcher {
             logEntity.setHandleMsg(responseBody);
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
-            String err = "HTTP 任务调用失败：" + ex.getMessage();
-            log.warn("HTTP 任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getMessage());
+            String err = ex instanceof RestClientResponseException response
+                    ? "HTTP 任务调用失败：" + response.getStatusCode().value() : "HTTP 任务调用失败，请检查目标可用性";
+            log.warn("HTTP 任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getClass().getSimpleName());
             // 仅在确定连接未建立时重试，避免重复执行已到达目标的请求。
             if (isDefinitelyNotDelivered(ex)) {
                 if (updateTriggerFailure(job, logEntity, err)) {
@@ -731,7 +731,7 @@ public class JobDispatcher {
         var status = response.getStatusCode();
         if (!status.is2xxSuccessful()) {
             // 重定向不能证明目标已处理本次调用，错误正文也不应进入告警。
-            throw new IllegalStateException("HTTP " + status.value());
+            throw new RestClientResponseException("HTTP " + status.value(), status, "", null, null, null);
         }
         MediaType type = response.getHeaders().getContentType();
         var charset = type != null && type.getCharset() != null ? type.getCharset() : StandardCharsets.UTF_8;

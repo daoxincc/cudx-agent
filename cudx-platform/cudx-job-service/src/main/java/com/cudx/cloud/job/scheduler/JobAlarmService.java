@@ -83,7 +83,8 @@ public class JobAlarmService {
                 job.getJobName(),
                 job.getJobCode(),
                 StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : JobExecutorType.HTTP.name(),
-                job.getHandlerName(),
+                JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType())
+                        ? "HTTP 回调" : job.getHandlerName(),
                 jobLog.getHandleStatus(),
                 jobLog.getTraceId() != null ? jobLog.getTraceId() : "-",
                 briefReason != null ? briefReason : "请前往执行日志查看完整信息"

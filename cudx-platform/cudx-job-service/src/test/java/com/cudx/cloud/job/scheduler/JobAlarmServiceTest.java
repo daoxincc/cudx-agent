@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -122,6 +123,8 @@ class JobAlarmServiceTest {
         JobInfoEntity job = new JobInfoEntity();
         job.setId(UUID.randomUUID());
         job.setAlarmUserIds("user-1");
+        job.setExecutorType("HTTP");
+        job.setHandlerName("https://example.test/hook?key=private");
         JobLogEntity entry = new JobLogEntity();
         entry.setId(UUID.randomUUID());
         entry.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
@@ -134,6 +137,7 @@ class JobAlarmServiceTest {
         verify(noticeSender, org.mockito.Mockito.times(2)).send(captor.capture());
         NoticeSendCommand pending = captor.getAllValues().getFirst();
         assertEquals("job-delivery-unknown:" + entry.getId(), pending.bizEventId());
+        assertFalse(pending.content().contains("example.test"));
         assertTrue(pending.title().contains("投递待确认"));
         assertEquals("job-alarm:" + entry.getId(), captor.getValue().bizEventId());
     }

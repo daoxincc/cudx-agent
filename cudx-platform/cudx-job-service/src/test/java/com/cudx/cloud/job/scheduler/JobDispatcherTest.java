@@ -349,4 +349,24 @@ class JobDispatcherTest {
         verify(jobLogMapper).retryUndelivered(any(), any(), eq(5L));
         org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
+
+    /** 远端错误正文及节点地址不得进入用户告警。 */
+    @Test
+    void shouldHideRemoteErrorDetails() {
+        mockServer.createContext("/api/v1/job-executor/run", exchange -> {
+            byte[] body = "private-data".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(500, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        when(discoveryClient.getInstances("cudx-worker"))
+                .thenReturn(List.of(instance("worker", "127.0.0.1", serverPort, true)));
+        JobInfoEntity job = beanJob("FIRST");
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(alarmService).sendFailureAlarm(eq(job), any(), reason.capture());
+        assertFalse(reason.getValue().contains("127.0.0.1"));
+        assertFalse(reason.getValue().contains("private-data"));
+    }
 }
