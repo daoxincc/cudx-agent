@@ -169,17 +169,64 @@ class AuthFacadeServiceImplTest {
                         () -> service.switchOrg(new AuthFacadeService.SwitchOrgCommand(userId.toString(), null, null, null)))
                         .getHttpStatus());
 
+        stubSwitchOrg(userId, targetOrg);
+        var old = existingSession(webClient());
+        when(authorizationService.findByToken("valid-refresh", OAuth2TokenType.REFRESH_TOKEN)).thenReturn(old);
+        OAuth2LoginResponse resp = service.switchOrg(new AuthFacadeService.SwitchOrgCommand(
+                userId.toString(), targetOrg, null, "valid-refresh"));
+        assertEquals("access-jwt-value", resp.accessToken());
+        var order = org.mockito.Mockito.inOrder(authorizationService);
+        order.verify(authorizationService).save(any(OAuth2Authorization.class));
+        order.verify(authorizationService).remove(old);
+    }
+
+    /**
+     * 模拟目标组织资料加载和令牌签发成功。
+     *
+     * @param userId 用户标识
+     * @param targetOrg 目标组织标识
+     */
+    private void stubSwitchOrg(UUID userId, UUID targetOrg) {
         CudxUserDetails targetUser = sampleUser(userId, targetOrg, true);
         when(userDetailsService.loadUserByIdAndOrg(userId, targetOrg, true)).thenReturn(targetUser);
         when(clientRepository.findByClientId("cudx-web")).thenReturn(webClient());
         stubTokenGeneration(userId, targetOrg);
         when(systemAuthClient.getUserProfile(userId.toString(), targetOrg)).thenReturn(R.ok(Map.of("activeOrgId", targetOrg.toString())));
+    }
 
-        OAuth2LoginResponse resp = service.switchOrg(new AuthFacadeService.SwitchOrgCommand(
-                userId.toString(), targetOrg, "Bearer old-access", "old-refresh"));
+    /** 新组织授权未保存时应保留原会话且不记录成功审计。 */
+    @Test
+    void switchOrgKeepsOldSessionOnSaveFailure() {
+        UUID userId = UUID.randomUUID();
+        UUID targetOrg = UUID.randomUUID();
+        stubSwitchOrg(userId, targetOrg);
+        org.mockito.Mockito.doThrow(new IllegalStateException("模拟保存失败"))
+                .when(authorizationService).save(any(OAuth2Authorization.class));
+        var command = new AuthFacadeService.SwitchOrgCommand(userId.toString(), targetOrg, null, "valid-refresh");
 
-        assertEquals("access-jwt-value", resp.accessToken());
-        verify(authorizationService).save(any(OAuth2Authorization.class));
+        assertThrows(IllegalStateException.class, () -> service.switchOrg(command));
+        verify(authorizationService, org.mockito.Mockito.never()).findByToken(any(), any());
+        verify(authorizationService, org.mockito.Mockito.never()).remove(any());
+        verifyNoInteractions(sessionService, auditReporter);
+    }
+
+    /** 续签保存失败时应向上抛出异常且保留原授权。 */
+    @Test
+    void refreshKeepsOldSessionOnSaveFailure() {
+        var client = webClient();
+        var old = existingSession(client);
+        UUID userId = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        when(authorizationService.findByToken("valid-refresh", OAuth2TokenType.REFRESH_TOKEN)).thenReturn(old);
+        when(clientRepository.findById(client.getId())).thenReturn(client);
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(sampleUser(userId, orgId, true));
+        stubTokenGeneration(userId, orgId);
+        org.mockito.Mockito.doThrow(new IllegalStateException("模拟保存失败"))
+                .when(authorizationService).save(any(OAuth2Authorization.class));
+
+        assertThrows(IllegalStateException.class, () -> service.refresh("valid-refresh"));
+        verify(authorizationService, org.mockito.Mockito.never()).remove(any());
+        verifyNoInteractions(sessionService, auditReporter);
     }
 
     @Test
