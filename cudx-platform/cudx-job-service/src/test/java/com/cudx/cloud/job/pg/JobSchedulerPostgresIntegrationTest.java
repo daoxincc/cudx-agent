@@ -9,6 +9,7 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
@@ -334,7 +335,7 @@ class JobSchedulerPostgresIntegrationTest {
         log.setCreatedAt(OffsetDateTime.now());
         logMapper.insert(log);
         // 模拟首次投递后、失败回调抵达前修改任务并开启重试。
-        jobInfoMapper.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<JobInfoEntity>()
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
                 .eq(JobInfoEntity::getId, jobId)
                 .set(JobInfoEntity::getScheduleVersion, 1)
                 .set(JobInfoEntity::getRetryCount, 2));
@@ -443,5 +444,38 @@ class JobSchedulerPostgresIntegrationTest {
         assertNull(after.getServiceName());
         assertNotNull(after.getNextTriggerTime());
         verify(scheduler).wakeUp();
+    }
+
+    /** 极大超时配置不能导致整批超时巡检算术溢出。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void shouldScanOtherLogsDespiteMaximumTimeout() {
+        UUID jobId = insertJob("long_timeout", 1, OffsetDateTime.now().plusHours(1));
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, jobId)
+                .set(JobInfoEntity::getTimeoutSeconds, Integer.MAX_VALUE));
+        UUID waiting = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.WAITING);
+        UUID expired = insertOldLog(UuidV7Util.nextId(), TEST_TENANT, JobHandleStatus.RUNNING);
+        List<UUID> ids = logMapper.lockTimedOutLogs().stream().map(JobLogEntity::getId).toList();
+        assertTrue(ids.contains(expired));
+        assertFalse(ids.contains(waiting));
+    }
+
+    /** 任务编辑和串行排队耗时不得导致运行中的任务提前超时。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void shouldUseOriginalTimeoutAndActualStartTime() {
+        UUID jobId = insertJob("edited_timeout", 1, OffsetDateTime.now().plusHours(1));
+        UUID longRun = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.RUNNING);
+        UUID justStarted = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.RUNNING);
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, longRun)
+                .set(JobLogEntity::getTimeoutSeconds, Integer.MAX_VALUE));
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, justStarted)
+                .set(JobLogEntity::getHandleStartTime, OffsetDateTime.now()));
+        List<UUID> ids = logMapper.lockTimedOutLogs().stream().map(JobLogEntity::getId).toList();
+        assertFalse(ids.contains(longRun));
+        assertFalse(ids.contains(justStarted));
     }
 }

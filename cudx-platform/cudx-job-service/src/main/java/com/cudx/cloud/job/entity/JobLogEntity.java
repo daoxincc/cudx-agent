@@ -66,6 +66,9 @@ public class JobLogEntity {
     /** 派发时的调度版本，历史日志为空时禁止跨版本自动重试。 */
     private Integer scheduleVersion;
 
+    /** 派发时的超时配置快照，单位为秒。 */
+    private Integer timeoutSeconds;
+
     /** 调度触发时间 */
     private OffsetDateTime triggerTime;
 

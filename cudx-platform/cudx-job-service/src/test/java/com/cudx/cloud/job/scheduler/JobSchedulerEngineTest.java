@@ -158,6 +158,7 @@ class JobSchedulerEngineTest {
         timedOut.setId(UUID.randomUUID());
         timedOut.setJobId(jobId);
         timedOut.setTriggerTime(now.minusSeconds(60));
+        timedOut.setHandleStartTime(now.minusSeconds(40));
 
         JobInfoEntity job = new JobInfoEntity();
         job.setId(jobId);
@@ -172,6 +173,7 @@ class JobSchedulerEngineTest {
         ReflectionTestUtils.invokeMethod(engine, "scanTimedOutLogs");
 
         assertEquals(JobHandleStatus.TIMEOUT.name(), timedOut.getHandleStatus());
+        assertEquals(40000L, timedOut.getDurationMs());
         verify(alarmService).sendFailureAlarm(any(), any(), any());
         engine.stop();
     }

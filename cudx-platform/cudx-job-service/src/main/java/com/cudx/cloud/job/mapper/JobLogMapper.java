@@ -24,13 +24,14 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
     @Select("""
             SELECT l.id, l.tenant_id, l.job_id, l.job_code, l.job_name, l.trigger_type,
                    l.trigger_user_id, l.trace_id, l.executor_address, l.handler_name, l.job_param,
-                   l.shard_index, l.shard_total, l.retry_attempt, l.schedule_version, l.trigger_time, l.trigger_status,
+                   l.shard_index, l.shard_total, l.retry_attempt, l.schedule_version, l.timeout_seconds, l.trigger_time, l.trigger_status,
                    l.trigger_msg, l.handle_start_time, l.handle_end_time, l.duration_ms,
                    l.handle_status, l.handle_msg, l.created_at
             FROM job_center.job_log l
             LEFT JOIN job_center.job_info j ON j.id = l.job_id
             WHERE l.handle_status IN ('WAITING', 'RUNNING')
-              AND l.trigger_time + make_interval(secs => GREATEST(COALESCE(j.timeout_seconds, 60), 10) + 15) < CURRENT_TIMESTAMP
+              AND COALESCE(l.handle_start_time, l.trigger_time) < CURRENT_TIMESTAMP - INTERVAL '15 seconds'
+                  - make_interval(secs => GREATEST(COALESCE(l.timeout_seconds, j.timeout_seconds, 60), 10))
             ORDER BY l.trigger_time ASC
             LIMIT 100
             FOR UPDATE OF l SKIP LOCKED
@@ -46,7 +47,7 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
     @Select("""
             SELECT id, tenant_id, job_id, job_code, job_name, trigger_type,
                    trigger_user_id, trace_id, executor_address, handler_name, job_param,
-                   shard_index, shard_total, retry_attempt, schedule_version, trigger_time, trigger_status,
+                   shard_index, shard_total, retry_attempt, schedule_version, timeout_seconds, trigger_time, trigger_status,
                    trigger_msg, handle_start_time, handle_end_time, duration_ms,
                    handle_status, handle_msg, created_at
             FROM job_center.job_log

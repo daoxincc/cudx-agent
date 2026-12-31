@@ -443,8 +443,9 @@ public class JobSchedulerEngine {
         }
         List<JobLogEntity> confirmed = new ArrayList<>(timedOut.size());
         for (JobLogEntity item : timedOut) {
-            long durationMs = item.getTriggerTime() != null
-                    ? Math.max(0L, Duration.between(item.getTriggerTime(), dbNow).toMillis()) : 0L;
+            // 已开始执行的任务从实际开始时间计时，未回报开始时间时再使用触发时间。
+            OffsetDateTime start = item.getHandleStartTime() != null ? item.getHandleStartTime() : item.getTriggerTime();
+            long durationMs = start != null ? Math.max(0L, Duration.between(start, dbNow).toMillis()) : 0L;
             // 带前置非终态 CAS 条件的局部更新，严禁覆盖执行器并发回调已写入的终态及 trigger_status
             int updated = jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                     .eq(JobLogEntity::getId, item.getId())
@@ -569,6 +570,7 @@ public class JobSchedulerEngine {
         logEntity.setShardTotal(previous == null ? 1 : previous.getShardTotal());
         logEntity.setRetryAttempt(attempt);
         logEntity.setScheduleVersion(latest.getScheduleVersion());
+        logEntity.setTimeoutSeconds(latest.getTimeoutSeconds());
         logEntity.setTriggerTime(now);
         logEntity.setTriggerStatus(JobTriggerStatus.DISPATCHING.name());
         logEntity.setHandleStatus(JobHandleStatus.WAITING.name());
