@@ -38,6 +38,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
+import java.net.HttpURLConnection;
 import java.net.NoRouteToHostException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -95,10 +96,28 @@ public class JobDispatcher {
         this.jobLogMapper = jobLogMapper;
         this.executorProperties = executorProperties;
         this.alarmService = alarmService;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            /**
+             * 执行器请求携带内部认证信息，只允许访问选中的目标。
+             *
+             * @param connection 当前连接
+             * @param httpMethod 请求方法
+             * @throws IOException 初始化连接失败
+             */
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(15));
-        this.directRestClient = RestClient.builder().requestFactory(factory).build();
+        this.directRestClient = RestClient.builder().requestFactory(factory)
+                .defaultStatusHandler(status -> !status.is2xxSuccessful(), (request, response) -> {
+                    var status = response.getStatusCode();
+                    throw new RestClientResponseException("HTTP " + status.value(), status, "", null, null, null);
+                })
+                .build();
     }
 
     /**

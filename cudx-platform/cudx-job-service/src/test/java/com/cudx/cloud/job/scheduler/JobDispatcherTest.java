@@ -185,11 +185,12 @@ class JobDispatcherTest {
         noAddr.setExecutorAddress("ftp://invalid");
         assertFalse(dispatcher.killRemote(noAddr));
 
+        AtomicInteger httpStatus = new AtomicInteger(200);
         AtomicInteger responseCode = new AtomicInteger();
         mockServer.createContext("/api/v1/job-executor/kill", exchange -> {
             byte[] body = "{\"code\":%d,\"message\":\"ok\",\"data\":true}".formatted(responseCode.get()).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
+            exchange.sendResponseHeaders(httpStatus.get(), body.length);
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(body);
             }
@@ -200,6 +201,9 @@ class JobDispatcherTest {
         valid.setJobId(UUID.randomUUID());
         valid.setExecutorAddress("http://127.0.0.1:" + serverPort);
         assertTrue(dispatcher.killRemote(valid));
+        httpStatus.set(302);
+        assertFalse(dispatcher.killRemote(valid));
+        httpStatus.set(200);
         // 即使响应数据为真，业务失败也不能作为终止确认。
         responseCode.set(403);
         assertFalse(dispatcher.killRemote(valid));
@@ -382,5 +386,26 @@ class JobDispatcherTest {
         assertTrue(updates.getAllValues().getFirst().getSqlSegment().contains("handle_status"));
         assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
         org.mockito.Mockito.verifyNoInteractions(alarmService);
+    }
+
+    /** 读取处理器列表时禁止自动跟随重定向。 */
+    @Test
+    void shouldNotFollowHandlerRedirect() {
+        AtomicInteger hits = new AtomicInteger();
+        mockServer.createContext("/api/v1/job-executor/handlers", exchange -> {
+            exchange.getResponseHeaders().add("Location", "/other");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        mockServer.createContext("/other", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        when(discoveryClient.getServices()).thenReturn(List.of("cudx-worker"));
+        when(discoveryClient.getInstances("cudx-worker"))
+                .thenReturn(List.of(instance("worker", "127.0.0.1", serverPort, true)));
+        assertTrue(dispatcher.discoverExecutors().getFirst().handlers().isEmpty());
+        assertEquals(0, hits.get());
     }
 }
