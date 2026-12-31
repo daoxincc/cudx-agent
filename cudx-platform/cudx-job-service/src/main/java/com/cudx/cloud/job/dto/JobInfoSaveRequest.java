@@ -1,7 +1,6 @@
 package com.cudx.cloud.job.dto;
 
 import com.cudx.cloud.api.job.enums.JobBlockStrategy;
-import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.enums.JobExecutorType;
 import com.cudx.cloud.job.enums.JobMisfireStrategy;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
@@ -40,7 +39,7 @@ public class JobInfoSaveRequest {
     private Integer timeoutSeconds = 60;
     private Integer retryCount = 0;
     private String alarmUserIds = "";
-    /** 0=暂停 / 1=运行中 */
-    private Integer status = JobStatusConstants.STATUS_STOPPED;
+    /** 0=暂停，1=运行中；省略时新增默认暂停，编辑保留当前状态。 */
+    private Integer status;
     private String remark = "";
 }

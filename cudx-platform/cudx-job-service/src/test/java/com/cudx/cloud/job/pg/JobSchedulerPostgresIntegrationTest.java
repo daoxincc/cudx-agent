@@ -2,54 +2,57 @@ package com.cudx.cloud.job.pg;
 
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
-import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.util.UuidV7Util;
-import java.util.Set;
-import org.springframework.transaction.annotation.Transactional;
+import com.cudx.cloud.job.constant.JobStatusConstants;
+import com.cudx.cloud.job.dto.JobInfoSaveRequest;
+import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
+import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
 import com.cudx.cloud.job.scheduler.JobAlarmService;
 import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
+import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
+import com.cudx.cloud.job.service.JobInfoService;
 import com.cudx.cloud.job.service.JobLogService;
+import com.cudx.cloud.job.service.impl.JobInfoServiceImpl;
 import com.cudx.cloud.job.service.impl.JobLogServiceImpl;
-import org.springframework.aop.support.AopUtils;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
-import com.cudx.cloud.job.entity.JobInfoEntity;
-import com.cudx.cloud.job.mapper.JobInfoMapper;
-import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -60,7 +63,12 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 /**
  * 定时任务调度中心真实 PostgreSQL 18 集成测试：
@@ -68,7 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code FOR UPDATE SKIP LOCKED + make_interval} 并发抢占与停用任务过滤的真实数据库行为。
  */
 @ExtendWith(JobPostgresEnvAvailableCondition.class)
-@Import(JobLogServiceImpl.class)
+@Import({JobLogServiceImpl.class, JobInfoServiceImpl.class, ScheduleTimeCalculator.class})
 @SpringBootTest(
         classes = JobPgTestApplication.class,
         properties = {
@@ -180,11 +188,15 @@ class JobSchedulerPostgresIntegrationTest {
     private JobLogService logs;
 
     @Autowired
+    private JobInfoService jobs;
+
+    @Autowired
     private JobLogMapper logMapper;
 
     @BeforeEach
     void setUp() {
         assertTrue(AopUtils.isAopProxy(logs));
+        assertTrue(AopUtils.isAopProxy(jobs));
         cleanTestData();
     }
 
@@ -223,7 +235,8 @@ class JobSchedulerPostgresIntegrationTest {
         CountDownLatch tx1Locked = new CountDownLatch(1);
         CountDownLatch releaseTx1 = new CountDownLatch(1);
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = UserContextHolder.wrapExecutor(Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("job-lock-test-", 0).factory()));
         try {
             Future<List<JobInfoEntity>> f1 = pool.submit(() -> {
                 TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -235,6 +248,7 @@ class JobSchedulerPostgresIntegrationTest {
                         releaseTx1.await(5, TimeUnit.SECONDS);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
+                        throw new IllegalStateException("并发抢占测试被中断", e);
                     }
                     return locked;
                 });
@@ -261,7 +275,8 @@ class JobSchedulerPostgresIntegrationTest {
                 assertNotEquals(id1, dueJob2);
             }
         } finally {
-            pool.shutdownNow();
+            releaseTx1.countDown();
+            pool.close();
         }
     }
 
@@ -349,7 +364,7 @@ class JobSchedulerPostgresIntegrationTest {
             assertEquals(1, logs.cleanBeforeDays(1));
             return null;
         });
-        org.junit.jupiter.api.Assertions.assertNull(logMapper.selectById(old));
+        assertNull(logMapper.selectById(old));
         assertEquals(JobHandleStatus.RUNNING.name(), logMapper.selectById(active).getHandleStatus());
         assertEquals(TEST_TENANT + "_other", logMapper.selectById(other).getTenantId());
     }
@@ -386,8 +401,34 @@ class JobSchedulerPostgresIntegrationTest {
         UUID other = insertOldLog(UuidV7Util.nextId(), TEST_TENANT + "_other", JobHandleStatus.SUCCESS);
         UUID old = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.FAILED);
         assertEquals(1, logs.cleanForExecution(execution, 1));
-        org.junit.jupiter.api.Assertions.assertNull(logMapper.selectById(old));
+        assertNull(logMapper.selectById(old));
         assertEquals(TEST_TENANT, logMapper.selectById(execution).getTenantId());
         assertEquals(TEST_TENANT + "_other", logMapper.selectById(other).getTenantId());
+    }
+
+    @Test
+    @DisplayName("编辑未提交启停字段时保留运行状态，提交后唤醒并清空旧服务名")
+    void editPreservesRunningStatusAndClearsBeanService() {
+        UUID id = insertJob("edit", JobStatusConstants.STATUS_RUNNING, OffsetDateTime.now().plusHours(1));
+        JobInfoEntity before = jobInfoMapper.selectById(id);
+        String orgId = before.getOrgId().toString();
+        UserContext user = new UserContext(before.getOwnerUserId().toString(), "operator", TEST_TENANT,
+                Set.of(), Set.of("job:info:update"), true, orgId, "ORG", DataScopeType.ALL, Set.of(orgId));
+        JobInfoSaveRequest edit = new JobInfoSaveRequest();
+        edit.setJobCode(before.getJobCode());
+        edit.setJobName("改为回调任务");
+        edit.setExecutorType("HTTP");
+        edit.setHandlerName("http://127.0.0.1:8080/job");
+        edit.setScheduleConf(before.getScheduleConf());
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            UserContextHolder.runWith(user, () -> jobs.update(id, edit));
+            verifyNoInteractions(scheduler);
+        });
+        JobInfoEntity after = jobInfoMapper.selectById(id);
+        assertEquals(JobStatusConstants.STATUS_RUNNING, after.getStatus());
+        assertEquals(1, after.getScheduleVersion());
+        assertNull(after.getServiceName());
+        assertNotNull(after.getNextTriggerTime());
+        verify(scheduler).wakeUp();
     }
 }
