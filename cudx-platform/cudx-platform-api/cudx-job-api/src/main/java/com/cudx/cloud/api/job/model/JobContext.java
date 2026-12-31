@@ -120,7 +120,7 @@ public class JobContext {
                     .append(formatted)
                     .append('\n');
             if (logBuffer.length() > MAX_LOG_CHARS) {
-                logBuffer.setLength(MAX_LOG_CHARS);
+                logBuffer.setLength(JobLogText.prefixLength(logBuffer, MAX_LOG_CHARS));
                 logBuffer.append("\n... [日志已截断]");
             }
         } finally {

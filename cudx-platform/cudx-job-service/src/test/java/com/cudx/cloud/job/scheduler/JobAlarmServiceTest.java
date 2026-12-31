@@ -79,7 +79,7 @@ class JobAlarmServiceTest {
         logEntity.setHandleStatus(JobHandleStatus.TIMEOUT.name());
         logEntity.setTraceId("trace-123");
 
-        String longReason = "X".repeat(350);
+        String longReason = "X".repeat(299) + "😀尾部";
         service.sendFailureAlarm(job, logEntity, longReason);
 
         ArgumentCaptor<NoticeSendCommand> captor = ArgumentCaptor.forClass(NoticeSendCommand.class);
@@ -90,7 +90,7 @@ class JobAlarmServiceTest {
         assertEquals(List.of("user-1", "user-2"), cmd.recipientIds());
         assertTrue(cmd.title().contains("执行超时"));
         assertTrue(cmd.content().contains("HTTP / 处理器：dailySyncHandler"));
-        assertTrue(cmd.content().contains("..."));
+        assertTrue(cmd.content().endsWith("X".repeat(299) + "..."));
     }
 
     @Test

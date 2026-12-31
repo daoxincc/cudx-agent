@@ -16,6 +16,7 @@ import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.enums.JobExecutorType;
 import com.cudx.cloud.api.job.enums.JobBlockStrategy;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.model.JobLogText;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
 import com.cudx.cloud.job.enums.JobTriggerStatus;
@@ -768,11 +769,7 @@ public class JobDispatcher {
             StringBuilder result = new StringBuilder();
             for (int ch; (ch = reader.read()) != -1; ) {
                 if (result.length() == HTTP_RESULT_LIMIT) {
-                    // 截断位置不能拆开 UTF-16 代理对。
-                    if (Character.isHighSurrogate(result.charAt(HTTP_RESULT_LIMIT - 1))) {
-                        result.setLength(HTTP_RESULT_LIMIT - 1);
-                    }
-                    return result + "... [响应已截断]";
+                    return JobLogText.prefix(result, HTTP_RESULT_LIMIT) + "... [响应已截断]";
                 }
                 // 数据库文本字段无法保存空字符。
                 result.append(ch == 0 ? '\uFFFD' : (char) ch);

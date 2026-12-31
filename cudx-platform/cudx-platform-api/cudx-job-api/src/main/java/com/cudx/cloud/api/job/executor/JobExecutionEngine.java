@@ -5,6 +5,7 @@ import com.cudx.cloud.api.job.dto.JobExecuteRequest;
 import com.cudx.cloud.api.job.enums.JobBlockStrategy;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.model.JobLogText;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.common.security.UserContextHolder;
 import org.slf4j.Logger;
@@ -455,7 +456,7 @@ public class JobExecutionEngine {
         }
         String combined = sb.toString();
         if (combined.length() > MAX_MSG_CHARS) {
-            return combined.substring(0, MAX_MSG_CHARS) + "\n... [内容已截断]";
+            return JobLogText.prefix(combined, MAX_MSG_CHARS) + "\n... [内容已截断]";
         }
         return combined;
     }
@@ -470,7 +471,7 @@ public class JobExecutionEngine {
         StringWriter sw = new StringWriter();
         ex.printStackTrace(new PrintWriter(sw));
         String full = sw.toString();
-        return full.length() > 8000 ? full.substring(0, 8000) + "\n... [堆栈已截断]" : full;
+        return full.length() > 8000 ? JobLogText.prefix(full, 8000) + "\n... [堆栈已截断]" : full;
     }
 
     /**

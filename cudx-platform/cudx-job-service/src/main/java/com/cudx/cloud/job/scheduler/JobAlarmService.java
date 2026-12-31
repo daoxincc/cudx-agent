@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.scheduler;
 
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.api.job.model.JobLogText;
 import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
@@ -77,7 +78,7 @@ public class JobAlarmService {
             statusLabel = "执行超时";
         }
         String title = String.format("【定时任务%s】%s (%s)", statusLabel, job.getJobName(), job.getJobCode());
-        String briefReason = reason != null && reason.length() > 300 ? reason.substring(0, 300) + "..." : reason;
+        String briefReason = reason != null && reason.length() > 300 ? JobLogText.prefix(reason, 300) + "..." : reason;
         String content = String.format(
                 "任务：%s（编码：%s）\n目标服务：%s / 处理器：%s\n执行状态：%s\nTraceId：%s\n详情：%s",
                 job.getJobName(),
