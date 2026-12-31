@@ -594,6 +594,13 @@ public class JobDispatcher {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
             log.warn("HTTP 任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getMessage());
+            // 仅在确定连接未建立时重试，避免重复执行已到达目标的请求。
+            if (isDefinitelyNotDelivered(ex)) {
+                if (updateTriggerFailure(job, logEntity, err)) {
+                    alarmService.sendFailureAlarm(job, logEntity, err);
+                }
+                return logEntity.getId();
+            }
             logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
             logEntity.setTriggerMsg(err);
             logEntity.setHandleStatus(JobHandleStatus.FAILED.name());

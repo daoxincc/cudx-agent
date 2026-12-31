@@ -172,8 +172,10 @@ class JobDispatcherTest {
         assertEquals("中�" + "A".repeat(3997) + "... [响应已截断]", okCaptor.getValue().getHandleMsg());
 
         JobInfoEntity errJob = httpJob("http://127.0.0.1:" + serverPort + "/hook/err");
+        errJob.setRetryCount(1);
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(errJob, JobTriggerType.MANUAL, null, null, 0)));
         verify(alarmService).sendFailureAlarm(eq(errJob), any(JobLogEntity.class), contains("HTTP 任务调用失败"));
+        verify(jobLogMapper, times(0)).retryUndelivered(any(), any(), org.mockito.ArgumentMatchers.anyLong());
     }
 
     @Test
@@ -333,5 +335,18 @@ class JobDispatcherTest {
         ArgumentCaptor<JobLogEntity> logs = ArgumentCaptor.forClass(JobLogEntity.class);
         verify(jobLogMapper).insert(logs.capture());
         assertEquals("HTTP 204", logs.getValue().getHandleMsg());
+    }
+
+    /** 连接建立前失败时可安全创建重试计划。 */
+    @Test
+    void shouldRetryHttpConnectionRefusal() {
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/closed");
+        mockServer.stop(0);
+        job.setRetryCount(1);
+        job.setScheduleVersion(0);
+        when(jobLogMapper.retryUndelivered(any(), any(), eq(5L))).thenReturn(1);
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        verify(jobLogMapper).retryUndelivered(any(), any(), eq(5L));
+        org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
 }
