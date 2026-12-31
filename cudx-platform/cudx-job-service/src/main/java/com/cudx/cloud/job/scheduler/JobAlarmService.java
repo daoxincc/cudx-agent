@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.scheduler;
 
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
@@ -65,7 +66,16 @@ public class JobAlarmService {
         if (recipients.isEmpty()) {
             return;
         }
-        String statusLabel = JobHandleStatus.TIMEOUT.name().equalsIgnoreCase(jobLog.getHandleStatus()) ? "执行超时" : "执行失败";
+        // 待确认后仍可能收到失败回调或发生超时，两类通知必须分别去重。
+        boolean pending = JobTriggerStatus.UNKNOWN.name().equals(jobLog.getTriggerStatus())
+                && JobHandleStatus.WAITING.name().equals(jobLog.getHandleStatus());
+        String eventId = (pending ? "job-delivery-unknown:" : "job-alarm:") + jobLog.getId();
+        String statusLabel = "执行失败";
+        if (pending) {
+            statusLabel = "投递待确认";
+        } else if (JobHandleStatus.TIMEOUT.name().equalsIgnoreCase(jobLog.getHandleStatus())) {
+            statusLabel = "执行超时";
+        }
         String title = String.format("【定时任务%s】%s (%s)", statusLabel, job.getJobName(), job.getJobCode());
         String briefReason = reason != null && reason.length() > 300 ? reason.substring(0, 300) + "..." : reason;
         String content = String.format(
@@ -82,7 +92,7 @@ public class JobAlarmService {
             sender.send(new NoticeSendCommand(
                     StringUtils.hasText(job.getTenantId()) ? job.getTenantId() : TenantConstants.DEFAULT_TENANT,
                     job.getOrgId(),
-                    "job-alarm:" + jobLog.getId(),
+                    eventId,
                     NoticeCategory.AUDIT_ALERT,
                     NoticeLevel.WARNING,
                     NoticeChannel.INBOX,

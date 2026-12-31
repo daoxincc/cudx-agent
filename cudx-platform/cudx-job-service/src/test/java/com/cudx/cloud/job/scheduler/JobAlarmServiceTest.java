@@ -1,6 +1,7 @@
 package com.cudx.cloud.job.scheduler;
 
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.common.constant.TenantConstants;
@@ -111,5 +112,29 @@ class JobAlarmServiceTest {
         logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
 
         assertDoesNotThrow(() -> service.sendFailureAlarm(job, logEntity, null));
+    }
+
+    /** 待确认通知不能占用终态通知的幂等键。 */
+    @Test
+    void shouldSeparateUnknownDeliveryAndTimeout() {
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
+        JobAlarmService service = new JobAlarmService(noticeSenderProvider);
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setAlarmUserIds("user-1");
+        JobLogEntity entry = new JobLogEntity();
+        entry.setId(UUID.randomUUID());
+        entry.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
+        entry.setHandleStatus(JobHandleStatus.WAITING.name());
+        service.sendFailureAlarm(job, entry, "投递待确认");
+        entry.setHandleStatus(JobHandleStatus.TIMEOUT.name());
+        service.sendFailureAlarm(job, entry, "超时");
+
+        ArgumentCaptor<NoticeSendCommand> captor = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender, org.mockito.Mockito.times(2)).send(captor.capture());
+        NoticeSendCommand pending = captor.getAllValues().getFirst();
+        assertEquals("job-delivery-unknown:" + entry.getId(), pending.bizEventId());
+        assertTrue(pending.title().contains("投递待确认"));
+        assertEquals("job-alarm:" + entry.getId(), captor.getValue().bizEventId());
     }
 }
