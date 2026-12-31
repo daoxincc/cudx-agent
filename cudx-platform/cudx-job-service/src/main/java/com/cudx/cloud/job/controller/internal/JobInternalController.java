@@ -7,14 +7,11 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.job.enums.JobErrorCode;
 import com.cudx.cloud.job.service.JobLogService;
 import io.swagger.v3.oas.annotations.Hidden;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Objects;
 
 /**
  * 定时任务调度中心内部接口控制器（仅供业务微服务执行器内网回调，网关已拦截 {@code /api/v1/jobs/internal/**}）。
@@ -53,8 +50,7 @@ public class JobInternalController {
             @RequestHeader(value = "X-Job-Token", required = false) String jobToken,
             @RequestBody JobCallbackRequest request
     ) {
-        String expected = executorProperties.getAccessToken();
-        if (StringUtils.hasText(expected) && !Objects.equals(expected, jobToken)) {
+        if (!executorProperties.acceptsToken(jobToken)) {
             // 非法的定时任务内部回调令牌
             throw BusinessException.of(JobErrorCode.INTERNAL_CALLBACK_TOKEN_INVALID);
         }

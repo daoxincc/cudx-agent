@@ -6,8 +6,8 @@ import com.cudx.cloud.api.job.dto.JobHandlerMeta;
 import com.cudx.cloud.api.job.dto.JobKillRequest;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import io.swagger.v3.oas.annotations.Hidden;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * 定时任务执行器统一内部端点。
@@ -102,9 +101,9 @@ public class CudxJobExecutorController {
      * @param incomingToken 请求头传入的调度令牌
      */
     private void verifyToken(String incomingToken) {
-        String expected = properties.getAccessToken();
-        if (StringUtils.hasText(expected) && !Objects.equals(expected, incomingToken)) {
-            throw BusinessException.forbidden("非法的定时任务内部调度令牌");
+        if (!properties.acceptsToken(incomingToken)) {
+            // 无权执行该操作
+            throw BusinessException.of(CommonErrorCode.FORBIDDEN);
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.cudx.cloud.api.job.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.StringUtils;
 
 /**
  * 定时任务执行器配置属性（{@code cudx.job.executor.*}）。
@@ -32,5 +33,15 @@ public class CudxJobExecutorProperties {
 
     public void setAccessToken(String accessToken) {
         this.accessToken = accessToken;
+    }
+
+    /**
+     * 统一校验调度和回调请求的共享令牌，配置缺失时拒绝访问。
+     *
+     * @param incomingToken 请求令牌
+     * @return 已配置非空令牌且请求令牌完全匹配时返回真
+     */
+    public boolean acceptsToken(String incomingToken) {
+        return StringUtils.hasText(accessToken) && accessToken.equals(incomingToken);
     }
 }
