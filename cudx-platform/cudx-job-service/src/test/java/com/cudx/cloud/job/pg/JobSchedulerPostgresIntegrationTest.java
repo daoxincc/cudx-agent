@@ -1,31 +1,29 @@
 package com.cudx.cloud.job.pg;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
-import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.dto.JobLogQuery;
-import com.cudx.cloud.job.entity.JobInfoEntity;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.dto.JobPlan;
+import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.enums.JobExecutorType;
+import com.cudx.cloud.job.enums.JobScheduleType;
 import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
-import com.cudx.cloud.job.scheduler.JobAlarmService;
 import com.cudx.cloud.job.scheduler.CudxJobSchedulerProperties;
-import org.springframework.test.util.ReflectionTestUtils;
-import java.util.ArrayList;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
+import com.cudx.cloud.job.scheduler.JobAlarmService;
 import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
 import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
@@ -33,12 +31,16 @@ import com.cudx.cloud.job.service.JobInfoService;
 import com.cudx.cloud.job.service.JobLogService;
 import com.cudx.cloud.job.service.impl.JobInfoServiceImpl;
 import com.cudx.cloud.job.service.impl.JobLogServiceImpl;
-
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.CleanupMode;
+import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,6 +49,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,22 +59,28 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -868,6 +877,174 @@ class JobSchedulerPostgresIntegrationTest {
             assertEquals(entry.getTriggerTime(), jobInfoMapper.selectById(id).getLastTriggerTime());
         } finally {
             node.stop();
+        }
+    }
+
+    /**
+     * 仅在专用空测试库启用，真实扫描器会处理所有租户的到期记录。
+     *
+     * @param directory 子进程输出目录
+     * @throws Exception 节点启动、通信或回收失败
+     */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.pg.cluster", matches = "true")
+    @DisplayName("三个独立进程：预读节点崩溃后，两个存活节点接管计划并并发扫描新任务")
+    void clusterRecoversPlansAndDispatchesOnce(@TempDir(cleanup = CleanupMode.ON_SUCCESS) Path directory) throws Exception {
+        assertEquals(Boolean.TRUE, jdbcTemplate.queryForObject("""
+                SELECT NOT EXISTS (SELECT 1 FROM job_center.job_info)
+                   AND NOT EXISTS (SELECT 1 FROM job_center.job_plan)
+                   AND NOT EXISTS (SELECT 1 FROM job_center.job_log)
+                """, Boolean.class), "多进程调度测试必须使用独立空库");
+        var received = new ConcurrentHashMap<String, Integer>();
+        HttpServer target = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 128);
+        target.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                received.merge(exchange.getRequestURI().getPath(), 1, Integer::sum);
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        target.start();
+        try (var leader = launchNode(directory, "a");
+             var first = launchNode(directory, "b");
+             var second = launchNode(directory, "c")) {
+            leader.awaitReady();
+            first.awaitReady();
+            second.awaitReady();
+            int backlog = 20;
+            int total = 100;
+            int port = target.getAddress().getPort();
+            var due = jobInfoMapper.selectDbNow().plusSeconds(6);
+            for (int i = 0; i < backlog; i++) {
+                insertClusterJob(i, port, due);
+            }
+            leader.begin();
+            await().atMost(Duration.ofSeconds(5)).until(() -> clusterPlans() == backlog);
+            leader.process().destroyForcibly();
+            assertTrue(leader.process().waitFor(5, TimeUnit.SECONDS));
+            assertEquals(backlog, clusterPlans());
+            assertTrue(received.isEmpty());
+
+            // 新任务与崩溃节点留下的计划由两个独立进程竞争处理。
+            for (int i = backlog; i < total; i++) {
+                insertClusterJob(i, port, due);
+            }
+            first.begin();
+            second.begin();
+            await().atMost(Duration.ofSeconds(40)).until(() -> total == jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM job_center.job_log WHERE tenant_id = ? AND handle_status = ?",
+                    Integer.class, TEST_TENANT, JobHandleStatus.SUCCESS.name()));
+            int left = first.finish();
+            int right = second.finish();
+            LoggerFactory.getLogger(getClass()).info("多进程调度验证：接管计划={}，节点B={}，节点C={}，回调路径={}，剩余计划={}",
+                    backlog, left, right, received.size(), clusterPlans());
+            assertTrue(left > 0 && right > 0, "两个存活节点都应实际派发任务");
+            assertEquals(total, left + right);
+            assertEquals(0, clusterPlans());
+            assertEquals(total, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM job_center.job_log WHERE tenant_id = ?", Integer.class, TEST_TENANT));
+            assertEquals(total, received.size());
+            for (int i = 0; i < total; i++) {
+                assertEquals(1, received.get("/" + i), "任务编号 " + i);
+            }
+        } finally {
+            target.stop(0);
+        }
+    }
+
+    /**
+     * 写入有独立回调路径的一次性任务。
+     *
+     * @param index 任务序号
+     * @param port 接收端端口
+     * @param due 统一触发时间
+     */
+    private void insertClusterJob(int index, int port, OffsetDateTime due) {
+        UUID id = insertJob("cluster_" + index, JobStatusConstants.STATUS_RUNNING, due);
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id)
+                .set(JobInfoEntity::getExecutorType, JobExecutorType.HTTP.name())
+                .set(JobInfoEntity::getServiceName, null)
+                .set(JobInfoEntity::getHandlerName, "http://127.0.0.1:" + port + "/" + index)
+                .set(JobInfoEntity::getScheduleType, JobScheduleType.ONCE.name())
+                .set(JobInfoEntity::getScheduleConf, due.toString()));
+    }
+
+    /**
+     * 查询已提交但尚未认领的调度计划。
+     *
+     * @return 剩余计划数
+     */
+    private int clusterPlans() {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM job_center.job_plan WHERE tenant_id = ?",
+                Integer.class, TEST_TENANT);
+    }
+
+    /**
+     * 通过参数文件避免长类路径超出系统命令行限制。
+     *
+     * @param dir 临时目录
+     * @param name 节点名称
+     * @return 独立调度进程
+     * @throws IOException 启动失败
+     */
+    private ClusterProcess launchNode(Path dir, String name) throws IOException {
+        Path args = dir.resolve(name + ".args");
+        Path ready = dir.resolve(name + ".ready");
+        Path count = dir.resolve(name + ".count");
+        Path output = dir.resolve(name + ".log");
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Files.writeString(args, "-cp \"" + classpath.replace('\\', '/') + "\"");
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx256m", "@" + args, JobClusterNode.class.getName(), ready.toString(), count.toString());
+        var env = builder.environment();
+        env.put("SPRING_DATASOURCE_URL", EXTERNAL_URL.isBlank() ? pgContainer.getJdbcUrl() : EXTERNAL_URL);
+        env.put("SPRING_DATASOURCE_USERNAME", EXTERNAL_URL.isBlank() ? pgContainer.getUsername() : EXTERNAL_USER);
+        env.put("SPRING_DATASOURCE_PASSWORD", EXTERNAL_URL.isBlank() ? pgContainer.getPassword() : EXTERNAL_PASS);
+        return new ClusterProcess(builder.redirectErrorStream(true).redirectOutput(output.toFile()).start(),
+                ready, count, output);
+    }
+
+    /** 负责调度子进程的同步启动及异常回收。 */
+    private record ClusterProcess(Process process, Path ready, Path count, Path output) implements AutoCloseable {
+        /** 等待应用上下文初始化成功。 */
+        void awaitReady() {
+            await().atMost(Duration.ofSeconds(60)).until(() -> {
+                assertTrue(process.isAlive(), () -> "节点提前退出，日志文件 " + output);
+                return Files.exists(ready);
+            });
+        }
+
+        /**
+         * 发出调度启动信号。
+         *
+         * @throws IOException 通信失败
+         */
+        void begin() throws IOException {
+            process.getOutputStream().write(1);
+            process.getOutputStream().flush();
+        }
+
+        /**
+         * 请求节点排空派发池，读取最终派发次数。
+         *
+         * @return 实际派发次数
+         * @throws Exception 通信失败或等待被中断
+         */
+        int finish() throws Exception {
+            process.getOutputStream().close();
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue());
+            return Integer.parseInt(Files.readString(count));
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public void close() throws InterruptedException {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+            }
         }
     }
 }
