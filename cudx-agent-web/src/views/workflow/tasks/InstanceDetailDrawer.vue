@@ -6,6 +6,7 @@ import { Check, Close, Plus, Switch } from '@element-plus/icons-vue'
 import {
   workflowApi,
   type FieldPermission,
+  type WorkflowGraphData,
   type WorkflowInstanceDetail,
   type WorkflowListenerLog,
   type WorkflowTask
@@ -24,6 +25,7 @@ import {
   parseFormSchema,
   type FormSchemaV2
 } from '@/utils/workflowForm'
+import { getReturnTargetIds } from '@/utils/workflowReturn'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
 import WorkflowStatusGraph from '@/components/workflow/WorkflowStatusGraph.vue'
@@ -88,22 +90,23 @@ watch(visible, (isOpen) => {
   }
 })
 
-const parsedGraphNodes = computed<
-  Array<{ id: string; type: string; label?: string; config?: Record<string, unknown> }>
->(() => {
+const parsedGraph = computed<WorkflowGraphData>(() => {
   try {
     const parsed = JSON.parse(detail.value?.graphJson || '{}')
-    return Array.isArray(parsed.nodes) ? parsed.nodes : []
+    return {
+      nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
+      edges: Array.isArray(parsed.edges) ? parsed.edges : []
+    }
   } catch (err: unknown) {
-    logWarn('InstanceDetailDrawer', '解析流程实例图节点 JSON 失败，已降级为空数组', err)
-    return []
+    logWarn('InstanceDetailDrawer', '解析流程实例图失败，已清空退回候选', err)
+    return { nodes: [], edges: [] }
   }
 })
 
 const activeNodeRejectConfig = computed(() => {
-  const node = parsedGraphNodes.value.find((n) => n.id === activeTask.value?.nodeId)
+  const node = parsedGraph.value.nodes.find((n) => n.id === activeTask.value?.nodeId)
   const cfg = node?.config || {}
-  const rawStrategy = String(cfg.rejectStrategy || 'USER_SELECT').toUpperCase()
+  const rawStrategy = String(cfg.rejectStrategy || 'USER_SELECT').trim().toUpperCase()
   const strategy: RejectStrategy =
     rawStrategy === 'START' ||
     rawStrategy === 'PREVIOUS' ||
@@ -123,7 +126,7 @@ const activeNodeRejectConfig = computed(() => {
 const returnableNodes = computed<ReturnableNodeItem[]>(() => {
   const { strategy, targetNodeId, selectableNodeIds } = activeNodeRejectConfig.value
   const currentId = activeTask.value?.nodeId
-  const startNode = parsedGraphNodes.value.find((n) => n.type === 'START')
+  const startNode = parsedGraph.value.nodes.find((n) => n.type === 'START')
 
   if (strategy === 'START') {
     return startNode
@@ -132,11 +135,13 @@ const returnableNodes = computed<ReturnableNodeItem[]>(() => {
       : []
   }
 
+  if (!currentId) return []
+  const candidates = getReturnTargetIds(currentId, parsedGraph.value.nodes, parsedGraph.value.edges)
   if (strategy === 'PREVIOUS') {
     let prev: ReturnableNodeItem | null = null
     for (const exec of detail.value?.executions || []) {
       if (activeTask.value?.nodeExecutionId && exec.id === activeTask.value.nodeExecutionId) break
-      if (exec.nodeId === currentId) continue
+      if (!candidates.has(exec.nodeId) || exec.status !== 'COMPLETED') continue
       if (exec.nodeType === 'START' || exec.nodeType === 'APPROVAL') {
         prev = { nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType }
       }
@@ -149,7 +154,7 @@ const returnableNodes = computed<ReturnableNodeItem[]>(() => {
   }
 
   if (strategy === 'SPECIFIC') {
-    const target = parsedGraphNodes.value.find((n) => n.id === targetNodeId && n.id !== currentId)
+    const target = parsedGraph.value.nodes.find((n) => n.id === targetNodeId && candidates.has(n.id))
     return target
       ? [{ nodeId: target.id, nodeName: target.label || target.id, nodeType: target.type }]
       : []
@@ -159,7 +164,7 @@ const returnableNodes = computed<ReturnableNodeItem[]>(() => {
   const seen = new Set<string>()
   const list: ReturnableNodeItem[] = []
   for (const exec of detail.value?.executions || []) {
-    if (exec.nodeId === currentId) continue
+    if (!candidates.has(exec.nodeId)) continue
     if (exec.nodeType !== 'START' && exec.nodeType !== 'APPROVAL') continue
     if (allowed && !allowed.has(exec.nodeId)) continue
     if (!seen.has(exec.nodeId)) {

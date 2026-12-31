@@ -37,6 +37,7 @@ import {
   validateFormSchemaFields,
   type FormSchemaV2
 } from '@/utils/workflowForm'
+import { getReturnTargetIds } from '@/utils/workflowReturn'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import type { FormUserFieldOption, ParticipantItem } from '@/components/BizParticipantSelector.vue'
 import FlowNodeCard from './FlowNodeCard.vue'
@@ -518,25 +519,18 @@ function removeConditionBranch(idx: number) {
   )
 }
 
-function getAncestorNodeIds(nodeId: string): Set<string> {
-  const ancestors = new Set<string>()
-  const queue: string[] = [nodeId]
-  while (queue.length > 0) {
-    const curr = queue.shift()!
-    for (const edge of edges.value) {
-      if (edge.target === curr && edge.source && edge.source !== nodeId && !ancestors.has(edge.source)) {
-        ancestors.add(edge.source)
-        queue.push(edge.source)
-      }
-    }
-  }
-  return ancestors
+function returnTargets(nodeId: string): Set<string> {
+  const graphNodes = nodes.value.map((node) => {
+    const data = selectedNode.value?.id === node.id ? selectedNode.value.data : node.data
+    return { id: node.id, type: data.nodeType as WorkflowNodeType, config: data.config ?? {} }
+  })
+  return getReturnTargetIds(nodeId, graphNodes, edges.value)
 }
 
 const rejectCandidateNodes = computed<RejectCandidateNode[]>(() => {
   const currentId = selectedNode.value?.id
   if (!currentId) return []
-  const ancestorIds = getAncestorNodeIds(currentId)
+  const ancestorIds = returnTargets(currentId)
   const list = nodes.value
     .filter(
       (n) =>
@@ -764,7 +758,7 @@ async function handlePublish() {
       return
     }
     const strategy = effectiveData?.config?.rejectStrategy
-    const ancestors = getAncestorNodeIds(n.id)
+    const ancestors = returnTargets(n.id)
     if (strategy === 'SPECIFIC') {
       const tid = effectiveData.config.rejectTargetNodeId
       if (!tid || !ancestors.has(tid)) {
@@ -782,7 +776,7 @@ async function handlePublish() {
       )
       if (invalid.length > 0) {
         ElMessage.warning(
-          // 审批节点「{name}」的允许驳回范围包含非上游节点，请重新确认
+          // 审批节点「{name}」的允许驳回范围包含无法重新汇聚的节点或非上游节点，请重新确认
           t('workflow.definitions.rejectSelectableInvalid', { name: effectiveData.label || n.id })
         )
         selectedNodeId.value = n.id

@@ -50,7 +50,7 @@ export default {
   defaultBranchCannotDelete: '默认分支不可删除',
   approvalNumbersInvalid: '审批节点「{name}」的时长须为非负整数小时，会签比例须为 1 至 100 的整数',
   rejectSpecificInvalid: '审批节点「{name}」配置了“驳回到指定节点”，请选择有效的上游目标节点',
-  rejectSelectableInvalid: '审批节点「{name}」的允许驳回范围包含非上游节点，请重新确认',
+  rejectSelectableInvalid: '审批节点「{name}」的允许驳回范围包含无法重新汇聚的节点或非上游节点，请重新确认',
   conditionBranchesRequired: '条件分支节点「{node}」至少需要配置一条条件分支与默认分支',
   conditionBranchIdRequired: '条件分支节点「{node}」的第 {index} 条分支缺少有效的分支标识，请修正后再发布',
   conditionDefaultBranchRequired: '条件分支节点「{node}」必须配置一个默认分支作为未命中兜底',

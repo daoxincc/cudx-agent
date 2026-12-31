@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,6 +74,35 @@ class WorkflowGraphValidatorTest {
                 new WorkflowEdge("5", "j", "e", null, ""),
                 new WorkflowEdge("6", "f", "j", null, ""),
                 new WorkflowEdge("7", "c", "other", "no", ""))), "graph_join_mutually_exclusive_branches");
+    }
+
+    /** 退回后只会从目标重新推进，任一汇聚允许分支内退回，全量汇聚必须先重走分叉。 */
+    @Test
+    void filtersReturnTargetsByJoinStrategy() {
+        WorkflowNode head = new WorkflowNode("h", "APPROVAL", "上游", Map.of(), Map.of());
+        WorkflowNode fork = new WorkflowNode("f", "PARALLEL", "分叉", Map.of(), Map.of("mode", "FORK"));
+        WorkflowNode a = new WorkflowNode("a", "APPROVAL", "分支甲", Map.of(), Map.of());
+        WorkflowNode b = new WorkflowNode("b", "APPROVAL", "分支乙", Map.of(), Map.of());
+        WorkflowNode next = new WorkflowNode("n", "APPROVAL", "复核", Map.of(),
+                Map.of("rejectStrategy", "SPECIFIC", "rejectTargetNodeId", "a"));
+        for (String strategy : List.of("ALL", "ANY")) {
+            WorkflowNode join = new WorkflowNode("j", "PARALLEL", "汇聚", Map.of(),
+                    Map.of("mode", "JOIN", "joinStrategy", strategy));
+            WorkflowGraph graph = new WorkflowGraph(List.of(START, head, fork, a, b, join, next, END), List.of(
+                    new WorkflowEdge("1", "s", "h", null, ""), new WorkflowEdge("2", "h", "f", null, ""),
+                    new WorkflowEdge("3", "f", "a", null, ""), new WorkflowEdge("4", "f", "b", null, ""),
+                    new WorkflowEdge("5", "a", "j", null, ""), new WorkflowEdge("6", "b", "j", null, ""),
+                    new WorkflowEdge("7", "j", "n", null, ""), new WorkflowEdge("8", "n", "e", null, "")));
+            assertEquals(Set.of("s", "h"), WorkflowGraphValidator.returnTargetIds(graph, "b"));
+            if ("ALL".equals(strategy)) {
+                assertEquals(Set.of("s", "h"), WorkflowGraphValidator.returnTargetIds(graph, "n"));
+                assertEquals("workflow.task.return_target_not_allowed", assertThrows(BusinessException.class,
+                        () -> WorkflowGraphValidator.validateForPublish(graph)).getMessageCode());
+            } else {
+                assertEquals(Set.of("s", "h", "a", "b"), WorkflowGraphValidator.returnTargetIds(graph, "n"));
+                assertDoesNotThrow(() -> WorkflowGraphValidator.validateForPublish(graph));
+            }
+        }
     }
 
     /** 旧连线无法命中，不能纳入可达拓扑。 */

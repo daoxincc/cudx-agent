@@ -130,7 +130,10 @@ function mountDrawer() {
           props: ['logs'],
           template: '<div class="listener-logs">{{ logs.map((l) => l.id).join(",") }}</div>'
         },
-        TaskAdvancedActionDialog: { template: '<div class="advanced-dialog" />' },
+        TaskAdvancedActionDialog: {
+          props: ['returnableNodes'],
+          template: '<div class="advanced-dialog">{{ returnableNodes.map((item) => item.nodeId).join(",") }}</div>'
+        },
         'el-descriptions': { template: '<div><slot /></div>' },
         'el-descriptions-item': { template: '<div><slot /></div>' },
         'el-tag': { template: '<span><slot /></span>' },
@@ -154,6 +157,38 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
   beforeEach(() => {
     i18n.global.locale.value = 'zh-CN'
     vi.clearAllMocks()
+  })
+
+  it.each(['PREVIOUS', 'USER_SELECT'])('退回策略 %s 不展示并行兄弟和无法重新汇聚的分支', async (strategy) => {
+    const task = makeTask('task-return', 'inst-return', '退回复核')
+    const detail = makeDetail(task, 100)
+    detail.graphJson = JSON.stringify({
+      nodes: [
+        { id: 'start', type: 'START' },
+        { id: 'head', type: 'APPROVAL' },
+        { id: 'fork', type: 'PARALLEL', config: { mode: 'FORK' } },
+        { id: 'sibling', type: 'APPROVAL' },
+        { id: 'branch', type: 'APPROVAL' },
+        { id: task.nodeId, type: 'APPROVAL', config: { rejectStrategy: strategy } },
+        { id: 'join', type: 'PARALLEL', config: { mode: 'JOIN', joinStrategy: 'ALL' } }
+      ],
+      edges: [
+        ['start', 'head'], ['head', 'fork'], ['fork', 'sibling'], ['fork', 'branch'],
+        ['branch', task.nodeId], ['sibling', 'join'], [task.nodeId, 'join']
+      ].map(([source, target]) => ({ source, target }))
+    })
+    const current = detail.executions[0]!
+    detail.executions.unshift(...['head', 'branch', 'sibling'].map((nodeId) => ({
+      ...current, nodeId, id: nodeId, status: 'COMPLETED' as const
+    })))
+    vi.mocked(workflowApi.getInstanceDetail).mockResolvedValue(detail)
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockResolvedValue([])
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as { open: (id: string, task?: WorkflowTask) => Promise<void> }
+    await vm.open(task.instanceId, task)
+    await flushPromises()
+    expect(wrapper.get('.advanced-dialog').text()).toBe('head')
+    wrapper.unmount()
   })
 
   it('ignores out-of-order detail and listener log responses and submits only the active task B (WF-02)', async () => {

@@ -10,6 +10,7 @@ import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.ApprovalMode;
 import com.cudx.cloud.api.workflow.enums.RejectStrategy;
 import com.cudx.cloud.api.workflow.enums.WorkflowListenerEventType;
+import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
@@ -21,6 +22,7 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
+import com.cudx.cloud.workflow.engine.WorkflowGraphValidator;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
@@ -339,6 +341,10 @@ final class WorkflowTaskRejectAndAuditHelper {
                 // 配置的指定驳回节点在当前流程版本中不存在
                 throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_FIXED_TARGET_NOT_FOUND);
             }
+            if (!WorkflowGraphValidator.returnTargetIds(graph, task.getNodeId()).contains(specificId)) {
+                // 当前审批节点不允许驳回至该目标节点
+                throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_ALLOWED);
+            }
             return specificNode;
         }
 
@@ -361,7 +367,8 @@ final class WorkflowTaskRejectAndAuditHelper {
             throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_FOUND);
         }
         Set<String> allowedIds = extractStringIdSet(config.get("rejectSelectableNodeIds"));
-        if (!allowedIds.isEmpty() && !allowedIds.contains(requestedTargetId)) {
+        if ((!allowedIds.isEmpty() && !allowedIds.contains(requestedTargetId))
+                || !WorkflowGraphValidator.returnTargetIds(graph, task.getNodeId()).contains(requestedTargetId)) {
             // 当前审批节点不允许驳回至该目标节点
             throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_ALLOWED);
         }
@@ -385,17 +392,16 @@ final class WorkflowTaskRejectAndAuditHelper {
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instance.getId())
                         .orderByAsc(WfNodeExecutionEntity::getStartedAt)
+                        .orderByAsc(WfNodeExecutionEntity::getId)
         );
+        Set<String> candidates = WorkflowGraphValidator.returnTargetIds(graph, task.getNodeId());
         String prevNodeId = null;
         for (WfNodeExecutionEntity exec : executions) {
             if (task.getNodeExecutionId() != null && task.getNodeExecutionId().equals(exec.getId())) {
                 break;
             }
-            if (task.getNodeId().equals(exec.getNodeId())) {
-                continue;
-            }
-            if (WorkflowNodeType.START.name().equalsIgnoreCase(exec.getNodeType())
-                    || WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(exec.getNodeType())) {
+            if (candidates.contains(exec.getNodeId())
+                    && WorkflowNodeExecutionStatus.COMPLETED.name().equalsIgnoreCase(exec.getStatus())) {
                 prevNodeId = exec.getNodeId();
             }
         }

@@ -298,6 +298,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
                 new LambdaQueryWrapper<WfNodeExecutionEntity>()
                         .eq(WfNodeExecutionEntity::getInstanceId, instanceId)
                         .orderByAsc(WfNodeExecutionEntity::getStartedAt)
+                        .orderByAsc(WfNodeExecutionEntity::getId)
         );
         List<WfTaskEntity> tasks = taskMapper.selectList(
                 new LambdaQueryWrapper<WfTaskEntity>()

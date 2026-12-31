@@ -22,6 +22,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
+import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
 import com.cudx.cloud.workflow.dto.TransferTaskRequest;
@@ -30,6 +31,7 @@ import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.executor.ApprovalNodeExecutor;
+import com.cudx.cloud.workflow.engine.executor.ParallelNodeExecutor;
 import com.cudx.cloud.workflow.engine.executor.EndNodeExecutor;
 import com.cudx.cloud.workflow.engine.executor.StartNodeExecutor;
 import com.cudx.cloud.workflow.entity.WfActionWritebackLedgerEntity;
@@ -154,7 +156,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 ApprovalNodeExecutor approvalExecutor
         ) {
             return new WorkflowEngine(
-                    List.of(new StartNodeExecutor(), approvalExecutor, new EndNodeExecutor()),
+                    List.of(new StartNodeExecutor(), approvalExecutor, new ParallelNodeExecutor(nodeExecutionMapper, objectMapper), new EndNodeExecutor()),
                     instanceMapper,
                     nodeExecutionMapper,
                     mock(WorkflowListenerDispatcher.class),
@@ -454,6 +456,52 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     void tearDown() {
         UserContextHolder.clear();
         cleanData();
+    }
+
+    /** 并行分支退回上一级必须重走共同上游，不能跳进同时派发的兄弟分支。 */
+    @Test
+    void parallelReturnReplaysForkAndCompletesJoin() {
+        UserContext user = new UserContext("reviewer", "审核人", TENANT, Set.of("USER"), Set.of("*"),
+                false, UUID.randomUUID().toString(), "研发部", DataScopeType.SELF, Set.of());
+        UserContextHolder.set(user);
+        when(listeners.dispatch(any())).thenReturn(Map.of());
+        when(participants.resolve(any(), any(), any()))
+                .thenReturn(List.of(new WorkflowParticipantResolver.ResolvedParticipant("reviewer", "审核人")));
+        UUID definition = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START"},{"id":"head","type":"APPROVAL"},
+                  {"id":"fork","type":"PARALLEL","config":{"mode":"FORK"}},
+                  {"id":"a","type":"APPROVAL"},{"id":"b","type":"APPROVAL","config":{"rejectStrategy":"PREVIOUS"}},
+                  {"id":"join","type":"PARALLEL","config":{"mode":"JOIN","joinStrategy":"ALL"}},
+                  {"id":"end","type":"END"}],
+                 "edges":[{"source":"start","target":"head"},{"source":"head","target":"fork"},
+                  {"source":"fork","target":"a"},{"source":"fork","target":"b"},
+                  {"source":"a","target":"join"},{"source":"b","target":"join"},{"source":"join","target":"end"}]}
+                """);
+        UUID id = runtimeService.startInstance(user,
+                new StartInstanceRequest(definition, "退回复核", "parallel-return", Map.of(), "parallel-return")).getId();
+        HandleTaskRequest approve = new HandleTaskRequest(TaskHandleAction.APPROVE, "通过", null);
+        approvalActions.handleTask(user, pendingTaskId(id, "head"), approve);
+        approvalActions.returnTask(user, pendingTaskId(id, "b"), new ReturnTaskRequest(null, "重新审核"));
+        approvalActions.handleTask(user, pendingTaskId(id, "head"), approve);
+        approvalActions.handleTask(user, pendingTaskId(id, "a"), approve);
+        approvalActions.handleTask(user, pendingTaskId(id, "b"), approve);
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(id).getStatus());
+    }
+
+    /**
+     * 获取指定节点的唯一待办。
+     *
+     * @param instanceId 实例标识
+     * @param nodeId 节点标识
+     * @return 待办标识
+     */
+    private UUID pendingTaskId(UUID instanceId, String nodeId) {
+        WfTaskEntity task = taskMapper.selectOne(new LambdaQueryWrapper<WfTaskEntity>()
+                .eq(WfTaskEntity::getInstanceId, instanceId)
+                .eq(WfTaskEntity::getNodeId, nodeId)
+                .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name()));
+        assertNotNull(task, "未找到预期待办：" + nodeId);
+        return task.getId();
     }
 
     /** 回写恢复已提交后即使立即重试再次失败，挂起实例也不能保留上一次的终态信息。 */

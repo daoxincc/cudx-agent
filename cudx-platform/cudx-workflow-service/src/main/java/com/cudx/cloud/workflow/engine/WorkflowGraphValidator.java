@@ -132,6 +132,7 @@ public final class WorkflowGraphValidator {
                 validateStrategy(node, "timeoutAction", TaskTimeoutAction.values());
                 validateStrategy(node, "rejectStrategy", RejectStrategy.values());
                 validateApprovalNumbers(node.safeConfig(), nodeDisplay);
+                validateReturnTargets(graph, node);
             }
             if (WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
                 validateStrategy(node, "mode", ParallelGatewayMode.values());
@@ -700,6 +701,68 @@ public final class WorkflowGraphValidator {
             result.put(entry.getKey(), reached);
         }
         return result;
+    }
+
+    /**
+     * 发布时检查指定退回目标和受限自选范围，避免运行时只剩不可办理的退回选项。
+     *
+     * @param graph 流程图
+     * @param node 审批节点
+     */
+    private static void validateReturnTargets(WorkflowGraph graph, WorkflowGraph.WorkflowNode node) {
+        Map<String, Object> config = node.safeConfig();
+        RejectStrategy strategy = RejectStrategy.parseOrDefault(config.get("rejectStrategy"));
+        if (strategy == RejectStrategy.SPECIFIC) {
+            Object raw = config.get("rejectTargetNodeId");
+            if (raw == null || raw.toString().isBlank()) {
+                // 当前节点配置了驳回到指定节点，但未指定目标节点
+                throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_FIXED_TARGET_UNCONFIGURED);
+            }
+            if (!returnTargetIds(graph, node.id()).contains(raw.toString().trim())) {
+                // 当前审批节点不允许驳回至该目标节点
+                throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_ALLOWED);
+            }
+        } else if (strategy == RejectStrategy.USER_SELECT
+                && config.get("rejectSelectableNodeIds") instanceof List<?> targets && !targets.isEmpty()) {
+            Set<String> allowed = returnTargetIds(graph, node.id());
+            if (targets.stream().anyMatch(id -> !(id instanceof String value) || !allowed.contains(value.trim()))) {
+                // 当前审批节点不允许驳回至该目标节点
+                throw BusinessException.of(WorkflowErrorCode.TASK_RETURN_TARGET_NOT_ALLOWED);
+            }
+        }
+    }
+
+    /**
+     * 退回会取消全部并行待办，只能选择可重新派发所有必需分支的上游人工节点或起点。
+     *
+     * @param graph 流程图
+     * @param currentId 当前审批节点标识
+     * @return 可安全退回的上游节点标识
+     */
+    public static Set<String> returnTargetIds(WorkflowGraph graph, String currentId) {
+        Set<String> candidates = graph.findAncestorNodeIds(currentId);
+        candidates.removeIf(id -> {
+            WorkflowGraph.WorkflowNode node = graph.findNode(id);
+            return node == null || !(WorkflowNodeType.START.name().equalsIgnoreCase(node.type())
+                    || WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(node.type()));
+        });
+        for (WorkflowGraph.WorkflowNode join : graph.nodes()) {
+            if (!isAllJoinNode(join)) {
+                continue;
+            }
+            // 能到达该汇聚的目标，必须也是每条入边来源的上游（或来源自身）。
+            Set<String> unsafe = graph.findAncestorNodeIds(join.id());
+            unsafe.retainAll(candidates);
+            if (unsafe.isEmpty()) {
+                continue;
+            }
+            for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(join.id())) {
+                Set<String> upstream = graph.findAncestorNodeIds(edge.source());
+                upstream.add(edge.source());
+                candidates.removeIf(id -> unsafe.contains(id) && !upstream.contains(id));
+            }
+        }
+        return candidates;
     }
 
     /**

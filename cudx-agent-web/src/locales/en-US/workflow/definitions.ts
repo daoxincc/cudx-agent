@@ -50,7 +50,7 @@ export default {
   defaultBranchCannotDelete: 'The default branch cannot be deleted',
   approvalNumbersInvalid: 'Approval node “{name}” requires non-negative whole hours and a whole pass percentage from 1 to 100.',
   rejectSpecificInvalid: 'Approval node "{name}" uses "Return to Specific Node". Please select a valid upstream node.',
-  rejectSelectableInvalid: 'Approval node "{name}" includes non-upstream nodes in its allowed return range. Please verify.',
+  rejectSelectableInvalid: 'Approval node "{name}" includes a return target outside the upstream path or unable to restart all required branches. Please verify.',
   conditionBranchesRequired: 'Condition node "{node}" must configure at least one condition branch and a default branch.',
   conditionBranchIdRequired: 'Condition node "{node}" branch #{index} is missing a valid branch ID. Please fix before publishing.',
   conditionDefaultBranchRequired: 'Condition node "{node}" must configure a default fallback branch.',
