@@ -89,6 +89,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         }
         Duration ttl = resolveAuthorizationTtl(authorization);
         String authId = authorization.getId();
+        LocalAuthEntry previousLocal = localAuthById.get(authId);
         boolean redisFailed = false;
         try {
             redisTemplate.opsForValue().set(KEY_AUTH_PREFIX + authId, serialize(authorization), ttl);
@@ -127,6 +128,9 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
         if (redisFailed) {
             saveToLocalFallback(authorization, ttl);
+        } else if (previousLocal != null) {
+            // 仅淘汰本次写入前的旧快照，防止下次故障时回退，也不覆盖并发写入的新快照。
+            localAuthById.remove(authId, previousLocal);
         }
         OAuth2Authorization.Token<OAuth2AccessToken> accessToken = authorization.getAccessToken();
         if (accessToken != null) {
@@ -415,7 +419,8 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (entry == null) {
             return null;
         }
-        if (entry.expiresAt().isBefore(Instant.now())) {
+        // 共享存储恢复后，已淘汰快照的索引随访问清理。
+        if (!localAuthById.containsKey(entry.authId()) || entry.expiresAt().isBefore(Instant.now())) {
             localTokenIndex.remove(key, entry);
             return null;
         }
@@ -435,7 +440,8 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
             }
         }
         if (localTokenIndex.size() >= MAX_LOCAL_ENTRIES * 4) {
-            localTokenIndex.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
+            localTokenIndex.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now)
+                    || !localAuthById.containsKey(e.getValue().authId()));
             if (localTokenIndex.size() >= MAX_LOCAL_ENTRIES * 4) {
                 localTokenIndex.clear();
             }

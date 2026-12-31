@@ -172,4 +172,30 @@ class OAuth2SessionAndAuthorizationDegradationTest {
         assertNull(authService.findById("auth-normal-1"));
         assertNull(authService.findByToken("access-val-1", OAuth2TokenType.ACCESS_TOKEN));
     }
+
+    /** 共享存储恢复并保存新版本后，再次故障不得回退到旧授权。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void successfulSaveRetiresPreviousLocalAuthorization() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(values);
+        org.mockito.Mockito.doThrow(new IllegalStateException("首次写入失败")).doNothing()
+                .when(values).set(anyString(), anyString(), any(Duration.class));
+        when(values.get(anyString())).thenThrow(new IllegalStateException("读取失败"));
+        var service = new RedisOAuth2AuthorizationService(redisTemplate, mock(OAuth2SessionService.class), 3600L);
+        var client = org.springframework.security.oauth2.server.authorization.client.RegisteredClient.withId("rc-local")
+                .clientId("web").authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN).build();
+        Instant now = Instant.now();
+        var original = OAuth2Authorization.withRegisteredClient(client)
+                .principalName("alice").authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
+                .refreshToken(new OAuth2RefreshToken("original", now, now.plusSeconds(600))).build();
+        service.save(original);
+        assertNotNull(service.findByToken("original", OAuth2TokenType.REFRESH_TOKEN));
+
+        service.save(OAuth2Authorization.from(original)
+                .refreshToken(new OAuth2RefreshToken("updated", now, now.plusSeconds(600))).build());
+        assertNull(service.findById(original.getId()));
+        assertNull(service.findByToken("original", OAuth2TokenType.REFRESH_TOKEN));
+    }
 }
