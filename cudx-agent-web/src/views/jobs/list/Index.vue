@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/date'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onScopeDispose, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -46,15 +46,22 @@ async function loadJobs(params: Record<string, unknown>) {
   return jobApi.pageJobs(params)
 }
 
+// 首屏加载与打开表单都会请求执行器，只接收最近一次刷新的结果。
+let executorVersion = 0
+onScopeDispose(() => { executorVersion++ })
+
 async function loadExecutors() {
+  const version = ++executorVersion
   loadingExecutors.value = true
   try {
-    executors.value = await jobApi.listExecutors()
-  } catch (e: any) {
+    const services = await jobApi.listExecutors()
+    if (version === executorVersion) executors.value = services
+  } catch (e) {
+    if (version !== executorVersion) return
     // 加载在线执行器列表失败
     showApiError(e, t('ops.jobs.list.loadExecutorsFailed'))
   } finally {
-    loadingExecutors.value = false
+    if (version === executorVersion) loadingExecutors.value = false
   }
 }
 
