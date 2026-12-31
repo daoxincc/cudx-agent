@@ -280,7 +280,12 @@ export const workflowApi = {
   },
   handleTask: (
     id: string,
-    body: { action: 'APPROVE' | 'REJECT'; comment?: string; formData?: Record<string, any> }
+    body: {
+      action: 'APPROVE' | 'REJECT'
+      comment?: string
+      formData?: Record<string, any>
+      baseFormData?: Record<string, any>
+    }
   ) =>
     request<WorkflowTaskActionResult>(`/api/v1/workflow/tasks/${id}/handle`, {
       method: 'POST',

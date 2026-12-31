@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ApiError } from '@/utils/http'
 import { i18n } from '@/locales'
 import InstanceDetailDrawer from '../InstanceDetailDrawer.vue'
 import { workflowApi, type WorkflowInstanceDetail, type WorkflowTask } from '@/api/workflow'
@@ -198,7 +199,7 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
     expect(wrapper.find('.form-renderer').text()).not.toContain('100')
     expect(wrapper.find('.listener-logs').text()).toBe('log-B')
 
-    // 点击同意按钮，提交的 taskId 与表单值均属于 B
+    // 点击同意按钮，提交的 taskId 属于 B；因未修改表单字段，不回传未改动的 amount
     const approveBtn = wrapper.findAll('button').find((b) => b.text().includes('同意'))
     expect(approveBtn).toBeDefined()
     await approveBtn!.trigger('click')
@@ -209,7 +210,8 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
       'task-B',
       expect.objectContaining({
         action: 'APPROVE',
-        formData: expect.objectContaining({ amount: 200 })
+        formData: undefined,
+        baseFormData: undefined
       })
     )
     wrapper.unmount()
@@ -303,6 +305,109 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
     expect(wrapper.find('.cudx-drawer').exists()).toBe(true)
     expect(wrapper.find('.drawer-title').text()).toBe('采购单 B')
     expect(wrapper.findAll('button').find((b) => b.text().includes('同意'))!.attributes('disabled')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('omits unchanged fields, preserves high-precision decimals, and surfaces 409 field conflict (WF-16 & WF-17)', async () => {
+    const task = makeTask('task-hp', 'inst-hp', '高精度审批单')
+    const hpDetail: WorkflowInstanceDetail = {
+      ...makeDetail(task, 0),
+      instance: {
+        ...makeDetail(task, 0).instance,
+        // 原始 JSON 中的高精度小数（JS Number 会将其舍入为 100）
+        formData: '{"amount":99.999999999999999,"remark":"原备注"}'
+      },
+      formSchema: JSON.stringify({
+        version: 2,
+        items: [
+          { field: 'amount', label: '金额', widget: 'NUMBER' },
+          { field: 'remark', label: '备注', widget: 'INPUT' }
+        ]
+      }),
+      fieldPermissions: { amount: 'EDIT', remark: 'EDIT' }
+    }
+
+    vi.mocked(workflowApi.getInstanceDetail).mockResolvedValue(hpDetail)
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockResolvedValue([])
+    vi.mocked(workflowApi.handleTask)
+      .mockResolvedValueOnce({
+        id: 'inst-hp',
+        status: 'WAITING_HUMAN',
+        currentNodeIds: '["approve_1"]',
+        updatedAt: '2026-12-31T08:05:00Z'
+      })
+      .mockResolvedValueOnce({
+        id: 'inst-hp',
+        status: 'WAITING_HUMAN',
+        currentNodeIds: '["approve_1"]',
+        updatedAt: '2026-12-31T08:06:00Z'
+      })
+      .mockRejectedValueOnce(
+        new ApiError(
+          '字段「金额」已被其他审批人修改，请刷新详情核对最新内容后再提交',
+          409,
+          409,
+          'BUSINESS',
+          undefined,
+          undefined,
+          'workflow.form.field_concurrent_conflict'
+        )
+      )
+
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as {
+      open: (id: string, t?: WorkflowTask) => Promise<void>
+      editableFormData: Record<string, unknown>
+    }
+
+    // 1. 打开后高精度金额以精确十进制字符串保留，未被舍入为 100；直接同意不回传 amount
+    await vm.open('inst-hp', task)
+    await flushPromises()
+    expect(wrapper.find('.form-renderer').text()).toContain('99.999999999999999')
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      1,
+      'task-hp',
+      expect.objectContaining({ action: 'APPROVE', formData: undefined, baseFormData: undefined })
+    )
+
+    // 2. 重开后只修改 remark，仅回传 remark 与 baseFormData.remark，不回传未改动的 amount
+    await vm.open('inst-hp', task)
+    await flushPromises()
+    ;(wrapper.findComponent({ ref: 'formRendererRef' }).props('modelValue') as Record<string, unknown>).remark =
+      '仅改备注'
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      2,
+      'task-hp',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: { remark: '仅改备注' },
+        baseFormData: { remark: '原备注' }
+      })
+    )
+
+    // 3. 主动修改高精度金额末位，收到 409 并发冲突后保持抽屉打开并展示刷新提示
+    await vm.open('inst-hp', task)
+    await flushPromises()
+    ;(wrapper.findComponent({ ref: 'formRendererRef' }).props('modelValue') as Record<string, unknown>).amount =
+      '99.999999999999998'
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      3,
+      'task-hp',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: { amount: '99.999999999999998' },
+        baseFormData: { amount: '99.999999999999999' }
+      })
+    )
+    expect(wrapper.find('.cudx-drawer').exists()).toBe(true)
+    expect(wrapper.findAll('button').find((b) => b.text().includes('刷新最新详情'))).toBeDefined()
 
     wrapper.unmount()
   })

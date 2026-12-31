@@ -249,7 +249,8 @@ public class WorkflowTaskActionSupport {
                         task.getNodeId(),
                         currentFormData,
                         req.formData(),
-                        true
+                        true,
+                        req.baseFormData()
                 )
         );
         if (!mergeResult.changes().isEmpty()) {

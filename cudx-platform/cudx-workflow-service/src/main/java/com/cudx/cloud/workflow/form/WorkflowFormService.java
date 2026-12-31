@@ -8,6 +8,7 @@ import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -63,7 +64,10 @@ public class WorkflowFormService {
             return result;
         }
         try {
-            JsonNode root = objectMapper.readTree(formSchemaJson);
+            // 启用高精度浮点解析，防止规则边界（如 max: 99.999999999999999）在解析 JSON 树时提前舍入为 double
+            JsonNode root = objectMapper.reader()
+                    .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readTree(formSchemaJson);
             if (root == null || root.isNull()) {
                 return result;
             }
@@ -158,6 +162,10 @@ public class WorkflowFormService {
         List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
         Map<String, Object> safeInput = submitted != null ? submitted : Map.of();
         if (fields.isEmpty()) {
+            // 明确配置了 V2 空表单（如切版后删除了全部业务字段）时丢弃所有旧字段；未配置表单的纯编排流程仍允许透传自定义参数
+            if (isExplicitEmptyV2Schema(formSchemaJson)) {
+                return new LinkedHashMap<>();
+            }
             return new LinkedHashMap<>(safeInput);
         }
 
@@ -187,8 +195,9 @@ public class WorkflowFormService {
      * @param graph           发布版本的流程 DAG 图
      * @param nodeId          当前审批节点 ID
      * @param currentFormData 实例当前已保存的表单数据
-     * @param submitted       审批人提交的表单数据（可为 null）
+     * @param submitted       审批人提交的表单数据增量（可为 null）
      * @param validateRules   是否执行校验（同意时为 true，驳回时为 false）
+     * @param baseFormData    审批人编辑前看到的对应字段基线原值（可为 null；用于会签并发修改同一字段时检测冲突）
      */
     public record ApprovalFormMergeCommand(
             String formSchemaJson,
@@ -196,8 +205,22 @@ public class WorkflowFormService {
             String nodeId,
             Map<String, Object> currentFormData,
             Map<String, Object> submitted,
-            boolean validateRules
+            boolean validateRules,
+            Map<String, Object> baseFormData
     ) {
+        /**
+         * 兼容历史 6 参数构造器（不携带基线原值）。
+         */
+        public ApprovalFormMergeCommand(
+                String formSchemaJson,
+                WorkflowGraph graph,
+                String nodeId,
+                Map<String, Object> currentFormData,
+                Map<String, Object> submitted,
+                boolean validateRules
+        ) {
+            this(formSchemaJson, graph, nodeId, currentFormData, submitted, validateRules, null);
+        }
     }
 
     /**
@@ -212,6 +235,7 @@ public class WorkflowFormService {
         String nodeId = command.nodeId();
         Map<String, Object> currentFormData = command.currentFormData();
         Map<String, Object> submitted = command.submitted();
+        Map<String, Object> baseFormData = command.baseFormData();
         boolean validateRules = command.validateRules();
         Map<String, Object> merged = currentFormData != null
                 ? new LinkedHashMap<>(currentFormData)
@@ -245,6 +269,14 @@ public class WorkflowFormService {
             }
             if (hasSubmission && submitted.containsKey(def.field())) {
                 Object normalizedVal = normalizeFieldValue(def, effectiveVal);
+                if (baseFormData != null && baseFormData.containsKey(def.field())) {
+                    Object baseVal = normalizeFieldValue(def, baseFormData.get(def.field()));
+                    // 若该字段已被其他审批人修改为与当前基线和当前提交值均不同的新值，拒绝覆盖并抛出 409 冲突
+                    if (!isEquivalent(oldVal, baseVal) && !isEquivalent(oldVal, normalizedVal)) {
+                        // 字段「{0}」已被其他审批人修改，请刷新详情核对最新内容后再提交
+                        throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_CONCURRENT_CONFLICT, def.label());
+                    }
+                }
                 if (!isEquivalent(oldVal, normalizedVal)) {
                     merged.put(def.field(), normalizedVal);
                     changes.add(new FormFieldChange(def.field(), def.label(), oldVal, normalizedVal));
@@ -252,6 +284,24 @@ public class WorkflowFormService {
             }
         }
         return new FormMergeResult(merged, changes);
+    }
+
+    /**
+     * 判断表单 Schema JSON 是否为明确声明了 V2 结构（包含 {@code items} 数组）但无任何业务字段的空表单。
+     *
+     * @param formSchemaJson 表单 Schema JSON
+     * @return 为明确空 V2 表单返回 {@code true}
+     */
+    private boolean isExplicitEmptyV2Schema(String formSchemaJson) {
+        if (formSchemaJson == null || formSchemaJson.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(formSchemaJson);
+            return root != null && root.isObject() && root.has("items") && root.get("items").isArray();
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     /**

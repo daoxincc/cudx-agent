@@ -70,7 +70,10 @@ export default {
     listenerRetrySuccess: '监听重试成功（耗时 {ms}ms）',
     listenerRetryFailed: '监听重试仍失败：{error}',
     unknownError: '未知错误',
-    retryListenerFailed: '重试监听失败'
+    retryListenerFailed: '重试监听失败',
+    fieldConflictTitle: '表单字段存在并发修改冲突',
+    fieldConflictDesc: '您修改的字段已被其他审批人更新，请刷新最新详情核对后再提交。',
+    refreshLatestDetail: '刷新最新详情'
   },
   timeline: {
     runningElapsed: '执行中 · 已耗时 {duration}',

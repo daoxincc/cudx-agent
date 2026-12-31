@@ -70,7 +70,10 @@ export default {
     listenerRetrySuccess: 'Listener retried successfully ({ms}ms)',
     listenerRetryFailed: 'Listener retry failed: {error}',
     unknownError: 'Unknown error',
-    retryListenerFailed: 'Failed to retry listener'
+    retryListenerFailed: 'Failed to retry listener',
+    fieldConflictTitle: 'Concurrent form edit conflict',
+    fieldConflictDesc: 'A field you modified was updated by another approver. Please refresh to review the latest values before submitting.',
+    refreshLatestDetail: 'Refresh Latest Details'
   },
   timeline: {
     runningElapsed: 'Running · Elapsed {duration}',

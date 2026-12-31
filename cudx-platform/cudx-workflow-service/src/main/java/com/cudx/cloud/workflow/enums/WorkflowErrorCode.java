@@ -50,6 +50,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     FORM_FIELD_MAX_LENGTH(400, "workflow.form.field_max_length", "「{0}」长度不能超过 {1} 个字符"),
     FORM_FIELD_PATTERN_INVALID(400, "workflow.form.field_pattern_invalid", "「{0}」格式不正确"),
     FORM_FIELD_NUMBER_INVALID(400, "workflow.form.field_number_invalid", "「{0}」必须为有效数字"),
+    FORM_FIELD_CONCURRENT_CONFLICT(409, "workflow.form.field_concurrent_conflict", "字段「{0}」已被其他审批人修改，请刷新详情核对最新内容后再提交"),
     FORM_FIELD_CUSTOM_ERROR(400, "workflow.form.field_custom_error", "{0}"),
 
     // 监听器

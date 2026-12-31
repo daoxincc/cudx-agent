@@ -96,8 +96,9 @@ function mountDialog(pinia = createPinia()) {
             '<div class="cudx-dialog" v-if="modelValue"><slot /><div class="dialog-footer"><slot name="footer" /></div></div>'
         },
         WorkflowFormRenderer: {
+          props: ['modelValue'],
           methods: { validate: () => Promise.resolve(true) },
-          template: '<div class="form-renderer" />'
+          template: '<div class="form-renderer">{{ JSON.stringify(modelValue) }}</div>'
         },
         'el-form': { template: '<form><slot /></form>' },
         'el-row': { template: '<div><slot /></div>' },
@@ -566,6 +567,154 @@ describe('StartDialog (WF-06, WF-08, WF-11, WF-12 & WF-13)', () => {
     await flushPromises()
     expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].expectedVersion).toBe(2)
     expect(wrapper.emitted('started')?.length).toBe(1)
+
+    wrapper.unmount()
+  })
+
+  it('preserves business field draft across failed version refresh retry (WF-19)', async () => {
+    vi.mocked(workflowApi.getStartMeta)
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 1,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [{ field: 'reason', label: '事由', widget: 'INPUT' }]
+        }),
+        fieldPermissions: {}
+      })
+      .mockRejectedValueOnce(new Error('temporary meta load error'))
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 2,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [
+            { field: 'reason', label: '事由', widget: 'INPUT' },
+            { field: 'extra', label: '补充说明', widget: 'INPUT' }
+          ]
+        }),
+        fieldPermissions: {}
+      })
+
+    vi.mocked(workflowApi.startInstance)
+      .mockRejectedValueOnce(
+        new ApiError('version mismatch', 409, 409, 'BUSINESS', undefined, undefined, 'workflow.instance.start_version_mismatch')
+      )
+      .mockResolvedValueOnce({
+        id: 'inst-v2',
+        definitionId: 'def-1',
+        version: 2,
+        flowCode: 'expense',
+        flowName: '费用报销',
+        title: '报销',
+        bizKey: '',
+        starterId: 'user-a',
+        starterName: 'user-a',
+        status: 'RUNNING',
+        currentNodeIds: '[]',
+        formData: '{"reason":"原始事由"}',
+        startedAt: '2026-12-31T08:00:00Z',
+        updatedAt: '2026-12-31T08:00:00Z'
+      })
+
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    // 在 v1 业务字段填入「原始事由」，触发版本冲突
+    ;(wrapper.findComponent({ ref: 'formRendererRef' }).props('modelValue') as Record<string, unknown>).reason =
+      '原始事由'
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    // 点击刷新（首次失败）-> 再点重新加载（成功）
+    await wrapper.findAll('button').find((b) => b.text().includes('刷新至最新版本表单'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('重新加载'))!.trigger('click')
+    await flushPromises()
+
+    // v2 表单中仍保留业务字段「原始事由」并随提交发送
+    expect(wrapper.find('.form-renderer').text()).toContain('原始事由')
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].formData).toEqual({
+      reason: '原始事由',
+      extra: ''
+    })
+
+    wrapper.unmount()
+  })
+
+  it('drops removed or type-incompatible old fields when migrating to empty or modified v2 schema (WF-20)', async () => {
+    vi.mocked(workflowApi.getStartMeta)
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 1,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [
+            { field: 'reason', label: '事由', widget: 'INPUT' },
+            { field: 'legacyField', label: '旧字段', widget: 'INPUT' }
+          ]
+        }),
+        fieldPermissions: {}
+      })
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 2,
+        formSchema: JSON.stringify({ version: 2, items: [] }),
+        fieldPermissions: {}
+      })
+
+    vi.mocked(workflowApi.startInstance)
+      .mockRejectedValueOnce(
+        new ApiError('version mismatch', 409, 409, 'BUSINESS', undefined, undefined, 'workflow.instance.start_version_mismatch')
+      )
+      .mockResolvedValueOnce({
+        id: 'inst-empty-v2',
+        definitionId: 'def-1',
+        version: 2,
+        flowCode: 'expense',
+        flowName: '费用报销',
+        title: '空表单申请',
+        bizKey: '',
+        starterId: 'user-a',
+        starterName: 'user-a',
+        status: 'RUNNING',
+        currentNodeIds: '[]',
+        formData: '{}',
+        startedAt: '2026-12-31T08:00:00Z',
+        updatedAt: '2026-12-31T08:00:00Z'
+      })
+
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    const model = wrapper.findComponent({ ref: 'formRendererRef' }).props('modelValue') as Record<string, unknown>
+    model.reason = '旧事由'
+    model.legacyField = '旧值'
+
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('刷新至最新版本表单'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    // 切换到空表单 v2 后，提交的 formData 必须为空对象，不得残留旧字段
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].formData).toEqual({})
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].expectedVersion).toBe(2)
 
     wrapper.unmount()
   })

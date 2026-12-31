@@ -345,31 +345,269 @@ export function flattenFormFields(schema: FormSchemaV2): FormFieldItem[] {
 }
 
 /**
+ * 将十进制数字字面量规范化为去除多余尾零与前导零的纯十进制字符串（仅用于无损性对比）。
+ */
+function normalizeDecimalLiteral(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return null
+  }
+  const negative = trimmed.startsWith('-')
+  const body = negative ? trimmed.slice(1) : trimmed
+  const [rawInt, rawFrac = ''] = body.split('.')
+  const intPart = rawInt.replace(/^0+(?=\d)/, '')
+  const fracPart = rawFrac.replace(/0+$/, '')
+  if (intPart === '0' && fracPart === '') {
+    return '0'
+  }
+  return `${negative ? '-' : ''}${intPart}${fracPart ? `.${fracPart}` : ''}`
+}
+
+/**
+ * 判断 JSON 数字字面量转成 JavaScript Number 后是否会发生精度丢失。
+ */
+function wouldLoseJsNumberPrecision(rawLiteral: string): boolean {
+  const num = Number(rawLiteral)
+  if (!Number.isFinite(num)) {
+    return true
+  }
+  const normalizedRaw = normalizeDecimalLiteral(rawLiteral)
+  if (normalizedRaw !== null) {
+    if (!normalizedRaw.includes('.') && !Number.isSafeInteger(num)) {
+      return true
+    }
+    const normalizedJs = normalizeDecimalLiteral(String(num))
+    return normalizedJs === null || normalizedRaw !== normalizedJs
+  }
+  return false
+}
+
+/**
+ * 解析表单 JSON 对象字符串：对超出 JS Number 精确表示的高精度十进制数字自动保留为字符串，
+ * 避免审批详情初始化时被原生 JSON.parse 静默舍入。
+ */
+export function parseFormDataPreservingDecimals(rawJson?: string | null): Record<string, unknown> {
+  if (!rawJson || !rawJson.trim()) {
+    return {}
+  }
+  let out = ''
+  let i = 0
+  const len = rawJson.length
+  while (i < len) {
+    const ch = rawJson[i]
+    if (ch === '"') {
+      // 跳过 JSON 字符串字面量（正确处理转义引号）
+      const start = i
+      i += 1
+      while (i < len) {
+        if (rawJson[i] === '\\') {
+          i += 2
+        } else if (rawJson[i] === '"') {
+          i += 1
+          break
+        } else {
+          i += 1
+        }
+      }
+      out += rawJson.slice(start, i)
+      continue
+    }
+    if (ch === '-' || (ch >= '0' && ch <= '9')) {
+      const start = i
+      i += 1
+      while (i < len && /[0-9.eE+-]/.test(rawJson[i])) {
+        i += 1
+      }
+      const token = rawJson.slice(start, i)
+      if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(token) && wouldLoseJsNumberPrecision(token)) {
+        out += `"${token}"`
+      } else {
+        out += token
+      }
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  const parsed = JSON.parse(out)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {}
+}
+
+/**
+ * 深拷贝单个表单字段值（兼容数组与纯对象）。
+ */
+export function cloneFormValue<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneFormValue(item)) as T
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = cloneFormValue(v)
+    }
+    return out as T
+  }
+  return value
+}
+
+/**
+ * 判断候选值是否与目标表单字段控件类型兼容。
+ */
+export function isValueCompatibleWithField(field: FormFieldItem, value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return true
+  }
+  if (field.widget === 'NUMBER') {
+    if (typeof value === 'number') {
+      return Number.isFinite(value)
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim()
+      return trimmed === '' || (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed) && Number.isFinite(Number(trimmed)))
+    }
+    return false
+  }
+  if (field.widget === 'SWITCH') {
+    return typeof value === 'boolean'
+  }
+  if (field.widget === 'CHECKBOX' || field.widget === 'DATERANGE' || field.multiple) {
+    return Array.isArray(value)
+  }
+  if (Array.isArray(value) || typeof value === 'object') {
+    return false
+  }
+  return true
+}
+
+/**
+ * 获取表单字段的默认初始值。
+ */
+function getFieldDefaultValue(field: FormFieldItem): unknown {
+  if (field.defaultValue !== undefined) {
+    return cloneFormValue(field.defaultValue)
+  }
+  if (field.widget === 'NUMBER') {
+    return undefined
+  }
+  if (field.widget === 'SWITCH') {
+    return false
+  }
+  if (field.widget === 'CHECKBOX' || field.widget === 'DATERANGE' || field.multiple) {
+    return []
+  }
+  return ''
+}
+
+/**
  * 根据 Schema 和已有值初始化表单数据对象。
  */
 export function buildInitialFormData(
   schema: FormSchemaV2,
   existing?: Record<string, any>
 ): Record<string, any> {
-  const data: Record<string, any> = existing ? { ...existing } : {}
+  const data: Record<string, any> = existing ? cloneFormValue(existing) : {}
   const fields = flattenFormFields(schema)
   for (const f of fields) {
     if (data[f.field] !== undefined) {
       continue
     }
-    if (f.defaultValue !== undefined) {
-      data[f.field] = Array.isArray(f.defaultValue) ? [...f.defaultValue] : f.defaultValue
-    } else if (f.widget === 'NUMBER') {
-      data[f.field] = undefined
-    } else if (f.widget === 'SWITCH') {
-      data[f.field] = false
-    } else if (f.widget === 'CHECKBOX' || f.widget === 'DATERANGE' || f.multiple) {
-      data[f.field] = []
-    } else {
-      data[f.field] = ''
-    }
+    data[f.field] = getFieldDefaultValue(f)
   }
   return data
+}
+
+/**
+ * 流程版本刷新/表单迁移专用初始化：仅保留新版 Schema 中存在、当前节点可写且类型兼容的字段，
+ * 丢弃已删除、不可写或类型不兼容的旧字段；若新版为空表单则返回空对象。
+ */
+export function migrateFormDataForSchema(
+  schema: FormSchemaV2,
+  existing?: Record<string, unknown>,
+  permissions?: Record<string, FieldPermission>,
+  defaultPerm: FieldPermission = 'EDIT'
+): Record<string, unknown> {
+  const fields = flattenFormFields(schema)
+  if (fields.length === 0) {
+    return {}
+  }
+  const result: Record<string, unknown> = {}
+  for (const f of fields) {
+    const perm = getEffectivePermission(f.field, permissions, defaultPerm, false)
+    const writable = perm === 'EDIT' || perm === 'REQUIRED'
+    if (
+      writable &&
+      existing &&
+      Object.prototype.hasOwnProperty.call(existing, f.field) &&
+      existing[f.field] !== undefined &&
+      isValueCompatibleWithField(f, existing[f.field])
+    ) {
+      result[f.field] = cloneFormValue(existing[f.field])
+    } else {
+      result[f.field] = getFieldDefaultValue(f)
+    }
+  }
+  return result
+}
+
+/**
+ * 语义对比两个表单字段值是否相等（区分主动清空，兼容数组与嵌套对象）。
+ */
+export function isFormFieldValueEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true
+  }
+  if ((a === undefined || a === null || a === '') && (b === undefined || b === null || b === '')) {
+    return true
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false
+    return a.every((item, idx) => isFormFieldValueEqual(item, b[idx]))
+  }
+  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
+    const keysA = Object.keys(a as Record<string, unknown>)
+    const keysB = Object.keys(b as Record<string, unknown>)
+    if (keysA.length !== keysB.length) return false
+    return keysA.every((k) =>
+      isFormFieldValueEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+    )
+  }
+  return false
+}
+
+/**
+ * 计算审批节点实际发生改动的表单增量（仅包含可写且值相对初始快照变化的字段）及对应基线原值。
+ * 未编辑的字段不回传，防止会签并发覆盖他人修改或回传被舍入的高精度数字。
+ */
+export function computeApprovalFormDiff(
+  schema: FormSchemaV2,
+  permissions: Record<string, FieldPermission> | undefined,
+  initialData: Record<string, unknown>,
+  currentData: Record<string, unknown>,
+  defaultPerm: FieldPermission = 'READONLY'
+): { formData?: Record<string, unknown>; baseFormData?: Record<string, unknown> } {
+  const fields = flattenFormFields(schema)
+  const formData: Record<string, unknown> = {}
+  const baseFormData: Record<string, unknown> = {}
+  let changed = false
+
+  for (const f of fields) {
+    const perm = getEffectivePermission(f.field, permissions, defaultPerm, false)
+    if (perm !== 'EDIT' && perm !== 'REQUIRED') {
+      continue
+    }
+    const initialVal = initialData[f.field]
+    const currentVal = currentData[f.field]
+    if (!isFormFieldValueEqual(initialVal, currentVal)) {
+      changed = true
+      // 保留主动清空语义（例如将数字清空为 null 或文本清空为 ''）
+      formData[f.field] = currentVal === undefined ? null : cloneFormValue(currentVal)
+      baseFormData[f.field] = initialVal === undefined ? null : cloneFormValue(initialVal)
+    }
+  }
+
+  return changed ? { formData, baseFormData } : {}
 }
 
 /**

@@ -13,7 +13,9 @@ import { ApiError, showApiError } from '@/utils/http'
 import { isUserCancelError } from '@/utils/errorLog'
 import {
   buildInitialFormData,
+  cloneFormValue,
   createEmptyFormSchema,
+  migrateFormDataForSchema,
   parseFormSchema,
   type FormSchemaV2
 } from '@/utils/workflowForm'
@@ -51,6 +53,8 @@ const title = ref('')
 const bizKey = ref('')
 const pendingRequest = ref<{ requestId: string; snapshotKey: string; createdAt: number } | null>(null)
 const lastSubmitOutcomeUnknown = ref(false)
+/** 版本刷新迁移草稿：保留至成功迁移到新版本或关闭/切换流程时才清理，避免刷新失败重试后丢草稿 */
+const pendingMigrationDraft = ref<Record<string, unknown> | null>(null)
 const formData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 
@@ -104,6 +108,7 @@ watch(visible, (isOpen) => {
     loadedDefinitionId.value = null
     loadedVersion.value = null
     versionConflictNotice.value = ''
+    pendingMigrationDraft.value = null
   }
 })
 
@@ -197,9 +202,13 @@ async function loadStartMeta(def: WorkflowDefinition, preservedFormData?: Record
     }
     formSchema.value = parseFormSchema(meta.formSchema)
     fieldPermissions.value = meta.fieldPermissions || {}
-    Object.assign(formData, buildInitialFormData(formSchema.value, preservedFormData))
+    const migrated = preservedFormData
+      ? migrateFormDataForSchema(formSchema.value, preservedFormData, fieldPermissions.value, 'EDIT')
+      : buildInitialFormData(formSchema.value)
+    Object.assign(formData, migrated)
     loadedDefinitionId.value = def.id
     loadedVersion.value = meta.version
+    pendingMigrationDraft.value = null
   } catch (err: unknown) {
     if (currentSeq !== activeMetaSeq.value || !visible.value || activeDef.value?.id !== def.id) {
       return
@@ -222,21 +231,24 @@ async function open(def: WorkflowDefinition) {
   pendingRequest.value = null
   lastSubmitOutcomeUnknown.value = false
   versionConflictNotice.value = ''
+  pendingMigrationDraft.value = null
   visible.value = true
   await loadStartMeta(def)
 }
 
 async function handleRetryLoad() {
   if (!activeDef.value) return
-  await loadStartMeta(activeDef.value)
+  await loadStartMeta(activeDef.value, pendingMigrationDraft.value ?? undefined)
 }
 
 async function handleRefreshLatestVersion() {
   if (!activeDef.value) return
-  const preserved = { ...formData }
+  if (!pendingMigrationDraft.value) {
+    pendingMigrationDraft.value = cloneFormValue({ ...formData })
+  }
   pendingRequest.value = null
   lastSubmitOutcomeUnknown.value = false
-  await loadStartMeta(activeDef.value, preserved)
+  await loadStartMeta(activeDef.value, pendingMigrationDraft.value)
   if (!loadError.value && loadedVersion.value != null) {
     // 已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交
     ElMessage.info(t('workflow.start.versionRefreshedTip', { version: loadedVersion.value }))
@@ -296,7 +308,13 @@ async function handleSubmit() {
   }
   const normalizedTitle = title.value.trim()
   const normalizedBizKey = bizKey.value.trim()
-  const formDataSnapshot = { ...formData }
+  // 仅提交当前生效 Schema 中存在且可写的字段，避免空表单或切版后残留旧字段
+  const formDataSnapshot = migrateFormDataForSchema(
+    formSchema.value,
+    { ...formData },
+    fieldPermissions.value,
+    'EDIT'
+  )
   const currentSnapshotKey = buildNormalizedSubmitSnapshot(
     submitDefId,
     normalizedTitle,

@@ -10,14 +10,17 @@ import {
   type WorkflowListenerLog,
   type WorkflowTask
 } from '@/api/workflow'
-import { showApiError } from '@/utils/http'
+import { ApiError, showApiError } from '@/utils/http'
 import { logWarn } from '@/utils/errorLog'
 import { formatDateTime } from '@/utils/date'
 import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
 import {
   buildInitialFormData,
+  cloneFormValue,
+  computeApprovalFormDiff,
   createEmptyFormSchema,
   flattenFormFields,
+  parseFormDataPreservingDecimals,
   parseFormSchema,
   type FormSchemaV2
 } from '@/utils/workflowForm'
@@ -47,9 +50,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+const FIELD_CONFLICT_CODE = 'workflow.form.field_concurrent_conflict'
+
 const visible = shallowRef(false)
 const loading = shallowRef(false)
 const loadError = shallowRef('')
+const fieldConflictNotice = shallowRef('')
 const detail = ref<WorkflowInstanceDetail | null>(null)
 const activeInstanceId = shallowRef('')
 const activeTask = ref<WorkflowTask | null>(null)
@@ -57,6 +63,8 @@ const comment = shallowRef('')
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const editableFormData = reactive<Record<string, unknown>>({})
+/** 加载详情时的初始表单快照：用于计算审批增量 diff，确保未编辑字段不回传 */
+const initialEditableSnapshot = ref<Record<string, unknown>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 const actionDialogRef = ref<InstanceType<typeof TaskAdvancedActionDialog> | null>(null)
 const listenerLogs = ref<WorkflowListenerLog[]>([])
@@ -186,7 +194,7 @@ const hasEditableFields = computed(() => {
 
 const parsedRawFormData = computed<Record<string, unknown>>(() => {
   try {
-    return JSON.parse(detail.value?.instance?.formData || '{}')
+    return parseFormDataPreservingDecimals(detail.value?.instance?.formData || '{}')
   } catch (err: unknown) {
     logWarn('InstanceDetailDrawer', '解析流程实例表单数据 JSON 失败，已降级为空对象', err)
     return {}
@@ -230,10 +238,12 @@ function handleReconciledListenerLog(updated: WorkflowListenerLog) {
 
 function resetDetailState() {
   loadError.value = ''
+  fieldConflictNotice.value = ''
   detail.value = null
   listenerLogs.value = []
   fieldPermissions.value = {}
   formSchema.value = createEmptyFormSchema()
+  initialEditableSnapshot.value = {}
   for (const key of Object.keys(editableFormData)) {
     delete editableFormData[key]
   }
@@ -271,12 +281,14 @@ async function loadDetail(instanceId: string, task?: WorkflowTask) {
     fieldPermissions.value = res.fieldPermissions || {}
     let rawData: Record<string, unknown> = {}
     try {
-      rawData = JSON.parse(res.instance.formData || '{}')
+      rawData = parseFormDataPreservingDecimals(res.instance.formData || '{}')
     } catch (err: unknown) {
       logWarn('InstanceDetailDrawer', '初始化可编辑表单数据 JSON 解析失败，已降级为空对象', err)
       rawData = {}
     }
-    Object.assign(editableFormData, buildInitialFormData(formSchema.value, rawData))
+    const initialized = buildInitialFormData(formSchema.value, rawData)
+    Object.assign(editableFormData, initialized)
+    initialEditableSnapshot.value = cloneFormValue(initialized)
   } catch (err: unknown) {
     if (currentSeq !== activeRequestSeq.value || !visible.value) {
       return
@@ -333,7 +345,6 @@ async function handleApprove() {
   const submitInstanceId = detail.value.instance.id
   const submitIsStartNode = isStartNodeTask.value
   const submitComment = comment.value.trim()
-  const submitFormData = hasEditableFields.value ? { ...editableFormData } : undefined
   if (hasEditableFields.value) {
     const valid = await formRendererRef.value?.validate()
     if (valid === false) {
@@ -352,12 +363,23 @@ async function handleApprove() {
       return
     }
   }
+  const formDiff = hasEditableFields.value
+    ? computeApprovalFormDiff(
+        formSchema.value,
+        fieldPermissions.value,
+        initialEditableSnapshot.value,
+        editableFormData,
+        'READONLY'
+      )
+    : {}
+  fieldConflictNotice.value = ''
   addSubmittingSeq(submitSeq)
   try {
     await workflowApi.handleTask(submitTaskId, {
       action: 'APPROVE',
       comment: submitComment,
-      formData: submitFormData
+      formData: formDiff.formData,
+      baseFormData: formDiff.baseFormData
     })
     // 已修改并重新提交流程 / 已同意并推进流程
     ElMessage.success(
@@ -373,6 +395,16 @@ async function handleApprove() {
     }
     emit('handled')
   } catch (err: unknown) {
+    if (
+      err instanceof ApiError &&
+      err.messageCode === FIELD_CONFLICT_CODE &&
+      submitSeq === activeRequestSeq.value &&
+      visible.value &&
+      activeTask.value?.id === submitTaskId
+    ) {
+      // 您修改的字段已被其他审批人更新，请刷新最新详情核对后再提交。
+      fieldConflictNotice.value = err.message || t('workflow.tasks.detail.fieldConflictDesc')
+    }
     // 重新提交失败 / 审批提交失败
     showApiError(
       err,
@@ -421,6 +453,23 @@ defineExpose({ open })
         </div>
       </div>
       <template v-else-if="detail">
+        <div v-if="fieldConflictNotice" class="detail-load-error">
+          <!-- 表单字段存在并发修改冲突 -->
+          <el-alert
+            :title="t('workflow.tasks.detail.fieldConflictTitle')"
+            :description="fieldConflictNotice"
+            type="warning"
+            :closable="false"
+            show-icon
+          />
+          <div class="detail-load-error__actions">
+            <el-button type="primary" plain size="small" :loading="loading" @click="handleRetryLoad">
+              <!-- 刷新最新详情 -->
+              {{ t('workflow.tasks.detail.refreshLatestDetail') }}
+            </el-button>
+          </div>
+        </div>
+
         <el-descriptions :column="2" border size="small">
           <!-- 流程名称 -->
           <el-descriptions-item :label="t('workflow.tasks.detail.flowName')">

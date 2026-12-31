@@ -298,6 +298,71 @@ class WorkflowFormServiceTest {
         assertEquals(0, new BigDecimal("99.999999999999998").compareTo((BigDecimal) afterReloadMerge.mergedFormData().get("amount")));
     }
 
+    @Test
+    void shouldDetectConcurrentFieldConflictPreserveHighPrecisionRulesAndFilterExplicitEmptyV2Form() {
+        // WF-18：表单规则中的 JSON 数字小数上限（99.999999999999999）不得在解析 Schema 树时被舍入为 100.0
+        String precisionRuleSchema = """
+                {
+                  "version": 2,
+                  "items": [
+                    { "field": "amount", "label": "金额", "widget": "NUMBER", "rules": { "min": "0.000000000000001", "max": 99.999999999999999 } },
+                    { "field": "remark", "label": "备注", "widget": "INPUT" }
+                  ]
+                }
+                """;
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode(
+                                "approve_1", "APPROVAL", "会签审批", Map.of(),
+                                Map.of("fieldPermissions", Map.of("amount", "EDIT", "remark", "EDIT"))
+                        )
+                ),
+                List.of()
+        );
+        // 等于规则上限通过，超过最小单位（100）必须被拒绝
+        Map<String, Object> exactBoundary = service.filterAndValidateForStart(
+                precisionRuleSchema, graph, Map.of("amount", "99.999999999999999"));
+        assertEquals(0, new BigDecimal("99.999999999999999").compareTo((BigDecimal) exactBoundary.get("amount")));
+        BusinessException overRuleMax = assertThrows(BusinessException.class,
+                () -> service.filterAndValidateForStart(precisionRuleSchema, graph, Map.of("amount", "100")));
+        assertEquals("workflow.form.field_max_value", overRuleMax.getMessageCode());
+
+        // WF-16：会签并发场景（A 已将金额从 80 改为 90）
+        Map<String, Object> latestAfterA = Map.of("amount", new BigDecimal("90"), "remark", "初始备注");
+        // 1. B 未修改任何字段直接同意 -> 保留 90，无变更
+        WorkflowFormService.FormMergeResult bNoEdit = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        precisionRuleSchema, graph, "approve_1", latestAfterA, null, true, null));
+        assertEquals(0, new BigDecimal("90").compareTo((BigDecimal) bNoEdit.mergedFormData().get("amount")));
+        assertTrue(bNoEdit.changes().isEmpty());
+
+        // 2. B 只修改备注 -> 保留 A 的 90，仅记录备注变更
+        WorkflowFormService.FormMergeResult bEditRemark = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        precisionRuleSchema, graph, "approve_1", latestAfterA,
+                        Map.of("remark", "B补充说明"), true, Map.of("remark", "初始备注")));
+        assertEquals(0, new BigDecimal("90").compareTo((BigDecimal) bEditRemark.mergedFormData().get("amount")));
+        assertEquals("B补充说明", bEditRemark.mergedFormData().get("remark"));
+        assertEquals(1, bEditRemark.changes().size());
+
+        // 3. B 也修改金额为 85，但基线仍是旧值 80 -> 抛出 409 字段并发冲突，绝不覆盖 A 的 90
+        BusinessException conflictEx = assertThrows(BusinessException.class, () -> service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        precisionRuleSchema, graph, "approve_1", latestAfterA,
+                        Map.of("amount", new BigDecimal("85")), true, Map.of("amount", new BigDecimal("80")))));
+        assertEquals(409, conflictEx.getCode());
+        assertEquals("workflow.form.field_concurrent_conflict", conflictEx.getMessageCode());
+
+        // WF-20：显式 V2 空表单应丢弃残留旧字段；未配置表单的 "[]" 仍保留自定义参数透传
+        Map<String, Object> emptyV2Filtered = service.filterAndValidateForStart(
+                "{\"version\":2,\"items\":[]}", graph, Map.of("reason", "旧版事由"));
+        assertTrue(emptyV2Filtered.isEmpty());
+        Map<String, Object> unconfiguredPassThrough = service.filterAndValidateForStart(
+                "[]", graph, Map.of("customParam", "v1"));
+        assertEquals("v1", unconfiguredPassThrough.get("customParam"));
+    }
+
     private WorkflowGraph sampleGraph() {
         WorkflowGraph.WorkflowNode start = new WorkflowGraph.WorkflowNode(
                 "start_1", "START", "开始", Map.of(),
