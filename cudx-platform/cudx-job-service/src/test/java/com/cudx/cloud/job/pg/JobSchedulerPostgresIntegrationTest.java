@@ -328,10 +328,17 @@ class JobSchedulerPostgresIntegrationTest {
         log.setJobId(jobId);
         log.setJobCode("callback");
         log.setJobName("回调测试");
+        log.setScheduleVersion(0);
         log.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
         log.setTriggerMsg("投递结果待确认");
         log.setCreatedAt(OffsetDateTime.now());
         logMapper.insert(log);
+        // 模拟首次投递后、失败回调抵达前修改任务并开启重试。
+        jobInfoMapper.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, jobId)
+                .set(JobInfoEntity::getScheduleVersion, 1)
+                .set(JobInfoEntity::getRetryCount, 2));
+        assertEquals(0, logMapper.selectById(log.getId()).getScheduleVersion());
         JobCallbackRequest failure = new JobCallbackRequest(log.getId(), JobHandleStatus.FAILED,
                 "失败", null, OffsetDateTime.now(), 100L);
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {

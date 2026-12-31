@@ -2492,6 +2492,7 @@ CREATE TABLE IF NOT EXISTS job_center.job_log (
     shard_index       INTEGER      NOT NULL DEFAULT 0,
     shard_total       INTEGER      NOT NULL DEFAULT 1,
     retry_attempt     INTEGER      NOT NULL DEFAULT 0,
+    schedule_version  INTEGER,
     trigger_time      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     trigger_status    VARCHAR(20)  NOT NULL DEFAULT 'PENDING',       -- PENDING / SUCCESS / FAILED
     trigger_msg       TEXT,
@@ -2502,6 +2503,8 @@ CREATE TABLE IF NOT EXISTS job_center.job_log (
     handle_msg        TEXT,
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE job_center.job_log ADD COLUMN IF NOT EXISTS schedule_version INTEGER;
 
 CREATE INDEX IF NOT EXISTS idx_job_log_job_time
     ON job_center.job_log (job_id, trigger_time DESC);
@@ -2524,6 +2527,7 @@ COMMENT ON COLUMN job_center.job_log.job_param IS '本次执行参数快照';
 COMMENT ON COLUMN job_center.job_log.shard_index IS '分片广播当前分片索引';
 COMMENT ON COLUMN job_center.job_log.shard_total IS '分片广播总分片数';
 COMMENT ON COLUMN job_center.job_log.retry_attempt IS '当前第几次重试（0 表示首次）';
+COMMENT ON COLUMN job_center.job_log.schedule_version IS '派发时的调度配置与启停版本号，历史日志为空时不自动重试';
 COMMENT ON COLUMN job_center.job_log.trigger_time IS '调度触发时间';
 COMMENT ON COLUMN job_center.job_log.trigger_status IS '调度投递状态（PENDING / SUCCESS / FAILED）';
 COMMENT ON COLUMN job_center.job_log.trigger_msg IS '调度投递结果说明';

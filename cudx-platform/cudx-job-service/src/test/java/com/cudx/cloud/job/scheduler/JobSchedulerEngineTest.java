@@ -209,6 +209,7 @@ class JobSchedulerEngineTest {
             assertEquals(1, retry.getShardIndex());
             assertEquals(3, retry.getShardTotal());
             assertEquals(2, retry.getRetryAttempt());
+            assertEquals(job.getScheduleVersion(), retry.getScheduleVersion());
             assertEquals("原始参数", retry.getJobParam());
             org.junit.jupiter.api.Assertions.assertNull(engine.claimRetryInTx(job, previous, 2));
             org.junit.jupiter.api.Assertions.assertNull(engine.claimRetryInTx(job, previous, 2));

@@ -159,9 +159,11 @@ class JobDispatcherTest {
         });
 
         JobInfoEntity okJob = httpJob("http://127.0.0.1:" + serverPort + "/hook/ok");
+        okJob.setScheduleVersion(3);
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(okJob, JobTriggerType.MANUAL, "{\"x\":1}", null, 0)));
         ArgumentCaptor<JobLogEntity> okCaptor = ArgumentCaptor.forClass(JobLogEntity.class);
         verify(jobLogMapper).insert(okCaptor.capture());
+        assertEquals(3, okCaptor.getValue().getScheduleVersion());
         ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(jobLogMapper).update(updates.capture());
         assertTrue(updates.getValue().getSqlSegment().contains("handle_status"));

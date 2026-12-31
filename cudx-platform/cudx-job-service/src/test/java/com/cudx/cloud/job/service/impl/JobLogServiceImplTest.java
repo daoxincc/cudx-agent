@@ -147,6 +147,8 @@ class JobLogServiceImplTest {
         JobInfoEntity job = new JobInfoEntity();
         job.setId(jobId);
         job.setRetryCount(3);
+        job.setScheduleVersion(1);
+        logEntity.setScheduleVersion(1);
 
         when(jobLogMapper.selectById(logId)).thenReturn(logEntity);
         when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);

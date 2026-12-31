@@ -63,6 +63,9 @@ public class JobLogEntity {
     /** 当前重试次数序号（0 表示首次执行） */
     private Integer retryAttempt;
 
+    /** 派发时的调度版本，历史日志为空时禁止跨版本自动重试。 */
+    private Integer scheduleVersion;
+
     /** 调度触发时间 */
     private OffsetDateTime triggerTime;
 

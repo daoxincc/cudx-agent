@@ -568,6 +568,7 @@ public class JobSchedulerEngine {
         logEntity.setShardIndex(previous == null ? 0 : previous.getShardIndex());
         logEntity.setShardTotal(previous == null ? 1 : previous.getShardTotal());
         logEntity.setRetryAttempt(attempt);
+        logEntity.setScheduleVersion(latest.getScheduleVersion());
         logEntity.setTriggerTime(now);
         logEntity.setTriggerStatus(JobTriggerStatus.DISPATCHING.name());
         logEntity.setHandleStatus(JobHandleStatus.WAITING.name());

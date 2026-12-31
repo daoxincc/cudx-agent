@@ -183,7 +183,9 @@ public class JobLogServiceImpl implements JobLogService {
             }
             int maxRetry = job.getRetryCount() != null ? job.getRetryCount() : 0;
             int currentAttempt = logEntity.getRetryAttempt() != null ? logEntity.getRetryAttempt() : 0;
-            if (currentAttempt < maxRetry) {
+            // 仅允许原版本的执行失败触发重试。旧日志没有快照时保留失败告警。
+            if (currentAttempt < maxRetry && logEntity.getScheduleVersion() != null
+                    && logEntity.getScheduleVersion().equals(job.getScheduleVersion())) {
                 long delaySec = Math.min(60L, 5L * (currentAttempt + 1));
                 JobTransactionActions.afterCommit(() ->
                         schedulerEngine.scheduleRetry(job, delaySec, currentAttempt + 1, logEntity));

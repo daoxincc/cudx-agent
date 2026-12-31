@@ -608,6 +608,7 @@ public class JobDispatcher {
         entity.setShardIndex(shard.shardIndex());
         entity.setShardTotal(shard.shardTotal());
         entity.setRetryAttempt(cmd.retryAttempt());
+        entity.setScheduleVersion(job.getScheduleVersion());
         entity.setTriggerTime(OffsetDateTime.now());
         entity.setTriggerStatus(JobTriggerStatus.PENDING.name());
         entity.setHandleStatus(JobHandleStatus.WAITING.name());
