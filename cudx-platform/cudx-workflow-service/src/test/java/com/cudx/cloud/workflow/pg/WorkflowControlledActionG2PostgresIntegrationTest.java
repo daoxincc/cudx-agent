@@ -79,6 +79,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
@@ -108,6 +110,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -471,8 +474,16 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 () -> approvalActions.autoApproveOverdueTask(approver, task.getId(), "未到期"));
 
         // 模拟另一个调度转人工，清除截止时间后旧调用不能再自动办理。
-        assertEquals(1, taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
-                .eq(WfTaskEntity::getId, task.getId()).set(WfTaskEntity::getDueAt, null)));
+        TransactionTemplate handoff = new TransactionTemplate(transactionManager);
+        handoff.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertNotNull(taskMapper.selectById(task.getId()).getDueAt());
+            handoff.executeWithoutResult(other -> assertEquals(1, taskMapper.update(
+                    new LambdaUpdateWrapper<WfTaskEntity>()
+                            .eq(WfTaskEntity::getId, task.getId()).set(WfTaskEntity::getDueAt, null))));
+            instanceMapper.lockInstanceExclusive(instance.getId());
+            assertNull(taskMapper.selectById(task.getId()).getDueAt(), "实例锁后必须重新读取已提交的待办状态");
+        });
         assertThrows(BusinessException.class,
                 () -> approvalActions.autoApproveOverdueTask(approver, task.getId(), "过期扫描结果"));
         assertEquals(WorkflowTaskStatus.PENDING.name(), taskMapper.selectById(task.getId()).getStatus());

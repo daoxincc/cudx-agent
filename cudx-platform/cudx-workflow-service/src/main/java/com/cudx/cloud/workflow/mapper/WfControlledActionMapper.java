@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -20,6 +21,8 @@ public interface WfControlledActionMapper extends BaseMapper<WfControlledActionE
      * @param actionId 受控动作 ID
      * @return 已加锁的动作实体
      */
+    // 加锁必须访问数据库，锁后重读不能命中当前事务加锁前的查询缓存。
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("""
             SELECT id, tenant_id, org_id, instance_id, node_execution_id, run_id,
                    source_agent_app_id, source_agent_app_code, source_agent_node_exec_id,
@@ -41,6 +44,8 @@ public interface WfControlledActionMapper extends BaseMapper<WfControlledActionE
      * @param instanceId 流程实例 ID
      * @return 已加锁的受控动作列表
      */
+    // 加锁必须访问数据库，锁后重读不能命中当前事务加锁前的查询缓存。
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("""
             SELECT id, tenant_id, org_id, instance_id, node_execution_id, run_id,
                    source_agent_app_id, source_agent_app_code, source_agent_node_exec_id,

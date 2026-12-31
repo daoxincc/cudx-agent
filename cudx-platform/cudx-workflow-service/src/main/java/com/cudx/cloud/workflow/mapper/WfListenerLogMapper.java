@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -22,6 +23,8 @@ public interface WfListenerLogMapper extends BaseMapper<WfListenerLogEntity> {
      * @param eventId  监听事件幂等 ID
      * @return 占位返回值
      */
+    // 加锁必须访问数据库，锁后重读不能命中当前事务加锁前的查询缓存。
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("SELECT pg_advisory_xact_lock(hashtext('wf_listener_event:' || #{tenantId} || ':' || #{eventId}))")
     String lockEventExclusive(@Param("tenantId") String tenantId, @Param("eventId") String eventId);
 }

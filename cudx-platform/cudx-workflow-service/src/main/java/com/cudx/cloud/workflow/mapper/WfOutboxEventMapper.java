@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -41,6 +42,14 @@ public interface WfOutboxEventMapper extends BaseMapper<WfOutboxEventEntity> {
      * @param id 事件 ID
      * @return Outbox 事件实体
      */
-    @Select("SELECT * FROM workflow_center.wf_outbox_event WHERE id = #{id} FOR UPDATE")
+    // 加锁必须访问数据库，锁后重读不能命中当前事务加锁前的查询缓存。
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    @Select("""
+            SELECT id, tenant_id, action_id, instance_id, event_type, dedup_key,
+                   payload_json::text AS payload_json, status, retry_count, next_retry_at, last_error, created_at, updated_at
+            FROM workflow_center.wf_outbox_event
+            WHERE id = #{id}
+            FOR UPDATE
+            """)
     WfOutboxEventEntity lockByIdForUpdate(@Param("id") UUID id);
 }

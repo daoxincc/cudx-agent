@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -49,6 +50,8 @@ public interface WfInstanceMapper extends BaseMapper<WfInstanceEntity> {
      * @param instanceId 流程实例主键 ID
      * @return 占位返回值
      */
+    // 加锁必须访问数据库，锁后重读不能命中当前事务加锁前的查询缓存。
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("SELECT pg_advisory_xact_lock(hashtext('wf_inst:' || CAST(#{instanceId} AS text)))")
     String lockInstanceExclusive(@Param("instanceId") UUID instanceId);
 }
