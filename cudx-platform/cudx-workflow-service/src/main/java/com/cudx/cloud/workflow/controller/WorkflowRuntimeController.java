@@ -16,6 +16,7 @@ import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
+import com.cudx.cloud.workflow.dto.WorkflowTaskActionResultVO;
 import com.cudx.cloud.workflow.entity.WfCcRecordEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
@@ -132,8 +133,8 @@ public class WorkflowRuntimeController {
     )
     @RequirePermission("wf:task:handle")
     @PostMapping("/tasks/{id}/handle")
-    public R<WfInstanceEntity> handleTask(@PathVariable UUID id, @RequestBody HandleTaskRequest req) {
-        return R.ok(runtimeService.handleTask(requireUser(), id, req));
+    public R<WorkflowTaskActionResultVO> handleTask(@PathVariable UUID id, @RequestBody HandleTaskRequest req) {
+        return R.ok(WorkflowTaskActionResultVO.from(runtimeService.handleTask(requireUser(), id, req)));
     }
 
     @Operation(summary = "转办人工审批任务")
@@ -155,8 +156,8 @@ public class WorkflowRuntimeController {
     @Operation(summary = "将审批任务退回至指定历史节点")
     @RequirePermission("wf:task:handle")
     @PostMapping("/tasks/{id}/return")
-    public R<WfInstanceEntity> returnTask(@PathVariable UUID id, @RequestBody ReturnTaskRequest req) {
-        return R.ok(runtimeService.returnTask(requireUser(), id, req));
+    public R<WorkflowTaskActionResultVO> returnTask(@PathVariable UUID id, @RequestBody ReturnTaskRequest req) {
+        return R.ok(WorkflowTaskActionResultVO.from(runtimeService.returnTask(requireUser(), id, req)));
     }
 
     @Operation(summary = "分页查询抄送给我的流程记录")

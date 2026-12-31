@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   workflowApi,
   type FieldPermission,
   type WorkflowDefinition
 } from '@/api/workflow'
-import { showApiError } from '@/utils/http'
+import { ApiError, showApiError } from '@/utils/http'
+import { isUserCancelError } from '@/utils/errorLog'
 import {
   buildInitialFormData,
   createEmptyFormSchema,
@@ -32,7 +33,8 @@ const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const title = ref('')
 const bizKey = ref('')
-const pendingRequestId = ref('')
+const pendingRequest = ref<{ requestId: string; snapshotKey: string } | null>(null)
+const lastSubmitOutcomeUnknown = ref(false)
 const formData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 
@@ -43,12 +45,43 @@ function generateRequestId(): string {
   return `wf-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-// 业务单号或表单内容被修改后刷新幂等键，避免复用旧 requestId 触发参数摘要冲突；未修改直接重试则复用同一 requestId 去重
-watch([bizKey, () => formData], () => {
-  if (!loading.value && !submitting.value) {
-    pendingRequestId.value = ''
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeValue(item))
   }
-}, { deep: true })
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {}
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalizeValue((value as Record<string, unknown>)[key])
+    }
+    return sorted
+  }
+  return value
+}
+
+function buildNormalizedSubmitSnapshot(
+  definitionId: string,
+  rawTitle: string,
+  rawBizKey: string,
+  rawFormData: Record<string, unknown>
+): string {
+  return JSON.stringify({
+    definitionId,
+    title: rawTitle.trim(),
+    bizKey: rawBizKey.trim(),
+    formData: canonicalizeValue(rawFormData)
+  })
+}
+
+function isOutcomeUncertainError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    if (err.code === 409 || err.status === 409) {
+      return true
+    }
+    return err.kind === 'NETWORK' || err.kind === 'TIMEOUT' || err.kind === 'SERVER' || err.kind === 'ABORT'
+  }
+  return true
+}
 
 const dialogTitle = computed(() =>
   activeDef.value
@@ -85,7 +118,8 @@ async function open(def: WorkflowDefinition) {
   activeDef.value = def
   title.value = ''
   bizKey.value = ''
-  pendingRequestId.value = ''
+  pendingRequest.value = null
+  lastSubmitOutcomeUnknown.value = false
   visible.value = true
   await loadStartMeta(def)
 }
@@ -103,24 +137,62 @@ async function handleSubmit() {
     ElMessage.warning(t('workflow.start.fixFormErrors'))
     return
   }
-  if (!pendingRequestId.value) {
-    pendingRequestId.value = generateRequestId()
+  const normalizedTitle = title.value.trim()
+  const normalizedBizKey = bizKey.value.trim()
+  const currentSnapshotKey = buildNormalizedSubmitSnapshot(
+    activeDef.value.id,
+    normalizedTitle,
+    normalizedBizKey,
+    formData
+  )
+  let requestId: string
+  if (pendingRequest.value && pendingRequest.value.snapshotKey === currentSnapshotKey) {
+    // 与上次提交的规范化快照完全一致（含仅增减首尾空格），复用原 requestId 实现安全幂等重试
+    requestId = pendingRequest.value.requestId
+  } else {
+    if (pendingRequest.value && lastSubmitOutcomeUnknown.value) {
+      try {
+        await ElMessageBox.confirm(
+          // 上一次提交结果尚未确认，您已修改提交内容。继续提交将使用新的请求号，可能导致重复申请。请先在「我发起的」核对原申请状态，确认仍要继续提交吗？
+          t('workflow.start.confirmNewRequestMessage'),
+          // 确认作为新申请提交
+          t('workflow.start.confirmNewRequestTitle'),
+          {
+            type: 'warning',
+            // 确认新发起
+            confirmButtonText: t('workflow.start.confirmNewRequestButton'),
+            // 取消
+            cancelButtonText: t('common.cancel')
+          }
+        )
+      } catch (confirmErr: unknown) {
+        if (isUserCancelError(confirmErr)) {
+          return
+        }
+        return
+      }
+    }
+    requestId = generateRequestId()
+    pendingRequest.value = { requestId, snapshotKey: currentSnapshotKey }
+    lastSubmitOutcomeUnknown.value = false
   }
   submitting.value = true
   try {
     const instance = await workflowApi.startInstance({
       definitionId: activeDef.value.id,
-      title: title.value.trim() || undefined,
-      bizKey: bizKey.value.trim() || undefined,
-      requestId: pendingRequestId.value,
+      title: normalizedTitle || undefined,
+      bizKey: normalizedBizKey || undefined,
+      requestId,
       formData: { ...formData }
     })
-    pendingRequestId.value = ''
+    pendingRequest.value = null
+    lastSubmitOutcomeUnknown.value = false
     // 流程「{title}」已发起（当前状态：{status}）
     ElMessage.success(t('workflow.start.startedSuccess', { title: instance.title, status: instance.status }))
     visible.value = false
     emit('started')
-  } catch (err: any) {
+  } catch (err: unknown) {
+    lastSubmitOutcomeUnknown.value = isOutcomeUncertainError(err)
     // 发起流程失败
     showApiError(err, t('workflow.start.startFailed'))
   } finally {

@@ -25,11 +25,14 @@ import com.cudx.cloud.workflow.engine.WorkflowGraphValidator;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
+import com.cudx.cloud.workflow.form.WorkflowFormService;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.service.WorkflowDefinitionService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
@@ -73,15 +76,42 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     private final WfDefinitionMapper definitionMapper;
     private final WfDefinitionVersionMapper versionMapper;
     private final WorkflowEngine workflowEngine;
+    private final WorkflowFormService workflowFormService;
 
+    /**
+     * 兼容 3 参构造方法（用于既有单元测试）。
+     *
+     * @param definitionMapper 流程定义数据访问器
+     * @param versionMapper    流程定义版本数据访问器
+     * @param workflowEngine   流程执行引擎
+     */
     public WorkflowDefinitionServiceImpl(
             WfDefinitionMapper definitionMapper,
             WfDefinitionVersionMapper versionMapper,
             WorkflowEngine workflowEngine
     ) {
+        this(definitionMapper, versionMapper, workflowEngine, new WorkflowFormService(new ObjectMapper()));
+    }
+
+    /**
+     * 完整构造方法，注入流程定义/版本数据访问器、流程执行引擎与表单校验服务。
+     *
+     * @param definitionMapper    流程定义数据访问器
+     * @param versionMapper       流程定义版本数据访问器
+     * @param workflowEngine      流程执行引擎
+     * @param workflowFormService 流程表单解析与校验服务
+     */
+    @Autowired
+    public WorkflowDefinitionServiceImpl(
+            WfDefinitionMapper definitionMapper,
+            WfDefinitionVersionMapper versionMapper,
+            WorkflowEngine workflowEngine,
+            WorkflowFormService workflowFormService
+    ) {
         this.definitionMapper = definitionMapper;
         this.versionMapper = versionMapper;
         this.workflowEngine = workflowEngine;
+        this.workflowFormService = workflowFormService;
     }
 
     @Override
@@ -272,7 +302,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     @DataChangeAudit("发布流程新版本")
     public WfDefinitionEntity publish(UserContext user, UUID id) {
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
-        validateGraphForPublish(existing.getDraftGraph());
+        validateGraphForPublish(existing.getDraftGraph(), existing.getDraftForm());
 
         int nextVersion = (existing.getCurrentVersion() != null ? existing.getCurrentVersion() : 0) + 1;
         OffsetDateTime now = OffsetDateTime.now();
@@ -381,13 +411,15 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
     }
 
     /**
-     * 发布版本前的严格图结构校验：委托 {@link WorkflowGraphValidator} 作为唯一真相源。
+     * 发布版本前的严格图结构与表单规则校验：委托 {@link WorkflowGraphValidator} 与 {@link WorkflowFormService} 作为唯一真相源。
      *
-     * @param graphJson 待发布的流程画布 JSON 字符串
+     * @param graphJson  待发布的流程画布 JSON 字符串
+     * @param formSchema 待发布的表单 Schema JSON 字符串
      */
-    private void validateGraphForPublish(String graphJson) {
+    private void validateGraphForPublish(String graphJson, String formSchema) {
         WorkflowGraph graph = validateGraph(graphJson);
         WorkflowGraphValidator.validateForPublish(graph);
+        workflowFormService.validateAutoApproveRequiredFields(graph, formSchema);
     }
 
     /**

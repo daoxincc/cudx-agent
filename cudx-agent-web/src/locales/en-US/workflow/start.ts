@@ -18,5 +18,8 @@ export default {
   startFailed: 'Failed to start workflow',
   loadMetaFailed: 'Failed to load published workflow form',
   loadMetaFailedTip: 'Unable to load the published start form and field permissions. Submission is disabled to prevent submitting an outdated form. Please retry.',
-  retryLoadMeta: 'Retry'
+  retryLoadMeta: 'Retry',
+  confirmNewRequestTitle: 'Confirm New Submission',
+  confirmNewRequestMessage: 'The outcome of your previous submission is still unconfirmed and the request details have changed. Continuing will use a new request ID and may create a duplicate workflow. Please check "Initiated by Me" first. Continue anyway?',
+  confirmNewRequestButton: 'Submit as New'
 } as const

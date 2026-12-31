@@ -1,0 +1,264 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { i18n } from '@/locales'
+import InstanceDetailDrawer from '../InstanceDetailDrawer.vue'
+import { workflowApi, type WorkflowInstanceDetail, type WorkflowTask } from '@/api/workflow'
+
+vi.mock('@/api/workflow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/workflow')>()
+  return {
+    ...actual,
+    workflowApi: {
+      ...actual.workflowApi,
+      getInstanceDetail: vi.fn(),
+      listInstanceListenerLogs: vi.fn(),
+      handleTask: vi.fn()
+    }
+  }
+})
+
+vi.mock('@/utils/http', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/http')>()
+  return {
+    ...actual,
+    showApiError: vi.fn()
+  }
+})
+
+function createDeferred<T>() {
+  let resolve!: (val: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function makeTask(id: string, instanceId: string, title: string): WorkflowTask {
+  return {
+    id,
+    instanceId,
+    nodeExecutionId: `exec-${id}`,
+    flowName: '采购审批',
+    instanceTitle: title,
+    starterName: '张三',
+    nodeId: 'approve_1',
+    nodeName: '部门审批',
+    assigneeId: 'u-approver',
+    assigneeName: '李四',
+    approvalMode: 'ANY',
+    sequenceOrder: 1,
+    status: 'PENDING',
+    comment: '',
+    createdAt: '2026-12-31T08:00:00Z'
+  }
+}
+
+function makeDetail(task: WorkflowTask, amount: number): WorkflowInstanceDetail {
+  return {
+    instance: {
+      id: task.instanceId,
+      definitionId: 'def-1',
+      version: 1,
+      flowCode: 'purchase',
+      flowName: task.flowName,
+      title: task.instanceTitle,
+      bizKey: '',
+      starterId: 'u-starter',
+      starterName: task.starterName,
+      status: 'WAITING_HUMAN',
+      currentNodeIds: '["approve_1"]',
+      formData: JSON.stringify({ amount }),
+      startedAt: '2026-12-31T08:00:00Z',
+      updatedAt: '2026-12-31T08:00:00Z'
+    },
+    graphJson: JSON.stringify({
+      nodes: [
+        { id: 'start', type: 'START', label: '开始', position: { x: 0, y: 0 }, config: {} },
+        { id: 'approve_1', type: 'APPROVAL', label: '部门审批', position: { x: 100, y: 0 }, config: {} }
+      ],
+      edges: [{ id: 'e1', source: 'start', target: 'approve_1' }]
+    }),
+    formSchema: JSON.stringify({
+      version: 2,
+      items: [{ field: 'amount', label: '金额', widget: 'NUMBER' }]
+    }),
+    fieldPermissions: { amount: 'EDIT' },
+    executions: [
+      {
+        id: task.nodeExecutionId,
+        instanceId: task.instanceId,
+        nodeId: 'approve_1',
+        nodeName: '部门审批',
+        nodeType: 'APPROVAL',
+        status: 'WAITING',
+        inputData: '{}',
+        outputData: '{}',
+        tokenUsage: '{}',
+        durationMs: 0,
+        startedAt: '2026-12-31T08:00:00Z'
+      }
+    ],
+    tasks: [task]
+  }
+}
+
+function mountDrawer() {
+  return mount(InstanceDetailDrawer, {
+    props: { showExecutionJson: true },
+    global: {
+      plugins: [i18n],
+      directives: { loading: () => {} },
+      stubs: {
+        CudxDrawer: {
+          props: ['modelValue', 'title'],
+          template:
+            '<div class="cudx-drawer" v-if="modelValue"><div class="drawer-title">{{ title }}</div><slot /><div class="drawer-footer"><slot name="footer" /></div></div>'
+        },
+        AuthPermission: { template: '<div><slot /></div>' },
+        WorkflowFormRenderer: {
+          props: ['modelValue'],
+          methods: { validate: () => Promise.resolve(true) },
+          template: '<div class="form-renderer">{{ JSON.stringify(modelValue) }}</div>'
+        },
+        WorkflowStatusGraph: { template: '<div class="status-graph" />' },
+        InstanceExecutionTimeline: { template: '<div class="timeline" />' },
+        InstanceListenerLogs: {
+          props: ['logs'],
+          template: '<div class="listener-logs">{{ logs.map((l) => l.id).join(",") }}</div>'
+        },
+        TaskAdvancedActionDialog: { template: '<div class="advanced-dialog" />' },
+        'el-descriptions': { template: '<div><slot /></div>' },
+        'el-descriptions-item': { template: '<div><slot /></div>' },
+        'el-tag': { template: '<span><slot /></span>' },
+        'el-empty': { template: '<div />' },
+        'el-input': { template: '<textarea />' },
+        'el-alert': {
+          props: ['title', 'description'],
+          template: '<div class="el-alert">{{ title }} {{ description }}</div>'
+        },
+        'el-button': {
+          props: ['disabled', 'loading'],
+          emits: ['click'],
+          template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
+        }
+      }
+    }
+  })
+}
+
+describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
+  beforeEach(() => {
+    i18n.global.locale.value = 'zh-CN'
+    vi.clearAllMocks()
+  })
+
+  it('ignores out-of-order detail and listener log responses and submits only the active task B (WF-02)', async () => {
+    const taskA = makeTask('task-A', 'inst-A', '采购单 A')
+    const taskB = makeTask('task-B', 'inst-B', '采购单 B')
+    const detailDeferredA = createDeferred<WorkflowInstanceDetail>()
+    const detailDeferredB = createDeferred<WorkflowInstanceDetail>()
+    const logDeferredA = createDeferred<any[]>()
+    const logDeferredB = createDeferred<any[]>()
+
+    vi.mocked(workflowApi.getInstanceDetail).mockImplementation((instanceId: string) =>
+      instanceId === 'inst-A' ? detailDeferredA.promise : detailDeferredB.promise
+    )
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockImplementation((instanceId: string) =>
+      instanceId === 'inst-A' ? logDeferredA.promise : logDeferredB.promise
+    )
+    vi.mocked(workflowApi.handleTask).mockResolvedValue({
+      id: 'inst-B',
+      status: 'COMPLETED',
+      currentNodeIds: '[]',
+      updatedAt: '2026-12-31T08:05:00Z'
+    })
+
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as { open: (id: string, task?: WorkflowTask) => Promise<void> }
+
+    // 打开 A，随后立即切换到 B
+    const openA = vm.open('inst-A', taskA)
+    const openB = vm.open('inst-B', taskB)
+
+    // B 先返回，随后 A 乱序晚到
+    detailDeferredB.resolve(makeDetail(taskB, 200))
+    logDeferredB.resolve([{ id: 'log-B' }])
+    await flushPromises()
+
+    detailDeferredA.resolve(makeDetail(taskA, 100))
+    logDeferredA.resolve([{ id: 'log-A' }])
+    await Promise.all([openA, openB])
+    await flushPromises()
+
+    // 页面标题、表单与监听日志均必须保持为 B，不被迟到的 A 覆盖
+    expect(wrapper.find('.drawer-title').text()).toBe('采购单 B')
+    expect(wrapper.find('.form-renderer').text()).toContain('200')
+    expect(wrapper.find('.form-renderer').text()).not.toContain('100')
+    expect(wrapper.find('.listener-logs').text()).toBe('log-B')
+
+    // 点击同意按钮，提交的 taskId 与表单值均属于 B
+    const approveBtn = wrapper.findAll('button').find((b) => b.text().includes('同意'))
+    expect(approveBtn).toBeDefined()
+    await approveBtn!.trigger('click')
+    await flushPromises()
+
+    expect(workflowApi.handleTask).toHaveBeenCalledTimes(1)
+    expect(workflowApi.handleTask).toHaveBeenCalledWith(
+      'task-B',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: expect.objectContaining({ amount: 200 })
+      })
+    )
+    wrapper.unmount()
+  })
+
+  it('disables approval actions while loading or after load failure, and enables them after retry succeeds (WF-04)', async () => {
+    const task = makeTask('task-1', 'inst-1', '报销单 1')
+    const firstDeferred = createDeferred<WorkflowInstanceDetail>()
+    vi.mocked(workflowApi.getInstanceDetail)
+      .mockReturnValueOnce(firstDeferred.promise)
+      .mockResolvedValueOnce(makeDetail(task, 500))
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockResolvedValue([])
+    vi.mocked(workflowApi.handleTask).mockResolvedValue({
+      id: 'inst-1',
+      status: 'COMPLETED',
+      currentNodeIds: '[]',
+      updatedAt: '2026-12-31T08:05:00Z'
+    })
+
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as { open: (id: string, t?: WorkflowTask) => Promise<void> }
+
+    const openPromise = vm.open('inst-1', task)
+    await flushPromises()
+
+    // 1. 加载未完成时，不渲染审批页脚按钮
+    expect(wrapper.findAll('button').find((b) => b.text().includes('同意'))).toBeUndefined()
+    expect(workflowApi.handleTask).not.toHaveBeenCalled()
+
+    // 2. 加载失败时，展示错误提示与重试按钮，仍不渲染审批按钮
+    firstDeferred.reject(new Error('network error'))
+    await openPromise
+    await flushPromises()
+    expect(wrapper.find('.el-alert').exists()).toBe(true)
+    expect(wrapper.findAll('button').find((b) => b.text().includes('同意'))).toBeUndefined()
+    expect(workflowApi.handleTask).not.toHaveBeenCalled()
+
+    // 3. 点击重新加载成功后，审批按钮可用并可正常提交
+    const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('重新加载'))
+    expect(retryBtn).toBeDefined()
+    await retryBtn!.trigger('click')
+    await flushPromises()
+
+    const approveBtn = wrapper.findAll('button').find((b) => b.text().includes('同意'))
+    expect(approveBtn).toBeDefined()
+    await approveBtn!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenCalledTimes(1)
+    expect(workflowApi.handleTask).toHaveBeenCalledWith('task-1', expect.objectContaining({ action: 'APPROVE' }))
+    wrapper.unmount()
+  })
+})

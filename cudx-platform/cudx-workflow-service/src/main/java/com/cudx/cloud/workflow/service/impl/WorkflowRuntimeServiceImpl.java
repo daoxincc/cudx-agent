@@ -19,6 +19,7 @@ import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
 import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
+import com.cudx.cloud.workflow.dto.WorkflowInstanceSummaryVO;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
@@ -314,13 +315,13 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
 
         Map<String, Object> rawFormData = readJsonMap(instance.getFormData());
         Map<String, Object> maskedFormData = workflowFormService.maskHiddenFields(rawFormData, fieldPermissions);
-        instance.setFormData(writeJsonSafe(maskedFormData));
+        String maskedFormDataJson = writeJsonSafe(maskedFormData);
         detailViewSupport.maskHiddenExecutionFormChanges(executions, fieldPermissions);
         List<WfNodeExecutionEntity> mergedExecutions = detailViewSupport.consolidateJoinExecutions(executions, graph);
         detailViewSupport.enrichTaskAssigneeNames(instance.getTenantId(), tasks);
 
         return new WorkflowInstanceDetailVO(
-                instance,
+                WorkflowInstanceSummaryVO.from(instance, maskedFormDataJson),
                 graphJson,
                 formSchema,
                 fieldPermissions,

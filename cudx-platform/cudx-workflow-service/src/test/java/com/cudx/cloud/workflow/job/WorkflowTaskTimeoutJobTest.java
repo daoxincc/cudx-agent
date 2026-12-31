@@ -8,6 +8,8 @@ import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
@@ -35,11 +37,14 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -304,6 +309,82 @@ class WorkflowTaskTimeoutJobTest {
         assertTrue(run2OverdueQuery.getParamNameValuePairs().containsValue(lastIdOf5000),
                 "sqlSegment=" + sqlSegment + ", params=" + run2OverdueQuery.getParamNameValuePairs()
                         + ", expectedCursor=" + lastIdOf5000 + ", totalCaptured=" + capturedWrappers.size());
+    }
+
+    @Test
+    void handleTimeoutTasks_exactPageBoundaryOf100RemindTasksDoesNotWrapRepeatedly() {
+        List<WfTaskEntity> exact100RemindTasks = new java.util.ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            WfTaskEntity t = overdueTask("node_remind");
+            t.setRemindAt(OffsetDateTime.now().plusHours(12));
+            exact100RemindTasks.add(t);
+        }
+        Page<WfTaskEntity> emptyPage = new Page<>(1, 100);
+        emptyPage.setRecords(List.of());
+        Page<WfTaskEntity> fullPage = new Page<>(1, 100);
+        fullPage.setRecords(exact100RemindTasks);
+
+        // 第 1 次查询 remind 为空；第 2 次查询 overdue 返回满页 100 条；第 3 次查询 > lastId 返回空后应立即结束，绝不回卷重扫
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class)))
+                .thenReturn(emptyPage, fullPage, emptyPage);
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setDefinitionId(UUID.randomUUID());
+        inst.setVersion(1);
+        when(instanceMapper.selectById(any())).thenReturn(inst);
+
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(version);
+        when(workflowEngine.parseGraph("{}")).thenReturn(new WorkflowGraph(List.of(
+                new WorkflowGraph.WorkflowNode("node_remind", "APPROVAL", "催办节点", Map.of(), Map.of("timeoutAction", "REMIND"))
+        ), List.of()));
+
+        JobContext ctx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-wf05");
+        JobResult res = job.handleTimeoutTasks(ctx);
+
+        assertTrue(res.ok());
+        assertTrue(res.message().contains("扫描超时任务 100 条"), "实测摘要: " + res.message());
+        // 仅查询 3 次：remind(1) + overdue 第 1 页(1) + overdue 第 2 页空页终止(1)
+        verify(taskMapper, times(3)).selectPage(any(), any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void handleTimeoutTasks_autoApproveRequiredFieldFailureHandsOffToManualAndReportsJobFailure() {
+        WfTaskEntity blockedTask = overdueTask("node_approve");
+        Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
+        emptyRemindPage.setRecords(List.of());
+        Page<WfTaskEntity> overduePage = new Page<>(1, 100);
+        overduePage.setRecords(List.of(blockedTask));
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class)))
+                .thenReturn(emptyRemindPage, overduePage);
+
+        WfInstanceEntity inst = new WfInstanceEntity();
+        inst.setDefinitionId(UUID.randomUUID());
+        inst.setVersion(1);
+        when(instanceMapper.selectById(any())).thenReturn(inst);
+
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        when(versionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(version);
+        when(workflowEngine.parseGraph("{}")).thenReturn(new WorkflowGraph(List.of(
+                new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "审批节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE"))
+        ), List.of()));
+
+        doThrow(BusinessException.of(WorkflowErrorCode.FORM_FIELD_REQUIRED, "审批意见"))
+                .when(taskActionSupport).autoApproveOverdueTask(any(), eq(blockedTask.getId()), anyString());
+
+        JobContext ctx = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-wf03");
+        JobResult res = job.handleTimeoutTasks(ctx);
+
+        assertFalse(res.ok(), "存在表单校验失败转人工接管的任务时，调度结果必须反映异常");
+        assertTrue(res.message().contains("转人工接管 1"), "实测摘要: " + res.message());
+        assertTrue(res.message().contains("失败 1"), "实测摘要: " + res.message());
+        // 必须清除 dueAt 防止无限重试与人工死锁，并发送人工接管站内通知
+        verify(taskMapper).update(any());
+        verify(noticeSender).send(any());
     }
 
     private WfTaskEntity overdueTask(String nodeId) {

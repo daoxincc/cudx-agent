@@ -13,6 +13,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
@@ -95,12 +96,15 @@ public class WorkflowTaskTimeoutJob {
         int reminded = 0;
         int autoApproved = 0;
         int autoRejected = 0;
+        int manualTakeover = 0;
         int failed = 0;
         int scannedOverdue = 0;
 
         // 1. 独立催办扫描（remind_at <= now 且尚未到达硬截止时间 due_at）：
-        //    按主键 id 稳定游标分页，若本轮达到页数上限则保留断点游标供下轮接续，防止超量积压时饿死尾部任务
-        UUID lastRemindId = remindCursor.get();
+        //    记录本轮起始游标，从头扫描遇空页即结束；从上轮断点续扫时最多回卷一次且以起始游标为上界，防止整页边界反复回卷
+        UUID remindStartCursor = remindCursor.get();
+        UUID lastRemindId = remindStartCursor;
+        boolean remindWrapped = false;
         boolean remindReachedEnd = false;
         for (int page = 0; page < MAX_PAGES_PER_RUN; page++) {
             LambdaQueryWrapper<WfTaskEntity> remindQuery = new LambdaQueryWrapper<WfTaskEntity>()
@@ -112,11 +116,15 @@ public class WorkflowTaskTimeoutJob {
             if (lastRemindId != null) {
                 remindQuery.gt(WfTaskEntity::getId, lastRemindId);
             }
+            if (remindWrapped && remindStartCursor != null) {
+                remindQuery.le(WfTaskEntity::getId, remindStartCursor);
+            }
             List<WfTaskEntity> remindTasks = taskMapper.selectPage(
                     new Page<>(1, BATCH_SIZE, false), remindQuery).getRecords();
             if (remindTasks == null || remindTasks.isEmpty()) {
-                if (lastRemindId != null) {
-                    // 断点后已无剩余记录，回卷从头继续本轮扫描
+                if (!remindWrapped && remindStartCursor != null) {
+                    // 断点后已无剩余记录，回卷一次扫描头部至起始游标区间
+                    remindWrapped = true;
                     lastRemindId = null;
                     continue;
                 }
@@ -141,6 +149,16 @@ public class WorkflowTaskTimeoutJob {
             }
             UUID nextCursor = remindTasks.get(remindTasks.size() - 1).getId();
             if (remindTasks.size() < BATCH_SIZE || nextCursor == null || nextCursor.equals(lastRemindId)) {
+                if (!remindWrapped && remindStartCursor != null) {
+                    // 断点后尾部已扫完，回卷一次扫描头部至起始游标区间
+                    remindWrapped = true;
+                    lastRemindId = null;
+                    continue;
+                }
+                remindReachedEnd = true;
+                break;
+            }
+            if (remindWrapped && remindStartCursor != null && nextCursor.compareTo(remindStartCursor) >= 0) {
                 remindReachedEnd = true;
                 break;
             }
@@ -149,9 +167,11 @@ public class WorkflowTaskTimeoutJob {
         remindCursor.set(remindReachedEnd ? null : lastRemindId);
 
         // 2. 硬截止时间到期扫描（due_at <= now）：
-        //    按主键 id 稳定游标分页并跨轮次保留断点游标，即使积压超过 5000 条未到提醒间隔的 REMIND 任务，
-        //    后续轮次也会从断点继续推进，绝不饿死排在后面的 AUTO_APPROVE / AUTO_REJECT 任务
-        UUID lastOverdueId = overdueCursor.get();
+        //    记录本轮起始游标，从头扫描遇空页即结束；从上轮断点续扫时最多回卷一次且以起始游标为上界，
+        //    保证单轮内同一任务 ID 至多处理一次，同时跨轮不饿死尾部任务
+        UUID overdueStartCursor = overdueCursor.get();
+        UUID lastOverdueId = overdueStartCursor;
+        boolean overdueWrapped = false;
         boolean overdueReachedEnd = false;
         for (int page = 0; page < MAX_PAGES_PER_RUN; page++) {
             LambdaQueryWrapper<WfTaskEntity> overdueQuery = new LambdaQueryWrapper<WfTaskEntity>()
@@ -162,11 +182,15 @@ public class WorkflowTaskTimeoutJob {
             if (lastOverdueId != null) {
                 overdueQuery.gt(WfTaskEntity::getId, lastOverdueId);
             }
+            if (overdueWrapped && overdueStartCursor != null) {
+                overdueQuery.le(WfTaskEntity::getId, overdueStartCursor);
+            }
             List<WfTaskEntity> overdueTasks = taskMapper.selectPage(
                     new Page<>(1, BATCH_SIZE, false), overdueQuery).getRecords();
             if (overdueTasks == null || overdueTasks.isEmpty()) {
-                if (lastOverdueId != null) {
-                    // 断点后已无剩余记录，回卷从头继续本轮扫描
+                if (!overdueWrapped && overdueStartCursor != null) {
+                    // 断点后已无剩余记录，回卷一次扫描头部至起始游标区间
+                    overdueWrapped = true;
                     lastOverdueId = null;
                     continue;
                 }
@@ -185,13 +209,26 @@ public class WorkflowTaskTimeoutJob {
                     }
                     if (action == TaskTimeoutAction.AUTO_APPROVE) {
                         UserContext sysUser = buildSystemUser(task);
-                        if (taskActionSupport != null) {
-                            taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
-                        } else {
-                            runtimeService.handleTask(sysUser, task.getId(),
-                                    new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
+                        try {
+                            if (taskActionSupport != null) {
+                                taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
+                            } else {
+                                runtimeService.handleTask(sysUser, task.getId(),
+                                        new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
+                            }
+                            autoApproved++;
+                        } catch (BusinessException ex) {
+                            if (isFormValidationFailure(ex)) {
+                                // 存量实例自动通过命中审批必填/表单校验规则：严禁跳过校验，转为人工接管并清除硬截止避免无限重试与死锁
+                                handoffAutoApproveToManual(task, now, ex.getMessage());
+                                manualTakeover++;
+                                failed++;
+                                log.warn("超时自动通过因表单校验未通过，已转为人工接管办理: taskId={}, messageCode={}, reason={}",
+                                        task.getId(), ex.getMessageCode(), ex.getMessage());
+                            } else {
+                                throw ex;
+                            }
                         }
-                        autoApproved++;
                     } else if (action == TaskTimeoutAction.AUTO_REJECT || controlledActionTask) {
                         if (taskActionSupport != null) {
                             if (taskActionSupport.expireAndRejectTask(task.getId(), "审批超时，系统自动驳回失效")) {
@@ -219,6 +256,16 @@ public class WorkflowTaskTimeoutJob {
             }
             UUID nextCursor = overdueTasks.get(overdueTasks.size() - 1).getId();
             if (overdueTasks.size() < BATCH_SIZE || nextCursor == null || nextCursor.equals(lastOverdueId)) {
+                if (!overdueWrapped && overdueStartCursor != null) {
+                    // 断点后尾部已扫完，回卷一次扫描头部至起始游标区间
+                    overdueWrapped = true;
+                    lastOverdueId = null;
+                    continue;
+                }
+                overdueReachedEnd = true;
+                break;
+            }
+            if (overdueWrapped && overdueStartCursor != null && nextCursor.compareTo(overdueStartCursor) >= 0) {
                 overdueReachedEnd = true;
                 break;
             }
@@ -226,9 +273,9 @@ public class WorkflowTaskTimeoutJob {
         }
         overdueCursor.set(overdueReachedEnd ? null : lastOverdueId);
 
-        String summary = String.format("扫描超时任务 %d 条：催办 %d，自动通过 %d，自动驳回 %d，失败 %d",
-                scannedOverdue, reminded, autoApproved, autoRejected, failed);
-        return JobResult.success(summary);
+        String summary = String.format("扫描超时任务 %d 条：催办 %d，自动通过 %d，自动驳回 %d，转人工接管 %d，失败 %d",
+                scannedOverdue, reminded, autoApproved, autoRejected, manualTakeover, failed);
+        return failed > 0 ? JobResult.fail(summary) : JobResult.success(summary);
     }
 
     /**
@@ -273,6 +320,58 @@ public class WorkflowTaskTimeoutJob {
                 Set.of("wf:task:handle"),
                 true
         );
+    }
+
+    /**
+     * 判断业务异常是否属于表单字段校验失败（如审批必填字段为空或数值/格式非法）。
+     *
+     * @param ex 业务异常对象
+     * @return 为表单校验异常返回 {@code true}
+     */
+    private boolean isFormValidationFailure(BusinessException ex) {
+        return ex != null
+                && ex.getMessageCode() != null
+                && ex.getMessageCode().startsWith("workflow.form.");
+    }
+
+    /**
+     * 当超时自动通过因表单校验失败无法完成时，将任务转为人工接管：清除硬截止时间 {@code dueAt} 以解除人工办理死锁
+     * 并防止定时任务无限重试，同时向审批人发送人工接管提醒通知。
+     *
+     * @param task   待接管的审批任务实体
+     * @param now    当前时间
+     * @param reason 表单校验失败说明
+     */
+    private void handoffAutoApproveToManual(WfTaskEntity task, OffsetDateTime now, String reason) {
+        String safeReason = (reason != null && !reason.isBlank()) ? reason.trim() : "审批必填字段尚未填写";
+        taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                .eq(WfTaskEntity::getId, task.getId())
+                .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                .set(WfTaskEntity::getDueAt, null)
+                .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+        try {
+            NoticeSendCommand command = new NoticeSendCommand(
+                    task.getTenantId(),
+                    task.getOrgId(),
+                    "wf-manual-takeover-" + task.getId() + "-" + System.currentTimeMillis(),
+                    NoticeCategory.APPROVAL,
+                    NoticeLevel.WARNING,
+                    NoticeChannel.INBOX,
+                    "超时自动通过失败，请人工办理：" + task.getInstanceTitle(),
+                    "您的审批任务【" + task.getFlowName() + " - " + task.getNodeName()
+                            + "】已超期，但因表单校验未通过（" + safeReason + "）无法自动通过，已转为人工接管，请及时补充并办理。",
+                    List.of(task.getAssigneeId()),
+                    "WORKFLOW_TASK",
+                    task.getInstanceId().toString(),
+                    "/workflow/tasks",
+                    "system",
+                    "工作流引擎",
+                    Map.of("taskId", task.getId().toString(), "instanceId", task.getInstanceId().toString())
+            );
+            noticeSender.send(command);
+        } catch (Exception notifyEx) {
+            log.warn("发送超时自动通过转人工接管通知失败: taskId={}, error={}", task.getId(), notifyEx.getMessage());
+        }
     }
 
     /**

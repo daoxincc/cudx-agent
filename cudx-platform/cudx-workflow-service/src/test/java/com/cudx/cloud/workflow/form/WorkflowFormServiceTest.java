@@ -3,14 +3,18 @@ package com.cudx.cloud.workflow.form;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -124,6 +128,81 @@ class WorkflowFormServiceTest {
         Map<String, Object> masked = service.maskHiddenFields(result.mergedFormData(), perms);
         assertFalse(masked.containsKey("secretNote"));
         assertTrue(masked.containsKey("title"));
+    }
+
+    @Test
+    void numericFields_rejectNonFiniteValuesAndNormalizeStorageType() {
+        WorkflowGraph graph = sampleGraph();
+
+        // 发起场景：拒绝字符串 NaN / Infinity / -Infinity / 溢出，以及非有限 Double
+        for (Object invalid : List.of("NaN", "Infinity", "-Infinity", "1e309", Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.filterAndValidateForStart(V2_SCHEMA, graph, Map.of("title", "报销", "amount", invalid)));
+            assertEquals(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID.messageCode(), ex.getMessageCode());
+        }
+
+        // 发起场景：合法上下界及数字字符串规范化为数值对象
+        Map<String, Object> minBound = service.filterAndValidateForStart(V2_SCHEMA, graph, Map.of("title", "报销", "amount", "1"));
+        assertInstanceOf(BigDecimal.class, minBound.get("amount"));
+        assertEquals(0, new BigDecimal("1").compareTo((BigDecimal) minBound.get("amount")));
+
+        Map<String, Object> maxBound = service.filterAndValidateForStart(V2_SCHEMA, graph, Map.of("title", "报销", "amount", "10000"));
+        assertInstanceOf(BigDecimal.class, maxBound.get("amount"));
+
+        // 审批合并场景：同样拒绝非有限值与越界值，并规范化合法数字字符串
+        Map<String, Object> current = Map.of("title", "报销", "amount", 100);
+        for (Object invalid : List.of("NaN", "Infinity", "1e309", Double.NaN)) {
+            BusinessException ex = assertThrows(BusinessException.class, () -> service.mergeAndValidateForApproval(
+                    new WorkflowFormService.ApprovalFormMergeCommand(
+                            V2_SCHEMA, graph, "approve_1", current,
+                            Map.of("amount", invalid, "comment", "ok"), true)));
+            assertEquals(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID.messageCode(), ex.getMessageCode());
+        }
+        BusinessException outOfRange = assertThrows(BusinessException.class, () -> service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        V2_SCHEMA, graph, "approve_1", current,
+                        Map.of("amount", "10001", "comment", "ok"), true)));
+        assertEquals(WorkflowErrorCode.FORM_FIELD_MAX_VALUE.messageCode(), outOfRange.getMessageCode());
+
+        WorkflowFormService.FormMergeResult merged = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        V2_SCHEMA, graph, "approve_1", current,
+                        Map.of("amount", "250.5", "comment", "同意"), true));
+        assertInstanceOf(BigDecimal.class, merged.mergedFormData().get("amount"));
+        assertEquals(0, new BigDecimal("250.5").compareTo((BigDecimal) merged.mergedFormData().get("amount")));
+    }
+
+    @Test
+    void validateAutoApproveRequiredFields_blocksConflictAndAllowsSafeConfigurations() {
+        WorkflowGraph.WorkflowNode start = new WorkflowGraph.WorkflowNode(
+                "start_1", "START", "开始", Map.of(),
+                Map.of("fieldPermissions", Map.of("comment", "HIDDEN"))
+        );
+        WorkflowGraph.WorkflowNode conflictingApprove = new WorkflowGraph.WorkflowNode(
+                "approve_1", "APPROVAL", "部门审批", Map.of(),
+                Map.of(
+                        "timeoutHours", 24,
+                        "timeoutAction", "AUTO_APPROVE",
+                        "fieldPermissions", Map.of("comment", "REQUIRED")
+                )
+        );
+        WorkflowGraph conflictingGraph = new WorkflowGraph(List.of(start, conflictingApprove), List.of());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.validateAutoApproveRequiredFields(conflictingGraph, V2_SCHEMA));
+        assertEquals(WorkflowErrorCode.DEFINITION_APPROVAL_AUTO_APPROVE_REQUIRED_FIELD_CONFLICT.messageCode(), ex.getMessageCode());
+
+        // 发起时已强制填写的字段（title 在 schema 中 required=true 且开始节点可写）允许配置 AUTO_APPROVE
+        WorkflowGraph.WorkflowNode safeApprove = new WorkflowGraph.WorkflowNode(
+                "approve_2", "APPROVAL", "复核审批", Map.of(),
+                Map.of(
+                        "timeoutHours", 24,
+                        "timeoutAction", "AUTO_APPROVE",
+                        "fieldPermissions", Map.of("title", "REQUIRED", "comment", "EDIT")
+                )
+        );
+        assertDoesNotThrow(() -> service.validateAutoApproveRequiredFields(
+                new WorkflowGraph(List.of(start, safeApprove), List.of()), V2_SCHEMA));
     }
 
     private WorkflowGraph sampleGraph() {

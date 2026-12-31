@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.form;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -171,7 +173,7 @@ public class WorkflowFormService {
             Object val = safeInput.get(def.field());
             validateFieldValue(def, perm, val);
             if (safeInput.containsKey(def.field())) {
-                sanitized.put(def.field(), val);
+                sanitized.put(def.field(), normalizeFieldValue(def, val));
             }
         }
         return sanitized;
@@ -240,12 +242,91 @@ public class WorkflowFormService {
             if (validateRules) {
                 validateFieldValue(def, perm, effectiveVal);
             }
-            if (hasSubmission && submitted.containsKey(def.field()) && !isEquivalent(oldVal, effectiveVal)) {
-                merged.put(def.field(), effectiveVal);
-                changes.add(new FormFieldChange(def.field(), def.label(), oldVal, effectiveVal));
+            if (hasSubmission && submitted.containsKey(def.field())) {
+                Object normalizedVal = normalizeFieldValue(def, effectiveVal);
+                if (!isEquivalent(oldVal, normalizedVal)) {
+                    merged.put(def.field(), normalizedVal);
+                    changes.add(new FormFieldChange(def.field(), def.label(), oldVal, normalizedVal));
+                }
             }
         }
         return new FormMergeResult(merged, changes);
+    }
+
+    /**
+     * 发布前校验：检查配置了超时自动通过（{@code AUTO_APPROVE}）的审批节点是否存在发起阶段未强制填写的审批必填字段，
+     * 防止到期后自动通过因必填校验失败而与硬截止策略互相阻塞。
+     *
+     * @param graph          待发布的流程 DAG 图
+     * @param formSchemaJson 待发布的表单 Schema JSON
+     */
+    public void validateAutoApproveRequiredFields(WorkflowGraph graph, String formSchemaJson) {
+        if (graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
+            return;
+        }
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        if (fields.isEmpty()) {
+            return;
+        }
+        WorkflowGraph.WorkflowNode startNode = graph.findStartNode();
+        String startNodeId = startNode != null ? startNode.id() : null;
+        Map<String, FieldPermission> startPerms =
+                resolveNodePermissions(graph, startNodeId, fields, FieldPermission.EDIT);
+
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (node == null || !WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(node.type())) {
+                continue;
+            }
+            Map<String, Object> cfg = node.safeConfig();
+            TaskTimeoutAction timeoutAction = TaskTimeoutAction.parseOrDefault(cfg.get("timeoutAction"));
+            if (timeoutAction != TaskTimeoutAction.AUTO_APPROVE) {
+                continue;
+            }
+            // 仅当启用了超时时长（timeoutHours > 0）时生效
+            if (!hasPositiveTimeoutHours(cfg.get("timeoutHours"))) {
+                continue;
+            }
+            Map<String, FieldPermission> nodePerms =
+                    resolveNodePermissions(graph, node.id(), fields, FieldPermission.READONLY);
+            String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();
+            for (FormFieldDef def : fields) {
+                FieldPermission approvalPerm = nodePerms.getOrDefault(def.field(), FieldPermission.READONLY);
+                boolean requiredAtApproval = approvalPerm == FieldPermission.REQUIRED
+                        || (approvalPerm.isWritable() && def.required());
+                if (!requiredAtApproval) {
+                    continue;
+                }
+                FieldPermission startPerm = startPerms.getOrDefault(def.field(), FieldPermission.EDIT);
+                boolean guaranteedAtStart = startPerm.isWritable()
+                        && (startPerm == FieldPermission.REQUIRED || def.required());
+                if (!guaranteedAtStart) {
+                    // 审批节点【{0}】配置了超时自动通过，但包含发起阶段未强制填写的审批必填字段【{1}】，请调整超时策略或字段权限
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_APPROVAL_AUTO_APPROVE_REQUIRED_FIELD_CONFLICT,
+                            nodeDisplay,
+                            def.label()
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * 判断节点配置的超时时长是否为正数。
+     *
+     * @param rawTimeoutHours 原始超时小时数配置
+     * @return 大于 0 返回 {@code true}
+     */
+    private boolean hasPositiveTimeoutHours(Object rawTimeoutHours) {
+        if (rawTimeoutHours == null) {
+            return false;
+        }
+        if (rawTimeoutHours instanceof Number num) {
+            double val = num.doubleValue();
+            return Double.isFinite(val) && val > 0;
+        }
+        Double parsed = parseDoubleSafe(String.valueOf(rawTimeoutHours));
+        return parsed != null && parsed > 0;
     }
 
     /**
@@ -332,22 +413,61 @@ public class WorkflowFormService {
     }
 
     /**
-     * 将表单值解析为双精度浮点数，非法数字时抛出字段格式异常。
+     * 将表单字段值规范化为约定存储类型（数字字段统一归一化为有限数值对象，杜绝非有限值或字符串落库）。
+     *
+     * @param def 表单字段定义
+     * @param val 原始字段值
+     * @return 规范化后的字段值
+     */
+    private Object normalizeFieldValue(FormFieldDef def, Object val) {
+        if (isEmptyValue(val)) {
+            return val;
+        }
+        if ("NUMBER".equalsIgnoreCase(def.widget())) {
+            return normalizeNumber(val, def.label());
+        }
+        return val;
+    }
+
+    /**
+     * 将数字字段值解析并规范化为有限数值对象，拒绝 {@code NaN}、无穷大、溢出及非法数字字符串。
      *
      * @param val   原始字段值
      * @param label 字段展示名称（用于报错提示）
-     * @return 解析得到的双精度浮点数
+     * @return 有限数值对象
      */
-    private double parseNumber(Object val, String label) {
+    private Number normalizeNumber(Object val, String label) {
         if (val instanceof Number number) {
-            return number.doubleValue();
+            double d = number.doubleValue();
+            if (!Double.isFinite(d)) {
+                // 「{0}」必须为有效数字
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
+            }
+            return number;
         }
+        String trimmed = String.valueOf(val).trim();
         try {
-            return Double.parseDouble(String.valueOf(val).trim());
+            double d = Double.parseDouble(trimmed);
+            if (!Double.isFinite(d)) {
+                // 「{0}」必须为有效数字
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
+            }
+            return new BigDecimal(trimmed);
         } catch (NumberFormatException ex) {
             // 「{0}」必须为有效数字
             throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_NUMBER_INVALID, label);
         }
+    }
+
+    /**
+     * 将表单值解析为有限双精度浮点数，非法数字或非有限值时抛出字段格式异常。
+     *
+     * @param val   原始字段值
+     * @param label 字段展示名称（用于报错提示）
+     * @return 解析得到的有限双精度浮点数
+     */
+    private double parseNumber(Object val, String label) {
+        return normalizeNumber(val, label).doubleValue();
     }
 
     /**
@@ -552,7 +672,11 @@ public class WorkflowFormService {
         if (node == null || node.isNull() || node.asText().isBlank()) {
             return null;
         }
-        return node.isNumber() ? node.asDouble() : parseDoubleSafe(node.asText());
+        if (node.isNumber()) {
+            double val = node.asDouble();
+            return Double.isFinite(val) ? val : null;
+        }
+        return parseDoubleSafe(node.asText());
     }
 
     /**
@@ -577,7 +701,8 @@ public class WorkflowFormService {
      */
     private Double parseDoubleSafe(String raw) {
         try {
-            return Double.parseDouble(raw.trim());
+            double val = Double.parseDouble(raw.trim());
+            return Double.isFinite(val) ? val : null;
         } catch (NumberFormatException ex) {
             return null;
         }

@@ -149,16 +149,23 @@ final class WorkflowTaskSequenceAndLinkHelper {
     }
 
     /**
-     * 将下一顺位 WAITING_TURN 任务激活为 PENDING 并向对应审批人发送待办通知。
+     * 将下一顺位 WAITING_TURN 任务按主键与前置状态原子激活为 PENDING，激活成功后向对应审批人发送待办通知。
      *
      * @param nextTurn 待激活任务实体
      * @param instance 所属流程实例
      */
     void activateNextTurnTask(WfTaskEntity nextTurn, WfInstanceEntity instance) {
-        nextTurn.setStatus(WorkflowTaskStatus.PENDING.name());
-        taskMapper.updateById(nextTurn);
-        rejectAndAuditHelper.notifyAssignee(
-                nextTurn, "轮到您审批流程【" + instance.getFlowName() + " - " + nextTurn.getNodeName() + "】");
+        int activated = taskMapper.update(
+                new LambdaUpdateWrapper<WfTaskEntity>()
+                        .eq(WfTaskEntity::getId, nextTurn.getId())
+                        .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.WAITING_TURN.name())
+                        .set(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+        );
+        if (activated > 0) {
+            nextTurn.setStatus(WorkflowTaskStatus.PENDING.name());
+            rejectAndAuditHelper.notifyAssignee(
+                    nextTurn, "轮到您审批流程【" + instance.getFlowName() + " - " + nextTurn.getNodeName() + "】");
+        }
     }
 
     /**

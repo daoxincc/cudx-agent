@@ -34,6 +34,8 @@ export default {
   detail: {
     defaultTitle: 'Workflow Instance Details',
     loadFailed: 'Failed to load workflow details',
+    loadFailedTip: 'Failed to load workflow details. Approval actions are disabled to prevent unintended operations. Please retry.',
+    retryLoad: 'Retry',
     flowName: 'Workflow Name',
     currentStatus: 'Status',
     starter: 'Initiator',

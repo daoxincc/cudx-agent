@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Close, Plus, Switch } from '@element-plus/icons-vue'
@@ -50,7 +50,9 @@ const { t } = useI18n()
 const visible = shallowRef(false)
 const loading = shallowRef(false)
 const submitting = shallowRef(false)
+const loadError = shallowRef('')
 const detail = ref<WorkflowInstanceDetail | null>(null)
+const activeInstanceId = shallowRef('')
 const activeTask = ref<WorkflowTask | null>(null)
 const comment = shallowRef('')
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
@@ -60,6 +62,16 @@ const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(nu
 const actionDialogRef = ref<InstanceType<typeof TaskAdvancedActionDialog> | null>(null)
 const listenerLogs = ref<WorkflowListenerLog[]>([])
 const retryingListenerId = shallowRef<string | null>(null)
+
+/** 递增请求序号：每次打开、重载或关闭抽屉递增，防止乱序异步响应覆盖当前任务上下文 */
+let requestSeq = 0
+
+watch(visible, (isOpen) => {
+  if (!isOpen) {
+    requestSeq += 1
+    loading.value = false
+  }
+})
 
 const parsedGraphNodes = computed<
   Array<{ id: string; type: string; label?: string; config?: Record<string, unknown> }>
@@ -143,7 +155,21 @@ const returnableNodes = computed<ReturnableNodeItem[]>(() => {
   return list
 })
 
-const isPendingTask = computed(() => Boolean(activeTask.value && activeTask.value.status === 'PENDING'))
+const isDetailMatched = computed(() => {
+  if (!detail.value || !activeTask.value) return false
+  if (detail.value.instance.id !== activeTask.value.instanceId) return false
+  const matchedTask = detail.value.tasks.find((item) => item.id === activeTask.value?.id)
+  return Boolean(matchedTask && matchedTask.status === 'PENDING')
+})
+const isPendingTask = computed(
+  () =>
+    visible.value &&
+    !loading.value &&
+    !loadError.value &&
+    Boolean(activeTask.value && activeTask.value.status === 'PENDING') &&
+    isDetailMatched.value
+)
+const canSubmitHandle = computed(() => isPendingTask.value && !submitting.value)
 const isStartNodeTask = computed(() => {
   if (!activeTask.value || !detail.value) return false
   const exec = detail.value.executions.find((e) => e.id === activeTask.value?.nodeExecutionId)
@@ -199,9 +225,8 @@ function handleReconciledListenerLog(updated: WorkflowListenerLog) {
   }
 }
 
-async function open(instanceId: string, task?: WorkflowTask) {
-  activeTask.value = task || null
-  comment.value = ''
+function resetDetailState() {
+  loadError.value = ''
   detail.value = null
   listenerLogs.value = []
   fieldPermissions.value = {}
@@ -209,18 +234,31 @@ async function open(instanceId: string, task?: WorkflowTask) {
   for (const key of Object.keys(editableFormData)) {
     delete editableFormData[key]
   }
-  visible.value = true
+}
+
+async function loadDetail(instanceId: string, task?: WorkflowTask) {
+  const currentSeq = ++requestSeq
+  resetDetailState()
   loading.value = true
   try {
     const res = await workflowApi.getInstanceDetail(instanceId, task?.id)
+    if (currentSeq !== requestSeq || !visible.value) {
+      return
+    }
     detail.value = res
     if (props.showExecutionJson) {
       workflowApi
         .listInstanceListenerLogs(instanceId)
         .then((logs) => {
+          if (currentSeq !== requestSeq || !visible.value) {
+            return
+          }
           listenerLogs.value = logs || []
         })
         .catch((err: unknown) => {
+          if (currentSeq !== requestSeq || !visible.value) {
+            return
+          }
           logWarn('InstanceDetailDrawer', '加载流程实例监听器日志失败，已降级为空列表', err)
           listenerLogs.value = []
         })
@@ -236,15 +274,43 @@ async function open(instanceId: string, task?: WorkflowTask) {
     }
     Object.assign(editableFormData, buildInitialFormData(formSchema.value, rawData))
   } catch (err: unknown) {
+    if (currentSeq !== requestSeq || !visible.value) {
+      return
+    }
     // 加载流程详情失败
     showApiError(err, t('workflow.tasks.detail.loadFailed'))
+    // 流程详情加载失败，为避免误操作已禁用审批操作，请点击重新加载。
+    loadError.value = t('workflow.tasks.detail.loadFailedTip')
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) {
+      loading.value = false
+    }
   }
 }
 
+async function open(instanceId: string, task?: WorkflowTask) {
+  activeInstanceId.value = instanceId
+  activeTask.value = task || null
+  comment.value = ''
+  visible.value = true
+  await loadDetail(instanceId, task)
+}
+
+async function handleRetryLoad() {
+  if (!activeInstanceId.value) return
+  await loadDetail(activeInstanceId.value, activeTask.value || undefined)
+}
+
+function openAdvancedAction(mode: 'TRANSFER' | 'ADD_SIGN' | 'RETURN', initialComment = '') {
+  if (!canSubmitHandle.value) return
+  actionDialogRef.value?.open(mode, initialComment)
+}
+
 async function handleApprove() {
-  if (!activeTask.value) return
+  if (!canSubmitHandle.value || !activeTask.value || !detail.value) return
+  const submitSeq = requestSeq
+  const submitTaskId = activeTask.value.id
+  const submitInstanceId = detail.value.instance.id
   if (hasEditableFields.value) {
     const valid = await formRendererRef.value?.validate()
     if (valid === false) {
@@ -252,10 +318,20 @@ async function handleApprove() {
       ElMessage.warning(t('workflow.tasks.detail.fixEditableFormErrors'))
       return
     }
+    // 异步表单校验完成后再次核对当前任务与实例归属，防止切换抽屉后误提交
+    if (
+      submitSeq !== requestSeq ||
+      !visible.value ||
+      !canSubmitHandle.value ||
+      activeTask.value?.id !== submitTaskId ||
+      detail.value?.instance?.id !== submitInstanceId
+    ) {
+      return
+    }
   }
   submitting.value = true
   try {
-    await workflowApi.handleTask(activeTask.value.id, {
+    await workflowApi.handleTask(submitTaskId, {
       action: 'APPROVE',
       comment: comment.value.trim(),
       formData: hasEditableFields.value ? { ...editableFormData } : undefined
@@ -288,7 +364,23 @@ defineExpose({ open })
     size="920px"
   >
     <div v-loading="loading" class="detail-container">
-      <template v-if="detail">
+      <div v-if="loadError && !loading" class="detail-load-error">
+        <!-- 加载流程详情失败 -->
+        <el-alert
+          :title="t('workflow.tasks.detail.loadFailed')"
+          :description="loadError"
+          type="error"
+          :closable="false"
+          show-icon
+        />
+        <div class="detail-load-error__actions">
+          <el-button type="primary" plain :loading="loading" @click="handleRetryLoad">
+            <!-- 重新加载 -->
+            {{ t('workflow.tasks.detail.retryLoad') }}
+          </el-button>
+        </div>
+      </div>
+      <template v-else-if="detail">
         <el-descriptions :column="2" border size="small">
           <!-- 流程名称 -->
           <el-descriptions-item :label="t('workflow.tasks.detail.flowName')">
@@ -413,9 +505,9 @@ defineExpose({ open })
         <div class="drawer-footer-bar__left">
           <AuthPermission v-if="!isStartNodeTask" perm="wf:task:handle">
             <!-- 转办 -->
-            <el-button :icon="Switch" @click="actionDialogRef?.open('TRANSFER')">{{ t('workflow.tasks.detail.transfer') }}</el-button>
+            <el-button :icon="Switch" :disabled="!canSubmitHandle" @click="openAdvancedAction('TRANSFER')">{{ t('workflow.tasks.detail.transfer') }}</el-button>
             <!-- 加签 -->
-            <el-button :icon="Plus" @click="actionDialogRef?.open('ADD_SIGN')">{{ t('workflow.tasks.detail.addSign') }}</el-button>
+            <el-button :icon="Plus" :disabled="!canSubmitHandle" @click="openAdvancedAction('ADD_SIGN')">{{ t('workflow.tasks.detail.addSign') }}</el-button>
           </AuthPermission>
         </div>
         <div class="drawer-footer-bar__right">
@@ -424,12 +516,13 @@ defineExpose({ open })
               v-if="!isStartNodeTask && returnableNodes.length > 0"
               type="danger"
               :icon="Close"
-              @click="actionDialogRef?.open('RETURN', comment)"
+              :disabled="!canSubmitHandle"
+              @click="openAdvancedAction('RETURN', comment)"
             >
               <!-- 驳回 -->
               {{ t('workflow.tasks.detail.reject') }}
             </el-button>
-            <el-button type="primary" :icon="Check" :loading="submitting" @click="handleApprove">
+            <el-button type="primary" :icon="Check" :loading="submitting" :disabled="!canSubmitHandle" @click="handleApprove">
               <!-- 重新提交 / 同意 -->
               {{ isStartNodeTask ? t('workflow.tasks.detail.resubmit') : t('workflow.tasks.detail.approve') }}
             </el-button>
@@ -454,6 +547,17 @@ defineExpose({ open })
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.detail-load-error {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.detail-load-error__actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .error-text {

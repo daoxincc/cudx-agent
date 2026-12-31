@@ -34,6 +34,8 @@ export default {
   detail: {
     defaultTitle: '流程实例详情',
     loadFailed: '加载流程详情失败',
+    loadFailedTip: '流程详情加载失败，为避免误操作已禁用审批操作，请点击重新加载。',
+    retryLoad: '重新加载',
     flowName: '流程名称',
     currentStatus: '当前状态',
     starter: '发起人',

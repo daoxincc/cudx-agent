@@ -36,6 +36,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     DEFINITION_GRAPH_JOIN_MUTUALLY_EXCLUSIVE_BRANCHES(400, "workflow.definition.graph_join_mutually_exclusive_branches", "并行汇聚节点【{0}】包含来自条件节点【{1}】的互斥入边分支，无法同时到达；请先使用任一汇聚（ANY）合流后再接入全量汇聚（ALL）"),
     DEFINITION_GRAPH_CONCURRENT_FAN_IN_REQUIRES_JOIN(400, "workflow.definition.graph_concurrent_fan_in_requires_join", "流程节点【{0}】存在可并发到达的多条上游入边，请先使用并行汇聚节点（JOIN）合流后再连接"),
     DEFINITION_GRAPH_CYCLE_DETECTED(400, "workflow.definition.graph_cycle_detected", "流程画布存在循环连线（节点【{0}】形成回路），请移除回路后再发布"),
+    DEFINITION_APPROVAL_AUTO_APPROVE_REQUIRED_FIELD_CONFLICT(400, "workflow.definition.approval_auto_approve_required_field_conflict", "审批节点【{0}】配置了超时自动通过，但包含发起阶段未强制填写的审批必填字段【{1}】，请调整超时策略或字段权限"),
     DEFINITION_START_NODE_MISSING(400, "workflow.definition.start_node_missing", "流程定义中未找到起始节点"),
     VERSION_NOT_FOUND(404, "workflow.version.not_found", "指定工作流发布版本不存在: definitionId={0}, version={1}"),
     VERSION_GRAPH_PARSE_FAILED(400, "workflow.version.graph_parse_failed", "工作流版本流程图解析失败"),

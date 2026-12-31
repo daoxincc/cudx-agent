@@ -96,7 +96,7 @@ export interface WorkflowInstance {
   status: WorkflowInstanceStatus
   currentNodeIds: string
   formData: string
-  variables: string
+  variables?: string
   errorMessage?: string
   startedAt: string
   finishedAt?: string
@@ -159,6 +159,14 @@ export interface WorkflowStartMeta {
   version: number
   formSchema: string
   fieldPermissions: Record<string, FieldPermission>
+}
+
+export interface WorkflowTaskActionResult {
+  id: string
+  status: WorkflowInstanceStatus
+  currentNodeIds: string
+  finishedAt?: string
+  updatedAt: string
 }
 
 export interface WorkflowInstanceDetail {
@@ -273,7 +281,7 @@ export const workflowApi = {
     id: string,
     body: { action: 'APPROVE' | 'REJECT'; comment?: string; formData?: Record<string, any> }
   ) =>
-    request<WorkflowInstance>(`/api/v1/workflow/tasks/${id}/handle`, {
+    request<WorkflowTaskActionResult>(`/api/v1/workflow/tasks/${id}/handle`, {
       method: 'POST',
       body: JSON.stringify(body)
     }),
@@ -291,7 +299,7 @@ export const workflowApi = {
       body: JSON.stringify(body)
     }),
   returnTask: (id: string, body: { targetNodeId: string; comment?: string }) =>
-    request<WorkflowInstance>(`/api/v1/workflow/tasks/${id}/return`, {
+    request<WorkflowTaskActionResult>(`/api/v1/workflow/tasks/${id}/return`, {
       method: 'POST',
       body: JSON.stringify(body)
     }),

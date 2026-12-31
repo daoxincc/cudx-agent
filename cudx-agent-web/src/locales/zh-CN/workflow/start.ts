@@ -18,5 +18,8 @@ export default {
   startFailed: '发起流程失败',
   loadMetaFailed: '加载已发布流程表单失败',
   loadMetaFailedTip: '无法获取当前已发布版本的发起表单与字段权限，为避免提交错误版本表单，已禁止提交。请点击重试。',
-  retryLoadMeta: '重新加载'
+  retryLoadMeta: '重新加载',
+  confirmNewRequestTitle: '确认作为新申请提交',
+  confirmNewRequestMessage: '上一次提交结果尚未确认，您已修改提交内容。继续提交将使用新的请求号，可能导致重复申请。请先在「我发起的」核对原申请状态，确认仍要继续提交吗？',
+  confirmNewRequestButton: '确认新发起'
 } as const

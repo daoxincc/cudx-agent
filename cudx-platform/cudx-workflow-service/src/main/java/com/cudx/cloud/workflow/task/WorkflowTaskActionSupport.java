@@ -253,15 +253,28 @@ public class WorkflowTaskActionSupport {
                 )
         );
         if (!mergeResult.changes().isEmpty()) {
-            instance.setFormData(rejectAndAuditHelper.writeJsonSafe(mergeResult.mergedFormData()));
+            String formDataJson = rejectAndAuditHelper.writeJsonSafe(mergeResult.mergedFormData());
             Map<String, Object> variables = rejectAndAuditHelper.readJsonMap(instance.getVariables());
             Map<String, Object> startVars = new LinkedHashMap<>(mergeResult.mergedFormData());
             startVars.put("starterId", instance.getStarterId());
             startVars.put("starterName", instance.getStarterName());
             startVars.put("title", instance.getTitle());
             variables.put("start", startVars);
-            instance.setVariables(rejectAndAuditHelper.writeJsonSafe(variables));
-            instanceMapper.updateById(instance);
+            String variablesJson = rejectAndAuditHelper.writeJsonSafe(variables);
+            instance.setFormData(formDataJson);
+            instance.setVariables(variablesJson);
+            instance.setUpdatedAt(now);
+            // 定向局部更新表单与变量列并附带预期状态保护，严禁全实体 updateById 回写防止并发覆盖无关字段
+            instanceMapper.update(
+                    new LambdaUpdateWrapper<WfInstanceEntity>()
+                            .eq(WfInstanceEntity::getId, instance.getId())
+                            .eq(WfInstanceEntity::getStatus, WorkflowInstanceStatus.WAITING_HUMAN.name())
+                            .set(WfInstanceEntity::getFormData, formDataJson,
+                                    WorkflowTaskSequenceAndLinkHelper.JSONB_TYPE_HANDLER_MAPPING)
+                            .set(WfInstanceEntity::getVariables, variablesJson,
+                                    WorkflowTaskSequenceAndLinkHelper.JSONB_TYPE_HANDLER_MAPPING)
+                            .set(WfInstanceEntity::getUpdatedAt, now)
+            );
             rejectAndAuditHelper.recordFormChanges(task.getNodeExecutionId(), user, mergeResult.changes(), now);
         }
 
