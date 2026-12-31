@@ -17,6 +17,7 @@ import org.springframework.util.StringUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -92,8 +93,15 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             throw new IllegalStateException("@CudxJob value must not be blank on "
                     + targetClass.getName() + "#" + method.getName());
         }
+        // 在注册时拒绝无法按注解契约执行的方法，避免错误结果被视作成功。
+        Class<?> resultType = method.getReturnType();
+        if (!Modifier.isPublic(method.getModifiers())
+                || (resultType != void.class && resultType != String.class && resultType != JobResult.class)) {
+            throw new IllegalStateException("@CudxJob 必须标注在返回 JobResult、String 或 void 的公有方法上："
+                    + targetClass.getName() + "#" + method.getName());
+        }
         Class<?>[] paramTypes = method.getParameterTypes();
-        if (paramTypes.length > 1 || (paramTypes.length == 1 && !JobContext.class.isAssignableFrom(paramTypes[0]))) {
+        if (paramTypes.length > 1 || (paramTypes.length == 1 && paramTypes[0] != JobContext.class)) {
             throw new IllegalStateException("@CudxJob method must have 0 parameter or 1 JobContext parameter: "
                     + targetClass.getName() + "#" + method.getName());
         }
@@ -167,6 +175,9 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             }
             if (rawResult instanceof String str) {
                 return JobResult.success(str);
+            }
+            if (method.getReturnType() == JobResult.class) {
+                return JobResult.fail("处理器未返回任务执行结果");
             }
             return JobResult.success();
         }

@@ -1,0 +1,60 @@
+package com.cudx.cloud.api.job.executor;
+
+import com.cudx.cloud.api.job.annotation.CudxJob;
+import com.cudx.cloud.api.job.model.JobResult;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** 处理器注册与执行契约测试。 */
+class JobHandlerRegistryTest {
+
+    /** 不支持的返回类型不能静默转换为成功。 */
+    @Test
+    void rejectsInvalidSignature() {
+        class Unsupported {
+            /** @return 不受支持的布尔结果 */
+            @CudxJob("invalid")
+            public boolean run() {
+                return false;
+            }
+        }
+        assertThrows(IllegalStateException.class, () -> register(new Unsupported()));
+    }
+
+    /**
+     * 显式返回执行结果的处理器必须提供结果。
+     *
+     * @throws Exception 调用处理器失败
+     */
+    @Test
+    void missingResultIsFailure() throws Exception {
+        class Missing {
+            /** @return 缺失的执行结果 */
+            @CudxJob("missing")
+            public JobResult run() {
+                return null;
+            }
+        }
+        assertFalse(register(new Missing()).get("missing").invoke(null).ok());
+    }
+
+    /**
+     * 在独立容器中注册测试处理器。
+     *
+     * @param bean 处理器对象
+     * @return 注册表
+     */
+    private JobHandlerRegistry register(Object bean) {
+        try (var context = new GenericApplicationContext()) {
+            context.registerBean("handler", Object.class, () -> bean);
+            context.refresh();
+            var registry = new JobHandlerRegistry();
+            registry.setApplicationContext(context);
+            registry.afterSingletonsInstantiated();
+            return registry;
+        }
+    }
+}
