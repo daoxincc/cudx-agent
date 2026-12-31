@@ -6,6 +6,7 @@ import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.scope.ScopedProxyUtils;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -47,6 +48,10 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
         }
         String[] beanNames = applicationContext.getBeanDefinitionNames();
         for (String beanName : beanNames) {
+            // 作用域代理和内部目标共享处理器注解，仅注册代理以保留作用域语义。
+            if (ScopedProxyUtils.isScopedTarget(beanName)) {
+                continue;
+            }
             Object bean;
             try {
                 bean = applicationContext.getBean(beanName);

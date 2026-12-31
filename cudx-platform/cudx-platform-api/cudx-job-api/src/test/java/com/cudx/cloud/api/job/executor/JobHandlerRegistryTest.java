@@ -4,10 +4,14 @@ import com.cudx.cloud.api.job.annotation.CudxJob;
 import com.cudx.cloud.api.job.model.JobResult;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Scope;
+import org.springframework.context.annotation.ScopedProxyMode;
 import org.springframework.context.support.GenericApplicationContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** 处理器注册与执行契约测试。 */
@@ -105,5 +109,33 @@ class JobHandlerRegistryTest {
         var factory = new ProxyFactory(new MissingWorker());
         var handler = register(factory.getProxy()).get("missingProxy");
         assertFalse(handler.invoke(null).ok());
+    }
+
+    /** 每次调用均应由作用域代理创建独立实例。 */
+    @Scope(value = "prototype", proxyMode = ScopedProxyMode.TARGET_CLASS)
+    public static class ScopedWorker {
+        /** 实例标识用于验证代理没有被绕过。 */
+        private final String instanceId = java.util.UUID.randomUUID().toString();
+
+        /** @return 当前实例标识 */
+        @CudxJob("scoped")
+        public String run() {
+            return instanceId;
+        }
+    }
+
+    /**
+     * 内部目标对象不能与作用域代理重复注册同一处理器。
+     *
+     * @throws Exception 调用任务失败
+     */
+    @Test
+    void registersScopedProxyOnce() throws Exception {
+        try (var context = new AnnotationConfigApplicationContext(ScopedWorker.class, JobHandlerRegistry.class)) {
+            var registry = context.getBean(JobHandlerRegistry.class);
+            assertEquals(1, registry.listMeta().size());
+            var handler = registry.get("scoped");
+            assertNotEquals(handler.invoke(null).message(), handler.invoke(null).message());
+        }
     }
 }
