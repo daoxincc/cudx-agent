@@ -12,6 +12,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,7 +30,7 @@ class JobLogCleanHandlerTest {
 
     @Test
     void cleanExpiredLogs_usesCustomRetentionDaysFromJsonParam() {
-        when(jobLogService.cleanBeforeDays(15)).thenReturn(42);
+        when(jobLogService.cleanForExecution(any(), eq(15))).thenReturn(42);
         JobLogCleanHandler handler = new JobLogCleanHandler(jobLogService, objectMapper);
         JobContext ctx = new JobContext(
                 UUID.randomUUID(), UUID.randomUUID(), "jobLogCleanJob", "jobLogCleanJob",
@@ -36,7 +38,7 @@ class JobLogCleanHandlerTest {
 
         JobResult result = handler.cleanExpiredLogs(ctx);
 
-        verify(jobLogService).cleanBeforeDays(15);
+        verify(jobLogService).cleanForExecution(ctx.getLogId(), 15);
         assertTrue(result.ok());
         assertTrue(result.message().contains("42"));
         assertTrue(result.message().contains("15"));
@@ -44,7 +46,7 @@ class JobLogCleanHandlerTest {
 
     @Test
     void cleanExpiredLogs_fallsBackTo30DaysWhenParamBlankOrInvalid() {
-        when(jobLogService.cleanBeforeDays(30)).thenReturn(7);
+        when(jobLogService.cleanForExecution(any(), eq(30))).thenReturn(7);
         JobLogCleanHandler handler = new JobLogCleanHandler(jobLogService, objectMapper);
 
         JobContext blankCtx = new JobContext(

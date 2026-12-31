@@ -3,6 +3,7 @@ package com.cudx.cloud.job.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.constant.TenantConstants;
@@ -76,21 +77,9 @@ public class JobLogServiceImpl implements JobLogService {
         }
 
         String tenantId = currentTenant();
-        List<UUID> authorizedJobIds = null;
-        if (!user.canAccessAllOrgs()) {
-            List<JobInfoEntity> tenantJobs = jobInfoMapper.selectList(
-                    new LambdaQueryWrapper<JobInfoEntity>()
-                            .select(JobInfoEntity::getId, JobInfoEntity::getOrgId,
-                                    JobInfoEntity::getOwnerUserId, JobInfoEntity::getCreatedBy)
-                            .eq(JobInfoEntity::getTenantId, tenantId)
-            );
-            authorizedJobIds = tenantJobs.stream()
-                    .filter(job -> DataScopeValidator.canAccess(user, job.getOrgId(), resolveJobCreator(job)))
-                    .map(JobInfoEntity::getId)
-                    .toList();
-            if (authorizedJobIds.isEmpty()) {
-                return PageResult.empty(current, size);
-            }
+        List<UUID> authorizedJobIds = authorizedJobs(user, tenantId);
+        if (authorizedJobIds != null && authorizedJobIds.isEmpty()) {
+            return PageResult.empty(current, size);
         }
 
         LambdaQueryWrapper<JobLogEntity> wrapper = new LambdaQueryWrapper<JobLogEntity>()
@@ -226,10 +215,66 @@ public class JobLogServiceImpl implements JobLogService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("清理历史任务日志")
     public int cleanBeforeDays(int retentionDays) {
-        int days = Math.max(1, retentionDays);
-        OffsetDateTime cutoff = OffsetDateTime.now().minusDays(days);
-        return jobLogMapper.deleteBefore(cutoff);
+        UserContext user = UserContextHolder.requireUser();
+        String tenantId = currentTenant();
+        return deleteFinished(tenantId, authorizedJobs(user, tenantId), retentionDays);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @DataChangeAudit("定时清理历史任务日志")
+    public int cleanForExecution(UUID logId, int retentionDays) {
+        // 后台执行器没有登录态，租户只能取自调度中心写入的执行记录。
+        JobLogEntity execution = logId == null ? null : jobLogMapper.selectById(logId);
+        if (execution == null || !StringUtils.hasText(execution.getTenantId())
+                || isTerminal(execution.getHandleStatus()) || !CLEAN_HANDLER.equals(execution.getHandlerName())) {
+            // 无权访问该任务执行日志
+            throw BusinessException.of(JobErrorCode.JOB_LOG_ACCESS_DENIED);
+        }
+        return deleteFinished(execution.getTenantId(), null, retentionDays);
+    }
+
+    /**
+     * 分页和手动清理共用任务数据范围。
+     *
+     * @param user 当前用户
+     * @param tenantId 租户标识
+     * @return 可见任务标识，空列表表示无权限，null 表示租户内全部可见
+     */
+    private List<UUID> authorizedJobs(UserContext user, String tenantId) {
+        if (user.canAccessAllOrgs()) {
+            return null;
+        }
+        return jobInfoMapper.selectList(new LambdaQueryWrapper<JobInfoEntity>()
+                        .select(JobInfoEntity::getId, JobInfoEntity::getOrgId,
+                                JobInfoEntity::getOwnerUserId, JobInfoEntity::getCreatedBy)
+                        .eq(JobInfoEntity::getTenantId, tenantId))
+                .stream()
+                .filter(job -> DataScopeValidator.canAccess(user, job.getOrgId(), resolveJobCreator(job)))
+                .map(JobInfoEntity::getId)
+                .toList();
+    }
+
+    /**
+     * 清理授权范围内的历史终态日志，保留排队中和执行中的记录。
+     *
+     * @param tenantId 租户标识
+     * @param jobs 授权任务标识，null 表示整个租户
+     * @param retentionDays 保留天数
+     * @return 清理条数
+     */
+    private int deleteFinished(String tenantId, List<UUID> jobs, int retentionDays) {
+        if (jobs != null && jobs.isEmpty()) {
+            return 0;
+        }
+        return jobLogMapper.delete(new LambdaQueryWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getTenantId, tenantId)
+                .in(jobs != null, JobLogEntity::getJobId, jobs)
+                .in(JobLogEntity::getHandleStatus, JobHandleStatus.SUCCESS.name(), JobHandleStatus.FAILED.name(),
+                        JobHandleStatus.TIMEOUT.name(), JobHandleStatus.KILLED.name())
+                .lt(JobLogEntity::getTriggerTime, OffsetDateTime.now().minusDays(Math.max(1, retentionDays))));
     }
 
     /**

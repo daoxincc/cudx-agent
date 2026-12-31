@@ -2,12 +2,10 @@ package com.cudx.cloud.job.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.job.entity.JobLogEntity;
-import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -59,13 +57,4 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
             FOR UPDATE SKIP LOCKED
             """)
     List<JobLogEntity> lockStaleDispatchingLogs(@Param("staleSeconds") int staleSeconds);
-
-    /**
-     * 按截止时间清理历史执行日志。
-     *
-     * @param cutoff 截止时间（早于此时间的记录将被删除）
-     * @return 删除记录条数
-     */
-    @Delete("DELETE FROM job_center.job_log WHERE trigger_time < #{cutoff}")
-    int deleteBefore(@Param("cutoff") OffsetDateTime cutoff);
 }

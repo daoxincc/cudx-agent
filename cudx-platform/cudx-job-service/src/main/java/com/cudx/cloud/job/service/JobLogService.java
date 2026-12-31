@@ -12,6 +12,9 @@ import java.util.UUID;
  */
 public interface JobLogService {
 
+    /** 内置历史日志清理处理器标识。 */
+    String CLEAN_HANDLER = "jobLogCleanJob";
+
     /**
      * 分页查询任务执行日志。
      *
@@ -50,4 +53,13 @@ public interface JobLogService {
      * @return 清理的日志条数
      */
     int cleanBeforeDays(int retentionDays);
+
+    /**
+     * 根据清理任务的执行日志确定租户，仅清理该租户已结束的日志。
+     *
+     * @param logId 清理任务本次执行日志
+     * @param retentionDays 保留天数
+     * @return 删除条数
+     */
+    int cleanForExecution(UUID logId, int retentionDays);
 }

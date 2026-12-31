@@ -39,11 +39,11 @@ public class JobLogCleanHandler {
      * @param context 任务执行上下文
      * @return 执行结果摘要
      */
-    @CudxJob(value = "jobLogCleanJob", description = "定期清理超过保留天数的定时任务历史执行日志")
+    @CudxJob(value = JobLogService.CLEAN_HANDLER, description = "定期清理超过保留天数的定时任务历史执行日志")
     public JobResult cleanExpiredLogs(JobContext context) {
         int retentionDays = parseRetentionDays(context.getParam());
         context.log("开始清理 {} 天前的定时任务执行日志", retentionDays);
-        int deleted = jobLogService.cleanBeforeDays(retentionDays);
+        int deleted = jobLogService.cleanForExecution(context.getLogId(), retentionDays);
         context.log("历史执行日志清理完成，共删除 {} 条记录", deleted);
         return JobResult.success("清理完成，共删除 " + deleted + " 条过期执行日志（保留最近 " + retentionDays + " 天）");
     }

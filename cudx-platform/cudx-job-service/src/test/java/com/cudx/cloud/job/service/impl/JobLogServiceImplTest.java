@@ -211,14 +211,19 @@ class JobLogServiceImplTest {
 
     @Test
     void cleanBeforeDays_enforcesMinimumOneDayRetention() {
-        when(jobLogMapper.deleteBefore(any(OffsetDateTime.class))).thenReturn(12);
+        when(jobLogMapper.delete(any(LambdaQueryWrapper.class))).thenReturn(12);
 
         int deleted = service.cleanBeforeDays(0);
 
         assertEquals(12, deleted);
-        ArgumentCaptor<OffsetDateTime> cutoffCaptor = ArgumentCaptor.forClass(OffsetDateTime.class);
-        verify(jobLogMapper).deleteBefore(cutoffCaptor.capture());
-        assertTrue(cutoffCaptor.getValue().isBefore(OffsetDateTime.now().minusHours(23)));
+        ArgumentCaptor<LambdaQueryWrapper> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(jobLogMapper).delete(captor.capture());
+        LambdaQueryWrapper<JobLogEntity> query = captor.getValue();
+        assertTrue(query.getSqlSegment().contains("tenant_id"));
+        assertTrue(query.getParamNameValuePairs().values().stream()
+                .anyMatch(value -> value instanceof OffsetDateTime cutoff
+                        && cutoff.isBefore(OffsetDateTime.now().minusHours(23))
+                        && cutoff.isAfter(OffsetDateTime.now().minusHours(25))));
     }
 
     @Test

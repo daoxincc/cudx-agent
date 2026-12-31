@@ -2,7 +2,12 @@ package com.cudx.cloud.job.pg;
 
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.util.UuidV7Util;
+import java.util.Set;
+import org.springframework.transaction.annotation.Transactional;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.scheduler.JobAlarmService;
@@ -327,5 +332,62 @@ class JobSchedulerPostgresIntegrationTest {
                 org.mockito.ArgumentMatchers.eq("失败"));
         verifyNoMoreInteractions(alarm);
         verifyNoInteractions(scheduler);
+    }
+
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    @DisplayName("手动清理仅删除当前租户已完成的过期日志")
+    void cleanupPreservesOtherTenantsAndActiveLogs() {
+        UUID jobId = insertJob("cleanup", 1, OffsetDateTime.now().plusHours(1));
+        UUID old = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.SUCCESS);
+        UUID active = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.RUNNING);
+        UUID other = insertOldLog(UuidV7Util.nextId(), TEST_TENANT + "_other", JobHandleStatus.SUCCESS);
+        String orgId = UuidV7Util.nextId().toString();
+        UserContext user = new UserContext(UuidV7Util.nextId().toString(), "operator", TEST_TENANT,
+                Set.of(), Set.of("job:log:clean"), true, orgId, "ORG", DataScopeType.ALL, Set.of(orgId));
+        UserContextHolder.runWith(user, () -> {
+            assertEquals(1, logs.cleanBeforeDays(1));
+            return null;
+        });
+        org.junit.jupiter.api.Assertions.assertNull(logMapper.selectById(old));
+        assertEquals(JobHandleStatus.RUNNING.name(), logMapper.selectById(active).getHandleStatus());
+        assertEquals(TEST_TENANT + "_other", logMapper.selectById(other).getTenantId());
+    }
+
+    /**
+     * 插入超过保留期的测试日志。
+     *
+     * @param jobId 任务标识
+     * @param tenant 租户
+     * @param state 执行状态
+     * @return 日志标识
+     */
+    private UUID insertOldLog(UUID jobId, String tenant, JobHandleStatus state) {
+        JobLogEntity log = new JobLogEntity();
+        log.setId(UuidV7Util.nextId());
+        log.setTenantId(tenant);
+        log.setJobId(jobId);
+        log.setJobCode("cleanup");
+        log.setJobName("清理测试");
+        log.setHandlerName("jobLogCleanJob");
+        log.setTriggerTime(OffsetDateTime.now().minusDays(3));
+        log.setCreatedAt(log.getTriggerTime());
+        log.setHandleStatus(state.name());
+        logMapper.insert(log);
+        return log.getId();
+    }
+
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    @DisplayName("定时清理依据执行记录隔离租户，保留活动日志")
+    void scheduledCleanupUsesExecutionTenant() {
+        UUID jobId = insertJob("scheduled_clean", 1, OffsetDateTime.now().plusHours(1));
+        UUID execution = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.RUNNING);
+        UUID other = insertOldLog(UuidV7Util.nextId(), TEST_TENANT + "_other", JobHandleStatus.SUCCESS);
+        UUID old = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.FAILED);
+        assertEquals(1, logs.cleanForExecution(execution, 1));
+        org.junit.jupiter.api.Assertions.assertNull(logMapper.selectById(old));
+        assertEquals(TEST_TENANT, logMapper.selectById(execution).getTenantId());
+        assertEquals(TEST_TENANT + "_other", logMapper.selectById(other).getTenantId());
     }
 }
