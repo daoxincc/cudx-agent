@@ -420,7 +420,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         WorkflowGraph graph = validateGraph(graphJson);
         WorkflowGraphValidator.validateForPublish(graph);
         workflowFormService.validateAutoApproveRequiredFields(graph, formSchema);
-        workflowFormService.validateStaticOptionDefinitionsForPublish(formSchema);
+        workflowFormService.validateFormSchemaForPublish(formSchema);
     }
 
     /**

@@ -261,6 +261,8 @@ public class WorkflowTaskActionSupport {
             startVars.put("starterName", instance.getStarterName());
             startVars.put("title", instance.getTitle());
             variables.put("start", startVars);
+            // 同步独立纯表单命名空间，避免审批修改后存量同名字段被实例元数据覆盖
+            variables.put("form", new LinkedHashMap<>(mergeResult.mergedFormData()));
             String variablesJson = rejectAndAuditHelper.writeJsonSafe(variables);
             instance.setFormData(formDataJson);
             instance.setVariables(variablesJson);

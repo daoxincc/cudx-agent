@@ -9,8 +9,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -84,7 +87,7 @@ public class ConditionNodeExecutor implements NodeExecutor {
     }
 
     /**
-     * 按比较运算符评估变量实际值与期望值是否满足条件。
+     * 按比较运算符评估变量实际值与期望值是否满足条件（严格区分空值、集合、数值与文本语义）。
      *
      * @param actual   表达式解析得到的实际值
      * @param operator 比较运算符（如 EQ、NE、GT、CONTAINS、EMPTY 等）
@@ -93,40 +96,173 @@ public class ConditionNodeExecutor implements NodeExecutor {
      */
     private boolean evaluate(Object actual, String operator, String expected) {
         if ("NOT_EMPTY".equals(operator)) {
-            return actual != null && !String.valueOf(actual).isBlank();
+            return !isEmptyValue(actual);
         }
         if ("EMPTY".equals(operator)) {
-            return actual == null || String.valueOf(actual).isBlank();
+            return isEmptyValue(actual);
         }
-        if (actual == null) {
-            return "NE".equals(operator) && !expected.isEmpty();
+        if (isEmptyValue(actual)) {
+            if ("EQ".equals(operator) || "==".equals(operator)) {
+                return expected.isEmpty();
+            }
+            if ("NE".equals(operator) || "!=".equals(operator)) {
+                return !expected.isEmpty();
+            }
+            return false;
         }
-        String actualStr = String.valueOf(actual).trim();
         return switch (operator) {
-            case "EQ", "==" -> actualStr.equalsIgnoreCase(expected);
-            case "NE", "!=" -> !actualStr.equalsIgnoreCase(expected);
-            case "CONTAINS" -> actualStr.toLowerCase().contains(expected.toLowerCase());
-            case "GT", ">" -> compareNumeric(actualStr, expected) > 0;
-            case "GTE", ">=" -> compareNumeric(actualStr, expected) >= 0;
-            case "LT", "<" -> compareNumeric(actualStr, expected) < 0;
-            case "LTE", "<=" -> compareNumeric(actualStr, expected) <= 0;
-            default -> actualStr.equalsIgnoreCase(expected);
+            case "EQ", "==" -> isEqual(actual, expected);
+            case "NE", "!=" -> !isEqual(actual, expected);
+            case "CONTAINS" -> evaluateContains(actual, expected);
+            case "GT", ">" -> compareOrdered(actual, expected, 1);
+            case "GTE", ">=" -> compareOrdered(actual, expected, 0) || compareOrdered(actual, expected, 1);
+            case "LT", "<" -> compareOrdered(actual, expected, -1);
+            case "LTE", "<=" -> compareOrdered(actual, expected, 0) || compareOrdered(actual, expected, -1);
+            default -> isEqual(actual, expected);
         };
     }
 
     /**
-     * 优先按 BigDecimal 精确数值比较，无法解析为数字时降级为字典序比较。
+     * 判断变量值是否为空（与表单校验口径一致：null、空白串、空集合、空 Map 为空；数值 0 与布尔 false 非空）。
      *
-     * @param left  左操作数文本
-     * @param right 右操作数文本
-     * @return 比较结果（负数/零/正数）
+     * @param value 待判断值
+     * @return 为空返回 {@code true}
      */
-    private int compareNumeric(String left, String right) {
+    private boolean isEmptyValue(Object value) {
+        if (value == null) {
+            return true;
+        }
+        if (value instanceof CharSequence seq) {
+            return seq.toString().trim().isEmpty();
+        }
+        if (value instanceof Collection<?> col) {
+            return col.isEmpty();
+        }
+        if (value instanceof Map<?, ?> map) {
+            return map.isEmpty();
+        }
+        return false;
+    }
+
+    /**
+     * 语义相等判断：仅当实际值为 {@link Number} 且目标可解析为有限十进制数时按 {@link BigDecimal#compareTo} 比较，
+     * 避免小数尾零或科学计数法影响相等性，同时保证文本编号（如 {@code "001"} 与 {@code "1"}）仍按字符串比较。
+     *
+     * @param actual   实际变量值
+     * @param expected 期望文本值
+     * @return 相等返回 {@code true}
+     */
+    private boolean isEqual(Object actual, String expected) {
+        if (actual instanceof Number number) {
+            BigDecimal actualDec = toBigDecimalOrNull(number);
+            BigDecimal expectedDec = parseBigDecimalSafe(expected);
+            if (actualDec != null && expectedDec != null) {
+                return actualDec.compareTo(expectedDec) == 0;
+            }
+        }
+        return String.valueOf(actual).trim().equalsIgnoreCase(expected);
+    }
+
+    /**
+     * 评估包含关系：集合按成员精确匹配（避免 {@code ["AA"]} 误命中 {@code "A"}），文本保留子串匹配。
+     *
+     * @param actual   实际变量值
+     * @param expected 期望成员或子串
+     * @return 满足包含关系返回 {@code true}
+     */
+    private boolean evaluateContains(Object actual, String expected) {
+        if (actual instanceof Collection<?> col) {
+            if (expected.isEmpty()) {
+                return false;
+            }
+            for (Object item : col) {
+                if (item != null && isEqual(item, expected)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (actual instanceof Map<?, ?>) {
+            return false;
+        }
+        return String.valueOf(actual).trim().toLowerCase(Locale.ROOT)
+                .contains(expected.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * 执行有序大小比较：
+     * <ul>
+     *     <li>集合/Map 不参与大小比较，直接返回 {@code false}；</li>
+     *     <li>若右值为有效数字，则要求左值也必须可解析为有限十进制数并使用 {@link BigDecimal#compareTo}，绝不降级字典序；</li>
+     *     <li>仅当左右均为非空纯文本（如 ISO 日期字符串）时，按字典序比较。</li>
+     * </ul>
+     *
+     * @param actual       实际变量值
+     * @param expected     期望文本值
+     * @param expectedSign 期望符号（-1 表示小于，0 表示等于，1 表示大于）
+     * @return 比较结果是否匹配期望符号
+     */
+    private boolean compareOrdered(Object actual, String expected, int expectedSign) {
+        if (actual instanceof Collection<?> || actual instanceof Map<?, ?> || expected.isEmpty()) {
+            return false;
+        }
+        BigDecimal rightDec = parseBigDecimalSafe(expected);
+        BigDecimal leftDec = actual instanceof Number number
+                ? toBigDecimalOrNull(number)
+                : parseBigDecimalSafe(String.valueOf(actual).trim());
+        if (leftDec != null && rightDec != null) {
+            return Integer.signum(leftDec.compareTo(rightDec)) == expectedSign;
+        }
+        if (rightDec != null || actual instanceof Number) {
+            return false;
+        }
+        String leftStr = String.valueOf(actual).trim();
+        return Integer.signum(leftStr.compareTo(expected)) == expectedSign;
+    }
+
+    /**
+     * 将任意有限 {@link Number} 转换为 {@link BigDecimal}。
+     *
+     * @param number 数值对象
+     * @return 有限十进制数值，非有限返回 {@code null}
+     */
+    private BigDecimal toBigDecimalOrNull(Number number) {
+        if (number == null) {
+            return null;
+        }
+        if (number instanceof BigDecimal bd) {
+            return Double.isFinite(bd.doubleValue()) ? bd : null;
+        }
+        if (number instanceof BigInteger bi) {
+            BigDecimal bd = new BigDecimal(bi);
+            return Double.isFinite(bd.doubleValue()) ? bd : null;
+        }
+        if (number instanceof Byte || number instanceof Short || number instanceof Integer || number instanceof Long) {
+            return BigDecimal.valueOf(number.longValue());
+        }
+        double d = number.doubleValue();
+        return Double.isFinite(d) ? BigDecimal.valueOf(d) : null;
+    }
+
+    /**
+     * 安全解析有限十进制数字文本，非法格式或非有限值返回 {@code null}。
+     *
+     * @param raw 原始文本
+     * @return 有限十进制数值或 {@code null}
+     */
+    private BigDecimal parseBigDecimalSafe(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
         try {
-            return new BigDecimal(left).compareTo(new BigDecimal(right));
+            double d = Double.parseDouble(trimmed);
+            if (!Double.isFinite(d)) {
+                return null;
+            }
+            return new BigDecimal(trimmed);
         } catch (NumberFormatException ex) {
-            log.debug("数值比较解析失败，降级为字典序比较: left={}, right={}, error={}", left, right, ex.getMessage());
-            return left.compareTo(right);
+            return null;
         }
     }
 

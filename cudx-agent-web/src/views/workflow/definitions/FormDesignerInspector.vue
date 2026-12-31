@@ -6,6 +6,7 @@ import {
   isFieldWidget,
   nextFormUid,
   PATTERN_PRESETS,
+  validateFormFieldKey,
   type FormFieldItem,
   type FormGridItem,
   type FormItem,
@@ -71,6 +72,10 @@ function getPatternPresetMessage(key: string, fallback: string): string {
 
 const selectedField = computed<FormFieldItem | null>(() =>
   props.selectedItem && isFieldWidget(props.selectedItem) ? props.selectedItem : null
+)
+
+const selectedFieldKeyError = computed<string | null>(() =>
+  selectedField.value ? validateFormFieldKey(selectedField.value.field) : null
 )
 
 const selectedGrid = computed<FormGridItem | null>(() =>
@@ -222,7 +227,7 @@ function applyPatternPreset(presetKey: string) {
         <!-- 字段控件属性 + 校验规则 -->
         <el-form v-else-if="selectedField" label-position="top" size="small">
           <!-- 字段标识（field，用于条件/AI 表达式） -->
-          <el-form-item :label="t('workflow.formDesigner.inspector.fieldKeyLabel')">
+          <el-form-item :label="t('workflow.formDesigner.inspector.fieldKeyLabel')" :error="selectedFieldKeyError || undefined">
             <!-- 如 amount、itemName -->
             <el-input v-model="selectedField.field" :placeholder="t('workflow.formDesigner.inspector.fieldKeyPlaceholder')" />
           </el-form-item>
@@ -288,11 +293,11 @@ function applyPatternPreset(presetKey: string) {
             <!-- 小数精度 -->
             <el-form-item :label="t('workflow.formDesigner.inspector.precisionLabel')">
               <el-input-number
-                :model-value="selectedField.props?.precision ?? 2"
+                :model-value="selectedField.props?.precision"
                 :min="0"
                 :max="6"
                 style="width: 100%"
-                @update:model-value="(v: number | undefined) => updateFieldProp('precision', v)"
+                @update:model-value="(v: number | undefined) => updateFieldProp('precision', v ?? undefined)"
               />
             </el-form-item>
           </template>

@@ -22,6 +22,8 @@ const props = withDefaults(
     readonlyAll?: boolean
     emptyText?: string
     onFieldTouched?: (field: string) => void
+    /** 可选：服务端原始表单快照，用于在审批态保留未编辑的存量高精度原值 */
+    preservedRawValues?: Record<string, unknown>
   }>(),
   {
     defaultPermission: 'EDIT',
@@ -33,7 +35,13 @@ const props = withDefaults(
 const formRef = ref<FormInstance>()
 
 const computedRules = computed(() =>
-  compileFormRules(props.schema, props.permissions, props.defaultPermission, props.readonlyAll)
+  compileFormRules(
+    props.schema,
+    props.permissions,
+    props.defaultPermission,
+    props.readonlyAll,
+    props.preservedRawValues
+  )
 )
 
 const hasAnyItems = computed(() => (props.schema?.items || []).length > 0)

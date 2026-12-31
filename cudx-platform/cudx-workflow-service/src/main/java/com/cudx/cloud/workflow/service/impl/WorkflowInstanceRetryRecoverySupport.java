@@ -23,6 +23,7 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
@@ -381,7 +382,7 @@ final class WorkflowInstanceRetryRecoverySupport {
     }
 
     /**
-     * 将流程实例变量 JSON 安全反序列化为可变有序映射，解析失败时返回空映射。
+     * 将流程实例变量 JSON 安全反序列化为可变有序映射（保留高精度十进制数值），解析失败时返回空映射。
      *
      * @param variablesJson 实例变量 JSON 字符串
      * @return 变量映射
@@ -391,9 +392,7 @@ final class WorkflowInstanceRetryRecoverySupport {
             return new LinkedHashMap<>();
         }
         try {
-            Map<String, Object> parsed = objectMapper.readValue(
-                    variablesJson, new TypeReference<Map<String, Object>>() {});
-            return parsed != null ? new LinkedHashMap<>(parsed) : new LinkedHashMap<>();
+            return ExactNumberMapDeserializer.readExactMap(objectMapper, variablesJson);
         } catch (Exception ex) {
             log.debug("解析流程实例变量 JSON 失败，原因：{}", ex.getMessage());
             return new LinkedHashMap<>();

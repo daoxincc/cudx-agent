@@ -23,11 +23,14 @@ public class StartNodeExecutor implements NodeExecutor {
     @Override
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> startOutput = new LinkedHashMap<>();
+        Map<String, Object> pureFormData = new LinkedHashMap<>();
         Object existingStart = context.variables().get("start");
         if (existingStart instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 if (entry.getKey() != null) {
-                    startOutput.put(String.valueOf(entry.getKey()), entry.getValue());
+                    String key = String.valueOf(entry.getKey());
+                    startOutput.put(key, entry.getValue());
+                    pureFormData.put(key, entry.getValue());
                 }
             }
         }
@@ -35,6 +38,8 @@ public class StartNodeExecutor implements NodeExecutor {
         startOutput.put("starterName", context.instance().getStarterName());
         startOutput.put("title", context.instance().getTitle());
         context.variables().put("start", startOutput);
+        // 同步独立纯表单命名空间，兼容存量定义中与 start 元数据同名的表单字段读取（如 {{form.title}}）
+        context.variables().put("form", pureFormData);
         return NodeExecutionResult.continueWith(startOutput);
     }
 }

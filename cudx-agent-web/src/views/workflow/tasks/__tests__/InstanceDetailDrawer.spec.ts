@@ -424,7 +424,7 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
       formSchema: JSON.stringify({
         version: 2,
         items: [
-          { id: 'f_amount', field: 'amount', label: '金额', widget: 'NUMBER', props: { precision: 2 } },
+          { id: 'f_amount', field: 'amount', label: '金额', widget: 'NUMBER' },
           { id: 'f_remark', field: 'remark', label: '备注', widget: 'INPUT' },
           { id: 'f_flag', field: 'flag', label: '加急开关', widget: 'SWITCH' }
         ]

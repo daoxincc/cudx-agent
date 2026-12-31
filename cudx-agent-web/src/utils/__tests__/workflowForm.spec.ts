@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   compareDecimalValues,
+  compileFormRules,
   computeApprovalFormDiff,
   createDefaultFormItem,
   isFormFieldValueEqual,
   migrateFormDataForSchemaWithReport,
   normalizeExactDecimal,
   parseFormDataPreservingDecimals,
+  validateFormFieldKey,
   type FormFieldItem,
   type FormSchemaV2
 } from '../workflowForm'
@@ -192,5 +194,49 @@ describe('workflowForm (WF-21, WF-22, WF-23)', () => {
 
     const numberItem = createDefaultFormItem('NUMBER') as FormFieldItem
     expect(numberItem.props?.min).toBeUndefined()
+  })
+
+  it('validates reserved/dotted field keys and enforces decimal precision 0/2/6/unset while preserving unedited legacy values (WF-31 & WF-32)', async () => {
+    // WF-31：字段标识保留名与带点号校验
+    expect(validateFormFieldKey('title')).toContain('保留')
+    expect(validateFormFieldKey('starterId')).toContain('保留')
+    expect(validateFormFieldKey('starterName')).toContain('保留')
+    expect(validateFormFieldKey('cost.total')).toContain('点号')
+    expect(validateFormFieldKey('budget_total')).toBeNull()
+
+    // WF-32：小数精度校验（0、2、6、不设置）及未编辑存量原值保护
+    const schema: FormSchemaV2 = {
+      version: 2,
+      formConfig: { labelWidth: 110, labelPosition: 'right', gutter: 16 },
+      items: [
+        { id: 'n0', field: 'qty', label: '数量', widget: 'NUMBER', props: { precision: 0 } },
+        { id: 'n2', field: 'amount', label: '金额', widget: 'NUMBER', props: { precision: 2 } },
+        { id: 'n6', field: 'rate', label: '汇率', widget: 'NUMBER', props: { precision: 6 } },
+        { id: 'nu', field: 'rawNum', label: '无限制', widget: 'NUMBER' }
+      ]
+    }
+    const runValidator = (rulesMap: ReturnType<typeof compileFormRules>, field: string, value: unknown) =>
+      new Promise<string | null>((resolve) => {
+        const list = rulesMap[field] as Array<{ validator?: (r: unknown, v: unknown, cb: (e?: Error) => void) => void }>
+        const validator = list?.[0]?.validator
+        if (!validator) return resolve(null)
+        validator({}, value, (err?: Error) => resolve(err ? err.message : null))
+      })
+
+    const rules = compileFormRules(schema, {}, 'EDIT', false)
+    expect(await runValidator(rules, 'qty', '12')).toBeNull()
+    expect(await runValidator(rules, 'qty', '12.5')).toContain('整数')
+    expect(await runValidator(rules, 'amount', '12.34')).toBeNull()
+    expect(await runValidator(rules, 'amount', '12.3456')).toContain('最多允许 2 位小数')
+    expect(await runValidator(rules, 'rate', '1.123456')).toBeNull()
+    expect(await runValidator(rules, 'rate', '1.1234567')).toContain('最多允许 6 位小数')
+    expect(await runValidator(rules, 'rawNum', '99.999999999999999')).toBeNull()
+
+    // 审批态保留未编辑的存量超精度值，但主动编辑为其他超精度值时拦截
+    const approvalRules = compileFormRules(schema, { amount: 'EDIT' }, 'READONLY', false, {
+      amount: '99.999999999999999'
+    })
+    expect(await runValidator(approvalRules, 'amount', '99.999999999999999')).toBeNull()
+    expect(await runValidator(approvalRules, 'amount', '12.3456')).toContain('最多允许 2 位小数')
   })
 })

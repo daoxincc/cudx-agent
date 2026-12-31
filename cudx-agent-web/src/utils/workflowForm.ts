@@ -800,15 +800,41 @@ export function getEffectivePermission(
   return raw
 }
 
+/** start 命名空间被系统元数据占用的保留字段标识（不区分大小写） */
+export const RESERVED_FORM_FIELD_KEYS = new Set(['starterid', 'startername', 'title'])
+
+/** 合法表单字段标识正则：禁止点号等路径分隔符与空白，避免破坏表达式路径解析 */
+const VALID_FORM_FIELD_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_-]*$/
+
+/**
+ * 校验表单字段标识是否合法（拒绝系统保留变量名及含点号/非法字符的标识）。
+ * 合法返回 null，否则返回中文校验错误原因。
+ */
+export function validateFormFieldKey(rawField?: string | null): string | null {
+  const key = (rawField ?? '').trim()
+  if (!key) {
+    return '字段标识不能为空'
+  }
+  if (RESERVED_FORM_FIELD_KEYS.has(key.toLowerCase())) {
+    return `字段标识「${key}」为系统保留变量名（starterId / starterName / title），请更换其他标识`
+  }
+  if (!VALID_FORM_FIELD_KEY_RE.test(key)) {
+    return `字段标识「${key}」格式不合法，仅支持字母、数字、下划线或短横线，且不能包含点号`
+  }
+  return null
+}
+
 /**
  * 将 Schema 校验配置 + 节点字段权限编译为 Element Plus FormRules。
- * HIDDEN / READONLY 字段自动跳过校验，REQUIRED 权限动态强制叠加必填规则。
+ * HIDDEN / READONLY 字段自动跳过校验，REQUIRED 权限动态强制叠加必填规则；
+ * preservedRawValues 用于在审批场景保留未编辑的存量高精度原值，避免小数精度规则阻断审批。
  */
 export function compileFormRules(
   schema: FormSchemaV2,
   permissions?: Record<string, FieldPermission>,
   defaultPerm: FieldPermission = 'EDIT',
-  readonlyAll = false
+  readonlyAll = false,
+  preservedRawValues?: Record<string, unknown>
 ): FormRules {
   const rulesMap: FormRules = {}
   const fields = flattenFormFields(schema)
@@ -845,8 +871,30 @@ export function compileFormRules(
         validator: (_rule, value, callback) => {
           if (value === undefined || value === null || String(value).trim() === '') return callback()
           const trimmed = String(value).trim()
-          if (normalizeExactDecimal(trimmed) === null || !Number.isFinite(Number(trimmed))) {
+          const normalized = normalizeExactDecimal(trimmed)
+          if (normalized === null || !Number.isFinite(Number(trimmed))) {
             return callback(new Error(`「${f.label}」必须为有效数字`))
+          }
+          const rawPrecision = f.props?.precision
+          if (rawPrecision !== undefined && rawPrecision !== null && String(rawPrecision).trim() !== '') {
+            const maxScale = Number(rawPrecision)
+            if (Number.isInteger(maxScale) && maxScale >= 0) {
+              const preservedVal =
+                preservedRawValues && Object.prototype.hasOwnProperty.call(preservedRawValues, f.field)
+                  ? preservedRawValues[f.field]
+                  : undefined
+              const isUneditedPreserved =
+                preservedVal !== undefined && isFormFieldValueEqual(value, preservedVal, 'NUMBER')
+              if (!isUneditedPreserved) {
+                const fracLen = normalized.includes('.') ? normalized.split('.')[1].length : 0
+                if (fracLen > maxScale) {
+                  if (maxScale === 0) {
+                    return callback(new Error(`「${f.label}」必须为整数`))
+                  }
+                  return callback(new Error(`「${f.label}」最多允许 ${maxScale} 位小数`))
+                }
+              }
+            }
           }
           callback()
         },

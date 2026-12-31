@@ -7,6 +7,7 @@ import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
+import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.type.TypeReference;
@@ -405,7 +406,7 @@ final class WorkflowGraphRoundTopologySupport {
     }
 
     /**
-     * 将流程上下文变量 JSON 字符串反序列化为有序可变 Map，失败时记告警并返回空 Map。
+     * 将流程上下文变量 JSON 字符串反序列化为有序可变 Map（保留高精度十进制数值），失败时记告警并返回空 Map。
      *
      * @param json 变量 JSON 文本
      * @return 变量 Map
@@ -415,7 +416,7 @@ final class WorkflowGraphRoundTopologySupport {
             return new LinkedHashMap<>();
         }
         try {
-            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
+            return ExactNumberMapDeserializer.readExactMap(objectMapper, json);
         } catch (Exception ex) {
             log.warn("解析工作流实例上下文变量 JSON 失败: {}", ex.getMessage());
             return new LinkedHashMap<>();

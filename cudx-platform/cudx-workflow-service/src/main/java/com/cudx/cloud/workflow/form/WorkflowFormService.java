@@ -36,6 +36,10 @@ import java.util.regex.PatternSyntaxException;
 public class WorkflowFormService {
 
     private static final String CONFIG_KEY_FIELD_PERMISSIONS = "fieldPermissions";
+    /** {@code start} 命名空间被系统元数据占用的保留字段标识（不区分大小写） */
+    private static final Set<String> RESERVED_START_FIELD_KEYS = Set.of("starterid", "startername", "title");
+    /** 合法表单字段标识正则：禁止点号等路径分隔符与空白，避免破坏表达式路径解析 */
+    private static final Pattern VALID_FIELD_KEY_PATTERN = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_-]*$");
 
     private final ObjectMapper objectMapper;
 
@@ -182,7 +186,7 @@ public class WorkflowFormService {
                 continue;
             }
             Object val = safeInput.get(def.field());
-            validateFieldValue(def, perm, val);
+            validateFieldValue(def, perm, val, true);
             if (safeInput.containsKey(def.field())) {
                 sanitized.put(def.field(), normalizeFieldValue(def, val));
             }
@@ -262,14 +266,16 @@ public class WorkflowFormService {
                 continue;
             }
             Object oldVal = merged.get(def.field());
-            Object effectiveVal = hasSubmission && submitted.containsKey(def.field())
+            boolean fieldSubmitted = hasSubmission && submitted.containsKey(def.field());
+            Object effectiveVal = fieldSubmitted
                     ? submitted.get(def.field())
                     : oldVal;
 
             if (validateRules) {
-                validateFieldValue(def, perm, effectiveVal);
+                // 仅当本次审批实际提交了该字段时校验小数位数，避免未编辑的存量高精度原值阻断审批
+                validateFieldValue(def, perm, effectiveVal, fieldSubmitted);
             }
-            if (hasSubmission && submitted.containsKey(def.field())) {
+            if (fieldSubmitted) {
                 Object normalizedVal = normalizeFieldValue(def, effectiveVal);
                 if (baseFormData != null && baseFormData.containsKey(def.field())) {
                     Object baseVal = normalizeFieldValue(def, baseFormData.get(def.field()));
@@ -365,6 +371,30 @@ public class WorkflowFormService {
     }
 
     /**
+     * 发布前校验表单字段定义：拦截保留变量名、带点号或非法格式的字段标识，以及空静态选项列表。
+     *
+     * @param formSchemaJson 待发布的表单 Schema JSON
+     */
+    public void validateFormSchemaForPublish(String formSchemaJson) {
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        for (FormFieldDef def : fields) {
+            String fieldKey = def.field() != null ? def.field().trim() : "";
+            if (RESERVED_START_FIELD_KEYS.contains(fieldKey.toLowerCase(Locale.ROOT))) {
+                // 表单字段标识【{0}】为系统保留变量名，请更换其他标识
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_RESERVED, fieldKey);
+            }
+            if (!VALID_FIELD_KEY_PATTERN.matcher(fieldKey).matches()) {
+                // 表单字段标识【{0}】格式不合法，仅支持字母、数字、下划线或短横线，且不能包含点号
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_INVALID, fieldKey);
+            }
+            if (isStaticOptionWidget(def.widget()) && def.options().isEmpty()) {
+                // 表单字段【{0}】至少需要配置一个有效选项，请补充后再发布
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_STATIC_OPTIONS_REQUIRED, def.label());
+            }
+        }
+    }
+
+    /**
      * 发布前校验：检查表单中所有静态选项控件（SELECT / RADIO / CHECKBOX）均至少配置了一个有效选项，
      * 防止空选项列表被发布后导致表单无法合法选择或绕过选项校验。
      *
@@ -420,13 +450,14 @@ public class WorkflowFormService {
     }
 
     /**
-     * 校验单个表单字段值是否满足必填、数值范围、长度及正则表达式约束。
+     * 校验单个表单字段值是否满足必填、数值范围、小数精度、静态选项、长度及正则表达式约束。
      *
-     * @param def  表单字段定义
-     * @param perm 当前节点对该字段的有效权限
-     * @param val  待校验的字段值
+     * @param def               表单字段定义
+     * @param perm              当前节点对该字段的有效权限
+     * @param val               待校验的字段值
+     * @param validatePrecision 是否校验数字小数位数上限（发起或本次主动编辑时为 true，未编辑存量原值为 false）
      */
-    private void validateFieldValue(FormFieldDef def, FieldPermission perm, Object val) {
+    private void validateFieldValue(FormFieldDef def, FieldPermission perm, Object val, boolean validatePrecision) {
         boolean mustFill = perm == FieldPermission.REQUIRED || def.required();
         boolean empty = isEmptyValue(val);
         if (mustFill && empty) {
@@ -443,6 +474,21 @@ public class WorkflowFormService {
 
         if ("NUMBER".equalsIgnoreCase(def.widget())) {
             BigDecimal num = normalizeNumber(val, def.label());
+            if (validatePrecision && def.precision() != null && def.precision() >= 0) {
+                int actualScale = Math.max(0, num.stripTrailingZeros().scale());
+                if (actualScale > def.precision()) {
+                    if (def.precision() == 0) {
+                        // 「{0}」必须为整数
+                        throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_INTEGER_REQUIRED, def.label());
+                    }
+                    // 「{0}」最多允许 {1} 位小数
+                    throw BusinessException.of(
+                            WorkflowErrorCode.FORM_FIELD_PRECISION_EXCEEDED,
+                            def.label(),
+                            def.precision()
+                    );
+                }
+            }
             if (def.min() != null && num.compareTo(def.min()) < 0) {
                 // 「{0}」不能小于 {1}
                 throw BusinessException.of(
@@ -728,10 +774,14 @@ public class WorkflowFormService {
                 JsonNode optionsNode = item.get("options");
                 boolean hasStaticOptionsConfig = optionsNode != null && optionsNode.isArray();
                 List<String> options = extractStaticOptionValues(optionsNode);
+                JsonNode propsNode = item.get("props");
+                Integer precision = propsNode != null && propsNode.isObject()
+                        ? nullableInt(propsNode.get("precision"))
+                        : null;
                 target.add(new FormFieldDef(
                         field, label, widget.isBlank() ? "INPUT" : widget,
                         required, requiredMsg, minLen, maxLen, min, max, pattern, patternMsg,
-                        multiple, options, hasStaticOptionsConfig));
+                        multiple, options, hasStaticOptionsConfig, precision));
             }
         }
     }

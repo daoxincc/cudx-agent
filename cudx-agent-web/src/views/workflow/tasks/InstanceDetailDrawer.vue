@@ -527,6 +527,7 @@ defineExpose({ open })
             default-permission="READONLY"
             :readonly-all="!isPendingTask"
             :on-field-touched="handleEditableFieldTouched"
+            :preserved-raw-values="rawServerSnapshot"
           />
         </div>
         <el-descriptions

@@ -58,16 +58,37 @@ public class TemplateExpressionResolver {
         }
         String[] segments = cleanPath.split("\\.");
         Object current = variables;
-        for (String segment : segments) {
-            if (current instanceof Map<?, ?> map) {
-                current = map.get(segment);
-            } else {
+        for (int i = 0; i < segments.length; i++) {
+            if (!(current instanceof Map<?, ?> map)) {
                 return null;
             }
+            // 兼容存量带点表单字段（如 start.cost.total 中 start Map 直接包含键 "cost.total"）
+            if (i < segments.length - 1) {
+                String remainingKey = joinFrom(segments, i);
+                if (map.containsKey(remainingKey)) {
+                    return map.get(remainingKey);
+                }
+            }
+            current = map.get(segments[i]);
             if (current == null) {
                 return null;
             }
         }
         return current;
+    }
+
+    /**
+     * 从指定下标开始用点号拼接剩余路径段。
+     *
+     * @param segments   路径段数组
+     * @param startIndex 起始下标
+     * @return 拼接后的剩余路径键名
+     */
+    private String joinFrom(String[] segments, int startIndex) {
+        StringBuilder sb = new StringBuilder(segments[startIndex]);
+        for (int i = startIndex + 1; i < segments.length; i++) {
+            sb.append('.').append(segments[i]);
+        }
+        return sb.toString();
     }
 }

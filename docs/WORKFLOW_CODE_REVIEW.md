@@ -1,5 +1,74 @@
 # Workflow 逻辑与代码审查
 
+## 第七轮复核（89a17fdf）
+
+对比 `3147eac6..89a17fdf`。**WF-22、WF-25、WF-26、WF-27 的原场景均通过。** 本轮新增 5 项问题，优先处理 WF-28 和 WF-29。两者都会影响条件分支选择，即使表单中的原始数据正确，流程仍可能走错路径。以下行号对应本轮提交。
+
+### 第六轮问题复核
+
+| 编号 | 复测结果 |
+| --- | --- |
+| WF-22 | 删除最后一个选项后，[前端迁移](../cudx-agent-web/src/utils/workflowForm.ts#L526)不再保留 OLD。[发布校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L373)拒绝空列表，存量空列表提交 OLD 也返回选项无效。 |
+| WF-25 | 在真实表单上将必填开关打开再关闭，[审批差异](../cudx-agent-web/src/utils/workflowForm.ts#L753)包含 false，缺失的服务端原值按 null 提交。 |
+| WF-26 | 保留旧配置 `props.min = 0` 及 `rules.min = -10`，实际挂载[数字输入框](../cudx-agent-web/src/components/workflow/WorkflowFormRenderNode.vue#L138)后 -5 未被改为 0，直接同意不产生金额变更。 |
+| WF-27 | 从空值和 80 两种初值分别输入 `9007199254740993`，失焦后显示值与待提交值均保留全部数字。 |
+
+### WF-28 · P1　流程引擎读回变量时丢失精度，金额走错分支
+
+使用当前编译产物，将含有 `start.x` 的 JSON 交给引擎实际使用的 [readVariables](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphRoundTopologySupport.java#L413)，再调用 [ConditionNodeExecutor](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L59)。配置一条条件和一条默认分支。对照组只替换为项目已有的 [readExactMap](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/ExactNumberMapDeserializer.java#L57)。
+
+| 原始金额 | 条件 | 引擎读到的值 | 实际分支 | 精确读取后的分支 |
+| --- | --- | --- | --- | --- |
+| 99.999999999999999 | 小于 100 | 100.0 | 默认 | 条件命中 |
+| 100.000000000000001 | 大于 100 | 100.0 | 默认 | 条件命中 |
+
+[发起和审批后推进](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowEngine.java#L248)会重新读取变量。普通对象映射已将小数转成双精度数，下游即使使用十进制比较也无法恢复末位。此前对表单请求和详情的修复没有覆盖这条读取路径。
+
+**修复与验收**　统一使用精确数值读取方式。对发起后立即判断、人工审批后继续判断、失败重试分别验证阈值上下和恰好等于阈值的情况，断言实际目标节点及持久化变量值。
+
+### WF-29 · P1　空集合被判为非空，空文本能命中金额条件
+
+直接执行[条件运算符](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L94)得到以下结果。
+
+| 输入 | 条件 | 实际行为 |
+| --- | --- | --- |
+| 空数组 `[]` | 非空 | 命中。空集合被转为两个字符组成的文本 |
+| 空字符串 | 小于 100 | 命中。数值解析失败后退回字符串排序 |
+| 多选值 `["AA"]` | 包含 A | 命中。按整段文本查子串，未按选项值判断 |
+
+第一项与[表单校验的空值定义](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L613)不一致。第二项意味着未填写的值也可能进入低金额分支。第三项需明确多选“包含”是否指成员匹配，当前行为可能误选相近的选项代码。
+
+**修复与验收**　先区分空值、集合、数字和文本。对空值不执行大小比较，集合按元素判断，文本保留子串匹配。增加空数组、空白文本、数值零、相近选项代码及正常文本用例。
+
+### WF-30 · P2　数值相等判断受小数尾零影响
+
+同一条件执行器中，JSON 数值 `10.0` 与设计器输入的 `10` 比较，EQ 未命中、NE 命中。换成精确数值读取后结果不变。[相等判断](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L104)比较字符串，大小判断却按数值比较，导致同一数字可同时满足“大于等于 10”“小于等于 10”和“不等于 10”。
+
+**修复与验收**　实际值为数值且目标可解析为数字时，使用统一的十进制比较。文本编号继续按字符串处理，避免将 `001` 和 `1` 合并。回归覆盖整数、小数尾零、指数形式和文本编号。
+
+### WF-31 · P2　表单字段名与流程变量冲突，表达式取到错误内容
+
+[设计器](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L224)允许编辑用于表达式的字段标识。调用发起过滤、开始节点及表达式解析器，表单中的 `title` 为 `budget`，`cost.total` 为 90，实例标题为 `application`。实际结果如下。
+
+- [开始节点](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/StartNodeExecutor.java#L34)写入实例元数据后，`start.title` 取到 `application`。审批修改表单时[同样会覆盖](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/task/WorkflowTaskActionSupport.java#L259)。`starterId` 和 `starterName` 也占用该命名空间。
+- [表达式解析器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/TemplateExpressionResolver.java#L59)按点拆分路径，`start.cost.total` 返回 null，虽然扁平表单中确实保存了 90。
+
+**修复与验收**　设计器与发布接口统一校验保留名及路径分隔符，既有定义保留兼容读取方式。覆盖普通字段、保留名、带点字段，核对发起和再次审批后的条件取值。
+
+### WF-32 · P2　数字输入改为文本后，设计器的小数精度设置不再生效
+
+[设计器](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L288)仍提供“小数精度”。配置 `props.precision = 2` 后，真实控件输入 `12.3456` 并失焦，前端校验成功且模型保留四位小数。后端发起过滤也接受该值。[当前渲染器](../cudx-agent-web/src/components/workflow/WorkflowFormRenderNode.vue#L138)保留原始文本，但未使用精度配置。
+
+**修复与验收**　明确该配置的含义。如果限制输入位数，前后端按十进制文本校验并给出提示。如果只控制显示，界面注明用途并按配置展示。两种方案都应保留未编辑的存量原值，避免再次发生自动舍入。测试精度 0、2、6 和不设置精度的情况。
+
+### 本轮验证记录
+
+- 后端执行 `mvn -B test -pl cudx-platform/cudx-workflow-service -am "-Dtest=com.cudx.cloud.workflow.**.*Test" "-Dsurefire.failIfNoSpecifiedTests=false"`，构建成功。165 项中 156 项通过，9 项 PostgreSQL 集成测试因 Docker 不可用跳过。
+- 前端执行 `pnpm --dir cudx-agent-web run test:unit workflow`，6 个文件共 26 项通过。独立类型检查和生产构建均通过。
+- 额外运行 10 项临时 Vitest 检查，9 项通过，WF-32 的精度限制断言失败。使用 JShell 调用当前编译的表单服务、变量读取方法、开始节点、条件执行器及表达式解析器。分支结果来自实际执行器，未跑完整数据库流程或浏览器端到端测试。临时文件已清理，本轮仅更新报告。
+
+---
+
 ## 第六轮复核（3147eac6）
 
 对比 `a737037a..3147eac6`。**WF-17、WF-21、WF-23、WF-24 原场景通过。WF-22 在删除最后一个静态选项时仍可复现。** 本轮新增 3 项问题，建议优先修复 WF-25 和 WF-26，避免正常审批被阻断或金额被无意改写。
