@@ -60,11 +60,16 @@ public class JobLogCleanHandler {
         }
         try {
             JsonNode node = objectMapper.readTree(param);
-            if (node != null && node.has("retentionDays") && node.get("retentionDays").asInt(0) > 0) {
-                return node.get("retentionDays").asInt();
+            JsonNode days = node == null ? null : node.get("retentionDays");
+            // 禁止布尔值转为 1、小数截断及长整数溢出，同时兼容字符串形式的整数。
+            if (days != null && (days.isIntegralNumber() || days.isString())) {
+                int value = Integer.parseInt(days.asString().trim());
+                if (value > 0) {
+                    return value;
+                }
             }
         } catch (Exception ex) {
-            log.warn("解析日志清理任务 JSON 参数失败，回退默认保留 30 天: param={}", param, ex);
+            log.warn("解析日志清理任务参数失败，默认保留 30 天，异常类型：{}", ex.getClass().getSimpleName());
         }
         return 30;
     }

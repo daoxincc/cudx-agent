@@ -9,6 +9,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,6 +43,12 @@ class JobLogCleanHandlerTest {
         assertTrue(result.ok());
         assertTrue(result.message().contains("42"));
         assertTrue(result.message().contains("15"));
+
+        JobContext text = new JobContext(
+                UUID.randomUUID(), UUID.randomUUID(), JobLogService.CLEAN_HANDLER, JobLogService.CLEAN_HANDLER,
+                "{\"retentionDays\": \"15\"}", 0, 1, "trace-text");
+        assertTrue(handler.cleanExpiredLogs(text).ok());
+        verify(jobLogService).cleanForExecution(text.getLogId(), 15);
     }
 
     @Test
@@ -60,5 +67,18 @@ class JobLogCleanHandlerTest {
         JobContext nonPositiveCtx = new JobContext(
                 UUID.randomUUID(), UUID.randomUUID(), "jobLogCleanJob", "jobLogCleanJob", "{\"retentionDays\": -5}", 0, 1, "trace-4");
         assertTrue(handler.cleanExpiredLogs(nonPositiveCtx).ok());
+    }
+
+    /** 非整数不得通过隐式转换将保留期缩短为一天。 */
+    @Test
+    void cleanExpiredLogs_doesNotCoerceInvalidDaysToOne() {
+        JobLogCleanHandler handler = new JobLogCleanHandler(jobLogService, objectMapper);
+        for (String value : List.of("true", "1.9", "4294967297")) {
+            JobContext context = new JobContext(
+                    UUID.randomUUID(), UUID.randomUUID(), JobLogService.CLEAN_HANDLER, JobLogService.CLEAN_HANDLER,
+                    "{\"retentionDays\":" + value + "}", 0, 1, "trace-invalid");
+            assertTrue(handler.cleanExpiredLogs(context).ok());
+            verify(jobLogService).cleanForExecution(context.getLogId(), 30);
+        }
     }
 }
