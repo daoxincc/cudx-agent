@@ -319,4 +319,29 @@ class JobInfoServiceImplTest {
         assertEquals("SERIAL", saved.getBlockStrategy());
         assertEquals("IGNORE", saved.getMisfireStrategy());
     }
+
+    /** 接口与任务表单使用一致的超时和重试边界。 */
+    @Test
+    void shouldRejectOutOfRangeExecutionSettings() {
+        JobInfoSaveRequest request = validBeanRequest("invalid-limits", JobStatusConstants.STATUS_STOPPED);
+        for (int seconds : List.of(-1, 0, 4, 86401)) {
+            request.setTimeoutSeconds(seconds);
+            assertThrows(BusinessException.class, () -> service.create(request));
+        }
+        request.setTimeoutSeconds(5);
+        for (int retries : List.of(-1, 11)) {
+            request.setRetryCount(retries);
+            assertThrows(BusinessException.class, () -> service.create(request));
+        }
+        request.setRetryCount(0);
+        assertEquals(5, service.create(request).getTimeoutSeconds());
+        request.setTimeoutSeconds(86400);
+        request.setRetryCount(10);
+        assertEquals(10, service.create(request).getRetryCount());
+        request.setTimeoutSeconds(null);
+        request.setRetryCount(null);
+        JobInfoEntity defaults = service.create(request);
+        assertEquals(60, defaults.getTimeoutSeconds());
+        assertEquals(0, defaults.getRetryCount());
+    }
 }

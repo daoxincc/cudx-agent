@@ -53,6 +53,12 @@ public class JobInfoServiceImpl implements JobInfoService {
     private static final int MAX_EXECUTOR_ADDRESS_LENGTH = 255;
     /** 网络端口上限。 */
     private static final int MAX_PORT = 65535;
+    /** 任务允许的最短超时时间（秒）。 */
+    private static final int MIN_TIMEOUT_SECONDS = 5;
+    /** 任务允许的最长超时时间（秒）。 */
+    private static final int MAX_TIMEOUT_SECONDS = 86400;
+    /** 单次执行失败后的最大重试次数。 */
+    private static final int MAX_RETRY_COUNT = 10;
 
     private final JobInfoMapper jobInfoMapper;
     private final ScheduleTimeCalculator timeCalculator;
@@ -390,6 +396,16 @@ public class JobInfoServiceImpl implements JobInfoService {
         validateOption(request.getRouteStrategy(), JobRouteStrategy.values(), JobErrorCode.ROUTE_STRATEGY_INVALID);
         validateOption(request.getBlockStrategy(), JobBlockStrategy.values(), JobErrorCode.BLOCK_STRATEGY_INVALID);
         validateOption(request.getMisfireStrategy(), JobMisfireStrategy.values(), JobErrorCode.MISFIRE_STRATEGY_INVALID);
+        Integer timeout = request.getTimeoutSeconds();
+        if (timeout != null && (timeout < MIN_TIMEOUT_SECONDS || timeout > MAX_TIMEOUT_SECONDS)) {
+            // 执行超时时间必须在 5 至 86400 秒之间
+            throw BusinessException.of(JobErrorCode.TIMEOUT_INVALID);
+        }
+        Integer retries = request.getRetryCount();
+        if (retries != null && (retries < 0 || retries > MAX_RETRY_COUNT)) {
+            // 失败重试次数必须在 0 至 10 次之间
+            throw BusinessException.of(JobErrorCode.RETRY_COUNT_INVALID);
+        }
         Integer status = request.getStatus();
         if (status != null && status != JobStatusConstants.STATUS_RUNNING && status != JobStatusConstants.STATUS_STOPPED) {
             // 任务启停状态无效
@@ -448,8 +464,8 @@ public class JobInfoServiceImpl implements JobInfoService {
                 ? req.getBlockStrategy().trim().toUpperCase(Locale.ROOT) : JobBlockStrategy.DISCARD_LATER.name());
         entity.setMisfireStrategy(StringUtils.hasText(req.getMisfireStrategy())
                 ? req.getMisfireStrategy().trim().toUpperCase(Locale.ROOT) : JobMisfireStrategy.IGNORE.name());
-        entity.setTimeoutSeconds(req.getTimeoutSeconds() != null && req.getTimeoutSeconds() > 0 ? req.getTimeoutSeconds() : 60);
-        entity.setRetryCount(req.getRetryCount() != null && req.getRetryCount() >= 0 ? req.getRetryCount() : 0);
+        entity.setTimeoutSeconds(req.getTimeoutSeconds() != null ? req.getTimeoutSeconds() : 60);
+        entity.setRetryCount(req.getRetryCount() != null ? req.getRetryCount() : 0);
         entity.setAlarmUserIds(req.getAlarmUserIds() != null ? req.getAlarmUserIds().trim() : "");
         entity.setRemark(req.getRemark() != null ? req.getRemark().trim() : "");
     }
