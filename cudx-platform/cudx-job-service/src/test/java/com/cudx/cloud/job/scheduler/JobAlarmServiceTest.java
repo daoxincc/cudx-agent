@@ -162,4 +162,36 @@ class JobAlarmServiceTest {
         assertTrue(command.title().contains(job.getJobName()));
         assertTrue(command.content().contains(job.getJobCode()));
     }
+
+    /** 旧版本失败回调必须标明原任务，不能把新配置的服务和处理器写入通知。 */
+    @Test
+    void shouldDescribeExecutionSnapshotAfterJobEdit() {
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setJobName("新版同步");
+        job.setJobCode("newSync");
+        job.setScheduleVersion(2);
+        job.setServiceName("newService");
+        job.setHandlerName("newHandler");
+        job.setAlarmUserIds("user-1");
+
+        JobLogEntity entry = new JobLogEntity();
+        entry.setId(UUID.randomUUID());
+        entry.setJobName("旧版同步");
+        entry.setJobCode("oldSync");
+        entry.setHandlerName("https://example.test/hook?key=private");
+        entry.setScheduleVersion(1);
+        entry.setHandleStatus(JobHandleStatus.FAILED.name());
+
+        new JobAlarmService(noticeSenderProvider).sendFailureAlarm(job, entry, "失败");
+        ArgumentCaptor<NoticeSendCommand> captor = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender).send(captor.capture());
+        NoticeSendCommand command = captor.getValue();
+        assertTrue(command.title().contains("旧版同步 (oldSync)"));
+        assertTrue(command.content().contains("旧版同步（编码：oldSync）"));
+        assertFalse(command.content().contains("newService"));
+        assertFalse(command.content().contains("newHandler"));
+        assertFalse(command.content().contains("example.test"));
+    }
 }

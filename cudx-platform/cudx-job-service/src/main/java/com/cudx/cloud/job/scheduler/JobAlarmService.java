@@ -21,6 +21,7 @@ import org.springframework.util.StringUtils;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 定时任务失败与超时站内信告警服务。
@@ -79,20 +80,26 @@ public class JobAlarmService {
         } else if (JobHandleStatus.TIMEOUT.name().equalsIgnoreCase(jobLog.getHandleStatus())) {
             statusLabel = "执行超时";
         }
-        String summary = String.format("【定时任务%s】%s", statusLabel, job.getJobName());
-        String title = summary + " (" + job.getJobCode() + ")";
+        // 回调可能晚于任务改名，告警应与本次执行日志一致。
+        String name = StringUtils.hasText(jobLog.getJobName()) ? jobLog.getJobName() : job.getJobName();
+        String code = StringUtils.hasText(jobLog.getJobCode()) ? jobLog.getJobCode() : job.getJobCode();
+        String summary = String.format("【定时任务%s】%s", statusLabel, name);
+        String title = summary + " (" + code + ")";
         // 名称与编码分别合法时，组合标题仍可能超长，正文保留完整编码。
         if (title.codePointCount(0, title.length()) > MAX_TITLE_LENGTH) {
             title = summary;
         }
         String briefReason = reason != null && reason.length() > 300 ? JobLogText.prefix(reason, 300) + "..." : reason;
+        // 日志未保存服务名和执行器类型，跨版本时既不能套用新目标，也不能直出旧回调地址。
+        String target = Objects.equals(jobLog.getScheduleVersion(), job.getScheduleVersion())
+                ? String.format("目标服务：%s / 处理器：%s\n",
+                        StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : JobExecutorType.HTTP.name(),
+                        JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType())
+                                ? "HTTP 回调" : job.getHandlerName())
+                : "";
         String content = String.format(
-                "任务：%s（编码：%s）\n目标服务：%s / 处理器：%s\n执行状态：%s\nTraceId：%s\n详情：%s",
-                job.getJobName(),
-                job.getJobCode(),
-                StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : JobExecutorType.HTTP.name(),
-                JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType())
-                        ? "HTTP 回调" : job.getHandlerName(),
+                "任务：%s（编码：%s）\n%s执行状态：%s\nTraceId：%s\n详情：%s",
+                name, code, target,
                 jobLog.getHandleStatus(),
                 jobLog.getTraceId() != null ? jobLog.getTraceId() : "-",
                 briefReason != null ? briefReason : "请前往执行日志查看完整信息"
