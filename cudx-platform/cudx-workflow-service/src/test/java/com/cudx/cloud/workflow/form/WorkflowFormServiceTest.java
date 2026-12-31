@@ -76,7 +76,8 @@ class WorkflowFormServiceTest {
     /** 条件路径不能包含空段或段首尾空格，模板外层留白不影响合法字段。 */
     @Test
     void checksConditionPathSegments() {
-        for (String path : List.of("start. total", "form .x", "form.x..id", "start.x.", "{{ start.total }}")) {
+        for (String path : List.of("start. total", "form .x", "form.x..id", "start.x.", "{{ }}", "{{start.x",
+                "start.x}}", "{{{{start.x}}}}", "ai_1..risk", "{{ ai_1.risk }}", "{{ start.total }}")) {
             WorkflowGraph graph = new WorkflowGraph(List.of(
                     new WorkflowGraph.WorkflowNode("s", "START", "开始", Map.of(), Map.of()),
                     new WorkflowGraph.WorkflowNode("c", "CONDITION", "判断", Map.of(), Map.of("branches", List.of(
@@ -87,7 +88,7 @@ class WorkflowFormServiceTest {
                     new WorkflowGraph.WorkflowEdge("1", "s", "c", null, ""),
                     new WorkflowGraph.WorkflowEdge("2", "c", "yes", "a", ""),
                     new WorkflowGraph.WorkflowEdge("3", "c", "no", "b", "")));
-            if (path.equals("{{ start.total }}")) {
+            if (path.equals("{{ start.total }}") || path.equals("{{ ai_1.risk }}")) {
                 assertDoesNotThrow(() -> WorkflowGraphValidator.validateForPublish(graph));
             } else {
                 assertEquals("workflow.definition.condition_path_invalid", assertThrows(BusinessException.class,

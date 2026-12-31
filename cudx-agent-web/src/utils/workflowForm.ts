@@ -1005,8 +1005,7 @@ export function hasInvalidFormPath(expression: string): boolean {
   let path = expression.trim()
   if (path.startsWith('{{') && path.endsWith('}}')) path = path.slice(2, -2).trim()
   const segments = path.split('.')
-  if (!['start', 'form'].includes(segments[0]!.trim())) return false
-  return segments.some((segment) => !segment || segment !== segment.trim())
+  return segments.some((segment) => !segment || segment !== segment.trim() || /[{}]/.test(segment))
 }
 
 /**

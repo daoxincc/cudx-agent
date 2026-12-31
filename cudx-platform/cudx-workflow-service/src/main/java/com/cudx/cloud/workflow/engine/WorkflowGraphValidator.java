@@ -239,7 +239,7 @@ public final class WorkflowGraphValidator {
             String branchLabel
     ) {
         Object rawExpr = branchMap.get("expression");
-        String expression = rawExpr != null ? String.valueOf(rawExpr).trim() : "";
+        String expression = rawExpr instanceof String text ? text.trim() : "";
         if (expression.isEmpty()) {
             // 条件分支节点【{0}】的分支【{1}】缺少变量路径，请配置后再发布
             throw BusinessException.of(
@@ -251,12 +251,11 @@ public final class WorkflowGraphValidator {
         String path = expression.startsWith("{{") && expression.endsWith("}}")
                 ? expression.substring(2, expression.length() - 2).trim() : expression;
         String[] segments = path.split("\\.", -1);
-        if ("start".equals(segments[0].strip()) || "form".equals(segments[0].strip())) {
-            for (String segment : segments) {
-                if (segment.isBlank() || !segment.equals(segment.strip())) {
-                    // 条件变量路径中不能有空段或段首尾空白
-                    throw BusinessException.of(WorkflowErrorCode.DEFINITION_CONDITION_PATH_INVALID, nodeDisplay, branchLabel);
-                }
+        // 所有来源共用路径解析器，残缺模板也不能被当作动态变量放行。
+        for (String segment : segments) {
+            if (segment.isBlank() || !segment.equals(segment.strip()) || segment.contains("{") || segment.contains("}")) {
+                // 条件变量路径格式错误，请检查模板括号、空段和段首尾空白
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_CONDITION_PATH_INVALID, nodeDisplay, branchLabel);
             }
         }
         Object rawOp = branchMap.get("operator");

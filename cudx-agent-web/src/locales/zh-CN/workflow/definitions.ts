@@ -60,7 +60,7 @@ export default {
   invalidPattern: '表单字段「{field}」的正则表达式语法错误',
   rangePrecisionConflict: '表单字段「{field}」的取值范围内没有符合小数精度的数值',
   invalidRange: '表单字段「{field}」的下限不能超过上限',
-  invalidPath: '条件节点「{node}」分支「{branch}」的变量路径中不能有空段或段首尾空白',
+  invalidPath: '条件节点「{node}」分支「{branch}」的变量路径格式错误，请检查模板括号、空段和段首尾空白',
   conditionFormFieldMissing: '条件分支节点「{node}」的分支「{branch}」引用了不存在的表单字段「{field}」，请同步修改条件表达式或表单字段后再发布',
   designerNotReady: '当前流程画布尚未加载完成，请稍后再试',
   startNodeSuffix: '{label}（起始节点）',

@@ -60,7 +60,7 @@ export default {
   invalidPattern: 'Invalid regular expression for field "{field}"',
   rangePrecisionConflict: 'No value in the range for field "{field}" fits the configured decimal precision',
   invalidRange: 'The lower bound for field "{field}" cannot exceed its upper bound',
-  invalidPath: 'Condition "{node}" branch "{branch}" has an empty or padded path segment',
+  invalidPath: 'Condition "{node}" branch "{branch}" has an invalid path. Check template braces, empty segments and surrounding spaces',
   conditionFormFieldMissing: 'Condition node "{node}" branch "{branch}" references unknown form field "{field}". Please update the condition expression or form fields before publishing.',
   designerNotReady: 'The workflow canvas is still loading or failed to load. Please try again later.',
   startNodeSuffix: '{label} (Start Node)',

@@ -689,7 +689,7 @@ async function handlePublish() {
           continue
         }
         const branchLabel = (branch.label || '').trim() || branchId
-        const expr = (branch.expression || '').trim()
+        const expr = typeof branch.expression === 'string' ? branch.expression.trim() : ''
         if (!expr) {
           ElMessage.warning(
             // 条件分支节点「{node}」的分支「{branch}」缺少变量路径，请补充后再发布
@@ -703,7 +703,7 @@ async function handlePublish() {
           return
         }
         if (hasInvalidFormPath(expr)) {
-          // 条件变量路径中不能有空段或段首尾空白
+          // 条件变量路径格式错误，请检查模板括号、空段和段首尾空白
           ElMessage.warning(t('workflow.definitions.invalidPath', { node: nodeDisplay, branch: branchLabel }))
           selectedNodeId.value = n.id
           rightTab.value = 'node'

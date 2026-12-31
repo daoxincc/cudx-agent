@@ -73,10 +73,11 @@ describe('工作流发布校验 WF-45 至 WF-47', () => {
   })
 
   it('拒绝表单路径空段和段外空格，保留模板与动态输出', () => {
-    for (const path of ['start. total', 'form .x', 'form.x..id', 'start.x.']) {
+    for (const path of ['start. total', 'form .x', 'form.x..id', 'start.x.', '{{ }}', '{{start.x', 'start.x}}', '{{{{start.x}}}}', 'ai_1..risk']) {
       expect(hasInvalidFormPath(path)).toBe(true)
     }
     expect(hasInvalidFormPath('{{ start.total }}')).toBe(false)
+    expect(hasInvalidFormPath('{{ ai_1.risk }}')).toBe(false)
     expect(hasInvalidFormPath('ai_1.risk')).toBe(false)
   })
 })

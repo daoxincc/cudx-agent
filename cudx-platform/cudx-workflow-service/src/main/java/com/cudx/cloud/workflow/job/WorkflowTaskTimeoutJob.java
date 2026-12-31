@@ -136,7 +136,7 @@ public class WorkflowTaskTimeoutJob {
                     continue;
                 }
                 try {
-                    sendRemindNotice(task);
+                    sendRemindNotice(task, now);
                     taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
                             .eq(WfTaskEntity::getId, task.getId())
                             .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
@@ -220,7 +220,9 @@ public class WorkflowTaskTimeoutJob {
                         } catch (BusinessException ex) {
                             if (isFormValidationFailure(ex)) {
                                 // 存量实例自动通过命中审批必填/表单校验规则：严禁跳过校验，转为人工接管并清除硬截止避免无限重试与死锁
-                                handoffAutoApproveToManual(task, now, ex.getMessage());
+                                if (!handoffAutoApproveToManual(task, now, ex.getMessage())) {
+                                    continue;
+                                }
                                 manualTakeover++;
                                 failed++;
                                 log.warn("超时自动通过因表单校验未通过，已转为人工接管办理: taskId={}, messageCode={}, reason={}",
@@ -241,7 +243,7 @@ public class WorkflowTaskTimeoutJob {
                     } else {
                         // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰
                         if (task.getRemindAt() == null || !now.isBefore(task.getRemindAt())) {
-                            sendRemindNotice(task);
+                            sendRemindNotice(task, now);
                             taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
                                     .eq(WfTaskEntity::getId, task.getId())
                                     .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
@@ -341,14 +343,20 @@ public class WorkflowTaskTimeoutJob {
      * @param task   待接管的审批任务实体
      * @param now    当前时间
      * @param reason 表单校验失败说明
+     * @return 是否由本轮完成接管
      */
-    private void handoffAutoApproveToManual(WfTaskEntity task, OffsetDateTime now, String reason) {
+    private boolean handoffAutoApproveToManual(WfTaskEntity task, OffsetDateTime now, String reason) {
         String safeReason = (reason != null && !reason.isBlank()) ? reason.trim() : "审批必填字段尚未填写";
-        taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+        // 人工已办结、其他调度已接管或截止时间已调整时，不重复通知和计数。
+        int updated = taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
                 .eq(WfTaskEntity::getId, task.getId())
                 .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                .eq(WfTaskEntity::getDueAt, task.getDueAt())
                 .set(WfTaskEntity::getDueAt, null)
                 .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+        if (updated == 0) {
+            return false;
+        }
         try {
             NoticeSendCommand command = new NoticeSendCommand(
                     task.getTenantId(),
@@ -372,14 +380,17 @@ public class WorkflowTaskTimeoutJob {
         } catch (Exception notifyEx) {
             log.warn("发送超时自动通过转人工接管通知失败: taskId={}, error={}", task.getId(), notifyEx.getMessage());
         }
+        return true;
     }
 
     /**
-     * 向任务审批人发送站内审批超时催办通知。
+     * 按本轮扫描时间区分普通催办和超时催办。
      *
      * @param task 待催办任务实体
+     * @param now 本轮扫描时间
      */
-    private void sendRemindNotice(WfTaskEntity task) {
+    private void sendRemindNotice(WfTaskEntity task, OffsetDateTime now) {
+        boolean overdue = task.getDueAt() != null && !now.isBefore(task.getDueAt());
         NoticeSendCommand command = new NoticeSendCommand(
                 task.getTenantId(),
                 task.getOrgId(),
@@ -387,8 +398,8 @@ public class WorkflowTaskTimeoutJob {
                 NoticeCategory.APPROVAL,
                 NoticeLevel.WARNING,
                 NoticeChannel.INBOX,
-                "审批超时催办：" + task.getInstanceTitle(),
-                "您的审批任务【" + task.getFlowName() + " - " + task.getNodeName() + "】已超期，请尽快处理。",
+                (overdue ? "审批超时催办：" : "审批催办：") + task.getInstanceTitle(),
+                "您的审批任务【" + task.getFlowName() + " - " + task.getNodeName() + (overdue ? "】已超期，请尽快处理。" : "】待办理，请及时处理。"),
                 List.of(task.getAssigneeId()),
                 "WORKFLOW_TASK",
                 task.getInstanceId().toString(),

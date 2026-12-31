@@ -51,7 +51,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     DEFINITION_FORM_PATTERN_INVALID(400, "workflow.definition.form_pattern_invalid", "表单字段【{0}】的正则表达式语法错误"),
     DEFINITION_FORM_RANGE_PRECISION_CONFLICT(400, "workflow.definition.form_range_precision_conflict", "表单字段【{0}】的取值范围内没有符合小数精度的数值"),
     DEFINITION_FORM_RANGE_INVALID(400, "workflow.definition.form_range_invalid", "表单字段【{0}】的下限不能超过上限"),
-    DEFINITION_CONDITION_PATH_INVALID(400, "workflow.definition.condition_path_invalid", "条件节点【{0}】分支【{1}】的变量路径中不能有空段或段首尾空白"),
+    DEFINITION_CONDITION_PATH_INVALID(400, "workflow.definition.condition_path_invalid", "条件节点【{0}】分支【{1}】的变量路径格式错误，请检查模板括号、空段和段首尾空白"),
     DEFINITION_FORM_SCHEMA_INVALID(400, "workflow.definition.form_schema_invalid", "无法解析表单配置，请检查后重新发布"),
     DEFINITION_FORM_OPTION_VALUE_REQUIRED(400, "workflow.definition.form_option_value_required", "表单字段【{0}】存在未配置选项值的选项，请补充后再发布"),
     DEFINITION_FORM_OPTION_VALUE_INVALID(400, "workflow.definition.form_option_value_invalid", "表单字段【{0}】的选项值【{1}】不能包含首尾空格"),

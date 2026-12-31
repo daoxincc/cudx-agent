@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.notify.NoticeSender;
+import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
@@ -27,6 +28,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -143,7 +146,10 @@ class WorkflowTaskTimeoutJobTest {
         assertTrue(res.message().contains("自动驳回 2"));
 
         // 催办只顺延 remindAt，绝不修改 dueAt
-        verify(noticeSender).send(any());
+        ArgumentCaptor<NoticeSendCommand> notice = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender).send(notice.capture());
+        assertEquals("审批催办：" + remindTask.getInstanceTitle(), notice.getValue().title());
+        assertTrue(notice.getValue().content().contains("待办理"));
         verify(taskMapper).update(any());
         assertEquals(fixedDueAt, remindTask.getDueAt());
 
@@ -157,11 +163,15 @@ class WorkflowTaskTimeoutJobTest {
         verify(taskActionSupport).expireAndRejectTask(eq(rejectTask.getId()), anyString());
     }
 
-    @Test
-    void handleTimeoutTasks_overdueRemindRespectsRemindAtInterval() {
+    /** 检查超时通知和催办冷却期。
+     * @param cooling 是否处于冷却期
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void handleTimeoutTasks_overdueRemindRespectsRemindAtInterval(boolean cooling) {
         WfTaskEntity overdueRemindTask = overdueTask("node_remind");
         // remindAt 仍在 24 小时后，本轮扫描不应再次发信
-        overdueRemindTask.setRemindAt(OffsetDateTime.now().plusHours(24));
+        overdueRemindTask.setRemindAt(cooling ? OffsetDateTime.now().plusHours(24) : null);
 
         Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
         emptyRemindPage.setRecords(List.of());
@@ -188,8 +198,15 @@ class WorkflowTaskTimeoutJobTest {
         JobResult res = job.handleTimeoutTasks(ctx);
 
         assertTrue(res.ok());
-        assertTrue(res.message().contains("催办 0"));
-        verify(noticeSender, never()).send(any());
+        if (cooling) {
+            assertTrue(res.message().contains("催办 0"));
+            verify(noticeSender, never()).send(any());
+        } else {
+            ArgumentCaptor<NoticeSendCommand> notice = ArgumentCaptor.forClass(NoticeSendCommand.class);
+            verify(noticeSender).send(notice.capture());
+            assertTrue(notice.getValue().title().startsWith("审批超时催办"));
+            assertTrue(notice.getValue().content().contains("已超期"));
+        }
     }
 
     @Test
@@ -350,8 +367,13 @@ class WorkflowTaskTimeoutJobTest {
         verify(taskMapper, times(3)).selectPage(any(), any(LambdaQueryWrapper.class));
     }
 
-    @Test
-    void handleTimeoutTasks_autoApproveRequiredFieldFailureHandsOffToManualAndReportsJobFailure() {
+    /** 仅实际接管成功时才通知并上报。
+     * @param updated 接管条件更新影响行数
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void handleTimeoutTasks_autoApproveRequiredFieldFailureHandsOffToManualAndReportsJobFailure(int updated) {
+        when(taskMapper.update(any())).thenReturn(updated);
         WfTaskEntity blockedTask = overdueTask("node_approve");
         Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
         emptyRemindPage.setRecords(List.of());
@@ -372,6 +394,7 @@ class WorkflowTaskTimeoutJobTest {
                 new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "审批节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE"))
         ), List.of()));
 
+        // 审批意见必填
         doThrow(BusinessException.of(WorkflowErrorCode.FORM_FIELD_REQUIRED, "审批意见"))
                 .when(taskActionSupport).autoApproveOverdueTask(any(), eq(blockedTask.getId()), anyString());
 
@@ -379,6 +402,13 @@ class WorkflowTaskTimeoutJobTest {
                 UUID.randomUUID(), UUID.randomUUID(), "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-wf03");
         JobResult res = job.handleTimeoutTasks(ctx);
 
+        if (updated == 0) {
+            verify(taskMapper).update(any());
+            verify(noticeSender, never()).send(any());
+            assertTrue(res.ok());
+            assertTrue(res.message().contains("转人工接管 0"));
+            return;
+        }
         assertFalse(res.ok(), "存在表单校验失败转人工接管的任务时，调度结果必须反映异常");
         assertTrue(res.message().contains("转人工接管 1"), "实测摘要: " + res.message());
         assertTrue(res.message().contains("失败 1"), "实测摘要: " + res.message());
