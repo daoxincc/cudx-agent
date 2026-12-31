@@ -161,6 +161,7 @@ public class JobDispatcher {
      */
     public boolean killRemote(JobLogEntity jobLog) {
         if (jobLog == null || !StringUtils.hasText(jobLog.getExecutorAddress())
+                || jobLog.getExecutorAddress().equals(jobLog.getHandlerName())
                 || !jobLog.getExecutorAddress().startsWith("http")) {
             return false;
         }
@@ -228,11 +229,13 @@ public class JobDispatcher {
                 ? discoveryClient.getInstances(job.getServiceName().trim())
                 : Collections.emptyList();
 
-        if (instances == null || instances.isEmpty()) {
+        instances = instances == null ? List.of() : instances.stream().filter(this::isJobExecutorInstance).toList();
+        if (instances.isEmpty()) {
             String errMsg = "未发现服务 [" + job.getServiceName() + "] 的可用健康实例";
             JobLogEntity failedLog = resolveOrInsertLog(cmd, ShardSpec.SINGLE, null, true);
-            updateTriggerFailure(failedLog, errMsg);
-            alarmService.sendFailureAlarm(job, failedLog, errMsg);
+            if (updateTriggerFailure(failedLog, errMsg)) {
+                alarmService.sendFailureAlarm(job, failedLog, errMsg);
+            }
             return failedLog.getId();
         }
 
@@ -291,8 +294,9 @@ public class JobDispatcher {
         }
 
         String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均不可达：" + errorTrace;
-        updateTriggerFailure(logEntity, finalErr);
-        alarmService.sendFailureAlarm(job, logEntity, finalErr);
+        if (updateTriggerFailure(logEntity, finalErr)) {
+            alarmService.sendFailureAlarm(job, logEntity, finalErr);
+        }
         return logEntity.getId();
     }
 
@@ -322,8 +326,9 @@ public class JobDispatcher {
             } else {
                 String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
                 log.warn("任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), err);
-                updateTriggerFailure(logEntity, err);
-                alarmService.sendFailureAlarm(job, logEntity, err);
+                if (updateTriggerFailure(logEntity, err)) {
+                    alarmService.sendFailureAlarm(job, logEntity, err);
+                }
             }
         }
         return logEntity.getId();
@@ -420,8 +425,9 @@ public class JobDispatcher {
      *
      * @param logEntity 日志实体
      * @param errorMsg  调度失败原因
+     * @return 是否首次写入终态
      */
-    private void updateTriggerFailure(JobLogEntity logEntity, String errorMsg) {
+    private boolean updateTriggerFailure(JobLogEntity logEntity, String errorMsg) {
         OffsetDateTime now = OffsetDateTime.now();
         logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
         logEntity.setTriggerMsg(errorMsg);
@@ -429,14 +435,36 @@ public class JobDispatcher {
         logEntity.setHandleMsg(errorMsg);
         logEntity.setHandleEndTime(now);
         logEntity.setDurationMs(0L);
-        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getId, logEntity.getId())
-                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.FAILED.name())
-                .set(JobLogEntity::getTriggerMsg, errorMsg)
-                .set(JobLogEntity::getHandleStatus, JobHandleStatus.FAILED.name())
-                .set(JobLogEntity::getHandleMsg, errorMsg)
-                .set(JobLogEntity::getHandleEndTime, now)
-                .set(JobLogEntity::getDurationMs, 0L));
+        return finishDispatch(logEntity);
+    }
+
+    /**
+     * 仅当执行尚未结束时写入同步派发结果，保留巡检、终止或回调已提交的终态。
+     *
+     * @param result 调度及执行结果
+     * @return 是否成功写入终态
+     */
+    private boolean finishDispatch(JobLogEntity result) {
+        int updated = jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, result.getId())
+                .in(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name(), JobHandleStatus.RUNNING.name())
+                .set(JobLogEntity::getTriggerStatus, result.getTriggerStatus())
+                .set(JobLogEntity::getTriggerMsg, result.getTriggerMsg())
+                .set(JobLogEntity::getHandleStatus, result.getHandleStatus())
+                .set(JobLogEntity::getHandleMsg, result.getHandleMsg())
+                .set(result.getHandleStartTime() != null, JobLogEntity::getHandleStartTime, result.getHandleStartTime())
+                .set(JobLogEntity::getHandleEndTime, result.getHandleEndTime())
+                .set(JobLogEntity::getDurationMs, result.getDurationMs()));
+        if (updated == 0) {
+            // 人工终止或超时已经写入执行终态，仍需补齐独立的投递回执，避免滞留误报。
+            jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                    .eq(JobLogEntity::getId, result.getId())
+                    .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(),
+                            JobTriggerStatus.DISPATCHING.name(), JobTriggerStatus.UNKNOWN.name())
+                    .set(JobLogEntity::getTriggerStatus, result.getTriggerStatus())
+                    .set(JobLogEntity::getTriggerMsg, result.getTriggerMsg()));
+        }
+        return updated > 0;
     }
 
     /**
@@ -506,7 +534,6 @@ public class JobDispatcher {
             logEntity.setHandleMsg(responseBody != null && responseBody.length() > 4000
                     ? responseBody.substring(0, 4000) + "... [响应已截断]"
                     : (responseBody != null ? responseBody : "HTTP 200 OK"));
-            jobLogMapper.updateById(logEntity);
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
@@ -517,8 +544,10 @@ public class JobDispatcher {
             logEntity.setHandleEndTime(end);
             logEntity.setDurationMs(System.currentTimeMillis() - startMs);
             logEntity.setHandleMsg(err);
-            jobLogMapper.updateById(logEntity);
-            alarmService.sendFailureAlarm(job, logEntity, err);
+        }
+        // 持久化异常不能被当作 HTTP 调用失败再次写入。
+        if (finishDispatch(logEntity) && JobHandleStatus.FAILED.name().equals(logEntity.getHandleStatus())) {
+            alarmService.sendFailureAlarm(job, logEntity, logEntity.getHandleMsg());
         }
         return logEntity.getId();
     }

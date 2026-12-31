@@ -3,6 +3,7 @@ package com.cudx.cloud.job.scheduler;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
+import com.cudx.cloud.api.job.config.CudxJobExecutorMetadataPostProcessor;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.constant.JobStatusConstants;
@@ -112,8 +113,9 @@ class JobSchedulerAndDispatcherTest {
         server.start();
         try {
             int port = server.getAddress().getPort();
-            ServiceInstance inst1 = new DefaultServiceInstance("i1", "svc", "127.0.0.1", port, false);
-            ServiceInstance inst2 = new DefaultServiceInstance("i2", "svc", "127.0.0.1", port, false);
+            var metadata = Map.of(CudxJobExecutorMetadataPostProcessor.EXECUTOR_METADATA_KEY, "true");
+            ServiceInstance inst1 = new DefaultServiceInstance("i1", "svc", "127.0.0.1", port, false, metadata);
+            ServiceInstance inst2 = new DefaultServiceInstance("i2", "svc", "127.0.0.1", port, false, metadata);
 
             CudxJobExecutorProperties execProps = new CudxJobExecutorProperties();
             execProps.setAccessToken("tok");

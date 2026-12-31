@@ -76,6 +76,7 @@ class JobDispatcherTest {
 
         CudxJobExecutorProperties props = new CudxJobExecutorProperties();
         props.setAccessToken("test-job-token");
+        org.mockito.Mockito.lenient().when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
         dispatcher = new JobDispatcher(discoveryClient, jobLogMapper, props, alarmService);
     }
 
@@ -117,7 +118,7 @@ class JobDispatcherTest {
         ServiceInstance broken = instance("i2", "127.0.0.1", 1, true);
 
         // ROUND_ROBIN + FIRST + RANDOM
-        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(healthy, healthy));
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(healthy, healthy, instance("plain", "127.0.0.1", serverPort, false)));
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("ROUND_ROBIN"), JobTriggerType.CRON, null, null, 0)));
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("FIRST"), JobTriggerType.CRON, null, null, 0)));
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("RANDOM"), JobTriggerType.CRON, null, null, 0)));
@@ -160,7 +161,11 @@ class JobDispatcherTest {
         JobInfoEntity okJob = httpJob("http://127.0.0.1:" + serverPort + "/hook/ok");
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(okJob, JobTriggerType.MANUAL, "{\"x\":1}", null, 0)));
         ArgumentCaptor<JobLogEntity> okCaptor = ArgumentCaptor.forClass(JobLogEntity.class);
-        verify(jobLogMapper).updateById(okCaptor.capture());
+        verify(jobLogMapper).insert(okCaptor.capture());
+        ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(jobLogMapper).update(updates.capture());
+        assertTrue(updates.getValue().getSqlSegment().contains("handle_status"));
+        assertTrue(updates.getValue().getSqlSet().contains("handle_end_time"));
         assertEquals("SUCCESS", okCaptor.getValue().getHandleStatus());
         assertTrue(okCaptor.getValue().getHandleMsg().endsWith("... [响应已截断]"));
 
@@ -256,5 +261,17 @@ class JobDispatcherTest {
                 ? Map.of(CudxJobExecutorMetadataPostProcessor.EXECUTOR_METADATA_KEY, "true")
                 : Map.of();
         return new DefaultServiceInstance(id, "cudx-worker", host, port, false, meta);
+    }
+
+    @Test
+    void completedHttpRequestOnlyUpdatesReceiptWhenAlreadyKilled() {
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(0, 1);
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/missing");
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(jobLogMapper, times(2)).update(updates.capture());
+        assertTrue(updates.getValue().getSqlSet().contains("trigger_status"));
+        assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
+        org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
 }
