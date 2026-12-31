@@ -353,8 +353,6 @@ public class JobSchedulerEngine {
                         claimedScheduleVersion, job.getExecutorType(), scheduledAt == null ? dbNow : scheduledAt, null);
                 jobInfoMapper.insertPlan(plan);
                 planned.add(new PlannedTrigger(plan, delayMs));
-                job.setLastTriggerTime(dbNow);
-                uw.set(JobInfoEntity::getLastTriggerTime, dbNow);
             }
             job.setNextTriggerTime(nextTime);
             uw.set(JobInfoEntity::getNextTriggerTime, nextTime);
@@ -621,6 +619,14 @@ public class JobSchedulerEngine {
         logEntity.setTriggerStatus(JobTriggerStatus.DISPATCHING.name());
         logEntity.setHandleStatus(JobHandleStatus.WAITING.name());
         jobLogMapper.insert(logEntity);
+        // 预读计划可能在到期前作废，只有首次调度认领成功才推进上次触发时间。
+        if (previous == null) {
+            jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                    .eq(JobInfoEntity::getId, latest.getId())
+                    .eq(JobInfoEntity::getTenantId, latest.getTenantId())
+                    .set(JobInfoEntity::getLastTriggerTime, now));
+            latest.setLastTriggerTime(now);
+        }
         return new ClaimedDispatch(latest, logEntity);
     }
 

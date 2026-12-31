@@ -12,6 +12,7 @@ import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.dto.JobLogQuery;
 import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.dto.JobPlan;
@@ -837,5 +838,26 @@ class JobSchedulerPostgresIntegrationTest {
         assertThrows(BusinessException.class, () -> UserContextHolder.runWith(limited, () -> jobs.triggerOnce(id, null)));
         assertThrows(BusinessException.class, () -> UserContextHolder.runWith(operator, () -> jobs.start(id)));
         verifyNoInteractions(dispatcher);
+    }
+
+    /** 预读可能被暂停或改版作废，只能在实际认领执行日志时推进上次触发时间。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void recordsLastTriggerOnlyWhenClaimingExecution() {
+        JobSchedulerEngine node = testNode(10);
+        try {
+            OffsetDateTime now = jobInfoMapper.selectDbNow();
+            UUID id = insertJob("claim_time", 1, now.minusSeconds(1));
+            ReflectionTestUtils.invokeMethod(node, "claimDueJobsInTx");
+            JobPlan plan = jobInfoMapper.duePlans(10).stream()
+                    .filter(item -> id.equals(item.jobId())).findFirst().orElseThrow();
+            assertNull(jobInfoMapper.selectById(id).getLastTriggerTime());
+            assertNotNull(ReflectionTestUtils.invokeMethod(node, "claimDispatchInTx", plan));
+            JobLogEntity entry = logMapper.selectOne(new LambdaQueryWrapper<JobLogEntity>()
+                    .eq(JobLogEntity::getJobId, id));
+            assertEquals(entry.getTriggerTime(), jobInfoMapper.selectById(id).getLastTriggerTime());
+        } finally {
+            node.stop();
+        }
     }
 }
