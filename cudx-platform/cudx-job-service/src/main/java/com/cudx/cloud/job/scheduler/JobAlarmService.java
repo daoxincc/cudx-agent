@@ -31,6 +31,8 @@ import java.util.Map;
 @Component
 public class JobAlarmService {
 
+    /** 通知中心标题上限，按 Unicode 码点计数。 */
+    private static final int MAX_TITLE_LENGTH = 200;
     private static final Logger log = LoggerFactory.getLogger(JobAlarmService.class);
 
     private final ObjectProvider<NoticeSender> noticeSenderProvider;
@@ -77,7 +79,12 @@ public class JobAlarmService {
         } else if (JobHandleStatus.TIMEOUT.name().equalsIgnoreCase(jobLog.getHandleStatus())) {
             statusLabel = "执行超时";
         }
-        String title = String.format("【定时任务%s】%s (%s)", statusLabel, job.getJobName(), job.getJobCode());
+        String summary = String.format("【定时任务%s】%s", statusLabel, job.getJobName());
+        String title = summary + " (" + job.getJobCode() + ")";
+        // 名称与编码分别合法时，组合标题仍可能超长，正文保留完整编码。
+        if (title.codePointCount(0, title.length()) > MAX_TITLE_LENGTH) {
+            title = summary;
+        }
         String briefReason = reason != null && reason.length() > 300 ? JobLogText.prefix(reason, 300) + "..." : reason;
         String content = String.format(
                 "任务：%s（编码：%s）\n目标服务：%s / 处理器：%s\n执行状态：%s\nTraceId：%s\n详情：%s",

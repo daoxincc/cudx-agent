@@ -141,4 +141,25 @@ class JobAlarmServiceTest {
         assertTrue(pending.title().contains("投递待确认"));
         assertEquals("job-alarm:" + entry.getId(), captor.getValue().bizEventId());
     }
+
+    /** 合法的最长名称和编码组合不能导致通知标题超出存储上限。 */
+    @Test
+    void limitsAlarmTitleAndKeepsFullDetails() {
+        when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setJobName("😀".repeat(128));
+        job.setJobCode("A".repeat(100));
+        job.setAlarmUserIds("user-1");
+        JobLogEntity entry = new JobLogEntity();
+        entry.setId(UUID.randomUUID());
+        new JobAlarmService(noticeSenderProvider).sendFailureAlarm(job, entry, "失败");
+
+        ArgumentCaptor<NoticeSendCommand> captor = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender).send(captor.capture());
+        NoticeSendCommand command = captor.getValue();
+        assertTrue(command.title().codePointCount(0, command.title().length()) <= 200);
+        assertTrue(command.title().contains(job.getJobName()));
+        assertTrue(command.content().contains(job.getJobCode()));
+    }
 }
