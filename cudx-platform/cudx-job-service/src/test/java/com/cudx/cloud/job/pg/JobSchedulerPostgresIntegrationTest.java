@@ -793,4 +793,28 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(jobIds.stream().sorted(java.util.Comparator.reverseOrder()).toList(), actualJobs);
         assertEquals(logIds.stream().sorted(java.util.Comparator.reverseOrder()).toList(), actualLogs);
     }
+
+    /** 缺失状态和重复的开始回调均不得改变已确定的执行窗口。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void callbackReplayPreservesExecutionWindow() {
+        UUID jobId = insertJob("callback_window", 1, OffsetDateTime.now().plusHours(1));
+        UUID id = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.WAITING);
+        OffsetDateTime start = OffsetDateTime.now().minusMinutes(1).withNano(0);
+        logs.handleCallback(new JobCallbackRequest(id, null, "无状态", start, start, -1L));
+        JobLogEntity waiting = logMapper.selectById(id);
+        assertNull(waiting.getHandleStartTime());
+        assertNull(waiting.getHandleEndTime());
+        assertNull(waiting.getDurationMs());
+
+        logs.handleCallback(new JobCallbackRequest(id, JobHandleStatus.RUNNING, "首次开始", start, start, 5L));
+        logs.handleCallback(new JobCallbackRequest(id, JobHandleStatus.RUNNING, "重复开始", start.plusMinutes(1), null, null));
+        JobLogEntity running = logMapper.selectById(id);
+        assertEquals(start.toInstant(), running.getHandleStartTime().toInstant());
+        assertEquals("首次开始", running.getHandleMsg());
+        assertNull(running.getHandleEndTime());
+        assertNull(running.getDurationMs());
+        logs.handleCallback(new JobCallbackRequest(id, JobHandleStatus.SUCCESS, "完成", start, start.plusSeconds(1), 1000L));
+        assertEquals(JobHandleStatus.SUCCESS.name(), logMapper.selectById(id).getHandleStatus());
+    }
 }

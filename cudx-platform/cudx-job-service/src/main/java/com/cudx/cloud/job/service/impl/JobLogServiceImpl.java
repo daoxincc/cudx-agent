@@ -126,53 +126,43 @@ public class JobLogServiceImpl implements JobLogService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleCallback(JobCallbackRequest request) {
-        if (request == null || request.logId() == null) {
+        if (request == null || request.logId() == null || request.handleStatus() == null
+                || request.handleStatus() == JobHandleStatus.WAITING) {
             return;
         }
         JobLogEntity logEntity = jobLogMapper.selectById(request.logId());
-        if (logEntity == null) {
+        if (logEntity == null || isTerminal(logEntity.getHandleStatus())) {
             return;
         }
-        // 终态不可逆，等待事件不能将运行中的任务回退到排队状态。
-        if (isTerminal(logEntity.getHandleStatus()) || request.handleStatus() == JobHandleStatus.WAITING) {
-            return;
-        }
-
-        LambdaUpdateWrapper<JobLogEntity> uw = activeLog(logEntity.getId());
-        boolean hasChanges = false;
-        if (request.handleStatus() != null) {
-            logEntity.setHandleStatus(request.handleStatus().name());
-            // 有效回调即为送达证明。按数据库当前状态保留先到的正式回执，避免读取后并发覆盖。
-            uw.set(JobLogEntity::getHandleStatus, request.handleStatus().name())
-                    .setSql("trigger_msg = CASE WHEN trigger_status = {0} THEN trigger_msg ELSE {1} END",
-                            JobTriggerStatus.SUCCESS.name(), "执行器回调已确认送达")
-                    .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.SUCCESS.name());
-            hasChanges = true;
-        }
+        boolean starting = request.handleStatus() == JobHandleStatus.RUNNING;
+        logEntity.setHandleStatus(request.handleStatus().name());
+        // 开始回调仅允许从等待状态进入运行，重放不能推迟巡检截止时间。
+        LambdaUpdateWrapper<JobLogEntity> uw = activeLog(logEntity.getId())
+                .eq(starting, JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name())
+                .set(JobLogEntity::getHandleStatus, request.handleStatus().name())
+                .setSql("trigger_msg = CASE WHEN trigger_status = {0} THEN trigger_msg ELSE {1} END",
+                        JobTriggerStatus.SUCCESS.name(), "执行器回调已确认送达")
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.SUCCESS.name());
         if (request.handleStartTime() != null) {
             logEntity.setHandleStartTime(request.handleStartTime());
             uw.set(JobLogEntity::getHandleStartTime, request.handleStartTime());
-            hasChanges = true;
         }
-        if (request.handleEndTime() != null) {
+        if (!starting && request.handleEndTime() != null) {
             logEntity.setHandleEndTime(request.handleEndTime());
             uw.set(JobLogEntity::getHandleEndTime, request.handleEndTime());
-            hasChanges = true;
         }
-        if (request.durationMs() != null) {
+        if (!starting && request.durationMs() != null && request.durationMs() >= 0) {
             logEntity.setDurationMs(request.durationMs());
             uw.set(JobLogEntity::getDurationMs, request.durationMs());
-            hasChanges = true;
         }
         if (request.handleMsg() != null) {
             // 执行器输出可能含空字符，直接写入文本列会导致回调反复回滚。
             String message = request.handleMsg().replace('\0', '\uFFFD');
             logEntity.setHandleMsg(message);
             uw.set(JobLogEntity::getHandleMsg, message);
-            hasChanges = true;
         }
         // 仅局部更新执行阶段字段，严禁覆盖调度器并发写入的 trigger_status / trigger_msg
-        if (!hasChanges || jobLogMapper.update(uw) == 0) {
+        if (jobLogMapper.update(uw) == 0) {
             return;
         }
 
