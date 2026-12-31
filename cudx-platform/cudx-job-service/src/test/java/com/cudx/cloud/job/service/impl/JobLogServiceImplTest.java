@@ -203,9 +203,16 @@ class JobLogServiceImplTest {
         running.setHandlerName("demo");
         running.setHandleStatus(JobHandleStatus.RUNNING.name());
         running.setTriggerTime(OffsetDateTime.now().minusSeconds(3));
-        when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(running);
+        // 权限检查后派发线程完成故障转移，终止操作应使用更新成功时的执行器地址。
+        running.setExecutorAddress("http://127.0.0.1:8080");
+        JobLogEntity latest = new JobLogEntity();
+        latest.setId(runningId);
+        latest.setHandlerName("demo");
+        latest.setHandleStatus(JobHandleStatus.KILLED.name());
+        latest.setExecutorAddress("http://127.0.0.1:8081");
+        when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(running, latest);
         when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
-        when(dispatcher.killRemote(running)).thenReturn(true);
+        when(dispatcher.killRemote(latest)).thenReturn(true);
 
         assertTrue(service.kill(runningId));
         verify(jobLogMapper, org.mockito.Mockito.times(2)).update(any(LambdaUpdateWrapper.class));

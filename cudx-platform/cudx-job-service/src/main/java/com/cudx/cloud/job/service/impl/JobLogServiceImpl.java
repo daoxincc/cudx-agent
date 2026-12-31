@@ -209,7 +209,16 @@ public class JobLogServiceImpl implements JobLogService {
                 .setSql("duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM "
                         + "(statement_timestamp() - handle_start_time)) * 1000))::bigint")
                 .set(JobLogEntity::getHandleMsg, "已人工标记为终止，尚未收到执行器确认"));
-        if (changed == 0 || !dispatcher.killRemote(entity)) {
+        if (changed == 0) {
+            return false;
+        }
+        // 鉴权后可能发生故障转移。终止成功后派发线程不能再变更目标，重新读取最终地址。
+        JobLogEntity latest = jobLogMapper.selectOne(new LambdaQueryWrapper<JobLogEntity>()
+                .select(JobLogEntity::getId, JobLogEntity::getJobId,
+                        JobLogEntity::getHandlerName, JobLogEntity::getExecutorAddress)
+                .eq(JobLogEntity::getTenantId, currentTenant())
+                .eq(JobLogEntity::getId, entity.getId()));
+        if (latest == null || !dispatcher.killRemote(latest)) {
             return false;
         }
         jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
