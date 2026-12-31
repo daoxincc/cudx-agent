@@ -263,4 +263,24 @@ class JobInfoServiceImplTest {
         assertThrows(BusinessException.class, () -> service.create(request));
         verify(schedulerEngine, never()).wakeUp();
     }
+
+    /** 重复启动不能推迟已有计划或让已预读的执行失效。 */
+    @Test
+    void repeatedStartPreservesExistingPlan() {
+        UUID id = UUID.randomUUID();
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(id);
+        job.setScheduleType("FIX_RATE");
+        job.setScheduleConf("3600");
+        job.setStatus(JobStatusConstants.STATUS_RUNNING);
+        job.setScheduleVersion(7);
+        OffsetDateTime due = OffsetDateTime.now().plusSeconds(2);
+        job.setNextTriggerTime(due);
+        when(jobInfoMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(job);
+
+        JobInfoEntity result = service.start(id);
+        assertEquals(due, result.getNextTriggerTime());
+        assertEquals(7, result.getScheduleVersion());
+        verify(jobInfoMapper, org.mockito.Mockito.never()).update(any(LambdaUpdateWrapper.class));
+    }
 }

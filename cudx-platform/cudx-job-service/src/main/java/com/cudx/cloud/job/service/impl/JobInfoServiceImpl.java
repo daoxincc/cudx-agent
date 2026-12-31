@@ -226,6 +226,11 @@ public class JobInfoServiceImpl implements JobInfoService {
     @DataChangeAudit("启动定时任务")
     public JobInfoEntity start(UUID id) {
         JobInfoEntity entity = loadJob(id, true);
+        // 行锁内识别重复启动，保留现有计划及已预读的版本。缺失计划时仍允许重新计算。
+        if (entity.getStatus() != null && entity.getStatus() == JobStatusConstants.STATUS_RUNNING
+                && entity.getNextTriggerTime() != null) {
+            return entity;
+        }
         OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime next = requireNextTime(entity, now);
         String operator = currentUsername();
