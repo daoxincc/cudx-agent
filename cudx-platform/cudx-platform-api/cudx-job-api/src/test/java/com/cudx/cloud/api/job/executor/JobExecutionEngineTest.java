@@ -518,4 +518,27 @@ class JobExecutionEngineTest {
             assertTrue(timer.getQueue().isEmpty());
         }
     }
+
+    /** 业务断言失败必须产生失败回调，不能等巡检误判为超时。 */
+    @Test
+    void shouldReportAssertionFailure() {
+        List<Runnable> queued = new ArrayList<>();
+        List<JobCallbackRequest> results = new ArrayList<>();
+        var handler = new SampleHandler(null, null, new AtomicInteger()) {
+            @Override
+            @CudxJob("sampleHandler")
+            public JobResult handle(JobContext ctx) {
+                throw new AssertionError("任务结果校验失败");
+            }
+        };
+        var engine = new JobExecutionEngine(registerSample(handler), results::add, manualExecutor(queued));
+        try {
+            engine.submit(buildRequest(UUID.randomUUID(), UUID.randomUUID(), JobBlockStrategy.SERIAL));
+            queued.getFirst().run();
+            assertEquals(List.of(JobHandleStatus.RUNNING, JobHandleStatus.FAILED),
+                    results.stream().map(JobCallbackRequest::handleStatus).toList());
+        } finally {
+            engine.shutdown();
+        }
+    }
 }

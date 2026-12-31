@@ -408,7 +408,8 @@ public class JobExecutionEngine {
                 reportTerminalOnce(task, new JobCallbackRequest(
                         request.logId(), JobHandleStatus.FAILED, buildFinalMessage(task, failMsg), startTime, endTime, durationMs));
             }
-        } catch (Exception ex) {
+        } catch (Exception | AssertionError | LinkageError ex) {
+            // 断言和类链接错误也会被异步执行句柄捕获，需在此上报，避免被误判为超时。
             task.markFinished();
             OffsetDateTime endTime = OffsetDateTime.now();
             long durationMs = Math.max(0L, Duration.between(startTime, endTime).toMillis());
