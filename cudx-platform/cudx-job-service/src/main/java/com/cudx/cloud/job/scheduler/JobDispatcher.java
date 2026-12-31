@@ -230,9 +230,12 @@ public class JobDispatcher {
                 : Collections.emptyList();
 
         instances = instances == null ? List.of() : instances.stream().filter(this::isJobExecutorInstance).toList();
+        JobLogEntity claimed = cmd.claimedLog();
+        boolean retry = cmd.triggerType() == JobTriggerType.RETRY && claimed != null;
+        ShardSpec shard = retry ? new ShardSpec(claimed.getShardIndex(), claimed.getShardTotal()) : ShardSpec.SINGLE;
         if (instances.isEmpty()) {
             String errMsg = "未发现服务 [" + job.getServiceName() + "] 的可用健康实例";
-            JobLogEntity failedLog = resolveOrInsertLog(cmd, ShardSpec.SINGLE, null, true);
+            JobLogEntity failedLog = resolveOrInsertLog(cmd, shard, null, true);
             if (updateTriggerFailure(failedLog, errMsg)) {
                 alarmService.sendFailureAlarm(job, failedLog, errMsg);
             }
@@ -241,6 +244,11 @@ public class JobDispatcher {
 
         JobRouteStrategy strategy = parseRouteStrategy(job.getRouteStrategy());
         if (strategy == JobRouteStrategy.SHARDING_BROADCAST) {
+            if (retry) {
+                // 节点数可能发生变化，选择一个可用节点并保留原分片编号及总数，禁止整批重播。
+                ServiceInstance target = instances.get(Math.floorMod(shard.shardIndex(), instances.size()));
+                return sendToSingleInstance(cmd, target, shard, true);
+            }
             int total = instances.size();
             UUID firstLogId = null;
             for (int i = 0; i < total; i++) {

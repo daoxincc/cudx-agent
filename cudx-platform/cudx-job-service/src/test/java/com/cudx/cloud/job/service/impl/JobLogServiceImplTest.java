@@ -157,7 +157,7 @@ class JobLogServiceImplTest {
                 logId, JobHandleStatus.FAILED, "boom", now.minusSeconds(2), now, 2000L));
 
         verify(jobLogMapper).update(any(LambdaUpdateWrapper.class));
-        verify(schedulerEngine).scheduleRetry(job, 10L, 2, "{\"k\":\"v\"}");
+        verify(schedulerEngine).scheduleRetry(job, 10L, 2, logEntity);
         verify(alarmService, never()).sendFailureAlarm(any(), any(), any());
     }
 

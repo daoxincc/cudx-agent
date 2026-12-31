@@ -143,6 +143,17 @@ class JobSchedulerAndDispatcherTest {
             assertNotNull(firstShardId);
             verify(jobLogMapper, times(1)).insert(any(JobLogEntity.class));
             assertEquals(3, hits.get(), "广播 2 分片应分别投递 2 次");
+
+            JobLogEntity retry = new JobLogEntity();
+            retry.setId(UUID.randomUUID());
+            retry.setShardIndex(1);
+            retry.setShardTotal(2);
+            retry.setTraceId("retry");
+            dispatcher.dispatch(new JobDispatcher.DispatchCommand(
+                    broadcastJob, JobTriggerType.RETRY, null, null, 1, retry));
+            assertEquals(4, hits.get(), "只重试失败分片");
+            assertEquals(1, retry.getShardIndex());
+            assertEquals(2, retry.getShardTotal());
         } finally {
             server.stop(0);
         }

@@ -140,7 +140,7 @@ class JobSchedulerEngineTest {
         ReflectionTestUtils.invokeMethod(engine, "scanAndScheduleOnce");
 
         // 延迟重试与启停生命周期
-        engine.scheduleRetry(cronJob, 1L, 1, "{}");
+        engine.scheduleRetry(cronJob, 1L, 1, new JobLogEntity());
         engine.wakeUp();
         engine.stop();
 
@@ -187,6 +187,32 @@ class JobSchedulerEngineTest {
         try {
             ReflectionTestUtils.invokeMethod(engine, "scanAndScheduleOnce");
             verify(jobInfoMapper, org.mockito.Mockito.timeout(2000).atLeast(2)).lockDueJobs(anyInt(), anyInt());
+        } finally {
+            engine.stop();
+        }
+    }
+
+    @Test
+    void retryRechecksVersionAndPreservesFailedShard() {
+        JobInfoEntity job = new JobInfoEntity();
+        job.setId(UUID.randomUUID());
+        job.setScheduleVersion(1);
+        JobInfoEntity changed = new JobInfoEntity();
+        changed.setScheduleVersion(2);
+        JobLogEntity previous = new JobLogEntity();
+        previous.setJobParam("原始参数");
+        previous.setShardIndex(1);
+        previous.setShardTotal(3);
+        when(jobInfoMapper.lockByIdForUpdate(job.getId())).thenReturn(job, changed, null);
+        try {
+            JobLogEntity retry = engine.claimRetryInTx(job, previous, 2).log();
+            assertEquals(1, retry.getShardIndex());
+            assertEquals(3, retry.getShardTotal());
+            assertEquals(2, retry.getRetryAttempt());
+            assertEquals("原始参数", retry.getJobParam());
+            org.junit.jupiter.api.Assertions.assertNull(engine.claimRetryInTx(job, previous, 2));
+            org.junit.jupiter.api.Assertions.assertNull(engine.claimRetryInTx(job, previous, 2));
+            verify(jobLogMapper).insert(retry);
         } finally {
             engine.stop();
         }

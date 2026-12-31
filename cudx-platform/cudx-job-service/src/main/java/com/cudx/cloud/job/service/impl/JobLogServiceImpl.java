@@ -192,7 +192,7 @@ public class JobLogServiceImpl implements JobLogService {
             if (currentAttempt < maxRetry) {
                 long delaySec = Math.min(60L, 5L * (currentAttempt + 1));
                 JobTransactionActions.afterCommit(() ->
-                        schedulerEngine.scheduleRetry(job, delaySec, currentAttempt + 1, logEntity.getJobParam()));
+                        schedulerEngine.scheduleRetry(job, delaySec, currentAttempt + 1, logEntity));
             } else {
                 JobTransactionActions.afterCommit(() -> alarmService.sendFailureAlarm(job, logEntity, logEntity.getHandleMsg()));
             }

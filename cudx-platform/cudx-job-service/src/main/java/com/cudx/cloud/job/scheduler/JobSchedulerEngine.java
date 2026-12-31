@@ -185,16 +185,20 @@ public class JobSchedulerEngine {
      * @param job          任务定义
      * @param delaySeconds 延迟秒数
      * @param nextAttempt  下一次重试序号
-     * @param param        执行参数
+     * @param previous     失败日志，保留原始参数与分片信息
      */
-    public void scheduleRetry(JobInfoEntity job, long delaySeconds, int nextAttempt, String param) {
+    public void scheduleRetry(JobInfoEntity job, long delaySeconds, int nextAttempt, JobLogEntity previous) {
         if (triggerWheel.isShutdown()) {
             log.warn("调度引擎正在关闭，跳过任务重试调度: jobCode={}", job.getJobCode());
             return;
         }
         triggerWheel.schedule(() -> {
             try {
-                dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.RETRY, param, null, nextAttempt));
+                ClaimedDispatch claimed = transactionTemplate.execute(status -> claimRetryInTx(job, previous, nextAttempt));
+                if (claimed != null) {
+                    dispatcher.dispatch(new JobDispatcher.DispatchCommand(claimed.job(), JobTriggerType.RETRY,
+                            previous.getJobParam(), null, nextAttempt, claimed.log()));
+                }
             } catch (Exception ex) {
                 log.error("定时任务重试派发失败: jobCode={}, reason={}", job.getJobCode(), ex.getMessage(), ex);
             }
@@ -522,6 +526,34 @@ public class JobSchedulerEngine {
         } else if (latest.getStatus() == null || latest.getStatus() != JobStatusConstants.STATUS_RUNNING) {
             return null;
         }
+        return insertClaim(latest, null, 0);
+    }
+
+    /**
+     * 延迟期结束后重新锁定任务，拒绝删除、编辑或启停前排队的旧重试。
+     *
+     * @param job 排队时的任务
+     * @param previous 上次执行日志
+     * @param attempt 本次重试序号
+     * @return 已认领的重试或空值
+     */
+    ClaimedDispatch claimRetryInTx(JobInfoEntity job, JobLogEntity previous, int attempt) {
+        JobInfoEntity latest = jobInfoMapper.lockByIdForUpdate(job.getId());
+        if (latest == null || !java.util.Objects.equals(latest.getScheduleVersion(), job.getScheduleVersion())) {
+            return null;
+        }
+        return insertClaim(latest, previous, attempt);
+    }
+
+    /**
+     * 在派发前持久化调度意图，重试继承失败分片的执行参数。
+     *
+     * @param latest 锁定的最新任务
+     * @param previous 失败日志，首次派发为空
+     * @param attempt 重试序号
+     * @return 待派发任务与日志
+     */
+    private ClaimedDispatch insertClaim(JobInfoEntity latest, JobLogEntity previous, int attempt) {
         OffsetDateTime now = OffsetDateTime.now();
         JobLogEntity logEntity = new JobLogEntity();
         logEntity.setId(UuidV7Util.nextId());
@@ -529,13 +561,13 @@ public class JobSchedulerEngine {
         logEntity.setJobId(latest.getId());
         logEntity.setJobCode(latest.getJobCode());
         logEntity.setJobName(latest.getJobName());
-        logEntity.setTriggerType(JobTriggerType.CRON.name());
+        logEntity.setTriggerType(previous == null ? JobTriggerType.CRON.name() : JobTriggerType.RETRY.name());
         logEntity.setTraceId(UUID.randomUUID().toString().replace("-", ""));
         logEntity.setHandlerName(latest.getHandlerName());
-        logEntity.setJobParam(latest.getJobParam());
-        logEntity.setShardIndex(0);
-        logEntity.setShardTotal(1);
-        logEntity.setRetryAttempt(0);
+        logEntity.setJobParam(previous == null ? latest.getJobParam() : previous.getJobParam());
+        logEntity.setShardIndex(previous == null ? 0 : previous.getShardIndex());
+        logEntity.setShardTotal(previous == null ? 1 : previous.getShardTotal());
+        logEntity.setRetryAttempt(attempt);
         logEntity.setTriggerTime(now);
         logEntity.setTriggerStatus(JobTriggerStatus.DISPATCHING.name());
         logEntity.setHandleStatus(JobHandleStatus.WAITING.name());
