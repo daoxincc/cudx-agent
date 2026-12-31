@@ -17,10 +17,12 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -444,6 +446,11 @@ public class WorkflowFormService {
             return;
         }
 
+        if (isStaticOptionWidget(def.widget()) && !def.options().isEmpty()) {
+            validateStaticOptions(def, val);
+            return;
+        }
+
         if (val instanceof CharSequence seq) {
             String str = seq.toString().trim();
             if (def.minLength() != null && str.length() < def.minLength()) {
@@ -468,6 +475,50 @@ public class WorkflowFormService {
                     log.warn("工作流表单字段正则表达式语法无效: field={}, reason={}", def.field(), ex.getMessage());
                 }
             }
+        }
+    }
+
+    /**
+     * 判断控件类型是否属于在表单 Schema 内声明静态选项列表的控件（动态字典与人员选择不走静态选项校验）。
+     *
+     * @param widget 控件类型名称
+     * @return 为 SELECT / RADIO / CHECKBOX 返回 {@code true}
+     */
+    private boolean isStaticOptionWidget(String widget) {
+        return "SELECT".equalsIgnoreCase(widget)
+                || "RADIO".equalsIgnoreCase(widget)
+                || "CHECKBOX".equalsIgnoreCase(widget);
+    }
+
+    /**
+     * 校验静态选项控件（SELECT / RADIO / CHECKBOX）的提交值是否全部属于当前版本声明的选项值集合。
+     *
+     * @param def 字段定义
+     * @param val 非空的待校验字段值
+     */
+    private void validateStaticOptions(FormFieldDef def, Object val) {
+        Set<String> allowed = new LinkedHashSet<>(def.options());
+        boolean isMulti = "CHECKBOX".equalsIgnoreCase(def.widget()) || def.multiple();
+        if (isMulti) {
+            if (!(val instanceof Collection<?> col)) {
+                // 「{0}」包含无效选项，请重新选择
+                throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_OPTION_INVALID, def.label());
+            }
+            for (Object item : col) {
+                if (item == null || !allowed.contains(String.valueOf(item))) {
+                    // 「{0}」包含无效选项，请重新选择
+                    throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_OPTION_INVALID, def.label());
+                }
+            }
+            return;
+        }
+        if (val instanceof Collection<?> || val instanceof Map<?, ?>) {
+            // 「{0}」包含无效选项，请重新选择
+            throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_OPTION_INVALID, def.label());
+        }
+        if (!allowed.contains(String.valueOf(val))) {
+            // 「{0}」包含无效选项，请重新选择
+            throw BusinessException.of(WorkflowErrorCode.FORM_FIELD_OPTION_INVALID, def.label());
         }
     }
 
@@ -657,9 +708,12 @@ public class WorkflowFormService {
                 BigDecimal max = rules != null ? nullableBigDecimal(rules.get("max")) : null;
                 String pattern = rules != null ? text(rules, "pattern", "") : "";
                 String patternMsg = rules != null ? text(rules, "patternMessage", "") : "";
+                boolean multiple = item.path("multiple").asBoolean(false);
+                List<String> options = extractStaticOptionValues(item.get("options"));
                 target.add(new FormFieldDef(
                         field, label, widget.isBlank() ? "INPUT" : widget,
-                        required, requiredMsg, minLen, maxLen, min, max, pattern, patternMsg));
+                        required, requiredMsg, minLen, maxLen, min, max, pattern, patternMsg,
+                        multiple, options));
             }
         }
     }
@@ -687,7 +741,37 @@ public class WorkflowFormService {
             default -> "INPUT";
         };
         boolean required = item.path("required").asBoolean(false);
-        target.add(new FormFieldDef(field, label, widget, required, "", null, null, null, null, "", ""));
+        boolean multiple = item.path("multiple").asBoolean(false);
+        List<String> options = extractStaticOptionValues(item.get("options"));
+        target.add(new FormFieldDef(
+                field, label, widget, required, "", null, null, null, null, "", "", multiple, options));
+    }
+
+    /**
+     * 从字段定义的 {@code options} 数组节点中提取静态选项值列表（兼容 V2 对象数组与 V1 字符串数组）。
+     *
+     * @param optionsNode 选项 JSON 数组节点
+     * @return 去重保序的选项值列表
+     */
+    private List<String> extractStaticOptionValues(JsonNode optionsNode) {
+        if (optionsNode == null || !optionsNode.isArray() || optionsNode.isEmpty()) {
+            return List.of();
+        }
+        Set<String> values = new LinkedHashSet<>();
+        for (JsonNode opt : optionsNode) {
+            if (opt == null || opt.isNull()) {
+                continue;
+            }
+            if (opt.isObject()) {
+                JsonNode valNode = opt.get("value");
+                if (valNode != null && !valNode.isNull()) {
+                    values.add(valNode.asText());
+                }
+            } else if (opt.isValueNode()) {
+                values.add(opt.asText());
+            }
+        }
+        return values.isEmpty() ? List.of() : List.copyOf(values);
     }
 
     /**

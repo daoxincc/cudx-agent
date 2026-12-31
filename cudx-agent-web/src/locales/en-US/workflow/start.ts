@@ -33,5 +33,6 @@ export default {
   versionConflictTitle: 'New workflow version published',
   versionConflictDesc: 'A newer version of this workflow was published while you were editing. Refresh the form to review before submitting (your entered values will be preserved where applicable).',
   refreshLatestVersion: 'Refresh to Latest Version',
-  versionRefreshedTip: 'Loaded latest form version (v{version}) with your entered values preserved. Please review and resubmit.'
+  versionRefreshedTip: 'Loaded latest form version (v{version}) with your entered values preserved. Please review and resubmit.',
+  versionRefreshedWithInvalidOptionsTip: 'Loaded latest form version (v{version}). Options changed for the following field(s), please re-select: {fields}'
 } as const

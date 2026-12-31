@@ -363,6 +363,130 @@ class WorkflowFormServiceTest {
         assertEquals("v1", unconfiguredPassThrough.get("customParam"));
     }
 
+    @Test
+    void shouldAllowFirstTimeSwitchWithNullBaseAndValidateStaticOptions() {
+        // WF-21：发起节点隐藏 flag，审批节点首次打开开关时 baseFormData.flag 为 null 不应误报并发冲突
+        String switchSchema = """
+                {
+                  "version": 2,
+                  "items": [
+                    { "field": "flag", "label": "加急标记", "widget": "SWITCH" }
+                  ]
+                }
+                """;
+        WorkflowGraph switchGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode(
+                                "start_1", "START", "开始", Map.of(),
+                                Map.of("fieldPermissions", Map.of("flag", "HIDDEN"))
+                        ),
+                        new WorkflowGraph.WorkflowNode(
+                                "approve_1", "APPROVAL", "审批", Map.of(),
+                                Map.of("fieldPermissions", Map.of("flag", "EDIT"))
+                        )
+                ),
+                List.of()
+        );
+        Map<String, Object> startedForm = service.filterAndValidateForStart(switchSchema, switchGraph, Map.of("flag", true));
+        assertTrue(startedForm.isEmpty());
+
+        Map<String, Object> nullBase = new java.util.LinkedHashMap<>();
+        nullBase.put("flag", null);
+        // 1. 从未填写 -> 首次设为 true，base=null 正常通过
+        WorkflowFormService.FormMergeResult firstFill = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        switchSchema, switchGraph, "approve_1", startedForm,
+                        Map.of("flag", true), true, nullBase
+                )
+        );
+        assertEquals(Boolean.TRUE, firstFill.mergedFormData().get("flag"));
+        assertEquals(1, firstFill.changes().size());
+
+        // 2. 已存 false -> 改为 true，base=false 正常通过
+        WorkflowFormService.FormMergeResult fromFalse = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        switchSchema, switchGraph, "approve_1", Map.of("flag", false),
+                        Map.of("flag", true), true, Map.of("flag", false)
+                )
+        );
+        assertEquals(Boolean.TRUE, fromFalse.mergedFormData().get("flag"));
+
+        // 3. 另一审批人已显式改为 false，当前审批人基线为 null 且想改为 true -> 仍应抛出 409 真实并发冲突
+        BusinessException switchConflict = assertThrows(BusinessException.class, () -> service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        switchSchema, switchGraph, "approve_1", Map.of("flag", false),
+                        Map.of("flag", true), true, nullBase
+                )
+        ));
+        assertEquals(409, switchConflict.getCode());
+        assertEquals("workflow.form.field_concurrent_conflict", switchConflict.getMessageCode());
+
+        // WF-22：静态选项控件（SELECT / RADIO / CHECKBOX）拒绝已删除选项，仅改标签保留合法值，动态字典/人员控件不受静态选项限制
+        String optionSchema = """
+                {
+                  "version": 2,
+                  "items": [
+                    {
+                      "field": "choice",
+                      "label": "下拉选项",
+                      "widget": "SELECT",
+                      "options": [{ "label": "新选项名称", "value": "NEW" }]
+                    },
+                    {
+                      "field": "level",
+                      "label": "单选级别",
+                      "widget": "RADIO",
+                      "options": [{ "label": "紧急（改名）", "value": "HIGH" }]
+                    },
+                    {
+                      "field": "tags",
+                      "label": "多选标签",
+                      "widget": "CHECKBOX",
+                      "options": [
+                        { "label": "标签A", "value": "A" },
+                        { "label": "标签B", "value": "B" }
+                      ]
+                    },
+                    {
+                      "field": "dictVal",
+                      "label": "动态字典",
+                      "widget": "DICT_SELECT",
+                      "dictCode": "biz_type"
+                    },
+                    {
+                      "field": "owner",
+                      "label": "负责人",
+                      "widget": "USER_SELECT"
+                    }
+                  ]
+                }
+                """;
+        WorkflowGraph optionGraph = new WorkflowGraph(
+                List.of(new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of())),
+                List.of()
+        );
+        // 合法静态选项 + 仅改标签 + 动态字典/人员均通过
+        Map<String, Object> validResult = service.filterAndValidateForStart(
+                optionSchema, optionGraph,
+                Map.of("choice", "NEW", "level", "HIGH", "tags", List.of("A", "B"), "dictVal", "ANY_DICT", "owner", "u-100")
+        );
+        assertEquals("NEW", validResult.get("choice"));
+        assertEquals("HIGH", validResult.get("level"));
+        assertEquals(List.of("A", "B"), validResult.get("tags"));
+
+        // 已删除的单选下拉选项被拒绝
+        BusinessException deletedSelect = assertThrows(BusinessException.class, () -> service.filterAndValidateForStart(
+                optionSchema, optionGraph, Map.of("choice", "OLD")
+        ));
+        assertEquals("workflow.form.field_option_invalid", deletedSelect.getMessageCode());
+
+        // 多选包含部分失效选项被拒绝
+        BusinessException partialInvalidMulti = assertThrows(BusinessException.class, () -> service.filterAndValidateForStart(
+                optionSchema, optionGraph, Map.of("tags", List.of("A", "DELETED"))
+        ));
+        assertEquals("workflow.form.field_option_invalid", partialInvalidMulti.getMessageCode());
+    }
+
     private WorkflowGraph sampleGraph() {
         WorkflowGraph.WorkflowNode start = new WorkflowGraph.WorkflowNode(
                 "start_1", "START", "开始", Map.of(),

@@ -1,5 +1,79 @@
 # Workflow 逻辑与代码审查
 
+## 第五轮复核（a737037a）
+
+对比 `76cc40b7..a737037a`。**WF-16、WF-18、WF-19、WF-20 的原场景通过，WF-17 仍可复现。** 新增 3 项业务问题及 1 项测试代码问题。建议先处理 WF-17 和 WF-21，分别涉及无意修改审批金额和正常审批受阻。以下源码行号对应本轮提交，旧报告按当时版本保留。
+
+### 第四轮问题复核
+
+| 编号 | 结论 | 复核依据 |
+| --- | --- | --- |
+| WF-16 | 原场景通过 | [审批提交](../cudx-agent-web/src/views/workflow/tasks/InstanceDetailDrawer.vue#L366)按字段计算变更并附原值。已有测试覆盖直接同意、只改备注和冲突提示。另调后端合并方法，原值 80、最新值 90、提交 95 时返回 409。缺失字段判定另见 WF-21。 |
+| WF-17 | **未通过** | 使用真实表单和数字控件打开审批抽屉后直接同意，提交金额仍变为 100。详见下方。 |
+| WF-18 | 原场景通过 | [规则读取](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L67)改为精确小数解析。重测 JSON 上限 `99.999999999999999`，提交 100 返回 `workflow.form.field_max_value`。 |
+| WF-19 | 原场景通过 | [刷新与重试](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L239)共享迁移草稿。刷新失败再重新加载、业务字段保留的组件测试通过。 |
+| WF-20 | 原场景通过 | [切版迁移](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L311)按新字段集合构造提交值，已删除字段和原测试中的类型不兼容字段不再沿用。直接调用[后端过滤](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L164)，明确的 V2 空表单返回空对象。静态选项变化另见 WF-22。 |
+
+### WF-17 · P1　真实数字控件挂载时改写未编辑金额
+
+**复现步骤**　将可编辑金额的详情设为 `{"amount":99.999999999999999}`。挂载审批抽屉、真实的 `WorkflowFormRenderer` 和项目安装的 Element Plus，不触碰金额，直接点击同意。输入框显示 100，模拟办理接口捕获到以下请求体。
+
+```json
+{
+  "action": "APPROVE",
+  "comment": "",
+  "formData": { "amount": 100 },
+  "baseFormData": { "amount": "99.999999999999999" }
+}
+```
+
+[解析函数](../cudx-agent-web/src/utils/workflowForm.ts#L389)先保留了十进制字符串。[数字控件](../cudx-agent-web/src/components/workflow/WorkflowFormRenderNode.vue#L108)以双向绑定接收该字符串，挂载时触发类型警告并回写数字 100。[差异计算](../cudx-agent-web/src/utils/workflowForm.ts#L600)将其视为用户修改。另将上述输入交给当前编译的表单合并方法，结果为 100，并生成从原金额到 100 的变更记录。
+
+**现有测试为何通过**　[抽屉测试](../cudx-agent-web/src/views/workflow/tasks/__tests__/InstanceDetailDrawer.spec.ts#L121)用展示 JSON 的替身代替了表单渲染器，未执行数字控件的挂载和回写逻辑。
+
+**修复与验收**　高精度字段应使用能保留十进制文本的编辑方式。避免把控件初始化产生的回写当成用户编辑。保留真实数字控件做回归，断言显示原值、直接同意和只改备注时均不提交金额，主动修改末位时能准确提交。
+
+### WF-21 · P1　首次填写开关时误报并发冲突
+
+**组件与服务分别复现。** 发起节点隐藏 `flag`，审批节点允许编辑。发起过滤结果为 `{}`。唯一审批人打开开关并同意，抽屉发出 `formData.flag=true` 和 `baseFormData.flag=false`。用同样的数据调用后端，返回 409 和 `workflow.form.field_concurrent_conflict`。全程没有第二个写入者，刷新后仍会生成相同的错误原值。
+
+[表单初始化](../cudx-agent-web/src/utils/workflowForm.ts#L494)对缺失开关补入 false，[抽屉](../cudx-agent-web/src/views/workflow/tasks/InstanceDetailDrawer.vue#L289)又把补值后的对象作为初始快照。[后端比较](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L272)读到的实际原值为空，与 false 和 true 均不相等。
+
+**修复与验收**　分开保留服务端原始值和控件初始化值。用后者判断用户是否改动，用前者生成 `baseFormData`，缺失字段显式传 null。覆盖从未填写、已存 false、另一人已修改三种状态，保留真实冲突检查。
+
+### WF-22 · P2　切版后仍能提交已删除的静态选项
+
+**前后端函数复现。** v1 下拉框 `choice` 已选 `OLD`，v2 保留同名字段但选项只有 `NEW`。调用迁移函数仍得到 `{choice: "OLD"}`，后端发起过滤也返回原值。若下游按新版选项路由，可能收到配置外的值。
+
+[兼容性判断](../cudx-agent-web/src/utils/workflowForm.ts#L458)检查基本类型，未校验值是否仍在新版静态选项中。[服务端字段校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L411)也未检查选项成员关系。
+
+**修复与验收**　对表单内声明静态选项的单选、下拉和多选按新选项值校验。失效值提示重新选择，后端拒绝无效提交。覆盖选项删除、仅改标签和多选部分失效。动态字典及人员选择按各自的数据源单独处理。
+
+### WF-23 · P2　科学计数法的高精度数字在解析时被舍入
+
+**前端函数复现。** 输入 `{"amount":1.234567890123456789E-10}`，解析返回 `1.2345678901234568e-10`。这里尚未挂载控件，与 WF-17 的触发位置不同。
+
+[数字扫描](../cudx-agent-web/src/utils/workflowForm.ts#L422)支持指数，但[精度判断](../cudx-agent-web/src/utils/workflowForm.ts#L350)只规范化普通十进制文本。有限指数值无法规范化时直接返回无需保护，随后原生解析丢失有效位。
+
+**修复与验收**　让普通小数和指数表示使用同一套无损数值读取逻辑。测试同一数值的普通、正指数、负指数表示，确认显示、比较及提交一致。本轮只验证了解析函数，未确认各类线上数据的指数输出频率。
+
+### WF-24 · P3　工作流任务页测试未通过类型检查
+
+执行 `pnpm --dir cudx-agent-web run typecheck`，仅报告两处 TS2339，位于 [WorkflowTasksIndex.spec.ts 第 85、86 行](../cudx-agent-web/src/views/workflow/tasks/__tests__/WorkflowTasksIndex.spec.ts#L85)。该文件在本轮修复提交前已存在。[mountTasks](../cudx-agent-web/src/views/workflow/tasks/__tests__/WorkflowTasksIndex.spec.ts#L41)按参数返回组件包装器或包含包装器和开关的对象。无参调用时 TypeScript 仍推断为联合类型，因此无法直接调用 `find`、`unmount`。建议统一返回结构或拆分挂载函数，再运行类型检查和两项页签测试。
+
+### 本轮验证记录
+
+| 检查 | 结果 |
+| --- | --- |
+| `mvn -B test -pl cudx-platform/cudx-workflow-service -am "-Dtest=com.cudx.cloud.workflow.**.*Test" "-Dsurefire.failIfNoSpecifiedTests=false"` | 构建通过。164 项中 155 项通过，9 项 PostgreSQL 集成测试因 Docker 不可用跳过 |
+| `pnpm --dir cudx-agent-web run test:unit workflow` | 5 个文件，19 项已有测试通过 |
+| `pnpm --dir cudx-agent-web run build` | 生产构建通过，有分包大小警告 |
+| `pnpm --dir cudx-agent-web run typecheck` | 未通过，2 处错误，见 WF-24 |
+
+额外使用临时 Vitest 用例验证真实表单控件、抽屉请求体、选项迁移及指数解析，使用 JShell 调用当前编译产物验证服务端过滤与合并。临时文件已清理，未运行浏览器到数据库的端到端测试，未写入实际业务数据。本轮仅更新报告。
+
+---
+
 ## 第四轮复核（76cc40b7）
 
 对比 `d4a71196..76cc40b7`。第三轮列出的 WF-10 至 WF-15 原场景均通过针对性验证。**新增 5 项问题，其中最应优先处理的是会签时无意覆盖他人的修改，以及审批时未编辑的高精度数字被改写。** 两者都与审批页面提交整份表单有关，可一起修复。下文保留历次报告及对应提交的行号。

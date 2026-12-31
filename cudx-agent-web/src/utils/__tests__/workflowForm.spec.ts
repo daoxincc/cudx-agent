@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest'
+import {
+  compareDecimalValues,
+  computeApprovalFormDiff,
+  isFormFieldValueEqual,
+  migrateFormDataForSchemaWithReport,
+  normalizeExactDecimal,
+  parseFormDataPreservingDecimals,
+  type FormSchemaV2
+} from '../workflowForm'
+
+describe('workflowForm (WF-21, WF-22, WF-23)', () => {
+  it('preserves high-precision scientific notation consistently with plain decimals (WF-23)', () => {
+    const plain = parseFormDataPreservingDecimals('{"amount":0.0000000001234567890123456789}')
+    const negExp = parseFormDataPreservingDecimals('{"amount":1.234567890123456789E-10}')
+    const shiftedNegExp = parseFormDataPreservingDecimals('{"amount":12.34567890123456789e-11}')
+
+    expect(negExp.amount).toBe('0.0000000001234567890123456789')
+    expect(plain.amount).toBe(negExp.amount)
+    expect(shiftedNegExp.amount).toBe(negExp.amount)
+
+    const posExp = parseFormDataPreservingDecimals('{"amount":1.234567890123456789e+20}')
+    const plainBig = parseFormDataPreservingDecimals('{"amount":123456789012345678900}')
+    expect(posExp.amount).toBe('123456789012345678900')
+    expect(posExp.amount).toBe(plainBig.amount)
+
+    // 同一数值的普通表示、正指数、负指数比较完全等价
+    expect(normalizeExactDecimal('1.234567890123456789E-10')).toBe('0.0000000001234567890123456789')
+    expect(isFormFieldValueEqual('1.234567890123456789E-10', '0.0000000001234567890123456789', 'NUMBER')).toBe(true)
+    expect(isFormFieldValueEqual('1.234567890123456789e+20', '123456789012345678900', 'NUMBER')).toBe(true)
+    expect(compareDecimalValues('1.234567890123456789E-10', '1.234567890123456788E-10')).toBe(1)
+    expect(compareDecimalValues('99.999999999999999', 100)).toBe(-1)
+
+    // 不丢失精度的普通科学计数法（如 1e2）仍保持数字语义并与 100 一致
+    expect(parseFormDataPreservingDecimals('{"amount":1e2}').amount).toBe(100)
+    expect(isFormFieldValueEqual(100, '1e2', 'NUMBER')).toBe(true)
+  })
+
+  it('validates static options on schema migration while keeping renamed labels and dynamic widgets (WF-22)', () => {
+    const v2Schema: FormSchemaV2 = {
+      version: 2,
+      formConfig: { labelWidth: 110, labelPosition: 'right', gutter: 16 },
+      items: [
+        {
+          id: 'f1',
+          field: 'choice',
+          label: '下拉选择',
+          widget: 'SELECT',
+          options: [{ label: '新选项', value: 'NEW' }]
+        },
+        {
+          id: 'f2',
+          field: 'renamed',
+          label: '仅改标签',
+          widget: 'RADIO',
+          options: [{ label: '新版标签名', value: 'KEEP' }]
+        },
+        {
+          id: 'f3',
+          field: 'tags',
+          label: '多选标签',
+          widget: 'CHECKBOX',
+          options: [
+            { label: '标签A', value: 'A' },
+            { label: '标签B', value: 'B' }
+          ]
+        },
+        {
+          id: 'f4',
+          field: 'dictVal',
+          label: '数据字典',
+          widget: 'DICT_SELECT',
+          dictCode: 'biz_type'
+        },
+        {
+          id: 'f5',
+          field: 'owner',
+          label: '负责人',
+          widget: 'USER_SELECT'
+        }
+      ]
+    }
+
+    const report = migrateFormDataForSchemaWithReport(
+      v2Schema,
+      {
+        choice: 'OLD',
+        renamed: 'KEEP',
+        tags: ['A', 'REMOVED'],
+        dictVal: 'CUSTOM_DICT_CODE',
+        owner: 'user-1'
+      },
+      {},
+      'EDIT'
+    )
+
+    expect(report.formData.choice).toBe('')
+    expect(report.formData.renamed).toBe('KEEP')
+    expect(report.formData.tags).toEqual(['A'])
+    expect(report.formData.dictVal).toBe('CUSTOM_DICT_CODE')
+    expect(report.formData.owner).toBe('user-1')
+    expect(report.invalidOptionFields).toEqual(['下拉选择', '多选标签'])
+  })
+
+  it('uses raw server baseline (null for missing fields) instead of synthesized UI defaults in approval diff (WF-21)', () => {
+    const schema: FormSchemaV2 = {
+      version: 2,
+      formConfig: { labelWidth: 110, labelPosition: 'right', gutter: 16 },
+      items: [{ id: 'sw1', field: 'flag', label: '加急开关', widget: 'SWITCH' }]
+    }
+
+    // 1. 服务端从未填写（rawServerData = {}），UI 补值为 false，用户打开改为 true -> baseFormData.flag 必须为 null
+    const firstFill = computeApprovalFormDiff(
+      schema,
+      { flag: 'EDIT' },
+      { flag: false },
+      { flag: true },
+      'READONLY',
+      {}
+    )
+    expect(firstFill).toEqual({
+      formData: { flag: true },
+      baseFormData: { flag: null }
+    })
+
+    // 2. 服务端已存 false，用户打开改为 true -> baseFormData.flag 为 false
+    const fromStoredFalse = computeApprovalFormDiff(
+      schema,
+      { flag: 'EDIT' },
+      { flag: false },
+      { flag: true },
+      'READONLY',
+      { flag: false }
+    )
+    expect(fromStoredFalse).toEqual({
+      formData: { flag: true },
+      baseFormData: { flag: false }
+    })
+  })
+})

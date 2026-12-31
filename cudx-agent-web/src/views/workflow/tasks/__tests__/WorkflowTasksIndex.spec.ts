@@ -38,8 +38,8 @@ describe('WorkflowTasksIndex (WF-14)', () => {
     reloadSpy.mockClear()
   })
 
-  function mountTasks(keepAlive = false) {
-    const stubs = {
+  function createStubs() {
+    return {
       CudxPage: { template: '<div><slot /><slot name="actions" /></div>' },
       CudxTable: {
         methods: { reload: reloadSpy },
@@ -58,13 +58,15 @@ describe('WorkflowTasksIndex (WF-14)', () => {
       'el-table-column': { template: '<div />' },
       'el-tag': { template: '<span />' }
     }
+  }
 
-    if (!keepAlive) {
-      return mount(WorkflowTasksIndex, {
-        global: { plugins: [i18n], stubs }
-      })
-    }
+  function mountTasks() {
+    return mount(WorkflowTasksIndex, {
+      global: { plugins: [i18n], stubs: createStubs() }
+    })
+  }
 
+  function mountKeepAliveTasks() {
     const showTasks = ref(true)
     const Host = defineComponent({
       setup() {
@@ -72,7 +74,7 @@ describe('WorkflowTasksIndex (WF-14)', () => {
       }
     })
     const wrapper = mount(Host, {
-      global: { plugins: [i18n], stubs }
+      global: { plugins: [i18n], stubs: createStubs() }
     })
     return { wrapper, showTasks }
   }
@@ -88,7 +90,7 @@ describe('WorkflowTasksIndex (WF-14)', () => {
 
   it('switches to STARTED and reloads when reactivated from keep-alive cache with query.tab=STARTED', async () => {
     mockRoute.query = {}
-    const { wrapper, showTasks } = mountTasks(true) as { wrapper: any; showTasks: any }
+    const { wrapper, showTasks } = mountKeepAliveTasks()
     await flushPromises()
     expect(wrapper.find('.el-tabs').attributes('data-active-tab')).toBe('TODO')
 

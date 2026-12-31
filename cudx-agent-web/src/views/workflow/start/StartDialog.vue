@@ -16,6 +16,7 @@ import {
   cloneFormValue,
   createEmptyFormSchema,
   migrateFormDataForSchema,
+  migrateFormDataForSchemaWithReport,
   parseFormSchema,
   type FormSchemaV2
 } from '@/utils/workflowForm'
@@ -184,7 +185,7 @@ function clearFormData() {
   }
 }
 
-async function loadStartMeta(def: WorkflowDefinition, preservedFormData?: Record<string, unknown>) {
+async function loadStartMeta(def: WorkflowDefinition, preservedFormData?: Record<string, unknown>): Promise<string[]> {
   const currentSeq = activeMetaSeq.value + 1
   activeMetaSeq.value = currentSeq
   loadedDefinitionId.value = null
@@ -198,25 +199,36 @@ async function loadStartMeta(def: WorkflowDefinition, preservedFormData?: Record
   try {
     const meta = await workflowApi.getStartMeta(def.id)
     if (currentSeq !== activeMetaSeq.value || !visible.value || activeDef.value?.id !== def.id) {
-      return
+      return []
     }
     formSchema.value = parseFormSchema(meta.formSchema)
     fieldPermissions.value = meta.fieldPermissions || {}
-    const migrated = preservedFormData
-      ? migrateFormDataForSchema(formSchema.value, preservedFormData, fieldPermissions.value, 'EDIT')
-      : buildInitialFormData(formSchema.value)
-    Object.assign(formData, migrated)
+    let invalidOptionFields: string[] = []
+    if (preservedFormData) {
+      const report = migrateFormDataForSchemaWithReport(
+        formSchema.value,
+        preservedFormData,
+        fieldPermissions.value,
+        'EDIT'
+      )
+      Object.assign(formData, report.formData)
+      invalidOptionFields = report.invalidOptionFields
+    } else {
+      Object.assign(formData, buildInitialFormData(formSchema.value))
+    }
     loadedDefinitionId.value = def.id
     loadedVersion.value = meta.version
     pendingMigrationDraft.value = null
+    return invalidOptionFields
   } catch (err: unknown) {
     if (currentSeq !== activeMetaSeq.value || !visible.value || activeDef.value?.id !== def.id) {
-      return
+      return []
     }
     // 加载已发布流程表单失败
     showApiError(err, t('workflow.start.loadMetaFailed'))
     // 无法获取当前已发布版本的发起表单与字段权限，为避免提交错误版本表单，已禁止提交。请点击重试。
     loadError.value = t('workflow.start.loadMetaFailedTip')
+    return []
   } finally {
     if (currentSeq === activeMetaSeq.value) {
       loading.value = false
@@ -238,7 +250,17 @@ async function open(def: WorkflowDefinition) {
 
 async function handleRetryLoad() {
   if (!activeDef.value) return
-  await loadStartMeta(activeDef.value, pendingMigrationDraft.value ?? undefined)
+  const hadDraft = Boolean(pendingMigrationDraft.value)
+  const invalidOptionFields = await loadStartMeta(activeDef.value, pendingMigrationDraft.value ?? undefined)
+  if (hadDraft && !loadError.value && loadedVersion.value != null && invalidOptionFields.length > 0) {
+    // 已加载最新版本表单（v{version}），以下字段的选项已变更，请重新选择：{fields}
+    ElMessage.warning(
+      t('workflow.start.versionRefreshedWithInvalidOptionsTip', {
+        version: loadedVersion.value,
+        fields: invalidOptionFields.join('、')
+      })
+    )
+  }
 }
 
 async function handleRefreshLatestVersion() {
@@ -248,10 +270,20 @@ async function handleRefreshLatestVersion() {
   }
   pendingRequest.value = null
   lastSubmitOutcomeUnknown.value = false
-  await loadStartMeta(activeDef.value, pendingMigrationDraft.value)
+  const invalidOptionFields = await loadStartMeta(activeDef.value, pendingMigrationDraft.value)
   if (!loadError.value && loadedVersion.value != null) {
-    // 已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交
-    ElMessage.info(t('workflow.start.versionRefreshedTip', { version: loadedVersion.value }))
+    if (invalidOptionFields.length > 0) {
+      // 已加载最新版本表单（v{version}），以下字段的选项已变更，请重新选择：{fields}
+      ElMessage.warning(
+        t('workflow.start.versionRefreshedWithInvalidOptionsTip', {
+          version: loadedVersion.value,
+          fields: invalidOptionFields.join('、')
+        })
+      )
+    } else {
+      // 已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交
+      ElMessage.info(t('workflow.start.versionRefreshedTip', { version: loadedVersion.value }))
+    }
   }
 }
 

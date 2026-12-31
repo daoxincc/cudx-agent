@@ -63,8 +63,10 @@ const comment = shallowRef('')
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const editableFormData = reactive<Record<string, unknown>>({})
-/** 加载详情时的初始表单快照：用于计算审批增量 diff，确保未编辑字段不回传 */
+/** 加载详情时的控件初始快照：用于判断用户是否真正改动了可编辑控件 */
 const initialEditableSnapshot = ref<Record<string, unknown>>({})
+/** 加载详情时的服务端原始表单快照：不含控件补入的默认值，用于生成准确的 baseFormData */
+const rawServerSnapshot = ref<Record<string, unknown>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 const actionDialogRef = ref<InstanceType<typeof TaskAdvancedActionDialog> | null>(null)
 const listenerLogs = ref<WorkflowListenerLog[]>([])
@@ -244,6 +246,7 @@ function resetDetailState() {
   fieldPermissions.value = {}
   formSchema.value = createEmptyFormSchema()
   initialEditableSnapshot.value = {}
+  rawServerSnapshot.value = {}
   for (const key of Object.keys(editableFormData)) {
     delete editableFormData[key]
   }
@@ -287,6 +290,7 @@ async function loadDetail(instanceId: string, task?: WorkflowTask) {
       rawData = {}
     }
     const initialized = buildInitialFormData(formSchema.value, rawData)
+    rawServerSnapshot.value = cloneFormValue(rawData)
     Object.assign(editableFormData, initialized)
     initialEditableSnapshot.value = cloneFormValue(initialized)
   } catch (err: unknown) {
@@ -369,7 +373,8 @@ async function handleApprove() {
         fieldPermissions.value,
         initialEditableSnapshot.value,
         editableFormData,
-        'READONLY'
+        'READONLY',
+        rawServerSnapshot.value
       )
     : {}
   fieldConflictNotice.value = ''
@@ -506,6 +511,7 @@ defineExpose({ open })
 
         <div v-if="hasSchemaFields" class="form-card">
           <WorkflowFormRenderer
+            :key="activeRequestSeq"
             ref="formRendererRef"
             :schema="formSchema"
             :model-value="editableFormData"

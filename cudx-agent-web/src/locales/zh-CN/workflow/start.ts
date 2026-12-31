@@ -33,5 +33,6 @@ export default {
   versionConflictTitle: '流程已发布新版本',
   versionConflictDesc: '您填写期间该流程已发布新版本，请刷新表单核对后再提交（将尽量保留您已填写的内容）。',
   refreshLatestVersion: '刷新至最新版本表单',
-  versionRefreshedTip: '已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交'
+  versionRefreshedTip: '已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交',
+  versionRefreshedWithInvalidOptionsTip: '已加载最新版本表单（v{version}），以下字段的选项已变更，请重新选择：{fields}'
 } as const

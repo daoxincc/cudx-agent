@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import { ApiError } from '@/utils/http'
 import { i18n } from '@/locales'
 import InstanceDetailDrawer from '../InstanceDetailDrawer.vue'
@@ -408,6 +409,115 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
     )
     expect(wrapper.find('.cudx-drawer').exists()).toBe(true)
     expect(wrapper.findAll('button').find((b) => b.text().includes('刷新最新详情'))).toBeDefined()
+
+    wrapper.unmount()
+  })
+
+  it('preserves high-precision decimals and first-time switch null baseline with real WorkflowFormRenderer and Element Plus (WF-17 & WF-21)', async () => {
+    const task = makeTask('task-real', 'inst-real', '真实控件审批单')
+    const realDetail: WorkflowInstanceDetail = {
+      ...makeDetail(task, 0),
+      instance: {
+        ...makeDetail(task, 0).instance,
+        formData: '{"amount":99.999999999999999,"remark":"原备注"}'
+      },
+      formSchema: JSON.stringify({
+        version: 2,
+        items: [
+          { id: 'f_amount', field: 'amount', label: '金额', widget: 'NUMBER', props: { precision: 2 } },
+          { id: 'f_remark', field: 'remark', label: '备注', widget: 'INPUT' },
+          { id: 'f_flag', field: 'flag', label: '加急开关', widget: 'SWITCH' }
+        ]
+      }),
+      fieldPermissions: { amount: 'EDIT', remark: 'EDIT', flag: 'EDIT' }
+    }
+
+    vi.mocked(workflowApi.getInstanceDetail).mockResolvedValue(realDetail)
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockResolvedValue([])
+    vi.mocked(workflowApi.handleTask).mockResolvedValue({
+      id: 'inst-real',
+      status: 'WAITING_HUMAN',
+      currentNodeIds: '["approve_1"]',
+      updatedAt: '2026-12-31T08:10:00Z'
+    })
+
+    const wrapper = mount(InstanceDetailDrawer, {
+      props: { showExecutionJson: false },
+      global: {
+        plugins: [i18n, ElementPlus],
+        stubs: {
+          CudxDrawer: {
+            props: ['modelValue', 'title'],
+            template:
+              '<div class="cudx-drawer" v-if="modelValue"><div class="drawer-title">{{ title }}</div><slot /><div class="drawer-footer"><slot name="footer" /></div></div>'
+          },
+          AuthPermission: { template: '<div><slot /></div>' },
+          WorkflowStatusGraph: { template: '<div />' },
+          InstanceExecutionTimeline: { template: '<div />' },
+          InstanceListenerLogs: { template: '<div />' },
+          TaskAdvancedActionDialog: { template: '<div />' }
+        }
+      }
+    })
+    const vm = wrapper.vm as unknown as { open: (id: string, t?: WorkflowTask) => Promise<void> }
+
+    // 1. 挂载真实表单控件：金额输入框必须显示原始精确值 99.999999999999999，直接同意不回传任何表单字段
+    await vm.open('inst-real', task)
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    const amountInput = inputs.find((el) => (el.element as HTMLInputElement).value === '99.999999999999999')
+    expect(amountInput).toBeDefined()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      1,
+      'task-real',
+      expect.objectContaining({ action: 'APPROVE', formData: undefined, baseFormData: undefined })
+    )
+
+    // 2. 重开后只修改备注，不回传未改动的 amount
+    await vm.open('inst-real', task)
+    await flushPromises()
+    const remarkInput = wrapper.findAll('input').find((el) => (el.element as HTMLInputElement).value === '原备注')
+    expect(remarkInput).toBeDefined()
+    await remarkInput!.setValue('修改后的备注')
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      2,
+      'task-real',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: { remark: '修改后的备注' },
+        baseFormData: { remark: '原备注' }
+      })
+    )
+
+    // 3. 重开后主动修改高精度金额末位，并首次打开服务端缺失的开关 flag -> 精确提交金额且 baseFormData.flag 为 null
+    await vm.open('inst-real', task)
+    await flushPromises()
+    const amountInputEdit = wrapper
+      .findAll('input')
+      .find((el) => (el.element as HTMLInputElement).value === '99.999999999999999')
+    expect(amountInputEdit).toBeDefined()
+    await amountInputEdit!.setValue('99.999999999999998')
+    const switchEl = wrapper.find('.el-switch')
+    expect(switchEl.exists()).toBe(true)
+    await switchEl.trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      3,
+      'task-real',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: { amount: '99.999999999999998', flag: true },
+        baseFormData: { amount: '99.999999999999999', flag: null }
+      })
+    )
 
     wrapper.unmount()
   })

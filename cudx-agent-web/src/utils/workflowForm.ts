@@ -344,19 +344,46 @@ export function flattenFormFields(schema: FormSchemaV2): FormFieldItem[] {
   return result
 }
 
+const DECIMAL_LITERAL_RE = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/
+const MAX_DECIMAL_EXP = 350
+
 /**
- * 将十进制数字字面量规范化为去除多余尾零与前导零的纯十进制字符串（仅用于无损性对比）。
+ * 将十进制数字字面量（支持普通小数与正/负科学计数法）无损规范化为去除多余前导零与小数尾零的纯十进制字符串。
+ * 超过安全指数上界或格式非法时返回 null。
  */
-function normalizeDecimalLiteral(raw: string): string | null {
+export function normalizeExactDecimal(raw: string): string | null {
   const trimmed = raw.trim()
-  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+  const match = DECIMAL_LITERAL_RE.exec(trimmed)
+  if (!match) {
     return null
   }
-  const negative = trimmed.startsWith('-')
-  const body = negative ? trimmed.slice(1) : trimmed
-  const [rawInt, rawFrac = ''] = body.split('.')
-  const intPart = rawInt.replace(/^0+(?=\d)/, '')
-  const fracPart = rawFrac.replace(/0+$/, '')
+  const negative = match[1] === '-'
+  const rawInt = match[2]
+  const rawFrac = match[3] || ''
+  const rawExp = match[4]
+  const exp = rawExp ? Number(rawExp) : 0
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > MAX_DECIMAL_EXP) {
+    return null
+  }
+
+  const digits = `${rawInt}${rawFrac}`
+  if (/^0+$/.test(digits)) {
+    return '0'
+  }
+
+  const pointPos = rawInt.length + exp
+  let plain: string
+  if (pointPos <= 0) {
+    plain = `0.${'0'.repeat(-pointPos)}${digits}`
+  } else if (pointPos >= digits.length) {
+    plain = `${digits}${'0'.repeat(pointPos - digits.length)}`
+  } else {
+    plain = `${digits.slice(0, pointPos)}.${digits.slice(pointPos)}`
+  }
+
+  const [intPartRaw, fracPartRaw = ''] = plain.split('.')
+  const intPart = intPartRaw.replace(/^0+(?=\d)/, '')
+  const fracPart = fracPartRaw.replace(/0+$/, '')
   if (intPart === '0' && fracPart === '') {
     return '0'
   }
@@ -364,27 +391,66 @@ function normalizeDecimalLiteral(raw: string): string | null {
 }
 
 /**
- * 判断 JSON 数字字面量转成 JavaScript Number 后是否会发生精度丢失。
+ * 无损比较两个十进制数值（支持 number 与普通/科学计数法字符串）。
+ * 返回 -1 / 0 / 1；若任一参数无法解析为有限十进制数则返回 null。
  */
-function wouldLoseJsNumberPrecision(rawLiteral: string): boolean {
+export function compareDecimalValues(a: string | number, b: string | number): number | null {
+  const normA = normalizeExactDecimal(String(a))
+  const normB = normalizeExactDecimal(String(b))
+  if (normA === null || normB === null) {
+    return null
+  }
+  if (normA === normB) {
+    return 0
+  }
+  const negA = normA.startsWith('-')
+  const negB = normB.startsWith('-')
+  if (negA !== negB) {
+    return negA ? -1 : 1
+  }
+  const bodyA = negA ? normA.slice(1) : normA
+  const bodyB = negB ? normB.slice(1) : normB
+  const [intA, fracA = ''] = bodyA.split('.')
+  const [intB, fracB = ''] = bodyB.split('.')
+
+  let magCmp = 0
+  if (intA.length !== intB.length) {
+    magCmp = intA.length < intB.length ? -1 : 1
+  } else if (intA !== intB) {
+    magCmp = intA < intB ? -1 : 1
+  } else {
+    const maxFrac = Math.max(fracA.length, fracB.length)
+    const paddedA = fracA.padEnd(maxFrac, '0')
+    const paddedB = fracB.padEnd(maxFrac, '0')
+    if (paddedA !== paddedB) {
+      magCmp = paddedA < paddedB ? -1 : 1
+    }
+  }
+  return negA ? -magCmp : magCmp
+}
+
+/**
+ * 判断 JSON 数字字面量转成 JavaScript Number 后是否会发生精度丢失（统一覆盖普通小数与科学计数法）。
+ */
+export function wouldLoseJsNumberPrecision(rawLiteral: string): boolean {
   const num = Number(rawLiteral)
   if (!Number.isFinite(num)) {
     return true
   }
-  const normalizedRaw = normalizeDecimalLiteral(rawLiteral)
-  if (normalizedRaw !== null) {
-    if (!normalizedRaw.includes('.') && !Number.isSafeInteger(num)) {
-      return true
-    }
-    const normalizedJs = normalizeDecimalLiteral(String(num))
-    return normalizedJs === null || normalizedRaw !== normalizedJs
+  const normalizedRaw = normalizeExactDecimal(rawLiteral)
+  if (normalizedRaw === null) {
+    return true
   }
-  return false
+  if (!normalizedRaw.includes('.') && !Number.isSafeInteger(num)) {
+    return true
+  }
+  const normalizedJs = normalizeExactDecimal(String(num))
+  return normalizedJs === null || normalizedRaw !== normalizedJs
 }
 
 /**
- * 解析表单 JSON 对象字符串：对超出 JS Number 精确表示的高精度十进制数字自动保留为字符串，
- * 避免审批详情初始化时被原生 JSON.parse 静默舍入。
+ * 解析表单 JSON 对象字符串：对超出 JS Number 精确表示的高精度十进制数字（含科学计数法）
+ * 自动无损规范化并保留为纯十进制字符串，避免审批详情初始化时被原生 JSON.parse 静默舍入。
  */
 export function parseFormDataPreservingDecimals(rawJson?: string | null): Record<string, unknown> {
   if (!rawJson || !rawJson.trim()) {
@@ -420,7 +486,8 @@ export function parseFormDataPreservingDecimals(rawJson?: string | null): Record
       }
       const token = rawJson.slice(start, i)
       if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(token) && wouldLoseJsNumberPrecision(token)) {
-        out += `"${token}"`
+        const normalized = normalizeExactDecimal(token) ?? token
+        out += `"${normalized}"`
       } else {
         out += token
       }
@@ -453,7 +520,21 @@ export function cloneFormValue<T>(value: T): T {
 }
 
 /**
- * 判断候选值是否与目标表单字段控件类型兼容。
+ * 提取静态选项控件（SELECT / RADIO / CHECKBOX）的合法选项值集合；
+ * 未配置静态选项或动态数据源控件（DICT_SELECT / USER_SELECT）返回 null。
+ */
+function getStaticOptionValues(field: FormFieldItem): Set<string> | null {
+  if (field.widget !== 'SELECT' && field.widget !== 'RADIO' && field.widget !== 'CHECKBOX') {
+    return null
+  }
+  if (!Array.isArray(field.options) || field.options.length === 0) {
+    return null
+  }
+  return new Set(field.options.map((opt) => String(opt.value)))
+}
+
+/**
+ * 判断候选值是否与目标表单字段控件类型及静态选项定义兼容。
  */
 export function isValueCompatibleWithField(field: FormFieldItem, value: unknown): boolean {
   if (value === undefined || value === null) {
@@ -465,7 +546,7 @@ export function isValueCompatibleWithField(field: FormFieldItem, value: unknown)
     }
     if (typeof value === 'string') {
       const trimmed = value.trim()
-      return trimmed === '' || (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed) && Number.isFinite(Number(trimmed)))
+      return trimmed === '' || (normalizeExactDecimal(trimmed) !== null && Number.isFinite(Number(trimmed)))
     }
     return false
   }
@@ -473,10 +554,22 @@ export function isValueCompatibleWithField(field: FormFieldItem, value: unknown)
     return typeof value === 'boolean'
   }
   if (field.widget === 'CHECKBOX' || field.widget === 'DATERANGE' || field.multiple) {
-    return Array.isArray(value)
+    if (!Array.isArray(value)) {
+      return false
+    }
+    const allowed = getStaticOptionValues(field)
+    if (allowed) {
+      return value.every((item) => item !== null && item !== undefined && allowed.has(String(item)))
+    }
+    return true
   }
   if (Array.isArray(value) || typeof value === 'object') {
     return false
+  }
+  const allowed = getStaticOptionValues(field)
+  if (allowed) {
+    const str = String(value)
+    return str === '' || allowed.has(str)
   }
   return true
 }
@@ -486,7 +579,10 @@ export function isValueCompatibleWithField(field: FormFieldItem, value: unknown)
  */
 function getFieldDefaultValue(field: FormFieldItem): unknown {
   if (field.defaultValue !== undefined) {
-    return cloneFormValue(field.defaultValue)
+    const cloned = cloneFormValue(field.defaultValue)
+    if (isValueCompatibleWithField(field, cloned)) {
+      return cloned
+    }
   }
   if (field.widget === 'NUMBER') {
     return undefined
@@ -518,9 +614,69 @@ export function buildInitialFormData(
   return data
 }
 
+export interface SchemaMigrationResult {
+  formData: Record<string, unknown>
+  /** 因新版静态选项删除或变更而被清空/剔除失效项的字段标题列表 */
+  invalidOptionFields: string[]
+}
+
 /**
- * 流程版本刷新/表单迁移专用初始化：仅保留新版 Schema 中存在、当前节点可写且类型兼容的字段，
- * 丢弃已删除、不可写或类型不兼容的旧字段；若新版为空表单则返回空对象。
+ * 流程版本刷新/表单迁移专用初始化（带迁移报告）：
+ * 仅保留新版 Schema 中存在、当前节点可写且类型与静态选项兼容的字段；
+ * 多选静态选项部分失效时保留仍有效的选项并记录字段标题以便提示用户重新核对。
+ */
+export function migrateFormDataForSchemaWithReport(
+  schema: FormSchemaV2,
+  existing?: Record<string, unknown>,
+  permissions?: Record<string, FieldPermission>,
+  defaultPerm: FieldPermission = 'EDIT'
+): SchemaMigrationResult {
+  const fields = flattenFormFields(schema)
+  if (fields.length === 0) {
+    return { formData: {}, invalidOptionFields: [] }
+  }
+  const result: Record<string, unknown> = {}
+  const invalidOptionFields: string[] = []
+  for (const f of fields) {
+    const perm = getEffectivePermission(f.field, permissions, defaultPerm, false)
+    const writable = perm === 'EDIT' || perm === 'REQUIRED'
+    const hasExisting =
+      writable &&
+      existing &&
+      Object.prototype.hasOwnProperty.call(existing, f.field) &&
+      existing[f.field] !== undefined
+
+    if (!hasExisting) {
+      result[f.field] = getFieldDefaultValue(f)
+      continue
+    }
+
+    const oldVal = existing[f.field]
+    const allowedOptions = getStaticOptionValues(f)
+    if (allowedOptions && (f.widget === 'CHECKBOX' || f.multiple) && Array.isArray(oldVal)) {
+      const filtered = oldVal.filter((item) => item !== null && item !== undefined && allowedOptions.has(String(item)))
+      if (filtered.length < oldVal.length) {
+        invalidOptionFields.push(f.label || f.field)
+      }
+      result[f.field] = cloneFormValue(filtered)
+      continue
+    }
+
+    if (isValueCompatibleWithField(f, oldVal)) {
+      result[f.field] = cloneFormValue(oldVal)
+    } else {
+      if (allowedOptions && oldVal !== null && oldVal !== '') {
+        invalidOptionFields.push(f.label || f.field)
+      }
+      result[f.field] = getFieldDefaultValue(f)
+    }
+  }
+  return { formData: result, invalidOptionFields }
+}
+
+/**
+ * 流程版本刷新/表单迁移专用初始化：仅保留新版 Schema 中存在、当前节点可写且类型与静态选项兼容的字段，
+ * 丢弃已删除、不可写、类型不兼容或静态选项已失效的旧字段；若新版为空表单则返回空对象。
  */
 export function migrateFormDataForSchema(
   schema: FormSchemaV2,
@@ -528,38 +684,24 @@ export function migrateFormDataForSchema(
   permissions?: Record<string, FieldPermission>,
   defaultPerm: FieldPermission = 'EDIT'
 ): Record<string, unknown> {
-  const fields = flattenFormFields(schema)
-  if (fields.length === 0) {
-    return {}
-  }
-  const result: Record<string, unknown> = {}
-  for (const f of fields) {
-    const perm = getEffectivePermission(f.field, permissions, defaultPerm, false)
-    const writable = perm === 'EDIT' || perm === 'REQUIRED'
-    if (
-      writable &&
-      existing &&
-      Object.prototype.hasOwnProperty.call(existing, f.field) &&
-      existing[f.field] !== undefined &&
-      isValueCompatibleWithField(f, existing[f.field])
-    ) {
-      result[f.field] = cloneFormValue(existing[f.field])
-    } else {
-      result[f.field] = getFieldDefaultValue(f)
-    }
-  }
-  return result
+  return migrateFormDataForSchemaWithReport(schema, existing, permissions, defaultPerm).formData
 }
 
 /**
- * 语义对比两个表单字段值是否相等（区分主动清空，兼容数组与嵌套对象）。
+ * 语义对比两个表单字段值是否相等（区分主动清空，兼容高精度数字不同表示法、数组与嵌套对象）。
  */
-export function isFormFieldValueEqual(a: unknown, b: unknown): boolean {
+export function isFormFieldValueEqual(a: unknown, b: unknown, widget?: FormFieldWidget): boolean {
   if (Object.is(a, b)) {
     return true
   }
   if ((a === undefined || a === null || a === '') && (b === undefined || b === null || b === '')) {
     return true
+  }
+  if (widget === 'NUMBER' && (typeof a === 'number' || typeof a === 'string') && (typeof b === 'number' || typeof b === 'string')) {
+    const cmp = compareDecimalValues(a, b)
+    if (cmp !== null) {
+      return cmp === 0
+    }
   }
   if (Array.isArray(a) && Array.isArray(b)) {
     if (a.length !== b.length) return false
@@ -577,15 +719,17 @@ export function isFormFieldValueEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
- * 计算审批节点实际发生改动的表单增量（仅包含可写且值相对初始快照变化的字段）及对应基线原值。
- * 未编辑的字段不回传，防止会签并发覆盖他人修改或回传被舍入的高精度数字。
+ * 计算审批节点实际发生改动的表单增量（仅包含可写且值相对控件初始快照变化的字段）及对应服务端基线原值。
+ * 未编辑的字段不回传，防止会签并发覆盖他人修改或回传被舍入的高精度数字；
+ * baseFormData 严格取自服务端原始快照（缺失字段显式传 null），避免控件默认补值引发并发冲突误报。
  */
 export function computeApprovalFormDiff(
   schema: FormSchemaV2,
   permissions: Record<string, FieldPermission> | undefined,
-  initialData: Record<string, unknown>,
+  initialUiData: Record<string, unknown>,
   currentData: Record<string, unknown>,
-  defaultPerm: FieldPermission = 'READONLY'
+  defaultPerm: FieldPermission = 'READONLY',
+  rawServerData?: Record<string, unknown>
 ): { formData?: Record<string, unknown>; baseFormData?: Record<string, unknown> } {
   const fields = flattenFormFields(schema)
   const formData: Record<string, unknown> = {}
@@ -597,13 +741,19 @@ export function computeApprovalFormDiff(
     if (perm !== 'EDIT' && perm !== 'REQUIRED') {
       continue
     }
-    const initialVal = initialData[f.field]
+    const initialVal = initialUiData[f.field]
     const currentVal = currentData[f.field]
-    if (!isFormFieldValueEqual(initialVal, currentVal)) {
+    if (!isFormFieldValueEqual(initialVal, currentVal, f.widget)) {
       changed = true
       // 保留主动清空语义（例如将数字清空为 null 或文本清空为 ''）
       formData[f.field] = currentVal === undefined ? null : cloneFormValue(currentVal)
-      baseFormData[f.field] = initialVal === undefined ? null : cloneFormValue(initialVal)
+      if (rawServerData) {
+        const hasServerVal =
+          Object.prototype.hasOwnProperty.call(rawServerData, f.field) && rawServerData[f.field] !== undefined
+        baseFormData[f.field] = hasServerVal ? cloneFormValue(rawServerData[f.field]) : null
+      } else {
+        baseFormData[f.field] = initialVal === undefined ? null : cloneFormValue(initialVal)
+      }
     }
   }
 
@@ -670,13 +820,25 @@ export function compileFormRules(
     }
 
     if (f.widget === 'NUMBER') {
+      itemRules.push({
+        validator: (_rule, value, callback) => {
+          if (value === undefined || value === null || String(value).trim() === '') return callback()
+          const trimmed = String(value).trim()
+          if (normalizeExactDecimal(trimmed) === null || !Number.isFinite(Number(trimmed))) {
+            return callback(new Error(`「${f.label}」必须为有效数字`))
+          }
+          callback()
+        },
+        trigger: 'blur'
+      })
       if (cfg.min !== undefined && cfg.min !== null && String(cfg.min) !== '') {
-        const minVal = Number(cfg.min)
+        const minRaw = String(cfg.min).trim()
         itemRules.push({
           validator: (_rule, value, callback) => {
-            if (value === undefined || value === null || value === '') return callback()
-            if (Number(value) < minVal) {
-              return callback(new Error(`「${f.label}」不能小于 ${minVal}`))
+            if (value === undefined || value === null || String(value).trim() === '') return callback()
+            const cmp = compareDecimalValues(String(value).trim(), minRaw)
+            if (cmp !== null && cmp < 0) {
+              return callback(new Error(`「${f.label}」不能小于 ${minRaw}`))
             }
             callback()
           },
@@ -684,16 +846,39 @@ export function compileFormRules(
         })
       }
       if (cfg.max !== undefined && cfg.max !== null && String(cfg.max) !== '') {
-        const maxVal = Number(cfg.max)
+        const maxRaw = String(cfg.max).trim()
         itemRules.push({
           validator: (_rule, value, callback) => {
-            if (value === undefined || value === null || value === '') return callback()
-            if (Number(value) > maxVal) {
-              return callback(new Error(`「${f.label}」不能大于 ${maxVal}`))
+            if (value === undefined || value === null || String(value).trim() === '') return callback()
+            const cmp = compareDecimalValues(String(value).trim(), maxRaw)
+            if (cmp !== null && cmp > 0) {
+              return callback(new Error(`「${f.label}」不能大于 ${maxRaw}`))
             }
             callback()
           },
           trigger: 'blur'
+        })
+      }
+    } else if (f.widget === 'SELECT' || f.widget === 'RADIO' || f.widget === 'CHECKBOX') {
+      const allowed = getStaticOptionValues(f)
+      if (allowed) {
+        itemRules.push({
+          validator: (_rule, value, callback) => {
+            if (value === undefined || value === null || value === '') return callback()
+            if (Array.isArray(value)) {
+              if (value.length === 0) return callback()
+              const allValid = value.every((item) => item !== null && item !== undefined && allowed.has(String(item)))
+              if (!allValid) {
+                return callback(new Error(`「${f.label}」包含无效选项，请重新选择`))
+              }
+              return callback()
+            }
+            if (!allowed.has(String(value))) {
+              return callback(new Error(`「${f.label}」包含无效选项，请重新选择`))
+            }
+            callback()
+          },
+          trigger: 'change'
         })
       }
     } else if (f.widget === 'INPUT' || f.widget === 'TEXTAREA') {

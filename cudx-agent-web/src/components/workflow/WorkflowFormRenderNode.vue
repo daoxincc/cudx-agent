@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { FieldPermission } from '@/api/workflow'
 import {
   getEffectivePermission,
+  normalizeExactDecimal,
   type FormFieldItem,
   type FormItem
 } from '@/utils/workflowForm'
@@ -35,8 +37,35 @@ function permOf(field: string): FieldPermission {
   return getEffectivePermission(field, props.permissions, props.defaultPermission, props.readonlyAll)
 }
 
+/** 记录本轮渲染中需要以无损十进制文本方式编辑的数字字段，避免编辑中途控件类型来回切换丢焦点 */
+const decimalTextFields = ref<Set<string>>(new Set())
+
 function isDisabled(item: FormFieldItem): boolean {
   return permOf(item.field) === 'READONLY'
+}
+
+/**
+ * 判断 NUMBER 字段是否应使用无损十进制文本输入框，防止 el-input-number 挂载时将高精度小数或超精度值静默舍入回写。
+ */
+function shouldUseDecimalTextInput(item: FormFieldItem): boolean {
+  if (decimalTextFields.value.has(item.field)) {
+    return true
+  }
+  const val = props.model[item.field]
+  if (typeof val === 'string' && val.trim() !== '') {
+    decimalTextFields.value.add(item.field)
+    return true
+  }
+  const configuredPrecision = item.props?.precision
+  if (typeof val === 'number' && Number.isFinite(val) && typeof configuredPrecision === 'number') {
+    const normalized = normalizeExactDecimal(String(val))
+    const fracLen = normalized && normalized.includes('.') ? normalized.split('.')[1].length : 0
+    if (fracLen > configuredPrecision) {
+      decimalTextFields.value.add(item.field)
+      return true
+    }
+  }
+  return false
 }
 
 function hasVisibleChildren(list: FormItem[]): boolean {
@@ -105,8 +134,18 @@ function hasVisibleChildren(list: FormItem[]): boolean {
       :label="item.label"
       :prop="item.field"
     >
+      <el-input
+        v-if="item.widget === 'NUMBER' && shouldUseDecimalTextInput(item)"
+        v-model="model[item.field]"
+        inputmode="decimal"
+        clearable
+        :disabled="isDisabled(item)"
+        :placeholder="item.placeholder"
+        style="width: 100%"
+      />
+
       <el-input-number
-        v-if="item.widget === 'NUMBER'"
+        v-else-if="item.widget === 'NUMBER'"
         v-model="model[item.field]"
         :disabled="isDisabled(item)"
         :precision="item.props?.precision"

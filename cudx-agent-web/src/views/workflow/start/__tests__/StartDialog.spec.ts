@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { i18n } from '@/locales'
 import { useAuthStore } from '@/stores/auth'
 import { clearAllWorkflowStartRecords } from '@/utils/workflowStartTracker'
@@ -716,6 +716,130 @@ describe('StartDialog (WF-06, WF-08, WF-11, WF-12 & WF-13)', () => {
     expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].formData).toEqual({})
     expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].expectedVersion).toBe(2)
 
+    wrapper.unmount()
+  })
+
+  it('clears deleted static options, preserves renamed labels and trims partially invalid multi-select on version refresh (WF-22)', async () => {
+    const warnSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => undefined as any)
+    vi.mocked(workflowApi.getStartMeta)
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 1,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [
+            {
+              field: 'choice',
+              label: '下拉选项',
+              widget: 'SELECT',
+              options: [{ label: '旧选项', value: 'OLD' }]
+            },
+            {
+              field: 'level',
+              label: '级别',
+              widget: 'RADIO',
+              options: [{ label: '高（旧名）', value: 'HIGH' }]
+            },
+            {
+              field: 'tags',
+              label: '多选标签',
+              widget: 'CHECKBOX',
+              options: [
+                { label: '标签A', value: 'A' },
+                { label: '旧标签', value: 'OLD_TAG' }
+              ]
+            }
+          ]
+        }),
+        fieldPermissions: {}
+      })
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 2,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [
+            {
+              field: 'choice',
+              label: '下拉选项',
+              widget: 'SELECT',
+              options: [{ label: '新选项', value: 'NEW' }]
+            },
+            {
+              field: 'level',
+              label: '级别',
+              widget: 'RADIO',
+              options: [{ label: '高（新名）', value: 'HIGH' }]
+            },
+            {
+              field: 'tags',
+              label: '多选标签',
+              widget: 'CHECKBOX',
+              options: [
+                { label: '标签A', value: 'A' },
+                { label: '标签B', value: 'B' }
+              ]
+            }
+          ]
+        }),
+        fieldPermissions: {}
+      })
+
+    vi.mocked(workflowApi.startInstance)
+      .mockRejectedValueOnce(
+        new ApiError('version mismatch', 409, 409, 'BUSINESS', undefined, undefined, 'workflow.instance.start_version_mismatch')
+      )
+      .mockResolvedValueOnce({
+        id: 'inst-v2-opt',
+        definitionId: 'def-1',
+        version: 2,
+        flowCode: 'expense',
+        flowName: '费用报销',
+        title: '选项切版测试',
+        bizKey: '',
+        starterId: 'user-a',
+        starterName: 'user-a',
+        status: 'RUNNING',
+        currentNodeIds: '[]',
+        formData: '{}',
+        startedAt: '2026-12-31T08:00:00Z',
+        updatedAt: '2026-12-31T08:00:00Z'
+      })
+
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    const model = wrapper.findComponent({ ref: 'formRendererRef' }).props('modelValue') as Record<string, unknown>
+    model.choice = 'OLD'
+    model.level = 'HIGH'
+    model.tags = ['A', 'OLD_TAG']
+
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('刷新至最新版本表单'))!.trigger('click')
+    await flushPromises()
+
+    // 应提示「下拉选项」「多选标签」选项已变更需重新选择
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('下拉选项'))
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('多选标签'))
+
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    // 提交中不得包含已删除的 OLD 或 OLD_TAG，仅改标签的 HIGH 和仍有效的 A 必须保留
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].formData).toEqual({
+      choice: '',
+      level: 'HIGH',
+      tags: ['A']
+    })
+
+    warnSpy.mockRestore()
     wrapper.unmount()
   })
 })
