@@ -447,4 +447,38 @@ class JobExecutionEngineTest {
             engine.shutdown();
         }
     }
+
+    /** 模拟滚动发布：存量任务成功完成，排空后不再进入业务处理器。 */
+    @Test
+    void drainsWorkBeforeStoppingTimeoutWatcher() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        List<JobCallbackRequest> results = Collections.synchronizedList(new ArrayList<>());
+        var pool = Executors.newVirtualThreadPerTaskExecutor();
+        var engine = new JobExecutionEngine(registerSample(new SampleHandler(entered, release, calls)), results::add, pool);
+        UUID job = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID late = UUID.randomUUID();
+        try (var closer = Executors.newSingleThreadExecutor()) {
+            engine.submit(buildRequest(job, first, JobBlockStrategy.SERIAL));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            var shutdown = closer.submit(engine::shutdown);
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!pool.isShutdown() && System.nanoTime() < end) {
+                Thread.onSpinWait();
+            }
+            assertTrue(pool.isShutdown());
+            assertFalse(shutdown.isDone());
+            engine.submit(buildRequest(job, late, JobBlockStrategy.SERIAL));
+            release.countDown();
+            shutdown.get(3, TimeUnit.SECONDS);
+            assertEquals(1, calls.get());
+            assertTrue(results.stream().anyMatch(r -> first.equals(r.logId()) && r.handleStatus() == JobHandleStatus.SUCCESS));
+            assertTrue(results.stream().anyMatch(r -> late.equals(r.logId()) && r.handleStatus() == JobHandleStatus.FAILED));
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
 }

@@ -54,6 +54,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class JobSchedulerEngine {
 
     private static final Logger log = LoggerFactory.getLogger(JobSchedulerEngine.class);
+    /** 所有派发池共用一个停机截止时间。 */
+    private static final long DISPATCH_DRAIN_SECONDS = 20;
     private static final long MIN_SCAN_DELAY_MS = 1000L;
     private static final int STALE_DISPATCHING_SECONDS = 30;
     private static final String TIMEOUT_HANDLE_MSG = "调度中心巡检超时：执行器在设定超时时间窗口内未回报结果";
@@ -143,7 +145,7 @@ public class JobSchedulerEngine {
     }
 
     /**
-     * 优雅关闭调度器线程池：先停止抢占新任务，再排空已预读入时间轮的待触发任务。
+     * 优雅关闭调度器线程池：停止抢占新任务，保留未消费计划并限时排空派发线程。
      */
     @PreDestroy
     public void stop() {
@@ -158,26 +160,19 @@ public class JobSchedulerEngine {
                 loopExecutor.shutdownNow();
             }
         } catch (InterruptedException ex) {
+            log.warn("调度扫描停机等待被中断", ex);
             Thread.currentThread().interrupt();
             loopExecutor.shutdownNow();
         }
 
-        triggerWheel.shutdown();
-        long drainSeconds = Math.max(1L, properties.getPreReadSeconds()) + 5L;
-        try {
-            if (!triggerWheel.awaitTermination(drainSeconds, TimeUnit.SECONDS)) {
-                log.warn("定时任务触发时间轮未能在 {}s 内排空，将强制关闭线程池", drainSeconds);
-                triggerWheel.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            triggerWheel.shutdownNow();
-        }
+        // 未到期计划仍在数据库中，其他调度节点可以恢复，停机节点无需等待远期计划。
+        triggerWheel.shutdownNow();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DISPATCH_DRAIN_SECONDS);
         List<ExecutorService> pools = List.of(normalPool, httpPool, retryPool);
         pools.forEach(ExecutorService::shutdown);
         for (ExecutorService pool : pools) {
             try {
-                if (!pool.awaitTermination(20, TimeUnit.SECONDS)) {
+                if (!pool.awaitTermination(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
                     log.warn("派发线程池排空超时，未启动数量={}", pool.shutdownNow().size());
                 }
             } catch (InterruptedException ex) {
@@ -629,7 +624,10 @@ public class JobSchedulerEngine {
      * @return 派发线程池
      */
     private ExecutorService dispatchPool(int concurrency) {
-        return Executors.newFixedThreadPool(Math.max(1, concurrency),
+        int workers = Math.max(1, concurrency);
+        // 队列满时保留数据库计划，下一轮扫描恢复，禁止在时间轮线程内执行网络调用。
+        return new java.util.concurrent.ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(Math.max(workers, properties.getBatchSize())),
                 Thread.ofVirtual().name("cudx-job-dispatch-", 0).factory());
     }
 

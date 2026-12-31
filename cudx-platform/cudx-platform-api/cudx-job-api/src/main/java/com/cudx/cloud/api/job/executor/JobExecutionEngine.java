@@ -57,6 +57,10 @@ public class JobExecutionEngine {
     /** 单实例保存的最近完成日志编号上限。 */
     static final int MAX_RECENT_LOG_IDS = 4096;
 
+    /** 停机排空时长，单位秒。 */
+    private static final long DRAIN_SECONDS = 20;
+    /** 关闭入口后仅处理已受理任务。 */
+    private final AtomicBoolean draining = new AtomicBoolean();
     private final JobHandlerRegistry registry;
     private final JobCallbackSink callbackSink;
     private final ExecutorService virtualExecutor;
@@ -122,6 +126,13 @@ public class JobExecutionEngine {
             return "重复调度请求(logId=" + request.logId() + ")已幂等忽略";
         }
 
+        if (draining.get()) {
+            completeLogId(request.logId());
+            OffsetDateTime now = OffsetDateTime.now();
+            String message = "执行器正在停机，任务未执行";
+            reportQuietly(new JobCallbackRequest(request.logId(), JobHandleStatus.FAILED, message, now, now, 0L));
+            return message;
+        }
         JobBlockStrategy blockStrategy = request.blockStrategy() != null
                 ? request.blockStrategy()
                 : JobBlockStrategy.DISCARD_LATER;
@@ -474,7 +485,28 @@ public class JobExecutionEngine {
      * 优雅关闭内部线程池。
      */
     public void shutdown() {
-        timeoutScheduler.shutdownNow();
+        if (!draining.compareAndSet(false, true)) {
+            return;
+        }
+        // 排空期间仍需监控执行超时，不能先关闭监控线程。
+        virtualExecutor.shutdown();
+        try {
+            if (!virtualExecutor.awaitTermination(DRAIN_SECONDS, TimeUnit.SECONDS)) {
+                log.warn("执行器停机等待超时，剩余任务数={}", runningByLogId.size());
+                interruptRemaining();
+            }
+        } catch (InterruptedException ex) {
+            log.warn("执行器停机等待被中断", ex);
+            interruptRemaining();
+            Thread.currentThread().interrupt();
+        } finally {
+            timeoutScheduler.shutdownNow();
+        }
+    }
+
+    /** 先标记取消并处理尚未启动的任务，再中断工作线程。 */
+    private void interruptRemaining() {
+        runningByLogId.values().forEach(task -> cancelTask(task, "执行器停机等待超时，任务终止"));
         virtualExecutor.shutdownNow();
     }
 
