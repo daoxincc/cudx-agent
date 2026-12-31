@@ -87,6 +87,23 @@ class OAuth2SessionServiceTest {
         long count = service.revokeAllUserSessions(" user-1 ");
 
         assertEquals(1L, count);
-        verify(redisTemplate).delete(userSetKey);
+        // 快照读出后可能并发注册新会话，不能删除整个用户索引。
+        verify(redisTemplate, never()).delete(userSetKey);
+        verify(setOps).remove(eq(userSetKey), any(Object[].class));
+    }
+
+    /** 登录索引更新到一半时网络异常，同一会话在本地和远端只应统计一次。 */
+    @Test
+    void countsPartiallyRegisteredSessionOnce() {
+        String index = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-1";
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+        when(redisTemplate.expire(index, Duration.ofDays(7))).thenThrow(new IllegalStateException("超时"));
+        service.registerSession("jti-a", "user-1", Instant.now().plusSeconds(300));
+        when(setOps.members(index)).thenReturn(Set.of("jti-a"));
+        when(redisTemplate.delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "jti-a")).thenReturn(true);
+
+        assertEquals(1L, service.revokeAllUserSessions("user-1"));
+        verify(setOps).remove(index, "jti-a");
     }
 }

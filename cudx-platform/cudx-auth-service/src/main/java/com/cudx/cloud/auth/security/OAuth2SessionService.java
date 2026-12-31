@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -105,24 +106,26 @@ public class OAuth2SessionService {
             return 0L;
         }
         String normalizedUserId = userId.trim();
-        long count = removeLocalUserSessions(normalizedUserId);
+        // 远端登记部分成功时，同一会话可能也进入本地兜底表，按会话编号去重。
+        Set<String> removed = removeLocalUserSessions(normalizedUserId);
         String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + normalizedUserId;
         try {
             Set<String> jtis = redisTemplate.opsForSet().members(userSetKey);
             if (jtis != null && !jtis.isEmpty()) {
                 for (String jti : jtis) {
                     if (Boolean.TRUE.equals(redisTemplate.delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti))) {
-                        count++;
+                        removed.add(jti);
                     }
                 }
+                // 只移除本轮读取到的成员，保留扫描期间并发登录的新会话索引。
+                redisTemplate.opsForSet().remove(userSetKey, jtis.toArray());
             }
-            redisTemplate.delete(userSetKey);
         } catch (Exception ex) {
-            log.warn("从 Redis 批量撤销用户全部活跃会话失败（已清理本地兜底会话）: userId={}, localCleared={}, reason={}",
-                    normalizedUserId, count, ex.getMessage());
+            log.warn("从 Redis 批量撤销用户全部活跃会话失败（已清理本地兜底会话）: userId={}, 已撤销数量={}, reason={}",
+                    normalizedUserId, removed.size(), ex.getMessage());
         }
-        log.info("已强制撤销用户活跃 OAuth2 会话: count={}, userId={}", count, normalizedUserId);
-        return count;
+        log.info("已强制撤销用户活跃 OAuth2 会话: count={}, userId={}", removed.size(), normalizedUserId);
+        return removed.size();
     }
 
     /**
@@ -147,13 +150,13 @@ public class OAuth2SessionService {
      * 清理本地兜底会话表中属于指定用户的全部会话。
      *
      * @param owner 会话归属主体标识
-     * @return 实际清理的本地会话数量
+     * @return 实际清理的本地会话编号集合
      */
-    private long removeLocalUserSessions(String owner) {
-        long removed = 0L;
+    private Set<String> removeLocalUserSessions(String owner) {
+        Set<String> removed = new HashSet<>();
         for (Map.Entry<String, LocalSession> entry : localSessions.entrySet()) {
             if (owner.equals(entry.getValue().owner()) && localSessions.remove(entry.getKey(), entry.getValue())) {
-                removed++;
+                removed.add(entry.getKey());
             }
         }
         return removed;
