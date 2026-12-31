@@ -195,6 +195,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             // 用户名或密码错误
             throw BusinessException.of(AuthErrorCode.INVALID_CREDENTIALS);
         }
+        // 用户资料是登录响应的一部分，读取失败时不能留下新授权或成功审计。
+        Map<String, Object> profile = loadRequiredProfile(user.getUserId(), activeOrgUuid);
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, user, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         authorizationService.save(authorization);
@@ -208,8 +210,6 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         String refreshValue = authorization.getRefreshToken() != null
                 ? authorization.getRefreshToken().getToken().getTokenValue() : null;
         long expiresIn = resolveExpiresIn(accessToken);
-        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(user.getUserId(), activeOrgUuid);
-        Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
         return new OAuth2LoginResponse(accessToken.getTokenValue(), refreshValue, "Bearer", expiresIn, profile);
     }
 
@@ -242,8 +242,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         }
 
         // 先远程校验并拉取目标组织用户画像，成功后再保存新授权并撤销旧会话，避免画像查询失败导致产生孤立新授权或旧会话失活
-        R<Map<String, Object>> profileRes = systemAuthClient.getUserProfile(targetUser.getUserId(), cmd.targetOrgId());
-        Map<String, Object> profile = profileRes != null ? profileRes.data() : Map.of();
+        Map<String, Object> profile = loadRequiredProfile(targetUser.getUserId(), cmd.targetOrgId());
 
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, targetUser, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
@@ -673,5 +672,21 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         } catch (Exception ex) {
             log.debug("登出撤销时忽略格式无效的 JWT 令牌: {}", ex.getMessage());
         }
+    }
+
+    /**
+     * 在写入授权前确认当前组织的用户资料可用。
+     *
+     * @param userId 用户编号
+     * @param orgId 当前组织编号
+     * @return 用户资料
+     */
+    private Map<String, Object> loadRequiredProfile(String userId, UUID orgId) {
+        R<Map<String, Object>> response = systemAuthClient.getUserProfile(userId, orgId);
+        if (response == null || response.code() != 0 || response.data() == null || response.data().isEmpty()) {
+            // 暂时无法获取用户资料，请稍后重试
+            throw BusinessException.of(AuthErrorCode.PROFILE_UNAVAILABLE);
+        }
+        return response.data();
     }
 }

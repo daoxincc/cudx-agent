@@ -23,6 +23,8 @@ public enum AuthErrorCode implements ErrorCode {
     CLIENT_NOT_FOUND_OR_DISABLED(401, "auth.client.not_found_or_disabled", "认证客户端不存在或已禁用"),
     DEFAULT_CLIENT_NOT_CONFIGURED(500, "auth.client.default_not_configured", "默认认证客户端未配置: {0}"),
     DEFAULT_CLIENT_NOT_FOUND(404, "auth.client.default_not_found", "未找到默认认证客户端配置：{0}"),
+    // 暂时无法获取用户资料，请稍后重试
+    PROFILE_UNAVAILABLE(503, "auth.user.profile_unavailable", "暂时无法获取用户资料，请稍后重试"),
     ACCESS_TOKEN_ISSUE_FAILED(500, "auth.token.issue_failed", "访问令牌签发失败");
 
     private final int code;

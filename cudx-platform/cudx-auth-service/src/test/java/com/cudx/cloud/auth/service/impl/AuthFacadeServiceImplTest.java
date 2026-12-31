@@ -57,6 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -275,5 +276,34 @@ class AuthFacadeServiceImplTest {
                 enabled, true, orgId.toString(), "ORG_ROOT", "总部",
                 "ALL", List.of(orgId.toString()), List.of("ADMIN"), List.of("sys:user:list")
         ));
+    }
+
+    /** 登录读取用户资料失败时不应留下孤立授权或成功审计。 */
+    @Test
+    void loginRejectsMissingProfileBeforeIssuingTokens() {
+        UUID id = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(sampleUser(id, org, true));
+        when(passwordEncoder.matches("Strong#123", "{bcrypt}hash")).thenReturn(true);
+        when(systemAuthClient.getUserProfile(id.toString(), org))
+                .thenReturn(null).thenReturn(R.ok(null)).thenReturn(R.ok(Map.of()))
+                .thenReturn(R.fail(503, "unavailable"));
+        for (int i = 0; i < 4; i++) {
+            assertEquals(503, assertThrows(BusinessException.class, () -> service.login("alice", "Strong#123"))
+                    .getHttpStatus());
+        }
+        verifyNoInteractions(authorizationService, tokenGenerator, auditReporter);
+    }
+
+    /** 组织资料返回失败时不得创建新授权或撤销原会话。 */
+    @Test
+    void switchOrgRejectsFailedProfileBeforeReplacingSession() {
+        UUID id = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        when(userDetailsService.loadUserByIdAndOrg(id, org, true)).thenReturn(sampleUser(id, org, true));
+        when(systemAuthClient.getUserProfile(id.toString(), org)).thenReturn(R.fail(503, "unavailable"));
+        var command = new AuthFacadeService.SwitchOrgCommand(id.toString(), org, "old", "refresh");
+        assertEquals(503, assertThrows(BusinessException.class, () -> service.switchOrg(command)).getHttpStatus());
+        verifyNoInteractions(authorizationService, tokenGenerator, sessionService, auditReporter);
     }
 }
