@@ -513,4 +513,25 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(1, jobInfoMapper.consumePlan(plan));
         assertEquals(1, logs.cleanForExecution(execution, 1));
     }
+
+    /** 未送达故障可恢复且幂等，回执未知时不自动重投。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void retriesOnlyConfirmedDeliveryFailures() {
+        UUID job = insertJob("unreachable", 1, OffsetDateTime.now().plusHours(1));
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, job).set(JobInfoEntity::getRetryCount, 1));
+        UUID id = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, id).set(JobLogEntity::getScheduleVersion, 0)
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.UNKNOWN.name()));
+        JobLogEntity entry = logMapper.selectById(id);
+        assertEquals(0, logMapper.retryUndelivered(entry, UuidV7Util.nextId(), 0));
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, id).set(JobLogEntity::getTriggerStatus, JobTriggerStatus.DISPATCHING.name()));
+        assertEquals(1, logMapper.retryUndelivered(entry, UuidV7Util.nextId(), 0));
+        assertEquals(0, logMapper.retryUndelivered(entry, UuidV7Util.nextId(), 0));
+        assertEquals(JobHandleStatus.FAILED.name(), logMapper.selectById(id).getHandleStatus());
+        assertTrue(jobInfoMapper.duePlans(100).stream().anyMatch(plan -> id.equals(plan.sourceLogId())));
+    }
 }

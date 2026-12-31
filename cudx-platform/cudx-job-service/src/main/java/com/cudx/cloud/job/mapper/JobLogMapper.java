@@ -3,6 +3,8 @@ package com.cudx.cloud.job.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Insert;
+import java.util.UUID;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -58,4 +60,33 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
             FOR UPDATE SKIP LOCKED
             """)
     List<JobLogEntity> lockStaleDispatchingLogs(@Param("staleSeconds") int staleSeconds);
+
+    /**
+     * 仅处理明确未投递的执行器故障。更新失败终态和创建重试计划必须同时成功。
+     *
+     * @param entry 失败的执行记录
+     * @param planId 重试计划编号
+     * @param delaySeconds 延迟秒数
+     * @return 成功创建的重试计划数
+     */
+    @Insert("""
+            WITH failed AS (
+                UPDATE job_center.job_log l
+                   SET trigger_status = 'FAILED', trigger_msg = #{entry.triggerMsg},
+                       handle_status = 'FAILED', handle_msg = #{entry.handleMsg},
+                       handle_end_time = CURRENT_TIMESTAMP, duration_ms = 0
+                  FROM job_center.job_info j
+                 WHERE l.id = #{entry.id} AND l.job_id = j.id AND l.tenant_id = j.tenant_id
+                   AND l.handle_status = 'WAITING' AND l.trigger_status IN ('PENDING', 'DISPATCHING')
+                   AND j.deleted = FALSE AND j.schedule_version = l.schedule_version
+                   AND l.retry_attempt < j.retry_count
+                RETURNING l.id, l.job_id, l.tenant_id, l.schedule_version, j.executor_type
+            )
+            INSERT INTO job_center.job_plan
+                (id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id)
+            SELECT #{planId}, tenant_id, job_id, schedule_version, executor_type,
+                   CURRENT_TIMESTAMP + make_interval(secs => #{delaySeconds}), id FROM failed
+            """)
+    int retryUndelivered(@Param("entry") JobLogEntity entry, @Param("planId") UUID planId,
+                         @Param("delaySeconds") long delaySeconds);
 }

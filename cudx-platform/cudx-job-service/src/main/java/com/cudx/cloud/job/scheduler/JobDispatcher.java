@@ -225,9 +225,16 @@ public class JobDispatcher {
      */
     private UUID dispatchBeanJob(DispatchCommand cmd) {
         JobInfoEntity job = cmd.job();
-        List<ServiceInstance> instances = StringUtils.hasText(job.getServiceName())
-                ? discoveryClient.getInstances(job.getServiceName().trim())
-                : Collections.emptyList();
+        List<ServiceInstance> instances;
+        try {
+            instances = StringUtils.hasText(job.getServiceName())
+                    ? discoveryClient.getInstances(job.getServiceName().trim())
+                    : Collections.emptyList();
+        } catch (RuntimeException ex) {
+            // 发现阶段未对执行器发请求，按未送达处理。
+            log.warn("发现任务执行器失败，任务编号={}", job.getId(), ex);
+            instances = List.of();
+        }
 
         instances = instances == null ? List.of() : instances.stream().filter(this::isJobExecutorInstance).toList();
         JobLogEntity claimed = cmd.claimedLog();
@@ -236,7 +243,7 @@ public class JobDispatcher {
         if (instances.isEmpty()) {
             String errMsg = "未发现服务 [" + job.getServiceName() + "] 的可用健康实例";
             JobLogEntity failedLog = resolveOrInsertLog(cmd, shard, null, true);
-            if (updateTriggerFailure(failedLog, errMsg)) {
+            if (updateTriggerFailure(job, failedLog, errMsg)) {
                 alarmService.sendFailureAlarm(job, failedLog, errMsg);
             }
             return failedLog.getId();
@@ -285,10 +292,9 @@ public class JobDispatcher {
             if (!prepareDelivery(logEntity, baseUrl)) {
                 return logEntity.getId();
             }
+            String ack;
             try {
-                String ack = postRunRequest(baseUrl, cmd, logEntity, ShardSpec.SINGLE);
-                updateTriggerSuccess(logEntity.getId(), baseUrl, "FAILOVER 命中节点 " + baseUrl + "：" + ack);
-                return logEntity.getId();
+                ack = postRunRequest(baseUrl, cmd, logEntity, ShardSpec.SINGLE);
             } catch (Exception ex) {
                 if (!isDefinitelyNotDelivered(ex)) {
                     // 读超时或响应中断时首个实例可能已受理，禁止自动切换下一实例以免重复执行
@@ -302,11 +308,15 @@ public class JobDispatcher {
                 }
                 log.warn("故障转移节点不可达，继续尝试下一实例: baseUrl={}, jobCode={}, reason={}", baseUrl, job.getJobCode(), ex.getMessage());
                 errorTrace.append("[").append(baseUrl).append("] ").append(ex.getMessage()).append("; ");
+                continue;
             }
+            // 持久化回执失败不能解释为连接失败，更不能据此向下一节点重发。
+            updateTriggerSuccess(logEntity.getId(), baseUrl, "FAILOVER 命中节点 " + baseUrl + "：" + ack);
+            return logEntity.getId();
         }
 
         String finalErr = "FAILOVER 遍历全部 " + instances.size() + " 个实例均不可达：" + errorTrace;
-        if (updateTriggerFailure(logEntity, finalErr)) {
+        if (updateTriggerFailure(job, logEntity, finalErr)) {
             alarmService.sendFailureAlarm(job, logEntity, finalErr);
         }
         return logEntity.getId();
@@ -329,9 +339,9 @@ public class JobDispatcher {
             return logEntity.getId();
         }
 
+        String ack;
         try {
-            String ack = postRunRequest(baseUrl, cmd, logEntity, shard);
-            updateTriggerSuccess(logEntity.getId(), baseUrl, ack);
+            ack = postRunRequest(baseUrl, cmd, logEntity, shard);
         } catch (Exception ex) {
             if (!isDefinitelyNotDelivered(ex)) {
                 String unknownMsg = "触发执行器节点 [" + baseUrl + "] 回执异常（投递结果待确认）：" + ex.getMessage();
@@ -342,11 +352,13 @@ public class JobDispatcher {
             } else {
                 String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
                 log.warn("任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), err);
-                if (updateTriggerFailure(logEntity, err)) {
+                if (updateTriggerFailure(job, logEntity, err)) {
                     alarmService.sendFailureAlarm(job, logEntity, err);
                 }
             }
+            return logEntity.getId();
         }
+        updateTriggerSuccess(logEntity.getId(), baseUrl, ack);
         return logEntity.getId();
     }
 
@@ -453,11 +465,12 @@ public class JobDispatcher {
     /**
      * 局部更新调度失败状态与终止信息，并同步填充内存对象供告警服务消费。
      *
+     * @param job 任务配置
      * @param logEntity 日志实体
      * @param errorMsg  调度失败原因
      * @return 是否首次写入终态
      */
-    private boolean updateTriggerFailure(JobLogEntity logEntity, String errorMsg) {
+    private boolean updateTriggerFailure(JobInfoEntity job, JobLogEntity logEntity, String errorMsg) {
         OffsetDateTime now = OffsetDateTime.now();
         logEntity.setTriggerStatus(JobTriggerStatus.FAILED.name());
         logEntity.setTriggerMsg(errorMsg);
@@ -465,6 +478,11 @@ public class JobDispatcher {
         logEntity.setHandleMsg(errorMsg);
         logEntity.setHandleEndTime(now);
         logEntity.setDurationMs(0L);
+        int attempt = logEntity.getRetryAttempt() == null ? 0 : logEntity.getRetryAttempt();
+        if (job.getRetryCount() != null && attempt < job.getRetryCount()
+                && jobLogMapper.retryUndelivered(logEntity, UuidV7Util.nextId(), Math.min(60L, 5L * (attempt + 1))) > 0) {
+            return false;
+        }
         return finishDispatch(logEntity);
     }
 
