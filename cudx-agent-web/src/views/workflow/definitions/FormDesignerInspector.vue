@@ -3,13 +3,17 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import {
+  findConditionReferencesForFields,
   flattenFormFields,
   generateUniqueOptionValue,
   isFieldWidget,
   nextFormUid,
   PATTERN_PRESETS,
+  removeGridColumn,
+  resizeGridColumns,
   validateFormFieldKey,
   validateStaticOptionValues,
+  type ConditionFieldReference,
   type FormFieldItem,
   type FormGridItem,
   type FormItem,
@@ -20,6 +24,7 @@ import {
 const props = defineProps<{
   schema: FormSchemaV2
   selectedItem: FormItem | null
+  conditionReferences?: ConditionFieldReference[]
 }>()
 
 const activeTab = defineModel<'item' | 'form'>('activeTab', { required: true })
@@ -93,6 +98,17 @@ const selectedFieldOptionsError = computed<string | null>(() => {
   return validateStaticOptionValues(selectedField.value.options)
 })
 
+const selectedFieldConditionRefs = computed<ConditionFieldReference[]>(() => {
+  if (!selectedField.value?.field || !props.conditionReferences?.length) return []
+  return findConditionReferencesForFields(props.conditionReferences, [selectedField.value.field])
+})
+
+const selectedFieldConditionRefSummary = computed<string>(() =>
+  selectedFieldConditionRefs.value
+    .map((ref) => `${ref.nodeName}/${ref.branchLabel} (${ref.expression})`)
+    .join('、')
+)
+
 const selectedGrid = computed<FormGridItem | null>(() =>
   props.selectedItem && props.selectedItem.widget === 'GRID' ? props.selectedItem : null
 )
@@ -119,12 +135,7 @@ function updateFieldRule(key: string, value: unknown) {
 
 function applyGridPreset(spans: number[]) {
   if (!selectedGrid.value) return
-  const existingCols = selectedGrid.value.cols
-  selectedGrid.value.cols = spans.map((span, idx) => ({
-    id: existingCols[idx]?.id || nextFormUid('col'),
-    span,
-    children: existingCols[idx]?.children || []
-  }))
+  selectedGrid.value.cols = resizeGridColumns(selectedGrid.value.cols, spans)
 }
 
 function addGridCol() {
@@ -134,7 +145,7 @@ function addGridCol() {
 
 function removeGridCol(index: number) {
   if (!selectedGrid.value || selectedGrid.value.cols.length <= 1) return
-  selectedGrid.value.cols.splice(index, 1)
+  selectedGrid.value.cols = removeGridColumn(selectedGrid.value.cols, index)
 }
 
 function addOption() {
@@ -245,6 +256,10 @@ function applyPatternPreset(presetKey: string) {
           <el-form-item :label="t('workflow.formDesigner.inspector.fieldKeyLabel')" :error="selectedFieldKeyError || undefined">
             <!-- 如 amount、itemName -->
             <el-input v-model="selectedField.field" :placeholder="t('workflow.formDesigner.inspector.fieldKeyPlaceholder')" />
+            <!-- 正被条件分支引用：{refs}。修改标识或删除后请同步更新对应条件表达式。 -->
+            <div v-if="selectedFieldConditionRefSummary" class="wf-fd-cond-ref-tip">
+              {{ t('workflow.formDesigner.inspector.fieldConditionRefTip', { refs: selectedFieldConditionRefSummary }) }}
+            </div>
           </el-form-item>
           <!-- 显示标题 -->
           <el-form-item :label="t('workflow.formDesigner.inspector.fieldLabel')">
@@ -499,5 +514,12 @@ function applyPatternPreset(presetKey: string) {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.wf-fd-cond-ref-tip {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--el-color-warning);
 }
 </style>

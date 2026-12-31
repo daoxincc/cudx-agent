@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ElMessageBox } from 'element-plus'
 import { Delete, View } from '@element-plus/icons-vue'
+import { isUserCancelError, logWarn } from '@/utils/errorLog'
 import {
   createDefaultFormItem,
+  findConditionReferencesForFields,
   flattenFormFields,
   generateUniqueFieldKey,
   nextFormUid,
+  type ConditionFieldReference,
   type FormItem,
   type FormSchemaV2,
   type FormWidgetType
@@ -22,6 +26,7 @@ defineOptions({
 
 const props = defineProps<{
   schema: FormSchemaV2
+  conditionReferences?: ConditionFieldReference[]
 }>()
 
 const { t } = useI18n()
@@ -195,16 +200,65 @@ function handleDuplicate(containerId: string, index: number) {
   selectedId.value = copy.id
 }
 
-function handleRemove(containerId: string, index: number) {
+function collectFieldKeysInItems(items: FormItem[]): string[] {
+  const keys: string[] = []
+  for (const item of items) {
+    if (item.widget === 'GRID') {
+      for (const col of item.cols) {
+        keys.push(...collectFieldKeysInItems(col.children))
+      }
+    } else if (item.widget === 'SECTION') {
+      keys.push(...collectFieldKeysInItems(item.children))
+    } else if (item.widget !== 'DIVIDER' && item.field) {
+      keys.push(item.field)
+    }
+  }
+  return keys
+}
+
+async function confirmRemoveIfReferenced(itemsToRemove: FormItem[]): Promise<boolean> {
+  if (!props.conditionReferences?.length) return true
+  const fieldKeys = collectFieldKeysInItems(itemsToRemove)
+  const affected = findConditionReferencesForFields(props.conditionReferences, fieldKeys)
+  if (affected.length === 0) return true
+  const summary = affected
+    .map((ref) => `• ${ref.nodeName} / ${ref.branchLabel}（${ref.expression}）`)
+    .join('\n')
+  try {
+    await ElMessageBox.confirm(
+      // 以下条件分支正在引用待删除字段，删除后需同步更新条件表达式，是否继续？
+      t('workflow.formDesigner.removeReferencedConfirmMessage', { refs: summary }),
+      // 确认删除被条件引用的字段
+      t('workflow.formDesigner.removeReferencedConfirmTitle'),
+      { type: 'warning' }
+    )
+    return true
+  } catch (err: unknown) {
+    if (!isUserCancelError(err)) {
+      logWarn('WorkflowFormDesigner', '确认删除被条件引用字段时发生异常', err)
+    }
+    return false
+  }
+}
+
+async function handleRemove(containerId: string, index: number) {
   const list = findListByContainerId(props.schema.items, containerId)
   if (!list || !list[index]) return
-  const removed = list.splice(index, 1)[0]
+  const target = list[index]
+  const confirmed = await confirmRemoveIfReferenced([target])
+  if (!confirmed) return
+  const currentIdx = list.indexOf(target)
+  if (currentIdx < 0) return
+  const removed = list.splice(currentIdx, 1)[0]
   if (selectedId.value === removed.id) {
     selectedId.value = null
   }
 }
 
-function clearCanvas() {
+async function clearCanvas() {
+  if (props.schema.items.length === 0) return
+  const confirmed = await confirmRemoveIfReferenced(props.schema.items)
+  if (!confirmed) return
   props.schema.items.splice(0, props.schema.items.length)
   selectedId.value = null
   activeContainerId.value = 'root'
@@ -275,6 +329,7 @@ function clearCanvas() {
       v-model:active-tab="propTab"
       :schema="schema"
       :selected-item="selectedItem"
+      :condition-references="conditionReferences"
     />
 
     <FormPreviewDialog ref="previewDialogRef" :schema="schema" />

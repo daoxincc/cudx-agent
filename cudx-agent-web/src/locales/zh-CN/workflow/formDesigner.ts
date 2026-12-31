@@ -6,6 +6,8 @@ export default {
   previewAndValidate: '实时预览与校验测试',
   clear: '清空',
   canvasEmpty: '从左侧点击或拖拽布局/字段控件到此处开始排版设计',
+  removeReferencedConfirmTitle: '确认删除被条件引用的字段',
+  removeReferencedConfirmMessage: '以下条件分支正在引用待删除字段，删除后需同步更新条件表达式，是否继续？\n{refs}',
   palette: {
     layoutGroup: '排版布局',
     basicGroup: '基础控件',
@@ -63,6 +65,7 @@ export default {
     dividerText: '分割线文字',
     fieldKeyLabel: '字段标识（field，用于条件/AI 表达式）',
     fieldKeyPlaceholder: '如 amount、itemName',
+    fieldConditionRefTip: '正被条件分支引用：{refs}。修改标识或删除后请同步更新对应条件表达式。',
     fieldLabel: '显示标题',
     placeholderLabel: '占位提示语',
     dictCodeLabel: '字典类型编码',

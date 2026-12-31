@@ -481,6 +481,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         WorkflowGraphValidator.validateForPublish(graph);
         workflowFormService.validateAutoApproveRequiredFields(graph, formSchema);
         workflowFormService.validateFormSchemaForPublish(formSchema);
+        workflowFormService.validateConditionFieldReferencesForPublish(graph, formSchema);
     }
 
     /**

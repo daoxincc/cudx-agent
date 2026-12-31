@@ -27,9 +27,12 @@ import { agentAppApi, type AgentAppItem } from '@/api/agentApp'
 import { showApiError } from '@/utils/http'
 import { logWarn, withFallback } from '@/utils/errorLog'
 import {
+  collectConditionFieldReferences,
   createEmptyFormSchema,
   flattenFormFields,
+  isSupportedConditionOperator,
   parseFormSchema,
+  validateConditionFormFieldReferences,
   validateFormSchemaFields,
   type FormSchemaV2
 } from '@/utils/workflowForm'
@@ -112,6 +115,16 @@ watch(
 )
 
 const allFormFields = computed(() => flattenFormFields(formSchema.value))
+const effectiveFlowNodes = computed(() => {
+  const activeNode = selectedNode.value
+  return nodes.value.map((n) => ({
+    id: n.id,
+    data: activeNode && activeNode.id === n.id ? activeNode.data : n.data
+  }))
+})
+const conditionFieldReferences = computed(() =>
+  collectConditionFieldReferences(effectiveFlowNodes.value)
+)
 const formUserFields = computed<FormUserFieldOption[]>(() =>
   allFormFields.value
     .filter((f) => f.widget === 'USER_SELECT')
@@ -632,18 +645,55 @@ async function handlePublish() {
     const effectiveData =
       selectedNode.value && selectedNode.value.id === n.id ? selectedNode.value.data : n.data
     if (effectiveData?.nodeType === 'CONDITION') {
+      const nodeDisplay = effectiveData.label || n.id
       const branches = Array.isArray(effectiveData?.config?.branches)
         ? (effectiveData.config.branches as WorkflowConditionBranch[])
         : []
-      for (const branch of branches) {
-        if (branch.isDefault) continue
-        const branchLabel = (branch.label || '').trim() || branch.id
+      if (branches.length === 0) {
+        ElMessage.warning(
+          // 条件分支节点「{node}」至少需要配置一条条件分支与默认分支
+          t('workflow.definitions.conditionBranchesRequired', { node: nodeDisplay })
+        )
+        selectedNodeId.value = n.id
+        rightTab.value = 'node'
+        return
+      }
+      let defaultCount = 0
+      for (let i = 0; i < branches.length; i += 1) {
+        const branch = branches[i]
+        const branchId = (branch?.id || '').trim()
+        if (!branchId) {
+          ElMessage.warning(
+            // 条件分支节点「{node}」的第 {index} 条分支缺少有效的分支标识，请修正后再发布
+            t('workflow.definitions.conditionBranchIdRequired', {
+              node: nodeDisplay,
+              index: i + 1
+            })
+          )
+          selectedNodeId.value = n.id
+          rightTab.value = 'node'
+          return
+        }
+        if (branch.isDefault) {
+          defaultCount += 1
+          if (defaultCount > 1) {
+            ElMessage.warning(
+              // 条件分支节点「{node}」只能配置一个默认分支
+              t('workflow.definitions.conditionDefaultBranchDuplicate', { node: nodeDisplay })
+            )
+            selectedNodeId.value = n.id
+            rightTab.value = 'node'
+            return
+          }
+          continue
+        }
+        const branchLabel = (branch.label || '').trim() || branchId
         const expr = (branch.expression || '').trim()
         if (!expr) {
           ElMessage.warning(
             // 条件分支节点「{node}」的分支「{branch}」缺少变量路径，请补充后再发布
             t('workflow.definitions.conditionExprRequired', {
-              node: effectiveData.label || n.id,
+              node: nodeDisplay,
               branch: branchLabel
             })
           )
@@ -651,12 +701,26 @@ async function handlePublish() {
           rightTab.value = 'node'
           return
         }
-        const op = ((branch.operator || 'EQ') as string).trim().toUpperCase()
+        const rawOp = typeof branch.operator === 'string' ? branch.operator.trim() : ''
+        if (!isSupportedConditionOperator(rawOp)) {
+          ElMessage.warning(
+            // 条件分支节点「{node}」的分支「{branch}」使用了不支持的运算符「{operator}」，请修正后再发布
+            t('workflow.definitions.conditionOperatorUnsupported', {
+              node: nodeDisplay,
+              branch: branchLabel,
+              operator: rawOp
+            })
+          )
+          selectedNodeId.value = n.id
+          rightTab.value = 'node'
+          return
+        }
+        const op = (rawOp || 'EQ').toUpperCase()
         if (op !== 'EMPTY' && op !== 'NOT_EMPTY' && !(branch.value ?? '').trim()) {
           ElMessage.warning(
             // 条件分支节点「{node}」的分支「{branch}」使用运算符「{operator}」时必须填写比较值
             t('workflow.definitions.conditionValueRequired', {
-              node: effectiveData.label || n.id,
+              node: nodeDisplay,
               branch: branchLabel,
               operator: op
             })
@@ -665,6 +729,15 @@ async function handlePublish() {
           rightTab.value = 'node'
           return
         }
+      }
+      if (defaultCount === 0) {
+        ElMessage.warning(
+          // 条件分支节点「{node}」必须配置一个默认分支作为未命中兜底
+          t('workflow.definitions.conditionDefaultBranchRequired', { node: nodeDisplay })
+        )
+        selectedNodeId.value = n.id
+        rightTab.value = 'node'
+        return
       }
       continue
     }
@@ -701,6 +774,24 @@ async function handlePublish() {
   if (formFieldErr) {
     ElMessage.warning(formFieldErr.message)
     designMode.value = 'form'
+    return
+  }
+  const missingConditionFieldRef = validateConditionFormFieldReferences(
+    effectiveFlowNodes.value,
+    formSchema.value
+  )
+  if (missingConditionFieldRef) {
+    ElMessage.warning(
+      // 条件分支节点「{node}」的分支「{branch}」引用了不存在的表单字段「{field}」，请同步修改条件表达式或表单字段后再发布
+      t('workflow.definitions.conditionFormFieldMissing', {
+        node: missingConditionFieldRef.nodeName,
+        branch: missingConditionFieldRef.branchLabel,
+        field: missingConditionFieldRef.fieldKey
+      })
+    )
+    designMode.value = 'flow'
+    selectedNodeId.value = missingConditionFieldRef.nodeId
+    rightTab.value = 'node'
     return
   }
 
@@ -779,7 +870,10 @@ defineExpose({ open })
     </template>
 
     <div v-if="designMode === 'form'" class="form-designer-shell">
-      <WorkflowFormDesigner :schema="formSchema" />
+      <WorkflowFormDesigner
+        :schema="formSchema"
+        :condition-references="conditionFieldReferences"
+      />
     </div>
 
     <div v-else class="designer-shell">

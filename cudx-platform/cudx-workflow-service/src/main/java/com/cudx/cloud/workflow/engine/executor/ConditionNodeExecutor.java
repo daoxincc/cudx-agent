@@ -5,6 +5,8 @@ import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
+import com.cudx.cloud.workflow.engine.WorkflowTextNormalizer;
+import com.cudx.cloud.workflow.enums.ConditionOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -13,8 +15,8 @@ import java.math.BigInteger;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 条件分支网关执行器：按配置顺序评估条件分支并路由至首个命中的下游句柄，未命中时走默认分支。
@@ -39,8 +41,11 @@ public class ConditionNodeExecutor implements NodeExecutor {
     public NodeExecutionResult execute(NodeExecutionContext context) {
         Map<String, Object> config = context.node().safeConfig();
         Object rawBranches = config.get("branches");
+        String nodeDisplay = context.node().label() != null && !context.node().label().isBlank()
+                ? context.node().label()
+                : context.node().id();
         if (!(rawBranches instanceof List<?> branchList) || branchList.isEmpty()) {
-            return NodeExecutionResult.continueWith(Map.of("matchedBranch", "", "reason", "no branches configured"));
+            throw new IllegalStateException("条件分支节点[" + nodeDisplay + "]未配置任何分支，拒绝执行以防错误分流");
         }
 
         String defaultBranchId = null;
@@ -48,19 +53,34 @@ public class ConditionNodeExecutor implements NodeExecutor {
         // 按配置顺序逐条评估非默认条件分支，命中首条即短路路由；默认分支延后作为兜底
         for (Object item : branchList) {
             if (!(item instanceof Map<?, ?> rawMap)) {
-                continue;
+                throw new IllegalStateException("条件分支节点[" + nodeDisplay + "]包含非法的分支配置项");
             }
             Map<String, Object> branch = (Map<String, Object>) rawMap;
             String branchId = stringVal(branch.get("id"));
             String branchLabel = stringVal(branch.get("label"));
+            String effectiveBranchLabel = branchLabel.isBlank() ? branchId : branchLabel;
             boolean isDefault = Boolean.TRUE.equals(branch.get("isDefault"));
             if (isDefault) {
+                if (branchId.isBlank()) {
+                    throw new IllegalStateException("条件分支节点[" + nodeDisplay + "]的默认分支缺少有效分支标识");
+                }
                 defaultBranchId = branchId;
                 defaultBranchLabel = branchLabel.isBlank() ? "默认分支" : branchLabel;
                 continue;
             }
+            if (branchId.isBlank()) {
+                throw new IllegalStateException("条件分支节点[" + nodeDisplay + "]存在缺少分支标识的条件分支");
+            }
             String expression = stringVal(branch.get("expression"));
-            String operator = stringVal(branch.get("operator")).toUpperCase(Locale.ROOT);
+            Object rawOperator = branch.get("operator");
+            Optional<ConditionOperator> parsedOperator = ConditionOperator.parseOrDefaultWhenBlank(rawOperator);
+            if (parsedOperator.isEmpty()) {
+                throw new IllegalStateException(
+                        "条件分支节点[" + nodeDisplay + "]的分支[" + effectiveBranchLabel
+                                + "]使用了不支持的运算符: " + stringVal(rawOperator)
+                );
+            }
+            ConditionOperator operator = parsedOperator.get();
             String expected = stringVal(branch.get("value"));
             if (expression.isBlank()) {
                 log.warn("条件分支节点[{}]的分支[{}]缺少变量路径，按不匹配跳过", context.node().id(), branchId);
@@ -73,7 +93,7 @@ public class ConditionNodeExecutor implements NodeExecutor {
                 output.put("matchedBranchLabel", branchLabel);
                 output.put("expression", expression);
                 output.put("actualValue", actual);
-                output.put("operator", operator);
+                output.put("operator", operator.name());
                 output.put("expectedValue", expected);
                 return NodeExecutionResult.continueBranch(branchId, output);
             }
@@ -87,42 +107,42 @@ public class ConditionNodeExecutor implements NodeExecutor {
             return NodeExecutionResult.continueBranch(defaultBranchId, output);
         }
 
-        throw new IllegalStateException("条件分支节点[" + context.node().label() + "]未命中任何分支且未配置默认分支");
+        throw new IllegalStateException("条件分支节点[" + nodeDisplay + "]未命中任何分支且未配置默认分支");
     }
 
     /**
-     * 按比较运算符评估变量实际值与期望值是否满足条件（严格区分空值、集合、数值与文本语义）。
+     * 按标准比较运算符评估变量实际值与期望值是否满足条件（严格区分空值、集合、数值与文本语义）。
      *
      * @param actual   表达式解析得到的实际值
-     * @param operator 比较运算符（如 EQ、NE、GT、CONTAINS、EMPTY 等）
+     * @param operator 已解析的标准比较运算符枚举
      * @param expected 配置的期望值文本
      * @return 条件是否成立
      */
-    private boolean evaluate(Object actual, String operator, String expected) {
-        if ("NOT_EMPTY".equals(operator)) {
+    private boolean evaluate(Object actual, ConditionOperator operator, String expected) {
+        if (operator == ConditionOperator.NOT_EMPTY) {
             return !isEmptyValue(actual);
         }
-        if ("EMPTY".equals(operator)) {
+        if (operator == ConditionOperator.EMPTY) {
             return isEmptyValue(actual);
         }
         if (isEmptyValue(actual)) {
-            if ("EQ".equals(operator) || "==".equals(operator)) {
+            if (operator == ConditionOperator.EQ) {
                 return expected.isEmpty();
             }
-            if ("NE".equals(operator) || "!=".equals(operator)) {
+            if (operator == ConditionOperator.NE) {
                 return !expected.isEmpty();
             }
             return false;
         }
         return switch (operator) {
-            case "EQ", "==" -> isEqual(actual, expected);
-            case "NE", "!=" -> !isEqual(actual, expected);
-            case "CONTAINS" -> evaluateContains(actual, expected);
-            case "GT", ">" -> compareOrdered(actual, expected, 1);
-            case "GTE", ">=" -> compareOrdered(actual, expected, 0) || compareOrdered(actual, expected, 1);
-            case "LT", "<" -> compareOrdered(actual, expected, -1);
-            case "LTE", "<=" -> compareOrdered(actual, expected, 0) || compareOrdered(actual, expected, -1);
-            default -> isEqual(actual, expected);
+            case EQ -> isEqual(actual, expected);
+            case NE -> !isEqual(actual, expected);
+            case CONTAINS -> evaluateContains(actual, expected);
+            case GT -> compareOrdered(actual, expected, 1);
+            case GTE -> compareOrdered(actual, expected, 0) || compareOrdered(actual, expected, 1);
+            case LT -> compareOrdered(actual, expected, -1);
+            case LTE -> compareOrdered(actual, expected, 0) || compareOrdered(actual, expected, -1);
+            case EMPTY, NOT_EMPTY -> false;
         };
     }
 
@@ -150,7 +170,8 @@ public class ConditionNodeExecutor implements NodeExecutor {
 
     /**
      * 语义相等判断：仅当实际值为 {@link Number} 且目标可解析为有限十进制数时按 {@link BigDecimal#compareTo} 比较，
-     * 避免小数尾零或科学计数法影响相等性，同时保证文本编号（如 {@code "001"} 与 {@code "1"}）仍按字符串比较。
+     * 避免小数尾零或科学计数法影响相等性，同时保证文本编号（如 {@code "001"} 与 {@code "1"}）仍按字符串比较；
+     * 文本比较统一复用 {@link WorkflowTextNormalizer}，与表单静态选项唯一性保持同一 Unicode 比较口径。
      *
      * @param actual   实际变量值
      * @param expected 期望文本值
@@ -164,7 +185,7 @@ public class ConditionNodeExecutor implements NodeExecutor {
                 return actualDec.compareTo(expectedDec) == 0;
             }
         }
-        return String.valueOf(actual).trim().equalsIgnoreCase(expected);
+        return WorkflowTextNormalizer.equalsCaseInsensitive(String.valueOf(actual), expected);
     }
 
     /**
@@ -191,8 +212,8 @@ public class ConditionNodeExecutor implements NodeExecutor {
         if (actual instanceof Map<?, ?>) {
             return false;
         }
-        return String.valueOf(actual).trim().toLowerCase(Locale.ROOT)
-                .contains(expected.toLowerCase(Locale.ROOT));
+        return WorkflowTextNormalizer.normalizeCaseInsensitive(String.valueOf(actual))
+                .contains(WorkflowTextNormalizer.normalizeCaseInsensitive(expected));
     }
 
     /**

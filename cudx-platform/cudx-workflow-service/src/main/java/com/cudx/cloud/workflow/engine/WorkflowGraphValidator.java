@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.engine;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.enums.ConditionOperator;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.enums.ParallelJoinStrategy;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
@@ -13,8 +14,8 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -127,8 +128,8 @@ public final class WorkflowGraphValidator {
     }
 
     /**
-     * 校验条件分支节点的所有已配置分支均连接了下游节点，且非默认分支满足运算符参数契约（变量路径非空，
-     * 除 {@code EMPTY}/{@code NOT_EMPTY} 外的二元运算符必须提供非空比较值）；未配置分支时校验至少存在一条出边。
+     * 校验条件分支节点的分支配置完整性：必须配置非空分支列表、每条分支具备唯一非空分支 ID、
+     * 恰有一个默认分支、所有分支均已连接下游节点，且非默认分支满足运算符与参数契约。
      *
      * @param graph       流程图模型
      * @param node        条件节点定义
@@ -140,85 +141,93 @@ public final class WorkflowGraphValidator {
             String nodeDisplay
     ) {
         Object rawBranches = node.safeConfig().get("branches");
-        if (rawBranches instanceof List<?> branches && !branches.isEmpty()) {
-            Set<String> seenBranchIds = new LinkedHashSet<>();
-            int defaultBranchCount = 0;
-            // 第一轮：校验分支 ID 唯一性、默认分支唯一性与所有分支均已连接下游
-            for (Object item : branches) {
-                if (!(item instanceof Map<?, ?> branchMap)) {
-                    continue;
-                }
-                Object rawId = branchMap.get("id");
-                String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
-                if (branchId.isBlank()) {
-                    continue;
-                }
-                if (!seenBranchIds.add(branchId)) {
-                    // 条件分支节点【{0}】存在重复的分支标识【{1}】，请修正后再发布
-                    throw BusinessException.of(
-                            WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_DUPLICATE_ID,
-                            nodeDisplay,
-                            branchId
-                    );
-                }
-                if (Boolean.TRUE.equals(branchMap.get("isDefault"))) {
-                    defaultBranchCount++;
-                    if (defaultBranchCount > 1) {
-                        // 条件分支节点【{0}】只能配置一个默认分支
-                        throw BusinessException.of(
-                                WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_DEFAULT_BRANCH_DUPLICATE,
-                                nodeDisplay
-                        );
-                    }
-                }
-                Object rawLabel = branchMap.get("label");
-                String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
-                        ? String.valueOf(rawLabel).trim()
-                        : branchId;
-                List<WorkflowGraph.WorkflowEdge> matched = graph.findOutgoingEdges(node.id(), branchId);
-                if (matched.isEmpty()) {
-                    // 条件分支节点【{0}】的分支【{1}】未连接下游节点
-                    throw BusinessException.of(
-                            WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_UNCONNECTED,
-                            nodeDisplay,
-                            branchLabel
-                    );
-                }
-            }
-            if (defaultBranchCount == 0) {
-                // 条件分支节点【{0}】必须配置一个默认分支作为未命中兜底
+        if (!(rawBranches instanceof List<?> branches) || branches.isEmpty()) {
+            // 条件分支节点【{0}】至少需要配置一条条件分支与默认分支
+            throw BusinessException.of(
+                    WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCHES_REQUIRED,
+                    nodeDisplay
+            );
+        }
+        Set<String> seenBranchIds = new LinkedHashSet<>();
+        int defaultBranchCount = 0;
+        // 第一轮：校验分支项非空、分支 ID 非空且唯一、默认分支唯一性与所有分支均已连接下游
+        for (int i = 0; i < branches.size(); i++) {
+            Object item = branches.get(i);
+            if (!(item instanceof Map<?, ?> branchMap)) {
+                // 条件分支节点【{0}】的第 {1} 条分支缺少有效的分支标识，请修正后再发布
                 throw BusinessException.of(
-                        WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_DEFAULT_BRANCH_REQUIRED,
-                        nodeDisplay
+                        WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_ID_REQUIRED,
+                        nodeDisplay,
+                        i + 1
                 );
             }
-            // 第二轮：校验非默认分支的运算符参数契约
-            for (Object item : branches) {
-                if (!(item instanceof Map<?, ?> branchMap) || Boolean.TRUE.equals(branchMap.get("isDefault"))) {
-                    continue;
-                }
-                Object rawId = branchMap.get("id");
-                String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
-                if (branchId.isBlank()) {
-                    continue;
-                }
-                Object rawLabel = branchMap.get("label");
-                String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
-                        ? String.valueOf(rawLabel).trim()
-                        : branchId;
-                validateConditionBranchParameters(branchMap, nodeDisplay, branchLabel);
+            Object rawId = branchMap.get("id");
+            String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
+            if (branchId.isBlank()) {
+                // 条件分支节点【{0}】的第 {1} 条分支缺少有效的分支标识，请修正后再发布
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_ID_REQUIRED,
+                        nodeDisplay,
+                        i + 1
+                );
             }
-            return;
+            if (!seenBranchIds.add(branchId)) {
+                // 条件分支节点【{0}】存在重复的分支标识【{1}】，请修正后再发布
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_DUPLICATE_ID,
+                        nodeDisplay,
+                        branchId
+                );
+            }
+            if (Boolean.TRUE.equals(branchMap.get("isDefault"))) {
+                defaultBranchCount++;
+                if (defaultBranchCount > 1) {
+                    // 条件分支节点【{0}】只能配置一个默认分支
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_DEFAULT_BRANCH_DUPLICATE,
+                            nodeDisplay
+                    );
+                }
+            }
+            Object rawLabel = branchMap.get("label");
+            String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
+                    ? String.valueOf(rawLabel).trim()
+                    : branchId;
+            List<WorkflowGraph.WorkflowEdge> matched = graph.findOutgoingEdges(node.id(), branchId);
+            if (matched.isEmpty()) {
+                // 条件分支节点【{0}】的分支【{1}】未连接下游节点
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_UNCONNECTED,
+                        nodeDisplay,
+                        branchLabel
+                );
+            }
         }
-        if (graph.findOutgoingEdges(node.id(), null).isEmpty()) {
-            // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
-            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
+        if (defaultBranchCount == 0) {
+            // 条件分支节点【{0}】必须配置一个默认分支作为未命中兜底
+            throw BusinessException.of(
+                    WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_DEFAULT_BRANCH_REQUIRED,
+                    nodeDisplay
+            );
+        }
+        // 第二轮：校验非默认分支的变量路径、运算符与比较值参数契约
+        for (Object item : branches) {
+            if (!(item instanceof Map<?, ?> branchMap) || Boolean.TRUE.equals(branchMap.get("isDefault"))) {
+                continue;
+            }
+            Object rawId = branchMap.get("id");
+            String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
+            Object rawLabel = branchMap.get("label");
+            String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
+                    ? String.valueOf(rawLabel).trim()
+                    : branchId;
+            validateConditionBranchParameters(branchMap, nodeDisplay, branchLabel);
         }
     }
 
     /**
-     * 校验非默认条件分支的变量路径与比较值参数：单参数运算符（{@code EMPTY}/{@code NOT_EMPTY}）
-     * 允许比较值为空，其余比较运算符均要求非空比较值，避免空阈值或空包含条件导致运行时误选分支。
+     * 校验非默认条件分支的变量路径、运算符及比较值参数：拒绝未知运算符（保留历史符号别名，未填写默认 {@code EQ}），
+     * 单参数运算符（{@code EMPTY}/{@code NOT_EMPTY}）允许比较值为空，其余二元运算符要求非空比较值。
      *
      * @param branchMap   单个分支配置映射
      * @param nodeDisplay 节点展示名
@@ -240,10 +249,19 @@ public final class WorkflowGraphValidator {
             );
         }
         Object rawOp = branchMap.get("operator");
-        String operator = (rawOp != null && !String.valueOf(rawOp).trim().isEmpty())
-                ? String.valueOf(rawOp).trim().toUpperCase(Locale.ROOT)
-                : "EQ";
-        if ("EMPTY".equals(operator) || "NOT_EMPTY".equals(operator)) {
+        Optional<ConditionOperator> parsedOp = ConditionOperator.parseOrDefaultWhenBlank(rawOp);
+        if (parsedOp.isEmpty()) {
+            String unknownOp = String.valueOf(rawOp).trim();
+            // 条件分支节点【{0}】的分支【{1}】使用了不支持的运算符【{2}】，请修正后再发布
+            throw BusinessException.of(
+                    WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_OPERATOR_UNSUPPORTED,
+                    nodeDisplay,
+                    branchLabel,
+                    unknownOp
+            );
+        }
+        ConditionOperator operator = parsedOp.get();
+        if (!operator.requiresComparisonValue()) {
             return;
         }
         Object rawValue = branchMap.get("value");
@@ -254,7 +272,7 @@ public final class WorkflowGraphValidator {
                     WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_VALUE_REQUIRED,
                     nodeDisplay,
                     branchLabel,
-                    operator
+                    operator.name()
             );
         }
     }

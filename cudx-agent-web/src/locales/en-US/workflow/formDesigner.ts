@@ -6,6 +6,8 @@ export default {
   previewAndValidate: 'Live Preview & Validation',
   clear: 'Clear',
   canvasEmpty: 'Click or drag layout/field widgets from the left panel to design your form',
+  removeReferencedConfirmTitle: 'Confirm Removing Referenced Field(s)',
+  removeReferencedConfirmMessage: 'The following condition branches reference the field(s) being removed. Update those expressions afterwards. Continue?\n{refs}',
   palette: {
     layoutGroup: 'Layout',
     basicGroup: 'Basic Controls',
@@ -63,6 +65,7 @@ export default {
     dividerText: 'Divider Text',
     fieldKeyLabel: 'Field Key (used in condition / AI expressions)',
     fieldKeyPlaceholder: 'e.g. amount, itemName',
+    fieldConditionRefTip: 'Referenced by condition branches: {refs}. Update those expressions if you rename or remove this field.',
     fieldLabel: 'Label',
     placeholderLabel: 'Placeholder',
     dictCodeLabel: 'Dictionary Code',

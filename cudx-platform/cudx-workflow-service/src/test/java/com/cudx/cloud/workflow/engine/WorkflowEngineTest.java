@@ -241,6 +241,59 @@ class WorkflowEngineTest {
     }
 
     @Test
+    @DisplayName("WF-41 延伸：条件节点返回 null 或空白分支句柄时立即标记失败并停止推进，不选中全部出边")
+    void start_failsWhenConditionReturnsNullOrBlankBranchHandle() {
+        WorkflowGraph graph = new WorkflowGraph(
+                List.of(
+                        node("start", WorkflowNodeType.START, "开始"),
+                        node("cond", WorkflowNodeType.CONDITION, "金额分支"),
+                        node("end-yes", WorkflowNodeType.END, "是结束"),
+                        node("end-no", WorkflowNodeType.END, "否结束")
+                ),
+                List.of(
+                        edge("e1", "start", "cond", null),
+                        edge("e2", "cond", "end-yes", "yes"),
+                        edge("e3", "cond", "end-no", "no")
+                )
+        );
+        java.util.List<String> executedEnds = new java.util.ArrayList<>();
+        NodeExecutor trackingEnd = stubExecutor(WorkflowNodeType.END, ctx -> {
+            executedEnds.add(ctx.node().id());
+            return NodeExecutionResult.completeWorkflow(Map.of("done", true));
+        });
+
+        // 1. 条件执行器返回 null 分支句柄（continueWith）
+        WorkflowEngine nullHandleEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.CONDITION, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        trackingEnd
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WfInstanceEntity nullInstance = buildInstance();
+        nullHandleEngine.start(nullInstance, graph);
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), nullInstance.getStatus());
+        assertTrue(nullInstance.getErrorMessage().contains("未返回有效的分支标识"));
+        assertTrue(executedEnds.isEmpty());
+
+        // 2. 条件执行器返回空白字符串分支句柄
+        WorkflowEngine blankHandleEngine = new WorkflowEngine(
+                List.of(
+                        stubExecutor(WorkflowNodeType.START, ctx -> NodeExecutionResult.continueWith(Map.of())),
+                        stubExecutor(WorkflowNodeType.CONDITION, ctx -> NodeExecutionResult.continueBranch("   ", Map.of())),
+                        trackingEnd
+                ),
+                instanceMapper, nodeExecutionMapper, listenerDispatcher, objectMapper
+        );
+        WfInstanceEntity blankInstance = buildInstance();
+        blankHandleEngine.start(blankInstance, graph);
+        assertEquals(WorkflowInstanceStatus.FAILED.name(), blankInstance.getStatus());
+        assertTrue(blankInstance.getErrorMessage().contains("未返回有效的分支标识"));
+        assertTrue(executedEnds.isEmpty());
+    }
+
+    @Test
     @DisplayName("条件节点命中未接线的分支出口时，实例收敛为 FAILED 而非提前 COMPLETED")
     void start_failsWhenConditionMatchedBranchUnconnected() {
         WorkflowGraph graph = new WorkflowGraph(

@@ -383,12 +383,25 @@ public class WorkflowEngine {
                     }
                 // 默认分支：按节点输出路由句柄查找下游出边并入队推进
                 } else {
+                    if (nodeType == WorkflowNodeType.CONDITION
+                            && (result.branchHandle() == null || result.branchHandle().isBlank())) {
+                        String errMsg = "条件节点[" + execution.getNodeName() + "]未返回有效的分支标识，已停止推进以防错误分流";
+                        execution.setStatus(WorkflowNodeExecutionStatus.FAILED.name());
+                        execution.setDurationMs(durationMs);
+                        execution.setErrorMessage(errMsg);
+                        execution.setFinishedAt(now);
+                        statePersistenceSupport.attachPendingQueueToFailureOutput(execution, queue);
+                        statePersistenceSupport.persistExecutionState(execution, isJoinNode && !reusedExecution);
+                        statePersistenceSupport.failInstance(instance, errMsg, variables);
+                        return;
+                    }
+                    String effectiveHandle = nodeType == WorkflowNodeType.CONDITION
+                            ? result.branchHandle().trim()
+                            : result.branchHandle();
                     List<WorkflowGraph.WorkflowEdge> nextEdges =
-                            graph.findOutgoingEdges(node.id(), result.branchHandle());
+                            graph.findOutgoingEdges(node.id(), effectiveHandle);
                     if (nextEdges.isEmpty() && nodeType == WorkflowNodeType.CONDITION) {
-                        String branchHint = result.branchHandle() != null && !result.branchHandle().isBlank()
-                                ? result.branchHandle()
-                                : "默认分支";
+                        String branchHint = effectiveHandle;
                         String errMsg = "条件节点[" + execution.getNodeName() + "]命中的分支[" + branchHint + "]未连接下游节点";
                         execution.setStatus(WorkflowNodeExecutionStatus.FAILED.name());
                         execution.setDurationMs(durationMs);

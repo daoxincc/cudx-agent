@@ -577,7 +577,7 @@ class WorkflowDefinitionServiceImplTest {
         WfDefinitionEntity published = service.publish(user, id);
         assertEquals("PUBLISHED", published.getStatus());
 
-        // 3. 条件节点未配置 branches，两条带不同 sourceHandle 的出边指向同一 HTTP 节点（运行时会并发扇出）：禁止发布
+        // 3. 条件节点未配置 branches（空列表或缺失）：WF-41 延伸直接在条件分支校验阶段拒绝发布
         WorkflowGraph unconfiguredCondFanInGraph = new WorkflowGraph(
                 List.of(
                         new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
@@ -594,9 +594,9 @@ class WorkflowDefinitionServiceImplTest {
         );
         when(workflowEngine.parseGraph(any())).thenReturn(unconfiguredCondFanInGraph);
         BusinessException unconfiguredEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
-        assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", unconfiguredEx.getMessageCode());
+        assertEquals("workflow.definition.graph_condition_branches_required", unconfiguredEx.getMessageCode());
 
-        // 4. 条件节点未配置 branches，经由两个不同中间节点间接合流到同一 HTTP 节点：同样禁止发布
+        // 4. 条件节点未配置 branches 且存在间接合流：同样被条件分支必填校验拒绝发布
         WorkflowGraph unconfiguredCondIndirectFanInGraph = new WorkflowGraph(
                 List.of(
                         new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
@@ -617,7 +617,7 @@ class WorkflowDefinitionServiceImplTest {
         );
         when(workflowEngine.parseGraph(any())).thenReturn(unconfiguredCondIndirectFanInGraph);
         BusinessException indirectEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
-        assertEquals("workflow.definition.graph_concurrent_fan_in_requires_join", indirectEx.getMessageCode());
+        assertEquals("workflow.definition.graph_condition_branches_required", indirectEx.getMessageCode());
 
         // 5. 两条并行分支直连同一个 END 节点（无显式 JOIN）：禁止发布，避免重复触发完成监听器
         WorkflowGraph concurrentEndFanInGraph = new WorkflowGraph(
@@ -651,7 +651,7 @@ class WorkflowDefinitionServiceImplTest {
         existing.setTenantId("tenant-1");
         existing.setCurrentVersion(0);
         existing.setDraftGraph("{}");
-        existing.setDraftForm("{\"version\":2,\"items\":[]}");
+        existing.setDraftForm("[]");
         when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
 
         // 1. GTE 缺少比较值 -> 拒绝发布
@@ -935,7 +935,7 @@ class WorkflowDefinitionServiceImplTest {
         existing.setTenantId("tenant-1");
         existing.setCurrentVersion(0);
         existing.setDraftGraph("{}");
-        existing.setDraftForm("{\"version\":2,\"items\":[]}");
+        existing.setDraftForm("[]");
         when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
 
         // WF-40: 重复节点 ID (两个节点同为 x)
@@ -1045,6 +1045,194 @@ class WorkflowDefinitionServiceImplTest {
         when(workflowEngine.parseGraph(any())).thenReturn(singleBranchMultiTargetGraph);
         WfDefinitionEntity published = service.publish(user, id);
         assertEquals(1, published.getCurrentVersion());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_shouldRejectEmptyBranchListBlankBranchIdAndUnknownOperator_WF41Ext_WF44() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setCurrentVersion(0);
+        existing.setDraftGraph("{}");
+        existing.setDraftForm("[]");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+
+        // WF-41 延伸：branches 为空列表 [] -> 拒绝发布
+        WorkflowGraph emptyBranchesGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "空分支条件", Map.of(), Map.of("branches", List.of())),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "no", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(emptyBranchesGraph);
+        BusinessException emptyBranchesEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branches_required", emptyBranchesEx.getMessageCode());
+
+        // WF-41 延伸：普通分支 ID 为空，另有合法默认分支 -> 拒绝发布
+        WorkflowGraph blankBranchIdGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "空ID条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "", "label", "无ID", "expression", "start.x", "operator", "EQ", "value", "A"),
+                                        Map.of("id", "no", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "no", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(blankBranchIdGraph);
+        BusinessException blankIdEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branch_id_required", blankIdEx.getMessageCode());
+
+        // WF-44：未知运算符 GTEQ -> 拒绝发布
+        WorkflowGraph unknownOpGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "运算符条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "yes", "label", "大额", "expression", "start.amount", "operator", "GTEQ", "value", "10000"),
+                                        Map.of("id", "no", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "no", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(unknownOpGraph);
+        BusinessException unknownOpEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branch_operator_unsupported", unknownOpEx.getMessageCode());
+
+        // WF-44：历史别名 >=、== 及未填写运算符（默认 EQ） -> 允许发布
+        WorkflowGraph aliasOpGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "别名条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "b1", "label", "大于等于别名", "expression", "start.amount", "operator", ">=", "value", "10000"),
+                                        Map.of("id", "b2", "label", "未填运算符", "expression", "start.code", "operator", "", "value", "OK"),
+                                        Map.of("id", "no", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_3", "END", "结束3", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "b1", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "b2", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "end_3", "no", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(aliasOpGraph);
+        WfDefinitionEntity published = service.publish(user, id);
+        assertEquals(1, published.getCurrentVersion());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_shouldValidateConditionFormFieldReferencesWhilePreservingCompatPaths_WF42() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setCurrentVersion(0);
+        existing.setDraftGraph("{}");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+
+        WorkflowGraph oldExprGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "金额判断", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "high", "label", "大额", "expression", "start.amount", "operator", "GTE", "value", "10000"),
+                                        Map.of("id", "def", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "大额结束", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "普通结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "high", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "def", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(oldExprGraph);
+
+        // 1. 字段改名：amount -> total，原条件仍写 start.amount -> 拒绝发布
+        existing.setDraftForm("""
+                {"version":2,"items":[{"id":"f1","widget":"NUMBER","field":"total","label":"总金额"}]}
+                """);
+        BusinessException renamedEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branch_form_field_missing", renamedEx.getMessageCode());
+
+        // 2. 删除表单全部字段（V2 空表单）：原条件仍写 start.amount -> 拒绝发布
+        existing.setDraftForm("{\"version\":2,\"items\":[]}");
+        BusinessException deletedEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branch_form_field_missing", deletedEx.getMessageCode());
+
+        // 3. 无表单纯编排流程（"[]"）：放行 start.amount
+        existing.setDraftForm("[]");
+        assertEquals(1, service.publish(user, id).getCurrentVersion());
+
+        // 4. 修正表达式为 start.total，同时混用系统字段、动态节点输出、模板包裹与 form.* 兼容路径 -> 发布通过
+        existing.setDraftForm("""
+                {"version":2,"items":[{"id":"f1","widget":"NUMBER","field":"total","label":"总金额"}]}
+                """);
+        WorkflowGraph compatGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "多路径判断", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "b1", "label", "修正后字段", "expression", "start.total", "operator", "GTE", "value", "10000"),
+                                        Map.of("id", "b2", "label", "模板包裹", "expression", "{{form.total}}", "operator", "GT", "value", "5000"),
+                                        Map.of("id", "b3", "label", "系统字段", "expression", "start.title", "operator", "CONTAINS", "value", "紧急"),
+                                        Map.of("id", "b4", "label", "动态AI路径", "expression", "ai_1.riskLevel", "operator", "EQ", "value", "HIGH"),
+                                        Map.of("id", "def", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_3", "END", "结束3", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_4", "END", "结束4", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_5", "END", "结束5", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "b1", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "b2", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "end_3", "b3", ""),
+                        new WorkflowGraph.WorkflowEdge("e5", "cond_1", "end_4", "b4", ""),
+                        new WorkflowGraph.WorkflowEdge("e6", "cond_1", "end_5", "def", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(compatGraph);
+        WfDefinitionEntity republished = service.publish(user, id);
+        assertEquals(2, republished.getCurrentVersion());
     }
 
     private UserContext sampleUser() {

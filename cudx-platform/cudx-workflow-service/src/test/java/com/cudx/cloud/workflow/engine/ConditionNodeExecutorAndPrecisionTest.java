@@ -214,6 +214,71 @@ class ConditionNodeExecutorAndPrecisionTest {
         assertEquals("branch_default", emptyExpr.branchHandle());
     }
 
+    @Test
+    void conditionNode_shouldUseConsistentUnicodeCaseComparisonWithOptionUniquenessWf39() {
+        // 1. I 与 ı (U+0131)：发布校验允许共存，运行时提交 ı 不得命中 EQ I，必须命中 EQ ı
+        String dotlessISchema = """
+                {"version":2,"items":[
+                  {"id":"f1","widget":"RADIO","field":"letter","label":"字母","options":[
+                    {"label":"拉丁大写I","value":"I"},{"label":"无点小写i","value":"\u0131"}
+                  ]}
+                ]}
+                """;
+        formService.validateFormSchemaForPublish(dotlessISchema);
+        Map<String, Object> dotlessIConfig = Map.of(
+                "branches", List.of(
+                        Map.of("id", "b_upper_i", "label", "命中I", "expression", "start.letter", "operator", "EQ", "value", "I"),
+                        Map.of("id", "b_dotless_i", "label", "命中ı", "expression", "start.letter", "operator", "EQ", "value", "\u0131"),
+                        Map.of("id", "b_default", "label", "默认", "isDefault", true)
+                )
+        );
+        WorkflowGraph.WorkflowNode dotlessINode = new WorkflowGraph.WorkflowNode("cond_i", "CONDITION", "条件I", Map.of(), dotlessIConfig);
+        assertEquals("b_dotless_i", conditionExecutor.execute(
+                new NodeExecutionContext(new WfInstanceEntity(), null, dotlessINode, null,
+                        Map.of("start", Map.of("letter", "\u0131")))).branchHandle());
+        assertEquals("b_upper_i", conditionExecutor.execute(
+                new NodeExecutionContext(new WfInstanceEntity(), null, dotlessINode, null,
+                        Map.of("start", Map.of("letter", "I")))).branchHandle());
+
+        // 2. 希腊字母 σ (U+03C3) 与 ς (U+03C2)：发布校验允许共存，运行时提交 ς 不得命中 EQ σ，必须命中 EQ ς
+        String sigmaSchema = """
+                {"version":2,"items":[
+                  {"id":"f1","widget":"RADIO","field":"greek","label":"希腊字母","options":[
+                    {"label":"普通sigma","value":"\u03c3"},{"label":"词尾sigma","value":"\u03c2"}
+                  ]}
+                ]}
+                """;
+        formService.validateFormSchemaForPublish(sigmaSchema);
+        Map<String, Object> sigmaConfig = Map.of(
+                "branches", List.of(
+                        Map.of("id", "b_sigma", "label", "命中σ", "expression", "start.greek", "operator", "EQ", "value", "\u03c3"),
+                        Map.of("id", "b_final_sigma", "label", "命中ς", "expression", "start.greek", "operator", "EQ", "value", "\u03c2"),
+                        Map.of("id", "b_default", "label", "默认", "isDefault", true)
+                )
+        );
+        WorkflowGraph.WorkflowNode sigmaNode = new WorkflowGraph.WorkflowNode("cond_s", "CONDITION", "条件Sigma", Map.of(), sigmaConfig);
+        assertEquals("b_final_sigma", conditionExecutor.execute(
+                new NodeExecutionContext(new WfInstanceEntity(), null, sigmaNode, null,
+                        Map.of("start", Map.of("greek", "\u03c2")))).branchHandle());
+        assertEquals("b_sigma", conditionExecutor.execute(
+                new NodeExecutionContext(new WfInstanceEntity(), null, sigmaNode, null,
+                        Map.of("start", Map.of("greek", "\u03c3")))).branchHandle());
+
+        // 3. 普通 ASCII A 与 a：发布校验拒绝共存，运行时仍按统一忽略大小写匹配
+        String asciiDupSchema = """
+                {"version":2,"items":[
+                  {"id":"f1","widget":"RADIO","field":"code","label":"编码","options":[
+                    {"label":"大写A","value":"A"},{"label":"小写a","value":"a"}
+                  ]}
+                ]}
+                """;
+        BusinessException asciiDupEx = assertThrows(BusinessException.class,
+                () -> formService.validateFormSchemaForPublish(asciiDupSchema));
+        assertEquals("workflow.definition.form_option_value_duplicate", asciiDupEx.getMessageCode());
+        assertEquals("branch_eq", runCondition(Map.of("start", Map.of("code", "a")), "start.code", "EQ", "A").branchHandle());
+        assertEquals("branch_eq", runCondition(Map.of("start", Map.of("code", " A ")), "start.code", "EQ", "a").branchHandle());
+    }
+
     private NodeExecutionResult runCondition(Map<String, Object> variables, String expr, String op, String val) {
         String branchId = "branch_" + op.toLowerCase();
         Map<String, Object> config = Map.of(

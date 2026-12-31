@@ -308,4 +308,145 @@ describe('DesignerDrawer 会话隔离、条件校验与乐观锁 (WF-33 / WF-34 
     expect(saveGraphMock).not.toHaveBeenCalled()
     expect(publishDefinitionMock).not.toHaveBeenCalled()
   })
+
+  it('WF-42: 表单字段改名后原条件引用旧字段名会被拦截，修正表达式及系统字段/动态路径放行发布', async () => {
+    // 表单字段已改为 total，但条件分支仍引用旧字段 start.amount -> 必须拦截
+    const defWithStaleExpr = makeDef(
+      'def-42-bad',
+      'F42B',
+      'start-42',
+      'total',
+      '2026-01-01T00:00:10Z',
+      [
+        {
+          id: 'cond_1',
+          type: 'CONDITION',
+          label: '金额判断',
+          position: { x: 150, y: 0 },
+          config: {
+            branches: [
+              { id: 'b1', label: '大额', expression: 'start.amount', operator: 'GTE', value: '10000' },
+              { id: 'b_def', label: '默认', isDefault: true }
+            ]
+          }
+        }
+      ],
+      [
+        { id: 'e1', source: 'start-42', target: 'cond_1' },
+        { id: 'e2', source: 'cond_1', target: 'end_F42B', sourceHandle: 'b1' },
+        { id: 'e3', source: 'cond_1', target: 'end_F42B', sourceHandle: 'b_def' }
+      ]
+    )
+
+    getDefinitionMock.mockResolvedValueOnce(defWithStaleExpr)
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+
+    await vm.open(defWithStaleExpr)
+    await flushPromises()
+    await wrapper.findAll('button')[1].trigger('click')
+    await flushPromises()
+
+    expect(warningMock).toHaveBeenCalledWith(expect.stringContaining('amount'))
+    expect(saveGraphMock).not.toHaveBeenCalled()
+    expect(publishDefinitionMock).not.toHaveBeenCalled()
+
+    // 修正表达式为 start.total，并混用系统字段 start.title 与动态路径 ai_1.riskLevel -> 允许发布
+    const defWithFixedExpr = makeDef(
+      'def-42-ok',
+      'F42O',
+      'start-42',
+      'total',
+      '2026-01-01T00:00:11Z',
+      [
+        {
+          id: 'cond_1',
+          type: 'CONDITION',
+          label: '金额判断',
+          position: { x: 150, y: 0 },
+          config: {
+            branches: [
+              { id: 'b1', label: '大额', expression: 'start.total', operator: '>=', value: '10000' },
+              { id: 'b2', label: '标题匹配', expression: 'start.title', operator: 'CONTAINS', value: '加急' },
+              { id: 'b3', label: 'AI高风险', expression: 'ai_1.riskLevel', operator: 'EQ', value: 'HIGH' },
+              { id: 'b_def', label: '默认', isDefault: true }
+            ]
+          }
+        }
+      ],
+      [
+        { id: 'e1', source: 'start-42', target: 'cond_1' },
+        { id: 'e2', source: 'cond_1', target: 'end_F42O', sourceHandle: 'b1' },
+        { id: 'e3', source: 'cond_1', target: 'end_F42O', sourceHandle: 'b2' },
+        { id: 'e4', source: 'cond_1', target: 'end_F42O', sourceHandle: 'b3' },
+        { id: 'e5', source: 'cond_1', target: 'end_F42O', sourceHandle: 'b_def' }
+      ]
+    )
+    getDefinitionMock.mockResolvedValueOnce(defWithFixedExpr)
+    saveGraphMock.mockResolvedValueOnce(defWithFixedExpr)
+    publishDefinitionMock.mockResolvedValueOnce({ ...defWithFixedExpr, currentVersion: 2 })
+
+    await vm.open(defWithFixedExpr)
+    await flushPromises()
+    await wrapper.findAll('button')[1].trigger('click')
+    await flushPromises()
+
+    expect(saveGraphMock).toHaveBeenCalledTimes(1)
+    expect(publishDefinitionMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('WF-41 延伸 & WF-44: 空分支列表、空白分支 ID 与未知运算符 GTEQ 均在发布前被拦截', async () => {
+    const cases: Array<{ id: string; branches: unknown[]; expectedHint: string }> = [
+      { id: 'def-empty-br', branches: [], expectedHint: '至少需要配置' },
+      {
+        id: 'def-blank-id',
+        branches: [
+          { id: '  ', label: '空白ID', expression: 'start.amount', operator: 'GTE', value: '100' },
+          { id: 'b_def', label: '默认', isDefault: true }
+        ],
+        expectedHint: '缺少有效的分支标识'
+      },
+      {
+        id: 'def-bad-op',
+        branches: [
+          { id: 'b1', label: '未知运算符', expression: 'start.amount', operator: 'GTEQ', value: '10000' },
+          { id: 'b_def', label: '默认', isDefault: true }
+        ],
+        expectedHint: 'GTEQ'
+      }
+    ]
+
+    const wrapper = mountDrawer()
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+
+    for (const testCase of cases) {
+      warningMock.mockClear()
+      const def = makeDef(
+        testCase.id,
+        testCase.id,
+        'start-1',
+        'amount',
+        '2026-01-01T00:00:20Z',
+        [
+          {
+            id: 'cond_1',
+            type: 'CONDITION',
+            label: '条件节点',
+            position: { x: 150, y: 0 },
+            config: { branches: testCase.branches }
+          }
+        ],
+        [{ id: 'e1', source: 'start-1', target: 'cond_1' }]
+      )
+      getDefinitionMock.mockResolvedValueOnce(def)
+      await vm.open(def)
+      await flushPromises()
+      await wrapper.findAll('button')[1].trigger('click')
+      await flushPromises()
+
+      expect(warningMock).toHaveBeenCalledWith(expect.stringContaining(testCase.expectedHint))
+      expect(saveGraphMock).not.toHaveBeenCalled()
+      expect(publishDefinitionMock).not.toHaveBeenCalled()
+    }
+  })
 })

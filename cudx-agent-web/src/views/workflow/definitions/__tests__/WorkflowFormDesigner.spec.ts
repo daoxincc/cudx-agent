@@ -1,6 +1,6 @@
-import { mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus, { ElMessageBox } from 'element-plus'
+import { describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
 import WorkflowFormDesigner from '../WorkflowFormDesigner.vue'
@@ -10,21 +10,24 @@ import {
   createDefaultFormItem,
   createEmptyFormSchema,
   flattenFormFields,
+  parseFormSchema,
   validateFormFieldKey,
   validateFormSchemaFields,
   validateStaticOptionValues,
+  type ConditionFieldReference,
   type FormFieldItem,
+  type FormGridItem,
   type FormSchemaV2
 } from '@/utils/workflowForm'
 
-function mountFormDesigner(schema: FormSchemaV2) {
+function mountFormDesigner(schema: FormSchemaV2, conditionReferences?: ConditionFieldReference[]) {
   const i18n = createI18n({
     legacy: false,
     locale: 'zh-CN',
     messages: { 'zh-CN': zhCN }
   })
   return mount(WorkflowFormDesigner, {
-    props: { schema },
+    props: { schema, conditionReferences },
     global: {
       plugins: [i18n],
       stubs: {
@@ -45,6 +48,13 @@ function mountFormDesigner(schema: FormSchemaV2) {
                 :data-idx="idx"
                 @click="$emit('duplicate', containerId, idx)"
               >dup</button>
+              <button
+                v-for="(item, idx) in items"
+                :key="'rm-' + item.id"
+                class="rm-btn"
+                :data-idx="idx"
+                @click="$emit('remove', containerId, idx)"
+              >rm</button>
             </div>
           `
         }
@@ -167,5 +177,173 @@ describe('WorkflowFormDesigner 复制查重与字段标识空白校验 (WF-35 / 
         { label: '乙', value: ' A ' }
       ])
     ).toContain('首尾空格')
+
+    // WF-39 延伸：统一 Unicode 小写比较口径，I/ı 与 σ/ς 允许共存，Σ/σ 与 A/a 拒绝
+    expect(
+      validateStaticOptionValues([
+        { label: '拉丁I', value: 'I' },
+        { label: '无点i', value: '\u0131' }
+      ])
+    ).toBeNull()
+    expect(
+      validateStaticOptionValues([
+        { label: '普通sigma', value: '\u03c3' },
+        { label: '词尾sigma', value: '\u03c2' }
+      ])
+    ).toBeNull()
+    expect(
+      validateStaticOptionValues([
+        { label: '大写Sigma', value: '\u03a3' },
+        { label: '小写sigma', value: '\u03c3' }
+      ])
+    ).toContain('大小写')
+  })
+
+  it('WF-43: 栅格缩列（双列转单列再切回、三列转两列、含嵌套分组及删列）按序迁移子项且持久化重开完整保留', async () => {
+    const i18n = createI18n({
+      legacy: false,
+      locale: 'zh-CN',
+      messages: { 'zh-CN': zhCN }
+    })
+
+    // 1. 双列第二列放数字控件 -> 切单列 -> 再切回双列，子控件及规则不得丢失
+    const gridTwoCols: FormGridItem = {
+      id: 'grid_1',
+      widget: 'GRID',
+      gutter: 16,
+      cols: [
+        { id: 'col_1', span: 12, children: [] },
+        {
+          id: 'col_2',
+          span: 12,
+          children: [
+            {
+              id: 'num_1',
+              widget: 'NUMBER',
+              field: 'amount',
+              label: '申请金额',
+              rules: { required: true, min: 1 }
+            }
+          ]
+        }
+      ]
+    }
+    const schema1: FormSchemaV2 = { ...createEmptyFormSchema(), items: [gridTwoCols] }
+    const inspector1 = mount(FormDesignerInspector, {
+      props: { schema: schema1, selectedItem: gridTwoCols, activeTab: 'item' },
+      global: { plugins: [i18n, ElementPlus] }
+    })
+
+    const singlePresetBtn = inspector1.findAll('.preset-btns button').find((b) => b.text().includes('单列'))
+    const twoPresetBtn = inspector1.findAll('.preset-btns button').find((b) => b.text().includes('两列均分'))
+    expect(singlePresetBtn).toBeDefined()
+    expect(twoPresetBtn).toBeDefined()
+
+    await singlePresetBtn!.trigger('click')
+    expect(gridTwoCols.cols.length).toBe(1)
+    expect(gridTwoCols.cols[0].children.map((c) => c.id)).toEqual(['num_1'])
+
+    await twoPresetBtn!.trigger('click')
+    expect(gridTwoCols.cols.length).toBe(2)
+    const fieldsAfterRoundTrip = flattenFormFields(schema1)
+    expect(fieldsAfterRoundTrip.length).toBe(1)
+    expect(fieldsAfterRoundTrip[0].id).toBe('num_1')
+    expect(fieldsAfterRoundTrip[0].field).toBe('amount')
+    expect(fieldsAfterRoundTrip[0].rules).toEqual({ required: true, min: 1 })
+
+    // 2. 三列转两列，第三列包含普通字段与嵌套分组 -> 按序迁入第二列末尾，保存重开（parseFormSchema）完全保留
+    const gridThreeCols: FormGridItem = {
+      id: 'grid_3',
+      widget: 'GRID',
+      gutter: 16,
+      cols: [
+        {
+          id: 'c1',
+          span: 8,
+          children: [{ id: 'f_a', widget: 'INPUT', field: 'fieldA', label: '字段A' }]
+        },
+        {
+          id: 'c2',
+          span: 8,
+          children: [{ id: 'f_b', widget: 'INPUT', field: 'fieldB', label: '字段B' }]
+        },
+        {
+          id: 'c3',
+          span: 8,
+          children: [
+            { id: 'f_c', widget: 'NUMBER', field: 'fieldC', label: '字段C', rules: { max: 999 } },
+            {
+              id: 'sec_nested',
+              widget: 'SECTION',
+              label: '嵌套分组',
+              children: [{ id: 'f_d', widget: 'INPUT', field: 'fieldD', label: '嵌套字段D' }]
+            }
+          ]
+        }
+      ]
+    }
+    const schema3: FormSchemaV2 = { ...createEmptyFormSchema(), items: [gridThreeCols] }
+    const inspector3 = mount(FormDesignerInspector, {
+      props: { schema: schema3, selectedItem: gridThreeCols, activeTab: 'item' },
+      global: { plugins: [i18n, ElementPlus] }
+    })
+    const toTwoBtn = inspector3.findAll('.preset-btns button').find((b) => b.text().includes('两列均分'))
+    await toTwoBtn!.trigger('click')
+
+    expect(gridThreeCols.cols.length).toBe(2)
+    expect(gridThreeCols.cols[0].children.map((c) => c.id)).toEqual(['f_a'])
+    expect(gridThreeCols.cols[1].children.map((c) => c.id)).toEqual(['f_b', 'f_c', 'sec_nested'])
+
+    // 模拟保存草稿后重新打开
+    const reopened = parseFormSchema(JSON.stringify(schema3))
+    expect(flattenFormFields(reopened).map((f) => f.field)).toEqual(['fieldA', 'fieldB', 'fieldC', 'fieldD'])
+
+    // 3. 手动点击删除第二列按钮 -> 第二列子项迁入第一列末尾
+    const deleteColBtns = inspector3.findAll('.col-editor-row button')
+    await deleteColBtns[1].trigger('click')
+    expect(gridThreeCols.cols.length).toBe(1)
+    expect(gridThreeCols.cols[0].children.map((c) => c.id)).toEqual(['f_a', 'f_b', 'f_c', 'sec_nested'])
+  })
+
+  it('WF-42: 字段被条件引用时在属性面板列出受影响条件，删除前确认并支持取消', async () => {
+    const i18n = createI18n({
+      legacy: false,
+      locale: 'zh-CN',
+      messages: { 'zh-CN': zhCN }
+    })
+    const amountField: FormFieldItem = { id: 'f_amt', widget: 'NUMBER', field: 'amount', label: '金额' }
+    const schema: FormSchemaV2 = { ...createEmptyFormSchema(), items: [amountField] }
+    const refs: ConditionFieldReference[] = [
+      {
+        nodeId: 'cond_1',
+        nodeName: '金额分支',
+        branchId: 'b1',
+        branchLabel: '大额审批',
+        expression: 'start.amount',
+        fieldKey: 'amount',
+        firstSegment: 'amount',
+        namespace: 'start'
+      }
+    ]
+
+    const inspector = mount(FormDesignerInspector, {
+      props: { schema, selectedItem: amountField, activeTab: 'item', conditionReferences: refs },
+      global: { plugins: [i18n, ElementPlus] }
+    })
+    expect(inspector.find('.wf-fd-cond-ref-tip').text()).toContain('金额分支/大额审批 (start.amount)')
+
+    // 删除被引用字段：用户取消时保留，确认后才移除
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
+    confirmSpy.mockRejectedValueOnce('cancel').mockResolvedValueOnce('confirm' as never)
+
+    const designer = mountFormDesigner(schema, refs)
+    await designer.find('.rm-btn[data-idx="0"]').trigger('click')
+    await flushPromises()
+    expect(schema.items.length).toBe(1)
+
+    await designer.find('.rm-btn[data-idx="0"]').trigger('click')
+    await flushPromises()
+    expect(schema.items.length).toBe(0)
+    confirmSpy.mockRestore()
   })
 })

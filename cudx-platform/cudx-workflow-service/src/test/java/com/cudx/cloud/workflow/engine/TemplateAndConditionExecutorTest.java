@@ -42,9 +42,39 @@ class TemplateAndConditionExecutorTest {
     void conditionExecutor_evaluatesOperatorsDefaultBranchAndNoMatchError() {
         assertEquals(WorkflowNodeType.CONDITION, executor.supportedType());
 
-        // 空分支配置直接透传继续
-        NodeExecutionResult emptyRes = executor.execute(context(Map.of(), Map.of()));
-        assertEquals("", emptyRes.output().get("matchedBranch"));
+        // WF-41 延伸：空分支配置或空白分支 ID 必须拒绝执行，绝不透传返回空句柄导致选中全部出边
+        assertThrows(IllegalStateException.class, () -> executor.execute(context(Map.of(), Map.of())));
+        assertThrows(IllegalStateException.class, () -> executor.execute(context(Map.of("branches", List.of()), Map.of())));
+        assertThrows(IllegalStateException.class, () -> executor.execute(context(Map.of(
+                "branches", List.of(
+                        Map.of("id", "   ", "label", "空白ID", "expression", "start.code", "operator", "EQ", "value", "A"),
+                        Map.of("id", "b_default", "label", "默认", "isDefault", true)
+                )
+        ), Map.of("start", Map.of("code", "A")))));
+
+        // WF-44：未知运算符（如 GTEQ）必须拒绝执行，绝不当成相等比较；历史符号别名与未填写默认 EQ 正常保留
+        assertThrows(IllegalStateException.class, () -> executor.execute(context(Map.of(
+                "branches", List.of(
+                        Map.of("id", "b_bad", "label", "错误运算符", "expression", "start.amount", "operator", "GTEQ", "value", "15000"),
+                        Map.of("id", "b_default", "label", "默认", "isDefault", true)
+                )
+        ), Map.of("start", Map.of("amount", 15000)))));
+
+        List<Map<String, Object>> aliasBranches = List.of(
+                Map.of("id", "b_gte", "label", "大额别名", "expression", "start.amount", "operator", ">=", "value", "10000"),
+                Map.of("id", "b_eq_alias", "label", "相等别名", "expression", "start.code", "operator", "==", "value", "OK"),
+                Map.of("id", "b_eq_blank", "label", "默认相等", "expression", "start.flag", "operator", "", "value", "Y"),
+                Map.of("id", "b_ne_alias", "label", "不等别名", "expression", "start.level", "operator", "!=", "value", "LOW"),
+                Map.of("id", "b_default", "label", "默认", "isDefault", true)
+        );
+        assertEquals("b_gte", executor.execute(
+                context(Map.of("branches", aliasBranches), Map.of("start", Map.of("amount", 15000)))).branchHandle());
+        assertEquals("b_eq_alias", executor.execute(
+                context(Map.of("branches", aliasBranches), Map.of("start", Map.of("amount", 500, "code", "OK")))).branchHandle());
+        assertEquals("b_eq_blank", executor.execute(
+                context(Map.of("branches", aliasBranches), Map.of("start", Map.of("amount", 500, "code", "NO", "flag", "Y")))).branchHandle());
+        assertEquals("b_ne_alias", executor.execute(
+                context(Map.of("branches", aliasBranches), Map.of("start", Map.of("amount", 500, "code", "NO", "flag", "N", "level", "HIGH")))).branchHandle());
 
         // 命中数值 GT 分支
         List<Map<String, Object>> branches = List.of(

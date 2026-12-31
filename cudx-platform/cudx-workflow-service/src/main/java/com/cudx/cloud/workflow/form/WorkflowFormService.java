@@ -3,6 +3,7 @@ package com.cudx.cloud.workflow.form;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.engine.WorkflowTextNormalizer;
 import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
@@ -38,6 +39,8 @@ public class WorkflowFormService {
     private static final String CONFIG_KEY_FIELD_PERMISSIONS = "fieldPermissions";
     /** {@code start} 命名空间被系统元数据占用的保留字段标识（不区分大小写） */
     private static final Set<String> RESERVED_START_FIELD_KEYS = Set.of("starterid", "startername", "title");
+    /** {@code start} 命名空间在运行时由系统写入的标准元数据键名（条件表达式引用这些系统字段时放行） */
+    private static final Set<String> SYSTEM_START_VARIABLE_KEYS = Set.of("starterId", "starterName", "title");
     /** 合法表单字段标识正则：禁止点号等路径分隔符与空白，避免破坏表达式路径解析 */
     private static final Pattern VALID_FIELD_KEY_PATTERN = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_-]*$");
 
@@ -521,7 +524,7 @@ public class WorkflowFormService {
                         rawVal
                 );
             }
-            String normalized = rawVal.toLowerCase(Locale.ROOT);
+            String normalized = WorkflowTextNormalizer.normalizeCaseInsensitive(rawVal);
             if (!seenNormalized.add(normalized)) {
                 // 表单字段【{0}】存在重复或仅大小写不同的选项值【{1}】，请确保选项值唯一后再发布
                 throw BusinessException.of(
@@ -531,6 +534,103 @@ public class WorkflowFormService {
                 );
             }
         }
+    }
+
+    /**
+     * 发布前联查条件分支引用的表单字段：仅对可明确解析的 {@code start.<field>} 与 {@code form.<field>} 引用
+     * 核对字段是否存在，保留无表单纯编排流程、系统元数据字段（{@code start.starterId}/{@code start.starterName}/{@code start.title}）、
+     * 动态节点输出路径（如 {@code ai_1.riskLevel}/{@code http_1.data}）以及历史兼容路径（{@code {{...}}}、带点旧字段与子属性路径）。
+     *
+     * @param graph          待发布的流程 DAG 图
+     * @param formSchemaJson 待发布的表单 Schema JSON
+     */
+    public void validateConditionFieldReferencesForPublish(WorkflowGraph graph, String formSchemaJson) {
+        if (graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
+            return;
+        }
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        // 未配置表单（null / 空白 / 旧版空数组 "[]"）时发起阶段会透传全部外部参数，跳过表单字段存在性联查
+        if (fields.isEmpty() && !isExplicitEmptyV2Schema(formSchemaJson)) {
+            return;
+        }
+        Set<String> definedFieldKeys = new LinkedHashSet<>();
+        for (FormFieldDef def : fields) {
+            if (def.field() != null && !def.field().isBlank()) {
+                definedFieldKeys.add(def.field());
+            }
+        }
+
+        for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+            if (node == null || !WorkflowNodeType.CONDITION.name().equalsIgnoreCase(node.type())) {
+                continue;
+            }
+            Object rawBranches = node.safeConfig().get("branches");
+            if (!(rawBranches instanceof List<?> branches) || branches.isEmpty()) {
+                continue;
+            }
+            String nodeDisplay = (node.label() != null && !node.label().isBlank()) ? node.label() : node.id();
+            for (Object item : branches) {
+                if (!(item instanceof Map<?, ?> branchMap) || Boolean.TRUE.equals(branchMap.get("isDefault"))) {
+                    continue;
+                }
+                Object rawExpr = branchMap.get("expression");
+                String expr = rawExpr != null ? String.valueOf(rawExpr).trim() : "";
+                if (expr.isEmpty()) {
+                    continue;
+                }
+                String missingField = resolveMissingFormFieldReference(expr, definedFieldKeys);
+                if (missingField != null) {
+                    Object rawLabel = branchMap.get("label");
+                    Object rawId = branchMap.get("id");
+                    String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
+                            ? String.valueOf(rawLabel).trim()
+                            : (rawId != null ? String.valueOf(rawId).trim() : "");
+                    // 条件分支节点【{0}】的分支【{1}】引用了不存在的表单字段【{2}】，请同步修改条件表达式或表单字段后再发布
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_FORM_FIELD_MISSING,
+                            nodeDisplay,
+                            branchLabel,
+                            missingField
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * 解析条件表达式是否引用了不存在的表单字段；若为系统字段、动态节点路径、纯根变量或已定义字段（含子属性与历史带点字段），返回 {@code null}。
+     *
+     * @param rawExpression    原始条件表达式
+     * @param definedFieldKeys 当前表单已定义的字段标识集合
+     * @return 不存在的表单字段路径名，合法或非表单引用时返回 {@code null}
+     */
+    private String resolveMissingFormFieldReference(String rawExpression, Set<String> definedFieldKeys) {
+        String cleanPath = rawExpression.trim();
+        if (cleanPath.startsWith("{{") && cleanPath.endsWith("}}")) {
+            cleanPath = cleanPath.substring(2, cleanPath.length() - 2).trim();
+        }
+        int dotIdx = cleanPath.indexOf('.');
+        if (dotIdx <= 0) {
+            return null;
+        }
+        String namespace = cleanPath.substring(0, dotIdx);
+        if (!"start".equals(namespace) && !"form".equals(namespace)) {
+            return null;
+        }
+        String remainder = cleanPath.substring(dotIdx + 1).trim();
+        if (remainder.isEmpty()) {
+            return cleanPath;
+        }
+        int nextDot = remainder.indexOf('.');
+        String firstSegment = nextDot >= 0 ? remainder.substring(0, nextDot) : remainder;
+        if ("start".equals(namespace) && SYSTEM_START_VARIABLE_KEYS.contains(firstSegment)) {
+            return null;
+        }
+        // 兼容普通字段、历史带点字段（如 cost.total）及已有字段的嵌套子属性动态访问（如 approver.id）
+        if (definedFieldKeys.contains(remainder) || definedFieldKeys.contains(firstSegment)) {
+            return null;
+        }
+        return remainder;
     }
 
     /**

@@ -857,6 +857,14 @@ export function generateUniqueFieldKey(baseField: string, usedFields: Set<string
 const STATIC_OPTION_WIDGETS = new Set<FormWidgetType>(['SELECT', 'RADIO', 'CHECKBOX'])
 
 /**
+ * 统一选项值大小写无关归一化口径（去除首尾空白并按 Unicode 小写归一化），
+ * 与后端 WorkflowTextNormalizer.normalizeCaseInsensitive 保持完全一致。
+ */
+export function normalizeCaseInsensitiveOptionValue(raw?: string | null): string {
+  return (raw ?? '').trim().toLowerCase()
+}
+
+/**
  * 为静态选项控件生成不与已有选项（按忽略大小写与去空白后的等价类）冲突的新选项值。
  */
 export function generateUniqueOptionValue(
@@ -864,7 +872,7 @@ export function generateUniqueOptionValue(
 ): { value: string; index: number } {
   const used = new Set(
     (options || [])
-      .map((opt) => (opt?.value ?? '').trim().toLowerCase())
+      .map((opt) => normalizeCaseInsensitiveOptionValue(opt?.value))
       .filter((v) => v.length > 0)
   )
   let index = (options?.length ?? 0) + 1
@@ -895,11 +903,208 @@ export function validateStaticOptionValues(
     if (rawVal !== rawVal.trim()) {
       return `${prefix}的选项值「${rawVal}」不能包含首尾空格`
     }
-    const normalized = rawVal.toLowerCase()
+    const normalized = normalizeCaseInsensitiveOptionValue(rawVal)
     if (seenNormalized.has(normalized)) {
       return `${prefix}存在重复或仅大小写不同的选项值「${rawVal}」，请确保选项值唯一`
     }
     seenNormalized.add(normalized)
+  }
+  return null
+}
+
+/**
+ * 按目标列宽数组调整栅格列配置：缩减列数时将被移除列中的子控件按原顺序依次迁入最后一列，
+ * 完整保留控件 ID、字段标识、校验规则以及嵌套分组/栅格结构，避免切列丢字段。
+ */
+export function resizeGridColumns(existingCols: FormGridCol[], spans: number[]): FormGridCol[] {
+  const safeCols = Array.isArray(existingCols) ? existingCols : []
+  const nextCols: FormGridCol[] = spans.map((span, idx) => ({
+    id: safeCols[idx]?.id || nextFormUid('col'),
+    span,
+    children: safeCols[idx]?.children ? [...safeCols[idx].children] : []
+  }))
+  if (safeCols.length > spans.length && nextCols.length > 0) {
+    const lastCol = nextCols[nextCols.length - 1]
+    for (let i = spans.length; i < safeCols.length; i += 1) {
+      const overflowChildren = safeCols[i]?.children || []
+      if (overflowChildren.length > 0) {
+        lastCol.children.push(...overflowChildren)
+      }
+    }
+  }
+  return nextCols
+}
+
+/**
+ * 移除栅格中的指定列（至少保留 1 列）：将被移除列内的子控件按原顺序迁入相邻留存列。
+ */
+export function removeGridColumn(existingCols: FormGridCol[], index: number): FormGridCol[] {
+  const safeCols = Array.isArray(existingCols) ? existingCols : []
+  if (safeCols.length <= 1 || index < 0 || index >= safeCols.length) {
+    return safeCols
+  }
+  const nextCols = safeCols.map((col) => ({
+    ...col,
+    children: [...(col.children || [])]
+  }))
+  const [removed] = nextCols.splice(index, 1)
+  const overflowChildren = removed?.children || []
+  if (overflowChildren.length > 0 && nextCols.length > 0) {
+    const targetIdx = Math.min(index, nextCols.length - 1)
+    nextCols[targetIdx].children.push(...overflowChildren)
+  }
+  return nextCols
+}
+
+/** 条件分支节点支持的标准运算符及历史符号别名集合（与后端 ConditionOperator 保持一致） */
+export const SUPPORTED_CONDITION_OPERATORS = new Set([
+  'EQ',
+  'NE',
+  'GT',
+  'GTE',
+  'LT',
+  'LTE',
+  'CONTAINS',
+  'EMPTY',
+  'NOT_EMPTY',
+  '==',
+  '!=',
+  '>',
+  '>=',
+  '<',
+  '<='
+])
+
+/**
+ * 判断条件分支运算符是否为受支持的运算符或历史别名（未填写/空白默认视为 EQ）。
+ */
+export function isSupportedConditionOperator(rawOperator?: string | null): boolean {
+  const trimmed = (rawOperator ?? '').trim()
+  if (!trimmed) return true
+  return SUPPORTED_CONDITION_OPERATORS.has(trimmed.toUpperCase())
+}
+
+/** 条件分支对表单字段的引用描述 */
+export interface ConditionFieldReference {
+  nodeId: string
+  nodeName: string
+  branchId: string
+  branchLabel: string
+  expression: string
+  fieldKey: string
+  firstSegment: string
+  namespace: 'start' | 'form'
+}
+
+/** start 命名空间由引擎写入的系统元数据键名（条件表达式引用时放行） */
+const SYSTEM_START_VARIABLE_KEYS = new Set(['starterId', 'starterName', 'title'])
+
+/**
+ * 从条件表达式中解析明确指向表单命名空间（start.* / form.*）的字段引用；
+ * 保留系统元数据字段、动态节点输出路径（如 ai_1.riskLevel）及非命名空间根变量。
+ */
+export function extractConditionReferencedFormField(
+  rawExpression?: string | null
+): { namespace: 'start' | 'form'; fieldKey: string; firstSegment: string } | null {
+  let cleanPath = (rawExpression ?? '').trim()
+  if (!cleanPath) return null
+  if (cleanPath.startsWith('{{') && cleanPath.endsWith('}}')) {
+    cleanPath = cleanPath.slice(2, -2).trim()
+  }
+  const dotIdx = cleanPath.indexOf('.')
+  if (dotIdx <= 0) return null
+  const namespace = cleanPath.slice(0, dotIdx)
+  if (namespace !== 'start' && namespace !== 'form') {
+    return null
+  }
+  const remainder = cleanPath.slice(dotIdx + 1).trim()
+  if (!remainder) {
+    return { namespace, fieldKey: cleanPath, firstSegment: cleanPath }
+  }
+  const nextDot = remainder.indexOf('.')
+  const firstSegment = nextDot >= 0 ? remainder.slice(0, nextDot) : remainder
+  if (namespace === 'start' && SYSTEM_START_VARIABLE_KEYS.has(firstSegment)) {
+    return null
+  }
+  return { namespace, fieldKey: remainder, firstSegment }
+}
+
+export interface ConditionNodeLike {
+  id: string
+  data?: {
+    nodeType?: string
+    label?: string
+    config?: Record<string, any>
+  }
+}
+
+/**
+ * 收集流程画布中所有条件节点非默认分支对表单字段的明确引用清单。
+ */
+export function collectConditionFieldReferences(nodes: ConditionNodeLike[]): ConditionFieldReference[] {
+  const refs: ConditionFieldReference[] = []
+  for (const node of nodes || []) {
+    if (node?.data?.nodeType !== 'CONDITION') continue
+    const branches = Array.isArray(node.data?.config?.branches) ? node.data.config.branches : []
+    const nodeName = (node.data.label || '').trim() || node.id
+    for (const branch of branches) {
+      if (!branch || branch.isDefault) continue
+      const expr = typeof branch.expression === 'string' ? branch.expression.trim() : ''
+      if (!expr) continue
+      const parsed = extractConditionReferencedFormField(expr)
+      if (!parsed) continue
+      const branchId = typeof branch.id === 'string' ? branch.id.trim() : ''
+      const branchLabel =
+        typeof branch.label === 'string' && branch.label.trim() ? branch.label.trim() : branchId
+      refs.push({
+        nodeId: node.id,
+        nodeName,
+        branchId,
+        branchLabel,
+        expression: expr,
+        fieldKey: parsed.fieldKey,
+        firstSegment: parsed.firstSegment,
+        namespace: parsed.namespace
+      })
+    }
+  }
+  return refs
+}
+
+/**
+ * 按指定字段标识集合筛选受影响的条件分支引用列表。
+ */
+export function findConditionReferencesForFields(
+  references: ConditionFieldReference[],
+  fieldKeys: Iterable<string>
+): ConditionFieldReference[] {
+  const targetKeys = new Set(Array.from(fieldKeys).filter((k) => Boolean(k)))
+  if (targetKeys.size === 0 || !references || references.length === 0) {
+    return []
+  }
+  return references.filter(
+    (ref) => targetKeys.has(ref.fieldKey) || targetKeys.has(ref.firstSegment)
+  )
+}
+
+/**
+ * 发布前联查条件分支引用的表单字段是否在当前表单 Schema 中存在；
+ * 全部合法返回 null，否则返回首个失效引用。
+ */
+export function validateConditionFormFieldReferences(
+  nodes: ConditionNodeLike[],
+  schema: FormSchemaV2
+): ConditionFieldReference | null {
+  const definedKeys = new Set(
+    flattenFormFields(schema)
+      .map((f) => f.field)
+      .filter((k): k is string => Boolean(k))
+  )
+  const references = collectConditionFieldReferences(nodes)
+  for (const ref of references) {
+    if (!definedKeys.has(ref.fieldKey) && !definedKeys.has(ref.firstSegment)) {
+      return ref
+    }
   }
   return null
 }
