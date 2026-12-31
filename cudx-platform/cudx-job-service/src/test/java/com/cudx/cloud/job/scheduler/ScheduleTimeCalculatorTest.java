@@ -74,4 +74,20 @@ class ScheduleTimeCalculatorTest {
         List<OffsetDateTime> oncePast = calculator.previewNextTimes("ONCE", "2020-01-01 00:00:00", 5);
         assertTrue(oncePast.isEmpty());
     }
+
+    @Test
+    void rejectsImpossibleLocalDate() {
+        assertThrows(BusinessException.class, () -> calculator.validate("ONCE", "2030-02-30 12:00:00"));
+    }
+
+    @Test
+    void rejectsOverflowingIntervalBeforeScheduling() {
+        assertThrows(BusinessException.class, () -> calculator.validate("FIX_RATE", Long.toString(Long.MAX_VALUE)));
+    }
+
+    @Test
+    void preservesLongIntervalsWithinDatabaseRange() {
+        OffsetDateTime base = OffsetDateTime.parse("2030-01-01T00:00:00Z");
+        assertEquals(base.plusSeconds(2147483648L), calculator.computeNext("FIX_RATE", "2147483648", base));
+    }
 }

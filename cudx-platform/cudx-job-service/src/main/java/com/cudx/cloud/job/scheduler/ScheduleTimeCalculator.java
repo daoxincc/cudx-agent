@@ -7,11 +7,15 @@ import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,8 +26,12 @@ import java.util.Locale;
 @Component
 public class ScheduleTimeCalculator {
 
+    /** 数据库时间戳可存储的最大公历年份。 */
+    private static final int MAX_TIMESTAMP_YEAR = 294276;
+
     private static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
-    private static final DateTimeFormatter LOCAL_DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter LOCAL_DT_FMT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     /**
      * 校验调度类型与表达式合法性。
@@ -46,18 +54,7 @@ public class ScheduleTimeCalculator {
                     throw BusinessException.of(JobErrorCode.CRON_EXPRESSION_INVALID, ex.getMessage());
                 }
             }
-            case FIX_RATE -> {
-                try {
-                    long sec = Long.parseLong(scheduleConf.trim());
-                    if (sec < 1) {
-                        // 固定频率间隔必须大于等于 1 秒
-                        throw BusinessException.of(JobErrorCode.FIX_RATE_MIN_INTERVAL);
-                    }
-                } catch (NumberFormatException ex) {
-                    // 固定频率间隔必须为正整数（秒）
-                    throw BusinessException.of(JobErrorCode.FIX_RATE_INVALID_INTEGER);
-                }
-            }
+            case FIX_RATE -> nextFixedTime(scheduleConf, OffsetDateTime.now(SHANGHAI_ZONE));
             case ONCE -> parseOnceTime(scheduleConf.trim());
         }
     }
@@ -79,10 +76,7 @@ public class ScheduleTimeCalculator {
                 ZonedDateTime next = expr.next(from.atZoneSameInstant(SHANGHAI_ZONE));
                 yield next != null ? next.toOffsetDateTime() : null;
             }
-            case FIX_RATE -> {
-                long seconds = Long.parseLong(scheduleConf.trim());
-                yield from.plusSeconds(Math.max(1L, seconds));
-            }
+            case FIX_RATE -> nextFixedTime(scheduleConf, from);
             case ONCE -> {
                 OffsetDateTime target = parseOnceTime(scheduleConf.trim());
                 yield target.isAfter(from) ? target : null;
@@ -140,15 +134,39 @@ public class ScheduleTimeCalculator {
      */
     private OffsetDateTime parseOnceTime(String raw) {
         try {
-            return OffsetDateTime.parse(raw);
-        } catch (Exception ignored) {
-            try {
-                LocalDateTime ldt = LocalDateTime.parse(raw, LOCAL_DT_FMT);
-                return ldt.atZone(SHANGHAI_ZONE).toOffsetDateTime();
-            } catch (Exception ex) {
-                // 一次性调度时间格式无效，请使用 yyyy-MM-dd HH:mm:ss 或 ISO-8601 格式
-                throw BusinessException.of(JobErrorCode.ONCE_TIME_INVALID);
+            if (raw.contains(" ")) {
+                return LocalDateTime.parse(raw, LOCAL_DT_FMT).atZone(SHANGHAI_ZONE).toOffsetDateTime();
             }
+            return OffsetDateTime.parse(raw);
+        } catch (DateTimeParseException ex) {
+            // 一次性任务时间格式无效
+            throw BusinessException.of(JobErrorCode.ONCE_TIME_INVALID);
+        }
+    }
+
+    /**
+     * 使用长整型解析间隔，在校验及实际计算时统一检查时间戳范围。
+     *
+     * @param raw 秒数配置
+     * @param from 调度基准
+     * @return 下一次触发时间
+     */
+    private OffsetDateTime nextFixedTime(String raw, OffsetDateTime from) {
+        try {
+            long seconds = Long.parseLong(raw.trim());
+            if (seconds < 1) {
+                // 固定频率间隔必须大于等于 1 秒
+                throw BusinessException.of(JobErrorCode.FIX_RATE_MIN_INTERVAL);
+            }
+            OffsetDateTime next = from.plusSeconds(seconds);
+            if (next.withOffsetSameInstant(ZoneOffset.UTC).getYear() > MAX_TIMESTAMP_YEAR) {
+                // 固定频率间隔超出可用范围
+                throw BusinessException.of(JobErrorCode.FIX_RATE_INVALID_INTEGER);
+            }
+            return next;
+        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
+            // 固定频率间隔必须为有效正整数（秒）
+            throw BusinessException.of(JobErrorCode.FIX_RATE_INVALID_INTEGER);
         }
     }
 }
