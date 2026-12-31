@@ -185,7 +185,7 @@ class WorkflowTaskActionSupportTest {
         t3.setNodeExecutionId(t1.getNodeExecutionId());
 
         WfInstanceEntity instance = buildWaitingInstance(t1.getInstanceId());
-        WorkflowGraph graph = simpleApprovalGraph(Map.of("passRatio", 60));
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("passRatio", "60.0"));
         stubApprovalEnvironment(t1, instance, graph, List.of(t1, t2, t3));
 
         // 1/3 = 33% < 60%，不应推进

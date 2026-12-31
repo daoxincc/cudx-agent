@@ -1,13 +1,18 @@
 package com.cudx.cloud.workflow.engine;
 
+import com.cudx.cloud.api.workflow.enums.ApprovalMode;
+import com.cudx.cloud.api.workflow.enums.RejectStrategy;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.engine.model.ApprovalNumericConfig;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.enums.ConditionOperator;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.enums.ParallelJoinStrategy;
+import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 
+import java.util.Arrays;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -39,6 +44,14 @@ public final class WorkflowGraphValidator {
             // 流程画布至少需要包含一个节点
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_EMPTY_NODES);
         }
+        if (graph.nodes().stream().anyMatch(node -> node == null)) {
+            // 画布存在空节点
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_INVALID_NODE, "-");
+        }
+        if (graph.edges() != null && graph.edges().stream().anyMatch(edge -> edge == null)) {
+            // 画布存在空连线
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_INVALID_EDGE, "-");
+        }
         if (graph.findStartNode() == null) {
             // 流程画布必须包含一个开始节点（START）
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_START_NODE_REQUIRED);
@@ -56,11 +69,18 @@ public final class WorkflowGraphValidator {
 
         Set<String> validNodeIds = new LinkedHashSet<>();
         for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
-            if (node != null && node.id() != null && !node.id().isBlank()) {
-                if (!validNodeIds.add(node.id())) {
-                    // 流程画布存在重复的节点标识【{0}】，请修正后再发布
-                    throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DUPLICATE_NODE_ID, node.id());
-                }
+            if (node.id() == null || node.id().isBlank()
+                    || Arrays.stream(WorkflowNodeType.values()).noneMatch(type -> type.name().equalsIgnoreCase(node.type()))) {
+                // 画布存在空标识或不支持的节点类型
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_INVALID_NODE, node.id());
+            }
+            if (!validNodeIds.add(node.id())) {
+                // 流程画布存在重复的节点标识【{0}】，请修正后再发布
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DUPLICATE_NODE_ID, node.id());
+            }
+            if (node != startNode && WorkflowNodeType.START.name().equalsIgnoreCase(node.type())) {
+                // 流程画布只能包含一个开始节点
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_MULTIPLE_STARTS);
             }
         }
 
@@ -106,6 +126,18 @@ public final class WorkflowGraphValidator {
             } else if (outgoing.isEmpty()) {
                 // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
                 throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
+            }
+            if (WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(node.type())) {
+                validateStrategy(node, "approvalMode", ApprovalMode.values());
+                validateStrategy(node, "timeoutAction", TaskTimeoutAction.values());
+                validateStrategy(node, "rejectStrategy", RejectStrategy.values());
+                validateApprovalNumbers(node.safeConfig(), nodeDisplay);
+            }
+            if (WorkflowNodeType.PARALLEL.name().equalsIgnoreCase(node.type())) {
+                validateStrategy(node, "mode", ParallelGatewayMode.values());
+                if (isParallelJoinNode(node)) {
+                    validateStrategy(node, "joinStrategy", ParallelJoinStrategy.values());
+                }
             }
             if (isAllJoinNode(node)) {
                 validateAllJoinReachability(graph, node, reachable, nodeDisplay);
@@ -210,6 +242,12 @@ public final class WorkflowGraphValidator {
                     nodeDisplay
             );
         }
+        for (WorkflowGraph.WorkflowEdge edge : graph.findOutgoingEdges(node.id(), null)) {
+            if (!seenBranchIds.contains(edge.sourceHandle())) {
+                // 条件节点存在指向已删除分支的连线
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_INVALID_EDGE, nodeDisplay);
+            }
+        }
         // 第二轮：校验非默认分支的变量路径、运算符与比较值参数契约
         for (Object item : branches) {
             if (!(item instanceof Map<?, ?> branchMap) || Boolean.TRUE.equals(branchMap.get("isDefault"))) {
@@ -222,6 +260,46 @@ public final class WorkflowGraphValidator {
                     ? String.valueOf(rawLabel).trim()
                     : branchId;
             validateConditionBranchParameters(branchMap, nodeDisplay, branchLabel);
+        }
+    }
+
+    /**
+     * 未填写策略可沿用默认值，显式传入的未知策略不能在运行时被替换。
+     *
+     * @param node 当前节点
+     * @param key 配置键
+     * @param options 允许的策略
+     */
+    private static void validateStrategy(WorkflowGraph.WorkflowNode node, String key, Enum<?>[] options) {
+        Object raw = node.safeConfig().get(key);
+        String value = raw == null ? "" : raw.toString().trim();
+        if (!value.isEmpty() && Arrays.stream(options).noneMatch(option -> option.name().equalsIgnoreCase(value))) {
+            // 节点配置了不支持的策略，请检查审批或并行设置
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_INVALID_STRATEGY, node.id(), value);
+        }
+    }
+
+    /**
+     * 校验审批数值，避免执行时因解析失败丢失截止时间或改变会签门槛。
+     *
+     * @param config 审批配置
+     * @param nodeDisplay 节点名称
+     */
+    private static void validateApprovalNumbers(Map<String, Object> config, String nodeDisplay) {
+        for (String key : List.of("timeoutHours", "remindHours")) {
+            Object raw = config.get(key);
+            if (raw != null && ApprovalNumericConfig.parseInteger(raw).orElse(-1) < 0) {
+                // 超时和提醒时长必须为非负整数小时
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_APPROVAL_HOURS, nodeDisplay);
+            }
+        }
+        Object ratio = config.get("passRatio");
+        if (ratio != null && ApprovalMode.ALL.name().equalsIgnoreCase(String.valueOf(config.get("approvalMode")).trim())) {
+            int percent = ApprovalNumericConfig.parseInteger(ratio).orElse(0);
+            if (percent < 1 || percent > ApprovalNumericConfig.FULL_PERCENT) {
+                // 会签通过比例必须是 1 至 100 的整数
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_APPROVAL_RATIO, nodeDisplay);
+            }
         }
     }
 
@@ -314,7 +392,7 @@ public final class WorkflowGraphValidator {
     }
 
     /**
-     * 校验全量汇聚节点（JOIN ALL）的多个入边源节点之间不存在来自同一条件节点的全局无公共出口配置。
+     * 校验条件节点的每个通向全量汇聚的出口均可覆盖所有受该条件制约的入边。
      *
      * @param graph        流程图模型
      * @param startNodeId  起始节点 ID
@@ -352,34 +430,25 @@ public final class WorkflowGraphValidator {
                 continue;
             }
 
-            Map<String, Set<String>> sourceToBranches = new LinkedHashMap<>();
-            for (String srcId : joinSources) {
-                if (bypassReachable.contains(srcId)) {
-                    continue;
-                }
-                Set<String> branches = new LinkedHashSet<>();
-                for (Map.Entry<String, Set<String>> entry : branchReachability.entrySet()) {
-                    if (entry.getValue().contains(srcId)) {
-                        branches.add(entry.getKey());
-                    }
-                }
-                if (!branches.isEmpty()) {
-                    sourceToBranches.put(srcId, branches);
+            // 逐个出口检查。某个出口能集齐全部入边，并不代表其余出口也能完成汇聚。
+            Set<String> directBranches = new LinkedHashSet<>();
+            for (WorkflowGraph.WorkflowEdge edge : graph.findIncomingEdges(joinNode.id())) {
+                if (condNode.id().equals(edge.source())) {
+                    directBranches.add(edge.sourceHandle());
                 }
             }
-            if (sourceToBranches.size() > 1) {
-                Set<String> commonBranches = null;
-                for (Set<String> branches : sourceToBranches.values()) {
-                    if (commonBranches == null) {
-                        commonBranches = new LinkedHashSet<>(branches);
-                    } else {
-                        commonBranches.retainAll(branches);
-                    }
-                    if (commonBranches.isEmpty()) {
-                        break;
-                    }
+            Set<String> dependentSources = new LinkedHashSet<>(joinSources);
+            dependentSources.removeAll(bypassReachable);
+            dependentSources.remove(condNode.id());
+            for (Map.Entry<String, Set<String>> branch : branchReachability.entrySet()) {
+                Set<String> reached = branch.getValue();
+                // 即使当前出口直接结束，独立并行路径仍可能抵达汇聚并等待本分支。
+                if (!reached.contains(joinNode.id()) && !bypassReachable.contains(joinNode.id())) {
+                    continue;
                 }
-                if (commonBranches == null || commonBranches.isEmpty()) {
+                // 条件节点直接连入汇聚时，必须命中相应连线的分支句柄。
+                if ((!directBranches.isEmpty() && !directBranches.contains(branch.getKey()))
+                        || !reached.containsAll(dependentSources)) {
                     String condDisplay = (condNode.label() != null && !condNode.label().isBlank())
                             ? condNode.label()
                             : condNode.id();

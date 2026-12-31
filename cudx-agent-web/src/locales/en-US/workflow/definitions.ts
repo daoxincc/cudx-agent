@@ -48,6 +48,7 @@ export default {
   publishedAndReady: 'Published as v{version}. You can now launch it from "Start Workflow".',
   startNodeCannotDelete: 'The Start node cannot be deleted',
   defaultBranchCannotDelete: 'The default branch cannot be deleted',
+  approvalNumbersInvalid: 'Approval node “{name}” requires non-negative whole hours and a whole pass percentage from 1 to 100.',
   rejectSpecificInvalid: 'Approval node "{name}" uses "Return to Specific Node". Please select a valid upstream node.',
   rejectSelectableInvalid: 'Approval node "{name}" includes non-upstream nodes in its allowed return range. Please verify.',
   conditionBranchesRequired: 'Condition node "{node}" must configure at least one condition branch and a default branch.',

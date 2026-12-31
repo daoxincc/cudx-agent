@@ -255,7 +255,7 @@ class WorkflowNodeExecutorsAndSpiTest {
         // 依次审批（SEQUENTIAL）：第1人 PENDING，第2人 WAITING_TURN
         WorkflowGraph.WorkflowNode appNode = new WorkflowGraph.WorkflowNode("a1", "APPROVAL", "部门审批", Map.of(), Map.of(
                 "approvalMode", "SEQUENTIAL",
-                "timeoutHours", 24
+                "timeoutHours", new BigDecimal("24.0")
         ));
         when(participantResolver.resolve(inst, appNode.safeConfig(), WorkflowParticipantResolver.TargetKeys.APPROVAL))
                 .thenReturn(List.of(

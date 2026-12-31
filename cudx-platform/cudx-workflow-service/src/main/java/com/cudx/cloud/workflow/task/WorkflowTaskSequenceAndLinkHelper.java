@@ -8,6 +8,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.engine.model.ApprovalNumericConfig;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
@@ -346,19 +347,9 @@ final class WorkflowTaskSequenceAndLinkHelper {
      */
     int resolvePassRatio(WorkflowGraph graph, String nodeId) {
         WorkflowGraph.WorkflowNode node = graph != null ? graph.findNode(nodeId) : null;
-        if (node == null || node.config() == null) {
-            return 100;
-        }
-        Object raw = node.config().get("passRatio");
-        if (raw == null) {
-            return 100;
-        }
-        try {
-            int val = Integer.parseInt(String.valueOf(raw).trim());
-            return Math.max(1, Math.min(val, 100));
-        } catch (NumberFormatException ex) {
-            return 100;
-        }
+        Object raw = node == null ? null : node.safeConfig().get("passRatio");
+        int value = ApprovalNumericConfig.parseInteger(raw).orElse(ApprovalNumericConfig.FULL_PERCENT);
+        return Math.clamp(value, 1, ApprovalNumericConfig.FULL_PERCENT);
     }
 
     /**
@@ -530,7 +521,7 @@ final class WorkflowTaskSequenceAndLinkHelper {
                     .filter(t -> WorkflowTaskStatus.APPROVED.name().equals(t.getStatus()))
                     .count();
             int totalCount = Math.max(1, validTasks.size());
-            if (approvedCount * 100 >= (long) totalCount * passRatio) {
+            if (approvedCount * ApprovalNumericConfig.FULL_PERCENT >= (long) totalCount * passRatio) {
                 cancelRemainingTasks(siblingTasks, task.getId(), now);
                 return true;
             }

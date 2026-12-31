@@ -18,6 +18,7 @@ import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
+import com.cudx.cloud.workflow.engine.model.ApprovalNumericConfig;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
@@ -379,14 +380,7 @@ public class ApprovalNodeExecutor implements NodeExecutor {
      * @return 正整数或 null
      */
     private Integer parsePositiveInt(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        try {
-            int val = Integer.parseInt(String.valueOf(raw).trim());
-            return val > 0 ? val : null;
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        int value = ApprovalNumericConfig.parseInteger(raw).orElse(0);
+        return value > 0 ? value : null;
     }
 }

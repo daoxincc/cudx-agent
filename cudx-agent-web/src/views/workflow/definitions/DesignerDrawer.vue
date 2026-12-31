@@ -750,6 +750,19 @@ async function handlePublish() {
       continue
     }
     if (effectiveData?.nodeType !== 'APPROVAL') continue
+    const { timeoutHours, remindHours, approvalMode, passRatio } = effectiveData.config ?? {}
+    const invalidHours = [timeoutHours, remindHours].some(
+      (value) => value != null && (!Number.isInteger(Number(value)) || Number(value) < 0)
+    )
+    const invalidRatio = approvalMode === 'ALL' && passRatio != null &&
+      (!Number.isInteger(Number(passRatio)) || Number(passRatio) < 1 || Number(passRatio) > 100)
+    if (invalidHours || invalidRatio) {
+      // 审批时长须为非负整数小时，会签比例须为 1 至 100 的整数
+      ElMessage.warning(t('workflow.definitions.approvalNumbersInvalid', { name: effectiveData.label || n.id }))
+      selectedNodeId.value = n.id
+      rightTab.value = 'node'
+      return
+    }
     const strategy = effectiveData?.config?.rejectStrategy
     const ancestors = getAncestorNodeIds(n.id)
     if (strategy === 'SPECIFIC') {
