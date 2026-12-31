@@ -139,7 +139,7 @@ public class JobExecutionEngine {
             completeLogId(request.logId());
             OffsetDateTime now = OffsetDateTime.now();
             String message = "执行器正在停机，任务未执行";
-            reportQuietly(new JobCallbackRequest(request.logId(), JobHandleStatus.FAILED, message, now, now, 0L));
+            reportQuietly(new JobCallbackRequest(request.logId(), JobHandleStatus.FAILED, message, null, now, 0L));
             return message;
         }
         JobBlockStrategy blockStrategy = request.blockStrategy() != null
@@ -193,7 +193,7 @@ public class JobExecutionEngine {
                     ? "串行等待队列已满，本次调度未执行"
                     : "命中阻塞策略 DISCARD_LATER：前序任务(logId=" + blockingTask.logId + ")仍在运行，本次调度已丢弃";
             reportQuietly(new JobCallbackRequest(
-                    request.logId(), JobHandleStatus.FAILED, msg, OffsetDateTime.now(), OffsetDateTime.now(), 0L));
+                    request.logId(), JobHandleStatus.FAILED, msg, null, OffsetDateTime.now(), 0L));
             return msg;
         }
 
@@ -214,7 +214,7 @@ public class JobExecutionEngine {
                 OffsetDateTime now = OffsetDateTime.now();
                 reportTerminalOnce(newTask, new JobCallbackRequest(
                         request.logId(), JobHandleStatus.FAILED,
-                        "任务提交执行器失败：" + ex.getMessage(), now, now, 0L));
+                        "任务提交执行器失败：" + ex.getMessage(), null, now, 0L));
             }
             throw ex;
         }
@@ -303,7 +303,7 @@ public class JobExecutionEngine {
             cleanupTaskHolders(task);
             OffsetDateTime now = OffsetDateTime.now();
             reportTerminalOnce(task, new JobCallbackRequest(
-                    task.logId, JobHandleStatus.KILLED, buildFinalMessage(task, reason), now, now, 0L));
+                    task.logId, JobHandleStatus.KILLED, buildFinalMessage(task, reason), null, now, 0L));
             return true;
         }
         return task.cancelRunning(reason);
@@ -361,7 +361,7 @@ public class JobExecutionEngine {
             return;
         }
 
-        OffsetDateTime startTime = OffsetDateTime.now();
+        OffsetDateTime startTime = null;
         ScheduledFuture<?> timeoutWatcher = null;
         if (StringUtils.hasText(request.traceId())) {
             MDC.put(TRACE_ID_KEY, request.traceId());
@@ -379,11 +379,12 @@ public class JobExecutionEngine {
                             task.cancelled ? task.cancelReason : "串行排队超时，未进入处理器", null, end, 0L));
                     return;
                 }
-                startTime = OffsetDateTime.now();
             }
             if (task.cancelled) {
                 throw new InterruptedException(task.cancelReason);
             }
+            // 仅在获得执行资格后开始计时，排队期间中断没有执行开始时间。
+            startTime = OffsetDateTime.now();
             reportQuietly(new JobCallbackRequest(
                     request.logId(), JobHandleStatus.RUNNING, "执行器已开始运行处理器 " + request.handlerName(), startTime, null, null));
 
@@ -423,7 +424,7 @@ public class JobExecutionEngine {
             // 断言和类链接错误也会被异步执行句柄捕获，需在此上报，避免被误判为超时。
             task.markFinished();
             OffsetDateTime endTime = OffsetDateTime.now();
-            long durationMs = Math.max(0L, Duration.between(startTime, endTime).toMillis());
+            long durationMs = startTime == null ? 0L : Math.max(0L, Duration.between(startTime, endTime).toMillis());
             if (task.timedOut) {
                 reportTerminalOnce(task, new JobCallbackRequest(
                         request.logId(), JobHandleStatus.TIMEOUT, buildFinalMessage(task, task.cancelReason), startTime, endTime, durationMs));

@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -275,8 +276,10 @@ class JobExecutionEngineTest {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch killed = new CountDownLatch(1);
+        List<JobCallbackRequest> cancellations = Collections.synchronizedList(new ArrayList<>());
         JobExecutionEngine engine = new JobExecutionEngine(registerSample(new SampleHandler(entered, release, calls)), event -> {
             if (queuedId.equals(event.logId()) && event.handleStatus() == JobHandleStatus.KILLED) {
+                cancellations.add(event);
                 killed.countDown();
             }
         });
@@ -287,6 +290,8 @@ class JobExecutionEngineTest {
             assertTrue(engine.kill(queuedId));
             assertTrue(killed.await(2, TimeUnit.SECONDS));
             assertEquals(1, calls.get());
+            assertNull(cancellations.getFirst().handleStartTime());
+            assertEquals(0L, cancellations.getFirst().durationMs());
         } finally {
             release.countDown();
             engine.shutdown();
