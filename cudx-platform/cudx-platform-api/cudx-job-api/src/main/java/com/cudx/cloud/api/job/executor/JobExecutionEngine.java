@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * 定时任务执行器运行引擎。
@@ -49,6 +49,10 @@ public class JobExecutionEngine {
 
     private static final Logger log = LoggerFactory.getLogger(JobExecutionEngine.class);
     private static final String TRACE_ID_KEY = "traceId";
+    /** 每个任务独立限制串行待执行数，另允许一个队首运行。 */
+    static final int MAX_SERIAL_WAITERS = 256;
+    /** 未指定执行超时时的排队上限秒数。 */
+    private static final int DEFAULT_QUEUE_SECONDS = 60;
     private static final int MAX_MSG_CHARS = 32_000;
     /** 单实例保存的最近完成日志编号上限。 */
     static final int MAX_RECENT_LOG_IDS = 4096;
@@ -149,6 +153,14 @@ public class JobExecutionEngine {
                 // 仅在锁内采集快照，取消会清理同一个任务组，必须移到锁外执行。
                 group.tasks.stream().filter(active -> !active.isDone()).forEach(coveredTasks::add);
             }
+            if (blockStrategy == JobBlockStrategy.SERIAL && group.tasks.size() > MAX_SERIAL_WAITERS) {
+                discardedByRef.set(group.tasks.getFirst());
+                return group;
+            }
+            // 在同一任务的原子受理区间内排队，不依赖虚拟线程实际启动顺序。
+            if (group.tasks.isEmpty() || blockStrategy != JobBlockStrategy.SERIAL) {
+                newTask.turn.countDown();
+            }
             group.tasks.add(newTask);
             runningByLogId.put(request.logId(), newTask);
             return group;
@@ -157,7 +169,9 @@ public class JobExecutionEngine {
         RunningTask blockingTask = discardedByRef.get();
         if (blockingTask != null) {
             completeLogId(request.logId());
-            String msg = "命中阻塞策略 DISCARD_LATER：前序任务(logId=" + blockingTask.logId + ")仍在运行，本次调度已丢弃";
+            String msg = blockStrategy == JobBlockStrategy.SERIAL
+                    ? "串行等待队列已满，本次调度未执行"
+                    : "命中阻塞策略 DISCARD_LATER：前序任务(logId=" + blockingTask.logId + ")仍在运行，本次调度已丢弃";
             reportQuietly(new JobCallbackRequest(
                     request.logId(), JobHandleStatus.FAILED, msg, OffsetDateTime.now(), OffsetDateTime.now(), 0L));
             return msg;
@@ -275,7 +289,11 @@ public class JobExecutionEngine {
         }
         activeByJobId.computeIfPresent(task.jobId, (id, group) -> {
             group.tasks.remove(task);
-            return group.tasks.isEmpty() ? null : group;
+            if (group.tasks.isEmpty()) {
+                return null;
+            }
+            group.tasks.getFirst().turn.countDown();
+            return group;
         });
         completeLogId(task.logId);
     }
@@ -293,7 +311,7 @@ public class JobExecutionEngine {
     }
 
     /**
-     * 在虚拟线程中执行定时任务处理器，负责串行锁控制、超时监控、状态回调与资源清理。
+     * 在虚拟线程中执行定时任务处理器，负责串行队列控制、超时监控、状态回调与资源清理。
      *
      * @param request       任务执行请求
      * @param handler       已注册处理器
@@ -312,18 +330,23 @@ public class JobExecutionEngine {
             return;
         }
 
-        ReentrantLock serialLock = blockStrategy == JobBlockStrategy.SERIAL
-                ? activeByJobId.get(request.jobId()).serialLock
-                : null;
         OffsetDateTime startTime = OffsetDateTime.now();
         ScheduledFuture<?> timeoutWatcher = null;
         if (StringUtils.hasText(request.traceId())) {
             MDC.put(TRACE_ID_KEY, request.traceId());
         }
         try {
-            if (serialLock != null) {
-                // 排队期间允许终止，锁等待时间不计入处理器执行耗时。
-                serialLock.lockInterruptibly();
+            if (blockStrategy == JobBlockStrategy.SERIAL) {
+                long budget = TimeUnit.SECONDS.toNanos(request.timeoutSeconds() > 0
+                        ? request.timeoutSeconds() : DEFAULT_QUEUE_SECONDS);
+                long remaining = budget - (System.nanoTime() - task.acceptedAt);
+                if (remaining <= 0 || !task.turn.await(remaining, TimeUnit.NANOSECONDS)) {
+                    OffsetDateTime end = OffsetDateTime.now();
+                    reportTerminalOnce(task, new JobCallbackRequest(request.logId(),
+                            task.cancelled ? JobHandleStatus.KILLED : JobHandleStatus.TIMEOUT,
+                            task.cancelled ? task.cancelReason : "串行排队超时，未进入处理器", null, end, 0L));
+                    return;
+                }
                 startTime = OffsetDateTime.now();
             }
             if (task.cancelled) {
@@ -383,9 +406,6 @@ public class JobExecutionEngine {
                 timeoutWatcher.cancel(false);
             }
             task.markFinished();
-            if (serialLock != null && serialLock.isHeldByCurrentThread()) {
-                serialLock.unlock();
-            }
             cleanupTaskHolders(task);
             MDC.remove(TRACE_ID_KEY);
         }
@@ -444,12 +464,10 @@ public class JobExecutionEngine {
         }
     }
 
-    /** 活动任务组，最后一条执行记录退出时随组回收串行锁。 */
+    /** 活动任务组，插入顺序即受理顺序。 */
     private static final class ActiveGroup {
         /** 已受理且尚未清理的执行记录。 */
-        private final Set<RunningTask> tasks = new LinkedHashSet<>();
-        /** 同一任务的串行执行锁。 */
-        private final ReentrantLock serialLock = new ReentrantLock(true);
+        private final LinkedHashSet<RunningTask> tasks = new LinkedHashSet<>();
     }
 
     /**
@@ -469,6 +487,10 @@ public class JobExecutionEngine {
         private final UUID jobId;
         private final UUID logId;
         private final JobContext context;
+        /** 单调时钟记录受理时刻。 */
+        private final long acceptedAt = System.nanoTime();
+        /** 仅队首或无需串行的记录可以进入处理器。 */
+        private final CountDownLatch turn = new CountDownLatch(1);
         private final AtomicInteger state = new AtomicInteger(STATE_PENDING);
         private final AtomicBoolean terminalReported = new AtomicBoolean(false);
         private volatile Future<?> future;

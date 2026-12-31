@@ -130,21 +130,7 @@ class JobExecutionEngineTest {
 
         // 可控队列执行器：仅缓存 Runnable，暂不真正运行，确保任务体确实尚未启动
         List<Runnable> queued = Collections.synchronizedList(new ArrayList<>());
-        ExecutorService manualExecutor = new AbstractExecutorService() {
-            @Override
-            public void shutdown() {}
-            @Override
-            public List<Runnable> shutdownNow() { return List.of(); }
-            @Override
-            public boolean isShutdown() { return false; }
-            @Override
-            public boolean isTerminated() { return false; }
-            @Override
-            public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
-            @Override
-            public void execute(Runnable command) { queued.add(command); }
-        };
-
+        ExecutorService manualExecutor = manualExecutor(queued);
         JobExecutionEngine engine = new JobExecutionEngine(registry, callbacks::add, manualExecutor);
         try {
             UUID jobId = UUID.randomUUID();
@@ -387,6 +373,78 @@ class JobExecutionEngineTest {
     private void fillCompletionWindow(JobExecutionEngine engine, UUID jobId) {
         for (int index = 0; index < JobExecutionEngine.MAX_RECENT_LOG_IDS; index++) {
             engine.submit(buildRequest(jobId, UUID.randomUUID(), JobBlockStrategy.DISCARD_LATER));
+        }
+    }
+
+    /**
+     * 构造可指定启动顺序的执行器。
+     *
+     * @param queued 等待测试启动的任务
+     * @return 可控执行器
+     */
+    private ExecutorService manualExecutor(List<Runnable> queued) {
+        return new AbstractExecutorService() {
+            @Override
+            public void shutdown() {}
+            @Override
+            public List<Runnable> shutdownNow() { return List.of(); }
+            @Override
+            public boolean isShutdown() { return false; }
+            @Override
+            public boolean isTerminated() { return false; }
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+            @Override
+            public void execute(Runnable command) { queued.add(command); }
+        };
+
+    }
+
+    /** 即使后受理任务的线程先启动，仍按受理顺序进入处理器。 */
+    @Test
+    void serialFollowsAcceptanceOrderAndSkipsCancelledMiddle() throws Exception {
+        List<Runnable> queued = new ArrayList<>();
+        List<UUID> order = Collections.synchronizedList(new ArrayList<>());
+        var engine = new JobExecutionEngine(registerSample(new SampleHandler(null, null, new AtomicInteger())),
+                event -> {
+                    if (event.handleStatus() == JobHandleStatus.RUNNING) {
+                        order.add(event.logId());
+                    }
+                }, manualExecutor(queued));
+        UUID job = UUID.randomUUID();
+        List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            ids.forEach(id -> engine.submit(buildRequest(job, id, JobBlockStrategy.SERIAL)));
+            assertTrue(engine.kill(ids.get(1)));
+            var tail = threads.submit(queued.getLast());
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> tail.get(150, TimeUnit.MILLISECONDS));
+            queued.getFirst().run();
+            tail.get(3, TimeUnit.SECONDS);
+            assertEquals(List.of(ids.getFirst(), ids.getLast()), order);
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    /** 超时的等待者不能进入处理器。 */
+    @Test
+    void serialQueueTimeoutDoesNotInvokeHandler() {
+        List<Runnable> queued = new ArrayList<>();
+        AtomicInteger calls = new AtomicInteger();
+        List<JobCallbackRequest> results = new ArrayList<>();
+        var engine = new JobExecutionEngine(registerSample(new SampleHandler(null, null, calls)),
+                results::add, manualExecutor(queued));
+        UUID job = UUID.randomUUID();
+        try {
+            engine.submit(buildRequest(job, UUID.randomUUID(), JobBlockStrategy.SERIAL));
+            engine.submit(new JobExecuteRequest(job, UUID.randomUUID(), "job", "sampleHandler", "{}", 0, 1,
+                    1, JobBlockStrategy.SERIAL, "trace"));
+            queued.getLast().run();
+            assertEquals(JobHandleStatus.TIMEOUT, results.getFirst().handleStatus());
+            assertEquals(0, calls.get());
+            queued.getFirst().run();
+        } finally {
+            engine.shutdown();
         }
     }
 }
