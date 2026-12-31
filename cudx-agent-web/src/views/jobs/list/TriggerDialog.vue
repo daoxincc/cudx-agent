@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useJobDialogSession } from '../useJobDialogSession'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import CudxDialog from '@/components/CudxDialog.vue'
@@ -13,32 +14,33 @@ const emit = defineEmits<{
   (e: 'triggered'): void
 }>()
 
-const visible = ref(false)
+const { visible, submitting, openSession, submit } = useJobDialogSession()
 const target = ref<JobInfoItem | null>(null)
 const param = ref('')
-const triggering = ref(false)
 
 function open(row: JobInfoItem) {
   target.value = row
   param.value = row.jobParam || ''
-  visible.value = true
+  openSession()
 }
 
-async function confirmTrigger() {
-  if (!target.value || !canUseJobHandler(target.value.handlerName)) return
-  triggering.value = true
-  try {
-    const logId = await jobApi.triggerJob(target.value.id, param.value)
-    // 已触发执行（日志 ID: {logId}...）
-    ElMessage.success(t('ops.jobs.trigger.success', { logId: String(logId).slice(0, 8) }))
-    visible.value = false
-    emit('triggered')
-  } catch (e: any) {
-    // 手动触发失败
-    showApiError(e, t('ops.jobs.trigger.failed'))
-  } finally {
-    triggering.value = false
-  }
+function confirmTrigger() {
+  return submit(async current => {
+    if (!target.value || !canUseJobHandler(target.value.handlerName)) return
+    const id = target.value.id
+    try {
+      const logId = await jobApi.triggerJob(id, param.value)
+      if (!current() || target.value?.id !== id) return
+      // 已触发执行（日志 ID: {logId}...）
+      ElMessage.success(t('ops.jobs.trigger.success', { logId: String(logId).slice(0, 8) }))
+      visible.value = false
+      emit('triggered')
+    } catch (e) {
+      if (!current()) return
+      // 手动触发失败
+      showApiError(e, t('ops.jobs.trigger.failed'))
+    }
+  })
 }
 
 defineExpose({ open })
@@ -62,7 +64,7 @@ defineExpose({ open })
       <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <!-- 立即执行 -->
-      <el-button type="primary" :disabled="!target || !canUseJobHandler(target.handlerName)" :loading="triggering" @click="confirmTrigger">{{ t('ops.jobs.trigger.runNow') }}</el-button>
+      <el-button type="primary" :disabled="!target || !canUseJobHandler(target.handlerName)" :loading="submitting" @click="confirmTrigger">{{ t('ops.jobs.trigger.runNow') }}</el-button>
     </template>
   </CudxDialog>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useJobDialogSession } from '../useJobDialogSession'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import CudxDialog from '@/components/CudxDialog.vue'
@@ -12,29 +13,33 @@ const emit = defineEmits<{
   (e: 'cleaned'): void
 }>()
 
-const visible = ref(false)
+const { visible, submitting, openSession, submit } = useJobDialogSession()
 const retentionDays = ref(30)
-const cleaning = ref(false)
+const validRetention = computed(() =>
+  Number.isInteger(retentionDays.value) && retentionDays.value >= 1 && retentionDays.value <= 3650
+)
 
 function open() {
   retentionDays.value = 30
-  visible.value = true
+  openSession()
 }
 
-async function confirmClean() {
-  cleaning.value = true
-  try {
-    const deleted = await jobApi.cleanLogs(retentionDays.value)
-    // 清理完成，共删除 {count} 条历史执行日志
-    ElMessage.success(t('ops.jobs.logs.cleanSuccess', { count: deleted }))
-    visible.value = false
-    emit('cleaned')
-  } catch (e: any) {
-    // 清理执行日志失败
-    showApiError(e, t('ops.jobs.logs.cleanFailed'))
-  } finally {
-    cleaning.value = false
-  }
+function confirmClean() {
+  return submit(async current => {
+    if (!validRetention.value) return
+    try {
+      const deleted = await jobApi.cleanLogs(retentionDays.value)
+      if (!current()) return
+      // 清理完成，共删除 {count} 条历史执行日志
+      ElMessage.success(t('ops.jobs.logs.cleanSuccess', { count: deleted }))
+      visible.value = false
+      emit('cleaned')
+    } catch (e) {
+      if (!current()) return
+      // 清理执行日志失败
+      showApiError(e, t('ops.jobs.logs.cleanFailed'))
+    }
+  })
 }
 
 defineExpose({ open })
@@ -57,7 +62,7 @@ defineExpose({ open })
       <!-- 取消 -->
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <!-- 确认清理 -->
-      <el-button type="danger" :loading="cleaning" @click="confirmClean">{{ t('ops.jobs.logs.confirmClean') }}</el-button>
+      <el-button type="danger" :disabled="!validRetention" :loading="submitting" @click="confirmClean">{{ t('ops.jobs.logs.confirmClean') }}</el-button>
     </template>
   </CudxDialog>
 </template>

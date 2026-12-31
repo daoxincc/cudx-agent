@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatDateTime } from '@/utils/date'
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch, onScopeDispose } from 'vue'
+import { useJobDialogSession } from '../useJobDialogSession'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
@@ -29,10 +30,9 @@ const emit = defineEmits<{
   (e: 'refresh-executors'): void
 }>()
 
-const visible = ref(false)
+const { visible, submitting, openSession, submit } = useJobDialogSession()
 const isEdit = ref(false)
 const editingId = ref('')
-const submitting = ref(false)
 const formRef = ref<FormInstance | null>(null)
 const previewLoading = ref(false)
 const previewTimes = ref<string[]>([])
@@ -105,8 +105,8 @@ function openCreate() {
   isEdit.value = false
   editingId.value = ''
   Object.assign(form, createDefaultForm())
-  previewTimes.value = []
-  visible.value = true
+  resetPreview()
+  openSession()
   emit('refresh-executors')
   void nextTick(() => formRef.value?.clearValidate())
 }
@@ -133,11 +133,22 @@ function openEdit(row: JobInfoItem) {
     status: row.status ?? 0,
     remark: row.remark || ''
   })
-  previewTimes.value = []
-  visible.value = true
+  resetPreview()
+  openSession()
   emit('refresh-executors')
   void nextTick(() => formRef.value?.clearValidate())
 }
+
+let previewVersion = 0
+
+function resetPreview() {
+  previewVersion++
+  previewLoading.value = false
+  previewTimes.value = []
+}
+
+watch([visible, () => form.scheduleType, () => form.scheduleConf], resetPreview, { flush: 'sync' })
+onScopeDispose(resetPreview)
 
 async function onPreviewNextTimes() {
   if (!form.scheduleConf?.trim()) {
@@ -145,53 +156,59 @@ async function onPreviewNextTimes() {
     ElMessage.warning(t('ops.jobs.form.scheduleConfFillFirst'))
     return
   }
+  const version = ++previewVersion
   previewLoading.value = true
   try {
-    previewTimes.value = await jobApi.previewNextTimes(form.scheduleType, form.scheduleConf.trim(), 5)
-  } catch (e: any) {
+    const times = await jobApi.previewNextTimes(form.scheduleType, form.scheduleConf.trim(), 5)
+    if (version === previewVersion) previewTimes.value = times
+  } catch (e) {
+    if (version !== previewVersion) return
     previewTimes.value = []
     // 调度表达式校验失败
     showApiError(e, t('ops.jobs.form.previewFailed'))
   } finally {
-    previewLoading.value = false
+    if (version === previewVersion) previewLoading.value = false
   }
 }
 
-async function onSubmit() {
-  if (!formRef.value) return
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
-  if (!canUseJobHandler(form.handlerName)) {
-    // 您没有权限执行该操作
-    ElMessage.warning(t('common.httpError.403'))
-    return
-  }
-
-  if (form.executorType === 'BEAN' && !form.serviceName) {
-    // BEAN 模式下请选择或输入目标执行服务
-    ElMessage.warning(t('ops.jobs.form.beanServiceRequired'))
-    return
-  }
-
-  submitting.value = true
-  try {
-    if (isEdit.value) {
-      await jobApi.updateJob(editingId.value, { ...form })
-      // 任务更新成功
-      ElMessage.success(t('ops.jobs.form.updateSuccess'))
-    } else {
-      await jobApi.createJob({ ...form })
-      // 任务创建成功
-      ElMessage.success(t('ops.jobs.form.createSuccess'))
+function onSubmit() {
+  return submit(async current => {
+    if (!formRef.value) return
+    const id = editingId.value
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!current() || id !== editingId.value || !valid) return
+    if (!canUseJobHandler(form.handlerName)) {
+      // 您没有权限执行该操作
+      ElMessage.warning(t('common.httpError.403'))
+      return
     }
-    visible.value = false
-    emit('submitted')
-  } catch (e: any) {
-    // 更新任务失败 / 创建任务失败
-    showApiError(e, isEdit.value ? t('ops.jobs.form.updateFailed') : t('ops.jobs.form.createFailed'))
-  } finally {
-    submitting.value = false
-  }
+
+    if (form.executorType === 'BEAN' && !form.serviceName) {
+      // BEAN 模式下请选择或输入目标执行服务
+      ElMessage.warning(t('ops.jobs.form.beanServiceRequired'))
+      return
+    }
+
+    try {
+      if (isEdit.value) {
+        await jobApi.updateJob(id, { ...form })
+        if (!current()) return
+        // 任务更新成功
+        ElMessage.success(t('ops.jobs.form.updateSuccess'))
+      } else {
+        await jobApi.createJob({ ...form })
+        if (!current()) return
+        // 任务创建成功
+        ElMessage.success(t('ops.jobs.form.createSuccess'))
+      }
+      visible.value = false
+      emit('submitted')
+    } catch (e) {
+      if (!current()) return
+      // 更新任务失败 / 创建任务失败
+      showApiError(e, isEdit.value ? t('ops.jobs.form.updateFailed') : t('ops.jobs.form.createFailed'))
+    }
+  })
 }
 
 defineExpose({ openCreate, openEdit })
