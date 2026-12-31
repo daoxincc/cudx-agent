@@ -6,27 +6,52 @@
 
 数据库用例使用真实测试库。其他用例按各测试类配置使用模拟依赖或本地 HTTP 服务，未覆盖完整部署环境和真实多节点联调。
 
+本轮使用 JDK 25.0.3，编译目标为 Java 21。69 项全部通过，括号内为各项测试数。去重后共 206 个测试，其中 14 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
+
+### 批量复测
+
+使用 PowerShell 7，在当前进程预先设置专用测试库的 `CUDX_PG_TEST_URL`、`CUDX_PG_TEST_USERNAME` 和 `CUDX_PG_TEST_PASSWORD` 环境变量。下面的命令从清单提取模块和测试类，在同一次 Maven 构建中串行执行。Maven 按模块依赖排序，核对脚本按表格顺序逐项输出。
+
+```powershell
+$plan = Get-Content docs/BASE_SERVICE_TEST_CASES.md -Encoding utf8
+$modules = $plan | ForEach-Object { if ($_ -match '^模块 `([\w/-]+)`') { $Matches[1] } }
+$classes = $plan | ForEach-Object { if ($_ -match '\| `(\w+Test)` \|') { $Matches[1] } }
+if (!$env:CUDX_PG_TEST_URL -or !$env:CUDX_PG_TEST_USERNAME -or !$env:CUDX_PG_TEST_PASSWORD) {
+    throw "请先配置专用测试库"
+}
+$since = [datetime]::UtcNow
+mvn -B -fae test -pl ($modules -join ',') -am "-Dtest=$($classes -join ',')" `
+    "-Dsurefire.failIfNoSpecifiedTests=false" "-Djunit.jupiter.execution.parallel.enabled=false" `
+    "-Dcudx.pg.test.url=$env:CUDX_PG_TEST_URL" "-Dcudx.pg.test.username=$env:CUDX_PG_TEST_USERNAME" `
+    "-Dcudx.pg.test.password=$env:CUDX_PG_TEST_PASSWORD"
+$buildExit = $LASTEXITCODE
+./scripts/check-base-reports.ps1 -Since $since
+if ($buildExit) { throw "Maven 构建失败" }
+```
+
+单项复测时，在 Maven 启动前记录 `$since`，仅执行对应入口，随后运行 `./scripts/check-base-reports.ps1 -Since $since -CaseId AUTH-13`，将编号替换为目标用例。结果列为本轮实测快照，脚本不会改写清单。
+
 ## 认证服务
 
 模块 `cudx-platform/cudx-auth-service`
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| AUTH-01 | 正确、错误、空凭据和生产演示账号登录，切换组织、续签及退出 | 成功返回相应令牌，拒绝无效输入和未启用的授权方式，资料或签发失败时停止写入 | `AuthFacadeServiceImplTest` | 待执行 |
-| AUTH-02 | 传入其他授权方式、缺失参数或带空格的用户名 | 跳过无关请求，拒绝缺参，规范化用户名及范围 | `PasswordGrantAuthenticationConverterTest` | 待执行 |
-| AUTH-03 | 分别使用未授权客户端、无效用户和有效凭据申请令牌 | 拒绝无效请求，成功保存完整授权，签发不完整不保存 | `PasswordGrantAuthenticationProviderTest` | 待执行 |
-| AUTH-04 | 按用户名或用户与组织加载正常、缺失、禁止访问的用户 | 权限映射正确，异常按场景区分 | `CudxUserDetailsServiceTest` | 待执行 |
-| AUTH-05 | 用内置测试样本验证受支持格式、空值及未知格式 | 支持的格式按预期比对，拒绝空值和未知格式 | `CudxPasswordEncoderTest` | 待执行 |
-| AUTH-06 | 登记短期、已过期会话，单个撤销及批量下线 | 剩余时长正确，保留并发新增索引，同一会话只计一次 | `OAuth2SessionServiceTest` | 待执行 |
-| AUTH-07 | 模拟存储故障、恢复写入、再次故障和同一授权轮换 | 降级可读写和移除，旧令牌及旧快照不再命中 | `OAuth2SessionAndAuthorizationDegradationTest` | 待执行 |
-| AUTH-08 | 模拟首次启动、缓存命中、并发写入与存储异常 | 按配置初始化或复用，异常走降级路径 | `RsaKeyManagerTest` | 待执行 |
-| AUTH-09 | 保存和更新客户端，按编号或客户端标识查询 | 区分新增更新，过滤禁用记录与非法编号 | `MyBatisRegisteredClientRepositoryTest` | 待执行 |
-| AUTH-10 | 新建、更新、查找及移除用户同意记录 | 匹配客户端与用户组合，调用对应持久化操作 | `MyBatisAuthorizationConsentServiceTest` | 待执行 |
-| AUTH-11 | 实库更新并禁用客户端，移除指定用户的客户端授权同意 | 禁用后查不到，其他组合保持不变 | `AuthCenterPostgresIntegrationTest` | 待执行 |
-| AUTH-12 | 遍历认证错误码 | 中英文消息均非空 | `AuthErrorI18nTest` | 待执行 |
-| AUTH-13 | 旧授权存在时切换组织 | 保存新授权之后才移除旧授权 | `AuthFacadeServiceImplTest#switchOrg_revokesOldSessionAndIssuesNewTokens` | 待执行 |
-| AUTH-14 | 切换组织时注入新授权保存异常 | 原授权未移除，未撤销会话，未记成功审计 | `AuthFacadeServiceImplTest#switchOrgKeepsOldSessionOnSaveFailure` | 待执行 |
-| AUTH-15 | 续签时注入新授权保存异常 | 错误向调用方传递且原授权未移除 | `AuthFacadeServiceImplTest#refreshKeepsOldSessionOnSaveFailure` | 待执行 |
+| AUTH-01 | 正确、错误、空凭据和生产演示账号登录，切换组织、续签及退出 | 成功返回相应令牌，拒绝无效输入和未启用的授权方式，资料或签发失败时停止写入 | `AuthFacadeServiceImplTest` | 通过（12） |
+| AUTH-02 | 传入其他授权方式、缺失参数或带空格的用户名 | 跳过无关请求，拒绝缺参，规范化用户名及范围 | `PasswordGrantAuthenticationConverterTest` | 通过（3） |
+| AUTH-03 | 分别使用未授权客户端、无效用户和有效凭据申请令牌 | 拒绝无效请求，成功保存完整授权，签发不完整不保存 | `PasswordGrantAuthenticationProviderTest` | 通过（4） |
+| AUTH-04 | 按用户名或用户与组织加载正常、缺失、禁止访问的用户 | 权限映射正确，异常按场景区分 | `CudxUserDetailsServiceTest` | 通过（3） |
+| AUTH-05 | 用内置测试样本验证受支持格式、空值及未知格式 | 支持的格式按预期比对，拒绝空值和未知格式 | `CudxPasswordEncoderTest` | 通过（3） |
+| AUTH-06 | 登记短期、已过期会话，单个撤销及批量下线 | 剩余时长正确，保留并发新增索引，同一会话只计一次 | `OAuth2SessionServiceTest` | 通过（6） |
+| AUTH-07 | 模拟存储故障、恢复写入、再次故障和同一授权轮换 | 降级可读写和移除，旧令牌及旧快照不再命中 | `OAuth2SessionAndAuthorizationDegradationTest` | 通过（4） |
+| AUTH-08 | 模拟首次启动、缓存命中、并发写入与存储异常 | 按配置初始化或复用，异常走降级路径 | `RsaKeyManagerTest` | 通过（2） |
+| AUTH-09 | 保存和更新客户端，按编号或客户端标识查询 | 区分新增更新，过滤禁用记录与非法编号 | `MyBatisRegisteredClientRepositoryTest` | 通过（2） |
+| AUTH-10 | 新建、更新、查找及移除用户同意记录 | 匹配客户端与用户组合，调用对应持久化操作 | `MyBatisAuthorizationConsentServiceTest` | 通过（2） |
+| AUTH-11 | 实库更新并禁用客户端，移除指定用户的客户端授权同意 | 禁用后查不到，其他组合保持不变 | `AuthCenterPostgresIntegrationTest` | 通过（2） |
+| AUTH-12 | 遍历认证错误码 | 中英文消息均非空 | `AuthErrorI18nTest` | 通过（1） |
+| AUTH-13 | 旧授权存在时切换组织 | 保存新授权之后才移除旧授权 | `AuthFacadeServiceImplTest#switchOrg_revokesOldSessionAndIssuesNewTokens` | 通过（1） |
+| AUTH-14 | 切换组织时注入新授权保存异常 | 原授权未移除，未撤销会话，未记成功审计 | `AuthFacadeServiceImplTest#switchOrgKeepsOldSessionOnSaveFailure` | 通过（1） |
+| AUTH-15 | 续签时注入新授权保存异常 | 错误向调用方传递且原授权未移除 | `AuthFacadeServiceImplTest#refreshKeepsOldSessionOnSaveFailure` | 通过（1） |
 
 ## 网关服务
 
@@ -34,16 +59,16 @@
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| GW-01 | 预检、内部路径与白名单重叠、有效和无效令牌请求 | 内部路径优先拦截，拒绝无效令牌，可信身份头由网关赋值 | `JwtAuthGlobalFilterTest` | 待执行 |
-| GW-02 | 权限版本相同、变化、撤销及依赖不可用时解析快照 | 按版本复用或刷新，撤销立即生效，异常按配置处理 | `GatewayAuthScopeResolverTest` | 待执行 |
-| GW-03 | 校验测试令牌，模拟会话查询超时及失败 | 正常会话通过，异常遵循配置 | `OAuth2JwtVerifierTest` | 待执行 |
-| GW-04 | 组合新旧会话策略开关 | 显式配置优先，兼容旧配置 | `OAuth2JwtPropertiesBindingTest` | 待执行 |
-| GW-05 | 加载内部路径、白名单和字段处理配置 | 绑定项与默认值符合配置 | `GatewayAuthPropertiesBindingTest` | 待执行 |
-| GW-06 | 发送普通请求、嵌套字段和错误输入 | 普通请求透传，合法字段还原，异常返回 400 | `RequestFieldDecryptGlobalFilterTest` | 待执行 |
-| GW-07 | 处理内置兼容格式样本，模拟存储不可用 | 兼容格式与明文按约定处理，降级仍可获取公钥 | `GatewayRsaKeyManagerTest` | 待执行 |
-| GW-08 | 处理来源地址、链路标识和含敏感参数的访问日志 | 规范化地址，链路标识可追踪，日志脱敏 | `GatewayCoreFiltersTest` | 待执行 |
-| GW-09 | 模拟业务、未找到、下游和未知异常 | 返回约定状态与错误响应 | `GatewayGlobalExceptionHandlerTest` | 待执行 |
-| GW-10 | 切换英文与默认语言 | 消息语言及错误标识正确 | `GatewayErrorI18nTest` | 待执行 |
+| GW-01 | 预检、内部路径与白名单重叠、有效和无效令牌请求 | 内部路径优先拦截，拒绝无效令牌，可信身份头由网关赋值 | `JwtAuthGlobalFilterTest` | 通过（7） |
+| GW-02 | 权限版本相同、变化、撤销及依赖不可用时解析快照 | 按版本复用或刷新，撤销立即生效，异常按配置处理 | `GatewayAuthScopeResolverTest` | 通过（5） |
+| GW-03 | 校验测试令牌，模拟会话查询超时及失败 | 正常会话通过，异常遵循配置 | `OAuth2JwtVerifierTest` | 通过（3） |
+| GW-04 | 组合新旧会话策略开关 | 显式配置优先，兼容旧配置 | `OAuth2JwtPropertiesBindingTest` | 通过（4） |
+| GW-05 | 加载内部路径、白名单和字段处理配置 | 绑定项与默认值符合配置 | `GatewayAuthPropertiesBindingTest` | 通过（2） |
+| GW-06 | 发送普通请求、嵌套字段和错误输入 | 普通请求透传，合法字段还原，异常返回 400 | `RequestFieldDecryptGlobalFilterTest` | 通过（3） |
+| GW-07 | 处理内置兼容格式样本，模拟存储不可用 | 兼容格式与明文按约定处理，降级仍可获取公钥 | `GatewayRsaKeyManagerTest` | 通过（2） |
+| GW-08 | 处理来源地址、链路标识和含敏感参数的访问日志 | 规范化地址，链路标识可追踪，日志脱敏 | `GatewayCoreFiltersTest` | 通过（3） |
+| GW-09 | 模拟业务、未找到、下游和未知异常 | 返回约定状态与错误响应 | `GatewayGlobalExceptionHandlerTest` | 通过（1） |
+| GW-10 | 切换英文与默认语言 | 消息语言及错误标识正确 | `GatewayErrorI18nTest` | 通过（2） |
 
 ## 系统管理服务
 
@@ -51,17 +76,17 @@
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| SYS-01 | 实库修改可管理组织任职并分页，测试本人和受限角色 | 保留其他组织任职，越界变更不落库，查询按权限过滤 | `SystemUserDataScopePostgresTest` | 待执行 |
-| SYS-02 | 切换任职、修改密码、加载停用及有效用户快照 | 强制校验目标组织与旧密码，快照反映权限状态 | `SystemAuthServiceImplTest` | 待执行 |
-| SYS-03 | 更新租户和用户版本，写入大组织集合及快照 | 版本变更带有效期，大集合按阈值存储 | `AuthScopeCacheServiceImplTest` | 待执行 |
-| SYS-04 | 变更角色权限、数据范围及共享角色 | 非法输入不改变状态，限制越权委派 | `SystemRoleServiceImplTest` | 待执行 |
-| SYS-05 | 新增、编辑、删除并分页查看跨组织用户 | 管理范围和角色委派受限，不回传无权查看的任职 | `SystemUserServiceImplTest` | 待执行 |
-| SYS-06 | 构建组织树，迁移子树及尝试循环挂载 | 保留所需祖先，级联更新路径并阻止成环 | `SystemOrgServiceImplTest` | 待执行 |
-| SYS-07 | 按授权获取菜单并级联删除 | 仅列可见菜单，关联数据按契约清理 | `SystemMenuServiceImplTest` | 待执行 |
-| SYS-08 | 修改字典类型及条目后读取缓存 | 级联关系正确，启用项刷新 | `SystemDictServiceImplTest` | 待执行 |
-| SYS-09 | 模拟角色缓存命中、未命中、失效及用户名预热 | 正确回源、淘汰和批量返回 | `SystemCacheServicesTest` | 待执行 |
-| SYS-10 | 从多种来源解析参与人及发起人组织 | 过滤非活跃用户，按规则解析组织和上级 | `SystemInternalParticipantControllerTest` | 待执行 |
-| SYS-11 | 遍历系统错误码 | 中英文消息均非空 | `SystemErrorI18nTest` | 待执行 |
+| SYS-01 | 实库修改可管理组织任职并分页，测试本人和受限角色 | 保留其他组织任职，越界变更不落库，查询按权限过滤 | `SystemUserDataScopePostgresTest` | 通过（6） |
+| SYS-02 | 切换任职、修改密码、加载停用及有效用户快照 | 强制校验目标组织与旧密码，快照反映权限状态 | `SystemAuthServiceImplTest` | 通过（8） |
+| SYS-03 | 更新租户和用户版本，写入大组织集合及快照 | 版本变更带有效期，大集合按阈值存储 | `AuthScopeCacheServiceImplTest` | 通过（4） |
+| SYS-04 | 变更角色权限、数据范围及共享角色 | 非法输入不改变状态，限制越权委派 | `SystemRoleServiceImplTest` | 通过（5） |
+| SYS-05 | 新增、编辑、删除并分页查看跨组织用户 | 管理范围和角色委派受限，不回传无权查看的任职 | `SystemUserServiceImplTest` | 通过（7） |
+| SYS-06 | 构建组织树，迁移子树及尝试循环挂载 | 保留所需祖先，级联更新路径并阻止成环 | `SystemOrgServiceImplTest` | 通过（4） |
+| SYS-07 | 按授权获取菜单并级联删除 | 仅列可见菜单，关联数据按契约清理 | `SystemMenuServiceImplTest` | 通过（2） |
+| SYS-08 | 修改字典类型及条目后读取缓存 | 级联关系正确，启用项刷新 | `SystemDictServiceImplTest` | 通过（3） |
+| SYS-09 | 模拟角色缓存命中、未命中、失效及用户名预热 | 正确回源、淘汰和批量返回 | `SystemCacheServicesTest` | 通过（2） |
+| SYS-10 | 从多种来源解析参与人及发起人组织 | 过滤非活跃用户，按规则解析组织和上级 | `SystemInternalParticipantControllerTest` | 通过（3） |
+| SYS-11 | 遍历系统错误码 | 中英文消息均非空 | `SystemErrorI18nTest` | 通过（1） |
 
 ## 消息通知服务
 
@@ -69,12 +94,12 @@
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| NTF-01 | 实库重复写同一业务事件，跨用户和跨租户更新已读 | 同一事件返回相同编号，其他收件人未读数不变 | `NotifyServicePostgresIntegrationTest` | 待执行 |
-| NTF-02 | 重复持久化、模拟分发故障，分页和读删消息 | 幂等与降级符合预期，收件箱读删按条件生效 | `NotifyServiceImplTest` | 待执行 |
-| NTF-03 | 分页跨越第 206 项，整页后空页并注入死信处理失败 | 游标不重复停留，重置后仍可继续处理 | `NotifyStreamConsumerTest` | 待执行 |
-| NTF-04 | 订阅、淘汰、推送、销毁连接及模拟消费组缺失 | 连接按生命周期清理，处理正常消息和缺组情况 | `NotifySseHubAndStreamConsumerTest` | 待执行 |
-| NTF-05 | 调用收件箱、推送、全员和指定用户发送入口 | 请求参数与服务调用一致 | `NotifyControllerTest` | 待执行 |
-| NTF-06 | 遍历通知错误码 | 中英文消息均非空 | `NotifyErrorI18nTest` | 待执行 |
+| NTF-01 | 实库重复写同一业务事件，跨用户和跨租户更新已读 | 同一事件返回相同编号，其他收件人未读数不变 | `NotifyServicePostgresIntegrationTest` | 通过（1） |
+| NTF-02 | 重复持久化、模拟分发故障，分页和读删消息 | 幂等与降级符合预期，收件箱读删按条件生效 | `NotifyServiceImplTest` | 通过（3） |
+| NTF-03 | 分页跨越第 206 项，整页后空页并注入死信处理失败 | 游标不重复停留，重置后仍可继续处理 | `NotifyStreamConsumerTest` | 通过（2） |
+| NTF-04 | 订阅、淘汰、推送、销毁连接及模拟消费组缺失 | 连接按生命周期清理，处理正常消息和缺组情况 | `NotifySseHubAndStreamConsumerTest` | 通过（2） |
+| NTF-05 | 调用收件箱、推送、全员和指定用户发送入口 | 请求参数与服务调用一致 | `NotifyControllerTest` | 通过（3） |
+| NTF-06 | 遍历通知错误码 | 中英文消息均非空 | `NotifyErrorI18nTest` | 通过（1） |
 
 ## 外部集成服务
 
@@ -82,19 +107,19 @@
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| INT-01 | 实库按租户、组织和本人范围分页查询端点 | 仅返回当前范围可见端点 | `IntegrationServicePostgresIntegrationTest` | 待执行 |
-| INT-02 | 受控端点执行调试、重试及授权调用 | 未授权不写入，合法调用移除内部控制头 | `ControlledWriteEndpointGuardTest` | 待执行 |
-| INT-03 | 重放旧日志、已脱敏日志和含额外请求头日志 | 拒绝不完整重放，区分原文中的星号 | `IntegrationReplayTriStateTest` | 待执行 |
-| INT-04 | 触发限流与熔断后等待恢复 | 限制、熔断和恢复符合规则 | `IntegrationGuardServiceTest` | 待执行 |
-| INT-05 | 解析静态凭据并模拟授权服务正常与失败响应 | 正确装配认证，令牌可缓存及淘汰，失败可识别 | `AuthResolverTest` | 待执行 |
-| INT-06 | 模拟成功、业务失败、重定向、纯文本与网络异常 | 按规则提取结果并区分失败 | `RestProtocolAdapterTest` | 待执行 |
-| INT-07 | 校验目标地址、保留头、模板转义及日志脱敏 | 拒绝非法覆盖，转义和脱敏正确 | `RestProtocolAdapterSecurityTest` | 待执行 |
-| INT-08 | 模拟两种协议版本、错误响应及连接失败 | 提取正常结果，异常不记成功 | `SoapProtocolAdapterTest` | 待执行 |
-| INT-09 | 测试配置存取和脱敏字段合并 | 正常往返，展示时隐藏敏感值 | `SecretCryptoServiceTest` | 待执行 |
-| INT-10 | 系统和端点增删改查、调试、重试和异常调用 | 范围过滤、日志和异常处理与操作一致 | `IntegrationServiceImplTest` | 待执行 |
-| INT-11 | 加载默认与严格策略 | 配置绑定正确 | `IntegrationSecurityPropertiesBindingTest` | 待执行 |
-| INT-12 | 提取重复占位符及无占位符的模板 | 按顺序去重或返回空 | `TemplateRenderUtilTest` | 待执行 |
-| INT-13 | 遍历集成错误码 | 中英文消息均非空 | `IntegrationErrorI18nTest` | 待执行 |
+| INT-01 | 实库按租户、组织和本人范围分页查询端点 | 仅返回当前范围可见端点 | `IntegrationServicePostgresIntegrationTest` | 通过（1） |
+| INT-02 | 受控端点执行调试、重试及授权调用 | 未授权不写入，合法调用移除内部控制头 | `ControlledWriteEndpointGuardTest` | 通过（5） |
+| INT-03 | 重放旧日志、已脱敏日志和含额外请求头日志 | 拒绝不完整重放，区分原文中的星号 | `IntegrationReplayTriStateTest` | 通过（2） |
+| INT-04 | 触发限流与熔断后等待恢复 | 限制、熔断和恢复符合规则 | `IntegrationGuardServiceTest` | 通过（2） |
+| INT-05 | 解析静态凭据并模拟授权服务正常与失败响应 | 正确装配认证，令牌可缓存及淘汰，失败可识别 | `AuthResolverTest` | 通过（3） |
+| INT-06 | 模拟成功、业务失败、重定向、纯文本与网络异常 | 按规则提取结果并区分失败 | `RestProtocolAdapterTest` | 通过（4） |
+| INT-07 | 校验目标地址、保留头、模板转义及日志脱敏 | 拒绝非法覆盖，转义和脱敏正确 | `RestProtocolAdapterSecurityTest` | 通过（4） |
+| INT-08 | 模拟两种协议版本、错误响应及连接失败 | 提取正常结果，异常不记成功 | `SoapProtocolAdapterTest` | 通过（4） |
+| INT-09 | 测试配置存取和脱敏字段合并 | 正常往返，展示时隐藏敏感值 | `SecretCryptoServiceTest` | 通过（3） |
+| INT-10 | 系统和端点增删改查、调试、重试和异常调用 | 范围过滤、日志和异常处理与操作一致 | `IntegrationServiceImplTest` | 通过（6） |
+| INT-11 | 加载默认与严格策略 | 配置绑定正确 | `IntegrationSecurityPropertiesBindingTest` | 通过（1） |
+| INT-12 | 提取重复占位符及无占位符的模板 | 按顺序去重或返回空 | `TemplateRenderUtilTest` | 通过（2） |
+| INT-13 | 遍历集成错误码 | 中英文消息均非空 | `IntegrationErrorI18nTest` | 通过（1） |
 
 ## 文件服务
 
@@ -102,12 +127,12 @@
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| FILE-01 | 实库查看文件列表并访问私有和其他租户文件 | 按组织及本人过滤，拒绝越权和公开访问私有文件 | `FileServicePostgresIntegrationTest` | 待执行 |
-| FILE-02 | 模拟上传、秒传、预签名确认、下载、删除和超限文件 | 元数据正确，拒绝超限及不满足存储条件的请求 | `FileStorageServiceImplTest` | 待执行 |
-| FILE-03 | 重复绑定、替换、解绑并批量查询 | 去重分组且排除已删除文件 | `FileBizRelationServiceImplTest` | 待执行 |
-| FILE-04 | 调用管理端及内部文件接口 | 请求参数、服务调用和返回值一致 | `FileControllerTest` | 待执行 |
-| FILE-05 | 分别使用相同与独立公开地址配置上传限制 | 按配置选择客户端并绑定文件限制 | `MinioPropertiesBindingTest` | 待执行 |
-| FILE-06 | 遍历文件错误码 | 中英文消息均非空 | `FileErrorI18nTest` | 待执行 |
+| FILE-01 | 实库查看文件列表并访问私有和其他租户文件 | 按组织及本人过滤，拒绝越权和公开访问私有文件 | `FileServicePostgresIntegrationTest` | 通过（2） |
+| FILE-02 | 模拟上传、秒传、预签名确认、下载、删除和超限文件 | 元数据正确，拒绝超限及不满足存储条件的请求 | `FileStorageServiceImplTest` | 通过（4） |
+| FILE-03 | 重复绑定、替换、解绑并批量查询 | 去重分组且排除已删除文件 | `FileBizRelationServiceImplTest` | 通过（3） |
+| FILE-04 | 调用管理端及内部文件接口 | 请求参数、服务调用和返回值一致 | `FileControllerTest` | 通过（3） |
+| FILE-05 | 分别使用相同与独立公开地址配置上传限制 | 按配置选择客户端并绑定文件限制 | `MinioPropertiesBindingTest` | 通过（3） |
+| FILE-06 | 遍历文件错误码 | 中英文消息均非空 | `FileErrorI18nTest` | 通过（1） |
 
 ## 审计服务
 
@@ -115,11 +140,11 @@
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| AUD-01 | 实库跨租户复用会话编号并按本人查询轨迹 | 统计和查询互相隔离 | `AuditServicePostgresIntegrationTest` | 待执行 |
-| AUD-02 | 记录数据变更和事件，读取时间线和导出 | 敏感字段脱敏，轨迹和告警按规则记录 | `AuditServiceImplTest` | 待执行 |
-| AUD-03 | 模拟登录失败达到阈值、成功登录及导出 | 按规则告警，成功事件不触发失败告警，导出含水印 | `LoginAuditServiceTest` | 待执行 |
-| AUD-04 | 传入有效、空白及无效保留天数 | 参数解析与归档数量符合约定 | `AuditArchiveJobHandlerTest` | 待执行 |
-| AUD-05 | 归档三类数据，触发告警并导出 | 归档、告警处理及带水印导出按规则完成 | `AuditArchiveAndAlertSupportTest` | 待执行 |
-| AUD-06 | 读取空链、完整与不一致的审计记录 | 空链返回初始值，完整性检查区分正常与异常 | `AuditHashChainSupportTest` | 待执行 |
-| AUD-07 | 解析常见浏览器和系统标识 | 识别对应客户端和系统 | `UserAgentParserTest` | 待执行 |
-| AUD-08 | 遍历审计错误码 | 中英文消息均非空 | `AuditErrorI18nTest` | 待执行 |
+| AUD-01 | 实库跨租户复用会话编号并按本人查询轨迹 | 统计和查询互相隔离 | `AuditServicePostgresIntegrationTest` | 通过（2） |
+| AUD-02 | 记录数据变更和事件，读取时间线和导出 | 敏感字段脱敏，轨迹和告警按规则记录 | `AuditServiceImplTest` | 通过（3） |
+| AUD-03 | 模拟登录失败达到阈值、成功登录及导出 | 按规则告警，成功事件不触发失败告警，导出含水印 | `LoginAuditServiceTest` | 通过（4） |
+| AUD-04 | 传入有效、空白及无效保留天数 | 参数解析与归档数量符合约定 | `AuditArchiveJobHandlerTest` | 通过（2） |
+| AUD-05 | 归档三类数据，触发告警并导出 | 归档、告警处理及带水印导出按规则完成 | `AuditArchiveAndAlertSupportTest` | 通过（3） |
+| AUD-06 | 读取空链、完整与不一致的审计记录 | 空链返回初始值，完整性检查区分正常与异常 | `AuditHashChainSupportTest` | 通过（3） |
+| AUD-07 | 解析常见浏览器和系统标识 | 识别对应客户端和系统 | `UserAgentParserTest` | 通过（1） |
+| AUD-08 | 遍历审计错误码 | 中英文消息均非空 | `AuditErrorI18nTest` | 通过（1） |
