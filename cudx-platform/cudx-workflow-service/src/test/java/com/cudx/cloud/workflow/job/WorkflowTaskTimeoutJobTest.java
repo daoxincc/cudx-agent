@@ -97,6 +97,7 @@ class WorkflowTaskTimeoutJobTest {
 
     @Test
     void handleTimeoutTasks_splitsRemindAndDueAtAndForbidsAutoApproveOnControlledAction() {
+        when(taskMapper.update(any())).thenReturn(1);
         OffsetDateTime fixedDueAt = OffsetDateTime.now().plusHours(12);
         WfTaskEntity remindTask = overdueTask("node_remind");
         remindTask.setDueAt(fixedDueAt);
@@ -170,7 +171,9 @@ class WorkflowTaskTimeoutJobTest {
     @ValueSource(booleans = {true, false})
     void handleTimeoutTasks_overdueRemindRespectsRemindAtInterval(boolean cooling) {
         WfTaskEntity overdueRemindTask = overdueTask("node_remind");
-        // remindAt 仍在 24 小时后，本轮扫描不应再次发信
+        if (!cooling) {
+            when(taskMapper.update(any())).thenReturn(1);
+        }
         overdueRemindTask.setRemindAt(cooling ? OffsetDateTime.now().plusHours(24) : null);
 
         Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
@@ -415,6 +418,46 @@ class WorkflowTaskTimeoutJobTest {
         // 必须清除 dueAt 防止无限重试与人工死锁，并发送人工接管站内通知
         verify(taskMapper).update(any());
         verify(noticeSender).send(any());
+    }
+
+    /** 同一份扫描结果只允许成功抢占提醒时间的调度发信，无截止时间时使用普通文案。 */
+    @Test
+    void sendsOnlyOnceForStaleReminderSnapshot() {
+        WfTaskEntity task = overdueTask("node_remind");
+        task.setDueAt(null);
+        task.setRemindAt(OffsetDateTime.now().minusMinutes(5));
+        Page<WfTaskEntity> page = new Page<>(1, 100);
+        page.setRecords(List.of(task));
+        Page<WfTaskEntity> empty = new Page<>(1, 100);
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenReturn(page, empty, page, empty);
+        when(taskMapper.update(any())).thenReturn(1, 0);
+        JobContext ctx = new JobContext(UUID.randomUUID(), UUID.randomUUID(),
+                "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-repeat");
+
+        assertTrue(job.handleTimeoutTasks(ctx).message().contains("催办 1"));
+        assertTrue(job.handleTimeoutTasks(ctx).message().contains("催办 0"));
+        ArgumentCaptor<NoticeSendCommand> notice = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender).send(notice.capture());
+        assertTrue(notice.getValue().title().startsWith("审批催办"));
+        assertTrue(notice.getValue().content().contains("待办理"));
+    }
+
+    /** 通知接口抛错时恢复原提醒时间，避免失败后等待一整天。 */
+    @Test
+    void releasesReminderOnSendException() {
+        WfTaskEntity task = overdueTask("node_remind");
+        task.setDueAt(null);
+        task.setRemindAt(OffsetDateTime.now().minusMinutes(5));
+        Page<WfTaskEntity> page = new Page<>(1, 100);
+        page.setRecords(List.of(task));
+        when(taskMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenReturn(page, new Page<>(1, 100));
+        when(taskMapper.update(any())).thenReturn(1);
+        doThrow(new IllegalStateException("模拟通知失败")).when(noticeSender).send(any());
+        JobResult result = job.handleTimeoutTasks(new JobContext(UUID.randomUUID(), UUID.randomUUID(),
+                "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-release"));
+        assertFalse(result.ok());
+        assertTrue(result.message().contains("催办 0"));
+        verify(taskMapper, times(2)).update(any());
     }
 
     private WfTaskEntity overdueTask(String nodeId) {

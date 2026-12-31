@@ -48,6 +48,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 public class WorkflowTaskTimeoutJob {
 
+    /** 催办成功后次日同一时刻允许再次提醒。 */
+    private static final int REMINDER_INTERVAL_HOURS = 24;
     private static final int BATCH_SIZE = 100;
     private static final int MAX_PAGES_PER_RUN = 50;
 
@@ -136,12 +138,9 @@ public class WorkflowTaskTimeoutJob {
                     continue;
                 }
                 try {
-                    sendRemindNotice(task, now);
-                    taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
-                            .eq(WfTaskEntity::getId, task.getId())
-                            .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                            .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
-                    reminded++;
+                    if (tryRemind(task, now)) {
+                        reminded++;
+                    }
                 } catch (Exception ex) {
                     failed++;
                     log.warn("发送工作流审批任务催办通知失败: taskId={}, error={}", task.getId(), ex.getMessage(), ex);
@@ -242,12 +241,7 @@ public class WorkflowTaskTimeoutJob {
                         }
                     } else {
                         // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰
-                        if (task.getRemindAt() == null || !now.isBefore(task.getRemindAt())) {
-                            sendRemindNotice(task, now);
-                            taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
-                                    .eq(WfTaskEntity::getId, task.getId())
-                                    .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
-                                    .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+                        if (tryRemind(task, now)) {
                             reminded++;
                         }
                     }
@@ -353,7 +347,7 @@ public class WorkflowTaskTimeoutJob {
                 .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
                 .eq(WfTaskEntity::getDueAt, task.getDueAt())
                 .set(WfTaskEntity::getDueAt, null)
-                .set(WfTaskEntity::getRemindAt, now.plusHours(24)));
+                .set(WfTaskEntity::getRemindAt, now.plusHours(REMINDER_INTERVAL_HOURS)));
         if (updated == 0) {
             return false;
         }
@@ -381,6 +375,52 @@ public class WorkflowTaskTimeoutJob {
             log.warn("发送超时自动通过转人工接管通知失败: taskId={}, error={}", task.getId(), notifyEx.getMessage());
         }
         return true;
+    }
+
+    /**
+     * 普通和超时催办共用同一提醒时间，只有成功推进该时间的调度才能发送。
+     *
+     * @param task 扫描到的待办
+     * @param now 本轮扫描时间
+     * @return 是否调用通知接口成功
+     */
+    private boolean tryRemind(WfTaskEntity task, OffsetDateTime now) {
+        if (task.getRemindAt() != null && now.isBefore(task.getRemindAt())) {
+            return false;
+        }
+        OffsetDateTime next = now.plusHours(REMINDER_INTERVAL_HOURS);
+        if (!changeReminderTime(task, task.getRemindAt(), next)) {
+            return false;
+        }
+        try {
+            sendRemindNotice(task, now);
+            return true;
+        } catch (RuntimeException ex) {
+            // 只撤销本次更新，不覆盖已办结、转人工或重新排期的任务。
+            if (!changeReminderTime(task, next, task.getRemindAt())) {
+                log.debug("催办失败后任务状态已变化，跳过恢复提醒时间: taskId={}", task.getId());
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * 按待办状态、原截止时间与预期提醒时间执行条件更新。
+     *
+     * @param task 任务快照
+     * @param expected 预期提醒时间，首次超时催办可能为空
+     * @param replacement 更新后的提醒时间
+     * @return 是否更新成功
+     */
+    private boolean changeReminderTime(WfTaskEntity task, OffsetDateTime expected, OffsetDateTime replacement) {
+        return taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                .eq(WfTaskEntity::getId, task.getId())
+                .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                .isNull(task.getDueAt() == null, WfTaskEntity::getDueAt)
+                .eq(task.getDueAt() != null, WfTaskEntity::getDueAt, task.getDueAt())
+                .isNull(expected == null, WfTaskEntity::getRemindAt)
+                .eq(expected != null, WfTaskEntity::getRemindAt, expected)
+                .set(WfTaskEntity::getRemindAt, replacement)) > 0;
     }
 
     /**
