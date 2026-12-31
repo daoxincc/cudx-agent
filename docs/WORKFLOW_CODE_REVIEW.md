@@ -1,5 +1,67 @@
 # Workflow 逻辑与代码审查
 
+## 第十轮复核（1e9b1e64）
+
+对比 `f40b4caa..1e9b1e64`。**WF-37 至 WF-41 的原复现用例均通过。** 扩展测试发现 WF-39、WF-41 各有一处边界遗漏，另有 3 项新问题。建议优先处理 WF-42、WF-43，这两项都可由设计器日常编辑触发。下方行号对应本轮提交。
+
+### 第九轮问题复测
+
+| 编号 | 已验证的结果 |
+| --- | --- |
+| WF-37 | [列表测试](../cudx-agent-web/src/views/workflow/definitions/__tests__/DefinitionsIndex.spec.ts#L93)确认发送行记录的更新时间，收到 409 后刷新列表。[控制器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controller/WorkflowDefinitionController.java#L102)拒绝无修订时间的发布。服务层过期修订测试通过，未执行真实并发事务。 |
+| WF-38 | 通过[属性面板](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L140)删除第一项再新增，两项值不同。真实 Element Plus 单选组回填 opt2 时只有一个选中项。后端拒绝重复 opt2。 |
+| WF-39 | [发布校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L499)拒绝 A 与 a 同时出现，也拒绝带首尾空格的选项值。非 ASCII 情况见下文。 |
+| WF-40 | [图校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L56)拒绝同名 CC、APPROVAL 节点及同一条件下的重复分支 ID。 |
+| WF-41 | [默认分支计数](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L164)对有有效分支的列表生效。仅有 EQ 分支时拒绝发布，多个默认分支的服务测试也通过。空列表仍遗漏。 |
+
+### WF-42 · P1　表单字段改名后，条件仍引用旧名称，导致走错分支
+
+[字段标识输入框](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L247)直接修改字段名。[条件节点](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L294)默认使用 `start.amount GTE 10000`。[发布服务](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowDefinitionServiceImpl.java#L479)分别校验图和表单，没有核对该字段是否存在。
+
+**复现**　将 NUMBER 字段 amount 改为 total，保留原条件。图、自动审批必填规则和表单均通过发布校验。调用发起表单过滤与条件执行器，输入 15000 得到 `{total=15000}`，命中默认分支。仅把表达式改为 `start.total` 后，相同输入命中金额分支。[发起时的变量来源](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowInstanceStartSupport.java#L205)与此一致。
+
+**建议**　字段改名或删除前列出受影响的条件。发布时结合表单核对可明确解析的字段引用，保留系统变量、动态节点输出和旧版兼容路径。回归覆盖改名、删除及修正表达式后重新发布。
+
+### WF-43 · P2　栅格切换为单列会直接丢弃其他列的字段
+
+**真实控件复现**　在双列栅格第二列放一个数字控件，点击[单列预设](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L184)，再切回双列。两列子控件总数从 1 变成 0，前端表单校验仍通过。[布局切换](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L120)只复制新列数范围内的同位置子控件，未迁移其余内容，也没有确认提示。[保存设计器草稿](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L588)会序列化这份缺少字段的表单。测试未写入持久化数据。
+
+**建议**　缩减列数时将被移除列的控件依次迁入最后一列，保留控件 ID、字段标识和规则。若产品设计要求删除，先列出受影响字段并允许取消。补测三列转两列、嵌套分组及保存后重新打开。
+
+### WF-41 延伸 · P1　空分支列表或空分支 ID 会选中所有出边
+
+用构造图复现。条件节点有 yes、no 两条出边，分别连接不同结束节点。
+
+| 配置 | 发布校验 | 实际返回句柄 | 匹配出边数 |
+| --- | --- | --- | --- |
+| `branches: []` | 通过 | null | 2 |
+| 普通分支 ID 为空、条件命中，另有合法默认分支 no | 通过 | 空字符串 | 2 |
+| 正常条件命中，分支 ID 为 yes | 通过 | yes | 1 |
+
+[图校验器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L142)对空列表只要求存在出边，遍历时跳过空 ID。[执行器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L42)在无条件时返回普通继续结果，命中空 ID 时返回空句柄。[出边查询](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/model/WorkflowGraph.java#L55)把二者都解释为全部出边，[引擎](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowEngine.java#L386)据此将目标加入队列。未在正常设计器操作中生成这两类异常图。
+
+**建议**　发布和发起时拒绝空分支集合、缺失或空白 ID。运行时对条件节点单独检查句柄，异常时停止推进。保留其他节点正常的多路分发行为。
+
+### WF-44 · P2　未知条件运算符被当成相等判断
+
+构造图将 GTE 误写为 GTEQ。[参数校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L242)在比较值非空时放行，[执行器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L117)对未知值调用相等比较。实际值为 15000 时，GTEQ 10000 走默认分支，GTEQ 15000 命中，正确的 GTE 10000 也命中。该场景针对异常或旧版配置，当前设计器下拉项不提供 GTEQ。
+
+**建议**　让发布校验和执行器共用支持的运算符及历史别名清单，明确区分未填写与未知值。未知值应提示修正配置。
+
+### WF-39 延伸 · P3　少数 Unicode 选项仍会命中同一条件
+
+[前端校验](../cudx-agent-web/src/utils/workflowForm.ts#L884)和[后端校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L523)使用转小写去重，[执行器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L167)使用 `equalsIgnoreCase`。两种比较规则存在差异。后端实测 RADIO 选项 I 与 ı（U+0131）可同时发布，提交后者仍命中 EQ I。希腊字母 σ 和 ς 也复现。
+
+**建议**　统一选项唯一性与运行时相等判断的规则，加入上述字符对及普通 ASCII 的回归用例。
+
+### 本轮验证范围
+
+- Maven 工作流测试 176 项，167 通过，0 失败，9 项 PostgreSQL 集成测试因 Docker 不可用跳过。
+- 前端工作流单测 9 个文件、35 项全部通过，类型检查与生产构建通过。
+- 额外运行 2 项临时 Vitest 组件测试，分别确认单选项修复和栅格字段丢失。通过 JShell 调用编译后的校验器、表单服务、条件执行器和出边查询。未执行完整实例或真实数据库写入。临时用例已移除，本轮只更新报告。
+
+---
+
 ## 第九轮复核（f40b4caa）
 
 对比 `fb59537e..f40b4caa`。**WF-33 至 WF-36 通过复测，WF-37 在设计器中通过，定义列表仍有遗漏。** 新增 4 项可复现问题。建议优先补齐列表发布的修订校验，再处理选项值冲突。以下行号对应本轮提交。
