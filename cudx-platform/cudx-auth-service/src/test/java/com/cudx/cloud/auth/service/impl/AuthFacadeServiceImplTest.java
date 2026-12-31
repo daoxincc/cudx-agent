@@ -350,4 +350,22 @@ class AuthFacadeServiceImplTest {
                 .refreshToken(new OAuth2RefreshToken("valid-refresh", now, now.plusSeconds(3600)))
                 .build();
     }
+
+    /** 续签未获得新刷新令牌时不能保存半成品授权或移除旧会话。 */
+    @Test
+    void refreshPreservesSessionWhenRefreshGenerationFails() {
+        var client = webClient();
+        var existing = existingSession(client);
+        when(authorizationService.findByToken("valid-refresh", OAuth2TokenType.REFRESH_TOKEN)).thenReturn(existing);
+        when(clientRepository.findById(client.getId())).thenReturn(client);
+        when(userDetailsService.loadUserByUsername("alice"))
+                .thenReturn(sampleUser(UUID.randomUUID(), UUID.randomUUID(), true));
+        Instant now = Instant.now();
+        var access = new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "new-access", now, now.plusSeconds(60));
+        when(tokenGenerator.generate(any(OAuth2TokenContext.class))).thenReturn(access).thenReturn(null);
+
+        assertEquals(500, assertThrows(BusinessException.class, () -> service.refresh("valid-refresh")).getHttpStatus());
+        verify(authorizationService, org.mockito.Mockito.never()).save(any());
+        verify(authorizationService, org.mockito.Mockito.never()).remove(any());
+    }
 }

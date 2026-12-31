@@ -643,9 +643,12 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         if (client.getAuthorizationGrantTypes().contains(AuthorizationGrantType.REFRESH_TOKEN)) {
             OAuth2Token generatedRefresh = tokenGenerator.generate(
                     ctxBuilder.tokenType(OAuth2TokenType.REFRESH_TOKEN).build());
-            if (generatedRefresh instanceof OAuth2RefreshToken refreshToken) {
-                authBuilder.refreshToken(refreshToken);
+            // 续签成功后会移除旧授权，必须先确认新令牌完整。
+            if (!(generatedRefresh instanceof OAuth2RefreshToken refreshToken)) {
+                // 刷新令牌签发失败
+                throw BusinessException.of(AuthErrorCode.REFRESH_TOKEN_ISSUE_FAILED);
             }
+            authBuilder.refreshToken(refreshToken);
         }
         return authBuilder.build();
     }

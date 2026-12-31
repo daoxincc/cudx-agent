@@ -136,10 +136,12 @@ public class PasswordGrantAuthenticationProvider implements AuthenticationProvid
         if (registeredClient.getAuthorizationGrantTypes().contains(AuthorizationGrantType.REFRESH_TOKEN)) {
             OAuth2TokenContext refreshContext = contextBuilder.tokenType(OAuth2TokenType.REFRESH_TOKEN).build();
             OAuth2Token generatedRefresh = tokenGenerator.generate(refreshContext);
-            if (generatedRefresh instanceof OAuth2RefreshToken rt) {
-                refreshToken = rt;
-                authBuilder.refreshToken(refreshToken);
+            // 与网页登录保持一致，启用刷新授权时只保存完整的令牌对。
+            if (!(generatedRefresh instanceof OAuth2RefreshToken rt)) {
+                throw new OAuth2AuthenticationException(OAuth2ErrorCodes.SERVER_ERROR);
             }
+            refreshToken = rt;
+            authBuilder.refreshToken(refreshToken);
         }
 
         authorizationService.save(authBuilder.build());

@@ -197,4 +197,19 @@ class PasswordGrantAuthenticationProviderTest {
         return new OAuth2ClientAuthenticationToken(
                 client, ClientAuthenticationMethod.CLIENT_SECRET_BASIC, "web-secret");
     }
+
+    /** 已启用刷新授权时，签发失败不得静默保存只有访问令牌的授权。 */
+    @Test
+    void rejectsIncompleteTokenPair() {
+        var user = User.withUsername("alice").password("pbkdf2$hash").authorities("ROLE_ADMIN").build();
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(user);
+        when(passwordEncoder.matches("Pass@2026", "pbkdf2$hash")).thenReturn(true);
+        Instant now = Instant.now();
+        var access = new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "new-access", now, now.plusSeconds(60));
+        when(tokenGenerator.generate(any(OAuth2TokenContext.class))).thenReturn(access).thenReturn(null);
+        var request = new PasswordGrantAuthenticationToken(validClientAuth(), "alice", "Pass@2026", Set.of());
+        var error = assertThrows(OAuth2AuthenticationException.class, () -> provider.authenticate(request));
+        assertEquals(OAuth2ErrorCodes.SERVER_ERROR, error.getError().getErrorCode());
+        verify(authorizationService, never()).save(any());
+    }
 }
