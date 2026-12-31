@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.api.job.config.CudxJobExecutorMetadataPostProcessor;
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
 import com.cudx.cloud.job.dto.ExecutorServiceVO;
@@ -493,5 +494,25 @@ class JobDispatcherTest {
         assertEquals("UNKNOWN", logs.getValue().getTriggerStatus());
         assertTrue(logs.getValue().getDurationMs() < 4000, "应在五秒响应结束前释放派发线程");
         verify(alarmService).sendFailureAlarm(eq(job), any(), contains("超时"));
+    }
+
+    /** 目标已成功处理请求时，错误的响应字符集不应导致任务失败。 */
+    @Test
+    void shouldKeepSuccessForUnsupportedResponseCharset() {
+        mockServer.createContext("/charset", exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=unknown-encoding");
+            byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/charset");
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<JobLogEntity> logs = ArgumentCaptor.forClass(JobLogEntity.class);
+        verify(jobLogMapper).insert(logs.capture());
+        assertEquals(JobHandleStatus.SUCCESS.name(), logs.getValue().getHandleStatus());
+        assertEquals("HTTP 200", logs.getValue().getHandleMsg());
+        org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
 }

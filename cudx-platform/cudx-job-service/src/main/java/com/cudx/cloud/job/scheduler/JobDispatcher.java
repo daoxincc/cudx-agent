@@ -28,6 +28,7 @@ import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -807,7 +808,14 @@ public class JobDispatcher {
             // 重定向不能证明目标已处理本次调用，错误正文也不应进入告警。
             throw new RestClientResponseException("HTTP " + status.value(), status, "", null, null, null);
         }
-        MediaType type = response.getHeaders().getContentType();
+        MediaType type;
+        try {
+            type = response.getHeaders().getContentType();
+        } catch (InvalidMediaTypeException ex) {
+            // 响应正文仅用于日志，无法解码时保留目标已返回的成功状态。
+            log.warn("HTTP 任务响应类型无效，仅记录状态码：{}", status.value());
+            return "HTTP " + status.value();
+        }
         var charset = type != null && type.getCharset() != null ? type.getCharset() : StandardCharsets.UTF_8;
         try (var reader = new BufferedReader(new InputStreamReader(response.getBody(), charset))) {
             StringBuilder result = new StringBuilder();
