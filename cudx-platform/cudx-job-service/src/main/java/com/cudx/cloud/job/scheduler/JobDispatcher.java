@@ -26,12 +26,17 @@ import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.ConnectException;
+import java.nio.charset.StandardCharsets;
 import java.net.NoRouteToHostException;
 import java.net.UnknownHostException;
 import java.time.Duration;
@@ -56,6 +61,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class JobDispatcher {
 
+    /** HTTP 执行结果在日志中保留的最大字符数。 */
+    private static final int HTTP_RESULT_LIMIT = 4000;
     private static final Logger log = LoggerFactory.getLogger(JobDispatcher.class);
     private static final ParameterizedTypeReference<R<String>> R_STRING_TYPE = new ParameterizedTypeReference<>() {};
     private static final ParameterizedTypeReference<R<Boolean>> R_BOOLEAN_TYPE = new ParameterizedTypeReference<>() {};
@@ -569,27 +576,19 @@ public class JobDispatcher {
 
         long startMs = System.currentTimeMillis();
         try {
-            var responseEntity = directRestClient.post()
+            String responseBody = directRestClient.post()
                     .uri(job.getHandlerName())
                     .header("X-Trace-Id", logEntity.getTraceId())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(StringUtils.hasText(param) ? param : "{}")
-                    .retrieve()
-                    .onStatus(status -> !status.is2xxSuccessful(), (request, response) -> {
-                        // 重定向不能证明目标已处理本次调用，错误正文也不应进入告警。
-                        throw new IllegalStateException("HTTP " + response.getStatusCode().value());
-                    })
-                    .toEntity(String.class);
-            String responseBody = responseEntity.getBody();
+                    .exchange((request, response) -> readHttpResult(response));
             OffsetDateTime end = OffsetDateTime.now();
             logEntity.setTriggerStatus(JobTriggerStatus.SUCCESS.name());
             logEntity.setTriggerMsg("HTTP POST 调度成功");
             logEntity.setHandleStatus(JobHandleStatus.SUCCESS.name());
             logEntity.setHandleEndTime(end);
             logEntity.setDurationMs(System.currentTimeMillis() - startMs);
-            logEntity.setHandleMsg(responseBody != null && responseBody.length() > 4000
-                    ? responseBody.substring(0, 4000) + "... [响应已截断]"
-                    : (responseBody != null ? responseBody : "HTTP " + responseEntity.getStatusCode().value()));
+            logEntity.setHandleMsg(responseBody);
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
@@ -710,6 +709,38 @@ public class JobDispatcher {
         } catch (Exception ex) {
             log.warn("拉取执行器处理器清单失败: uri={}, reason={}", instance.getUri(), ex.getMessage());
             return Collections.emptyList();
+        }
+    }
+
+    /**
+     * 按声明的字符集限量读取成功响应，避免大响应占满堆内存。
+     *
+     * @param response 目标响应
+     * @return 可写入日志的响应摘要
+     * @throws IOException 读取响应失败
+     */
+    private String readHttpResult(ClientHttpResponse response) throws IOException {
+        var status = response.getStatusCode();
+        if (!status.is2xxSuccessful()) {
+            // 重定向不能证明目标已处理本次调用，错误正文也不应进入告警。
+            throw new IllegalStateException("HTTP " + status.value());
+        }
+        MediaType type = response.getHeaders().getContentType();
+        var charset = type != null && type.getCharset() != null ? type.getCharset() : StandardCharsets.UTF_8;
+        try (var reader = new BufferedReader(new InputStreamReader(response.getBody(), charset))) {
+            StringBuilder result = new StringBuilder();
+            for (int ch; (ch = reader.read()) != -1; ) {
+                if (result.length() == HTTP_RESULT_LIMIT) {
+                    // 截断位置不能拆开 UTF-16 代理对。
+                    if (Character.isHighSurrogate(result.charAt(HTTP_RESULT_LIMIT - 1))) {
+                        result.setLength(HTTP_RESULT_LIMIT - 1);
+                    }
+                    return result + "... [响应已截断]";
+                }
+                // 数据库文本字段无法保存空字符。
+                result.append(ch == 0 ? '\uFFFD' : (char) ch);
+            }
+            return result.isEmpty() ? "HTTP " + status.value() : result.toString();
         }
     }
 }

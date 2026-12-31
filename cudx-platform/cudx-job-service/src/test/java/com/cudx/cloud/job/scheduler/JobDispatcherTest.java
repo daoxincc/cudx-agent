@@ -142,7 +142,7 @@ class JobDispatcherTest {
 
     @Test
     void dispatchHttpJob_handlesSuccessTruncationAndFailure() {
-        String longResp = "A".repeat(4050);
+        String longResp = "中\0" + "A".repeat(3997) + "😀尾部";
         mockServer.createContext("/hook/ok", exchange -> {
             byte[] body = longResp.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
@@ -169,7 +169,7 @@ class JobDispatcherTest {
         assertTrue(updates.getValue().getSqlSegment().contains("handle_status"));
         assertTrue(updates.getValue().getSqlSet().contains("handle_end_time"));
         assertEquals("SUCCESS", okCaptor.getValue().getHandleStatus());
-        assertTrue(okCaptor.getValue().getHandleMsg().endsWith("... [响应已截断]"));
+        assertEquals("中�" + "A".repeat(3997) + "... [响应已截断]", okCaptor.getValue().getHandleMsg());
 
         JobInfoEntity errJob = httpJob("http://127.0.0.1:" + serverPort + "/hook/err");
         assertNotNull(dispatcher.dispatch(new JobDispatcher.DispatchCommand(errJob, JobTriggerType.MANUAL, null, null, 0)));
