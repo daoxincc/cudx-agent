@@ -27,9 +27,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -64,12 +61,6 @@ class WorkflowPostgresIntegrationTest {
     private static final String TENANT_A = "tc_wf_pg_a";
     private static final String TENANT_B = "tc_wf_pg_b";
 
-    private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
-    private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
-    private static final String EXTERNAL_PASS = System.getProperty("cudx.pg.test.password", "cudx123456");
-
-    private static PostgreSQLContainer pgContainer;
-
     @Autowired
     private WfDefinitionMapper definitionMapper;
 
@@ -87,45 +78,10 @@ class WorkflowPostgresIntegrationTest {
 
     private WorkflowDefinitionServiceImpl definitionService;
 
-    static boolean isDatabaseAvailable() {
-        if (!EXTERNAL_URL.isBlank()) {
-            return true;
-        }
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Exception ex) {
-            return false;
-        }
-    }
-
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
-        String url;
-        String username;
-        String password;
-        if (!EXTERNAL_URL.isBlank()) {
-            url = EXTERNAL_URL;
-            username = EXTERNAL_USER;
-            password = EXTERNAL_PASS;
-        } else {
-            if (pgContainer == null) {
-                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
-                        .asCompatibleSubstituteFor("postgres");
-                pgContainer = new PostgreSQLContainer(image)
-                        .withDatabaseName("cudx_wf_pg_it")
-                        .withUsername("cudx")
-                        .withPassword("cudx123456");
-                pgContainer.start();
-            }
-            url = pgContainer.getJdbcUrl();
-            username = pgContainer.getUsername();
-            password = pgContainer.getPassword();
-        }
-        ensureTablesInitialized(url, username, password);
-        registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.datasource.username", () -> username);
-        registry.add("spring.datasource.password", () -> password);
-        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        WorkflowPostgresEnvAvailableCondition.registerDatabase(registry, "cudx_wf_pg_it",
+                WorkflowPostgresIntegrationTest::ensureTablesInitialized);
     }
 
     private static void ensureTablesInitialized(String url, String username, String password) {

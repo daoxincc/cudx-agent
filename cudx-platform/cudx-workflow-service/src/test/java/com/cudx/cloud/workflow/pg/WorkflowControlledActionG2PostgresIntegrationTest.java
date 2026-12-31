@@ -79,9 +79,6 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 import org.springframework.web.util.UriComponentsBuilder;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.OutputStream;
@@ -183,8 +180,6 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     private static final String TENANT = "tc_wf_g2_pg";
     private static final String SECRET = "wave1-g2-pg-test-secret";
 
-    private static PostgreSQLContainer pgContainer;
-
     @Autowired
     private WfDefinitionMapper definitionMapper;
     @Autowired
@@ -218,20 +213,8 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
 
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
-        if (pgContainer == null) {
-            DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
-                    .asCompatibleSubstituteFor("postgres");
-            pgContainer = new PostgreSQLContainer(image)
-                    .withDatabaseName("cudx_wf_g2_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        ensureTablesInitialized(pgContainer.getJdbcUrl(), pgContainer.getUsername(), pgContainer.getPassword());
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
-        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        WorkflowPostgresEnvAvailableCondition.registerDatabase(registry, "cudx_wf_g2_it",
+                WorkflowControlledActionG2PostgresIntegrationTest::ensureTablesInitialized);
     }
 
     private static void ensureTablesInitialized(String url, String username, String password) {
