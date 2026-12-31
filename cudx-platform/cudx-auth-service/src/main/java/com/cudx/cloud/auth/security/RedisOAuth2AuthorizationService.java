@@ -7,6 +7,7 @@ import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2RefreshToken;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.endpoint.OidcParameterNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationCode;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
@@ -210,6 +211,9 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (token == null || token.isBlank()) {
             return null;
         }
+        if (tokenType != null && resolveIndexPrefix(tokenType) == null) {
+            return null;
+        }
         String hash = sha256(token);
         String authId = null;
         try {
@@ -220,7 +224,34 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (authId == null) {
             authId = lookupLocalTokenIndex(hash, tokenType);
         }
-        return authId != null ? findById(authId) : null;
+        OAuth2Authorization current = authId != null ? findById(authId) : null;
+        // 更新同一授权时旧索引可能尚未过期，按授权当前内容复核查询结果。
+        return current != null && matchesToken(current, token, tokenType) ? current : null;
+    }
+
+    /**
+     * 校验令牌或授权状态值是否仍属于当前授权，令牌有效期由调用方按协议判断。
+     *
+     * @param authorization 当前授权
+     * @param value 查询值
+     * @param type 指定类型，空值表示任意支持的类型
+     * @return 查询值与当前授权匹配时返回真
+     */
+    private boolean matchesToken(OAuth2Authorization authorization, String value, OAuth2TokenType type) {
+        if (type == null || OAuth2ParameterNames.STATE.equals(type.getValue())) {
+            if (value.equals(authorization.getAttribute(OAuth2ParameterNames.STATE))) {
+                return true;
+            }
+            return type == null && authorization.getToken(value) != null;
+        }
+        OAuth2Authorization.Token<?> current = switch (type.getValue()) {
+            case OAuth2ParameterNames.ACCESS_TOKEN -> authorization.getAccessToken();
+            case OAuth2ParameterNames.REFRESH_TOKEN -> authorization.getRefreshToken();
+            case OAuth2ParameterNames.CODE -> authorization.getToken(OAuth2AuthorizationCode.class);
+            case OidcParameterNames.ID_TOKEN -> authorization.getToken(OidcIdToken.class);
+            default -> null;
+        };
+        return current != null && value.equals(current.getToken().getTokenValue());
     }
 
     /**
@@ -267,7 +298,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
      * 根据令牌类型解析对应的索引前缀。
      *
      * @param tokenType OAuth2 令牌类型
-     * @return 对应的索引键前缀
+     * @return 对应的索引键前缀，类型不支持时返回空值
      */
     private String resolveIndexPrefix(OAuth2TokenType tokenType) {
         if (OAuth2ParameterNames.STATE.equals(tokenType.getValue())) {
@@ -282,7 +313,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (OAuth2TokenType.REFRESH_TOKEN.equals(tokenType)) {
             return KEY_REFRESH_PREFIX;
         }
-        return KEY_ID_TOKEN_PREFIX;
+        return OidcParameterNames.ID_TOKEN.equals(tokenType.getValue()) ? KEY_ID_TOKEN_PREFIX : null;
     }
 
     /**

@@ -101,7 +101,14 @@ class OAuth2SessionAndAuthorizationDegradationTest {
         assertNotNull(byToken);
         assertEquals("auth-fallback-1", byToken.getId());
 
-        assertDoesNotThrow(() -> authService.remove(auth));
+        OAuth2Authorization renewed = OAuth2Authorization.from(auth)
+                .accessToken(new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER,
+                        "access-token-fallback-2", now, now.plusSeconds(600)))
+                .build();
+        authService.save(renewed);
+        assertNull(authService.findByToken("access-token-fallback-1", OAuth2TokenType.ACCESS_TOKEN));
+        assertNotNull(authService.findByToken("access-token-fallback-2", OAuth2TokenType.ACCESS_TOKEN));
+        assertDoesNotThrow(() -> authService.remove(renewed));
         assertNull(authService.findById("auth-fallback-1"));
         assertNull(authService.findByToken("access-token-fallback-1", OAuth2TokenType.ACCESS_TOKEN));
     }
@@ -152,7 +159,16 @@ class OAuth2SessionAndAuthorizationDegradationTest {
         assertNotNull(authService.findByToken("id-token-val-1", new OAuth2TokenType("id_token")));
         assertNotNull(authService.findByToken("refresh-val-1", null));
 
-        authService.remove(auth);
+        // 同一授权更新令牌后，旧索引不能再指向新令牌对应的授权。
+        OAuth2Authorization renewed = OAuth2Authorization.from(auth)
+                .refreshToken(new OAuth2RefreshToken("refresh-val-2", now, now.plusSeconds(86400)))
+                .build();
+        authService.save(renewed);
+        assertNotNull(authService.findByToken("refresh-val-2", OAuth2TokenType.REFRESH_TOKEN));
+        assertNull(authService.findByToken("refresh-val-1", OAuth2TokenType.REFRESH_TOKEN));
+        assertNull(authService.findByToken("refresh-val-1", null));
+        assertNull(authService.findByToken("id-token-val-1", new OAuth2TokenType("unsupported")));
+        authService.remove(renewed);
         assertNull(authService.findById("auth-normal-1"));
         assertNull(authService.findByToken("access-val-1", OAuth2TokenType.ACCESS_TOKEN));
     }
