@@ -571,4 +571,36 @@ class JobExecutionEngineTest {
             engine.shutdown();
         }
     }
+
+    /** 开始通知阻塞期间也要消耗执行预算，不能超时后才调用处理器。 */
+    @Test
+    void shouldTimeOutWhileReportingRunning() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch terminal = new CountDownLatch(1);
+        List<JobHandleStatus> results = new ArrayList<>();
+        JobExecutionEngine engine = new JobExecutionEngine(registerSample(new SampleHandler(null, null, calls)), event -> {
+            if (event.handleStatus() == JobHandleStatus.RUNNING) {
+                try {
+                    release.await(2, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    org.slf4j.LoggerFactory.getLogger(getClass()).debug("开始通知因任务超时而中断", ex);
+                    Thread.currentThread().interrupt();
+                }
+            } else {
+                results.add(event.handleStatus());
+                terminal.countDown();
+            }
+        });
+        try {
+            engine.submit(new JobExecuteRequest(UUID.randomUUID(), UUID.randomUUID(), "job", "sampleHandler",
+                    "{}", 0, 1, 1, JobBlockStrategy.DISCARD_LATER, "trace"));
+            assertTrue(terminal.await(5, TimeUnit.SECONDS));
+            assertEquals(List.of(JobHandleStatus.TIMEOUT), results);
+            assertEquals(0, calls.get());
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
 }

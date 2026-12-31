@@ -385,9 +385,7 @@ public class JobExecutionEngine {
             }
             // 仅在获得执行资格后开始计时，排队期间中断没有执行开始时间。
             startTime = OffsetDateTime.now();
-            reportQuietly(new JobCallbackRequest(
-                    request.logId(), JobHandleStatus.RUNNING, "执行器已开始运行处理器 " + request.handlerName(), startTime, null, null));
-
+            // 调度中心从开始时间计算超时，同步上报耗时也应计入执行窗口。
             if (request.timeoutSeconds() > 0) {
                 timeoutWatcher = timeoutScheduler.schedule(
                         () -> task.timeout("执行超过设定超时时间 " + request.timeoutSeconds() + " 秒，已强制中断"),
@@ -397,6 +395,9 @@ public class JobExecutionEngine {
             }
 
             // 运行通知可能阻塞，返回后再次核对取消和超时标记。
+            reportQuietly(new JobCallbackRequest(
+                    request.logId(), JobHandleStatus.RUNNING, "执行器已开始运行处理器 " + request.handlerName(), startTime, null, null));
+
             if (task.cancelled || task.timedOut) {
                 throw new InterruptedException(task.cancelReason);
             }
