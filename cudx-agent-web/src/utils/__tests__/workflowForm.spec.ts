@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   compareDecimalValues,
   computeApprovalFormDiff,
+  createDefaultFormItem,
   isFormFieldValueEqual,
   migrateFormDataForSchemaWithReport,
   normalizeExactDecimal,
   parseFormDataPreservingDecimals,
+  type FormFieldItem,
   type FormSchemaV2
 } from '../workflowForm'
 
@@ -136,5 +138,59 @@ describe('workflowForm (WF-21, WF-22, WF-23)', () => {
       formData: { flag: true },
       baseFormData: { flag: false }
     })
+
+    // 3. 审批节点设为 REQUIRED 且服务端缺失时，即使保留 UI 默认值 false 也应随 baseFormData.flag=null 提交，避免后端必填拦截
+    const requiredDefaultFill = computeApprovalFormDiff(
+      schema,
+      { flag: 'REQUIRED' },
+      { flag: false },
+      { flag: false },
+      'READONLY',
+      {}
+    )
+    expect(requiredDefaultFill).toEqual({
+      formData: { flag: false },
+      baseFormData: { flag: null }
+    })
+
+    // 4. 非必填开关服务端缺失时，若用户主动操作过（如先开再关），应显式提交 false + base=null；未操作不提交
+    expect(
+      computeApprovalFormDiff(schema, { flag: 'EDIT' }, { flag: false }, { flag: false }, 'READONLY', {}, new Set(['flag']))
+    ).toEqual({
+      formData: { flag: false },
+      baseFormData: { flag: null }
+    })
+    expect(
+      computeApprovalFormDiff(schema, { flag: 'EDIT' }, { flag: false }, { flag: false }, 'READONLY', {}, new Set())
+    ).toEqual({})
+  })
+
+  it('clears old values when static options become empty array [] and omits default props.min on NUMBER (WF-22 & WF-26)', () => {
+    const emptyOptsSchema: FormSchemaV2 = {
+      version: 2,
+      formConfig: { labelWidth: 110, labelPosition: 'right', gutter: 16 },
+      items: [
+        { id: 's1', field: 'choice', label: '下拉选择', widget: 'SELECT', options: [] },
+        { id: 'r1', field: 'level', label: '单选级别', widget: 'RADIO', options: [] },
+        { id: 'c1', field: 'tags', label: '多选标签', widget: 'CHECKBOX', options: [] },
+        { id: 'd1', field: 'dictVal', label: '动态字典', widget: 'DICT_SELECT', dictCode: 'sys_status' }
+      ]
+    }
+    const report = migrateFormDataForSchemaWithReport(
+      emptyOptsSchema,
+      { choice: 'OLD', level: 'HIGH', tags: ['A'], dictVal: 'ACTIVE' },
+      {},
+      'EDIT'
+    )
+    expect(report.formData).toEqual({
+      choice: '',
+      level: '',
+      tags: [],
+      dictVal: 'ACTIVE'
+    })
+    expect(report.invalidOptionFields).toEqual(['下拉选择', '单选级别', '多选标签'])
+
+    const numberItem = createDefaultFormItem('NUMBER') as FormFieldItem
+    expect(numberItem.props?.min).toBeUndefined()
   })
 })

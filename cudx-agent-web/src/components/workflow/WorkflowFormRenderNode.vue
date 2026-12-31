@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import type { FieldPermission } from '@/api/workflow'
 import {
   getEffectivePermission,
-  normalizeExactDecimal,
   type FormFieldItem,
   type FormItem
 } from '@/utils/workflowForm'
@@ -25,6 +23,8 @@ const props = withDefaults(
     defaultPermission?: FieldPermission
     readonlyAll?: boolean
     defaultGutter?: number
+    /** 可选回调：用户主动与控件交互修改某字段时触发，用于区分未操作与显式选择默认值 */
+    onFieldTouched?: (field: string) => void
   }>(),
   {
     defaultPermission: 'EDIT',
@@ -37,35 +37,34 @@ function permOf(field: string): FieldPermission {
   return getEffectivePermission(field, props.permissions, props.defaultPermission, props.readonlyAll)
 }
 
-/** 记录本轮渲染中需要以无损十进制文本方式编辑的数字字段，避免编辑中途控件类型来回切换丢焦点 */
-const decimalTextFields = ref<Set<string>>(new Set())
-
 function isDisabled(item: FormFieldItem): boolean {
   return permOf(item.field) === 'READONLY'
 }
 
 /**
- * 判断 NUMBER 字段是否应使用无损十进制文本输入框，防止 el-input-number 挂载时将高精度小数或超精度值静默舍入回写。
+ * 格式化数字字段用于无损文本输入框展示（不修改原 model 值，避免挂载回写）。
  */
-function shouldUseDecimalTextInput(item: FormFieldItem): boolean {
-  if (decimalTextFields.value.has(item.field)) {
-    return true
+function formatDecimalDisplay(val: unknown): string {
+  if (val === undefined || val === null) {
+    return ''
   }
-  const val = props.model[item.field]
-  if (typeof val === 'string' && val.trim() !== '') {
-    decimalTextFields.value.add(item.field)
-    return true
-  }
-  const configuredPrecision = item.props?.precision
-  if (typeof val === 'number' && Number.isFinite(val) && typeof configuredPrecision === 'number') {
-    const normalized = normalizeExactDecimal(String(val))
-    const fracLen = normalized && normalized.includes('.') ? normalized.split('.')[1].length : 0
-    if (fracLen > configuredPrecision) {
-      decimalTextFields.value.add(item.field)
-      return true
-    }
-  }
-  return false
+  return String(val)
+}
+
+/**
+ * 处理数字字段的用户输入：以纯十进制文本原样保留高精度小数与超大整数，绝不经过 JS double 截断。
+ */
+function handleDecimalInput(field: string, raw: string) {
+  props.onFieldTouched?.(field)
+  const trimmed = raw.trim()
+  props.model[field] = trimmed === '' ? undefined : trimmed
+}
+
+/**
+ * 标记指定字段已被用户主动交互。
+ */
+function markTouched(field: string) {
+  props.onFieldTouched?.(field)
 }
 
 function hasVisibleChildren(list: FormItem[]): boolean {
@@ -108,6 +107,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
           :default-permission="defaultPermission"
           :readonly-all="readonlyAll"
           :default-gutter="defaultGutter"
+          :on-field-touched="onFieldTouched"
         />
       </div>
     </div>
@@ -125,6 +125,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
           :default-permission="defaultPermission"
           :readonly-all="readonlyAll"
           :default-gutter="defaultGutter"
+          :on-field-touched="onFieldTouched"
         />
       </el-col>
     </el-row>
@@ -135,26 +136,14 @@ function hasVisibleChildren(list: FormItem[]): boolean {
       :prop="item.field"
     >
       <el-input
-        v-if="item.widget === 'NUMBER' && shouldUseDecimalTextInput(item)"
-        v-model="model[item.field]"
+        v-if="item.widget === 'NUMBER'"
+        :model-value="formatDecimalDisplay(model[item.field])"
         inputmode="decimal"
         clearable
         :disabled="isDisabled(item)"
         :placeholder="item.placeholder"
         style="width: 100%"
-      />
-
-      <el-input-number
-        v-else-if="item.widget === 'NUMBER'"
-        v-model="model[item.field]"
-        :disabled="isDisabled(item)"
-        :precision="item.props?.precision"
-        :min="item.props?.min"
-        :max="item.props?.max"
-        :step="item.props?.step ?? 1"
-        :placeholder="item.placeholder"
-        controls-position="right"
-        style="width: 100%"
+        @update:model-value="(val: string) => handleDecimalInput(item.field, val)"
       />
 
       <el-input
@@ -211,6 +200,7 @@ function hasVisibleChildren(list: FormItem[]): boolean {
         v-else-if="item.widget === 'SWITCH'"
         v-model="model[item.field]"
         :disabled="isDisabled(item)"
+        @change="markTouched(item.field)"
       />
 
       <!-- 请选择日期 -->

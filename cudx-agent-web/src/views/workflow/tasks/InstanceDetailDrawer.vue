@@ -67,6 +67,8 @@ const editableFormData = reactive<Record<string, unknown>>({})
 const initialEditableSnapshot = ref<Record<string, unknown>>({})
 /** 加载详情时的服务端原始表单快照：不含控件补入的默认值，用于生成准确的 baseFormData */
 const rawServerSnapshot = ref<Record<string, unknown>>({})
+/** 记录本轮详情会话中用户主动操作过的字段，用于区分“未操作开关”与“显式选择关闭” */
+const touchedEditableFields = ref<Set<string>>(new Set())
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 const actionDialogRef = ref<InstanceType<typeof TaskAdvancedActionDialog> | null>(null)
 const listenerLogs = ref<WorkflowListenerLog[]>([])
@@ -247,6 +249,7 @@ function resetDetailState() {
   formSchema.value = createEmptyFormSchema()
   initialEditableSnapshot.value = {}
   rawServerSnapshot.value = {}
+  touchedEditableFields.value = new Set()
   for (const key of Object.keys(editableFormData)) {
     delete editableFormData[key]
   }
@@ -342,6 +345,10 @@ function removeSubmittingSeq(seq: number) {
   submittingSeqs.value = next
 }
 
+function handleEditableFieldTouched(field: string) {
+  touchedEditableFields.value.add(field)
+}
+
 async function handleApprove() {
   if (!canSubmitHandle.value || !activeTask.value || !detail.value) return
   const submitSeq = activeRequestSeq.value
@@ -374,7 +381,8 @@ async function handleApprove() {
         initialEditableSnapshot.value,
         editableFormData,
         'READONLY',
-        rawServerSnapshot.value
+        rawServerSnapshot.value,
+        touchedEditableFields.value
       )
     : {}
   fieldConflictNotice.value = ''
@@ -518,6 +526,7 @@ defineExpose({ open })
             :permissions="fieldPermissions"
             default-permission="READONLY"
             :readonly-all="!isPendingTask"
+            :on-field-touched="handleEditableFieldTouched"
           />
         </div>
         <el-descriptions

@@ -365,6 +365,22 @@ public class WorkflowFormService {
     }
 
     /**
+     * 发布前校验：检查表单中所有静态选项控件（SELECT / RADIO / CHECKBOX）均至少配置了一个有效选项，
+     * 防止空选项列表被发布后导致表单无法合法选择或绕过选项校验。
+     *
+     * @param formSchemaJson 待发布的表单 Schema JSON
+     */
+    public void validateStaticOptionDefinitionsForPublish(String formSchemaJson) {
+        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
+        for (FormFieldDef def : fields) {
+            if (isStaticOptionWidget(def.widget()) && def.options().isEmpty()) {
+                // 表单字段【{0}】至少需要配置一个有效选项，请补充后再发布
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_STATIC_OPTIONS_REQUIRED, def.label());
+            }
+        }
+    }
+
+    /**
      * 判断节点配置的超时时长是否为正数。
      *
      * @param rawTimeoutHours 原始超时小时数配置
@@ -446,7 +462,7 @@ public class WorkflowFormService {
             return;
         }
 
-        if (isStaticOptionWidget(def.widget()) && !def.options().isEmpty()) {
+        if (isStaticOptionWidget(def.widget()) && (def.hasStaticOptionsConfig() || !def.options().isEmpty())) {
             validateStaticOptions(def, val);
             return;
         }
@@ -709,11 +725,13 @@ public class WorkflowFormService {
                 String pattern = rules != null ? text(rules, "pattern", "") : "";
                 String patternMsg = rules != null ? text(rules, "patternMessage", "") : "";
                 boolean multiple = item.path("multiple").asBoolean(false);
-                List<String> options = extractStaticOptionValues(item.get("options"));
+                JsonNode optionsNode = item.get("options");
+                boolean hasStaticOptionsConfig = optionsNode != null && optionsNode.isArray();
+                List<String> options = extractStaticOptionValues(optionsNode);
                 target.add(new FormFieldDef(
                         field, label, widget.isBlank() ? "INPUT" : widget,
                         required, requiredMsg, minLen, maxLen, min, max, pattern, patternMsg,
-                        multiple, options));
+                        multiple, options, hasStaticOptionsConfig));
             }
         }
     }
@@ -742,16 +760,19 @@ public class WorkflowFormService {
         };
         boolean required = item.path("required").asBoolean(false);
         boolean multiple = item.path("multiple").asBoolean(false);
-        List<String> options = extractStaticOptionValues(item.get("options"));
+        JsonNode optionsNode = item.get("options");
+        boolean hasStaticOptionsConfig = optionsNode != null && optionsNode.isArray();
+        List<String> options = extractStaticOptionValues(optionsNode);
         target.add(new FormFieldDef(
-                field, label, widget, required, "", null, null, null, null, "", "", multiple, options));
+                field, label, widget, required, "", null, null, null, null, "", "",
+                multiple, options, hasStaticOptionsConfig));
     }
 
     /**
-     * 从字段定义的 {@code options} 数组节点中提取静态选项值列表（兼容 V2 对象数组与 V1 字符串数组）。
+     * 从字段定义的 {@code options} 数组节点中提取静态选项值列表（兼容 V2 对象数组与 V1 字符串数组，自动过滤空白选项值）。
      *
      * @param optionsNode 选项 JSON 数组节点
-     * @return 去重保序的选项值列表
+     * @return 去重保序的有效选项值列表
      */
     private List<String> extractStaticOptionValues(JsonNode optionsNode) {
         if (optionsNode == null || !optionsNode.isArray() || optionsNode.isEmpty()) {
@@ -762,13 +783,17 @@ public class WorkflowFormService {
             if (opt == null || opt.isNull()) {
                 continue;
             }
+            String extracted = null;
             if (opt.isObject()) {
                 JsonNode valNode = opt.get("value");
                 if (valNode != null && !valNode.isNull()) {
-                    values.add(valNode.asText());
+                    extracted = valNode.asText();
                 }
             } else if (opt.isValueNode()) {
-                values.add(opt.asText());
+                extracted = opt.asText();
+            }
+            if (extracted != null && !extracted.isBlank()) {
+                values.add(extracted);
             }
         }
         return values.isEmpty() ? List.of() : List.copyOf(values);

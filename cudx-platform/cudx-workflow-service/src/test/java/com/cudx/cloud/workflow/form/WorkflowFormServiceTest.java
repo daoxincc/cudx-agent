@@ -485,6 +485,65 @@ class WorkflowFormServiceTest {
                 optionSchema, optionGraph, Map.of("tags", List.of("A", "DELETED"))
         ));
         assertEquals("workflow.form.field_option_invalid", partialInvalidMulti.getMessageCode());
+
+        // WF-22 续：删除全部静态选项（options: []）时，单选/下拉/多选非空提交均被拒绝，且发布前校验拦截空选项
+        String emptyOptionSchema = """
+                {
+                  "version": 2,
+                  "items": [
+                    { "field": "choice", "label": "下拉选项", "widget": "SELECT", "options": [] },
+                    { "field": "level", "label": "单选级别", "widget": "RADIO", "options": [] },
+                    { "field": "tags", "label": "多选标签", "widget": "CHECKBOX", "options": [] }
+                  ]
+                }
+                """;
+        BusinessException emptySelect = assertThrows(BusinessException.class, () -> service.filterAndValidateForStart(
+                emptyOptionSchema, optionGraph, Map.of("choice", "OLD")
+        ));
+        assertEquals("workflow.form.field_option_invalid", emptySelect.getMessageCode());
+        BusinessException emptyRadio = assertThrows(BusinessException.class, () -> service.filterAndValidateForStart(
+                emptyOptionSchema, optionGraph, Map.of("level", "HIGH")
+        ));
+        assertEquals("workflow.form.field_option_invalid", emptyRadio.getMessageCode());
+        BusinessException emptyCheckbox = assertThrows(BusinessException.class, () -> service.filterAndValidateForStart(
+                emptyOptionSchema, optionGraph, Map.of("tags", List.of("A"))
+        ));
+        assertEquals("workflow.form.field_option_invalid", emptyCheckbox.getMessageCode());
+        BusinessException publishBlocked = assertThrows(BusinessException.class,
+                () -> service.validateStaticOptionDefinitionsForPublish(emptyOptionSchema));
+        assertEquals("workflow.definition.form_static_options_required", publishBlocked.getMessageCode());
+
+        // WF-25：审批节点必填开关首次显式选择关闭（false + base=null）应通过，另一人已改为 true 时报 409 冲突
+        WorkflowGraph requiredSwitchGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode(
+                                "start_1", "START", "开始", Map.of(),
+                                Map.of("fieldPermissions", Map.of("flag", "HIDDEN"))
+                        ),
+                        new WorkflowGraph.WorkflowNode(
+                                "approve_1", "APPROVAL", "审批", Map.of(),
+                                Map.of("fieldPermissions", Map.of("flag", "REQUIRED"))
+                        )
+                ),
+                List.of()
+        );
+        WorkflowFormService.FormMergeResult explicitFalse = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        switchSchema, requiredSwitchGraph, "approve_1", Map.of(),
+                        Map.of("flag", false), true, nullBase
+                )
+        );
+        assertEquals(Boolean.FALSE, explicitFalse.mergedFormData().get("flag"));
+        assertEquals(1, explicitFalse.changes().size());
+
+        BusinessException requiredSwitchConflict = assertThrows(BusinessException.class, () -> service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        switchSchema, requiredSwitchGraph, "approve_1", Map.of("flag", true),
+                        Map.of("flag", false), true, nullBase
+                )
+        ));
+        assertEquals(409, requiredSwitchConflict.getCode());
+        assertEquals("workflow.form.field_concurrent_conflict", requiredSwitchConflict.getMessageCode());
     }
 
     private WorkflowGraph sampleGraph() {

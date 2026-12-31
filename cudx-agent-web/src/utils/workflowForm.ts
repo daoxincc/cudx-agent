@@ -227,7 +227,7 @@ export function createDefaultFormItem(widget: FormWidgetType): FormItem {
   }
 
   if (widget === 'NUMBER') {
-    baseField.props = { precision: 2, min: 0 }
+    baseField.props = { precision: 2 }
     baseField.placeholder = '请输入数字'
   } else if (widget === 'TEXTAREA') {
     baseField.props = { rows: 3 }
@@ -521,16 +521,21 @@ export function cloneFormValue<T>(value: T): T {
 
 /**
  * 提取静态选项控件（SELECT / RADIO / CHECKBOX）的合法选项值集合；
- * 未配置静态选项或动态数据源控件（DICT_SELECT / USER_SELECT）返回 null。
+ * 当明确声明了 options 数组（含空数组 []）时返回合法值 Set（空数组返回空 Set，拒绝任何非空值）；
+ * 未声明 options 或动态数据源控件（DICT_SELECT / USER_SELECT）返回 null。
  */
 function getStaticOptionValues(field: FormFieldItem): Set<string> | null {
   if (field.widget !== 'SELECT' && field.widget !== 'RADIO' && field.widget !== 'CHECKBOX') {
     return null
   }
-  if (!Array.isArray(field.options) || field.options.length === 0) {
+  if (!Array.isArray(field.options)) {
     return null
   }
-  return new Set(field.options.map((opt) => String(opt.value)))
+  return new Set(
+    field.options
+      .map((opt) => (opt && opt.value !== undefined && opt.value !== null ? String(opt.value) : ''))
+      .filter((v) => v.trim() !== '')
+  )
 }
 
 /**
@@ -729,7 +734,8 @@ export function computeApprovalFormDiff(
   initialUiData: Record<string, unknown>,
   currentData: Record<string, unknown>,
   defaultPerm: FieldPermission = 'READONLY',
-  rawServerData?: Record<string, unknown>
+  rawServerData?: Record<string, unknown>,
+  touchedFields?: ReadonlySet<string>
 ): { formData?: Record<string, unknown>; baseFormData?: Record<string, unknown> } {
   const fields = flattenFormFields(schema)
   const formData: Record<string, unknown> = {}
@@ -743,7 +749,22 @@ export function computeApprovalFormDiff(
     }
     const initialVal = initialUiData[f.field]
     const currentVal = currentData[f.field]
-    if (!isFormFieldValueEqual(initialVal, currentVal, f.widget)) {
+    const uiChanged = !isFormFieldValueEqual(initialVal, currentVal, f.widget)
+    const isRequiredAtNode = perm === 'REQUIRED' || Boolean(f.rules?.required)
+    const serverMissing =
+      Boolean(rawServerData) &&
+      (!Object.prototype.hasOwnProperty.call(rawServerData, f.field) ||
+        rawServerData?.[f.field] === undefined ||
+        rawServerData?.[f.field] === null ||
+        rawServerData?.[f.field] === '')
+    const currentNonEmpty =
+      currentVal !== undefined &&
+      currentVal !== null &&
+      currentVal !== '' &&
+      (!Array.isArray(currentVal) || currentVal.length > 0)
+    const explicitlyTouchedMissing = Boolean(touchedFields?.has(f.field)) && serverMissing && currentNonEmpty
+
+    if (uiChanged || (isRequiredAtNode && serverMissing && currentNonEmpty) || explicitlyTouchedMissing) {
       changed = true
       // 保留主动清空语义（例如将数字清空为 null 或文本清空为 ''）
       formData[f.field] = currentVal === undefined ? null : cloneFormValue(currentVal)

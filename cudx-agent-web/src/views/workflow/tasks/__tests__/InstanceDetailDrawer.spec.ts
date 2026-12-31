@@ -521,4 +521,155 @@ describe('InstanceDetailDrawer (WF-02 & WF-04)', () => {
 
     wrapper.unmount()
   })
+
+  it('handles required switch toggle-off, negative/out-of-range numbers without clamping, and large integer input with real controls (WF-25, WF-26 & WF-27)', async () => {
+    const task = makeTask('task-r6', 'inst-r6', '第六轮真实控件回归')
+    const baseRealSchema = JSON.stringify({
+      version: 2,
+      items: [
+        {
+          id: 'f_amount',
+          field: 'amount',
+          label: '金额',
+          widget: 'NUMBER',
+          props: { precision: 2, min: 0 },
+          rules: { min: -10, max: 100 }
+        },
+        { id: 'f_remark', field: 'remark', label: '备注', widget: 'INPUT' },
+        { id: 'f_flag', field: 'flag', label: '必填开关', widget: 'SWITCH' }
+      ]
+    })
+
+    const makeR6Detail = (
+      rawFormData: string,
+      perms: Record<string, 'EDIT' | 'REQUIRED' | 'READONLY' | 'HIDDEN'>,
+      schema = baseRealSchema
+    ): WorkflowInstanceDetail => ({
+      ...makeDetail(task, 0),
+      instance: { ...makeDetail(task, 0).instance, formData: rawFormData },
+      formSchema: schema,
+      fieldPermissions: perms
+    })
+
+    vi.mocked(workflowApi.listInstanceListenerLogs).mockResolvedValue([])
+    vi.mocked(workflowApi.handleTask).mockResolvedValue({
+      id: 'inst-r6',
+      status: 'WAITING_HUMAN',
+      currentNodeIds: '["approve_1"]',
+      updatedAt: '2026-12-31T08:15:00Z'
+    })
+
+    const wrapper = mount(InstanceDetailDrawer, {
+      props: { showExecutionJson: false },
+      global: {
+        plugins: [i18n, ElementPlus],
+        stubs: {
+          CudxDrawer: {
+            props: ['modelValue', 'title'],
+            template:
+              '<div class="cudx-drawer" v-if="modelValue"><div class="drawer-title">{{ title }}</div><slot /><div class="drawer-footer"><slot name="footer" /></div></div>'
+          },
+          AuthPermission: { template: '<div><slot /></div>' },
+          WorkflowStatusGraph: { template: '<div />' },
+          InstanceExecutionTimeline: { template: '<div />' },
+          InstanceListenerLogs: { template: '<div />' },
+          TaskAdvancedActionDialog: { template: '<div />' }
+        }
+      }
+    })
+    const vm = wrapper.vm as unknown as { open: (id: string, t?: WorkflowTask) => Promise<void> }
+
+    // 1. WF-25：必填开关原始缺失，先打开再关闭后同意 -> 提交 formData.flag=false, baseFormData.flag=null
+    vi.mocked(workflowApi.getInstanceDetail).mockResolvedValueOnce(
+      makeR6Detail('{}', { amount: 'READONLY', remark: 'EDIT', flag: 'REQUIRED' })
+    )
+    await vm.open('inst-r6', task)
+    await flushPromises()
+    const switchEl = wrapper.find('.el-switch')
+    await switchEl.trigger('click')
+    await switchEl.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      1,
+      'task-r6',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: { flag: false },
+        baseFormData: { flag: null }
+      })
+    )
+
+    // 2. WF-25：已存 flag=false 且未编辑直接同意 -> 不提交 flag（避免恢复全表单回写）
+    vi.mocked(workflowApi.getInstanceDetail).mockResolvedValueOnce(
+      makeR6Detail('{"flag":false}', { amount: 'READONLY', remark: 'EDIT', flag: 'REQUIRED' })
+    )
+    await vm.open('inst-r6', task)
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      2,
+      'task-r6',
+      expect.objectContaining({ action: 'APPROVE', formData: undefined, baseFormData: undefined })
+    )
+
+    // 3. WF-26：历史冲突配置 props.min=0 / rules.min=-10，存量值为 -5 时原样显示且直接同意/只改备注均不回传 amount
+    vi.mocked(workflowApi.getInstanceDetail).mockResolvedValueOnce(
+      makeR6Detail('{"amount":-5,"remark":"原备注"}', { amount: 'EDIT', remark: 'EDIT', flag: 'READONLY' })
+    )
+    await vm.open('inst-r6', task)
+    await flushPromises()
+    expect(wrapper.findAll('input').some((el) => (el.element as HTMLInputElement).value === '-5')).toBe(true)
+    const remarkEl = wrapper.findAll('input').find((el) => (el.element as HTMLInputElement).value === '原备注')!
+    await remarkEl.setValue('只改备注')
+    await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+    await flushPromises()
+    expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+      3,
+      'task-r6',
+      expect.objectContaining({
+        action: 'APPROVE',
+        formData: { remark: '只改备注' },
+        baseFormData: { remark: '原备注' }
+      })
+    )
+
+    // 4. WF-27：未配置最大值时，分别从空值与 80 开始输入超大整数 9007199254740992 / 9007199254740993，显示与提交均无损
+    const bigIntSchema = JSON.stringify({
+      version: 2,
+      items: [{ id: 'f_big', field: 'amount', label: '大整数金额', widget: 'NUMBER', props: { precision: 2 } }]
+    })
+    for (const [callIndex, initialJson, inputVal, expectedBase] of [
+      [4, '{}', '9007199254740992', null],
+      [5, '{"amount":80}', '9007199254740993', 80]
+    ] as const) {
+      vi.mocked(workflowApi.getInstanceDetail).mockResolvedValueOnce(
+        makeR6Detail(initialJson, { amount: 'EDIT' }, bigIntSchema)
+      )
+      await vm.open('inst-r6', task)
+      await flushPromises()
+      const amountEl = wrapper.find('input[inputmode="decimal"]')
+      expect(amountEl.exists()).toBe(true)
+      await amountEl.setValue(inputVal)
+      await amountEl.trigger('blur')
+      await flushPromises()
+      expect((amountEl.element as HTMLInputElement).value).toBe(inputVal)
+
+      await wrapper.findAll('button').find((b) => b.text().includes('同意'))!.trigger('click')
+      await flushPromises()
+      expect(workflowApi.handleTask).toHaveBeenNthCalledWith(
+        callIndex,
+        'task-r6',
+        expect.objectContaining({
+          action: 'APPROVE',
+          formData: { amount: inputVal },
+          baseFormData: { amount: expectedBase }
+        })
+      )
+    }
+
+    wrapper.unmount()
+  })
 })

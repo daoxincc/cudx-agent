@@ -91,6 +91,10 @@ function updateFieldRule(key: string, value: unknown) {
   if (!selectedField.value) return
   const rulesObj = (selectedField.value.rules ||= {}) as Record<string, unknown>
   rulesObj[key] = value
+  // 数值上下限以 rules.min / rules.max 为唯一真相源，清理历史残留的 props.min / props.max 防止双轨漂移
+  if ((key === 'min' || key === 'max') && selectedField.value.props) {
+    delete selectedField.value.props[key]
+  }
 }
 
 function applyGridPreset(spans: number[]) {

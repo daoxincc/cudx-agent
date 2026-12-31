@@ -21,6 +21,7 @@ const props = withDefaults(
     defaultPermission?: FieldPermission
     readonlyAll?: boolean
     emptyText?: string
+    onFieldTouched?: (field: string) => void
   }>(),
   {
     defaultPermission: 'EDIT',
@@ -80,6 +81,7 @@ defineExpose({ validate, clearValidate, hasEditableField })
       :default-permission="defaultPermission"
       :readonly-all="readonlyAll"
       :default-gutter="schema.formConfig?.gutter ?? 16"
+      :on-field-touched="onFieldTouched"
     />
   </el-form>
   <el-empty v-else :description="emptyText" :image-size="56" />
