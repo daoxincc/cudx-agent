@@ -174,7 +174,7 @@ public class JobDispatcher {
                     .body(new JobKillRequest(jobLog.getJobId(), jobLog.getId()))
                     .retrieve()
                     .body(R_BOOLEAN_TYPE);
-            return resp != null && Boolean.TRUE.equals(resp.data());
+            return resp != null && resp.code() == 0 && Boolean.TRUE.equals(resp.data());
         } catch (Exception ex) {
             log.warn("向远端执行器发送任务终止指令失败: logId={}, executorAddress={}, reason={}",
                     jobLog.getId(), jobLog.getExecutorAddress(), ex.getMessage());
@@ -700,7 +700,8 @@ public class JobDispatcher {
                     .header("X-Job-Token", executorProperties.getAccessToken())
                     .retrieve()
                     .body(R_HANDLERS_TYPE);
-            return resp != null && resp.data() != null ? resp.data() : Collections.emptyList();
+            return resp != null && resp.code() == 0 && resp.data() != null
+                    ? resp.data() : Collections.emptyList();
         } catch (Exception ex) {
             log.warn("拉取执行器处理器清单失败: uri={}, reason={}", instance.getUri(), ex.getMessage());
             return Collections.emptyList();

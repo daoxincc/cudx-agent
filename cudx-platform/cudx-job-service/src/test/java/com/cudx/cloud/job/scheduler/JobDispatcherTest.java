@@ -183,8 +183,9 @@ class JobDispatcherTest {
         noAddr.setExecutorAddress("ftp://invalid");
         assertFalse(dispatcher.killRemote(noAddr));
 
+        AtomicInteger responseCode = new AtomicInteger();
         mockServer.createContext("/api/v1/job-executor/kill", exchange -> {
-            byte[] body = "{\"code\":0,\"message\":\"ok\",\"data\":true}".getBytes(StandardCharsets.UTF_8);
+            byte[] body = "{\"code\":%d,\"message\":\"ok\",\"data\":true}".formatted(responseCode.get()).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
             try (OutputStream os = exchange.getResponseBody()) {
@@ -197,6 +198,9 @@ class JobDispatcherTest {
         valid.setJobId(UUID.randomUUID());
         valid.setExecutorAddress("http://127.0.0.1:" + serverPort);
         assertTrue(dispatcher.killRemote(valid));
+        // 即使响应数据为真，业务失败也不能作为终止确认。
+        responseCode.set(403);
+        assertFalse(dispatcher.killRemote(valid));
 
         JobLogEntity unreachable = new JobLogEntity();
         unreachable.setId(UUID.randomUUID());
@@ -207,10 +211,11 @@ class JobDispatcherTest {
 
     @Test
     void discoverExecutors_filtersGatewayAndNonExecutorsAndFetchesHandlers() {
+        AtomicInteger responseCode = new AtomicInteger();
         mockServer.createContext("/api/v1/job-executor/handlers", exchange -> {
-            byte[] body = ("{\"code\":0,\"message\":\"ok\",\"data\":[{\"handlerName\":\"demoJob\","
+            byte[] body = ("{\"code\":%d,\"message\":\"ok\",\"data\":[{\"handlerName\":\"demoJob\","
                     + "\"description\":\"演示任务\",\"beanClass\":\"DemoBean\",\"methodName\":\"run\"}]}")
-                    .getBytes(StandardCharsets.UTF_8);
+                    .formatted(responseCode.get()).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
             try (OutputStream os = exchange.getResponseBody()) {
@@ -229,6 +234,9 @@ class JobDispatcherTest {
         assertEquals(1, executors.get(0).instanceCount());
         assertEquals(1, executors.get(0).handlers().size());
         assertEquals("demoJob", executors.get(0).handlers().get(0).handlerName());
+        // 业务失败时不能使用随响应附带的处理器清单。
+        responseCode.set(403);
+        assertTrue(dispatcher.discoverExecutors().getFirst().handlers().isEmpty());
         verify(jobLogMapper, times(0)).update(any(LambdaUpdateWrapper.class));
     }
 
