@@ -149,6 +149,7 @@ class JobLogServiceImplTest {
         job.setRetryCount(3);
 
         when(jobLogMapper.selectById(logId)).thenReturn(logEntity);
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(jobInfoMapper.selectById(jobId)).thenReturn(job);
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -175,6 +176,7 @@ class JobLogServiceImplTest {
         job.setRetryCount(2);
 
         when(jobLogMapper.selectById(logId)).thenReturn(logEntity);
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(jobInfoMapper.selectById(jobId)).thenReturn(job);
 
         service.handleCallback(new JobCallbackRequest(
@@ -196,13 +198,15 @@ class JobLogServiceImplTest {
         UUID runningId = UUID.randomUUID();
         JobLogEntity running = new JobLogEntity();
         running.setId(runningId);
+        running.setHandlerName("demo");
         running.setHandleStatus(JobHandleStatus.RUNNING.name());
         running.setTriggerTime(OffsetDateTime.now().minusSeconds(3));
         when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(running);
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(dispatcher.killRemote(running)).thenReturn(true);
 
         assertTrue(service.kill(runningId));
-        verify(jobLogMapper).update(any(LambdaUpdateWrapper.class));
+        verify(jobLogMapper, org.mockito.Mockito.times(2)).update(any(LambdaUpdateWrapper.class));
     }
 
     @Test
@@ -215,5 +219,39 @@ class JobLogServiceImplTest {
         ArgumentCaptor<OffsetDateTime> cutoffCaptor = ArgumentCaptor.forClass(OffsetDateTime.class);
         verify(jobLogMapper).deleteBefore(cutoffCaptor.capture());
         assertTrue(cutoffCaptor.getValue().isBefore(OffsetDateTime.now().minusHours(23)));
+    }
+
+    @Test
+    void ignoresLateFailureAfterSuccess() {
+        JobLogEntity log = new JobLogEntity();
+        log.setId(UUID.randomUUID());
+        log.setHandleStatus(JobHandleStatus.SUCCESS.name());
+        when(jobLogMapper.selectById(log.getId())).thenReturn(log);
+        service.handleCallback(new JobCallbackRequest(log.getId(), JobHandleStatus.FAILED, "重复回调", null, null, null));
+        verify(jobLogMapper, never()).update(any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void lostCallbackRaceDoesNotStartFailureProcessing() {
+        JobLogEntity log = new JobLogEntity();
+        log.setId(UUID.randomUUID());
+        log.setJobId(UUID.randomUUID());
+        log.setHandleStatus(JobHandleStatus.RUNNING.name());
+        when(jobLogMapper.selectById(log.getId())).thenReturn(log);
+        // 模拟超时巡检已抢先提交，条件更新影响零行。
+        service.handleCallback(new JobCallbackRequest(log.getId(), JobHandleStatus.FAILED, "晚到", null, null, null));
+        verify(jobInfoMapper, never()).selectById(log.getJobId());
+    }
+
+    @Test
+    void killDoesNotContactExecutorWhenAnotherWriterAlreadyFinished() {
+        JobLogEntity running = new JobLogEntity();
+        running.setId(UUID.randomUUID());
+        running.setHandleStatus(JobHandleStatus.RUNNING.name());
+        running.setHandlerName("demo");
+        running.setExecutorAddress("http://127.0.0.1:8080");
+        when(jobLogMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(running);
+        assertFalse(service.kill(running.getId()));
+        verify(dispatcher, never()).killRemote(any());
     }
 }

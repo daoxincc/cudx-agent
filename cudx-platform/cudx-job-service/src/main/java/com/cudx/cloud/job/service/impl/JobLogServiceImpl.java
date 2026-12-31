@@ -143,14 +143,12 @@ public class JobLogServiceImpl implements JobLogService {
         if (logEntity == null) {
             return;
         }
-        // 已是终态（SUCCESS/FAILED/TIMEOUT/KILLED）则不再被旧的 RUNNING 回调覆盖
-        if (isTerminal(logEntity.getHandleStatus())
-                && request.handleStatus() == JobHandleStatus.RUNNING) {
+        // 终态不可逆，等待事件不能将运行中的任务回退到排队状态。
+        if (isTerminal(logEntity.getHandleStatus()) || request.handleStatus() == JobHandleStatus.WAITING) {
             return;
         }
 
-        LambdaUpdateWrapper<JobLogEntity> uw = new LambdaUpdateWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getId, logEntity.getId());
+        LambdaUpdateWrapper<JobLogEntity> uw = activeLog(logEntity.getId());
         boolean hasChanges = false;
         if (request.handleStatus() != null) {
             logEntity.setHandleStatus(request.handleStatus().name());
@@ -178,8 +176,8 @@ public class JobLogServiceImpl implements JobLogService {
             hasChanges = true;
         }
         // 仅局部更新执行阶段字段，严禁覆盖调度器并发写入的 trigger_status / trigger_msg
-        if (hasChanges) {
-            jobLogMapper.update(uw);
+        if (!hasChanges || jobLogMapper.update(uw) == 0) {
+            return;
         }
 
         // 失败或超时：优先判断是否仍有剩余重试次数，重试耗尽后发送站内信告警
@@ -193,32 +191,37 @@ public class JobLogServiceImpl implements JobLogService {
             int currentAttempt = logEntity.getRetryAttempt() != null ? logEntity.getRetryAttempt() : 0;
             if (currentAttempt < maxRetry) {
                 long delaySec = Math.min(60L, 5L * (currentAttempt + 1));
-                schedulerEngine.scheduleRetry(job, delaySec, currentAttempt + 1, logEntity.getJobParam());
+                JobTransactionActions.afterCommit(() ->
+                        schedulerEngine.scheduleRetry(job, delaySec, currentAttempt + 1, logEntity.getJobParam()));
             } else {
-                alarmService.sendFailureAlarm(job, logEntity, logEntity.getHandleMsg());
+                JobTransactionActions.afterCommit(() -> alarmService.sendFailureAlarm(job, logEntity, logEntity.getHandleMsg()));
             }
         }
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public boolean kill(UUID logId) {
         JobLogEntity entity = getById(logId);
         if (isTerminal(entity.getHandleStatus())) {
             return false;
         }
-        boolean killed = dispatcher.killRemote(entity);
         OffsetDateTime now = OffsetDateTime.now();
         long durationMs = entity.getTriggerTime() != null
                 ? Math.max(0L, Duration.between(entity.getTriggerTime(), now).toMillis()) : 0L;
-        String killMsg = killed ? "已向执行器下发终止指令并中断执行" : "已人工标记为终止（执行器未响应或任务已结束）";
-        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getId, entity.getId())
+        // 先用单条自动提交的条件更新取得终止权，避免重复请求和完成回调抢占同一终态。
+        int changed = jobLogMapper.update(activeLog(entity.getId())
                 .set(JobLogEntity::getHandleStatus, JobHandleStatus.KILLED.name())
                 .set(JobLogEntity::getHandleEndTime, now)
                 .set(JobLogEntity::getDurationMs, durationMs)
-                .set(JobLogEntity::getHandleMsg, killMsg));
-        return killed;
+                .set(JobLogEntity::getHandleMsg, "已人工标记为终止，尚未收到执行器确认"));
+        if (changed == 0 || !dispatcher.killRemote(entity)) {
+            return false;
+        }
+        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, entity.getId())
+                .eq(JobLogEntity::getHandleStatus, JobHandleStatus.KILLED.name())
+                .set(JobLogEntity::getHandleMsg, "已向执行器下发终止指令并中断执行"));
+        return true;
     }
 
     @Override
@@ -266,5 +269,17 @@ public class JobLogServiceImpl implements JobLogService {
             return job.getOwnerUserId().toString();
         }
         return job.getCreatedBy();
+    }
+
+    /**
+     * 在数据库写入时复核执行状态，避免晚到的回调和人工终止覆盖已提交的终态。
+     *
+     * @param id 日志标识
+     * @return 仅匹配未完成日志的更新条件
+     */
+    private LambdaUpdateWrapper<JobLogEntity> activeLog(UUID id) {
+        return new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, id)
+                .in(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name(), JobHandleStatus.RUNNING.name());
     }
 }

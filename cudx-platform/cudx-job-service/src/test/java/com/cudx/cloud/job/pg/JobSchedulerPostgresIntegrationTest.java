@@ -1,6 +1,24 @@
 package com.cudx.cloud.job.pg;
 
+import com.cudx.cloud.api.job.dto.JobCallbackRequest;
+import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.mapper.JobLogMapper;
+import com.cudx.cloud.job.scheduler.JobAlarmService;
+import com.cudx.cloud.job.scheduler.JobDispatcher;
+import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
+import com.cudx.cloud.job.service.JobLogService;
+import com.cudx.cloud.job.service.impl.JobLogServiceImpl;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
@@ -45,6 +63,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code FOR UPDATE SKIP LOCKED + make_interval} 并发抢占与停用任务过滤的真实数据库行为。
  */
 @ExtendWith(JobPostgresEnvAvailableCondition.class)
+@Import(JobLogServiceImpl.class)
 @SpringBootTest(
         classes = JobPgTestApplication.class,
         properties = {
@@ -118,51 +137,23 @@ class JobSchedulerPostgresIntegrationTest {
     }
 
     private static void ensureTablesInitialized(String url, String username, String password) {
-        String ddl = """
-                CREATE SCHEMA IF NOT EXISTS job_center;
-
-                CREATE TABLE IF NOT EXISTS job_center.job_info (
-                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    org_id            UUID,
-                    owner_user_id     UUID,
-                    job_code          VARCHAR(100) NOT NULL,
-                    job_name          VARCHAR(128) NOT NULL,
-                    job_group         VARCHAR(64)  NOT NULL DEFAULT 'platform',
-                    executor_type     VARCHAR(20)  NOT NULL DEFAULT 'BEAN',
-                    service_name      VARCHAR(100),
-                    handler_name      VARCHAR(256) NOT NULL,
-                    job_param         TEXT         NOT NULL DEFAULT '',
-                    schedule_type     VARCHAR(20)  NOT NULL DEFAULT 'CRON',
-                    schedule_conf     VARCHAR(128) NOT NULL,
-                    route_strategy    VARCHAR(32)  NOT NULL DEFAULT 'ROUND_ROBIN',
-                    block_strategy    VARCHAR(32)  NOT NULL DEFAULT 'DISCARD_LATER',
-                    misfire_strategy  VARCHAR(32)  NOT NULL DEFAULT 'IGNORE',
-                    timeout_seconds   INTEGER      NOT NULL DEFAULT 60,
-                    retry_count       INTEGER      NOT NULL DEFAULT 0,
-                    alarm_user_ids    TEXT         NOT NULL DEFAULT '',
-                    status            SMALLINT     NOT NULL DEFAULT 0,
-                    schedule_version  INTEGER      NOT NULL DEFAULT 0,
-                    last_trigger_time TIMESTAMPTZ,
-                    next_trigger_time TIMESTAMPTZ,
-                    remark            VARCHAR(500) NOT NULL DEFAULT '',
-                    created_by        VARCHAR(64)  NOT NULL DEFAULT 'system',
-                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    updated_by        VARCHAR(64)  NOT NULL DEFAULT 'system',
-                    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    deleted           BOOLEAN      NOT NULL DEFAULT FALSE
-                );
-
-                CREATE UNIQUE INDEX IF NOT EXISTS uk_job_info_code
-                    ON job_center.job_info (tenant_id, job_code)
-                    WHERE deleted = FALSE;
-
-                CREATE TABLE IF NOT EXISTS job_center.job_scheduler_lock (
-                    lock_name    VARCHAR(64) PRIMARY KEY,
-                    locked_until TIMESTAMPTZ NOT NULL,
-                    locked_by    VARCHAR(128) NOT NULL
-                );
-                """;
+        // 直接复用工程初始化脚本中的任务表定义，避免测试表与生产字段漂移。
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.isRegularFile(root.resolve("deploy/postgres/init.sql"))) {
+            root = root.getParent();
+        }
+        if (root == null) {
+            throw new IllegalStateException("找不到数据库初始化脚本");
+        }
+        String ddl;
+        try {
+            String sql = Files.readString(root.resolve("deploy/postgres/init.sql"));
+            int start = sql.indexOf("CREATE TABLE IF NOT EXISTS job_center.job_info (");
+            int end = sql.indexOf("COMMENT ON TABLE job_center.job_scheduler_lock", start);
+            ddl = "CREATE SCHEMA IF NOT EXISTS job_center;\n" + sql.substring(start, end);
+        } catch (IOException ex) {
+            throw new IllegalStateException("读取调度表结构失败", ex);
+        }
         try (Connection conn = DriverManager.getConnection(url, username, password);
              Statement stmt = conn.createStatement()) {
             stmt.execute(ddl);
@@ -171,8 +162,24 @@ class JobSchedulerPostgresIntegrationTest {
         }
     }
 
+    @MockitoBean
+    private JobSchedulerEngine scheduler;
+
+    @MockitoBean
+    private JobDispatcher dispatcher;
+
+    @MockitoBean
+    private JobAlarmService alarm;
+
+    @Autowired
+    private JobLogService logs;
+
+    @Autowired
+    private JobLogMapper logMapper;
+
     @BeforeEach
     void setUp() {
+        assertTrue(AopUtils.isAopProxy(logs));
         cleanTestData();
     }
 
@@ -285,7 +292,40 @@ class JobSchedulerPostgresIntegrationTest {
     }
 
     private void cleanTestData() {
+        jdbcTemplate.update("DELETE FROM job_center.job_log WHERE tenant_id = ?", TEST_TENANT);
         jdbcTemplate.update("DELETE FROM job_center.job_info WHERE tenant_id = ?", TEST_TENANT);
         jdbcTemplate.update("DELETE FROM job_center.job_scheduler_lock WHERE lock_name LIKE ?", TEST_LOCK_PREFIX + "%");
+    }
+
+    @Test
+    @DisplayName("回调回滚不告警，失败提交只告警一次，迟到成功不能改写终态")
+    void callbackIsIdempotentAfterCommit() {
+        UUID jobId = insertJob("callback", 1, OffsetDateTime.now().plusHours(1));
+        JobLogEntity log = new JobLogEntity();
+        log.setId(UuidV7Util.nextId());
+        log.setTenantId(TEST_TENANT);
+        log.setJobId(jobId);
+        log.setJobCode("callback");
+        log.setJobName("回调测试");
+        log.setCreatedAt(OffsetDateTime.now());
+        logMapper.insert(log);
+        JobCallbackRequest failure = new JobCallbackRequest(log.getId(), JobHandleStatus.FAILED,
+                "失败", null, OffsetDateTime.now(), 100L);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            logs.handleCallback(failure);
+            verifyNoInteractions(alarm, scheduler);
+            status.setRollbackOnly();
+        });
+        assertEquals(JobHandleStatus.WAITING.name(), logMapper.selectById(log.getId()).getHandleStatus());
+        logs.handleCallback(failure);
+        logs.handleCallback(failure);
+        logs.handleCallback(new JobCallbackRequest(log.getId(), JobHandleStatus.SUCCESS, "迟到", null, null, null));
+        JobLogEntity result = logMapper.selectById(log.getId());
+        assertEquals(JobHandleStatus.FAILED.name(), result.getHandleStatus());
+        assertEquals("失败", result.getHandleMsg());
+        verify(alarm).sendFailureAlarm(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("失败"));
+        verifyNoMoreInteractions(alarm);
+        verifyNoInteractions(scheduler);
     }
 }
