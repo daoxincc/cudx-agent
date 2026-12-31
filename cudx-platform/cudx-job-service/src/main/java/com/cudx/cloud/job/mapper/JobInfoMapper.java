@@ -2,6 +2,7 @@ package com.cudx.cloud.job.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.enums.JobExecutorType;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
@@ -103,15 +104,38 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
     /**
      * 扫描到期未消费的计划，本地时间轮和恢复扫描共享消费条件。
      *
-     * @param limit 批次上限
+     * @param limit 每个派发线程池的批次上限
      * @return 待恢复计划
      */
+    default List<JobPlan> duePlans(int limit) {
+        return selectDuePlans(limit, JobExecutorType.HTTP.name());
+    }
+
+    /**
+     * 与派发线程池的分流条件保持一致，避免单类积压占满其他池的恢复名额。
+     *
+     * @param limit 每个派发线程池的批次上限
+     * @param httpType 同步请求执行器类型
+     * @return 各池最早到期的计划
+     */
     @Select("""
-            SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id
-            FROM job_center.job_plan WHERE due_time <= CURRENT_TIMESTAMP
-            ORDER BY due_time, id LIMIT #{limit}
+            WITH due AS NOT MATERIALIZED (
+                SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id
+                FROM job_center.job_plan WHERE due_time <= CURRENT_TIMESTAMP
+            )
+            (SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id
+             FROM due WHERE source_log_id IS NULL AND upper(executor_type) IS DISTINCT FROM #{httpType}
+             ORDER BY due_time, id LIMIT #{limit})
+            UNION ALL
+            (SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id
+             FROM due WHERE source_log_id IS NULL AND upper(executor_type) = #{httpType}
+             ORDER BY due_time, id LIMIT #{limit})
+            UNION ALL
+            (SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id
+             FROM due WHERE source_log_id IS NOT NULL
+             ORDER BY due_time, id LIMIT #{limit})
             """)
-    List<JobPlan> duePlans(@Param("limit") int limit);
+    List<JobPlan> selectDuePlans(@Param("limit") int limit, @Param("httpType") String httpType);
 
     /**
      * 在插入派发日志的同一事务内消费，回滚时计划随之恢复。

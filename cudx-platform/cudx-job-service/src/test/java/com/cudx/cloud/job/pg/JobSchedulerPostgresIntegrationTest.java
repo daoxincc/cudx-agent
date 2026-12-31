@@ -652,4 +652,22 @@ class JobSchedulerPostgresIntegrationTest {
             throw new AssertionError("并发测试被中断", ex);
         }
     }
+
+    /** 同步请求占满首批时，普通任务和重试仍应同时获得恢复机会。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void recoversEachDispatchPoolIndependently() {
+        UUID job = insertJob("fair", 1, OffsetDateTime.now().plusHours(1));
+        UUID failed = insertOldLog(job, TEST_TENANT, JobHandleStatus.FAILED);
+        OffsetDateTime due = jobInfoMapper.selectDbNow().minusMinutes(1);
+        var first = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, job, 0, "HTTP", due, null);
+        var second = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, job, 0, "HTTP", due.plusSeconds(1), null);
+        var normal = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, job, 0, "BEAN", due.plusSeconds(2), null);
+        var retry = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, job, 0, "HTTP", due.plusSeconds(3), failed);
+        List.of(first, second, normal, retry).forEach(jobInfoMapper::insertPlan);
+
+        var ids = jobInfoMapper.duePlans(1).stream().map(JobPlan::id).toList();
+        assertEquals(3, ids.size());
+        assertTrue(ids.containsAll(List.of(first.id(), normal.id(), retry.id())));
+    }
 }
