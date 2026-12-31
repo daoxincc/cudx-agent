@@ -91,11 +91,11 @@ public class JobAlarmService {
         }
         String briefReason = reason != null && reason.length() > 300 ? JobLogText.prefix(reason, 300) + "..." : reason;
         // 日志未保存服务名和执行器类型，跨版本时既不能套用新目标，也不能直出旧回调地址。
+        boolean http = JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType());
         String target = Objects.equals(jobLog.getScheduleVersion(), job.getScheduleVersion())
                 ? String.format("目标服务：%s / 处理器：%s\n",
-                        StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : JobExecutorType.HTTP.name(),
-                        JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType())
-                                ? "HTTP 回调" : job.getHandlerName())
+                        !http && StringUtils.hasText(job.getServiceName()) ? job.getServiceName() : JobExecutorType.HTTP.name(),
+                        http ? "HTTP 回调" : job.getHandlerName())
                 : "";
         String content = String.format(
                 "任务：%s（编码：%s）\n%s执行状态：%s\nTraceId：%s\n详情：%s",

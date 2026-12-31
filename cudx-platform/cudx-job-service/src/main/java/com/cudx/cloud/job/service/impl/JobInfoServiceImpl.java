@@ -110,6 +110,8 @@ public class JobInfoServiceImpl implements JobInfoService {
         LambdaQueryWrapper<JobInfoEntity> wrapper = new LambdaQueryWrapper<JobInfoEntity>()
                 .eq(JobInfoEntity::getTenantId, currentTenant())
                 .eq(StringUtils.hasText(q.getJobGroup()), JobInfoEntity::getJobGroup, q.getJobGroup())
+                // 历史 HTTP 任务可能残留服务名，按服务筛选时只匹配 BEAN 任务。
+                .eq(StringUtils.hasText(q.getServiceName()), JobInfoEntity::getExecutorType, JobExecutorType.BEAN.name())
                 .eq(StringUtils.hasText(q.getServiceName()), JobInfoEntity::getServiceName, q.getServiceName())
                 .eq(q.getStatus() != null, JobInfoEntity::getStatus, q.getStatus())
                 .and(StringUtils.hasText(q.getKeyword()), w -> w
@@ -469,7 +471,9 @@ public class JobInfoServiceImpl implements JobInfoService {
         entity.setJobGroup(StringUtils.hasText(req.getJobGroup()) ? req.getJobGroup().trim() : "platform");
         entity.setExecutorType(StringUtils.hasText(req.getExecutorType())
                 ? req.getExecutorType().trim().toUpperCase(Locale.ROOT) : JobExecutorType.BEAN.name());
-        entity.setServiceName(StringUtils.hasText(req.getServiceName()) ? req.getServiceName().trim() : null);
+        // HTTP 任务不使用执行服务，忽略切换类型时表单残留的服务名。
+        entity.setServiceName(JobExecutorType.BEAN.name().equals(entity.getExecutorType())
+                && StringUtils.hasText(req.getServiceName()) ? req.getServiceName().trim() : null);
         entity.setHandlerName(req.getHandlerName().trim());
         entity.setJobParam(req.getJobParam() != null ? req.getJobParam().trim() : "");
         entity.setScheduleType(StringUtils.hasText(req.getScheduleType())

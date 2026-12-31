@@ -444,6 +444,8 @@ class JobSchedulerPostgresIntegrationTest {
         edit.setJobCode(before.getJobCode());
         edit.setJobName("改为回调任务");
         edit.setExecutorType("HTTP");
+        // 切换执行类型后，隐藏的表单字段仍可能携带原服务名。
+        edit.setServiceName(before.getServiceName());
         edit.setHandlerName("http://127.0.0.1:8080/job");
         edit.setScheduleConf(before.getScheduleConf());
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
@@ -456,6 +458,14 @@ class JobSchedulerPostgresIntegrationTest {
         assertNull(after.getServiceName());
         assertNotNull(after.getNextTriggerTime());
         verify(scheduler).wakeUp();
+
+        // 模拟旧版本留下的服务名，验证按服务筛选不会误查 HTTP 任务。
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id).set(JobInfoEntity::getServiceName, before.getServiceName()));
+        JobInfoQuery query = new JobInfoQuery();
+        query.setServiceName(before.getServiceName());
+        assertTrue(UserContextHolder.runWith(user, () -> jobs.page(query)).records().stream()
+                .noneMatch(row -> id.equals(row.getId())));
     }
 
     /** 极大超时配置不能导致整批超时巡检算术溢出。 */

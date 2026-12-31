@@ -124,6 +124,7 @@ class JobAlarmServiceTest {
         job.setId(UUID.randomUUID());
         job.setAlarmUserIds("user-1");
         job.setExecutorType("HTTP");
+        job.setServiceName("staleService");
         job.setHandlerName("https://example.test/hook?key=private");
         JobLogEntity entry = new JobLogEntity();
         entry.setId(UUID.randomUUID());
@@ -138,6 +139,7 @@ class JobAlarmServiceTest {
         NoticeSendCommand pending = captor.getAllValues().getFirst();
         assertEquals("job-delivery-unknown:" + entry.getId(), pending.bizEventId());
         assertFalse(pending.content().contains("example.test"));
+        assertFalse(pending.content().contains("staleService"));
         assertTrue(pending.title().contains("投递待确认"));
         assertEquals("job-alarm:" + entry.getId(), captor.getValue().bizEventId());
     }
