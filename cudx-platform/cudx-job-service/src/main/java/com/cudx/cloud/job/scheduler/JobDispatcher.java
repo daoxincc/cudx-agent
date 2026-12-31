@@ -282,6 +282,9 @@ public class JobDispatcher {
         StringBuilder errorTrace = new StringBuilder();
         for (ServiceInstance instance : instances) {
             String baseUrl = instance.getUri().toString();
+            if (!prepareDelivery(logEntity, baseUrl)) {
+                return logEntity.getId();
+            }
             try {
                 String ack = postRunRequest(baseUrl, cmd, logEntity, ShardSpec.SINGLE);
                 updateTriggerSuccess(logEntity.getId(), baseUrl, "FAILOVER 命中节点 " + baseUrl + "：" + ack);
@@ -322,6 +325,9 @@ public class JobDispatcher {
         JobInfoEntity job = cmd.job();
         String baseUrl = instance.getUri().toString();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, shard, baseUrl, allowReuse);
+        if (logEntity == cmd.claimedLog() && !prepareDelivery(logEntity, baseUrl)) {
+            return logEntity.getId();
+        }
 
         try {
             String ack = postRunRequest(baseUrl, cmd, logEntity, shard);
@@ -366,11 +372,6 @@ public class JobDispatcher {
             if (StringUtils.hasText(executorAddress)) {
                 claimed.setExecutorAddress(executorAddress);
             }
-            jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
-                    .eq(JobLogEntity::getId, claimed.getId())
-                    .set(JobLogEntity::getShardIndex, shard.shardIndex())
-                    .set(JobLogEntity::getShardTotal, shard.shardTotal())
-                    .set(StringUtils.hasText(executorAddress), JobLogEntity::getExecutorAddress, executorAddress));
             return claimed;
         }
         JobLogEntity logEntity = initLog(cmd, shard);
@@ -379,6 +380,23 @@ public class JobDispatcher {
         }
         jobLogMapper.insert(logEntity);
         return logEntity;
+    }
+
+    /**
+     * 发送前确认日志仍待执行，同时记录实际目标，供执行中终止操作使用。
+     *
+     * @param entry 执行日志
+     * @param address 本次投递目标
+     * @return 日志仍可派发时返回真
+     */
+    private boolean prepareDelivery(JobLogEntity entry, String address) {
+        return jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, entry.getId())
+                .eq(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name())
+                .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(), JobTriggerStatus.DISPATCHING.name())
+                .set(JobLogEntity::getShardIndex, entry.getShardIndex())
+                .set(JobLogEntity::getShardTotal, entry.getShardTotal())
+                .set(JobLogEntity::getExecutorAddress, address)) > 0;
     }
 
     /**
@@ -526,6 +544,9 @@ public class JobDispatcher {
         JobInfoEntity job = cmd.job();
         String param = cmd.overrideParam();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, job.getHandlerName(), true);
+        if (logEntity == cmd.claimedLog() && !prepareDelivery(logEntity, job.getHandlerName())) {
+            return logEntity.getId();
+        }
         logEntity.setHandleStartTime(OffsetDateTime.now());
 
         long startMs = System.currentTimeMillis();

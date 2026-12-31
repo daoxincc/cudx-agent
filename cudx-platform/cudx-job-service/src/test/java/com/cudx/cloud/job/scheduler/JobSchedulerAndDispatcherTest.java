@@ -121,6 +121,7 @@ class JobSchedulerAndDispatcherTest {
             execProps.setAccessToken("tok");
             JobDispatcher dispatcher = new JobDispatcher(discoveryClient, jobLogMapper, execProps, alarmService);
 
+            when(jobLogMapper.update(any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class))).thenReturn(1);
             // 1. 单实例复用已认领日志，不再 insert 第二条
             JobInfoEntity singleJob = sampleJob(UUID.randomUUID(), "FIRST", 0);
             when(discoveryClient.getInstances("svc")).thenReturn(List.of(inst1));

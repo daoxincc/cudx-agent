@@ -274,4 +274,27 @@ class JobDispatcherTest {
         assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
         org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
+
+    /** 日志在认领后被终止时，普通派发和故障转移均不得再发起请求。 */
+    @Test
+    void shouldSkipDeliveryWhenClaimIsNoLongerWaiting() {
+        AtomicInteger hits = new AtomicInteger();
+        mockServer.createContext("/api/v1/job-executor/run", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        when(discoveryClient.getInstances("cudx-worker"))
+                .thenReturn(List.of(instance("worker", "127.0.0.1", serverPort, true)));
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(0);
+        for (String strategy : List.of("FIRST", "FAILOVER")) {
+            JobLogEntity claimed = new JobLogEntity();
+            claimed.setId(UUID.randomUUID());
+            claimed.setTraceId("stopped");
+            dispatcher.dispatch(new JobDispatcher.DispatchCommand(
+                    beanJob(strategy), JobTriggerType.CRON, null, null, 0, claimed));
+        }
+        assertEquals(0, hits.get());
+        org.mockito.Mockito.verifyNoInteractions(alarmService);
+    }
 }
