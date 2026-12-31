@@ -283,4 +283,37 @@ class JobInfoServiceImplTest {
         assertEquals(7, result.getScheduleVersion());
         verify(jobInfoMapper, org.mockito.Mockito.never()).update(any(LambdaUpdateWrapper.class));
     }
+
+    /** 未知策略不能静默切换为其他执行方式，非法状态也不能导致任务停用。 */
+    @Test
+    void rejectsUnsupportedExecutionSettingsBeforeSaving() {
+        var executor = validBeanRequest("executor", JobStatusConstants.STATUS_RUNNING);
+        executor.setExecutorType("OTHER");
+        var route = validBeanRequest("route", JobStatusConstants.STATUS_RUNNING);
+        route.setRouteStrategy("OTHER");
+        var block = validBeanRequest("block", JobStatusConstants.STATUS_RUNNING);
+        block.setBlockStrategy("OTHER");
+        var misfire = validBeanRequest("misfire", JobStatusConstants.STATUS_RUNNING);
+        misfire.setMisfireStrategy("OTHER");
+        var status = validBeanRequest("status", -1);
+        for (var request : List.of(executor, route, block, misfire, status)) {
+            assertEquals(400, assertThrows(BusinessException.class, () -> service.create(request)).getCode());
+        }
+        verify(jobInfoMapper, never()).insert(any(JobInfoEntity.class));
+    }
+
+    /** 兼容大小写、首尾空格及可选策略缺省值。 */
+    @Test
+    void normalizesSupportedExecutionSettings() {
+        var request = validBeanRequest("normalized", JobStatusConstants.STATUS_STOPPED);
+        request.setExecutorType(" bean ");
+        request.setRouteStrategy(" first ");
+        request.setBlockStrategy(" serial ");
+        request.setMisfireStrategy(" ");
+        var saved = service.create(request);
+        assertEquals("BEAN", saved.getExecutorType());
+        assertEquals("FIRST", saved.getRouteStrategy());
+        assertEquals("SERIAL", saved.getBlockStrategy());
+        assertEquals("IGNORE", saved.getMisfireStrategy());
+    }
 }

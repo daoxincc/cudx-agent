@@ -31,6 +31,7 @@ import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
 import com.cudx.cloud.job.service.JobInfoService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.ObjectUtils;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
@@ -377,6 +378,15 @@ public class JobInfoServiceImpl implements JobInfoService {
             // 请求参数不能为空
             throw BusinessException.of(JobErrorCode.REQUEST_PARAM_REQUIRED);
         }
+        validateOption(request.getExecutorType(), JobExecutorType.values(), JobErrorCode.EXECUTOR_TYPE_INVALID);
+        validateOption(request.getRouteStrategy(), JobRouteStrategy.values(), JobErrorCode.ROUTE_STRATEGY_INVALID);
+        validateOption(request.getBlockStrategy(), JobBlockStrategy.values(), JobErrorCode.BLOCK_STRATEGY_INVALID);
+        validateOption(request.getMisfireStrategy(), JobMisfireStrategy.values(), JobErrorCode.MISFIRE_STRATEGY_INVALID);
+        Integer status = request.getStatus();
+        if (status != null && status != JobStatusConstants.STATUS_RUNNING && status != JobStatusConstants.STATUS_STOPPED) {
+            // 任务启停状态无效
+            throw BusinessException.of(JobErrorCode.STATUS_INVALID);
+        }
         String execType = StringUtils.hasText(request.getExecutorType())
                 ? request.getExecutorType().trim().toUpperCase(Locale.ROOT)
                 : JobExecutorType.BEAN.name();
@@ -391,6 +401,20 @@ public class JobInfoServiceImpl implements JobInfoService {
             throw BusinessException.of(JobErrorCode.HTTP_HANDLER_URL_INVALID);
         }
         timeCalculator.validate(request.getScheduleType(), request.getScheduleConf());
+    }
+
+    /**
+     * 空白选项沿用默认值，拒绝派发时会被静默替换的未知策略。
+     *
+     * @param value 请求选项
+     * @param options 允许的枚举值
+     * @param error 对应字段的错误码
+     */
+    private void validateOption(String value, Enum<?>[] options, JobErrorCode error) {
+        if (StringUtils.hasText(value) && !ObjectUtils.containsConstant(options, value.trim().toUpperCase(Locale.ROOT), true)) {
+            // 执行器类型或调度策略无效
+            throw BusinessException.of(error);
+        }
     }
 
     /**
