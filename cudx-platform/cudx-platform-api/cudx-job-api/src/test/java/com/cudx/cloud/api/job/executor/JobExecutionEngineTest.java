@@ -508,4 +508,14 @@ class JobExecutionEngineTest {
             engine.shutdown();
         }
     }
+
+    /** 长超时任务提前结束后，取消的定时器不应一直占用队列。 */
+    @Test
+    void shouldRemoveCancelledTimeoutImmediately() {
+        try (var timer = JobExecutionEngine.createTimeoutScheduler()) {
+            var watcher = timer.schedule(() -> true, 1, TimeUnit.HOURS);
+            assertTrue(watcher.cancel(false));
+            assertTrue(timer.getQueue().isEmpty());
+        }
+    }
 }

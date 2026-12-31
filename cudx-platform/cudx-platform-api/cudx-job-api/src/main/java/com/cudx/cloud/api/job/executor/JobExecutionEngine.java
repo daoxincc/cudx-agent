@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,11 +64,19 @@ public class JobExecutionEngine {
     private final JobHandlerRegistry registry;
     private final JobCallbackSink callbackSink;
     private final ExecutorService virtualExecutor;
-    private final ScheduledExecutorService timeoutScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "cudx-job-timeout-watcher");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ScheduledThreadPoolExecutor timeoutScheduler = createTimeoutScheduler();
+
+    /**
+     * 创建执行超时计时器。任务提前结束时立即移除已取消的计时记录。
+     *
+     * @return 单线程超时计时器
+     */
+    static ScheduledThreadPoolExecutor createTimeoutScheduler() {
+        var timer = new ScheduledThreadPoolExecutor(1,
+                Thread.ofPlatform().daemon().name("cudx-job-timeout-watcher").factory());
+        timer.setRemoveOnCancelPolicy(true);
+        return timer;
+    }
 
     /** 正在运行或排队中的任务句柄（logId -> RunningTask） */
     private final Map<UUID, RunningTask> runningByLogId = new ConcurrentHashMap<>();
