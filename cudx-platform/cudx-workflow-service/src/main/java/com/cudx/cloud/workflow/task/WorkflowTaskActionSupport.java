@@ -28,6 +28,7 @@ import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.enums.WorkflowTaskQueryMode;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
@@ -241,6 +242,14 @@ public class WorkflowTaskActionSupport {
         WorkflowGraph graph = workflowEngine.parseGraph(version.getGraphJson());
         OffsetDateTime now = OffsetDateTime.now();
 
+        WorkflowGraph.WorkflowNode currentNode = graph.findNode(task.getNodeId());
+        if (allowOverdueSystemApprove && (currentNode == null
+                || !WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(currentNode.type())
+                || TaskTimeoutAction.parseOrDefault(currentNode.safeConfig().get("timeoutAction"))
+                != TaskTimeoutAction.AUTO_APPROVE)) {
+            // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
+        }
         Map<String, Object> currentFormData = rejectAndAuditHelper.readJsonMap(instance.getFormData());
         WorkflowFormService.FormMergeResult mergeResult = workflowFormService.mergeAndValidateForApproval(
                 new WorkflowFormService.ApprovalFormMergeCommand(
@@ -290,6 +299,9 @@ public class WorkflowTaskActionSupport {
                 new LambdaUpdateWrapper<WfTaskEntity>()
                         .eq(WfTaskEntity::getId, task.getId())
                         .eq(WfTaskEntity::getStatus, WorkflowTaskStatus.PENDING.name())
+                        // 转人工不需要修改实例行，因此更新待办时仍要核对原截止时间。
+                        .eq(allowOverdueSystemApprove, WfTaskEntity::getDueAt, task.getDueAt())
+                        .isNull(allowOverdueSystemApprove, WfTaskEntity::getActionId)
                         .set(WfTaskEntity::getStatus, WorkflowTaskStatus.APPROVED.name())
                         .set(WfTaskEntity::getComment, comment)
                         .set(WfTaskEntity::getHandledAt, now)
@@ -302,7 +314,6 @@ public class WorkflowTaskActionSupport {
         task.setComment(comment);
         task.setHandledAt(now);
 
-        WorkflowGraph.WorkflowNode currentNode = graph.findNode(task.getNodeId());
         if (!isStartNodeTask && currentNode != null) {
             rejectAndAuditHelper.triggerNodeListenerAndPersistVars(
                     instance, currentNode, WorkflowListenerEventType.TASK_APPROVED,
@@ -662,7 +673,12 @@ public class WorkflowTaskActionSupport {
             // 该任务已处理或已失效
             throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED);
         }
-        if (!allowOverdue && task.getDueAt() != null && OffsetDateTime.now().isAfter(task.getDueAt())
+        // 扫描后可能已转人工或延期，锁前和锁后都要重新核实截止时间。
+        if (allowOverdue && (task.getDueAt() == null || OffsetDateTime.now().isBefore(task.getDueAt()))) {
+            // 该任务已处理或已失效
+            throw BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT);
+        }
+        if (!allowOverdue && task.getDueAt() != null && !OffsetDateTime.now().isBefore(task.getDueAt())
                 && rejectAndAuditHelper.isHardExpireTask(task)) {
             // 该审批任务已超时失效，禁止继续办理
             throw BusinessException.of(WorkflowErrorCode.TASK_EXPIRED);

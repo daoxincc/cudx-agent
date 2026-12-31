@@ -11,24 +11,22 @@ import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
-import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.UserContext;
-import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
-import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
 import com.cudx.cloud.workflow.task.WorkflowTaskActionSupport;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
@@ -45,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 根据审批节点配置的 {@code timeoutAction}（REMIND / AUTO_APPROVE / AUTO_REJECT）自动执行催办、通过或驳回。
  */
 @Slf4j
+@RequiredArgsConstructor
 @Component
 public class WorkflowTaskTimeoutJob {
 
@@ -60,31 +59,8 @@ public class WorkflowTaskTimeoutJob {
     private final WfInstanceMapper instanceMapper;
     private final WfDefinitionVersionMapper versionMapper;
     private final WorkflowEngine workflowEngine;
-    private final WorkflowRuntimeService runtimeService;
+    private final WorkflowTaskActionSupport taskActionSupport;
     private final NoticeSender noticeSender;
-    private WorkflowTaskActionSupport taskActionSupport;
-
-    /** 注入审批任务动作支撑（用于系统超时直接失效并驳回，不依赖 handleTask(REJECT)）。 */
-    @Autowired(required = false)
-    public void setTaskActionSupport(WorkflowTaskActionSupport taskActionSupport) {
-        this.taskActionSupport = taskActionSupport;
-    }
-
-    public WorkflowTaskTimeoutJob(
-            WfTaskMapper taskMapper,
-            WfInstanceMapper instanceMapper,
-            WfDefinitionVersionMapper versionMapper,
-            WorkflowEngine workflowEngine,
-            WorkflowRuntimeService runtimeService,
-            NoticeSender noticeSender
-    ) {
-        this.taskMapper = taskMapper;
-        this.instanceMapper = instanceMapper;
-        this.versionMapper = versionMapper;
-        this.workflowEngine = workflowEngine;
-        this.runtimeService = runtimeService;
-        this.noticeSender = noticeSender;
-    }
 
     /**
      * 定时扫描并处理已超时的待办审批任务。
@@ -209,14 +185,14 @@ public class WorkflowTaskTimeoutJob {
                     if (action == TaskTimeoutAction.AUTO_APPROVE) {
                         UserContext sysUser = buildSystemUser(task);
                         try {
-                            if (taskActionSupport != null) {
-                                taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
-                            } else {
-                                runtimeService.handleTask(sysUser, task.getId(),
-                                        new HandleTaskRequest(TaskHandleAction.APPROVE, "审批超时，系统自动通过", null));
-                            }
+                            taskActionSupport.autoApproveOverdueTask(sysUser, task.getId(), "审批超时，系统自动通过");
                             autoApproved++;
                         } catch (BusinessException ex) {
+                            // 等待实例锁期间已办结或转人工，旧调度不重复计数。
+                            if (WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT.messageCode().equals(ex.getMessageCode())
+                                    || WorkflowErrorCode.TASK_ALREADY_HANDLED.messageCode().equals(ex.getMessageCode())) {
+                                continue;
+                            }
                             if (isFormValidationFailure(ex)) {
                                 // 存量实例自动通过命中审批必填/表单校验规则：严禁跳过校验，转为人工接管并清除硬截止避免无限重试与死锁
                                 if (!handoffAutoApproveToManual(task, now, ex.getMessage())) {
@@ -231,13 +207,8 @@ public class WorkflowTaskTimeoutJob {
                             }
                         }
                     } else if (action == TaskTimeoutAction.AUTO_REJECT || controlledActionTask) {
-                        if (taskActionSupport != null) {
-                            if (taskActionSupport.expireAndRejectTask(task.getId(), "审批超时，系统自动驳回失效")) {
-                                autoRejected++;
-                            }
-                        } else {
-                            failed++;
-                            log.error("WorkflowTaskActionSupport 未就绪，无法使超时任务失效驳回: taskId={}", task.getId());
+                        if (taskActionSupport.expireAndRejectTask(task.getId(), "审批超时，系统自动驳回失效")) {
+                            autoRejected++;
                         }
                     } else {
                         // REMIND 策略同样严格遵守 remind_at 间隔，避免每次调度重复骚扰

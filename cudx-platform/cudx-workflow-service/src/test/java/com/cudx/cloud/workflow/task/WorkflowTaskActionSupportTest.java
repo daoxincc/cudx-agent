@@ -510,6 +510,44 @@ class WorkflowTaskActionSupportTest {
         verify(workflowEngine).resumeAfterNode(eq(instance), eq(graph), eq("approve-1"));
     }
 
+    /** 旧调度在实例锁前后读到不同快照，转人工后必须停止自动通过。 */
+    @Test
+    void autoApproveOverdueTask_rechecksDeadlineAfterLock() {
+        UserContext sysUser = user("u-1", "系统超时调度", true);
+        WfTaskEntity expired = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        expired.setDueAt(java.time.OffsetDateTime.now().minusHours(1));
+        WfTaskEntity manual = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        manual.setId(expired.getId());
+        manual.setInstanceId(expired.getInstanceId());
+        manual.setDueAt(null);
+        when(taskMapper.selectOne(any())).thenReturn(expired, manual);
+        BusinessException conflict = assertThrows(BusinessException.class,
+                () -> taskSupport.autoApproveOverdueTask(sysUser, expired.getId(), "超时自动通过"));
+        assertEquals("workflow.task.already_handled_conflict", conflict.getMessageCode());
+        verify(instanceMapper).lockInstanceExclusive(expired.getInstanceId());
+        verify(taskMapper, never()).update(any());
+    }
+
+    /** 即使已经超时，普通催办策略也不能由调度直接通过。 */
+    @Test
+    void autoApproveOverdueTask_checksCurrentStrategy() {
+        UserContext sysUser = user("u-1", "系统超时调度", true);
+        WfTaskEntity task = buildTask("u-1", ApprovalMode.ANY, WorkflowTaskStatus.PENDING, 1);
+        task.setDueAt(java.time.OffsetDateTime.now().minusHours(1));
+        WfInstanceEntity instance = buildWaitingInstance(task.getInstanceId());
+        WorkflowGraph graph = simpleApprovalGraph(Map.of("timeoutAction", "REMIND"));
+        WfDefinitionVersionEntity version = new WfDefinitionVersionEntity();
+        version.setGraphJson("{}");
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        when(instanceMapper.selectById(instance.getId())).thenReturn(instance);
+        when(versionMapper.selectOne(any())).thenReturn(version);
+        when(workflowEngine.parseGraph(any())).thenReturn(graph);
+        BusinessException conflict = assertThrows(BusinessException.class,
+                () -> taskSupport.autoApproveOverdueTask(sysUser, task.getId(), "超时自动通过"));
+        assertEquals("workflow.task.already_handled_conflict", conflict.getMessageCode());
+        verify(taskMapper, never()).update(any());
+    }
+
     @Test
     @DisplayName("配置 REMIND 仅催办策略的审批任务逾期后，审批人仍可正常人工点击同意办理")
     void handleTask_allowsManualApproveWhenOverdueUnderRemindPolicy() {

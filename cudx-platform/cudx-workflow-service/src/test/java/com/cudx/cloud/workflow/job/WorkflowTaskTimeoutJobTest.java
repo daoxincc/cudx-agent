@@ -8,11 +8,9 @@ import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
-import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import org.apache.ibatis.type.ObjectTypeHandler;
-import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
@@ -21,7 +19,6 @@ import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
-import com.cudx.cloud.workflow.service.WorkflowRuntimeService;
 import com.cudx.cloud.workflow.task.WorkflowTaskActionSupport;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -70,9 +67,6 @@ class WorkflowTaskTimeoutJobTest {
     private WorkflowEngine workflowEngine;
 
     @Mock
-    private WorkflowRuntimeService runtimeService;
-
-    @Mock
     private WorkflowTaskActionSupport taskActionSupport;
 
     @Mock
@@ -91,8 +85,7 @@ class WorkflowTaskTimeoutJobTest {
     void setUp() {
         job = new WorkflowTaskTimeoutJob(
                 taskMapper, instanceMapper, versionMapper, workflowEngine,
-                runtimeService, noticeSender);
-        job.setTaskActionSupport(taskActionSupport);
+                taskActionSupport, noticeSender);
     }
 
     @Test
@@ -158,7 +151,6 @@ class WorkflowTaskTimeoutJobTest {
         verify(taskActionSupport).autoApproveOverdueTask(any(), eq(normalApproveTask.getId()), anyString());
 
         // 受控写动作节点禁用 AUTO_APPROVE，强制走 expireAndRejectTask
-        verify(runtimeService, never()).handleTask(any(), eq(controlledApproveTask.getId()), any());
         verify(taskActionSupport, never()).autoApproveOverdueTask(any(), eq(controlledApproveTask.getId()), anyString());
         verify(taskActionSupport).expireAndRejectTask(eq(controlledApproveTask.getId()), anyString());
         verify(taskActionSupport).expireAndRejectTask(eq(rejectTask.getId()), anyString());
@@ -370,13 +362,28 @@ class WorkflowTaskTimeoutJobTest {
         verify(taskMapper, times(3)).selectPage(any(), any(LambdaQueryWrapper.class));
     }
 
-    /** 仅实际接管成功时才通知并上报。
-     * @param updated 接管条件更新影响行数
+    /** 等待实例锁时已转人工的旧调度应跳过，不能上报为成功通过或调度失败。 */
+    @Test
+    void ignoresStaleAutoApprovalAfterHandoff() {
+        WfTaskEntity task = stubOverdueAutoApproveScan();
+        // 该任务已处理或已失效
+        doThrow(BusinessException.of(WorkflowErrorCode.TASK_ALREADY_HANDLED_CONFLICT))
+                .when(taskActionSupport).autoApproveOverdueTask(any(), eq(task.getId()), anyString());
+        JobResult result = job.handleTimeoutTasks(new JobContext(UUID.randomUUID(), UUID.randomUUID(),
+                "workflowTaskTimeoutJob", "workflowTaskTimeoutJob", "", 0, 1, "trace-stale"));
+        assertTrue(result.ok());
+        assertTrue(result.message().contains("自动通过 0"));
+        assertTrue(result.message().contains("失败 0"));
+        verify(taskMapper, never()).update(any());
+        verify(noticeSender, never()).send(any());
+    }
+
+    /**
+     * 模拟扫描到一条配置了超时自动通过的审批任务。
+     *
+     * @return 调度读取的任务快照
      */
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void handleTimeoutTasks_autoApproveRequiredFieldFailureHandsOffToManualAndReportsJobFailure(int updated) {
-        when(taskMapper.update(any())).thenReturn(updated);
+    private WfTaskEntity stubOverdueAutoApproveScan() {
         WfTaskEntity blockedTask = overdueTask("node_approve");
         Page<WfTaskEntity> emptyRemindPage = new Page<>(1, 100);
         emptyRemindPage.setRecords(List.of());
@@ -396,6 +403,18 @@ class WorkflowTaskTimeoutJobTest {
         when(workflowEngine.parseGraph("{}")).thenReturn(new WorkflowGraph(List.of(
                 new WorkflowGraph.WorkflowNode("node_approve", "APPROVAL", "审批节点", Map.of(), Map.of("timeoutAction", "AUTO_APPROVE"))
         ), List.of()));
+
+        return blockedTask;
+    }
+
+    /** 仅实际接管成功时才通知并上报。
+     * @param updated 接管条件更新影响行数
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void handleTimeoutTasks_autoApproveRequiredFieldFailureHandsOffToManualAndReportsJobFailure(int updated) {
+        when(taskMapper.update(any())).thenReturn(updated);
+        WfTaskEntity blockedTask = stubOverdueAutoApproveScan();
 
         // 审批意见必填
         doThrow(BusinessException.of(WorkflowErrorCode.FORM_FIELD_REQUIRED, "审批意见"))

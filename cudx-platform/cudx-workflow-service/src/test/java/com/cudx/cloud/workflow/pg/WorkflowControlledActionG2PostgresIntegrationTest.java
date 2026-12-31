@@ -17,6 +17,9 @@ import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
@@ -69,6 +72,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.client.support.HttpRequestWrapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -126,6 +130,7 @@ import static org.mockito.Mockito.when;
 class WorkflowControlledActionG2PostgresIntegrationTest {
 
     @TestConfiguration
+    @Import({WorkflowTaskActionSupport.class, ApprovalNodeExecutor.class})
     static class G2TestConfig {
         @Bean
         ObjectMapper g2ObjectMapper() {
@@ -141,10 +146,11 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         WorkflowEngine g2WorkflowEngine(
                 WfInstanceMapper instanceMapper,
                 WfNodeExecutionMapper nodeExecutionMapper,
-                ObjectMapper objectMapper
+                ObjectMapper objectMapper,
+                ApprovalNodeExecutor approvalExecutor
         ) {
             return new WorkflowEngine(
-                    List.of(new StartNodeExecutor(), new EndNodeExecutor()),
+                    List.of(new StartNodeExecutor(), approvalExecutor, new EndNodeExecutor()),
                     instanceMapper,
                     nodeExecutionMapper,
                     mock(WorkflowListenerDispatcher.class),
@@ -208,6 +214,14 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     private WorkflowEngine workflowEngine;
     @Autowired
     private WorkflowRuntimeServiceImpl runtimeService;
+    @Autowired
+    private WorkflowTaskActionSupport approvalActions;
+    @MockitoBean
+    private WorkflowParticipantResolver participants;
+    @MockitoBean
+    private WorkflowListenerDispatcher listeners;
+    @MockitoBean
+    private NoticeSender notices;
     @MockitoBean
     private WorkflowReleaseBundleClient releaseBundleClient;
 
@@ -430,6 +444,46 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     void tearDown() {
         UserContextHolder.clear();
         cleanData();
+    }
+
+    /** 从发起到完结，验证延期、转人工与真实超时在事务入口的分界。 */
+    @Test
+    void staleAutoApprovalCannotCompleteHumanTask() {
+        assertTrue(AopUtils.isAopProxy(approvalActions));
+        UserContext approver = new UserContext("u-test", "审批人", TENANT, Set.of("USER"), Set.of("*"),
+                false, UUID.randomUUID().toString(), "研发部", DataScopeType.SELF, Set.of());
+        UserContextHolder.set(approver);
+        when(listeners.dispatch(any())).thenReturn(Map.of());
+        when(participants.resolve(any(), any(), any()))
+                .thenReturn(List.of(new WorkflowParticipantResolver.ResolvedParticipant("u-test", "审批人")));
+        UUID defId = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START","label":"开始"},
+                {"id":"review","type":"APPROVAL","label":"审核","config":{"timeoutAction":"AUTO_APPROVE","timeoutHours":24}},
+                {"id":"end","type":"END","label":"结束"}],
+                "edges":[{"source":"start","target":"review"},{"source":"review","target":"end"}]}
+                """);
+        WfInstanceEntity instance = runtimeService.startInstance(approver,
+                new StartInstanceRequest(defId, "超时复核", "timeout-review", Map.of(), "timeout-review"));
+        WfTaskEntity task = taskMapper.selectOne(new LambdaQueryWrapper<WfTaskEntity>()
+                .eq(WfTaskEntity::getInstanceId, instance.getId()));
+        assertTrue(task.getDueAt().isAfter(OffsetDateTime.now()));
+        assertThrows(BusinessException.class,
+                () -> approvalActions.autoApproveOverdueTask(approver, task.getId(), "未到期"));
+
+        // 模拟另一个调度转人工，清除截止时间后旧调用不能再自动办理。
+        assertEquals(1, taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                .eq(WfTaskEntity::getId, task.getId()).set(WfTaskEntity::getDueAt, null)));
+        assertThrows(BusinessException.class,
+                () -> approvalActions.autoApproveOverdueTask(approver, task.getId(), "过期扫描结果"));
+        assertEquals(WorkflowTaskStatus.PENDING.name(), taskMapper.selectById(task.getId()).getStatus());
+        assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instanceMapper.selectById(instance.getId()).getStatus());
+
+        // 恢复已到期配置后，合法自动通过仍能持续推进到结束节点。
+        assertEquals(1, taskMapper.update(new LambdaUpdateWrapper<WfTaskEntity>()
+                .eq(WfTaskEntity::getId, task.getId()).set(WfTaskEntity::getDueAt, OffsetDateTime.now().minusHours(1))));
+        approvalActions.autoApproveOverdueTask(approver, task.getId(), "审批超时");
+        assertEquals(WorkflowTaskStatus.APPROVED.name(), taskMapper.selectById(task.getId()).getStatus());
+        assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(instance.getId()).getStatus());
     }
 
     @Test
