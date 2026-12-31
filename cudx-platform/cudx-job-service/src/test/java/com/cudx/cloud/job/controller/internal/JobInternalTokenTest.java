@@ -1,5 +1,6 @@
 package com.cudx.cloud.job.controller.internal;
 
+import com.cudx.cloud.api.job.config.CudxJobExecutorAutoConfiguration;
 import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
@@ -8,13 +9,17 @@ import com.cudx.cloud.api.job.executor.JobExecutionEngine;
 import com.cudx.cloud.api.job.executor.JobHandlerRegistry;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.job.config.JobLocalCallbackConfig;
 import com.cudx.cloud.job.service.JobLogService;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -48,5 +53,23 @@ class JobInternalTokenTest {
         executor.listHandlers("test");
         verify(logs).handleCallback(request);
         verify(registry).listMeta();
+    }
+
+    /** 关闭本机执行器后，调度中心仍须接收并校验其他节点的回调。 */
+    @Test
+    void acceptsRemoteCallbacksWithLocalExecutorDisabled() {
+        new WebApplicationContextRunner()
+                .withPropertyValues("cudx.job.executor.enabled=false", "cudx.job.executor.access-token=test")
+                .withBean(JobLogService.class, () -> logs)
+                .withUserConfiguration(JobLocalCallbackConfig.class, CudxJobExecutorAutoConfiguration.class,
+                        JobInternalController.class)
+                .run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertTrue(context.getBeansOfType(JobExecutionEngine.class).isEmpty());
+                    JobInternalController controller = context.getBean(JobInternalController.class);
+                    assertThrows(BusinessException.class, () -> controller.callback("different", request));
+                    controller.callback("test", request);
+                    verify(logs).handleCallback(request);
+                });
     }
 }

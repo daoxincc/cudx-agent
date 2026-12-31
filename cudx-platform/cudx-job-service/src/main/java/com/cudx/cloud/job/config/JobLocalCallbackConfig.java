@@ -1,7 +1,9 @@
 package com.cudx.cloud.job.config;
 
+import com.cudx.cloud.api.job.config.CudxJobExecutorProperties;
 import com.cudx.cloud.api.job.executor.JobCallbackSink;
 import com.cudx.cloud.job.service.JobLogService;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,6 +14,8 @@ import org.springframework.context.annotation.Configuration;
  * {@code @CudxJob} 任务直接本地更新日志表，避免经由 Nacos 自调产生回环开销。
  */
 @Configuration
+// 禁用本地执行器时，远程派发和回调仍需绑定共享配置。
+@EnableConfigurationProperties(CudxJobExecutorProperties.class)
 public class JobLocalCallbackConfig {
 
     /**
