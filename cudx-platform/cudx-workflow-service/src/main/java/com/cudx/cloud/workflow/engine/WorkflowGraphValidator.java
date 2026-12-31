@@ -248,6 +248,17 @@ public final class WorkflowGraphValidator {
                     branchLabel
             );
         }
+        String path = expression.startsWith("{{") && expression.endsWith("}}")
+                ? expression.substring(2, expression.length() - 2).trim() : expression;
+        String[] segments = path.split("\\.", -1);
+        if ("start".equals(segments[0].strip()) || "form".equals(segments[0].strip())) {
+            for (String segment : segments) {
+                if (segment.isBlank() || !segment.equals(segment.strip())) {
+                    // 条件变量路径中不能有空段或段首尾空白
+                    throw BusinessException.of(WorkflowErrorCode.DEFINITION_CONDITION_PATH_INVALID, nodeDisplay, branchLabel);
+                }
+            }
+        }
         Object rawOp = branchMap.get("operator");
         Optional<ConditionOperator> parsedOp = ConditionOperator.parseOrDefaultWhenBlank(rawOp);
         if (parsedOp.isEmpty()) {

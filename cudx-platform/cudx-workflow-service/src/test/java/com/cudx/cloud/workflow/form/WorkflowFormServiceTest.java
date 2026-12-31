@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.form;
 
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.engine.WorkflowGraphValidator;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,56 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WorkflowFormServiceTest {
 
     private final WorkflowFormService service = new WorkflowFormService(new ObjectMapper());
+
+    /** 发布时拦截不可执行的规则，同时保留精确边界与旧版空数组。 */
+    @Test
+    void validatesRuleSyntaxAndBoundsBeforePublish() {
+        String schema = """
+                {"version":2,"items":[{"widget":"%s","field":"x","rules":{%s}}]}
+                """;
+        String invalidPattern = schema.formatted("INPUT", "\"pattern\":\"[\"");
+        assertEquals("workflow.definition.form_pattern_invalid", assertThrows(BusinessException.class,
+                () -> service.validateFormSchemaForPublish(invalidPattern)).getMessageCode());
+        for (String invalid : List.of(
+                schema.formatted("NUMBER", "\"min\":5,\"max\":3"),
+                schema.formatted("NUMBER", "\"min\":100,\"max\":99.999999999999999"),
+                schema.formatted("TEXTAREA", "\"minLength\":6,\"maxLength\":2"))) {
+            assertEquals("workflow.definition.form_range_invalid", assertThrows(BusinessException.class,
+                    () -> service.validateFormSchemaForPublish(invalid)).getMessageCode());
+        }
+        assertDoesNotThrow(() -> service.validateFormSchemaForPublish(schema.formatted("NUMBER", "\"min\":0,\"max\":0")));
+        assertDoesNotThrow(() -> service.validateFormSchemaForPublish(schema.formatted("NUMBER", "\"max\":-1")));
+        assertDoesNotThrow(() -> service.validateFormSchemaForPublish("[]"));
+        assertEquals("workflow.definition.form_schema_invalid", assertThrows(BusinessException.class,
+                () -> service.validateFormSchemaForPublish("{\"items\":false}")).getMessageCode());
+        String digits = schema.formatted("INPUT", "\"pattern\":\"[0-9]+\"");
+        assertDoesNotThrow(() -> service.validateFormSchemaForPublish(digits));
+        assertEquals("workflow.form.field_pattern_invalid", assertThrows(BusinessException.class,
+                () -> service.filterAndValidateForStart(digits, null, Map.of("x", "abc123"))).getMessageCode());
+    }
+
+    /** 条件路径不能包含空段或段首尾空格，模板外层留白不影响合法字段。 */
+    @Test
+    void checksConditionPathSegments() {
+        for (String path : List.of("start. total", "form .x", "form.x..id", "start.x.", "{{ start.total }}")) {
+            WorkflowGraph graph = new WorkflowGraph(List.of(
+                    new WorkflowGraph.WorkflowNode("s", "START", "开始", Map.of(), Map.of()),
+                    new WorkflowGraph.WorkflowNode("c", "CONDITION", "判断", Map.of(), Map.of("branches", List.of(
+                            Map.of("id", "a", "operator", "NOT_EMPTY", "expression", path),
+                            Map.of("id", "b", "isDefault", true)))),
+                    new WorkflowGraph.WorkflowNode("yes", "END", "命中", Map.of(), Map.of()),
+                    new WorkflowGraph.WorkflowNode("no", "END", "默认", Map.of(), Map.of())), List.of(
+                    new WorkflowGraph.WorkflowEdge("1", "s", "c", null, ""),
+                    new WorkflowGraph.WorkflowEdge("2", "c", "yes", "a", ""),
+                    new WorkflowGraph.WorkflowEdge("3", "c", "no", "b", "")));
+            if (path.equals("{{ start.total }}")) {
+                assertDoesNotThrow(() -> WorkflowGraphValidator.validateForPublish(graph));
+            } else {
+                assertEquals("workflow.definition.condition_path_invalid", assertThrows(BusinessException.class,
+                        () -> WorkflowGraphValidator.validateForPublish(graph)).getMessageCode());
+            }
+        }
+    }
 
     private static final String V2_SCHEMA = """
             {

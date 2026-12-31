@@ -384,7 +384,9 @@ public class WorkflowFormService {
             return;
         }
         try {
-            JsonNode root = objectMapper.readTree(formSchemaJson);
+            JsonNode root = objectMapper.reader()
+                    .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readTree(formSchemaJson);
             Set<String> seenFieldKeys = new LinkedHashSet<>();
             if (root.isObject() && root.has("items") && root.get("items").isArray()) {
                 validateRawV2ItemsForPublish(root.get("items"), seenFieldKeys);
@@ -392,11 +394,16 @@ public class WorkflowFormService {
                 for (JsonNode item : root) {
                     validateRawLegacyFieldForPublish(item, seenFieldKeys);
                 }
+            } else {
+                // 无法解析表单配置，请检查后重新发布
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_SCHEMA_INVALID);
             }
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            log.warn("发布前解析表单 Schema JSON 失败，跳过字段级静态校验: {}", ex.getMessage());
+            log.warn("发布前解析表单配置失败", ex);
+            // 无法解析表单配置，请检查后重新发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_SCHEMA_INVALID);
         }
     }
 
@@ -486,8 +493,42 @@ public class WorkflowFormService {
             // 表单存在重复的字段标识【{0}】，请确保所有字段标识唯一后再发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_DUPLICATE, rawField);
         }
+        validateFieldRulesForPublish(item.get("rules"), widget, displayLabel);
         if (isStaticOptionWidget(widget)) {
             validateRawStaticOptions(item.get("options"), displayLabel);
+        }
+    }
+
+    /**
+     * 按运行时使用的上下限与正则语法检查发布配置，避免实例发起后才发现规则不可用。
+     *
+     * @param rules 字段校验规则
+     * @param widget 控件类型
+     * @param label 字段展示名
+     */
+    private void validateFieldRulesForPublish(JsonNode rules, String widget, String label) {
+        if (rules == null || rules.isNull()) {
+            return;
+        }
+        boolean number = "NUMBER".equals(widget);
+        if (!number && !"INPUT".equals(widget) && !"TEXTAREA".equals(widget)) {
+            return;
+        }
+        BigDecimal min = nullableBigDecimal(rules.get(number ? "min" : "minLength"));
+        BigDecimal max = nullableBigDecimal(rules.get(number ? "max" : "maxLength"));
+        if (min != null && max != null && min.compareTo(max) > 0) {
+            // 表单字段的下限不能超过上限
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_RANGE_INVALID, label);
+        }
+        String pattern = text(rules, "pattern", "");
+        if (!number && !pattern.isBlank()) {
+            try {
+                Pattern.compile(pattern);
+            } catch (PatternSyntaxException ex) {
+                log.warn("表单字段正则表达式语法无效，原因为 {}", ex.getDescription());
+                // 表单字段的正则表达式语法错误
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_PATTERN_INVALID, label);
+            }
         }
     }
 

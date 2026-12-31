@@ -31,6 +31,7 @@ import {
   createEmptyFormSchema,
   flattenFormFields,
   isSupportedConditionOperator,
+  hasInvalidFormPath,
   parseFormSchema,
   validateConditionFormFieldReferences,
   validateFormSchemaFields,
@@ -697,6 +698,13 @@ async function handlePublish() {
               branch: branchLabel
             })
           )
+          selectedNodeId.value = n.id
+          rightTab.value = 'node'
+          return
+        }
+        if (hasInvalidFormPath(expr)) {
+          // 条件变量路径中不能有空段或段首尾空白
+          ElMessage.warning(t('workflow.definitions.invalidPath', { node: nodeDisplay, branch: branchLabel }))
           selectedNodeId.value = n.id
           rightTab.value = 'node'
           return

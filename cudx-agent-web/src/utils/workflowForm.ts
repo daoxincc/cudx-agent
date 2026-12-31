@@ -1,6 +1,7 @@
 import type { FormItemRule, FormRules } from 'element-plus'
 import type { FieldPermission, WorkflowFormField } from '@/api/workflow'
 import { logWarn } from './errorLog'
+import { i18n } from '@/locales'
 
 export type FormLayoutWidget = 'GRID' | 'SECTION' | 'DIVIDER'
 export type FormFieldWidget =
@@ -999,6 +1000,15 @@ export interface ConditionFieldReference {
 /** start 命名空间由引擎写入的系统元数据键名（条件表达式引用时放行） */
 const SYSTEM_START_VARIABLE_KEYS = new Set(['starterId', 'starterName', 'title'])
 
+/** 与运行时按点逐段查找的语义对齐，仅允许整条路径及模板括号内侧留白。 */
+export function hasInvalidFormPath(expression: string): boolean {
+  let path = expression.trim()
+  if (path.startsWith('{{') && path.endsWith('}}')) path = path.slice(2, -2).trim()
+  const segments = path.split('.')
+  if (!['start', 'form'].includes(segments[0]!.trim())) return false
+  return segments.some((segment) => !segment || segment !== segment.trim())
+}
+
 /**
  * 从条件表达式中解析明确指向表单命名空间（start.* / form.*）的字段引用；
  * 保留系统元数据字段、动态节点输出路径（如 ai_1.riskLevel）及非命名空间根变量。
@@ -1124,6 +1134,26 @@ export function validateFormSchemaFields(
       return { field: item, message: err }
     }
     seen.add(item.field)
+    const rules = item.rules
+    const text = item.widget === 'INPUT' || item.widget === 'TEXTAREA'
+    if (rules && (text || item.widget === 'NUMBER')) {
+      const field = item.label || item.field
+      const min = text ? rules.minLength : rules.min
+      const max = text ? rules.maxLength : rules.max
+      if (min != null && max != null && compareDecimalValues(min, max) === 1) {
+        // 表单字段的下限不能超过上限
+        return { field: item, message: i18n.global.t('workflow.definitions.invalidRange', { field }) }
+      }
+      if (text && rules.pattern?.trim()) {
+        try {
+          compileFieldPattern(rules.pattern)
+        } catch (error) {
+          logWarn('WorkflowForm', '发布前检查字段正则表达式失败', error)
+          // 表单字段的正则表达式语法错误
+          return { field: item, message: i18n.global.t('workflow.definitions.invalidPattern', { field }) }
+        }
+      }
+    }
     if (STATIC_OPTION_WIDGETS.has(item.widget)) {
       const optErr = validateStaticOptionValues(item.options, item.label || item.field)
       if (optErr) {
@@ -1132,6 +1162,11 @@ export function validateFormSchemaFields(
     }
   }
   return null
+}
+
+/** 对整个输入值匹配，包括带有多个候选分支的表达式，与服务端 matches 保持一致。 */
+function compileFieldPattern(pattern: string): RegExp {
+  return new RegExp(`^(?:${pattern.trim()})$`)
 }
 
 /**
@@ -1283,7 +1318,7 @@ export function compileFormRules(
               return callback()
             }
             try {
-              const regex = new RegExp(rawPattern)
+              const regex = compileFieldPattern(rawPattern)
               if (!regex.test(String(value).trim())) {
                 return callback(new Error(cfg.patternMessage?.trim() || `「${f.label}」格式不正确`))
               }

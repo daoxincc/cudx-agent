@@ -4,6 +4,9 @@ import {
   compileFormRules,
   computeApprovalFormDiff,
   createDefaultFormItem,
+  createEmptyFormSchema,
+  hasInvalidFormPath,
+  validateFormSchemaFields,
   isFormFieldValueEqual,
   migrateFormDataForSchemaWithReport,
   normalizeExactDecimal,
@@ -12,6 +15,50 @@ import {
   type FormFieldItem,
   type FormSchemaV2
 } from '../workflowForm'
+
+describe('工作流发布校验 WF-45 至 WF-47', () => {
+  it('拒绝无效正则并按整个输入匹配候选分支', () => {
+    const schema = createEmptyFormSchema()
+    const field = createDefaultFormItem('INPUT') as FormFieldItem
+    schema.items.push(field)
+    field.rules = { pattern: '[' }
+    expect(validateFormSchemaFields(schema)?.field).toBe(field)
+    field.rules.pattern = '[0-9]+|OK'
+    expect(validateFormSchemaFields(schema)).toBeNull()
+    const rules = compileFormRules(schema)[field.field] as Array<{
+      validator: (rule: unknown, value: string, callback: (err?: Error) => void) => void
+    }>
+    const check = (value: string) => new Promise<boolean>((resolve) => {
+      rules[0]!.validator({}, value, (err) => resolve(!err))
+    })
+    return Promise.all(['123', 'OK', 'abc123', '123abc', 'xOK'].map(check)).then((results) => {
+      expect(results).toEqual([true, true, false, false, false])
+    })
+  })
+
+  it('比较数字和文本长度边界，允许单边和相等边界', () => {
+    const schema = createEmptyFormSchema()
+    const field = createDefaultFormItem('NUMBER') as FormFieldItem
+    schema.items.push(field)
+    field.rules = { min: 5, max: 3 }
+    expect(validateFormSchemaFields(schema)?.field).toBe(field)
+    field.rules = { min: 0, max: 0 }
+    expect(validateFormSchemaFields(schema)).toBeNull()
+    field.rules = { max: -1 }
+    expect(validateFormSchemaFields(schema)).toBeNull()
+    field.widget = 'TEXTAREA'
+    field.rules = { minLength: 6, maxLength: 2 }
+    expect(validateFormSchemaFields(schema)?.field).toBe(field)
+  })
+
+  it('拒绝表单路径空段和段外空格，保留模板与动态输出', () => {
+    for (const path of ['start. total', 'form .x', 'form.x..id', 'start.x.']) {
+      expect(hasInvalidFormPath(path)).toBe(true)
+    }
+    expect(hasInvalidFormPath('{{ start.total }}')).toBe(false)
+    expect(hasInvalidFormPath('ai_1.risk')).toBe(false)
+  })
+})
 
 describe('workflowForm (WF-21, WF-22, WF-23)', () => {
   it('preserves high-precision scientific notation consistently with plain decimals (WF-23)', () => {
