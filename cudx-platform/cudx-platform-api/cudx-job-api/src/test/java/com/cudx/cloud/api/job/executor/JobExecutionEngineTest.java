@@ -481,4 +481,31 @@ class JobExecutionEngineTest {
             engine.shutdown();
         }
     }
+
+    /** 处理器已经返回后，迟到的终止请求不能中断终态回调。 */
+    @Test
+    void shouldRejectKillDuringTerminalReport() throws Exception {
+        CountDownLatch reporting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        UUID id = UUID.randomUUID();
+        var engine = new JobExecutionEngine(registerSample(new SampleHandler(null, null, new AtomicInteger())), result -> {
+            if (result.handleStatus() == JobHandleStatus.SUCCESS) {
+                reporting.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }
+        });
+        try {
+            engine.submit(buildRequest(UUID.randomUUID(), id, JobBlockStrategy.SERIAL));
+            assertTrue(reporting.await(3, TimeUnit.SECONDS));
+            assertFalse(engine.kill(id));
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
 }

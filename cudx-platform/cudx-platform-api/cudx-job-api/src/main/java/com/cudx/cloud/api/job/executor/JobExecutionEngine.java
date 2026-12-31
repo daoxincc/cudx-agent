@@ -225,8 +225,7 @@ public class JobExecutionEngine {
         if (task == null || task.isDone()) {
             return false;
         }
-        cancelTask(task, "已被管理员/调度中心手动终止");
-        return true;
+        return cancelTask(task, "已被管理员/调度中心手动终止");
     }
 
     /**
@@ -276,17 +275,18 @@ public class JobExecutionEngine {
      *
      * @param task   目标任务实例
      * @param reason 取消原因
+     * @return 是否成功发起取消
      */
-    private void cancelTask(RunningTask task, String reason) {
+    private boolean cancelTask(RunningTask task, String reason) {
         if (task.tryCancelBeforeStart(reason)) {
             // 任务体尚未开始，executeTask 的 finally 不会运行，必须在此立即清理两处占位并仅上报一次终态
             cleanupTaskHolders(task);
             OffsetDateTime now = OffsetDateTime.now();
             reportTerminalOnce(task, new JobCallbackRequest(
                     task.logId, JobHandleStatus.KILLED, buildFinalMessage(task, reason), now, now, 0L));
-            return;
+            return true;
         }
-        task.cancelRunning(reason);
+        return task.cancelRunning(reason);
     }
 
     /**
@@ -352,6 +352,7 @@ public class JobExecutionEngine {
                         ? request.timeoutSeconds() : DEFAULT_QUEUE_SECONDS);
                 long remaining = budget - (System.nanoTime() - task.acceptedAt);
                 if (remaining <= 0 || !task.turn.await(remaining, TimeUnit.NANOSECONDS)) {
+                    task.markFinished();
                     OffsetDateTime end = OffsetDateTime.now();
                     reportTerminalOnce(task, new JobCallbackRequest(request.logId(),
                             task.cancelled ? JobHandleStatus.KILLED : JobHandleStatus.TIMEOUT,
@@ -379,6 +380,8 @@ public class JobExecutionEngine {
                 throw new InterruptedException(task.cancelReason);
             }
             JobResult result = handler.invoke(task.context);
+            // 先与超时、终止竞争确定处理器结果，再执行可能阻塞的回调。
+            task.markFinished();
             OffsetDateTime endTime = OffsetDateTime.now();
             long durationMs = Math.max(0L, Duration.between(startTime, endTime).toMillis());
 
@@ -397,6 +400,7 @@ public class JobExecutionEngine {
                         request.logId(), JobHandleStatus.FAILED, buildFinalMessage(task, failMsg), startTime, endTime, durationMs));
             }
         } catch (Exception ex) {
+            task.markFinished();
             OffsetDateTime endTime = OffsetDateTime.now();
             long durationMs = Math.max(0L, Duration.between(startTime, endTime).toMillis());
             if (task.timedOut) {
@@ -548,10 +552,10 @@ public class JobExecutionEngine {
          *
          * @param future 提交执行器返回的 Future
          */
-        private void bindFuture(Future<?> future) {
+        private synchronized void bindFuture(Future<?> future) {
             this.future = future;
             // 若在 bindFuture 前已被取消或超时，立即取消已绑定的 Future
-            if ((this.cancelled || this.timedOut) && future != null) {
+            if (!isDone() && (this.cancelled || this.timedOut) && future != null) {
                 future.cancel(true);
             }
         }
@@ -589,8 +593,12 @@ public class JobExecutionEngine {
          * 取消已在运行中的任务并向工作线程发送中断信号。
          *
          * @param reason 取消原因
+         * @return 是否首次发起运行中取消
          */
-        private void cancelRunning(String reason) {
+        private synchronized boolean cancelRunning(String reason) {
+            if (isDone() || cancelled || timedOut) {
+                return false;
+            }
             this.cancelled = true;
             this.cancelReason = reason;
             this.context.markCancelled();
@@ -598,6 +606,7 @@ public class JobExecutionEngine {
             if (f != null) {
                 f.cancel(true);
             }
+            return true;
         }
 
         /**
@@ -605,8 +614,8 @@ public class JobExecutionEngine {
          *
          * @param reason 超时原因
          */
-        private void timeout(String reason) {
-            if (isDone()) {
+        private synchronized void timeout(String reason) {
+            if (isDone() || cancelled || timedOut) {
                 return;
             }
             this.timedOut = true;
@@ -621,7 +630,7 @@ public class JobExecutionEngine {
         /**
          * 将任务状态标记为已完成。
          */
-        private void markFinished() {
+        private synchronized void markFinished() {
             state.set(STATE_FINISHED);
         }
 
