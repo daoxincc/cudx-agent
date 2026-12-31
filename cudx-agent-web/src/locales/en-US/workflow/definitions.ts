@@ -58,6 +58,7 @@ export default {
   conditionOperatorUnsupported: 'Condition node "{node}" branch "{branch}" uses unsupported operator "{operator}". Please fix before publishing.',
   conditionValueRequired: 'Condition node "{node}" branch "{branch}" requires a comparison value for operator "{operator}".',
   invalidPattern: 'Invalid regular expression for field "{field}"',
+  rangePrecisionConflict: 'No value in the range for field "{field}" fits the configured decimal precision',
   invalidRange: 'The lower bound for field "{field}" cannot exceed its upper bound',
   invalidPath: 'Condition "{node}" branch "{branch}" has an empty or padded path segment',
   conditionFormFieldMissing: 'Condition node "{node}" branch "{branch}" references unknown form field "{field}". Please update the condition expression or form fields before publishing.',

@@ -49,6 +49,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     DEFINITION_APPROVAL_AUTO_APPROVE_REQUIRED_FIELD_CONFLICT(400, "workflow.definition.approval_auto_approve_required_field_conflict", "审批节点【{0}】配置了超时自动通过，但包含发起阶段未强制填写的审批必填字段【{1}】，请调整超时策略或字段权限"),
     DEFINITION_FORM_STATIC_OPTIONS_REQUIRED(400, "workflow.definition.form_static_options_required", "表单字段【{0}】至少需要配置一个有效选项，请补充后再发布"),
     DEFINITION_FORM_PATTERN_INVALID(400, "workflow.definition.form_pattern_invalid", "表单字段【{0}】的正则表达式语法错误"),
+    DEFINITION_FORM_RANGE_PRECISION_CONFLICT(400, "workflow.definition.form_range_precision_conflict", "表单字段【{0}】的取值范围内没有符合小数精度的数值"),
     DEFINITION_FORM_RANGE_INVALID(400, "workflow.definition.form_range_invalid", "表单字段【{0}】的下限不能超过上限"),
     DEFINITION_CONDITION_PATH_INVALID(400, "workflow.definition.condition_path_invalid", "条件节点【{0}】分支【{1}】的变量路径中不能有空段或段首尾空白"),
     DEFINITION_FORM_SCHEMA_INVALID(400, "workflow.definition.form_schema_invalid", "无法解析表单配置，请检查后重新发布"),

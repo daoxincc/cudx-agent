@@ -26,6 +26,26 @@ class WorkflowFormServiceTest {
 
     private final WorkflowFormService service = new WorkflowFormService(new ObjectMapper());
 
+    /** 精度约束下必须存在至少一个可填写的值，允许端点取值、跨零和未设置精度。 */
+    @Test
+    void checksRepresentableValuesInClosedRange() {
+        String schema = """
+                {"version":2,"items":[{"widget":"NUMBER","field":"x","props":{"precision":%s},
+                  "rules":{"required":true,"min":%s,"max":%s}}]}
+                """;
+        for (String invalid : List.of(schema.formatted(2, "1.001", "1.009"),
+                schema.formatted(2, "-1.009", "-1.001"), schema.formatted(0, "0.1", "0.9"),
+                schema.formatted(2, "1.001", "1.001"), schema.formatted(2, "99.999999999999998", "99.999999999999999"))) {
+            assertEquals("workflow.definition.form_range_precision_conflict", assertThrows(BusinessException.class,
+                    () -> service.validateFormSchemaForPublish(invalid)).getMessageCode());
+        }
+        for (String valid : List.of(schema.formatted(2, "1.001", "1.01"),
+                schema.formatted(2, "-1.009", "-1.00"), schema.formatted(0, "-0.1", "0.1"),
+                schema.formatted(2, "1.009", "1.011"), schema.formatted("null", "1.001", "1.009"))) {
+            assertDoesNotThrow(() -> service.validateFormSchemaForPublish(valid));
+        }
+    }
+
     /** 发布时拦截不可执行的规则，同时保留精确边界与旧版空数组。 */
     @Test
     void validatesRuleSyntaxAndBoundsBeforePublish() {

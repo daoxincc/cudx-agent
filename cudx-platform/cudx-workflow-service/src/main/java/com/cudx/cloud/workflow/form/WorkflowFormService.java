@@ -15,6 +15,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -493,7 +494,7 @@ public class WorkflowFormService {
             // 表单存在重复的字段标识【{0}】，请确保所有字段标识唯一后再发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_DUPLICATE, rawField);
         }
-        validateFieldRulesForPublish(item.get("rules"), widget, displayLabel);
+        validateFieldRulesForPublish(item, widget, displayLabel);
         if (isStaticOptionWidget(widget)) {
             validateRawStaticOptions(item.get("options"), displayLabel);
         }
@@ -502,11 +503,12 @@ public class WorkflowFormService {
     /**
      * 按运行时使用的上下限与正则语法检查发布配置，避免实例发起后才发现规则不可用。
      *
-     * @param rules 字段校验规则
+     * @param item 包含校验规则和精度设置的字段
      * @param widget 控件类型
      * @param label 字段展示名
      */
-    private void validateFieldRulesForPublish(JsonNode rules, String widget, String label) {
+    private void validateFieldRulesForPublish(JsonNode item, String widget, String label) {
+        JsonNode rules = item.get("rules");
         if (rules == null || rules.isNull()) {
             return;
         }
@@ -519,6 +521,15 @@ public class WorkflowFormService {
         if (min != null && max != null && min.compareTo(max) > 0) {
             // 表单字段的下限不能超过上限
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_RANGE_INVALID, label);
+        }
+        if (number && min != null && max != null) {
+            Integer precision = nullableInt(item.path("props").get("precision"));
+            // 将下限向正无穷方向取到允许的精度，得到区间内最小的候选值，负数同样适用。
+            if (precision != null && precision >= 0 && min.scale() > precision
+                    && min.setScale(precision, RoundingMode.CEILING).compareTo(max) > 0) {
+                // 表单字段的取值范围内没有符合小数精度的数值
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_RANGE_PRECISION_CONFLICT, label);
+            }
         }
         String pattern = text(rules, "pattern", "");
         if (!number && !pattern.isBlank()) {

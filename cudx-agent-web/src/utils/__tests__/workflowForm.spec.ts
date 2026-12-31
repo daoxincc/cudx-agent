@@ -16,6 +16,27 @@ import {
   type FormSchemaV2
 } from '../workflowForm'
 
+describe('数字范围与精度联查 WF-48', () => {
+  it.each([
+    [1.001, 1.009, 2, false],
+    [-1.009, -1.001, 2, false],
+    [0.1, 0.9, 0, false],
+    [1.001, 1.001, 2, false],
+    [1.001, 1.01, 2, true],
+    [-1.009, -1, 2, true],
+    [-0.1, 0.1, 0, true],
+    [1.009, 1.011, 2, true],
+    [1.001, 1.009, undefined, true]
+  ] as const)('范围 %s 至 %s、精度 %s，可发布 %s', (min, max, precision, valid) => {
+    const schema = createEmptyFormSchema()
+    const field = createDefaultFormItem('NUMBER') as FormFieldItem
+    field.rules = { required: true, min, max }
+    field.props = { precision }
+    schema.items.push(field)
+    expect(validateFormSchemaFields(schema) === null).toBe(valid)
+  })
+})
+
 describe('工作流发布校验 WF-45 至 WF-47', () => {
   it('拒绝无效正则并按整个输入匹配候选分支', () => {
     const schema = createEmptyFormSchema()

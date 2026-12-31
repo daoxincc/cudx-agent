@@ -1119,6 +1119,21 @@ export function validateConditionFormFieldReferences(
   return null
 }
 
+/** 两端都超出精度且落在相邻两个可输入值之间时，闭区间内没有可用值。 */
+function hasPrecisionConflict(min: number, max: number, precision: unknown): boolean {
+  if (precision == null || String(precision).trim() === '') return false
+  const scale = Number(precision)
+  if (!Number.isInteger(scale) || scale < 0) return false
+  const lower = normalizeExactDecimal(String(min))
+  const upper = normalizeExactDecimal(String(max))
+  if (lower === null || upper === null) return false
+  const [lo, loFrac = ''] = lower.split('.')
+  const [hi, hiFrac = ''] = upper.split('.')
+  // 规范化已移除小数尾零。任一端点可直接输入，或跨过一个精度刻度，都存在合法值。
+  return loFrac.length > scale && hiFrac.length > scale &&
+    lo === hi && loFrac.slice(0, scale) === hiFrac.slice(0, scale)
+}
+
 /**
  * 发布前校验整张表单所有字段的原始标识合法性、全局唯一性及静态选项值合法性。
  * 全部合法返回 null，否则返回首个错误字段及错误提示。
@@ -1143,6 +1158,10 @@ export function validateFormSchemaFields(
       if (min != null && max != null && compareDecimalValues(min, max) === 1) {
         // 表单字段的下限不能超过上限
         return { field: item, message: i18n.global.t('workflow.definitions.invalidRange', { field }) }
+      }
+      if (!text && min != null && max != null && hasPrecisionConflict(min, max, item.props?.precision)) {
+        // 表单字段的取值范围内没有符合小数精度的数值
+        return { field: item, message: i18n.global.t('workflow.definitions.rangePrecisionConflict', { field }) }
       }
       if (text && rules.pattern?.trim()) {
         try {
