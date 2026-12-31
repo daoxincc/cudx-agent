@@ -9,9 +9,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.aop.scope.ScopedProxyUtils;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.MethodIntrospector;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.util.StringUtils;
@@ -54,19 +57,18 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             }
             Object bean;
             try {
+                if (isUnrelatedDefinition(beanName)) {
+                    continue;
+                }
                 bean = applicationContext.getBean(beanName);
-            } catch (Exception ex) {
+            } catch (Exception | LinkageError ex) {
                 log.debug("因获取 Bean 失败跳过扫描 '{}' 上的 @CudxJob 注解：{}", beanName, ex.getMessage());
                 continue;
             }
             Class<?> targetClass = AopUtils.getTargetClass(bean);
             Map<Method, CudxJob> annotatedMethods;
             try {
-                annotatedMethods = MethodIntrospector.selectMethods(
-                        targetClass,
-                        (MethodIntrospector.MetadataLookup<CudxJob>) method ->
-                                AnnotatedElementUtils.findMergedAnnotation(method, CudxJob.class)
-                );
+                annotatedMethods = findHandlers(targetClass);
             } catch (LinkageError | RuntimeException ex) {
                 log.debug("跳过内省 Bean '{}'（{}）上的 @CudxJob 方法：{}",
                         beanName, targetClass.getName(), ex.getMessage());
@@ -82,6 +84,41 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
         if (!handlers.isEmpty()) {
             log.info("已注册 {} 个 @CudxJob 定时任务处理器：{}", handlers.size(), handlers.keySet());
         }
+    }
+
+    /**
+     * 对尚未创建且由具体类直接构造的组件，先查注解，避免扫描触发无关的延迟初始化。
+     *
+     * @param beanName 容器组件名称
+     * @return 确认不包含任务处理器时返回真
+     */
+    private boolean isUnrelatedDefinition(String beanName) {
+        if (!(applicationContext instanceof ConfigurableApplicationContext context)) {
+            return false;
+        }
+        var factory = context.getBeanFactory();
+        if (factory.containsSingleton(beanName)) {
+            return false;
+        }
+        // 工厂和自定义供应器的实际类型可能比声明类型更具体，保留实例检查。
+        if (!(factory.getMergedBeanDefinition(beanName) instanceof AbstractBeanDefinition definition)
+                || definition.getFactoryMethodName() != null || definition.getInstanceSupplier() != null
+                || !definition.hasBeanClass()) {
+            return false;
+        }
+        Class<?> type = definition.getBeanClass();
+        return !FactoryBean.class.isAssignableFrom(type) && findHandlers(type).isEmpty();
+    }
+
+    /**
+     * 查找类及其接口声明的任务处理器。
+     *
+     * @param type 待扫描的组件类型
+     * @return 处理器方法及其任务注解
+     */
+    private Map<Method, CudxJob> findHandlers(Class<?> type) {
+        return MethodIntrospector.selectMethods(type, (MethodIntrospector.MetadataLookup<CudxJob>) method ->
+                AnnotatedElementUtils.findMergedAnnotation(method, CudxJob.class));
     }
 
     /**

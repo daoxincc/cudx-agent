@@ -154,4 +154,18 @@ class JobHandlerRegistryTest {
             assertNotEquals(handler.invoke(null).message(), handler.invoke(null).message());
         }
     }
+
+    /** 扫描任务时不能强制初始化无关的延迟加载组件。 */
+    @Test
+    void keepsUnrelatedLazyComponentsUninitialized() {
+        try (var context = new GenericApplicationContext()) {
+            context.registerBean("unrelated", StringBuilder.class, definition -> definition.setLazyInit(true));
+            context.registerBean("worker", ScopedWorker.class, definition -> definition.setLazyInit(true));
+            context.registerBean(JobHandlerRegistry.class);
+            context.refresh();
+            var registry = context.getBean(JobHandlerRegistry.class);
+            assertEquals("scoped", registry.listMeta().getFirst().handlerName());
+            assertFalse(context.getBeanFactory().containsSingleton("unrelated"));
+        }
+    }
 }
