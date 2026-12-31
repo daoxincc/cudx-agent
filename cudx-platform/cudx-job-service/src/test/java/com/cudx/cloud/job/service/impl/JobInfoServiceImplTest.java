@@ -140,8 +140,11 @@ class JobInfoServiceImplTest {
 
         JobInfoSaveRequest badHttp = validBeanRequest("job-03", JobStatusConstants.STATUS_STOPPED);
         badHttp.setExecutorType("HTTP");
-        badHttp.setHandlerName("ftp://invalid.local/hook");
-        assertThrows(BusinessException.class, () -> service.create(badHttp));
+        for (String target : List.of("ftp://invalid.local/hook", "https://", "http:///path",
+                "http://host:99999", "http://host:0", "http://host/%xx", "http://host/" + "a".repeat(244))) {
+            badHttp.setHandlerName(target);
+            assertThrows(BusinessException.class, () -> service.create(badHttp), target);
+        }
 
         when(jobInfoMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
         assertThrows(BusinessException.class, () -> service.create(validBeanRequest("dup-code", 0)));

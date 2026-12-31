@@ -34,6 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.ObjectUtils;
 import org.springframework.util.StringUtils;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -43,8 +45,14 @@ import java.util.UUID;
 /**
  * 定时任务定义管理业务实现。
  */
+@lombok.extern.slf4j.Slf4j
 @Service
 public class JobInfoServiceImpl implements JobInfoService {
+
+    /** 执行日志地址字段的字符上限。 */
+    private static final int MAX_EXECUTOR_ADDRESS_LENGTH = 255;
+    /** 网络端口上限。 */
+    private static final int MAX_PORT = 65535;
 
     private final JobInfoMapper jobInfoMapper;
     private final ScheduleTimeCalculator timeCalculator;
@@ -395,8 +403,7 @@ public class JobInfoServiceImpl implements JobInfoService {
             throw BusinessException.of(JobErrorCode.BEAN_SERVICE_NAME_REQUIRED);
         }
         if (JobExecutorType.HTTP.name().equals(execType)
-                && (!StringUtils.hasText(request.getHandlerName())
-                || !(request.getHandlerName().startsWith("http://") || request.getHandlerName().startsWith("https://")))) {
+                && !validHttpTarget(request.getHandlerName())) {
             // HTTP 模式下处理器必须填写以 http:// 或 https:// 开头的目标 URL
             throw BusinessException.of(JobErrorCode.HTTP_HANDLER_URL_INVALID);
         }
@@ -516,5 +523,29 @@ public class JobInfoServiceImpl implements JobInfoService {
             throw BusinessException.of(JobErrorCode.NO_FUTURE_TRIGGER_TIME);
         }
         return next;
+    }
+
+    /**
+     * 校验完整请求地址，避免无效目标在执行或写入调度日志时才失败。
+     *
+     * @param handler 任务目标地址
+     * @return 地址是否可用
+     */
+    private boolean validHttpTarget(String handler) {
+        if (!StringUtils.hasText(handler)) {
+            return false;
+        }
+        String target = handler.trim();
+        if (target.codePointCount(0, target.length()) > MAX_EXECUTOR_ADDRESS_LENGTH) {
+            return false;
+        }
+        try {
+            URI uri = new URI(target);
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && uri.getPort() != 0 && uri.getPort() <= MAX_PORT;
+        } catch (URISyntaxException ex) {
+            log.debug("任务目标地址格式错误，错误位置为 {}", ex.getIndex());
+            return false;
+        }
     }
 }
