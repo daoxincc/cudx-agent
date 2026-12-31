@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/date'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleClose, Delete, Refresh, View } from '@element-plus/icons-vue'
@@ -30,7 +30,8 @@ const query = reactive({
 })
 
 async function loadLogs(params: Record<string, unknown>) {
-  return jobApi.pageLogs(params)
+  // 编码是历史快照，按任务编号查看时应同时包含改名之前的日志。
+  return jobApi.pageLogs(params.jobId ? { ...params, jobCode: undefined } : params)
 }
 
 async function onKill(row: JobLogItem) {
@@ -60,13 +61,18 @@ async function onKill(row: JobLogItem) {
   }
 }
 
-onMounted(() => {
-  if (typeof route.query.jobId === 'string') {
-    query.jobId = route.query.jobId
-  }
-  if (typeof route.query.jobCode === 'string') {
-    query.jobCode = route.query.jobCode
-  }
+function loadRouteLogs() {
+  query.jobId = typeof route.query.jobId === 'string' ? route.query.jobId : ''
+  query.jobCode = typeof route.query.jobCode === 'string' ? route.query.jobCode : ''
+  query.triggerType = ''
+  query.handleStatus = ''
+  void tableRef.value?.reload(true)
+}
+
+// 先让表格保存空筛选快照，再按路由发起唯一一次首屏查询。
+onMounted(loadRouteLogs)
+watch(() => route.fullPath, () => {
+  if (route.path === '/jobs/logs') loadRouteLogs()
 })
 const { t } = useI18n()
 </script>
@@ -87,6 +93,7 @@ const { t } = useI18n()
     <CudxTable
       ref="tableRef"
       :request="loadLogs"
+      :auto-load="false"
       :query="query"
       row-key="id"
       :error-message="t('ops.jobs.logs.loadFailed')"
@@ -95,6 +102,7 @@ const { t } = useI18n()
         <!-- 任务编码 -->
         <el-input
           v-model="query.jobCode"
+          @update:model-value="query.jobId = ''"
           :placeholder="t('ops.jobs.form.jobCode')"
           clearable
           style="width: 190px"
