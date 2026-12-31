@@ -307,4 +307,16 @@ class JobDispatcherTest {
         assertEquals(0, hits.get());
         org.mockito.Mockito.verifyNoInteractions(alarmService);
     }
+
+    /** 重定向未完成目标请求，不能计为成功。 */
+    @Test
+    void shouldRejectHttpRedirect() {
+        mockServer.createContext("/redirect", exchange -> {
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/redirect");
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        verify(alarmService).sendFailureAlarm(eq(job), any(JobLogEntity.class), contains("302"));
+    }
 }

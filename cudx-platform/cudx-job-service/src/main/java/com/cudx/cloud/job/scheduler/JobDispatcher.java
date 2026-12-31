@@ -569,13 +569,18 @@ public class JobDispatcher {
 
         long startMs = System.currentTimeMillis();
         try {
-            String responseBody = directRestClient.post()
+            var responseEntity = directRestClient.post()
                     .uri(job.getHandlerName())
                     .header("X-Trace-Id", logEntity.getTraceId())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(StringUtils.hasText(param) ? param : "{}")
                     .retrieve()
-                    .body(String.class);
+                    .onStatus(status -> !status.is2xxSuccessful(), (request, response) -> {
+                        // 重定向不能证明目标已处理本次调用，错误正文也不应进入告警。
+                        throw new IllegalStateException("HTTP " + response.getStatusCode().value());
+                    })
+                    .toEntity(String.class);
+            String responseBody = responseEntity.getBody();
             OffsetDateTime end = OffsetDateTime.now();
             logEntity.setTriggerStatus(JobTriggerStatus.SUCCESS.name());
             logEntity.setTriggerMsg("HTTP POST 调度成功");
@@ -584,7 +589,7 @@ public class JobDispatcher {
             logEntity.setDurationMs(System.currentTimeMillis() - startMs);
             logEntity.setHandleMsg(responseBody != null && responseBody.length() > 4000
                     ? responseBody.substring(0, 4000) + "... [响应已截断]"
-                    : (responseBody != null ? responseBody : "HTTP 200 OK"));
+                    : (responseBody != null ? responseBody : "HTTP " + responseEntity.getStatusCode().value()));
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
             String err = "HTTP 任务调用失败：" + ex.getMessage();
