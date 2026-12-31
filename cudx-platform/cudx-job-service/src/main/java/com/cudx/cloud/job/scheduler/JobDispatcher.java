@@ -38,6 +38,7 @@ import java.io.InputStreamReader;
 import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
 import java.net.NoRouteToHostException;
+import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -577,7 +578,7 @@ public class JobDispatcher {
         long startMs = System.currentTimeMillis();
         try {
             String responseBody = directRestClient.post()
-                    .uri(job.getHandlerName())
+                    .uri(URI.create(job.getHandlerName()))
                     .header("X-Trace-Id", logEntity.getTraceId())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(StringUtils.hasText(param) ? param : "{}")

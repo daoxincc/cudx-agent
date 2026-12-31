@@ -319,4 +319,19 @@ class JobDispatcherTest {
         dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
         verify(alarmService).sendFailureAlarm(eq(job), any(JobLogEntity.class), contains("302"));
     }
+
+    /** 保留调用方已经编码的查询参数。 */
+    @Test
+    void shouldPreserveEncodedQuery() {
+        mockServer.createContext("/encoded", exchange -> {
+            boolean matched = "key=a%2Fb%20c".equals(exchange.getRequestURI().getRawQuery());
+            exchange.sendResponseHeaders(matched ? 204 : 400, -1);
+            exchange.close();
+        });
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/encoded?key=a%2Fb%20c");
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<JobLogEntity> logs = ArgumentCaptor.forClass(JobLogEntity.class);
+        verify(jobLogMapper).insert(logs.capture());
+        assertEquals("HTTP 204", logs.getValue().getHandleMsg());
+    }
 }
