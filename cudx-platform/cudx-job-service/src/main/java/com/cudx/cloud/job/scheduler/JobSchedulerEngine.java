@@ -398,6 +398,10 @@ public class JobSchedulerEngine {
                 return;
             }
             for (JobLogEntity item : stale) {
+                // 滞留投递仍需标记为待确认，已终止或已超时的任务无需再告警。
+                if (!JobHandleStatus.WAITING.name().equals(item.getHandleStatus())) {
+                    continue;
+                }
                 try {
                     JobInfoEntity job = jobInfoMapper.selectById(item.getJobId());
                     alarmService.sendFailureAlarm(job, item, STALE_DISPATCHING_MSG);

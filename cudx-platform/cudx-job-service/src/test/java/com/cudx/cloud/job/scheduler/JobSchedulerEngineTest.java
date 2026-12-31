@@ -256,4 +256,23 @@ class JobSchedulerEngineTest {
             engine.stop();
         }
     }
+
+    /** 终态记录仍要收敛投递状态，但只为等待中的任务发送滞留告警。 */
+    @Test
+    void shouldSkipTerminalDispatchAlarms() {
+        JobLogEntity waiting = new JobLogEntity();
+        waiting.setHandleStatus(JobHandleStatus.WAITING.name());
+        JobLogEntity killed = new JobLogEntity();
+        killed.setHandleStatus(JobHandleStatus.KILLED.name());
+        JobLogEntity timeout = new JobLogEntity();
+        timeout.setHandleStatus(JobHandleStatus.TIMEOUT.name());
+        when(jobLogMapper.lockStaleDispatchingLogs(anyInt())).thenReturn(List.of(waiting, killed, timeout));
+        when(jobLogMapper.update(any())).thenReturn(1);
+
+        engine.reconcileStaleDispatchingLogs();
+
+        verify(alarmService).sendFailureAlarm(any(), org.mockito.ArgumentMatchers.same(waiting), any());
+        org.mockito.Mockito.verifyNoMoreInteractions(alarmService);
+        verify(jobLogMapper, org.mockito.Mockito.times(3)).update(any());
+    }
 }
