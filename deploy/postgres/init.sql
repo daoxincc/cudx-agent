@@ -2541,6 +2541,23 @@ COMMENT ON COLUMN job_center.job_log.handle_status IS '业务执行状态（WAIT
 COMMENT ON COLUMN job_center.job_log.handle_msg IS '业务执行输出或错误详情';
 COMMENT ON COLUMN job_center.job_log.created_at IS '日志创建时间';
 
+CREATE TABLE IF NOT EXISTS job_center.job_plan (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id VARCHAR(64) NOT NULL,
+    job_id UUID NOT NULL,
+    schedule_version INTEGER NOT NULL,
+    executor_type VARCHAR(20) NOT NULL,
+    due_time TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_plan_due ON job_center.job_plan (due_time, id);
+COMMENT ON TABLE job_center.job_plan IS '待派发的持久化调度计划';
+COMMENT ON COLUMN job_center.job_plan.id IS '调度计划主键';
+COMMENT ON COLUMN job_center.job_plan.tenant_id IS '租户编号';
+COMMENT ON COLUMN job_center.job_plan.job_id IS '任务编号';
+COMMENT ON COLUMN job_center.job_plan.schedule_version IS '预读时的调度版本';
+COMMENT ON COLUMN job_center.job_plan.executor_type IS '派发线程池选择所用的执行器类型';
+COMMENT ON COLUMN job_center.job_plan.due_time IS '数据库时钟下的计划派发时间';
+
 CREATE TABLE IF NOT EXISTS job_center.job_scheduler_lock (
     lock_name    VARCHAR(64) PRIMARY KEY,
     locked_until TIMESTAMPTZ NOT NULL,

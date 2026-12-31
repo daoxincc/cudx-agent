@@ -29,6 +29,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import com.cudx.cloud.job.dto.JobPlan;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -90,8 +91,9 @@ class JobSchedulerAndDispatcherTest {
 
         when(jobInfoMapper.lockByIdForUpdate(jobId)).thenReturn(resumedLater);
 
-        JobSchedulerEngine.PlannedTrigger planned = new JobSchedulerEngine.PlannedTrigger(
-                snapshot, 0L, OffsetDateTime.now(), false, 0);
+        JobPlan planned = new JobPlan(UUID.randomUUID(), snapshot.getTenantId(), jobId, 0,
+                snapshot.getExecutorType(), OffsetDateTime.now());
+        when(jobInfoMapper.consumePlan(planned)).thenReturn(1);
         JobSchedulerEngine.ClaimedDispatch claimed = engine.claimDispatchInTx(planned);
         assertNull(claimed, "暂停后又恢复导致 scheduleVersion 递增，旧预读计划必须被拦截");
         verify(jobLogMapper, never()).insert(any(JobLogEntity.class));

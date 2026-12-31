@@ -231,14 +231,14 @@ class JobSchedulerEngineTest {
         job.setExecutorType("HTTP");
         try {
             for (int i = 0; i < properties.getHttpConcurrency(); i++) {
-                engine.enqueue(job, false, () -> {
+                engine.enqueue(job.getExecutorType(), false, () -> {
                     started.countDown();
                     release.join();
                 });
             }
             assertEquals(true, started.await(3, java.util.concurrent.TimeUnit.SECONDS));
-            engine.enqueue(job, true, other::countDown);
-            engine.enqueue(new JobInfoEntity(), false, other::countDown);
+            engine.enqueue(job.getExecutorType(), true, other::countDown);
+            engine.enqueue("BEAN", false, other::countDown);
             assertEquals(true, other.await(3, java.util.concurrent.TimeUnit.SECONDS));
         } finally {
             release.complete(null);

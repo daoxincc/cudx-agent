@@ -11,6 +11,7 @@ import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.dto.JobPlan;
 import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
@@ -314,6 +315,7 @@ class JobSchedulerPostgresIntegrationTest {
     }
 
     private void cleanTestData() {
+        jdbcTemplate.update("DELETE FROM job_center.job_plan WHERE tenant_id = ?", TEST_TENANT);
         jdbcTemplate.update("DELETE FROM job_center.job_log WHERE tenant_id = ?", TEST_TENANT);
         jdbcTemplate.update("DELETE FROM job_center.job_info WHERE tenant_id = ?", TEST_TENANT);
         jdbcTemplate.update("DELETE FROM job_center.job_scheduler_lock WHERE lock_name LIKE ?", TEST_LOCK_PREFIX + "%");
@@ -477,5 +479,22 @@ class JobSchedulerPostgresIntegrationTest {
         List<UUID> ids = logMapper.lockTimedOutLogs().stream().map(JobLogEntity::getId).toList();
         assertFalse(ids.contains(longRun));
         assertFalse(ids.contains(justStarted));
+    }
+
+    /** 模拟预读节点退出及接管节点事务失败，只有提交的消费生效。 */
+    @Test
+    void committedPlanSurvivesRollbackAndIsConsumedOnce() {
+        UUID jobId = insertJob("recover", 1, OffsetDateTime.now().plusHours(1));
+        var plan = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, jobId, 0, "BEAN",
+                OffsetDateTime.now().minusSeconds(1));
+        jobInfoMapper.insertPlan(plan);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertEquals(1, jobInfoMapper.consumePlan(plan));
+            status.setRollbackOnly();
+        });
+        JobPlan recovered = jobInfoMapper.duePlans(100).stream()
+                .filter(item -> item.id().equals(plan.id())).findFirst().orElseThrow();
+        assertEquals(1, jobInfoMapper.consumePlan(recovered));
+        assertEquals(0, jobInfoMapper.consumePlan(plan));
     }
 }

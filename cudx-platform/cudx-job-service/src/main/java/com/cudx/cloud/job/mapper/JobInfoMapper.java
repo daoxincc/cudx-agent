@@ -3,6 +3,9 @@ package com.cudx.cloud.job.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import com.cudx.cloud.job.dto.JobPlan;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -85,4 +88,41 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
               AND next_trigger_time IS NOT NULL
             """)
     Long selectSecondsUntilNextTrigger();
+
+    /**
+     * 与调度游标更新共用事务。
+     *
+     * @param plan 预读计划
+     */
+    @Insert("""
+            INSERT INTO job_center.job_plan (id, tenant_id, job_id, schedule_version, executor_type, due_time)
+            VALUES (#{id}, #{tenantId}, #{jobId}, #{scheduleVersion}, #{executorType}, #{dueTime})
+            """)
+    void insertPlan(JobPlan plan);
+
+    /**
+     * 扫描到期未消费的计划，本地时间轮和恢复扫描共享消费条件。
+     *
+     * @param limit 批次上限
+     * @return 待恢复计划
+     */
+    @Select("""
+            SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time
+            FROM job_center.job_plan WHERE due_time <= CURRENT_TIMESTAMP
+            ORDER BY due_time, id LIMIT #{limit}
+            """)
+    List<JobPlan> duePlans(@Param("limit") int limit);
+
+    /**
+     * 在插入派发日志的同一事务内消费，回滚时计划随之恢复。
+     *
+     * @param plan 待消费计划
+     * @return 实际消费数量
+     */
+    @Delete("""
+            DELETE FROM job_center.job_plan
+            WHERE id = #{id} AND tenant_id = #{tenantId} AND job_id = #{jobId}
+              AND due_time <= CURRENT_TIMESTAMP
+            """)
+    int consumePlan(JobPlan plan);
 }

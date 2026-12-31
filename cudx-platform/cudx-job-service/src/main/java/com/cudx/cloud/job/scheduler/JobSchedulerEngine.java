@@ -7,6 +7,7 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
+import com.cudx.cloud.job.dto.JobPlan;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.enums.JobMisfireStrategy;
 import com.cudx.cloud.job.enums.JobScheduleType;
@@ -134,6 +135,7 @@ public class JobSchedulerEngine {
         }
         running.set(true);
         scheduleNextScan(3000L);
+        loopExecutor.scheduleWithFixedDelay(this::recoverPlans, 0, 1, TimeUnit.SECONDS);
         int checkSec = Math.max(10, properties.getTimeoutCheckSeconds());
         loopExecutor.scheduleWithFixedDelay(this::scanTimedOutLogs, checkSec, checkSec, TimeUnit.SECONDS);
         log.info("定时任务调度引擎已启动: instanceId={}, preReadSeconds={}s, maxIdleSleepSeconds={}s, timeoutCheckSeconds={}s",
@@ -215,7 +217,7 @@ public class JobSchedulerEngine {
             log.warn("调度引擎正在关闭，跳过任务重试调度: jobCode={}", job.getJobCode());
             return;
         }
-        triggerWheel.schedule(() -> enqueue(job, true, () -> {
+        triggerWheel.schedule(() -> enqueue(job.getExecutorType(), true, () -> {
             try {
                 ClaimedDispatch claimed = transactionTemplate.execute(status -> claimRetryInTx(job, previous, nextAttempt));
                 if (claimed != null) {
@@ -358,7 +360,10 @@ public class JobSchedulerEngine {
             }
             if (shouldFire) {
                 long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(dbNow, scheduledAt).toMillis()) : 0L;
-                planned.add(new PlannedTrigger(job, delayMs, dbNow, onceSchedule, claimedScheduleVersion));
+                JobPlan plan = new JobPlan(UuidV7Util.nextId(), job.getTenantId(), job.getId(),
+                        claimedScheduleVersion, job.getExecutorType(), scheduledAt == null ? dbNow : scheduledAt);
+                jobInfoMapper.insertPlan(plan);
+                planned.add(new PlannedTrigger(plan, delayMs));
                 job.setLastTriggerTime(dbNow);
                 uw.set(JobInfoEntity::getLastTriggerTime, dbNow);
             }
@@ -507,23 +512,51 @@ public class JobSchedulerEngine {
      * @param item 预读触发计划项
      */
     private void schedulePlannedTrigger(PlannedTrigger item) {
-        UUID jobId = item.job().getId();
-        triggerWheel.schedule(() -> enqueue(item.job(), false, () -> {
-            try {
-                // 到达触发时刻前先在事务内锁行核验 schedule_version 与状态，避免任务在预读窗口内被暂停或修改后仍被派发
-                ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(item));
-                if (claimed == null) {
-                    log.info("任务已暂停、修改或删除，跳过本次预读派发: jobId={}, jobCode={}",
-                            jobId, item.job().getJobCode());
-                    return;
+        triggerWheel.schedule(() -> submitPlan(item.plan()), item.delayMs(), TimeUnit.MILLISECONDS);
+    }
+
+    /** 已提交但尚未消费的计划由任一存活节点接管。 */
+    void recoverPlans() {
+        if (!running.get()) {
+            return;
+        }
+        try {
+            jobInfoMapper.duePlans(Math.max(1, properties.getBatchSize())).forEach(this::submitPlan);
+        } catch (Exception ex) {
+            log.error("恢复到期调度计划失败", ex);
+        }
+    }
+
+    /** 本机已排队的计划编号，跨节点以数据库消费结果为准。 */
+    private final java.util.Set<UUID> queued = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * 派发线程取得执行机会后再消费计划，未开始的任务可由其他节点恢复。
+     *
+     * @param plan 待消费计划
+     */
+    void submitPlan(JobPlan plan) {
+        if (!queued.add(plan.id())) {
+            return;
+        }
+        try {
+            enqueue(plan.executorType(), false, () -> {
+                try {
+                    ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(plan));
+                    if (claimed != null) {
+                        dispatcher.dispatch(new JobDispatcher.DispatchCommand(
+                                claimed.job(), JobTriggerType.CRON, null, null, 0, claimed.log()));
+                    }
+                } catch (Exception ex) {
+                    log.error("调度计划处理失败，计划编号={}", plan.id(), ex);
+                } finally {
+                    queued.remove(plan.id());
                 }
-                dispatcher.dispatch(new JobDispatcher.DispatchCommand(
-                        claimed.job(), JobTriggerType.CRON, null, null, 0, claimed.log()));
-            } catch (Exception ex) {
-                log.error("定时任务计划派发失败: jobCode={}, reason={}",
-                        item.job().getJobCode(), ex.getMessage(), ex);
-            }
-        }), Math.max(0L, item.delayMs()), TimeUnit.MILLISECONDS);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            queued.remove(plan.id());
+            log.warn("派发线程池暂不可用，计划留待恢复，计划编号={}", plan.id(), ex);
+        }
     }
 
     /**
@@ -533,21 +566,18 @@ public class JobSchedulerEngine {
      * @param item 预读计划项
      * @return 裁决通过返回最新任务实体与已认领日志，否则返回 {@code null}
      */
-    ClaimedDispatch claimDispatchInTx(PlannedTrigger item) {
-        JobInfoEntity latest = jobInfoMapper.lockByIdForUpdate(item.job().getId());
-        if (latest == null) {
+    ClaimedDispatch claimDispatchInTx(JobPlan item) {
+        if (jobInfoMapper.consumePlan(item) != 1) {
             return null;
         }
-        int latestVersion = latest.getScheduleVersion() != null ? latest.getScheduleVersion() : 0;
-        if (latestVersion != item.claimedScheduleVersion()) {
+        JobInfoEntity latest = jobInfoMapper.lockByIdForUpdate(item.jobId());
+        if (latest == null || !java.util.Objects.equals(item.tenantId(), latest.getTenantId())
+                || !java.util.Objects.equals(latest.getScheduleVersion(), item.scheduleVersion())) {
             return null;
         }
-        if (item.onceSchedule()) {
-            if (latest.getUpdatedAt() != null && item.claimedUpdatedAt() != null
-                    && latest.getUpdatedAt().isAfter(item.claimedUpdatedAt())) {
-                return null;
-            }
-        } else if (latest.getStatus() == null || latest.getStatus() != JobStatusConstants.STATUS_RUNNING) {
+        // 一次性任务在预读时自动停用，人工启停由版本号区分。
+        if (!JobScheduleType.ONCE.name().equalsIgnoreCase(latest.getScheduleType())
+                && !Integer.valueOf(JobStatusConstants.STATUS_RUNNING).equals(latest.getStatus())) {
             return null;
         }
         return insertClaim(latest, null, 0);
@@ -604,13 +634,7 @@ public class JobSchedulerEngine {
     record ClaimedDispatch(JobInfoEntity job, JobLogEntity log) {
     }
 
-    record PlannedTrigger(
-            JobInfoEntity job,
-            long delayMs,
-            OffsetDateTime claimedUpdatedAt,
-            boolean onceSchedule,
-            int claimedScheduleVersion
-    ) {
+    record PlannedTrigger(JobPlan plan, long delayMs) {
     }
 
     /**
@@ -627,13 +651,13 @@ public class JobSchedulerEngine {
     /**
      * 根据调用方式隔离同步慢请求和重试。
      *
-     * @param job 任务定义
+     * @param executorType 执行模式
      * @param retry 是否重试
      * @param action 认领与派发操作
      */
-    void enqueue(JobInfoEntity job, boolean retry, Runnable action) {
+    void enqueue(String executorType, boolean retry, Runnable action) {
         ExecutorService pool = retry ? retryPool
-                : JobExecutorType.HTTP.name().equalsIgnoreCase(job.getExecutorType()) ? httpPool : normalPool;
+                : JobExecutorType.HTTP.name().equalsIgnoreCase(executorType) ? httpPool : normalPool;
         pool.execute(UserContextHolder.wrap(action));
     }
 }
