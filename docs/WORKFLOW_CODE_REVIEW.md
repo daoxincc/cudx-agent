@@ -1,5 +1,59 @@
 # Workflow 逻辑与代码审查
 
+## 第六轮复核（3147eac6）
+
+对比 `a737037a..3147eac6`。**WF-17、WF-21、WF-23、WF-24 原场景通过。WF-22 在删除最后一个静态选项时仍可复现。** 本轮新增 3 项问题，建议优先修复 WF-25 和 WF-26，避免正常审批被阻断或金额被无意改写。
+
+### 第五轮问题复核
+
+| 编号 | 结果 | 复核依据 |
+| --- | --- | --- |
+| WF-17 | 原场景通过 | [真实表单测试](../cudx-agent-web/src/views/workflow/tasks/__tests__/InstanceDetailDrawer.spec.ts#L416)和独立组件复测确认，已有的 `99.999999999999999` 以文本保留，直接同意不回传金额。初值为普通负数或用户新输入超大整数的情况见 WF-26、WF-27。 |
+| WF-21 | 原场景通过 | [抽屉](../cudx-agent-web/src/views/workflow/tasks/InstanceDetailDrawer.vue#L293)保留未补默认值的服务端快照。首次把缺失开关打开时，提交值为 true，原值为 null。选择关闭时仍有独立问题，见 WF-25。 |
+| WF-22 | 部分通过 | 新版还剩 `NEW` 时，前端移除 `OLD`，后端返回 `workflow.form.field_option_invalid`。新版选项为空数组时，两端均保留旧值。 |
+| WF-23 | 原场景通过 | [指数规范化](../cudx-agent-web/src/utils/workflowForm.ts#L354)和独立测试确认，`1.234567890123456789E-10` 精确转换为 `0.0000000001234567890123456789`。 |
+| WF-24 | 通过 | `pnpm --dir cudx-agent-web run typecheck` 退出码为 0，上一轮任务页测试的两处 TS2339 均已消失。 |
+
+### WF-22 · P2　删除最后一个静态选项后，旧值仍被接受
+
+[设计器](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L127)允许移除最后一项。保留同名 SELECT 字段，将选项从包含 `OLD` 改为 `options: []`。实际调用前端迁移函数和后端发起过滤方法，两者都返回 `{choice: "OLD"}`。作为对照，新版只保留 `NEW` 时两端均拒绝旧值。
+
+[前端选项提取](../cudx-agent-web/src/utils/workflowForm.ts#L526)将空数组视为没有选项限制，[后端](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L449)只在选项非空时校验成员关系。这也会让必填但无任何可选值的字段难以正常填写。
+
+**修复与验收**　区分静态选项为空和动态数据源。静态控件没有有效选项时可阻止发布，对存量空列表清除迁移旧值、提示重新配置并拒绝非空提交。覆盖单选、下拉和多选从一项变为零项的情况。
+
+### WF-25 · P1　首次审批必填开关无法提交“关闭”
+
+**复现**　发起节点隐藏 `flag`，审批节点设为强制必填。发起过滤结果为 `{}`。用真实表单控件先打开再关闭，前端校验通过，但提交差异为空。调用后端合并方法得到 `workflow.form.field_required`。改为显式提交 false、原值 null 时，后端接受并记录修改。
+
+[初始化](../cudx-agent-web/src/utils/workflowForm.ts#L590)将缺失值补为 false。[差异计算](../cudx-agent-web/src/utils/workflowForm.ts#L746)只比较控件初值与最终值，两者均为 false 时不会生成提交字段。[后端必填校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L414)因此仍看到缺失值。用户无法通过这个开关表达否定结果。
+
+**修复与验收**　区分未选择和明确选择关闭。对原始值缺失的必填布尔字段记录用户选择，提交 false 时携带 null 原值。覆盖首次选择关闭、首次选择打开、已存 false 且未编辑、其他人已修改四种情况，避免恢复全表单回写。
+
+### WF-26 · P1　允许负数的表单在打开时自动将金额改成 0
+
+**复现**　数字字段保留设计器默认的 `props.min = 0` 和两位小数，再将校验规则设为 `rules.min = -10`。服务端发起过滤接受 -5。真实控件挂载后，未做输入就显示 `0.00`，差异为 `formData.amount = 0`、`baseFormData.amount = -5`。将该差异传给后端合并方法，返回 0 并产生从 -5 到 0 的变更记录。
+
+[设计器默认属性](../cudx-agent-web/src/utils/workflowForm.ts#L230)设置了控件最小值，而[修改校验规则](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L90)只更新 rules。[数字输入控件](../cudx-agent-web/src/components/workflow/WorkflowFormRenderNode.vue#L147)使用 props 的边界。两套边界不一致时，控件初始化会覆盖服务端认可的原值。
+
+**修复与验收**　统一设计器、渲染器和服务端有效上下限。历史配置冲突时保留原值并提示核对。用 -5、0 和超过上限的存量值验证首次打开、直接同意和只改备注，未主动编辑的数值均不得出现在提交差异中。
+
+### WF-27 · P2　从空值或普通金额开始录入大整数时，提交值发生变化
+
+**复现**　未配置业务最大值，分别从空值和 80 开始，在真实数字控件输入 `9007199254740993` 并失焦。两次均显示 `9007199254740991.00`，提交差异也为 `9007199254740991`。直接调用后端过滤方法可保留原整数。
+
+[控件选择逻辑](../cudx-agent-web/src/components/workflow/WorkflowFormRenderNode.vue#L50)依据已有值决定是否切换为文本输入。空值和普通数字仍使用数字控件，用户新输入的数值可能在业务校验前就发生变化。此问题影响允许大整数的字段。
+
+**修复与验收**　需要精确大整数的字段从首次输入起使用十进制文本。如果业务只允许安全整数，输入超限时明确拒绝并提示，避免静默改成另一金额。覆盖安全整数上限、上限加一及加二，核对原始输入、显示值与实际提交值。
+
+### 本轮验证记录
+
+- 后端执行 `mvn -B test -pl cudx-platform/cudx-workflow-service -am "-Dtest=com.cudx.cloud.workflow.**.*Test" "-Dsurefire.failIfNoSpecifiedTests=false"`。构建成功，165 项中 156 项通过，9 项 PostgreSQL 集成测试因 Docker 不可用跳过。
+- 前端执行 `pnpm --dir cudx-agent-web run test:unit workflow`，6 个文件共 24 项通过。生产构建与独立类型检查均通过。
+- 额外运行 9 项临时 Vitest 检查，4 项通过，5 项保护断言失败。失败分别对应 WF-22、WF-25、WF-26 各一次及 WF-27 两种初始值。另用 JShell 调用当前编译的表单服务交叉验证。临时文件已清理，未运行完整浏览器到数据库的端到端测试。本轮仅更新报告。
+
+---
+
 ## 第五轮复核（a737037a）
 
 对比 `76cc40b7..a737037a`。**WF-16、WF-18、WF-19、WF-20 的原场景通过，WF-17 仍可复现。** 新增 3 项业务问题及 1 项测试代码问题。建议先处理 WF-17 和 WF-21，分别涉及无意修改审批金额和正常审批受阻。以下源码行号对应本轮提交，旧报告按当时版本保留。

@@ -14,7 +14,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **高质量视觉效果**：页面简洁现代、布局合理、交互流畅，避免过度装饰。
 - **严格控制依赖**：按需安装，不重复引入功能相似的库；引入新库前先检查 `cudx-agent-web/package.json`。
 - **完整功能与状态覆盖**：支持响应式布局，提供清晰交互反馈及必要的加载态（Loading）、错误态（Error）和空状态（Empty）。
-- **开发要求**：优先检查现有项目和依赖，复用已有组件，按需选择技术方案；保持代码简洁、结构清晰、性能良好，完成后验证功能与 `pnpm --dir cudx-agent-web run build`。
+- **开发要求**：优先检查现有项目和依赖，复用已有组件，按需选择技术方案；保持代码简洁、结构清晰、性能良好，完成后验证功能、`pnpm --dir cudx-agent-web run typecheck` 与 `pnpm --dir cudx-agent-web run build`（以及相关 `pnpm --dir cudx-agent-web run test:unit`）。
 - **最终目标**：用最少的必要代码和依赖，实现生产级的视觉效果、交互体验与工程质量。
 
 ## 2. 目录与命名强约束
@@ -58,4 +58,10 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **国际化配置与可读性注释**：
   - 语言包位于 `src/locales/<locale>/`，大型模块按子域目录拆分为小文件；非默认语种须通过 `as const satisfies AppMessageSchema` 实现编译期防漏翻，并在 `src/locales/registry.ts` 中通过 `loadMessages` 按需懒加载；
   - 使用 `t('...')` / `$t('...')` 等国际化消息键时，必须在对应代码上方添加一行注释标注中文文案：`<script>` / `.ts` 中写 `// <中文文案>`，`<template>` 中在对应元素上方写 `<!-- <中文文案> -->`（同一元素多个属性均调用 `t()` 时合并为一行，如 `<!-- 名称 / 请输入名称 -->`），方便开发人员直接阅读。
+- **表单增量提交的基线快照与高精度保护**：
+  - 凡实现按字段增量提交与乐观锁并发冲突校验（如 `baseFormData`）的表单，必须**严格分离「控件初始快照」（含 UI 默认补值，用于判断用户是否改动控件）与「服务端原始快照」（不含 UI 默认补值，用于生成 `baseFormData`，缺失字段显式传 `null`）**，严禁将开关/多选等控件补入的默认值冒充服务端原值回传引发误报 409 冲突；
+  - 涉及高精度十进制数值（含正/负科学计数法）时，JSON 解析、控件绑定与范围校验须走统一无损十进制通道，禁止直接将超精度十进制字符串交给 `<el-input-number>` 导致挂载期静默舍入回写。
+- **组件单测反替身盲区与类型门禁**：
+  - 涉及真实表单控件值回写、格式化副作用、精度保护或组件双向绑定的缺陷，回归测试必须挂载真实表单渲染器与 Element Plus 控件（禁止仅用 JSON 展示替身绕过真实组件挂载逻辑）；
+  - 因 `vite build` 不校验测试文件类型，修改前端源码或 `*.spec.ts` 后必须执行 `pnpm --dir cudx-agent-web run typecheck` 零错误通过。
 - **基础设施隐身**：所有页面标题、提示语、占位符、弹窗文案、报错信息**严禁出现** `Nacos`、`MinIO`、`Redis`、`pgvector`、`SkyWalking` 等底层基础设施名称。
