@@ -41,7 +41,7 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
     List<JobLogEntity> lockTimedOutLogs();
 
     /**
-     * 认领滞留超过阈值仍处于 {@code DISPATCHING} 状态的未投递日志（例如认领日志已提交但发 HTTP 前调度进程宕机）。
+     * 认领滞留超过阈值仍处于 {@code PENDING} 或 {@code DISPATCHING} 状态的未确认日志（例如认领日志已提交但发 HTTP 前调度进程宕机）。
      *
      * @param staleSeconds 判定为滞留的秒数阈值
      * @return 已加锁的滞留日志列表
@@ -53,7 +53,7 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
                    trigger_msg, handle_start_time, handle_end_time, duration_ms,
                    handle_status, handle_msg, created_at
             FROM job_center.job_log
-            WHERE trigger_status = 'DISPATCHING'
+            WHERE trigger_status IN ('PENDING', 'DISPATCHING')
               AND trigger_time + make_interval(secs => #{staleSeconds}) < CURRENT_TIMESTAMP
               -- 同步 HTTP 的执行地址与处理器快照一致，回执包含完整的执行时间。
               AND (executor_address IS DISTINCT FROM handler_name OR executor_address IS NULL

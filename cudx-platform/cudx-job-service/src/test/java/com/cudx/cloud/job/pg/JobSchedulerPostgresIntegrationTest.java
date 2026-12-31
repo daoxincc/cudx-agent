@@ -678,6 +678,10 @@ class JobSchedulerPostgresIntegrationTest {
         UUID job = insertJob("http_window", 1, OffsetDateTime.now().plusHours(1));
         UUID http = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
         UUID bean = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
+        UUID manual = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, manual)
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name()));
         String target = "https://example.test/hook";
         logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .in(JobLogEntity::getId, http, bean)
@@ -689,6 +693,7 @@ class JobSchedulerPostgresIntegrationTest {
                 .eq(JobLogEntity::getId, http).set(JobLogEntity::getHandlerName, target));
         List<UUID> ids = logMapper.lockStaleDispatchingLogs(30).stream().map(JobLogEntity::getId).toList();
         assertTrue(ids.contains(bean));
+        assertTrue(ids.contains(manual));
         assertFalse(ids.contains(http));
         logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, http)

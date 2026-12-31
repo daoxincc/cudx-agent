@@ -362,7 +362,7 @@ public class JobSchedulerEngine {
     }
 
     /**
-     * 周期巡检超时未回报的执行日志，先收敛滞留的 DISPATCHING 记录，再批量标记超时并触发告警。
+     * 周期巡检超时未回报的执行日志，先收敛滞留的待确认记录，再批量标记超时并触发告警。
      */
     private void scanTimedOutLogs() {
         if (!running.get()) {
@@ -391,7 +391,7 @@ public class JobSchedulerEngine {
     }
 
     /**
-     * 巡检并收敛滞留超时的 {@code DISPATCHING} 未投递日志（首期仅标 {@code UNKNOWN} 并告警，不自动改投）。
+     * 巡检并收敛滞留超时的待确认投递日志（首期仅标 {@code UNKNOWN} 并告警，不自动改投）。
      */
     void reconcileStaleDispatchingLogs() {
         try {
@@ -411,14 +411,14 @@ public class JobSchedulerEngine {
                     log.warn("发送滞留未投递任务告警失败: logId={}, reason={}", item.getId(), ex.getMessage());
                 }
             }
-            log.warn("本轮巡检已标记 {} 条滞留 DISPATCHING 任务日志为 UNKNOWN", stale.size());
+            log.warn("本轮巡检已标记 {} 条滞留任务日志为 UNKNOWN", stale.size());
         } catch (Exception ex) {
-            log.warn("滞留 DISPATCHING 日志巡检异常: {}", ex.getMessage());
+            log.warn("滞留投递日志巡检异常: {}", ex.getMessage());
         }
     }
 
     /**
-     * 在事务内锁行认领滞留超时的 DISPATCHING 日志，通过 CAS 条件将其收敛为 UNKNOWN。
+     * 在事务内锁行认领滞留超时的 PENDING 或 DISPATCHING 日志，通过 CAS 条件将其收敛为 UNKNOWN。
      *
      * @return 成功标记为 UNKNOWN 的日志列表
      */
@@ -431,7 +431,7 @@ public class JobSchedulerEngine {
         for (JobLogEntity item : staleLogs) {
             int updated = jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                     .eq(JobLogEntity::getId, item.getId())
-                    .eq(JobLogEntity::getTriggerStatus, JobTriggerStatus.DISPATCHING.name())
+                    .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(), JobTriggerStatus.DISPATCHING.name())
                     .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.UNKNOWN.name())
                     .set(JobLogEntity::getTriggerMsg, STALE_DISPATCHING_MSG));
             if (updated > 0) {
