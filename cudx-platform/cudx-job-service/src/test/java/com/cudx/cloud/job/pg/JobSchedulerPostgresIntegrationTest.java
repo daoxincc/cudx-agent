@@ -348,7 +348,7 @@ class JobSchedulerPostgresIntegrationTest {
                 .set(JobInfoEntity::getRetryCount, 2));
         assertEquals(0, logMapper.selectById(log.getId()).getScheduleVersion());
         JobCallbackRequest failure = new JobCallbackRequest(log.getId(), JobHandleStatus.FAILED,
-                "失败", null, OffsetDateTime.now(), 100L);
+                "失\0败", null, OffsetDateTime.now(), 100L);
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             logs.handleCallback(failure);
             verifyNoInteractions(alarm, scheduler);
@@ -360,12 +360,12 @@ class JobSchedulerPostgresIntegrationTest {
         logs.handleCallback(new JobCallbackRequest(log.getId(), JobHandleStatus.SUCCESS, "迟到", null, null, null));
         JobLogEntity result = logMapper.selectById(log.getId());
         assertEquals(JobHandleStatus.FAILED.name(), result.getHandleStatus());
-        assertEquals("失败", result.getHandleMsg());
+        assertEquals("失�败", result.getHandleMsg());
         // 业务执行失败同样能证明请求已送达。
         assertEquals(JobTriggerStatus.SUCCESS.name(), result.getTriggerStatus());
         assertEquals("执行器回调已确认送达", result.getTriggerMsg());
         verify(alarm).sendFailureAlarm(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.eq("失败"));
+                org.mockito.ArgumentMatchers.eq("失�败"));
         verifyNoMoreInteractions(alarm);
         verifyNoInteractions(scheduler);
     }

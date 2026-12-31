@@ -165,8 +165,10 @@ public class JobLogServiceImpl implements JobLogService {
             hasChanges = true;
         }
         if (request.handleMsg() != null) {
-            logEntity.setHandleMsg(request.handleMsg());
-            uw.set(JobLogEntity::getHandleMsg, request.handleMsg());
+            // 执行器输出可能含空字符，直接写入文本列会导致回调反复回滚。
+            String message = request.handleMsg().replace('\0', '\uFFFD');
+            logEntity.setHandleMsg(message);
+            uw.set(JobLogEntity::getHandleMsg, message);
             hasChanges = true;
         }
         // 仅局部更新执行阶段字段，严禁覆盖调度器并发写入的 trigger_status / trigger_msg
