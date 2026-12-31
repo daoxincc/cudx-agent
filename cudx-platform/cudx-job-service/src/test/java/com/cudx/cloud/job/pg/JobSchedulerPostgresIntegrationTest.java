@@ -722,4 +722,29 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(java.time.Duration.between(result.getHandleStartTime(), result.getHandleEndTime()).toMillis(),
                 result.getDurationMs());
     }
+
+    /** 本人范围优先按归属人判断，没有当前组织时只能访问无组织的本人任务。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void selfScopeRespectsOwnerAndActiveOrg() {
+        UUID id = insertJob("owner_scope", 1, OffsetDateTime.now().plusHours(1));
+        JobInfoEntity job = jobInfoMapper.selectById(id);
+        String org = job.getOrgId().toString();
+        UserContext sameName = new UserContext(UuidV7Util.nextId().toString(), job.getCreatedBy(), TEST_TENANT,
+                Set.of(), Set.of(), false, org, "ORG", DataScopeType.SELF, Set.of(org));
+        UserContext noOrg = new UserContext(job.getOwnerUserId().toString(), "owner", TEST_TENANT,
+                Set.of(), Set.of(), false, null, null, DataScopeType.SELF, Set.of());
+        UserContext orgMember = new UserContext(UuidV7Util.nextId().toString(), "member", TEST_TENANT,
+                Set.of(), Set.of(), false, org, "ORG", DataScopeType.ORG, Set.of(org));
+        assertEquals(id, UserContextHolder.runWith(orgMember, () -> jobs.page(null)).records().getFirst().getId());
+        assertTrue(UserContextHolder.runWith(sameName, () -> jobs.page(null)).records().isEmpty());
+        assertTrue(UserContextHolder.runWith(noOrg, () -> jobs.page(null)).records().isEmpty());
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id).set(JobInfoEntity::getOrgId, null));
+        assertTrue(UserContextHolder.runWith(orgMember, () -> jobs.page(null)).records().isEmpty());
+        assertEquals(id, UserContextHolder.runWith(noOrg, () -> jobs.page(null)).records().getFirst().getId());
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .eq(JobInfoEntity::getId, id).set(JobInfoEntity::getOwnerUserId, null));
+        assertEquals(id, UserContextHolder.runWith(sameName, () -> jobs.page(null)).records().getFirst().getId());
+    }
 }

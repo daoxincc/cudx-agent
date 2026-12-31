@@ -301,72 +301,40 @@ public class JobInfoServiceImpl implements JobInfoService {
         if (user.canAccessAllOrgs()) {
             return;
         }
-        UUID activeOrg = user.activeOrgUuid();
-        if (user.effectiveDataScope() == DataScopeType.SELF) {
-            applyJobSelfFilter(wrapper, user, activeOrg);
-            return;
-        }
-        Set<UUID> allowedOrgs = user.allowedOrgUuids();
-        if (allowedOrgs.isEmpty()) {
-            applyJobSelfFilter(wrapper, user, activeOrg);
-            return;
-        }
-        if (activeOrg != null && !allowedOrgs.contains(activeOrg)) {
-            UUID userUuid = parseUuid(user.userId());
-            wrapper.and(w -> w.in(JobInfoEntity::getOrgId, allowedOrgs)
-                    .or(own -> {
-                        own.eq(JobInfoEntity::getOrgId, activeOrg);
-                        own.and(c -> {
-                            boolean added = false;
-                            if (userUuid != null) {
-                                c.eq(JobInfoEntity::getOwnerUserId, userUuid);
-                                added = true;
-                            }
-                            if (StringUtils.hasText(user.username())) {
-                                if (added) {
-                                    c.or();
-                                }
-                                c.eq(JobInfoEntity::getCreatedBy, user.username().trim());
-                            }
-                        });
-                    }));
-        } else {
-            wrapper.in(JobInfoEntity::getOrgId, allowedOrgs);
-        }
+        Set<UUID> allowed = user.effectiveDataScope() == DataScopeType.SELF
+                ? Set.of() : user.allowedOrgUuids();
+        // 与详情校验一致：授权组织内可见，此外仅允许当前组织或无组织的本人任务。
+        wrapper.and(scope -> {
+            if (!allowed.isEmpty()) {
+                scope.in(JobInfoEntity::getOrgId, allowed).or();
+            }
+            scope.nested(own -> applyJobSelfFilter(own, user));
+        });
     }
 
     /**
-     * 注入仅本人数据权限条件（匹配 ownerUserId 或 createdBy，并限定当前激活组织或空组织历史记录）。
+     * 按归属人限定本人数据，仅在没有归属人时匹配历史创建人。
      *
-     * @param wrapper   查询条件包装器
-     * @param user      当前用户上下文
-     * @param activeOrg 当前激活组织 ID（可为空）
+     * @param wrapper 查询条件包装器
+     * @param user 当前用户上下文
      */
-    private void applyJobSelfFilter(LambdaQueryWrapper<JobInfoEntity> wrapper, UserContext user, UUID activeOrg) {
-        UUID userUuid = parseUuid(user.userId());
-        wrapper.and(w -> {
-            boolean hasOwnerCondition = false;
-            if (userUuid != null) {
-                w.eq(JobInfoEntity::getOwnerUserId, userUuid);
-                hasOwnerCondition = true;
+    private void applyJobSelfFilter(LambdaQueryWrapper<JobInfoEntity> wrapper, UserContext user) {
+        UUID activeOrg = user.activeOrgUuid();
+        UUID owner = parseUuid(user.userId());
+        wrapper.and(org -> org.isNull(JobInfoEntity::getOrgId)
+                .or(activeOrg != null).eq(activeOrg != null, JobInfoEntity::getOrgId, activeOrg));
+        wrapper.and(identity -> {
+            if (owner != null) {
+                identity.eq(JobInfoEntity::getOwnerUserId, owner).or();
             }
-            if (StringUtils.hasText(user.username())) {
-                if (hasOwnerCondition) {
-                    w.or();
-                }
-                w.eq(JobInfoEntity::getCreatedBy, user.username().trim());
-                hasOwnerCondition = true;
-            }
-            if (StringUtils.hasText(user.userId())) {
-                if (hasOwnerCondition) {
-                    w.or();
-                }
-                w.eq(JobInfoEntity::getCreatedBy, user.userId().trim());
-            }
+            identity.nested(legacy -> legacy.isNull(JobInfoEntity::getOwnerUserId)
+                    .and(creator -> {
+                        creator.eq(JobInfoEntity::getCreatedBy, user.userId().trim());
+                        if (StringUtils.hasText(user.username())) {
+                            creator.or().eq(JobInfoEntity::getCreatedBy, user.username().trim());
+                        }
+                    }));
         });
-        if (activeOrg != null) {
-            wrapper.and(ow -> ow.eq(JobInfoEntity::getOrgId, activeOrg).or().isNull(JobInfoEntity::getOrgId));
-        }
     }
 
     /**
@@ -501,8 +469,11 @@ public class JobInfoServiceImpl implements JobInfoService {
             return null;
         }
         try {
-            return UUID.fromString(raw.trim());
+            UUID id = UUID.fromString(raw.trim());
+            // 拒绝被解析器自动补零的缩写，避免匹配到其他用户的归属标识。
+            return id.toString().equalsIgnoreCase(raw.trim()) ? id : null;
         } catch (IllegalArgumentException ex) {
+            log.debug("当前用户标识不是有效的 UUID，跳过归属标识匹配");
             return null;
         }
     }
