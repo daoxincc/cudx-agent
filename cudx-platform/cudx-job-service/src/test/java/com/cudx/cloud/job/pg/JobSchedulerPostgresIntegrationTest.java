@@ -670,4 +670,29 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(3, ids.size());
         assertTrue(ids.containsAll(List.of(first.id(), normal.id(), retry.id())));
     }
+
+    /** 等待同步响应期间不能按执行器的短回执期限提前告警。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void shouldAllowHttpResponseWindow() {
+        UUID job = insertJob("http_window", 1, OffsetDateTime.now().plusHours(1));
+        UUID http = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
+        UUID bean = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
+        String target = "https://example.test/hook";
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .in(JobLogEntity::getId, http, bean)
+                .set(JobLogEntity::getTriggerTime, OffsetDateTime.now().minusSeconds(45))
+                .set(JobLogEntity::getTimeoutSeconds, 90)
+                .set(JobLogEntity::getExecutorAddress, target)
+                .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.DISPATCHING.name()));
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, http).set(JobLogEntity::getHandlerName, target));
+        List<UUID> ids = logMapper.lockStaleDispatchingLogs(30).stream().map(JobLogEntity::getId).toList();
+        assertTrue(ids.contains(bean));
+        assertFalse(ids.contains(http));
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, http)
+                .set(JobLogEntity::getTriggerTime, OffsetDateTime.now().minusMinutes(3)));
+        assertTrue(logMapper.lockStaleDispatchingLogs(30).stream().anyMatch(log -> http.equals(log.getId())));
+    }
 }

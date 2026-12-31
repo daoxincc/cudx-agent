@@ -368,7 +368,6 @@ public class JobSchedulerEngine {
         if (!running.get()) {
             return;
         }
-        reconcileStaleDispatchingLogs();
         try {
             List<JobLogEntity> confirmed = transactionTemplate.execute(status -> claimTimedOutLogsInTx());
             if (confirmed == null || confirmed.isEmpty()) {
@@ -385,6 +384,9 @@ public class JobSchedulerEngine {
             log.warn("本轮巡检已标记 {} 条超时任务执行日志为 TIMEOUT", confirmed.size());
         } catch (Exception ex) {
             log.warn("定时任务超时日志巡检异常: {}", ex.getMessage());
+        } finally {
+            // 先确认执行超时，再处理滞留投递，避免同轮为同一记录发送两种告警。
+            reconcileStaleDispatchingLogs();
         }
     }
 
