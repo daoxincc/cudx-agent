@@ -12,7 +12,8 @@ import java.util.UUID;
  * @param scheduleVersion 预读时版本
  * @param executorType 执行模式
  * @param dueTime 计划时间
+ * @param sourceLogId 重试来源日志编号
  */
 public record JobPlan(UUID id, String tenantId, UUID jobId, int scheduleVersion,
-                      String executorType, OffsetDateTime dueTime) {
+                      String executorType, OffsetDateTime dueTime, UUID sourceLogId) {
 }

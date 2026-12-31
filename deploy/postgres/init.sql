@@ -2549,6 +2549,10 @@ CREATE TABLE IF NOT EXISTS job_center.job_plan (
     executor_type VARCHAR(20) NOT NULL,
     due_time TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE job_center.job_plan ADD COLUMN IF NOT EXISTS source_log_id UUID;
+COMMENT ON COLUMN job_center.job_plan.source_log_id IS '重试依赖的原始失败日志编号，常规计划为空';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_job_plan_source ON job_center.job_plan (source_log_id)
+    WHERE source_log_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_job_plan_due ON job_center.job_plan (due_time, id);
 COMMENT ON TABLE job_center.job_plan IS '待派发的持久化调度计划';
 COMMENT ON COLUMN job_center.job_plan.id IS '调度计划主键';

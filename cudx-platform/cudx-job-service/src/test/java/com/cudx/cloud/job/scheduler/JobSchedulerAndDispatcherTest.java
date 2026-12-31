@@ -92,7 +92,7 @@ class JobSchedulerAndDispatcherTest {
         when(jobInfoMapper.lockByIdForUpdate(jobId)).thenReturn(resumedLater);
 
         JobPlan planned = new JobPlan(UUID.randomUUID(), snapshot.getTenantId(), jobId, 0,
-                snapshot.getExecutorType(), OffsetDateTime.now());
+                snapshot.getExecutorType(), OffsetDateTime.now(), null);
         when(jobInfoMapper.consumePlan(planned)).thenReturn(1);
         JobSchedulerEngine.ClaimedDispatch claimed = engine.claimDispatchInTx(planned);
         assertNull(claimed, "暂停后又恢复导致 scheduleVersion 递增，旧预读计划必须被拦截");

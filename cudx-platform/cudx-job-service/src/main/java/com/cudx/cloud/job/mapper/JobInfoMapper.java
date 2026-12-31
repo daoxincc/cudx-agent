@@ -95,8 +95,8 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
      * @param plan 预读计划
      */
     @Insert("""
-            INSERT INTO job_center.job_plan (id, tenant_id, job_id, schedule_version, executor_type, due_time)
-            VALUES (#{id}, #{tenantId}, #{jobId}, #{scheduleVersion}, #{executorType}, #{dueTime})
+            INSERT INTO job_center.job_plan (id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id)
+            VALUES (#{id}, #{tenantId}, #{jobId}, #{scheduleVersion}, #{executorType}, #{dueTime}, #{sourceLogId})
             """)
     void insertPlan(JobPlan plan);
 
@@ -107,7 +107,7 @@ public interface JobInfoMapper extends BaseMapper<JobInfoEntity> {
      * @return 待恢复计划
      */
     @Select("""
-            SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time
+            SELECT id, tenant_id, job_id, schedule_version, executor_type, due_time, source_log_id
             FROM job_center.job_plan WHERE due_time <= CURRENT_TIMESTAMP
             ORDER BY due_time, id LIMIT #{limit}
             """)

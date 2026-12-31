@@ -486,7 +486,7 @@ class JobSchedulerPostgresIntegrationTest {
     void committedPlanSurvivesRollbackAndIsConsumedOnce() {
         UUID jobId = insertJob("recover", 1, OffsetDateTime.now().plusHours(1));
         var plan = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, jobId, 0, "BEAN",
-                OffsetDateTime.now().minusSeconds(1));
+                OffsetDateTime.now().minusSeconds(1), null);
         jobInfoMapper.insertPlan(plan);
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             assertEquals(1, jobInfoMapper.consumePlan(plan));
@@ -496,5 +496,21 @@ class JobSchedulerPostgresIntegrationTest {
                 .filter(item -> item.id().equals(plan.id())).findFirst().orElseThrow();
         assertEquals(1, jobInfoMapper.consumePlan(recovered));
         assertEquals(0, jobInfoMapper.consumePlan(plan));
+    }
+
+    /** 待重试的失败日志须保留参数，计划消费后方可清理。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void retainsSourceUntilRetryIsConsumed() {
+        UUID job = insertJob("retry", 1, OffsetDateTime.now().plusHours(1));
+        UUID failed = insertOldLog(job, TEST_TENANT, JobHandleStatus.FAILED);
+        UUID execution = insertOldLog(job, TEST_TENANT, JobHandleStatus.RUNNING);
+        var plan = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, job, 0, "BEAN",
+                OffsetDateTime.now().minusSeconds(1), failed);
+        jobInfoMapper.insertPlan(plan);
+        assertEquals(0, logs.cleanForExecution(execution, 1));
+        assertTrue(jobInfoMapper.duePlans(100).stream().anyMatch(row -> failed.equals(row.sourceLogId())));
+        assertEquals(1, jobInfoMapper.consumePlan(plan));
+        assertEquals(1, logs.cleanForExecution(execution, 1));
     }
 }

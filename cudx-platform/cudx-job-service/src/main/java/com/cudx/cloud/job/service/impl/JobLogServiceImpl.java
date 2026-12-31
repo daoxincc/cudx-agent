@@ -187,8 +187,8 @@ public class JobLogServiceImpl implements JobLogService {
             if (currentAttempt < maxRetry && logEntity.getScheduleVersion() != null
                     && logEntity.getScheduleVersion().equals(job.getScheduleVersion())) {
                 long delaySec = Math.min(60L, 5L * (currentAttempt + 1));
-                JobTransactionActions.afterCommit(() ->
-                        schedulerEngine.scheduleRetry(job, delaySec, currentAttempt + 1, logEntity));
+                // 同事务持久化，防止提交成功后进程退出造成重试丢失。
+                schedulerEngine.scheduleRetry(job, delaySec, logEntity);
             } else {
                 JobTransactionActions.afterCommit(() -> alarmService.sendFailureAlarm(job, logEntity, logEntity.getHandleMsg()));
             }
@@ -281,6 +281,8 @@ public class JobLogServiceImpl implements JobLogService {
                 .in(jobs != null, JobLogEntity::getJobId, jobs)
                 .in(JobLogEntity::getHandleStatus, JobHandleStatus.SUCCESS.name(), JobHandleStatus.FAILED.name(),
                         JobHandleStatus.TIMEOUT.name(), JobHandleStatus.KILLED.name())
+                .notInSql(JobLogEntity::getId,
+                        "SELECT source_log_id FROM job_center.job_plan WHERE source_log_id IS NOT NULL")
                 .lt(JobLogEntity::getTriggerTime, OffsetDateTime.now().minusDays(Math.max(1, retentionDays))));
     }
 

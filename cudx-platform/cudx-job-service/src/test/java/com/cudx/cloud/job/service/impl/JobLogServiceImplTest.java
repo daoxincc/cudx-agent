@@ -159,7 +159,7 @@ class JobLogServiceImplTest {
                 logId, JobHandleStatus.FAILED, "boom", now.minusSeconds(2), now, 2000L));
 
         verify(jobLogMapper).update(any(LambdaUpdateWrapper.class));
-        verify(schedulerEngine).scheduleRetry(job, 10L, 2, logEntity);
+        verify(schedulerEngine).scheduleRetry(job, 10L, logEntity);
         verify(alarmService, never()).sendFailureAlarm(any(), any(), any());
     }
 
@@ -184,7 +184,7 @@ class JobLogServiceImplTest {
         service.handleCallback(new JobCallbackRequest(
                 logId, JobHandleStatus.TIMEOUT, "timeout", null, OffsetDateTime.now(), 5000L));
 
-        verify(schedulerEngine, never()).scheduleRetry(any(), any(Long.class), any(Integer.class), any());
+        verify(schedulerEngine, never()).scheduleRetry(any(), any(Long.class), any());
         verify(alarmService).sendFailureAlarm(job, logEntity, "timeout");
     }
 

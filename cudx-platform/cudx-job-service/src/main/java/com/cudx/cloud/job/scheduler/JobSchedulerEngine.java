@@ -205,29 +205,16 @@ public class JobSchedulerEngine {
     }
 
     /**
-     * 提交一次延迟重试调度。
+     * 在失败日志事务中写入重试计划，调度节点通过数据库时钟接管。
      *
-     * @param job          任务定义
+     * @param job 任务定义
      * @param delaySeconds 延迟秒数
-     * @param nextAttempt  下一次重试序号
-     * @param previous     失败日志，保留原始参数与分片信息
+     * @param previous 上次执行记录
      */
-    public void scheduleRetry(JobInfoEntity job, long delaySeconds, int nextAttempt, JobLogEntity previous) {
-        if (triggerWheel.isShutdown()) {
-            log.warn("调度引擎正在关闭，跳过任务重试调度: jobCode={}", job.getJobCode());
-            return;
-        }
-        triggerWheel.schedule(() -> enqueue(job.getExecutorType(), true, () -> {
-            try {
-                ClaimedDispatch claimed = transactionTemplate.execute(status -> claimRetryInTx(job, previous, nextAttempt));
-                if (claimed != null) {
-                    dispatcher.dispatch(new JobDispatcher.DispatchCommand(claimed.job(), JobTriggerType.RETRY,
-                            previous.getJobParam(), null, nextAttempt, claimed.log()));
-                }
-            } catch (Exception ex) {
-                log.error("定时任务重试派发失败: jobCode={}, reason={}", job.getJobCode(), ex.getMessage(), ex);
-            }
-        }), Math.max(1L, delaySeconds), TimeUnit.SECONDS);
+    public void scheduleRetry(JobInfoEntity job, long delaySeconds, JobLogEntity previous) {
+        OffsetDateTime due = jobInfoMapper.selectDbNow().plusSeconds(Math.max(1L, delaySeconds));
+        jobInfoMapper.insertPlan(new JobPlan(UuidV7Util.nextId(), job.getTenantId(), job.getId(),
+                job.getScheduleVersion(), job.getExecutorType(), due, previous.getId()));
     }
 
     /**
@@ -361,7 +348,7 @@ public class JobSchedulerEngine {
             if (shouldFire) {
                 long delayMs = scheduledAt != null ? Math.max(0L, Duration.between(dbNow, scheduledAt).toMillis()) : 0L;
                 JobPlan plan = new JobPlan(UuidV7Util.nextId(), job.getTenantId(), job.getId(),
-                        claimedScheduleVersion, job.getExecutorType(), scheduledAt == null ? dbNow : scheduledAt);
+                        claimedScheduleVersion, job.getExecutorType(), scheduledAt == null ? dbNow : scheduledAt, null);
                 jobInfoMapper.insertPlan(plan);
                 planned.add(new PlannedTrigger(plan, delayMs));
                 job.setLastTriggerTime(dbNow);
@@ -540,12 +527,14 @@ public class JobSchedulerEngine {
             return;
         }
         try {
-            enqueue(plan.executorType(), false, () -> {
+            enqueue(plan.executorType(), plan.sourceLogId() != null, () -> {
                 try {
                     ClaimedDispatch claimed = transactionTemplate.execute(status -> claimDispatchInTx(plan));
                     if (claimed != null) {
-                        dispatcher.dispatch(new JobDispatcher.DispatchCommand(
-                                claimed.job(), JobTriggerType.CRON, null, null, 0, claimed.log()));
+                        JobLogEntity entry = claimed.log();
+                        dispatcher.dispatch(new JobDispatcher.DispatchCommand(claimed.job(),
+                                JobTriggerType.valueOf(entry.getTriggerType()), entry.getJobParam(),
+                                null, entry.getRetryAttempt(), entry));
                     }
                 } catch (Exception ex) {
                     log.error("调度计划处理失败，计划编号={}", plan.id(), ex);
@@ -575,28 +564,24 @@ public class JobSchedulerEngine {
                 || !java.util.Objects.equals(latest.getScheduleVersion(), item.scheduleVersion())) {
             return null;
         }
+        if (item.sourceLogId() != null) {
+            JobLogEntity previous = jobLogMapper.selectById(item.sourceLogId());
+            if (previous == null || !item.jobId().equals(previous.getJobId())
+                    || !java.util.Objects.equals(item.tenantId(), previous.getTenantId())
+                    || !java.util.Objects.equals(previous.getScheduleVersion(), item.scheduleVersion())
+                    || !(JobHandleStatus.FAILED.name().equals(previous.getHandleStatus())
+                    || JobHandleStatus.TIMEOUT.name().equals(previous.getHandleStatus()))) {
+                log.warn("重试来源日志已失效，计划编号={}", item.id());
+                return null;
+            }
+            return insertClaim(latest, previous, previous.getRetryAttempt() + 1);
+        }
         // 一次性任务在预读时自动停用，人工启停由版本号区分。
         if (!JobScheduleType.ONCE.name().equalsIgnoreCase(latest.getScheduleType())
                 && !Integer.valueOf(JobStatusConstants.STATUS_RUNNING).equals(latest.getStatus())) {
             return null;
         }
         return insertClaim(latest, null, 0);
-    }
-
-    /**
-     * 延迟期结束后重新锁定任务，拒绝删除、编辑或启停前排队的旧重试。
-     *
-     * @param job 排队时的任务
-     * @param previous 上次执行日志
-     * @param attempt 本次重试序号
-     * @return 已认领的重试或空值
-     */
-    ClaimedDispatch claimRetryInTx(JobInfoEntity job, JobLogEntity previous, int attempt) {
-        JobInfoEntity latest = jobInfoMapper.lockByIdForUpdate(job.getId());
-        if (latest == null || !java.util.Objects.equals(latest.getScheduleVersion(), job.getScheduleVersion())) {
-            return null;
-        }
-        return insertClaim(latest, previous, attempt);
     }
 
     /**
