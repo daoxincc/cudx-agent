@@ -27,7 +27,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -203,14 +202,12 @@ public class JobLogServiceImpl implements JobLogService {
         if (isTerminal(entity.getHandleStatus())) {
             return false;
         }
-        OffsetDateTime now = OffsetDateTime.now();
-        long durationMs = entity.getTriggerTime() != null
-                ? Math.max(0L, Duration.between(entity.getTriggerTime(), now).toMillis()) : 0L;
-        // 先用单条自动提交的条件更新取得终止权，避免重复请求和完成回调抢占同一终态。
         int changed = jobLogMapper.update(activeLog(entity.getId())
                 .set(JobLogEntity::getHandleStatus, JobHandleStatus.KILLED.name())
-                .set(JobLogEntity::getHandleEndTime, now)
-                .set(JobLogEntity::getDurationMs, durationMs)
+                // 使用更新时的行值，避免漏掉并发到达的开始回调；尚未开始的任务执行耗时为零。
+                .setSql("handle_end_time = statement_timestamp()")
+                .setSql("duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM "
+                        + "(statement_timestamp() - handle_start_time)) * 1000))::bigint")
                 .set(JobLogEntity::getHandleMsg, "已人工标记为终止，尚未收到执行器确认"));
         if (changed == 0 || !dispatcher.killRemote(entity)) {
             return false;

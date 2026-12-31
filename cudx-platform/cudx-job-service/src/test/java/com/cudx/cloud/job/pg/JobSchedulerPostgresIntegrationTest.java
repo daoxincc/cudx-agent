@@ -700,4 +700,26 @@ class JobSchedulerPostgresIntegrationTest {
                 .set(JobLogEntity::getTriggerTime, OffsetDateTime.now().minusMinutes(3)));
         assertTrue(logMapper.lockStaleDispatchingLogs(30).stream().anyMatch(log -> http.equals(log.getId())));
     }
+
+    /** 人工终止时，仅统计处理器实际执行时间。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void killExcludesQueueTime() {
+        UUID job = insertJob("kill_duration", 1, OffsetDateTime.now().plusHours(1));
+        UUID id = insertOldLog(job, TEST_TENANT, JobHandleStatus.RUNNING);
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, id)
+                .set(JobLogEntity::getHandleStartTime, OffsetDateTime.now().minusMinutes(1)));
+        String org = UuidV7Util.nextId().toString();
+        UserContext user = new UserContext(UuidV7Util.nextId().toString(), "operator", TEST_TENANT,
+                Set.of(), Set.of("job:log:kill"), true, org, "ORG", DataScopeType.ALL, Set.of(org));
+        UUID waiting = insertOldLog(job, TEST_TENANT, JobHandleStatus.WAITING);
+        UserContextHolder.runWith(user, () -> logs.kill(id));
+        UserContextHolder.runWith(user, () -> logs.kill(waiting));
+        assertEquals(0L, logMapper.selectById(waiting).getDurationMs());
+        JobLogEntity result = logMapper.selectById(id);
+        assertEquals(JobHandleStatus.KILLED.name(), result.getHandleStatus());
+        assertEquals(java.time.Duration.between(result.getHandleStartTime(), result.getHandleEndTime()).toMillis(),
+                result.getDurationMs());
+    }
 }
