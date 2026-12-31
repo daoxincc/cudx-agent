@@ -138,4 +138,20 @@ class JobHandlerRegistryTest {
             assertNotEquals(handler.invoke(null).message(), handler.invoke(null).message());
         }
     }
+
+    /**
+     * 无作用域代理的原型处理器也必须按执行次数从容器获取实例。
+     *
+     * @throws Exception 调用任务失败
+     */
+    @Test
+    void resolvesUnproxiedPrototypeForEachExecution() throws Exception {
+        try (var context = new GenericApplicationContext()) {
+            context.registerBean("worker", ScopedWorker.class, definition -> definition.setScope("prototype"));
+            context.registerBean(JobHandlerRegistry.class);
+            context.refresh();
+            var handler = context.getBean(JobHandlerRegistry.class).get("scoped");
+            assertNotEquals(handler.invoke(null).message(), handler.invoke(null).message());
+        }
+    }
 }

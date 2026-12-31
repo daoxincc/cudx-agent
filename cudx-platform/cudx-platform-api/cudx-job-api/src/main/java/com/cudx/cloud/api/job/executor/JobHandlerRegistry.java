@@ -76,7 +76,7 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
                 continue;
             }
             for (Map.Entry<Method, CudxJob> entry : annotatedMethods.entrySet()) {
-                registerMethod(bean, targetClass, entry.getKey(), entry.getValue());
+                registerMethod(beanName, bean, entry.getKey(), entry.getValue());
             }
         }
         if (!handlers.isEmpty()) {
@@ -87,12 +87,13 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
     /**
      * 校验标注 {@link CudxJob} 的方法签名并登记至本地处理器注册表（禁止重名冲突）。
      *
+     * @param beanName    容器中的处理器名称
      * @param bean        Spring Bean 实例
-     * @param targetClass 原始目标类
      * @param method      处理器方法
      * @param annotation  定时任务注解元数据
      */
-    private void registerMethod(Object bean, Class<?> targetClass, Method method, CudxJob annotation) {
+    private void registerMethod(String beanName, Object bean, Method method, CudxJob annotation) {
+        Class<?> targetClass = AopUtils.getTargetClass(bean);
         String name = annotation.value() != null ? annotation.value().trim() : "";
         if (!StringUtils.hasText(name)) {
             throw new IllegalStateException("@CudxJob value must not be blank on "
@@ -113,9 +114,11 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
         // 接口代理无法直接调用实现类的 Method，必须通过代理暴露的方法保留切面。
         Method invocable = AopUtils.selectInvocableMethod(method, bean.getClass());
         invocable.setAccessible(true);
+        // 非单例处理器只保留容器引用，避免不同执行共享同一个有状态实例。
+        Object target = applicationContext.isSingleton(beanName) ? bean : new ScopedBean(applicationContext, beanName);
         RegisteredJobHandler existing = handlers.putIfAbsent(
                 name,
-                new RegisteredJobHandler(name, annotation.description(), bean, targetClass.getName(), invocable, paramTypes.length == 1)
+                new RegisteredJobHandler(name, annotation.description(), target, targetClass.getName(), invocable, paramTypes.length == 1)
         );
         if (existing != null) {
             throw new IllegalStateException("Duplicate @CudxJob handler name '" + name + "' found in "
@@ -146,6 +149,15 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
     }
 
     /**
+     * 非单例处理器的容器定位信息。
+     *
+     * @param context 管理处理器的容器
+     * @param name 处理器在容器中的名称
+     */
+    private record ScopedBean(ApplicationContext context, String name) {
+    }
+
+    /**
      * 已注册的任务处理器包装记录。
      */
     public record RegisteredJobHandler(
@@ -164,9 +176,10 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
          * @throws Exception 业务方法抛出的底层异常
          */
         public JobResult invoke(JobContext context) throws Exception {
+            Object instance = bean instanceof ScopedBean scoped ? scoped.context().getBean(scoped.name()) : bean;
             Object rawResult;
             try {
-                rawResult = acceptsContext ? method.invoke(bean, context) : method.invoke(bean);
+                rawResult = acceptsContext ? method.invoke(instance, context) : method.invoke(instance);
             } catch (InvocationTargetException ex) {
                 Throwable target = ex.getTargetException();
                 if (target instanceof Exception e) {
@@ -184,7 +197,7 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
                 return JobResult.success(str);
             }
             // 代理接口可能将泛型返回值擦除为 Object，按实现方法的声明判断空结果。
-            Method targetMethod = AopUtils.getMostSpecificMethod(method, AopUtils.getTargetClass(bean));
+            Method targetMethod = AopUtils.getMostSpecificMethod(method, AopUtils.getTargetClass(instance));
             if (targetMethod.getReturnType() == JobResult.class) {
                 return JobResult.fail("处理器未返回任务执行结果");
             }
