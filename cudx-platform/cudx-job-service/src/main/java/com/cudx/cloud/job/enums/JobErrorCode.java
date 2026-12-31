@@ -25,6 +25,8 @@ public enum JobErrorCode implements ErrorCode {
     MISFIRE_STRATEGY_INVALID(400, "job.info.misfire_strategy_invalid", "错过触发策略无效"),
     TIMEOUT_INVALID(400, "job.info.timeout_invalid", "执行超时时间必须在 5 至 86400 秒之间"),
     RETRY_COUNT_INVALID(400, "job.info.retry_count_invalid", "失败重试次数必须在 0 至 10 次之间"),
+    TEXT_TOO_LONG(400, "job.info.text_too_long", "字段 {0} 长度不能超过 {1} 个字符"),
+    TEXT_CONTAINS_NUL(400, "job.info.text_contains_nul", "字段 {0} 不能包含空字符"),
     STATUS_INVALID(400, "job.info.status_invalid", "任务启停状态无效"),
     BEAN_SERVICE_NAME_REQUIRED(400, "job.info.bean_service_name_required", "BEAN 模式下目标微服务名称不能为空"),
     HTTP_HANDLER_URL_INVALID(400, "job.info.http_handler_url_invalid", "HTTP 模式下处理器必须填写以 http:// 或 https:// 开头的目标 URL"),

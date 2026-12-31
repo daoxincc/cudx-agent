@@ -212,6 +212,7 @@ class JobInfoServiceImplTest {
         // 手动触发
         UUID logId = UUID.randomUUID();
         when(dispatcher.dispatch(any(JobDispatcher.DispatchCommand.class))).thenReturn(logId);
+        assertThrows(BusinessException.class, () -> service.triggerOnce(id, "a\0b"));
         assertEquals(logId, service.triggerOnce(id, "{\"force\":true}"));
         ArgumentCaptor<JobDispatcher.DispatchCommand> captor = ArgumentCaptor.forClass(JobDispatcher.DispatchCommand.class);
         verify(dispatcher).dispatch(captor.capture());
@@ -343,5 +344,23 @@ class JobInfoServiceImplTest {
         JobInfoEntity defaults = service.create(request);
         assertEquals(60, defaults.getTimeoutSeconds());
         assertEquals(0, defaults.getRetryCount());
+    }
+
+    /** 限制持久化字段，补充字符按单个字符计数。 */
+    @Test
+    void validatesPersistedTextBeforeSaving() {
+        JobInfoSaveRequest request = validBeanRequest("a".repeat(101), JobStatusConstants.STATUS_STOPPED);
+        assertThrows(BusinessException.class, () -> service.create(request));
+        request.setJobCode("job");
+        request.setJobName("😀".repeat(128));
+        assertEquals(request.getJobName(), service.create(request).getJobName());
+        request.setJobName("😀".repeat(129));
+        assertThrows(BusinessException.class, () -> service.create(request));
+        request.setJobName("job");
+        request.setRemark("a".repeat(501));
+        assertThrows(BusinessException.class, () -> service.create(request));
+        request.setRemark("");
+        request.setJobParam("a\0b");
+        assertThrows(BusinessException.class, () -> service.create(request));
     }
 }

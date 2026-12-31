@@ -49,6 +49,15 @@ import java.util.UUID;
 @Service
 public class JobInfoServiceImpl implements JobInfoService {
 
+    // 任务定义表的文本列长度，按 Unicode 码点计数。
+    private static final int MAX_JOB_CODE_LENGTH = 100;
+    private static final int MAX_JOB_NAME_LENGTH = 128;
+    private static final int MAX_JOB_GROUP_LENGTH = 64;
+    private static final int MAX_SERVICE_NAME_LENGTH = 100;
+    private static final int MAX_HANDLER_NAME_LENGTH = 256;
+    private static final int MAX_SCHEDULE_CONF_LENGTH = 128;
+    private static final int MAX_REMARK_LENGTH = 500;
+
     /** 执行日志地址字段的字符上限。 */
     private static final int MAX_EXECUTOR_ADDRESS_LENGTH = 255;
     /** 网络端口上限。 */
@@ -276,6 +285,7 @@ public class JobInfoServiceImpl implements JobInfoService {
     @Override
     public UUID triggerOnce(UUID id, String overrideParam) {
         JobInfoEntity entity = getById(id);
+        validateText("jobParam", overrideParam, null);
         UserContext user = UserContextHolder.get();
         UUID triggerUserId = parseUuid(user != null ? user.userId() : null);
         return dispatcher.dispatch(new JobDispatcher.DispatchCommand(entity, JobTriggerType.MANUAL, overrideParam, triggerUserId, 0));
@@ -360,6 +370,15 @@ public class JobInfoServiceImpl implements JobInfoService {
             // 请求参数不能为空
             throw BusinessException.of(JobErrorCode.REQUEST_PARAM_REQUIRED);
         }
+        validateText("jobCode", request.getJobCode(), MAX_JOB_CODE_LENGTH);
+        validateText("jobName", request.getJobName(), MAX_JOB_NAME_LENGTH);
+        validateText("jobGroup", request.getJobGroup(), MAX_JOB_GROUP_LENGTH);
+        validateText("serviceName", request.getServiceName(), MAX_SERVICE_NAME_LENGTH);
+        validateText("handlerName", request.getHandlerName(), MAX_HANDLER_NAME_LENGTH);
+        validateText("scheduleConf", request.getScheduleConf(), MAX_SCHEDULE_CONF_LENGTH);
+        validateText("remark", request.getRemark(), MAX_REMARK_LENGTH);
+        validateText("jobParam", request.getJobParam(), null);
+        validateText("alarmUserIds", request.getAlarmUserIds(), null);
         validateOption(request.getExecutorType(), JobExecutorType.values(), JobErrorCode.EXECUTOR_TYPE_INVALID);
         validateOption(request.getRouteStrategy(), JobRouteStrategy.values(), JobErrorCode.ROUTE_STRATEGY_INVALID);
         validateOption(request.getBlockStrategy(), JobBlockStrategy.values(), JobErrorCode.BLOCK_STRATEGY_INVALID);
@@ -533,6 +552,28 @@ public class JobInfoServiceImpl implements JobInfoService {
         } catch (URISyntaxException ex) {
             log.debug("任务目标地址格式错误，错误位置为 {}", ex.getIndex());
             return false;
+        }
+    }
+
+    /**
+     * 在持久化前校验文本，长度以实际保存的去首尾空格后的值为准。
+     *
+     * @param field 请求字段名
+     * @param value 原始文本
+     * @param limit 字符数上限，长文本列为空
+     */
+    private void validateText(String field, String value, Integer limit) {
+        if (value == null) {
+            return;
+        }
+        if (value.indexOf('\0') >= 0) {
+            // 字段不能包含空字符
+            throw BusinessException.of(JobErrorCode.TEXT_CONTAINS_NUL, field);
+        }
+        String trimmed = value.trim();
+        if (limit != null && trimmed.codePointCount(0, trimmed.length()) > limit) {
+            // 字段长度不能超过指定字符数
+            throw BusinessException.of(JobErrorCode.TEXT_TOO_LONG, field, limit);
         }
     }
 }
