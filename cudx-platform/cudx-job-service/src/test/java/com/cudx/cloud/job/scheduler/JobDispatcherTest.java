@@ -369,4 +369,18 @@ class JobDispatcherTest {
         assertFalse(reason.getValue().contains("127.0.0.1"));
         assertFalse(reason.getValue().contains("private-data"));
     }
+
+    /** 人工终止先完成时，异常回执只能更新投递信息。 */
+    @Test
+    void shouldNotAlarmForUnknownReceiptAfterKill() {
+        when(discoveryClient.getInstances("cudx-worker"))
+                .thenReturn(List.of(instance("worker", "127.0.0.1", serverPort, true)));
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(0, 1);
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(beanJob("FIRST"), JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(jobLogMapper, times(2)).update(updates.capture());
+        assertTrue(updates.getAllValues().getFirst().getSqlSegment().contains("handle_status"));
+        assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
+        org.mockito.Mockito.verifyNoInteractions(alarmService);
+    }
 }

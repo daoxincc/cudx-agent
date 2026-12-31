@@ -446,12 +446,29 @@ public class JobDispatcher {
         logEntity.setExecutorAddress(executorAddress);
         logEntity.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
         logEntity.setTriggerMsg(msg);
-        return jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getId, logEntity.getId())
+        int changed = jobLogMapper.update(unknownReceipt(logEntity)
+                .eq(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name()));
+        if (changed == 0) {
+            // 终止或超时先提交时仅补记投递信息，不再触发告警。
+            jobLogMapper.update(unknownReceipt(logEntity)
+                    .in(JobLogEntity::getHandleStatus, JobHandleStatus.KILLED.name(), JobHandleStatus.TIMEOUT.name()));
+        }
+        return changed > 0;
+    }
+
+    /**
+     * 限定待确认回执的更新范围，保护已经由执行器确认的投递结果。
+     *
+     * @param entry 当前派发记录
+     * @return 回执更新条件
+     */
+    private LambdaUpdateWrapper<JobLogEntity> unknownReceipt(JobLogEntity entry) {
+        return new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, entry.getId())
                 .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(), JobTriggerStatus.DISPATCHING.name())
-                .set(StringUtils.hasText(executorAddress), JobLogEntity::getExecutorAddress, executorAddress)
+                .set(StringUtils.hasText(entry.getExecutorAddress()), JobLogEntity::getExecutorAddress, entry.getExecutorAddress())
                 .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.UNKNOWN.name())
-                .set(JobLogEntity::getTriggerMsg, msg)) > 0;
+                .set(JobLogEntity::getTriggerMsg, entry.getTriggerMsg());
     }
 
     /**
