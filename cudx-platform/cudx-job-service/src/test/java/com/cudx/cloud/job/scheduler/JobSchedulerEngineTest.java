@@ -25,8 +25,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.atLeastOnce;
@@ -247,10 +251,10 @@ class JobSchedulerEngineTest {
                     release.join();
                 });
             }
-            assertEquals(true, started.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(true, started.await(3, TimeUnit.SECONDS));
             engine.enqueue(job.getExecutorType(), true, other::countDown);
             engine.enqueue("BEAN", false, other::countDown);
-            assertEquals(true, other.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(true, other.await(3, TimeUnit.SECONDS));
         } finally {
             release.complete(null);
             engine.stop();
@@ -274,5 +278,25 @@ class JobSchedulerEngineTest {
         verify(alarmService).sendFailureAlarm(any(), org.mockito.ArgumentMatchers.same(waiting), any());
         org.mockito.Mockito.verifyNoMoreInteractions(alarmService);
         verify(jobLogMapper, org.mockito.Mockito.times(3)).update(any());
+    }
+
+    /** 重复启动不能重复注册巡检与恢复任务，关闭后也不能重新提交。 */
+    @Test
+    void shouldRegisterBackgroundLoopsOnlyOnce() {
+        var loop = (ScheduledThreadPoolExecutor)
+                ReflectionTestUtils.getField(engine, "loopExecutor");
+        try {
+            engine.start();
+            engine.start();
+            // 只统计长期等待的巡检任务，排除立即运行的恢复任务和首次预读。
+            assertEquals(1L, loop.getQueue().stream()
+                    .filter(task -> task instanceof ScheduledFuture<?> future
+                            && future.getDelay(TimeUnit.SECONDS) > 5).count());
+        } finally {
+            engine.stop();
+        }
+        engine.start();
+        engine.wakeUp();
+        assertTrue(loop.isTerminated());
     }
 }

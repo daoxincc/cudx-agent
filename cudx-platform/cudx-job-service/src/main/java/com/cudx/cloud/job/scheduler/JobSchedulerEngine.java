@@ -135,11 +135,16 @@ public class JobSchedulerEngine {
             log.info("定时任务调度引擎已按配置关闭，跳过启动");
             return;
         }
-        running.set(true);
-        scheduleNextScan(3000L);
-        loopExecutor.scheduleWithFixedDelay(this::recoverPlans, 0, 1, TimeUnit.SECONDS);
         int checkSec = Math.max(10, properties.getTimeoutCheckSeconds());
-        loopExecutor.scheduleWithFixedDelay(this::scanTimedOutLogs, checkSec, checkSec, TimeUnit.SECONDS);
+        synchronized (scanLock) {
+            // 与停机、唤醒及扫描续约串行，避免重复注册或向已关闭的线程池提交。
+            if (loopExecutor.isShutdown() || !running.compareAndSet(false, true)) {
+                return;
+            }
+            scheduleNextScan(3000L);
+            loopExecutor.scheduleWithFixedDelay(this::recoverPlans, 0, 1, TimeUnit.SECONDS);
+            loopExecutor.scheduleWithFixedDelay(this::scanTimedOutLogs, checkSec, checkSec, TimeUnit.SECONDS);
+        }
         log.info("定时任务调度引擎已启动: instanceId={}, preReadSeconds={}s, maxIdleSleepSeconds={}s, timeoutCheckSeconds={}s",
                 instanceId, properties.getPreReadSeconds(), properties.getMaxIdleSleepSeconds(), checkSec);
     }
@@ -149,12 +154,14 @@ public class JobSchedulerEngine {
      */
     @PreDestroy
     public void stop() {
-        running.set(false);
-        ScheduledFuture<?> pending = nextScanFuture.getAndSet(null);
-        if (pending != null) {
-            pending.cancel(false);
+        synchronized (scanLock) {
+            running.set(false);
+            ScheduledFuture<?> pending = nextScanFuture.getAndSet(null);
+            if (pending != null) {
+                pending.cancel(false);
+            }
+            loopExecutor.shutdown();
         }
-        loopExecutor.shutdown();
         try {
             if (!loopExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
                 loopExecutor.shutdownNow();
