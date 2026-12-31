@@ -172,6 +172,42 @@ class WorkflowRuntimeAndDetailViewTest {
 
         when(workflowFormService.filterAndValidateForStart("[]", graph, Map.of("reason", "年假")))
                 .thenReturn(Map.of("reason", "年假"));
+
+        // WF-15：首次创建时 expectedVersion 与当前生效版本不一致，抛出 409 版本冲突
+        BusinessException versionConflict = assertThrows(BusinessException.class, () -> runtimeService.startInstance(
+                user("u1", false),
+                new StartInstanceRequest(defId, "请假单", "BIZ-1", Map.of("reason", "年假"), null, null, 1)
+        ));
+        assertEquals(409, versionConflict.getCode());
+        assertEquals("workflow.instance.start_version_mismatch", versionConflict.getMessageCode());
+
+        // WF-15：已有 requestId 的幂等重试直接按原实例冻结版本返回，不受新版本发布影响
+        WfInstanceEntity existingV1 = new WfInstanceEntity();
+        existingV1.setId(UUID.randomUUID());
+        existingV1.setTenantId("t1");
+        existingV1.setDefinitionId(defId);
+        existingV1.setVersion(1);
+        existingV1.setStarterId("u1");
+        existingV1.setBizKey("BIZ-1");
+        existingV1.setTitle("请假单");
+        existingV1.setRequestId("req-v1-idem");
+        existingV1.setFormData("{\"reason\":\"年假\"}");
+        existingV1.setRequestDigest(
+                new WorkflowInstanceStartSupport(
+                        definitionMapper, versionMapper, instanceMapper,
+                        workflowEngine, workflowFormService, objectMapper, null, null
+                ).computeStartRequestDigest(defId, "BIZ-1", "请假单", Map.of("reason", "年假"))
+        );
+        when(instanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existingV1);
+        WfInstanceEntity idempotentHit = com.cudx.cloud.common.security.UserContextHolder.runWith(
+                user("u1", false),
+                () -> runtimeService.startInstance(
+                        user("u1", false),
+                        new StartInstanceRequest(defId, "请假单", "BIZ-1", Map.of("reason", "年假"), "req-v1-idem", null, 1)
+                )
+        );
+        assertEquals(existingV1.getId(), idempotentHit.getId());
+        assertEquals(1, idempotentHit.getVersion());
         WfInstanceEntity saved = new WfInstanceEntity();
         saved.setId(UUID.randomUUID());
         when(instanceMapper.selectById(any(UUID.class))).thenReturn(saved);

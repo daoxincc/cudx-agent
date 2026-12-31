@@ -11,6 +11,7 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.JsonSupport;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
+import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -466,15 +467,7 @@ final class WorkflowListenerEventSupport {
      * @return 解析后的 Map
      */
     Map<String, Object> readJsonMap(String json) {
-        if (json == null || json.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
-        } catch (Exception ex) {
-            log.warn("解析工作流监听器 JSON 对象映射失败: {}", ex.getMessage());
-            return new LinkedHashMap<>();
-        }
+        return ExactNumberMapDeserializer.readExactMap(objectMapper, json);
     }
 
     /**

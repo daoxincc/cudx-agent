@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { reactive, ref, watch } from 'vue'
+import { nextTick, onActivated, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, CircleClose, Finished, Refresh, View } from '@element-plus/icons-vue'
 import {
@@ -20,8 +21,20 @@ import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
 defineOptions({ name: 'WorkflowTasksView' })
 
+type WorkflowTasksTab = 'TODO' | 'DONE' | 'STARTED' | 'CC'
+
+const VALID_TABS = new Set<WorkflowTasksTab>(['TODO', 'DONE', 'STARTED', 'CC'])
+
+function resolveTabFromQuery(rawTab: unknown): WorkflowTasksTab | null {
+  const value = Array.isArray(rawTab) ? rawTab[0] : rawTab
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toUpperCase() as WorkflowTasksTab
+  return VALID_TABS.has(normalized) ? normalized : null
+}
+
 const { t } = useI18n()
-const activeTab = ref<'TODO' | 'DONE' | 'STARTED' | 'CC'>('TODO')
+const route = useRoute()
+const activeTab = ref<WorkflowTasksTab>(resolveTabFromQuery(route.query.tab) ?? 'TODO')
 const taskTableRef = ref<CudxTableInstance<WorkflowTask> | null>(null)
 const startedTableRef = ref<CudxTableInstance<WorkflowInstance> | null>(null)
 const ccTableRef = ref<CudxTableInstance<WorkflowCcRecord> | null>(null)
@@ -71,6 +84,29 @@ function reloadActive() {
     taskTableRef.value?.reload()
   }
 }
+
+async function syncTabFromRoute(reloadIfMatched: boolean) {
+  const target = resolveTabFromQuery(route.query.tab)
+  if (!target) return
+  if (activeTab.value !== target) {
+    activeTab.value = target
+  }
+  if (reloadIfMatched) {
+    await nextTick()
+    reloadActive()
+  }
+}
+
+watch(
+  () => route.query.tab,
+  () => {
+    void syncTabFromRoute(true)
+  }
+)
+
+onActivated(() => {
+  void syncTabFromRoute(true)
+})
 
 async function handleOpenCcDetail(row: WorkflowCcRecord) {
   if (!row.isRead) {

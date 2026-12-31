@@ -24,8 +24,14 @@ export default {
   confirmNewRequestButton: '确认新发起',
   uncertainRecordTitle: '检测到上一次发起结果尚未确认',
   uncertainRecordDesc: '上一次提交可能因网络超时或异常未收到确认结果。为避免重复申请，建议先前往「我发起的」核对，或直接恢复原请求号重试；如确定要发起一笔全新申请，请点击忽略。',
+  inFlightRecordTitle: '检测到您有一笔同流程申请正在提交中',
+  inFlightRecordDesc: '上一笔发起请求尚未返回结果。为避免重复申请，建议等待其完成或前往「我发起的」核对；如确认需要另发一笔新申请，请先点击忽略。',
   restoreAndRetry: '恢复上次内容重试',
   goCheckMyStarted: '前往「我发起的」核对',
   dismissUncertainRecord: '忽略，发起新申请',
-  uncertainRecordRestored: '已恢复上次提交内容与请求号，确认后可直接点击提交重试'
+  uncertainRecordRestored: '已恢复上次提交内容与请求号，确认后可直接点击提交重试',
+  versionConflictTitle: '流程已发布新版本',
+  versionConflictDesc: '您填写期间该流程已发布新版本，请刷新表单核对后再提交（将尽量保留您已填写的内容）。',
+  refreshLatestVersion: '刷新至最新版本表单',
+  versionRefreshedTip: '已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交'
 } as const

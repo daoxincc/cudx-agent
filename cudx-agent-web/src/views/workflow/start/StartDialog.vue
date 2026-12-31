@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -7,6 +8,7 @@ import {
   type FieldPermission,
   type WorkflowDefinition
 } from '@/api/workflow'
+import { useAuthStore } from '@/stores/auth'
 import { ApiError, showApiError } from '@/utils/http'
 import { isUserCancelError } from '@/utils/errorLog'
 import {
@@ -15,20 +17,18 @@ import {
   parseFormSchema,
   type FormSchemaV2
 } from '@/utils/workflowForm'
+import {
+  buildWorkflowStartScope,
+  dismissTrackedStartRecords,
+  getWorkflowStartSessionEpoch,
+  listTrackedStartRecords,
+  markStartUncertain,
+  registerInFlightStart,
+  removeTrackedStartRecord,
+  type TrackedStartRecord
+} from '@/utils/workflowStartTracker'
 import CudxDialog from '@/components/CudxDialog.vue'
 import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
-
-interface PendingUncertainRecord {
-  definitionId: string
-  requestId: string
-  snapshotKey: string
-  title: string
-  bizKey: string
-  formData: Record<string, unknown>
-  savedAt: number
-}
-
-const UNCERTAIN_STORAGE_PREFIX = 'cudx:wf:uncertain-start:'
 
 const emit = defineEmits<{
   (e: 'started'): void
@@ -36,19 +36,21 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = getActivePinia() ? useAuthStore() : null
 
 const visible = ref(false)
 const loading = ref(false)
 const loadError = ref('')
+const versionConflictNotice = ref('')
 const activeDef = ref<WorkflowDefinition | null>(null)
 const loadedDefinitionId = ref<string | null>(null)
+const loadedVersion = ref<number | null>(null)
 const formSchema = ref<FormSchemaV2>(createEmptyFormSchema())
 const fieldPermissions = ref<Record<string, FieldPermission>>({})
 const title = ref('')
 const bizKey = ref('')
-const pendingRequest = ref<{ requestId: string; snapshotKey: string } | null>(null)
+const pendingRequest = ref<{ requestId: string; snapshotKey: string; createdAt: number } | null>(null)
 const lastSubmitOutcomeUnknown = ref(false)
-const restorableRecord = ref<PendingUncertainRecord | null>(null)
 const formData = reactive<Record<string, any>>({})
 const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(null)
 
@@ -56,6 +58,8 @@ const formRendererRef = ref<InstanceType<typeof WorkflowFormRenderer> | null>(nu
 const activeMetaSeq = ref(0)
 /** 当前在途提交所属的世代号，避免上一轮提交状态阻塞或清空新打开的弹窗 */
 const submittingMetaSeq = ref<number | null>(null)
+
+const currentScopeKey = computed(() => buildWorkflowStartScope(authStore?.currentUser))
 
 const isCurrentSessionSubmitting = computed(
   () => submittingMetaSeq.value !== null && submittingMetaSeq.value === activeMetaSeq.value
@@ -71,76 +75,43 @@ const canSubmit = computed(
     !isCurrentSessionSubmitting.value
 )
 
+const trackedRecords = computed<TrackedStartRecord[]>(() => {
+  if (!activeDef.value || !currentScopeKey.value) return []
+  return listTrackedStartRecords(currentScopeKey.value, activeDef.value.id)
+})
+
+/** 除当前弹窗已显式绑定重试的 requestId 之外的在途或待核对记录（最新在前） */
+const externalTrackedRecords = computed<TrackedStartRecord[]>(() =>
+  trackedRecords.value.filter((rec) => rec.requestId !== pendingRequest.value?.requestId)
+)
+
+const primaryExternalRecord = computed<TrackedStartRecord | null>(() => externalTrackedRecords.value[0] || null)
+
+const hasInFlightExternalRecord = computed<boolean>(() =>
+  externalTrackedRecords.value.some((rec) => rec.status === 'IN_FLIGHT')
+)
+
+const latestUncertainExternalRecord = computed<TrackedStartRecord | null>(
+  () => externalTrackedRecords.value.find((rec) => rec.status === 'UNCERTAIN') || null
+)
+
+const VERSION_MISMATCH_CODE = 'workflow.instance.start_version_mismatch'
+
 watch(visible, (isOpen) => {
   if (!isOpen) {
     activeMetaSeq.value += 1
     loading.value = false
     loadedDefinitionId.value = null
+    loadedVersion.value = null
+    versionConflictNotice.value = ''
   }
 })
 
-function storageKeyForDefinition(definitionId: string): string {
-  return `${UNCERTAIN_STORAGE_PREFIX}${definitionId}`
-}
-
-function readUncertainRecord(definitionId: string): PendingUncertainRecord | null {
-  if (typeof window === 'undefined' || !window.sessionStorage) {
-    return null
-  }
-  try {
-    const raw = window.sessionStorage.getItem(storageKeyForDefinition(definitionId))
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<PendingUncertainRecord>
-    if (
-      parsed &&
-      parsed.definitionId === definitionId &&
-      typeof parsed.requestId === 'string' &&
-      parsed.requestId.length > 0 &&
-      typeof parsed.snapshotKey === 'string'
-    ) {
-      return {
-        definitionId: parsed.definitionId,
-        requestId: parsed.requestId,
-        snapshotKey: parsed.snapshotKey,
-        title: typeof parsed.title === 'string' ? parsed.title : '',
-        bizKey: typeof parsed.bizKey === 'string' ? parsed.bizKey : '',
-        formData: parsed.formData && typeof parsed.formData === 'object' ? parsed.formData : {},
-        savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now()
-      }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-function saveUncertainRecord(record: PendingUncertainRecord): void {
-  if (typeof window === 'undefined' || !window.sessionStorage) {
-    return
-  }
-  try {
-    window.sessionStorage.setItem(storageKeyForDefinition(record.definitionId), JSON.stringify(record))
-  } catch {
-    // 浏览器禁用存储或配额不足时静默降级，不影响当前内存态重试保护
-  }
-}
-
-function clearUncertainRecord(definitionId: string, expectedRequestId?: string): void {
-  if (typeof window === 'undefined' || !window.sessionStorage) {
-    return
-  }
-  try {
-    if (expectedRequestId) {
-      const existing = readUncertainRecord(definitionId)
-      if (!existing || existing.requestId !== expectedRequestId) {
-        return
-      }
-    }
-    window.sessionStorage.removeItem(storageKeyForDefinition(definitionId))
-  } catch {
-    // 忽略存储访问异常
-  }
-}
+// 登录用户或当前组织切换时，立即重置弹窗内的待重试上下文，防止跨账号复用
+watch(currentScopeKey, () => {
+  pendingRequest.value = null
+  lastSubmitOutcomeUnknown.value = false
+})
 
 function generateRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -177,7 +148,14 @@ function buildNormalizedSubmitSnapshot(
   })
 }
 
+function isVersionMismatchError(err: unknown): boolean {
+  return err instanceof ApiError && err.messageCode === VERSION_MISMATCH_CODE
+}
+
 function isOutcomeUncertainError(err: unknown): boolean {
+  if (isVersionMismatchError(err)) {
+    return false
+  }
   if (err instanceof ApiError) {
     if (err.code === 409 || err.status === 409) {
       return true
@@ -201,11 +179,13 @@ function clearFormData() {
   }
 }
 
-async function loadStartMeta(def: WorkflowDefinition) {
+async function loadStartMeta(def: WorkflowDefinition, preservedFormData?: Record<string, unknown>) {
   const currentSeq = activeMetaSeq.value + 1
   activeMetaSeq.value = currentSeq
   loadedDefinitionId.value = null
+  loadedVersion.value = null
   loadError.value = ''
+  versionConflictNotice.value = ''
   formSchema.value = createEmptyFormSchema()
   fieldPermissions.value = {}
   clearFormData()
@@ -217,8 +197,9 @@ async function loadStartMeta(def: WorkflowDefinition) {
     }
     formSchema.value = parseFormSchema(meta.formSchema)
     fieldPermissions.value = meta.fieldPermissions || {}
-    Object.assign(formData, buildInitialFormData(formSchema.value))
+    Object.assign(formData, buildInitialFormData(formSchema.value, preservedFormData))
     loadedDefinitionId.value = def.id
+    loadedVersion.value = meta.version
   } catch (err: unknown) {
     if (currentSeq !== activeMetaSeq.value || !visible.value || activeDef.value?.id !== def.id) {
       return
@@ -240,7 +221,7 @@ async function open(def: WorkflowDefinition) {
   bizKey.value = ''
   pendingRequest.value = null
   lastSubmitOutcomeUnknown.value = false
-  restorableRecord.value = readUncertainRecord(def.id)
+  versionConflictNotice.value = ''
   visible.value = true
   await loadStartMeta(def)
 }
@@ -250,8 +231,20 @@ async function handleRetryLoad() {
   await loadStartMeta(activeDef.value)
 }
 
+async function handleRefreshLatestVersion() {
+  if (!activeDef.value) return
+  const preserved = { ...formData }
+  pendingRequest.value = null
+  lastSubmitOutcomeUnknown.value = false
+  await loadStartMeta(activeDef.value, preserved)
+  if (!loadError.value && loadedVersion.value != null) {
+    // 已加载最新版本表单（v{version}）并保留已填字段，请核对后重新提交
+    ElMessage.info(t('workflow.start.versionRefreshedTip', { version: loadedVersion.value }))
+  }
+}
+
 function handleRestoreUncertainRecord() {
-  const record = restorableRecord.value
+  const record = latestUncertainExternalRecord.value
   if (!record || !activeDef.value || activeDef.value.id !== record.definitionId) return
   title.value = record.title
   bizKey.value = record.bizKey
@@ -259,19 +252,18 @@ function handleRestoreUncertainRecord() {
   Object.assign(formData, buildInitialFormData(formSchema.value, record.formData))
   pendingRequest.value = {
     requestId: record.requestId,
-    snapshotKey: record.snapshotKey
+    snapshotKey: record.snapshotKey,
+    createdAt: record.createdAt
   }
   lastSubmitOutcomeUnknown.value = true
-  restorableRecord.value = null
   // 已恢复上次提交内容与请求号，确认后可直接点击提交重试
   ElMessage.info(t('workflow.start.uncertainRecordRestored'))
 }
 
-function handleDismissUncertainRecord() {
-  if (activeDef.value) {
-    clearUncertainRecord(activeDef.value.id)
+function handleDismissTrackedRecords() {
+  if (activeDef.value && currentScopeKey.value) {
+    dismissTrackedStartRecords(currentScopeKey.value, activeDef.value.id)
   }
-  restorableRecord.value = null
 }
 
 function handleGoCheckStarted() {
@@ -283,15 +275,19 @@ async function handleSubmit() {
   if (!canSubmit.value || !activeDef.value) return
   const submitSeq = activeMetaSeq.value
   const submitDefId = activeDef.value.id
+  const submitScopeKey = currentScopeKey.value
+  const submitEpoch = getWorkflowStartSessionEpoch()
   const valid = await formRendererRef.value?.validate()
   if (valid === false) {
     // 请先修正表单中的校验错误
     ElMessage.warning(t('workflow.start.fixFormErrors'))
     return
   }
-  // 异步表单校验后再次核对当前弹窗与已加载定义归属，防止切换流程后误提交
+  // 异步表单校验后再次核对当前弹窗、用户作用域与已加载定义归属，防止切换后误提交
   if (
     submitSeq !== activeMetaSeq.value ||
+    submitScopeKey !== currentScopeKey.value ||
+    submitEpoch !== getWorkflowStartSessionEpoch() ||
     !canSubmit.value ||
     activeDef.value?.id !== submitDefId ||
     loadedDefinitionId.value !== submitDefId
@@ -308,13 +304,15 @@ async function handleSubmit() {
     formDataSnapshot
   )
   let requestId: string
+  let requestCreatedAt: number
   if (pendingRequest.value && pendingRequest.value.snapshotKey === currentSnapshotKey) {
     // 与上次提交的规范化快照完全一致（含仅增减首尾空格），复用原 requestId 实现安全幂等重试
     requestId = pendingRequest.value.requestId
+    requestCreatedAt = pendingRequest.value.createdAt
   } else {
-    const hasUncertainHistory =
-      (pendingRequest.value && lastSubmitOutcomeUnknown.value) || Boolean(restorableRecord.value)
-    if (hasUncertainHistory) {
+    const hasPendingHistory =
+      (pendingRequest.value && lastSubmitOutcomeUnknown.value) || Boolean(primaryExternalRecord.value)
+    if (hasPendingHistory) {
       try {
         await ElMessageBox.confirm(
           // 上一次提交结果尚未确认，您已修改提交内容。继续提交将使用新的请求号，可能导致重复申请。请先在「我发起的」核对原申请状态，确认仍要继续提交吗？
@@ -335,22 +333,34 @@ async function handleSubmit() {
         }
         return
       }
-      // 确认弹窗返回后再次核对世代号与流程定义，防止中途切换弹窗
+      // 确认弹窗返回后再次核对世代号、用户作用域与流程定义，防止中途切换
       if (
         submitSeq !== activeMetaSeq.value ||
+        submitScopeKey !== currentScopeKey.value ||
+        submitEpoch !== getWorkflowStartSessionEpoch() ||
         !canSubmit.value ||
         activeDef.value?.id !== submitDefId ||
         loadedDefinitionId.value !== submitDefId
       ) {
         return
       }
-      clearUncertainRecord(submitDefId)
-      restorableRecord.value = null
     }
     requestId = generateRequestId()
-    pendingRequest.value = { requestId, snapshotKey: currentSnapshotKey }
+    requestCreatedAt = Date.now()
+    pendingRequest.value = { requestId, snapshotKey: currentSnapshotKey, createdAt: requestCreatedAt }
     lastSubmitOutcomeUnknown.value = false
   }
+
+  const submitExpectedVersion = loadedVersion.value ?? undefined
+  const recordPayload = {
+    definitionId: submitDefId,
+    requestId,
+    snapshotKey: currentSnapshotKey,
+    title: normalizedTitle,
+    bizKey: normalizedBizKey,
+    formData: formDataSnapshot
+  }
+  registerInFlightStart(submitScopeKey, submitEpoch, recordPayload, requestCreatedAt)
   submittingMetaSeq.value = submitSeq
   try {
     const instance = await workflowApi.startInstance({
@@ -358,35 +368,49 @@ async function handleSubmit() {
       title: normalizedTitle || undefined,
       bizKey: normalizedBizKey || undefined,
       requestId,
+      expectedVersion: submitExpectedVersion,
       formData: formDataSnapshot
     })
-    clearUncertainRecord(submitDefId, requestId)
+    removeTrackedStartRecord(submitScopeKey, submitEpoch, submitDefId, requestId)
+    const isSameAuthSession =
+      submitScopeKey === currentScopeKey.value && submitEpoch === getWorkflowStartSessionEpoch()
+    if (!isSameAuthSession) {
+      return
+    }
     // 流程「{title}」已发起（当前状态：{status}）
     ElMessage.success(t('workflow.start.startedSuccess', { title: instance.title, status: instance.status }))
     if (submitSeq === activeMetaSeq.value && visible.value && activeDef.value?.id === submitDefId) {
       pendingRequest.value = null
       lastSubmitOutcomeUnknown.value = false
-      restorableRecord.value = null
       visible.value = false
+      emit('started')
     }
-    emit('started')
   } catch (err: unknown) {
     const uncertain = isOutcomeUncertainError(err)
     if (uncertain) {
-      saveUncertainRecord({
-        definitionId: submitDefId,
-        requestId,
-        snapshotKey: currentSnapshotKey,
-        title: normalizedTitle,
-        bizKey: normalizedBizKey,
-        formData: formDataSnapshot,
-        savedAt: Date.now()
-      })
+      markStartUncertain(submitScopeKey, submitEpoch, recordPayload, requestCreatedAt)
     } else {
-      clearUncertainRecord(submitDefId, requestId)
+      removeTrackedStartRecord(submitScopeKey, submitEpoch, submitDefId, requestId)
     }
-    if (submitSeq === activeMetaSeq.value && visible.value && activeDef.value?.id === submitDefId) {
-      lastSubmitOutcomeUnknown.value = uncertain
+    const isSameAuthSession =
+      submitScopeKey === currentScopeKey.value && submitEpoch === getWorkflowStartSessionEpoch()
+    if (!isSameAuthSession) {
+      return
+    }
+    if (
+      submitSeq === activeMetaSeq.value &&
+      visible.value &&
+      activeDef.value?.id === submitDefId &&
+      pendingRequest.value?.requestId === requestId
+    ) {
+      if (isVersionMismatchError(err)) {
+        pendingRequest.value = null
+        lastSubmitOutcomeUnknown.value = false
+        // 您填写期间该流程已发布新版本，请刷新表单核对后再提交（将尽量保留您已填写的内容）。
+        versionConflictNotice.value = (err as ApiError).message || t('workflow.start.versionConflictDesc')
+      } else {
+        lastSubmitOutcomeUnknown.value = uncertain
+      }
     }
     // 发起流程失败
     showApiError(err, t('workflow.start.startFailed'))
@@ -403,17 +427,49 @@ defineExpose({ open })
 <template>
   <CudxDialog v-model="visible" :title="dialogTitle" width="760px">
     <div v-loading="loading">
-      <div v-if="restorableRecord && !loadError" class="uncertain-record-banner">
-        <!-- 检测到上一次发起结果尚未确认 -->
+      <div v-if="versionConflictNotice && !loadError" class="uncertain-record-banner">
+        <!-- 流程已发布新版本 -->
         <el-alert
-          :title="t('workflow.start.uncertainRecordTitle')"
-          :description="t('workflow.start.uncertainRecordDesc')"
+          :title="t('workflow.start.versionConflictTitle')"
+          :description="versionConflictNotice"
           type="warning"
           :closable="false"
           show-icon
         />
         <div class="uncertain-record-actions">
-          <el-button type="warning" plain size="small" :disabled="loading" @click="handleRestoreUncertainRecord">
+          <el-button type="primary" plain size="small" :loading="loading" @click="handleRefreshLatestVersion">
+            <!-- 刷新至最新版本表单 -->
+            {{ t('workflow.start.refreshLatestVersion') }}
+          </el-button>
+        </div>
+      </div>
+
+      <div v-if="primaryExternalRecord && !loadError" class="uncertain-record-banner">
+        <!-- 检测到您有一笔同流程申请正在提交中 / 检测到上一次发起结果尚未确认 -->
+        <el-alert
+          :title="
+            hasInFlightExternalRecord
+              ? t('workflow.start.inFlightRecordTitle')
+              : t('workflow.start.uncertainRecordTitle')
+          "
+          :description="
+            hasInFlightExternalRecord
+              ? t('workflow.start.inFlightRecordDesc')
+              : t('workflow.start.uncertainRecordDesc')
+          "
+          type="warning"
+          :closable="false"
+          show-icon
+        />
+        <div class="uncertain-record-actions">
+          <el-button
+            v-if="latestUncertainExternalRecord"
+            type="warning"
+            plain
+            size="small"
+            :disabled="loading"
+            @click="handleRestoreUncertainRecord"
+          >
             <!-- 恢复上次内容重试 -->
             {{ t('workflow.start.restoreAndRetry') }}
           </el-button>
@@ -421,7 +477,7 @@ defineExpose({ open })
             <!-- 前往「我发起的」核对 -->
             {{ t('workflow.start.goCheckMyStarted') }}
           </el-button>
-          <el-button size="small" text @click="handleDismissUncertainRecord">
+          <el-button size="small" text @click="handleDismissTrackedRecords">
             <!-- 忽略，发起新申请 -->
             {{ t('workflow.start.dismissUncertainRecord') }}
           </el-button>

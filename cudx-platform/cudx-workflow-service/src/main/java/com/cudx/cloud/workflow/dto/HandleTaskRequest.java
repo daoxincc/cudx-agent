@@ -1,6 +1,8 @@
 package com.cudx.cloud.workflow.dto;
 
 import com.cudx.cloud.api.workflow.enums.TaskHandleAction;
+import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.Map;
 
@@ -14,5 +16,6 @@ import java.util.Map;
 public record HandleTaskRequest(
         TaskHandleAction action,
         String comment,
+        @JsonDeserialize(using = ExactNumberMapDeserializer.class)
         Map<String, Object> formData
 ) {}

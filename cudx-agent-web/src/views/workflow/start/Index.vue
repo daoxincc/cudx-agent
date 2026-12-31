@@ -33,6 +33,10 @@ function handleStarted() {
   router.push('/workflow/tasks')
 }
 
+function handleCheckStarted() {
+  router.push({ path: '/workflow/tasks', query: { tab: 'STARTED' } })
+}
+
 onMounted(loadPublished)
 </script>
 
@@ -71,7 +75,7 @@ onMounted(loadPublished)
     <!-- 暂无已发布的工作流，请先在「流程设计」中发布流程 -->
     <el-empty v-if="!loading && definitions.length === 0" :description="t('workflow.start.emptyPublished')" />
 
-    <StartDialog ref="startDialogRef" @started="handleStarted" @check-started="handleStarted" />
+    <StartDialog ref="startDialogRef" @started="handleStarted" @check-started="handleCheckStarted" />
   </CudxPage>
 </template>
 

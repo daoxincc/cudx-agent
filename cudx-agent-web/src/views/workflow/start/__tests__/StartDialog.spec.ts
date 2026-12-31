@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { ElMessageBox } from 'element-plus'
 import { i18n } from '@/locales'
+import { useAuthStore } from '@/stores/auth'
+import { clearAllWorkflowStartRecords } from '@/utils/workflowStartTracker'
 import StartDialog from '../StartDialog.vue'
 import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
 import { ApiError } from '@/utils/http'
@@ -61,10 +64,30 @@ function createDeferred<T>() {
   return { promise, resolve, reject }
 }
 
-function mountDialog() {
+function makeUserProfile(id: string, activeOrgId = 'org-1') {
+  return {
+    id,
+    username: id,
+    nickname: id,
+    email: `${id}@example.com`,
+    status: 'ACTIVE',
+    tenantId: 'tenant-1',
+    isAdmin: false,
+    activeOrgId,
+    activeOrgName: '研发部',
+    availableOrgs: [],
+    dataScope: 'SELF',
+    roles: ['USER'],
+    permissions: ['wf:instance:start'],
+    menus: []
+  } as any
+}
+
+function mountDialog(pinia = createPinia()) {
+  setActivePinia(pinia)
   return mount(StartDialog, {
     global: {
-      plugins: [i18n],
+      plugins: [pinia, i18n],
       directives: { loading: () => {} },
       stubs: {
         CudxDialog: {
@@ -98,10 +121,16 @@ function mountDialog() {
   })
 }
 
-describe('StartDialog (WF-06, WF-08 & WF-11)', () => {
+describe('StartDialog (WF-06, WF-08, WF-11, WF-12 & WF-13)', () => {
+  let pinia = createPinia()
+
   beforeEach(() => {
     i18n.global.locale.value = 'zh-CN'
+    pinia = createPinia()
+    setActivePinia(pinia)
     window.sessionStorage.clear()
+    clearAllWorkflowStartRecords()
+    useAuthStore(pinia).setUserSession(makeUserProfile('user-a', 'org-1'))
     vi.clearAllMocks()
     vi.mocked(workflowApi.getStartMeta).mockResolvedValue({
       definitionId: 'def-1',
@@ -136,7 +165,7 @@ describe('StartDialog (WF-06, WF-08 & WF-11)', () => {
         updatedAt: '2026-12-31T08:00:00Z'
       })
 
-    const wrapper = mountDialog()
+    const wrapper = mountDialog(pinia)
     const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
     await vm.open(SAMPLE_DEF)
     await flushPromises()
@@ -192,7 +221,7 @@ describe('StartDialog (WF-06, WF-08 & WF-11)', () => {
       defId === 'def-1' ? metaA.promise : metaB.promise
     )
 
-    const wrapper = mountDialog()
+    const wrapper = mountDialog(pinia)
     const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
 
     // 1. A 先返回：打开 A 未完成即切 B，此时让 A 返回成功，B 的提交按钮必须仍为禁用
@@ -273,7 +302,7 @@ describe('StartDialog (WF-06, WF-08 & WF-11)', () => {
         updatedAt: '2026-12-31T08:00:00Z'
       })
 
-    const wrapper = mountDialog()
+    const wrapper = mountDialog(pinia)
     const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
     await vm.open(SAMPLE_DEF)
     await flushPromises()
@@ -308,6 +337,235 @@ describe('StartDialog (WF-06, WF-08 & WF-11)', () => {
     await vm.open(SAMPLE_DEF)
     await flushPromises()
     expect(wrapper.findAll('button').find((b) => b.text().includes('恢复上次内容重试'))).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('tracks in-flight submission across reopen and keeps newer requestId when earlier timeout arrives late (WF-11)', async () => {
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
+    const req1 = createDeferred<any>()
+    const req2 = createDeferred<any>()
+    vi.mocked(workflowApi.startInstance)
+      .mockReturnValueOnce(req1.promise)
+      .mockReturnValueOnce(req2.promise)
+
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    // 1. 发起第一次请求（尚未返回即关闭并重开）
+    await wrapper.findAll('input')[0].setValue('第一笔申请')
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    const firstReqId = vi.mocked(workflowApi.startInstance).mock.calls[0][0].requestId
+
+    await wrapper.findAll('button').find((b) => b.text().includes('取消'))!.trigger('click')
+    await flushPromises()
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    // 重开后立即可见在途申请提示，不会无提示换号
+    expect(wrapper.find('.uncertain-record-banner').exists()).toBe(true)
+
+    // 在第一次仍在途期间，用户确认发起第二笔申请
+    confirmSpy.mockResolvedValueOnce('confirm' as any)
+    await wrapper.findAll('input')[0].setValue('第二笔申请')
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    const secondReqId = vi.mocked(workflowApi.startInstance).mock.calls[1][0].requestId
+    expect(secondReqId).not.toBe(firstReqId)
+
+    // 2. 第二次先超时，随后第一次迟到超时：较新的第二次请求号不得被覆盖丢失
+    req2.reject(new ApiError('timeout-2', 504, 504, 'TIMEOUT'))
+    await flushPromises()
+    req1.reject(new ApiError('timeout-1', 504, 504, 'TIMEOUT'))
+    await flushPromises()
+
+    // 关闭重开后点击恢复，恢复的必须是较新的第二笔申请
+    await wrapper.findAll('button').find((b) => b.text().includes('取消'))!.trigger('click')
+    await flushPromises()
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    const restoreBtn = wrapper.findAll('button').find((b) => b.text().includes('恢复上次内容重试'))
+    expect(restoreBtn).toBeDefined()
+    await restoreBtn!.trigger('click')
+    await flushPromises()
+    expect((wrapper.findAll('input')[0].element as HTMLInputElement).value).toBe('第二笔申请')
+
+    wrapper.unmount()
+  })
+
+  it('does not emit started navigation when stale submission A succeeds after switching to B (WF-12)', async () => {
+    const reqA = createDeferred<any>()
+    vi.mocked(workflowApi.getStartMeta).mockImplementation((defId: string) =>
+      Promise.resolve({
+        definitionId: defId,
+        flowCode: defId === 'def-1' ? 'expense' : 'leave',
+        flowName: defId === 'def-1' ? '费用报销' : '请假审批',
+        version: 1,
+        formSchema: '[]',
+        fieldPermissions: {}
+      })
+    )
+    vi.mocked(workflowApi.startInstance).mockReturnValueOnce(reqA.promise)
+
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    // 取消 A 并打开 B，输入 B 的标题
+    await wrapper.findAll('button').find((b) => b.text().includes('取消'))!.trigger('click')
+    await flushPromises()
+    await vm.open(SAMPLE_DEF_B)
+    await flushPromises()
+    await wrapper.findAll('input')[0].setValue('请假 3 天')
+
+    // 让 A 成功返回：不得发出 started 导航事件，B 弹窗与输入保持不变
+    reqA.resolve({
+      id: 'inst-A',
+      definitionId: 'def-1',
+      version: 1,
+      flowCode: 'expense',
+      flowName: '费用报销',
+      title: '费用报销',
+      bizKey: '',
+      starterId: 'user-a',
+      starterName: 'user-a',
+      status: 'RUNNING',
+      currentNodeIds: '[]',
+      formData: '{}',
+      startedAt: '2026-12-31T08:00:00Z',
+      updatedAt: '2026-12-31T08:00:00Z'
+    })
+    await flushPromises()
+
+    expect(wrapper.emitted('started')).toBeUndefined()
+    expect(wrapper.find('.cudx-dialog').exists()).toBe(true)
+    expect((wrapper.findAll('input')[0].element as HTMLInputElement).value).toBe('请假 3 天')
+
+    wrapper.unmount()
+  })
+
+  it('isolates tracked start records by user/org scope and clears on logout without late writeback (WF-13)', async () => {
+    const reqA = createDeferred<any>()
+    vi.mocked(workflowApi.startInstance).mockReturnValueOnce(reqA.promise)
+
+    const authStore = useAuthStore(pinia)
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+
+    // 账号 A 提交后未返回即退出登录
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+    await wrapper.findAll('input')[0].setValue('账号A敏感申请')
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    authStore.clearSession()
+    // 账号 A 的迟到超时在退出后才返回，严禁重新写入存储
+    reqA.reject(new ApiError('late timeout', 504, 504, 'TIMEOUT'))
+    await flushPromises()
+
+    // 切换为账号 B 并打开同一流程定义，绝不显示账号 A 的恢复提示或内容
+    authStore.setUserSession(makeUserProfile('user-b', 'org-1'))
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    expect(wrapper.find('.uncertain-record-banner').exists()).toBe(false)
+    expect((wrapper.findAll('input')[0].element as HTMLInputElement).value).toBe('')
+
+    wrapper.unmount()
+  })
+
+  it('sends expectedVersion and allows refreshing to latest version while preserving entered fields on 409 mismatch (WF-15)', async () => {
+    vi.mocked(workflowApi.getStartMeta)
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 1,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [{ field: 'reason', label: '事由', widget: 'INPUT' }]
+        }),
+        fieldPermissions: {}
+      })
+      .mockResolvedValueOnce({
+        definitionId: 'def-1',
+        flowCode: 'expense',
+        flowName: '费用报销',
+        version: 2,
+        formSchema: JSON.stringify({
+          version: 2,
+          items: [
+            { field: 'reason', label: '事由', widget: 'INPUT' },
+            { field: 'remark', label: '备注', widget: 'INPUT' }
+          ]
+        }),
+        fieldPermissions: {}
+      })
+
+    vi.mocked(workflowApi.startInstance)
+      .mockRejectedValueOnce(
+        new ApiError(
+          '当前流程已发布新版本（v2），您正在填写的表单基于旧版本（v1），请刷新表单确认后再提交',
+          409,
+          409,
+          'BUSINESS',
+          undefined,
+          undefined,
+          'workflow.instance.start_version_mismatch'
+        )
+      )
+      .mockResolvedValueOnce({
+        id: 'inst-v2',
+        definitionId: 'def-1',
+        version: 2,
+        flowCode: 'expense',
+        flowName: '费用报销',
+        title: '报销单-v2',
+        bizKey: 'BIZ-V2',
+        starterId: 'user-a',
+        starterName: 'user-a',
+        status: 'RUNNING',
+        currentNodeIds: '[]',
+        formData: '{}',
+        startedAt: '2026-12-31T08:00:00Z',
+        updatedAt: '2026-12-31T08:00:00Z'
+      })
+
+    const wrapper = mountDialog(pinia)
+    const vm = wrapper.vm as unknown as { open: (def: WorkflowDefinition) => Promise<void> }
+    await vm.open(SAMPLE_DEF)
+    await flushPromises()
+
+    await wrapper.findAll('input')[0].setValue('报销单-v2')
+    await wrapper.findAll('input')[1].setValue('BIZ-V2')
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+
+    // 1. 首次提交携带 expectedVersion=1，收到版本冲突 409 后展示刷新提示条，且不残留待核对重试记录
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[0][0].expectedVersion).toBe(1)
+    const refreshBtn = wrapper.findAll('button').find((b) => b.text().includes('刷新至最新版本表单'))
+    expect(refreshBtn).toBeDefined()
+    expect(wrapper.findAll('button').find((b) => b.text().includes('恢复上次内容重试'))).toBeUndefined()
+
+    // 2. 点击刷新至最新版本后，保留已填标题/单号并以 expectedVersion=2 重新提交成功
+    await refreshBtn!.trigger('click')
+    await flushPromises()
+    expect((wrapper.findAll('input')[0].element as HTMLInputElement).value).toBe('报销单-v2')
+    expect((wrapper.findAll('input')[1].element as HTMLInputElement).value).toBe('BIZ-V2')
+
+    await wrapper.findAll('button').find((b) => b.text().includes('提交发起'))!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(workflowApi.startInstance).mock.calls[1][0].expectedVersion).toBe(2)
+    expect(wrapper.emitted('started')?.length).toBe(1)
 
     wrapper.unmount()
   })

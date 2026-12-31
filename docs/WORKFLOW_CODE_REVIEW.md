@@ -1,5 +1,74 @@
 # Workflow 逻辑与代码审查
 
+## 第三轮复核（d4a71196）
+
+对比 `92a5a2f0..d4a71196`。**WF-08、WF-09 已通过原场景回归，WF-10、WF-11 仍有边界问题。** 历史详情已按查看者身份区分字段范围。建议先修 WF-11 的无提示换号和 WF-13 的恢复记录隔离，再处理精度与导航问题。以下行号对应本轮提交，后文保留前两轮审查记录。
+
+### 原问题复核
+
+| 编号 | 结论 | 证据 |
+| --- | --- | --- |
+| WF-08 | 原问题已修复 | [发起弹窗](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L204)对元数据成功、失败和加载结束均检查当前请求，提交前后核对定义。已有切换测试通过。 |
+| WF-09 | 原问题已修复 | [任务抽屉](../cudx-agent-web/src/views/workflow/tasks/InstanceDetailDrawer.vue#L355)按请求序号管理提交状态，只关闭匹配的任务。A 审批完成时 B 保持打开的测试通过。 |
+| WF-10 | 部分修复 | [服务端比较](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L377)已使用十进制数，原字符串反例被拒绝。JSON 数字进入服务前和表单读回时仍可能舍入。 |
+| WF-11 | 部分修复 | [恢复操作](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L253)可复用原请求号。先超时再关闭、重开、恢复并重试的测试通过。先重开、后超时时仍可无提示生成新请求号。 |
+| 历史字段范围 | 已按本次提交的规则调整 | [权限计算](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowDetailViewSupport.java#L130)保留管理员、全局范围及抄送人的已完成节点并集。普通参与者按本人节点计算，纯部门查看者按开始节点只读。对应角色测试通过。 |
+
+### WF-10 · P2　十进制精度在 JSON 解析时丢失
+
+使用当前编译出的 `StartInstanceRequest`、`WorkflowFormService` 及项目测试同款默认 `ObjectMapper`，将数字字段上限设为 100。以下均为实际调用结果。
+
+| 场景 | 结果 |
+| --- | --- |
+| 字符串 `"100.000000000000001"` | 服务拒绝，符合预期 |
+| JSON 数字 `100.000000000000001` | [请求 DTO](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/dto/StartInstanceRequest.java#L20)中的值已是 `100.0`，服务接受 |
+| 合法字符串 `"99.999999999999999"` | 服务返回精确值，序列化后仍精确，按[详情读取方式](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowRuntimeServiceImpl.java#L503)读回得到 `100.0` |
+
+[审批读取](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/task/WorkflowTaskRejectAndAuditHelper.java#L504)也使用无类型的对象映射。建议统一工作流数字字段的传输及读取方式，在第一次解析时保留十进制精度。测试需经过请求反序列化、保存、详情读回和再次审批。以上未启动完整 HTTP 服务，部署环境若有额外的映射器配置，需以接口测试复核。
+
+### WF-11 · P1　先关闭重开、后收到超时，重试保护失效
+
+两项临时组件测试均复现。使用相同流程、相同表单，模拟接口延迟返回。
+
+1. 第一次提交尚未完成就关闭并重开。此时第一次请求才超时。再次提交没有出现核对提示，两个请求号不同。若首次实际成功，存在重复发起风险，未验证重复落库。
+2. 第一次请求仍在等待，重开后第二次提交先超时，恢复记录指向第二次。随后第一次也超时，记录被改回第一次，第二次请求号丢失。
+
+[打开弹窗](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L237)只读取一次恢复记录。[异常处理](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L373)在校验当前会话前就覆盖存储，旧请求结果也不会同步到已打开的新弹窗。
+
+**建议**　在发送前登记在途请求，按申请人、定义和请求号分别跟踪结果。重开时明确提示仍在提交或结果未知，迟到回调只更新对应请求。回归覆盖两次提交按相反顺序返回，确认不会静默换号或丢失较新的记录。
+
+### WF-12 · P2　旧申请成功后仍触发新页面导航
+
+**组件测试复现事件，父页面行为经代码核对。** 提交 A 后取消，打开 B，再让 A 成功返回。B 弹窗本身仍可见，但组件发出了 `started` 事件。[成功回调](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L363)只对关闭弹窗做了会话校验，[父页面](../cudx-agent-web/src/views/workflow/start/Index.vue#L32)收到事件就跳到任务中心，打断 B 的填写。
+
+**建议**　把导航事件与弹窗关闭放入同一会话判断。旧申请仍可显示成功通知和清理自身记录。父子组件联测应断言路由和 B 的输入均保持不变。
+
+### WF-13 · P1　待核对申请未按登录用户隔离
+
+**静态审查，未做真实账号切换。** [存储键](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L82)仅含流程定义 ID，内容包括标题、业务单号、表单值和请求号。[退出登录](../cudx-agent-web/src/stores/auth.ts#L54)清理令牌与页签，未见工作流记录清理。同一标签页更换账号且可发起同一定义时，存在恢复上一位用户申请内容的风险。记录中的 `savedAt` 也未用于过期判断。
+
+**建议**　参考[页签作用域](../cudx-agent-web/src/stores/tabs.ts#L55)，按租户、用户和组织隔离，退出时清理并阻止退出前的迟到回调重新写入。只保存恢复所需字段并设置有效期。用两个测试账号验证切换后不显示前一账号的恢复提示或内容。
+
+### WF-14 · P2　前往“我发起的”未选中对应页签
+
+[核对按钮](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L277)发出 `check-started`，[父页](../cudx-agent-web/src/views/workflow/start/Index.vue#L74)与普通成功事件共用跳转，只打开 `/workflow/tasks`。[任务页](../cudx-agent-web/src/views/workflow/tasks/Index.vue#L24)首次进入默认选中 `TODO`，未读取目标页签。用户可能因待办中没有刚提交的申请而误判结果。
+
+**建议**　核对入口显式指定 `STARTED`，任务页首次进入和缓存恢复时均切换并刷新“我发起的”。分别验证首次打开和已缓存其他页签两种情况。
+
+### WF-15 · 待确认　填写期间发布新版本，提交可能改用另一版表单
+
+[发起元数据](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowInstanceStartSupport.java#L133)返回生效版本，但[提交参数](../cudx-agent-web/src/views/workflow/start/StartDialog.vue#L356)未携带用户看到的版本。[服务端发起](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowInstanceStartSupport.java#L191)重新选择生效版本，再按该版本过滤表单。若填写期间切版，旧版有值的字段可能被新版忽略，或新版必填项在旧页面无法填写。
+
+**建议**　明确是否允许版本变化后直接发起。若要求用户确认新版本，首次创建时校验预期版本，保留已填写内容并提示刷新。已有请求号的幂等重试仍按原实例版本处理。该项仅做代码核对，未模拟在线发布。
+
+### 本轮验证记录
+
+- 后端运行 `mvn -B test -pl cudx-platform/cudx-workflow-service -am "-Dtest=com.cudx.cloud.workflow.**.*Test" "-Dsurefire.failIfNoSpecifiedTests=false"`。163 项中 154 项通过，9 项 PostgreSQL 集成测试因 Docker 不可用跳过。
+- 前端运行 `pnpm --dir cudx-agent-web run test:unit workflow`，4 个文件共 10 项通过。`pnpm --dir cudx-agent-web run build` 成功。
+- 另外基于现有组件夹具运行 3 个临时测试，WF-11 两项与 WF-12 一项保护断言失败，已清理临时文件。WF-10 用 JShell 调用本次编译产物复核。未执行浏览器端到端测试。本轮仅修改此报告。
+
+---
+
 ## 第二轮复核（92a5a2f0）
 
 对比 `37ac219e..92a5a2f0`。原报告 7 个具体场景均有针对性修复，已有相关测试通过。本轮另复现 3 个缺陷，发现 1 项重试风险。下方初审记录保留历史行号，当前状态以本节为准。

@@ -260,6 +260,42 @@ class WorkflowFormServiceTest {
         assertEquals("amount", mergeRes.changes().getFirst().field());
         assertEquals(0, new BigDecimal("50.000000000000001").compareTo((BigDecimal) mergeRes.mergedFormData().get("amount")));
         assertEquals(0, new BigDecimal("100").compareTo((BigDecimal) mergeRes.mergedFormData().get("readonlyAmt")));
+
+        // WF-10 全链路验证：默认 ObjectMapper 反序列化 JSON 数字 -> 发起校验 -> 序列化落库 -> 详情读回 -> 再次审批
+        ObjectMapper defaultMapper = new ObjectMapper();
+        String overMaxReqJson = """
+                {"definitionId":"00000000-0000-0000-0000-000000000001","formData":{"amount":100.000000000000001}}
+                """;
+        com.cudx.cloud.workflow.dto.StartInstanceRequest overMaxReq =
+                defaultMapper.readValue(overMaxReqJson, com.cudx.cloud.workflow.dto.StartInstanceRequest.class);
+        assertInstanceOf(BigDecimal.class, overMaxReq.formData().get("amount"));
+        BusinessException jsonOverMax = assertThrows(BusinessException.class,
+                () -> service.filterAndValidateForStart(schema, graph, overMaxReq.formData()));
+        assertEquals("workflow.form.field_max_value", jsonOverMax.getMessageCode());
+
+        String validReqJson = """
+                {"definitionId":"00000000-0000-0000-0000-000000000001","formData":{"amount":99.999999999999999}}
+                """;
+        com.cudx.cloud.workflow.dto.StartInstanceRequest validReq =
+                defaultMapper.readValue(validReqJson, com.cudx.cloud.workflow.dto.StartInstanceRequest.class);
+        Map<String, Object> saved = service.filterAndValidateForStart(schema, graph, validReq.formData());
+        String persistedJson = defaultMapper.writeValueAsString(saved);
+        Map<String, Object> reloaded = ExactNumberMapDeserializer.readExactMap(defaultMapper, persistedJson);
+        assertInstanceOf(BigDecimal.class, reloaded.get("amount"));
+        assertEquals(0, new BigDecimal("99.999999999999999").compareTo((BigDecimal) reloaded.get("amount")));
+
+        String handleReqJson = """
+                {"action":"APPROVE","comment":"微调","formData":{"amount":99.999999999999998}}
+                """;
+        com.cudx.cloud.workflow.dto.HandleTaskRequest handleReq =
+                defaultMapper.readValue(handleReqJson, com.cudx.cloud.workflow.dto.HandleTaskRequest.class);
+        WorkflowFormService.FormMergeResult afterReloadMerge = service.mergeAndValidateForApproval(
+                new WorkflowFormService.ApprovalFormMergeCommand(
+                        schema, graph, "approve_1", reloaded, handleReq.formData(), true
+                )
+        );
+        assertEquals(1, afterReloadMerge.changes().size());
+        assertEquals(0, new BigDecimal("99.999999999999998").compareTo((BigDecimal) afterReloadMerge.mergedFormData().get("amount")));
     }
 
     private WorkflowGraph sampleGraph() {

@@ -24,8 +24,14 @@ export default {
   confirmNewRequestButton: 'Submit as New',
   uncertainRecordTitle: 'Previous submission outcome is unconfirmed',
   uncertainRecordDesc: 'Your last submission may have timed out before a response was received. To avoid duplicates, check "Initiated by Me" first or restore the previous request ID to retry. Dismiss this notice if you intend to start a brand-new workflow.',
+  inFlightRecordTitle: 'A submission for this workflow is still in progress',
+  inFlightRecordDesc: 'Your previous request has not finished yet. To avoid duplicates, wait for it to complete or check "Initiated by Me" first. Dismiss this notice if you intend to start a separate workflow.',
   restoreAndRetry: 'Restore & Retry Previous',
   goCheckMyStarted: 'Check "Initiated by Me"',
   dismissUncertainRecord: 'Dismiss & Start New',
-  uncertainRecordRestored: 'Previous form data and request ID restored. Click submit to retry safely.'
+  uncertainRecordRestored: 'Previous form data and request ID restored. Click submit to retry safely.',
+  versionConflictTitle: 'New workflow version published',
+  versionConflictDesc: 'A newer version of this workflow was published while you were editing. Refresh the form to review before submitting (your entered values will be preserved where applicable).',
+  refreshLatestVersion: 'Refresh to Latest Version',
+  versionRefreshedTip: 'Loaded latest form version (v{version}) with your entered values preserved. Please review and resubmit.'
 } as const

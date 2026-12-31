@@ -30,6 +30,7 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
@@ -496,15 +497,7 @@ public class WorkflowRuntimeServiceImpl implements WorkflowRuntimeService {
      * @return 有序键值映射
      */
     private Map<String, Object> readJsonMap(String json) {
-        if (json == null || json.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {});
-        } catch (Exception ex) {
-            log.warn("解析工作流 JSON 映射失败，原因：{}", ex.getMessage());
-            return new LinkedHashMap<>();
-        }
+        return ExactNumberMapDeserializer.readExactMap(objectMapper, json);
     }
 
     /**

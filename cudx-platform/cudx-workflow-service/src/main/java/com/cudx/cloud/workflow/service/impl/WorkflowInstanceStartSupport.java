@@ -192,6 +192,14 @@ final class WorkflowInstanceStartSupport {
         ResolvedStartVersion resolved = resolveEffectiveStartVersion(tenantId, def, defaultVersion);
         WorkflowActiveBundleSnapshot activeBundle = resolved.activeBundle();
         WfDefinitionVersionEntity version = resolved.version();
+        if (req.expectedVersion() != null && !req.expectedVersion().equals(version.getVersion())) {
+            // 当前流程已发布新版本（v{1}），您正在填写的表单基于旧版本（v{0}），请刷新表单确认后再提交
+            throw BusinessException.of(
+                    WorkflowErrorCode.INSTANCE_START_VERSION_MISMATCH,
+                    req.expectedVersion(),
+                    version.getVersion()
+            );
+        }
         WorkflowGraph graph = resolved.graph();
         // 复用与发布一致的图结构校验，阻断升级前已发布的缺陷版本继续发起新实例（不影响在途实例与幂等查询）
         WorkflowGraphValidator.validateForPublish(graph);

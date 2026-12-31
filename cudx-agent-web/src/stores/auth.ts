@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { api, getAccessToken, setAccessToken, type MenuTreeNode, type UserProfile } from '@/api/client'
 import { setRefreshToken } from '@/utils/http'
 import { useTabsStore } from './tabs'
+import { clearAllWorkflowStartRecords } from '@/utils/workflowStartTracker'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(getAccessToken())
@@ -57,6 +58,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null
     currentUser.value = null
     dynamicRoutesLoaded.value = false
+    clearAllWorkflowStartRecords()
     useTabsStore().reset()
   }
 

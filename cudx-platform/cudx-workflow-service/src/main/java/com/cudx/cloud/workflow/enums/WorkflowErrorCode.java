@@ -77,6 +77,7 @@ public enum WorkflowErrorCode implements ErrorCode {
     RELEASE_GATE_LOOKUP_FAILED(503, "workflow.release_gate.lookup_failed", "发布门禁服务查询失败，受控试点流程按 fail-closed 拒绝发起"),
     INSTANCE_CONCURRENT_IDEMPOTENT_CONFLICT(409, "workflow.instance.concurrent_idempotent_conflict", "并发幂等发起冲突，请重试查询流程实例"),
     INSTANCE_IDEMPOTENT_DIGEST_MISMATCH(409, "workflow.instance.idempotent_digest_mismatch", "同一幂等请求标识（requestId）已用于不同参数的流程申请，拒绝复用"),
+    INSTANCE_START_VERSION_MISMATCH(409, "workflow.instance.start_version_mismatch", "当前流程已发布新版本（v{1}），您正在填写的表单基于旧版本（v{0}），请刷新表单确认后再提交"),
     INSTANCE_NOT_FOUND(404, "workflow.instance.not_found", "流程实例不存在"),
     INSTANCE_TERMINATE_FORBIDDEN(403, "workflow.instance.terminate_forbidden", "仅发起人或管理员可终止该流程实例"),
     INSTANCE_ALREADY_ENDED(400, "workflow.instance.already_ended", "当前流程实例已结束，无需终止"),
