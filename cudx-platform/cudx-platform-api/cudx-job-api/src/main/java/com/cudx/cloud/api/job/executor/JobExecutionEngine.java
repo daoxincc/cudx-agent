@@ -16,6 +16,9 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
@@ -61,10 +64,8 @@ public class JobExecutionEngine {
 
     /** 正在运行或排队中的任务句柄（logId -> RunningTask） */
     private final Map<UUID, RunningTask> runningByLogId = new ConcurrentHashMap<>();
-    /** 同 jobId 当前活跃任务（用于 DISCARD_LATER / COVER_EARLY 阻塞策略） */
-    private final Map<UUID, RunningTask> activeByJobId = new ConcurrentHashMap<>();
-    /** 同 jobId 串行锁（用于 SERIAL 阻塞策略） */
-    private final Map<UUID, ReentrantLock> serialLocks = new ConcurrentHashMap<>();
+    /** 同一任务全部运行及排队记录，仅在按任务编号原子更新时访问组内集合。 */
+    private final Map<UUID, ActiveGroup> activeByJobId = new ConcurrentHashMap<>();
     /** 有界已受理 logId 集合（用于同实例 HTTP 回执丢失重投时的幂等防重） */
     private final Set<UUID> recentAcceptedLogIds = ConcurrentHashMap.newKeySet();
     private final Queue<UUID> recentAcceptedOrder = new ConcurrentLinkedQueue<>();
@@ -133,22 +134,23 @@ public class JobExecutionEngine {
         RunningTask newTask = new RunningTask(request.jobId(), request.logId(), context);
 
         AtomicReference<RunningTask> discardedByRef = new AtomicReference<>();
-        AtomicReference<RunningTask> coveredOldRef = new AtomicReference<>();
-
+        List<RunningTask> coveredTasks = new ArrayList<>();
         activeByJobId.compute(request.jobId(), (k, existing) -> {
+            ActiveGroup group = existing == null ? new ActiveGroup() : existing;
             if (blockStrategy == JobBlockStrategy.DISCARD_LATER) {
-                if (existing != null && !existing.isDone()) {
-                    discardedByRef.set(existing);
-                    return existing;
+                for (RunningTask active : group.tasks) {
+                    if (!active.isDone()) {
+                        discardedByRef.set(active);
+                        return group;
+                    }
                 }
-                runningByLogId.put(request.logId(), newTask);
-                return newTask;
+            } else if (blockStrategy == JobBlockStrategy.COVER_EARLY) {
+                // 仅在锁内采集快照，取消会清理同一个任务组，必须移到锁外执行。
+                group.tasks.stream().filter(active -> !active.isDone()).forEach(coveredTasks::add);
             }
-            if (blockStrategy == JobBlockStrategy.COVER_EARLY && existing != null && !existing.isDone()) {
-                coveredOldRef.set(existing);
-            }
+            group.tasks.add(newTask);
             runningByLogId.put(request.logId(), newTask);
-            return newTask;
+            return group;
         });
 
         RunningTask blockingTask = discardedByRef.get();
@@ -159,8 +161,7 @@ public class JobExecutionEngine {
             return msg;
         }
 
-        RunningTask coveredOld = coveredOldRef.get();
-        if (coveredOld != null) {
+        for (RunningTask coveredOld : coveredTasks) {
             cancelTask(coveredOld, "被新调度(logId=" + request.logId() + ")按 COVER_EARLY 策略覆盖终止");
         }
 
@@ -260,7 +261,10 @@ public class JobExecutionEngine {
      */
     private void cleanupTaskHolders(RunningTask task) {
         runningByLogId.remove(task.logId, task);
-        activeByJobId.remove(task.jobId, task);
+        activeByJobId.computeIfPresent(task.jobId, (id, group) -> {
+            group.tasks.remove(task);
+            return group.tasks.isEmpty() ? null : group;
+        });
     }
 
     /**
@@ -296,7 +300,7 @@ public class JobExecutionEngine {
         }
 
         ReentrantLock serialLock = blockStrategy == JobBlockStrategy.SERIAL
-                ? serialLocks.computeIfAbsent(request.jobId(), k -> new ReentrantLock())
+                ? activeByJobId.get(request.jobId()).serialLock
                 : null;
         OffsetDateTime startTime = OffsetDateTime.now();
         ScheduledFuture<?> timeoutWatcher = null;
@@ -366,10 +370,10 @@ public class JobExecutionEngine {
                 timeoutWatcher.cancel(false);
             }
             task.markFinished();
-            cleanupTaskHolders(task);
             if (serialLock != null && serialLock.isHeldByCurrentThread()) {
                 serialLock.unlock();
             }
+            cleanupTaskHolders(task);
             MDC.remove(TRACE_ID_KEY);
         }
     }
@@ -425,6 +429,14 @@ public class JobExecutionEngine {
             log.error("上报定时任务回调失败（logId={}，status={}）：{}",
                     callback.logId(), callback.handleStatus(), ex.getMessage());
         }
+    }
+
+    /** 活动任务组，最后一条执行记录退出时随组回收串行锁。 */
+    private static final class ActiveGroup {
+        /** 已受理且尚未清理的执行记录。 */
+        private final Set<RunningTask> tasks = new LinkedHashSet<>();
+        /** 同一任务的串行执行锁。 */
+        private final ReentrantLock serialLock = new ReentrantLock(true);
     }
 
     /**

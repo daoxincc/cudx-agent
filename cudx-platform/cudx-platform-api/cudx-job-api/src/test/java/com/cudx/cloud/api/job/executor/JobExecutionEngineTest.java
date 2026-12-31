@@ -296,4 +296,32 @@ class JobExecutionEngineTest {
             engine.shutdown();
         }
     }
+
+    /** 取消队尾不能移除正在执行的队首占位，否则丢弃策略会放行新任务。 */
+    @Test
+    void shouldRetainActivePredecessorAfterCancellingQueueTail() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        UUID queuedId = UUID.randomUUID();
+        UUID laterId = UUID.randomUUID();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        List<JobCallbackRequest> callbacks = Collections.synchronizedList(new ArrayList<>());
+        JobExecutionEngine engine = new JobExecutionEngine(
+                registerSample(new SampleHandler(entered, release, new AtomicInteger())),
+                callbacks::add, Executors.newSingleThreadExecutor());
+        try {
+            engine.submit(buildRequest(jobId, UUID.randomUUID(), JobBlockStrategy.SERIAL));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            engine.submit(buildRequest(jobId, queuedId, JobBlockStrategy.SERIAL));
+            assertTrue(engine.kill(queuedId));
+            assertTrue(engine.hasActiveJob(jobId));
+            engine.submit(buildRequest(jobId, laterId, JobBlockStrategy.DISCARD_LATER));
+            assertFalse(engine.hasRunningLog(laterId));
+            assertTrue(callbacks.stream().anyMatch(event -> laterId.equals(event.logId())
+                    && event.handleStatus() == JobHandleStatus.FAILED));
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
 }
