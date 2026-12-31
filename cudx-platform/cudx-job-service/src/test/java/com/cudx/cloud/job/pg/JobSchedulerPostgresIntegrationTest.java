@@ -10,6 +10,7 @@ import com.cudx.cloud.job.constant.JobStatusConstants;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
+import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
@@ -327,6 +328,8 @@ class JobSchedulerPostgresIntegrationTest {
         log.setJobId(jobId);
         log.setJobCode("callback");
         log.setJobName("回调测试");
+        log.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
+        log.setTriggerMsg("投递结果待确认");
         log.setCreatedAt(OffsetDateTime.now());
         logMapper.insert(log);
         JobCallbackRequest failure = new JobCallbackRequest(log.getId(), JobHandleStatus.FAILED,
@@ -343,6 +346,9 @@ class JobSchedulerPostgresIntegrationTest {
         JobLogEntity result = logMapper.selectById(log.getId());
         assertEquals(JobHandleStatus.FAILED.name(), result.getHandleStatus());
         assertEquals("失败", result.getHandleMsg());
+        // 业务执行失败同样能证明请求已送达。
+        assertEquals(JobTriggerStatus.SUCCESS.name(), result.getTriggerStatus());
+        assertEquals("执行器回调已确认送达", result.getTriggerMsg());
         verify(alarm).sendFailureAlarm(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.eq("失败"));
         verifyNoMoreInteractions(alarm);

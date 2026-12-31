@@ -16,6 +16,7 @@ import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.job.enums.JobErrorCode;
+import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.scheduler.JobAlarmService;
@@ -141,7 +142,11 @@ public class JobLogServiceImpl implements JobLogService {
         boolean hasChanges = false;
         if (request.handleStatus() != null) {
             logEntity.setHandleStatus(request.handleStatus().name());
-            uw.set(JobLogEntity::getHandleStatus, request.handleStatus().name());
+            // 有效回调即为送达证明。按数据库当前状态保留先到的正式回执，避免读取后并发覆盖。
+            uw.set(JobLogEntity::getHandleStatus, request.handleStatus().name())
+                    .setSql("trigger_msg = CASE WHEN trigger_status = {0} THEN trigger_msg ELSE {1} END",
+                            JobTriggerStatus.SUCCESS.name(), "执行器回调已确认送达")
+                    .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.SUCCESS.name());
             hasChanges = true;
         }
         if (request.handleStartTime() != null) {

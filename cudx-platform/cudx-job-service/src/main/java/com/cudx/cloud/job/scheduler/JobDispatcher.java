@@ -292,8 +292,9 @@ public class JobDispatcher {
                     String unknownMsg = "FAILOVER 节点 [" + baseUrl + "] 响应异常（投递结果待确认，已停止切换其他实例）：" + ex.getMessage();
                     log.warn("故障转移节点投递结果待确认，已停止切换其他实例: baseUrl={}, jobCode={}, logId={}, reason={}",
                             baseUrl, job.getJobCode(), logEntity.getId(), ex.getMessage());
-                    updateTriggerUnknown(logEntity, baseUrl, unknownMsg);
-                    alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
+                    if (updateTriggerUnknown(logEntity, baseUrl, unknownMsg)) {
+                        alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
+                    }
                     return logEntity.getId();
                 }
                 log.warn("故障转移节点不可达，继续尝试下一实例: baseUrl={}, jobCode={}, reason={}", baseUrl, job.getJobCode(), ex.getMessage());
@@ -329,8 +330,9 @@ public class JobDispatcher {
             if (!isDefinitelyNotDelivered(ex)) {
                 String unknownMsg = "触发执行器节点 [" + baseUrl + "] 回执异常（投递结果待确认）：" + ex.getMessage();
                 log.warn("任务派发回执异常，投递结果待确认: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), unknownMsg);
-                updateTriggerUnknown(logEntity, baseUrl, unknownMsg);
-                alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
+                if (updateTriggerUnknown(logEntity, baseUrl, unknownMsg)) {
+                    alarmService.sendFailureAlarm(job, logEntity, unknownMsg);
+                }
             } else {
                 String err = "触发执行器节点 [" + baseUrl + "] 失败：" + ex.getMessage();
                 log.warn("任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), err);
@@ -401,16 +403,18 @@ public class JobDispatcher {
      * @param logEntity       执行日志实体
      * @param executorAddress 目标执行器地址
      * @param msg             待确认原因说明
+     * @return 仅首次标记为待确认时发送告警
      */
-    private void updateTriggerUnknown(JobLogEntity logEntity, String executorAddress, String msg) {
+    private boolean updateTriggerUnknown(JobLogEntity logEntity, String executorAddress, String msg) {
         logEntity.setExecutorAddress(executorAddress);
         logEntity.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
         logEntity.setTriggerMsg(msg);
-        jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+        return jobLogMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
                 .eq(JobLogEntity::getId, logEntity.getId())
+                .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(), JobTriggerStatus.DISPATCHING.name())
                 .set(StringUtils.hasText(executorAddress), JobLogEntity::getExecutorAddress, executorAddress)
                 .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.UNKNOWN.name())
-                .set(JobLogEntity::getTriggerMsg, msg));
+                .set(JobLogEntity::getTriggerMsg, msg)) > 0;
     }
 
     /**
