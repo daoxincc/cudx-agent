@@ -306,4 +306,48 @@ class AuthFacadeServiceImplTest {
         assertEquals(503, assertThrows(BusinessException.class, () -> service.switchOrg(command)).getHttpStatus());
         verifyNoInteractions(authorizationService, tokenGenerator, sessionService, auditReporter);
     }
+
+    /** 客户端停用密码授权后，网页登录也必须遵循当前客户端配置。 */
+    @Test
+    void loginRequiresConfiguredPasswordGrant() {
+        UUID id = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        var client = RegisteredClient.from(webClient()).authorizationGrantTypes(
+                grants -> grants.remove(PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE)).build();
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(sampleUser(id, org, true));
+        when(passwordEncoder.matches("Strong#123", "{bcrypt}hash")).thenReturn(true);
+        when(systemAuthClient.getUserProfile(id.toString(), org)).thenReturn(R.ok(Map.of("username", "alice")));
+        when(clientRepository.findByClientId("cudx-web")).thenReturn(client);
+        assertEquals(403, assertThrows(BusinessException.class, () -> service.login("alice", "Strong#123"))
+                .getHttpStatus());
+        verifyNoInteractions(authorizationService, tokenGenerator);
+    }
+
+    /** 原令牌仍有效时，停用刷新授权也应阻止续签。 */
+    @Test
+    void refreshRequiresCurrentlyEnabledGrant() {
+        var client = webClient();
+        var current = RegisteredClient.from(client).authorizationGrantTypes(
+                grants -> grants.remove(AuthorizationGrantType.REFRESH_TOKEN)).build();
+        var existing = existingSession(client);
+        when(authorizationService.findByToken("valid-refresh", OAuth2TokenType.REFRESH_TOKEN)).thenReturn(existing);
+        when(clientRepository.findById(client.getId())).thenReturn(current);
+        assertEquals(403, assertThrows(BusinessException.class, () -> service.refresh("valid-refresh")).getHttpStatus());
+        verifyNoInteractions(userDetailsService, tokenGenerator);
+    }
+
+    /**
+     * 创建具有有效刷新令牌的旧会话。
+     *
+     * @param client 原注册客户端
+     * @return 已保存的授权
+     */
+    private OAuth2Authorization existingSession(RegisteredClient client) {
+        Instant now = Instant.now();
+        return OAuth2Authorization.withRegisteredClient(client)
+                .principalName("alice")
+                .authorizationGrantType(PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE)
+                .refreshToken(new OAuth2RefreshToken("valid-refresh", now, now.plusSeconds(3600)))
+                .build();
+    }
 }

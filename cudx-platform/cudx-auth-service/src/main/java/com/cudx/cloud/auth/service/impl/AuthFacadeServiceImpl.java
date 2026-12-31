@@ -290,6 +290,8 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             // 认证客户端不存在或已禁用
             throw BusinessException.of(AuthErrorCode.CLIENT_NOT_FOUND_OR_DISABLED);
         }
+        // 旧会话存续期间客户端可能已停用刷新授权。
+        requireGrant(client, AuthorizationGrantType.REFRESH_TOKEN);
 
         // 保留当前会话的激活组织 ID，并从系统服务重新拉取该组织的最新角色/功能权限/数据权限
         CudxUserDetails latestUser = reloadUserPreservingActiveOrg(existing);
@@ -558,7 +560,21 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
             // 默认认证客户端未配置: {0}
             throw BusinessException.of(AuthErrorCode.DEFAULT_CLIENT_NOT_CONFIGURED, defaultWebClientId);
         }
+        requireGrant(client, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         return client;
+    }
+
+    /**
+     * 按客户端当前配置校验本次请求的授权模式。
+     *
+     * @param client 注册客户端
+     * @param grantType 请求的授权模式
+     */
+    private void requireGrant(RegisteredClient client, AuthorizationGrantType grantType) {
+        if (!client.getAuthorizationGrantTypes().contains(grantType)) {
+            // 当前客户端未启用此授权方式
+            throw BusinessException.of(AuthErrorCode.GRANT_NOT_ALLOWED);
+        }
     }
 
     /**

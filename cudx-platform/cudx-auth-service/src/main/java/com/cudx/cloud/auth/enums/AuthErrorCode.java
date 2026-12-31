@@ -20,6 +20,8 @@ public enum AuthErrorCode implements ErrorCode {
     INVALID_USER_IDENTITY(401, "auth.session.invalid_user_identity", "无效的用户身份"),
     REFRESH_TOKEN_MISSING(401, "auth.token.refresh_missing", "缺少刷新令牌"),
     REFRESH_TOKEN_INVALID(401, "auth.token.refresh_invalid", "刷新令牌无效或已过期，请重新登录"),
+    // 当前客户端未启用此授权方式
+    GRANT_NOT_ALLOWED(403, "auth.client.grant_not_allowed", "当前客户端未启用此授权方式"),
     CLIENT_NOT_FOUND_OR_DISABLED(401, "auth.client.not_found_or_disabled", "认证客户端不存在或已禁用"),
     DEFAULT_CLIENT_NOT_CONFIGURED(500, "auth.client.default_not_configured", "默认认证客户端未配置: {0}"),
     DEFAULT_CLIENT_NOT_FOUND(404, "auth.client.default_not_found", "未找到默认认证客户端配置：{0}"),
