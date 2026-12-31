@@ -21,6 +21,7 @@ import com.cudx.cloud.api.job.enums.JobTriggerType;
 import com.cudx.cloud.job.enums.JobRouteStrategy;
 import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.job.mapper.JobLogMapper;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.client.ServiceInstance;
@@ -29,6 +30,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.ConcurrentLruCache;
@@ -46,6 +48,8 @@ import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -56,6 +60,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -81,6 +86,14 @@ public class JobDispatcher {
     private final CudxJobExecutorProperties executorProperties;
     private final JobAlarmService alarmService;
     private final RestClient directRestClient;
+
+    /** 同步 HTTP 任务共享连接池，禁止重定向改变调度目标。 */
+    private final HttpClient taskClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .version(HttpClient.Version.HTTP_1_1)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+
     // 按任务编号分散初始位置，避免频繁淘汰时所有新任务都落到首节点。
     private final ConcurrentLruCache<UUID, AtomicInteger> roundRobinCounters =
             new ConcurrentLruCache<>(ROUND_ROBIN_CAPACITY, id -> new AtomicInteger(id.hashCode()));
@@ -109,6 +122,12 @@ public class JobDispatcher {
                     throw new RestClientResponseException("HTTP " + status.value(), status, "", null, null, null);
                 })
                 .build();
+    }
+
+    /** 服务停止时释放 HTTP 任务的连接和未完成请求。 */
+    @PreDestroy
+    void closeTaskClient() {
+        taskClient.shutdownNow();
     }
 
     /**
@@ -610,22 +629,29 @@ public class JobDispatcher {
             return logEntity.getId();
         }
 
-        long startMs = System.currentTimeMillis();
+        Integer timeout = logEntity.getTimeoutSeconds();
+        Duration budget = Duration.ofSeconds(timeout != null && timeout > 0 ? timeout : 60);
+        long started = System.nanoTime();
         try {
-            Integer timeout = logEntity.getTimeoutSeconds();
-            int seconds = timeout != null && timeout > 0 ? timeout : 60;
-            String responseBody = directRestClient.mutate().requestFactory(requestFactory(seconds)).build().post()
+            // 读取超时覆盖完整响应流，持续返回小块数据不能续期。
+            var factory = new JdkClientHttpRequestFactory(taskClient);
+            factory.enableCompression(false);
+            factory.setReadTimeout(budget);
+            String responseBody = directRestClient.mutate().requestFactory(factory).build().post()
                     .uri(URI.create(job.getHandlerName()))
                     .header("X-Trace-Id", logEntity.getTraceId())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(StringUtils.hasText(param) ? param : "{}")
                     .exchange((request, response) -> readHttpResult(response));
+            if (System.nanoTime() - started >= budget.toNanos()) {
+                throw new HttpTimeoutException("HTTP 任务已超过执行时限");
+            }
             OffsetDateTime end = OffsetDateTime.now();
             logEntity.setTriggerStatus(JobTriggerStatus.SUCCESS.name());
             logEntity.setTriggerMsg("HTTP POST 调度成功");
             logEntity.setHandleStatus(JobHandleStatus.SUCCESS.name());
             logEntity.setHandleEndTime(end);
-            logEntity.setDurationMs(System.currentTimeMillis() - startMs);
+            logEntity.setDurationMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
             logEntity.setHandleMsg(responseBody);
         } catch (Exception ex) {
             OffsetDateTime end = OffsetDateTime.now();
@@ -633,13 +659,15 @@ public class JobDispatcher {
                     ? "HTTP 任务调用失败：" + response.getStatusCode().value() : "HTTP 任务调用失败，请检查目标可用性";
             log.warn("HTTP 任务派发失败: jobCode={}, logId={}, reason={}", job.getJobCode(), logEntity.getId(), ex.getClass().getSimpleName());
             // 仅在确定连接未建立时重试，避免重复执行已到达目标的请求。
-            if (isDefinitelyNotDelivered(ex)) {
+            Throwable cause = NestedExceptionUtils.getMostSpecificCause(ex);
+            boolean timedOut = cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException
+                    || System.nanoTime() - started >= budget.toNanos();
+            if (!timedOut && isDefinitelyNotDelivered(ex)) {
                 if (updateTriggerFailure(job, logEntity, err)) {
                     alarmService.sendFailureAlarm(job, logEntity, err);
                 }
                 return logEntity.getId();
             }
-            boolean timedOut = NestedExceptionUtils.getMostSpecificCause(ex) instanceof SocketTimeoutException;
             if (timedOut) {
                 err = "HTTP 任务响应超时，执行结果待确认";
             }
@@ -647,7 +675,7 @@ public class JobDispatcher {
             logEntity.setTriggerMsg(err);
             logEntity.setHandleStatus(timedOut ? JobHandleStatus.TIMEOUT.name() : JobHandleStatus.FAILED.name());
             logEntity.setHandleEndTime(end);
-            logEntity.setDurationMs(System.currentTimeMillis() - startMs);
+            logEntity.setDurationMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
             logEntity.setHandleMsg(err);
         }
         // 持久化异常不能被当作 HTTP 调用失败再次写入。

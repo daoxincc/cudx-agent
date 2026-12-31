@@ -84,6 +84,9 @@ class JobDispatcherTest {
 
     @AfterEach
     void tearDown() {
+        if (dispatcher != null) {
+            dispatcher.closeTaskClient();
+        }
         if (mockServer != null) {
             mockServer.stop(0);
         }
@@ -466,5 +469,29 @@ class JobDispatcherTest {
     private ServiceInstance route(UUID id, List<ServiceInstance> nodes) {
         return ReflectionTestUtils.invokeMethod(dispatcher, "selectSingleInstance", id, nodes,
                 JobRouteStrategy.ROUND_ROBIN);
+    }
+
+    /** 连续收到小块数据不能无限延长整个 HTTP 任务的执行窗口。 */
+    @Test
+    void shouldLimitTotalHttpResponseTime() {
+        mockServer.createContext("/slow-stream", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 0);
+                for (int i = 0; i < 25; i++) {
+                    exchange.getResponseBody().write('a');
+                    exchange.getResponseBody().flush();
+                    java.util.concurrent.locks.LockSupport.parkNanos(java.time.Duration.ofMillis(200).toNanos());
+                }
+            }
+        });
+        JobInfoEntity job = httpJob("http://127.0.0.1:" + serverPort + "/slow-stream");
+        job.setTimeoutSeconds(1);
+        dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
+        ArgumentCaptor<JobLogEntity> logs = ArgumentCaptor.forClass(JobLogEntity.class);
+        verify(jobLogMapper).insert(logs.capture());
+        assertEquals("TIMEOUT", logs.getValue().getHandleStatus());
+        assertEquals("UNKNOWN", logs.getValue().getTriggerStatus());
+        assertTrue(logs.getValue().getDurationMs() < 4000, "应在五秒响应结束前释放派发线程");
+        verify(alarmService).sendFailureAlarm(eq(job), any(), contains("超时"));
     }
 }
