@@ -57,7 +57,7 @@ public interface JobLogMapper extends BaseMapper<JobLogEntity> {
               AND trigger_time + make_interval(secs => #{staleSeconds}) < CURRENT_TIMESTAMP
               -- 同步 HTTP 的执行地址与处理器快照一致，回执包含完整的执行时间。
               AND (executor_address IS DISTINCT FROM handler_name OR executor_address IS NULL
-                   OR trigger_time + make_interval(secs => COALESCE(timeout_seconds, 60))
+                   OR COALESCE(handle_start_time, trigger_time) + make_interval(secs => COALESCE(timeout_seconds, 60))
                       + INTERVAL '15 seconds' < CURRENT_TIMESTAMP)
             ORDER BY trigger_time ASC
             LIMIT 100

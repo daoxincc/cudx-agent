@@ -294,6 +294,8 @@ class JobDispatcherTest {
         dispatcher.dispatch(new JobDispatcher.DispatchCommand(job, JobTriggerType.MANUAL, null, null, 0));
         ArgumentCaptor<LambdaUpdateWrapper> updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(jobLogMapper, times(3)).update(updates.capture());
+        // 终止可能发生在响应返回之前，发起请求时必须已持久化开始时间。
+        assertTrue(updates.getAllValues().getFirst().getSqlSet().contains("handle_start_time"));
         assertTrue(updates.getValue().getSqlSet().contains("trigger_status"));
         assertFalse(updates.getValue().getSqlSet().contains("handle_status"));
         org.mockito.Mockito.verifyNoInteractions(alarmService);

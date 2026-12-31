@@ -430,6 +430,7 @@ public class JobDispatcher {
                 .eq(JobLogEntity::getHandleStatus, JobHandleStatus.WAITING.name())
                 .in(JobLogEntity::getTriggerStatus, JobTriggerStatus.PENDING.name(), JobTriggerStatus.DISPATCHING.name())
                 .set(JobLogEntity::getTriggerStatus, JobTriggerStatus.DISPATCHING.name())
+                .set(entry.getHandleStartTime() != null, JobLogEntity::getHandleStartTime, entry.getHandleStartTime())
                 .set(JobLogEntity::getShardIndex, entry.getShardIndex())
                 .set(JobLogEntity::getShardTotal, entry.getShardTotal())
                 .set(JobLogEntity::getExecutorAddress, address)) > 0;
@@ -603,10 +604,11 @@ public class JobDispatcher {
         JobInfoEntity job = cmd.job();
         String param = cmd.overrideParam();
         JobLogEntity logEntity = resolveOrInsertLog(cmd, ShardSpec.SINGLE, job.getHandlerName(), true);
+        // 同步请求没有执行器开始回调，派发时一并持久化，供终止和超时巡检使用。
+        logEntity.setHandleStartTime(OffsetDateTime.now());
         if (!prepareDelivery(logEntity, job.getHandlerName())) {
             return logEntity.getId();
         }
-        logEntity.setHandleStartTime(OffsetDateTime.now());
 
         long startMs = System.currentTimeMillis();
         try {

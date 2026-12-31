@@ -699,6 +699,11 @@ class JobSchedulerPostgresIntegrationTest {
                 .eq(JobLogEntity::getId, http)
                 .set(JobLogEntity::getTriggerTime, OffsetDateTime.now().minusMinutes(3)));
         assertTrue(logMapper.lockStaleDispatchingLogs(30).stream().anyMatch(log -> http.equals(log.getId())));
+        // 认领后经历等待的请求，应从实际开始时间计算响应窗口。
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, http)
+                .set(JobLogEntity::getHandleStartTime, OffsetDateTime.now().minusSeconds(5)));
+        assertFalse(logMapper.lockStaleDispatchingLogs(30).stream().anyMatch(log -> http.equals(log.getId())));
     }
 
     /** 人工终止时，仅统计处理器实际执行时间。 */
