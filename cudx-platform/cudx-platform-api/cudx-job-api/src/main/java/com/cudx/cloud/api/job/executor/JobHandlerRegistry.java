@@ -105,10 +105,12 @@ public class JobHandlerRegistry implements ApplicationContextAware, SmartInitial
             throw new IllegalStateException("@CudxJob method must have 0 parameter or 1 JobContext parameter: "
                     + targetClass.getName() + "#" + method.getName());
         }
-        method.setAccessible(true);
+        // 接口代理无法直接调用实现类的 Method，必须通过代理暴露的方法保留切面。
+        Method invocable = AopUtils.selectInvocableMethod(method, bean.getClass());
+        invocable.setAccessible(true);
         RegisteredJobHandler existing = handlers.putIfAbsent(
                 name,
-                new RegisteredJobHandler(name, annotation.description(), bean, targetClass.getName(), method, paramTypes.length == 1)
+                new RegisteredJobHandler(name, annotation.description(), bean, targetClass.getName(), invocable, paramTypes.length == 1)
         );
         if (existing != null) {
             throw new IllegalStateException("Duplicate @CudxJob handler name '" + name + "' found in "

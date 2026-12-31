@@ -3,8 +3,10 @@ package com.cudx.cloud.api.job.executor;
 import com.cudx.cloud.api.job.annotation.CudxJob;
 import com.cudx.cloud.api.job.model.JobResult;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.context.support.GenericApplicationContext;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -56,5 +58,30 @@ class JobHandlerRegistryTest {
             registry.afterSingletonsInstantiated();
             return registry;
         }
+    }
+
+    /** 供接口代理暴露的处理器。 */
+    public interface Worker {
+        /** @return 处理结果 */
+        String run();
+    }
+
+    /**
+     * 通过接口代理调用实现类上的任务。
+     *
+     * @throws Exception 调用处理器失败
+     */
+    @Test
+    void invokesHandlerThroughJdkProxy() throws Exception {
+        class WorkerImpl implements Worker {
+            @Override
+            @CudxJob("proxied")
+            public String run() {
+                return "执行完成";
+            }
+        }
+        var factory = new ProxyFactory(new WorkerImpl());
+        var handler = register(factory.getProxy()).get("proxied");
+        assertEquals("执行完成", handler.invoke(null).message());
     }
 }
