@@ -241,6 +241,12 @@ class JobDispatcherTest {
         assertEquals(1, executors.get(0).handlers().size());
         assertEquals("demoJob", executors.get(0).handlers().get(0).handlerName());
         // 业务失败时不能使用随响应附带的处理器清单。
+        when(discoveryClient.getInstances("cudx-worker")).thenReturn(List.of(
+                instance("offline", "127.0.0.1", 1, true),
+                instance("w1", "127.0.0.1", serverPort, true)));
+        assertEquals(1, dispatcher.discoverExecutors().getFirst().handlers().size());
+        when(discoveryClient.getInstances("cudx-plain")).thenThrow(new IllegalStateException("实例列表不可用"));
+        assertEquals(1, dispatcher.discoverExecutors().getFirst().handlers().size());
         responseCode.set(403);
         assertTrue(dispatcher.discoverExecutors().getFirst().handlers().isEmpty());
         verify(jobLogMapper, times(0)).update(any(LambdaUpdateWrapper.class));

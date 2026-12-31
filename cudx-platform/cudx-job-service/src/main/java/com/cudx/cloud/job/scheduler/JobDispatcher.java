@@ -212,7 +212,13 @@ public class JobDispatcher {
             if (!StringUtils.hasText(service) || "cudx-gateway".equalsIgnoreCase(service)) {
                 continue;
             }
-            List<ServiceInstance> instances = discoveryClient.getInstances(service);
+            List<ServiceInstance> instances;
+            try {
+                instances = discoveryClient.getInstances(service);
+            } catch (RuntimeException ex) {
+                log.warn("查询服务实例失败，跳过当前服务，服务名={}", service, ex);
+                continue;
+            }
             if (instances == null || instances.isEmpty()) {
                 continue;
             }
@@ -225,7 +231,7 @@ public class JobDispatcher {
             List<String> addresses = executorInstances.stream()
                     .map(i -> i.getHost() + ":" + i.getPort())
                     .toList();
-            List<JobHandlerMeta> handlers = fetchHandlers(executorInstances.get(0));
+            List<JobHandlerMeta> handlers = fetchHandlers(executorInstances);
             result.add(new ExecutorServiceVO(service, executorInstances.size(), addresses, handlers));
         }
         result.sort(Comparator.comparing(ExecutorServiceVO::serviceName));
@@ -732,22 +738,26 @@ public class JobDispatcher {
     /**
      * 查询目标执行器实例暴露的 {@code @CudxJob} 处理器元信息清单。
      *
-     * @param instance 执行器服务实例
-     * @return 处理器元数据列表，查询失败时返回空列表
+     * @param instances 已声明执行器能力的实例列表
+     * @return 首个有效的处理器清单，查询全部失败时返回空列表
      */
-    private List<JobHandlerMeta> fetchHandlers(ServiceInstance instance) {
-        try {
-            R<List<JobHandlerMeta>> resp = directRestClient.get()
-                    .uri(instance.getUri().toString() + "/api/v1/job-executor/handlers")
-                    .header("X-Job-Token", executorProperties.getAccessToken())
-                    .retrieve()
-                    .body(R_HANDLERS_TYPE);
-            return resp != null && resp.code() == 0 && resp.data() != null
-                    ? resp.data() : Collections.emptyList();
-        } catch (Exception ex) {
-            log.warn("拉取执行器处理器清单失败: uri={}, reason={}", instance.getUri(), ex.getMessage());
-            return Collections.emptyList();
+    private List<JobHandlerMeta> fetchHandlers(List<ServiceInstance> instances) {
+        for (ServiceInstance instance : instances) {
+            try {
+                R<List<JobHandlerMeta>> resp = directRestClient.get()
+                        .uri(instance.getUri().toString() + "/api/v1/job-executor/handlers")
+                        .header("X-Job-Token", executorProperties.getAccessToken())
+                        .retrieve()
+                        .body(R_HANDLERS_TYPE);
+                // 空清单也是有效响应，仅查询失败时切换实例。
+                if (resp != null && resp.code() == 0 && resp.data() != null) {
+                    return resp.data();
+                }
+            } catch (Exception ex) {
+                log.warn("拉取执行器处理器清单失败，实例编号={}", instance.getInstanceId(), ex);
+            }
         }
+        return Collections.emptyList();
     }
 
     /**
