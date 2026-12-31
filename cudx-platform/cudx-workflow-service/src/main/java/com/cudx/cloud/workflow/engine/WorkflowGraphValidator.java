@@ -56,7 +56,10 @@ public final class WorkflowGraphValidator {
         Set<String> validNodeIds = new LinkedHashSet<>();
         for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
             if (node != null && node.id() != null && !node.id().isBlank()) {
-                validNodeIds.add(node.id());
+                if (!validNodeIds.add(node.id())) {
+                    // 流程画布存在重复的节点标识【{0}】，请修正后再发布
+                    throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DUPLICATE_NODE_ID, node.id());
+                }
             }
         }
 
@@ -138,7 +141,9 @@ public final class WorkflowGraphValidator {
     ) {
         Object rawBranches = node.safeConfig().get("branches");
         if (rawBranches instanceof List<?> branches && !branches.isEmpty()) {
-            // 第一轮先校验所有分支均已连接下游，第二轮校验非默认分支的运算符参数契约
+            Set<String> seenBranchIds = new LinkedHashSet<>();
+            int defaultBranchCount = 0;
+            // 第一轮：校验分支 ID 唯一性、默认分支唯一性与所有分支均已连接下游
             for (Object item : branches) {
                 if (!(item instanceof Map<?, ?> branchMap)) {
                     continue;
@@ -147,6 +152,24 @@ public final class WorkflowGraphValidator {
                 String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
                 if (branchId.isBlank()) {
                     continue;
+                }
+                if (!seenBranchIds.add(branchId)) {
+                    // 条件分支节点【{0}】存在重复的分支标识【{1}】，请修正后再发布
+                    throw BusinessException.of(
+                            WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_DUPLICATE_ID,
+                            nodeDisplay,
+                            branchId
+                    );
+                }
+                if (Boolean.TRUE.equals(branchMap.get("isDefault"))) {
+                    defaultBranchCount++;
+                    if (defaultBranchCount > 1) {
+                        // 条件分支节点【{0}】只能配置一个默认分支
+                        throw BusinessException.of(
+                                WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_DEFAULT_BRANCH_DUPLICATE,
+                                nodeDisplay
+                        );
+                    }
                 }
                 Object rawLabel = branchMap.get("label");
                 String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
@@ -162,6 +185,14 @@ public final class WorkflowGraphValidator {
                     );
                 }
             }
+            if (defaultBranchCount == 0) {
+                // 条件分支节点【{0}】必须配置一个默认分支作为未命中兜底
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_DEFAULT_BRANCH_REQUIRED,
+                        nodeDisplay
+                );
+            }
+            // 第二轮：校验非默认分支的运算符参数契约
             for (Object item : branches) {
                 if (!(item instanceof Map<?, ?> branchMap) || Boolean.TRUE.equals(branchMap.get("isDefault"))) {
                     continue;

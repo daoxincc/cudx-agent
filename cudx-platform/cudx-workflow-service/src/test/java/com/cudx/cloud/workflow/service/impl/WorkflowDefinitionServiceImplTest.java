@@ -860,6 +860,193 @@ class WorkflowDefinitionServiceImplTest {
         assertEquals("workflow.definition.draft_conflict", casEx.getMessageCode());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_shouldRejectEmptyPaddedDuplicateAndCaseCollidingStaticOptions_WF38_WF39() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setCurrentVersion(0);
+        existing.setDraftGraph("{}");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        WorkflowGraph simpleGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(new WorkflowGraph.WorkflowEdge("e1", "start_1", "end_1", null, ""))
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(simpleGraph);
+
+        // WF-38: 重复选项值 opt2 / opt2
+        existing.setDraftForm("""
+                {"version":2,"items":[
+                  {"id":"f1","widget":"RADIO","field":"choice","label":"单选","options":[
+                    {"label":"甲","value":"opt2"},{"label":"乙","value":"opt2"}
+                  ]}
+                ]}
+                """);
+        BusinessException dupOptEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.form_option_value_duplicate", dupOptEx.getMessageCode());
+
+        // WF-38: 空选项值
+        existing.setDraftForm("""
+                {"version":2,"items":[
+                  {"id":"f1","widget":"SELECT","field":"choice","label":"下拉","options":[
+                    {"label":"甲","value":"opt1"},{"label":"乙","value":""}
+                  ]}
+                ]}
+                """);
+        BusinessException emptyOptEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.form_option_value_required", emptyOptEx.getMessageCode());
+
+        // WF-39: 仅大小写不同的选项值 A / a
+        existing.setDraftForm("""
+                {"version":2,"items":[
+                  {"id":"f1","widget":"CHECKBOX","field":"choice","label":"多选","options":[
+                    {"label":"大写A","value":"A"},{"label":"小写a","value":"a"}
+                  ]}
+                ]}
+                """);
+        BusinessException caseDupEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.form_option_value_duplicate", caseDupEx.getMessageCode());
+
+        // WF-39: 含首尾空格的选项值 " A "
+        existing.setDraftForm("""
+                {"version":2,"items":[
+                  {"id":"f1","widget":"RADIO","field":"choice","label":"单选","options":[
+                    {"label":"甲","value":"A"},{"label":"乙","value":" A "}
+                  ]}
+                ]}
+                """);
+        BusinessException paddedOptEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.form_option_value_invalid", paddedOptEx.getMessageCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publish_shouldRejectDuplicateNodeIdsBranchIdsAndMissingOrMultipleDefaultBranch_WF40_WF41() {
+        UserContext user = sampleUser();
+        UUID id = UUID.randomUUID();
+        WfDefinitionEntity existing = new WfDefinitionEntity();
+        existing.setId(id);
+        existing.setTenantId("tenant-1");
+        existing.setCurrentVersion(0);
+        existing.setDraftGraph("{}");
+        existing.setDraftForm("{\"version\":2,\"items\":[]}");
+        when(definitionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+
+        // WF-40: 重复节点 ID (两个节点同为 x)
+        WorkflowGraph dupNodeGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("x", "CC", "抄送", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("x", "APPROVAL", "审批", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "x", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "x", "end_1", null, "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(dupNodeGraph);
+        BusinessException dupNodeEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_duplicate_node_id", dupNodeEx.getMessageCode());
+
+        // WF-40: 条件节点内普通分支与默认分支共用分支 ID "yes"
+        WorkflowGraph dupBranchGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "yes", "label", "命中", "expression", "start.x", "operator", "EQ", "value", "A"),
+                                        Map.of("id", "yes", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "yes", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(dupBranchGraph);
+        BusinessException dupBranchEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_branch_duplicate_id", dupBranchEx.getMessageCode());
+
+        // WF-41: 缺少默认分支
+        WorkflowGraph noDefaultBranchGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "b1", "label", "命中", "expression", "start.x", "operator", "EQ", "value", "A")
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "b1", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(noDefaultBranchGraph);
+        BusinessException noDefEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_default_branch_required", noDefEx.getMessageCode());
+
+        // WF-41: 存在多个默认分支
+        WorkflowGraph multiDefaultGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "b_def1", "label", "默认1", "isDefault", true),
+                                        Map.of("id", "b_def2", "label", "默认2", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "b_def1", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "b_def2", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(multiDefaultGraph);
+        BusinessException multiDefEx = assertThrows(BusinessException.class, () -> service.publish(user, id));
+        assertEquals("workflow.definition.graph_condition_default_branch_duplicate", multiDefEx.getMessageCode());
+
+        // WF-40 保留合法能力：单个合法分支连接多个不同结束节点，仍允许通过发布校验
+        WorkflowGraph singleBranchMultiTargetGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowGraph.WorkflowNode("start_1", "START", "开始", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("cond_1", "CONDITION", "条件", Map.of(), Map.of(
+                                "branches", List.of(
+                                        Map.of("id", "yes", "label", "命中", "expression", "start.x", "operator", "EQ", "value", "A"),
+                                        Map.of("id", "b_def", "label", "默认", "isDefault", true)
+                                )
+                        )),
+                        new WorkflowGraph.WorkflowNode("end_1", "END", "结束1", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_2", "END", "结束2", Map.of(), Map.of()),
+                        new WorkflowGraph.WorkflowNode("end_3", "END", "结束3", Map.of(), Map.of())
+                ),
+                List.of(
+                        new WorkflowGraph.WorkflowEdge("e1", "start_1", "cond_1", null, ""),
+                        new WorkflowGraph.WorkflowEdge("e2", "cond_1", "end_1", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e3", "cond_1", "end_2", "yes", ""),
+                        new WorkflowGraph.WorkflowEdge("e4", "cond_1", "end_3", "b_def", "")
+                )
+        );
+        when(workflowEngine.parseGraph(any())).thenReturn(singleBranchMultiTargetGraph);
+        WfDefinitionEntity published = service.publish(user, id);
+        assertEquals(1, published.getCurrentVersion());
+    }
+
     private UserContext sampleUser() {
         UUID orgId = UUID.randomUUID();
         return new UserContext(

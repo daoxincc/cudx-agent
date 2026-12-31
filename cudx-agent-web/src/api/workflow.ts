@@ -224,10 +224,10 @@ export const workflowApi = {
       method: 'PUT',
       body: JSON.stringify(body)
     }),
-  publishDefinition: (id: string, body?: { expectedUpdatedAt?: string | null }) =>
+  publishDefinition: (id: string, body: { expectedUpdatedAt: string | null }) =>
     request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}/publish`, {
       method: 'POST',
-      ...(body ? { body: JSON.stringify(body) } : {})
+      body: JSON.stringify(body)
     }),
   toggleDefinitionStatus: (id: string, status: 'PUBLISHED' | 'DISABLED') =>
     request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}/status`, {

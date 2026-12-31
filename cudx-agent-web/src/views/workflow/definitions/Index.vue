@@ -35,13 +35,18 @@ async function fetchDefinitions(params: { pageNum: number; pageSize: number }) {
 
 async function handlePublish(row: WorkflowDefinition) {
   try {
-    const res = await workflowApi.publishDefinition(row.id)
+    const res = await workflowApi.publishDefinition(row.id, {
+      expectedUpdatedAt: row.updatedAt ?? null
+    })
     // 流程「{name}」已发布 v{version}
     ElMessage.success(t('workflow.definitions.publishedSuccess', { name: row.flowName, version: res.currentVersion }))
     await tableRef.value?.reload()
   } catch (err: any) {
     // 发布失败
     showApiError(err, t('workflow.definitions.publishFailed'))
+    if (err?.code === 409 || err?.messageCode === 'workflow.definition.draft_conflict') {
+      await tableRef.value?.reload()
+    }
   }
 }
 

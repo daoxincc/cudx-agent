@@ -1,13 +1,19 @@
 import { mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import { describe, expect, it } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
 import WorkflowFormDesigner from '../WorkflowFormDesigner.vue'
+import FormDesignerInspector from '../FormDesignerInspector.vue'
+import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
 import {
+  createDefaultFormItem,
   createEmptyFormSchema,
   flattenFormFields,
   validateFormFieldKey,
   validateFormSchemaFields,
+  validateStaticOptionValues,
+  type FormFieldItem,
   type FormSchemaV2
 } from '@/utils/workflowForm'
 
@@ -92,5 +98,74 @@ describe('WorkflowFormDesigner 复制查重与字段标识空白校验 (WF-35 / 
       items: [{ id: 'f_1', widget: 'INPUT', field: ' code ', label: '编码' }]
     }
     expect(validateFormSchemaFields(paddedSchema)?.message).toBe('字段标识不能包含首尾空格')
+  })
+
+  it('WF-38 & WF-39: 删除再新增单选项不产生重复值，真实单选控件仅选中唯一项，且拦截空值/大小写/空格冲突', async () => {
+    const i18n = createI18n({
+      legacy: false,
+      locale: 'zh-CN',
+      messages: { 'zh-CN': zhCN }
+    })
+    const radioItem = createDefaultFormItem('RADIO') as FormFieldItem
+    radioItem.field = 'choice'
+    const schema: FormSchemaV2 = {
+      ...createEmptyFormSchema(),
+      items: [radioItem]
+    }
+
+    const inspector = mount(FormDesignerInspector, {
+      props: {
+        schema,
+        selectedItem: radioItem,
+        activeTab: 'item'
+      },
+      global: {
+        plugins: [i18n, ElementPlus]
+      }
+    })
+
+    // 删除第一项（opt1）后再新增一项 -> 新选项值必须跳过已存在的 opt2
+    const removeBtn = inspector.find('.option-row button')
+    await removeBtn.trigger('click')
+    const addBtn = inspector.findAll('button').find((b) => b.text().includes('添加选项'))
+    expect(addBtn).toBeDefined()
+    await addBtn!.trigger('click')
+
+    const values = (radioItem.options || []).map((o) => o.value)
+    expect(values).toEqual(['opt2', 'opt3'])
+    expect(new Set(values).size).toBe(2)
+
+    // 挂载真实 WorkflowFormRenderer + ElementPlus 回填 opt2，断言仅 1 个单选项被选中
+    const renderer = mount(WorkflowFormRenderer, {
+      props: {
+        schema,
+        modelValue: { choice: 'opt2' }
+      },
+      global: {
+        plugins: [i18n, ElementPlus]
+      }
+    })
+    expect(renderer.findAll('.el-radio.is-checked').length).toBe(1)
+
+    // WF-38 / WF-39: 静态选项校验拦截空值、重复值、大小写冲突与首尾空格
+    expect(validateStaticOptionValues([{ label: '甲', value: '' }])).toContain('未配置选项值')
+    expect(
+      validateStaticOptionValues([
+        { label: '甲', value: 'opt2' },
+        { label: '乙', value: 'opt2' }
+      ])
+    ).toContain('重复')
+    expect(
+      validateStaticOptionValues([
+        { label: '大写A', value: 'A' },
+        { label: '小写a', value: 'a' }
+      ])
+    ).toContain('大小写')
+    expect(
+      validateStaticOptionValues([
+        { label: '甲', value: 'A' },
+        { label: '乙', value: ' A ' }
+      ])
+    ).toContain('首尾空格')
   })
 })

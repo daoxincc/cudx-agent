@@ -483,9 +483,53 @@ public class WorkflowFormService {
             // 表单存在重复的字段标识【{0}】，请确保所有字段标识唯一后再发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_DUPLICATE, rawField);
         }
-        if (isStaticOptionWidget(widget) && extractStaticOptionValues(item.get("options")).isEmpty()) {
+        if (isStaticOptionWidget(widget)) {
+            validateRawStaticOptions(item.get("options"), displayLabel);
+        }
+    }
+
+    /**
+     * 逐项校验静态选项控件（SELECT / RADIO / CHECKBOX）的原始选项值列表（在去重或过滤空项之前）：
+     * 拒绝空列表、空选项值、含首尾空格的选项值，以及按条件路由比较口径（忽略大小写）等价冲突的选项值。
+     *
+     * @param optionsNode  原始 options JSON 节点
+     * @param displayLabel 控件展示名（用于报错提示）
+     */
+    private void validateRawStaticOptions(JsonNode optionsNode, String displayLabel) {
+        if (optionsNode == null || !optionsNode.isArray() || optionsNode.isEmpty()) {
             // 表单字段【{0}】至少需要配置一个有效选项，请补充后再发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_STATIC_OPTIONS_REQUIRED, displayLabel);
+        }
+        Set<String> seenNormalized = new LinkedHashSet<>();
+        for (JsonNode opt : optionsNode) {
+            String rawVal = "";
+            if (opt != null && opt.isObject()) {
+                rawVal = rawText(opt, "value");
+            } else if (opt != null && opt.isValueNode()) {
+                String txt = opt.asText();
+                rawVal = txt != null ? txt : "";
+            }
+            if (rawVal.trim().isEmpty()) {
+                // 表单字段【{0}】存在未配置选项值的选项，请补充后再发布
+                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_OPTION_VALUE_REQUIRED, displayLabel);
+            }
+            if (!rawVal.equals(rawVal.trim())) {
+                // 表单字段【{0}】的选项值【{1}】不能包含首尾空格
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_FORM_OPTION_VALUE_INVALID,
+                        displayLabel,
+                        rawVal
+                );
+            }
+            String normalized = rawVal.toLowerCase(Locale.ROOT);
+            if (!seenNormalized.add(normalized)) {
+                // 表单字段【{0}】存在重复或仅大小写不同的选项值【{1}】，请确保选项值唯一后再发布
+                throw BusinessException.of(
+                        WorkflowErrorCode.DEFINITION_FORM_OPTION_VALUE_DUPLICATE,
+                        displayLabel,
+                        rawVal
+                );
+            }
         }
     }
 

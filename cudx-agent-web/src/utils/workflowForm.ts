@@ -853,8 +853,59 @@ export function generateUniqueFieldKey(baseField: string, usedFields: Set<string
   return candidate
 }
 
+/** 静态选项控件类型集合 */
+const STATIC_OPTION_WIDGETS = new Set<FormWidgetType>(['SELECT', 'RADIO', 'CHECKBOX'])
+
 /**
- * 发布前校验整张表单所有字段的原始标识合法性与全局唯一性。
+ * 为静态选项控件生成不与已有选项（按忽略大小写与去空白后的等价类）冲突的新选项值。
+ */
+export function generateUniqueOptionValue(
+  options?: Array<{ label?: string; value?: string }>
+): { value: string; index: number } {
+  const used = new Set(
+    (options || [])
+      .map((opt) => (opt?.value ?? '').trim().toLowerCase())
+      .filter((v) => v.length > 0)
+  )
+  let index = (options?.length ?? 0) + 1
+  while (used.has(`opt${index}`)) {
+    index += 1
+  }
+  return { value: `opt${index}`, index }
+}
+
+/**
+ * 校验静态选项控件（SELECT / RADIO / CHECKBOX）的原始选项列表：
+ * 拒绝空列表、空选项值、含首尾空格的选项值，以及重复或仅大小写不同的选项值（与条件路由比较口径保持一致）。
+ */
+export function validateStaticOptionValues(
+  options?: Array<{ label?: string; value?: string }>,
+  fieldLabel?: string
+): string | null {
+  const prefix = fieldLabel ? `表单字段「${fieldLabel}」` : ''
+  if (!Array.isArray(options) || options.length === 0) {
+    return `${prefix}至少需要配置一个有效选项`
+  }
+  const seenNormalized = new Set<string>()
+  for (const opt of options) {
+    const rawVal = opt?.value ?? ''
+    if (!rawVal.trim()) {
+      return `${prefix}存在未配置选项值的选项，请补充后再发布`
+    }
+    if (rawVal !== rawVal.trim()) {
+      return `${prefix}的选项值「${rawVal}」不能包含首尾空格`
+    }
+    const normalized = rawVal.toLowerCase()
+    if (seenNormalized.has(normalized)) {
+      return `${prefix}存在重复或仅大小写不同的选项值「${rawVal}」，请确保选项值唯一`
+    }
+    seenNormalized.add(normalized)
+  }
+  return null
+}
+
+/**
+ * 发布前校验整张表单所有字段的原始标识合法性、全局唯一性及静态选项值合法性。
  * 全部合法返回 null，否则返回首个错误字段及错误提示。
  */
 export function validateFormSchemaFields(
@@ -868,6 +919,12 @@ export function validateFormSchemaFields(
       return { field: item, message: err }
     }
     seen.add(item.field)
+    if (STATIC_OPTION_WIDGETS.has(item.widget)) {
+      const optErr = validateStaticOptionValues(item.options, item.label || item.field)
+      if (optErr) {
+        return { field: item, message: optErr }
+      }
+    }
   }
   return null
 }

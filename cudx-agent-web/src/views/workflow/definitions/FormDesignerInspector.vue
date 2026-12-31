@@ -4,10 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import {
   flattenFormFields,
+  generateUniqueOptionValue,
   isFieldWidget,
   nextFormUid,
   PATTERN_PRESETS,
   validateFormFieldKey,
+  validateStaticOptionValues,
   type FormFieldItem,
   type FormGridItem,
   type FormItem,
@@ -84,6 +86,13 @@ const selectedFieldKeyError = computed<string | null>(() => {
   return validateFormFieldKey(selectedField.value.field, otherFields)
 })
 
+const selectedFieldOptionsError = computed<string | null>(() => {
+  if (!selectedField.value) return null
+  const w = selectedField.value.widget
+  if (w !== 'SELECT' && w !== 'RADIO' && w !== 'CHECKBOX') return null
+  return validateStaticOptionValues(selectedField.value.options)
+})
+
 const selectedGrid = computed<FormGridItem | null>(() =>
   props.selectedItem && props.selectedItem.widget === 'GRID' ? props.selectedItem : null
 )
@@ -131,11 +140,11 @@ function removeGridCol(index: number) {
 function addOption() {
   if (!selectedField.value) return
   if (!selectedField.value.options) selectedField.value.options = []
-  const nextIdx = selectedField.value.options.length + 1
+  const { value, index } = generateUniqueOptionValue(selectedField.value.options)
   selectedField.value.options.push({
     // 选项{index}
-    label: t('workflow.formDesigner.inspector.optionDefaultLabel', { index: nextIdx }),
-    value: `opt${nextIdx}`
+    label: t('workflow.formDesigner.inspector.optionDefaultLabel', { index }),
+    value
   })
 }
 
@@ -280,7 +289,7 @@ function applyPatternPreset(presetKey: string) {
             "
           >
             <!-- 选项列表 -->
-            <el-form-item :label="t('workflow.formDesigner.inspector.optionsLabel')">
+            <el-form-item :label="t('workflow.formDesigner.inspector.optionsLabel')" :error="selectedFieldOptionsError || undefined">
               <div class="option-list">
                 <div v-for="(opt, idx) in selectedField.options || []" :key="idx" class="option-row">
                   <!-- 显示文本 -->

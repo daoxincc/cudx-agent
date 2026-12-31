@@ -1,5 +1,62 @@
 # Workflow 逻辑与代码审查
 
+## 第九轮复核（f40b4caa）
+
+对比 `fb59537e..f40b4caa`。**WF-33 至 WF-36 通过复测，WF-37 在设计器中通过，定义列表仍有遗漏。** 新增 4 项可复现问题。建议优先补齐列表发布的修订校验，再处理选项值冲突。以下行号对应本轮提交。
+
+### 上轮问题复测
+
+| 编号 | 结果与依据 |
+| --- | --- |
+| WF-33 | [设计器组件测试](../cudx-agent-web/src/views/workflow/definitions/__tests__/DesignerDrawer.spec.ts#L148)覆盖 B 加载中、加载失败、A 响应晚到和保存途中切换。旧会话不能写入 B 或继续发布。 |
+| WF-34 | [前端](../cudx-agent-web/src/views/workflow/definitions/__tests__/DesignerDrawer.spec.ts#L269)和[后端](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L201)拦截空表达式或缺少必要比较值的分支。GTE、CONTAINS 空值被拒绝，NOT_EMPTY 可不填值。 |
+| WF-35 | [连续复制及分组复制测试](../cudx-agent-web/src/views/workflow/definitions/__tests__/WorkflowFormDesigner.spec.ts#L51)通过。[发布校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L482)也会拒绝重复字段标识。 |
+| WF-36 | [字段校验测试](../cudx-agent-web/src/views/workflow/definitions/__tests__/WorkflowFormDesigner.spec.ts#L83)及[后端原始字段检查](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L466)覆盖空标识和首尾空格。 |
+| WF-37 | [设计器](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L715)传入保存返回的时间戳。服务单测模拟甲保存、乙保存、甲发布，得到 409 且未插入快照。模拟条件更新影响 0 行也返回 409。列表入口见下文。 |
+
+### WF-37 · P1　定义列表仍可发布页面加载后被他人替换的草稿
+
+**静态链路核对，未并发写库。** 甲加载定义列表时记录为 R1，乙随后保存 R2，甲在旧列表点击发布。[列表按钮](../cudx-agent-web/src/views/workflow/definitions/Index.vue#L158)调用[仅传 ID 的方法](../cudx-agent-web/src/views/workflow/definitions/Index.vue#L38)。[接口](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controller/WorkflowDefinitionController.java#L98)允许空请求体，[发布服务](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowDefinitionServiceImpl.java#L318)因此跳过调用方修订校验，读取 R2 并以甲的身份生成快照。后续更新条件比较的是服务本次读到的 R2，无法识别甲看到的 R1。
+
+建议列表发送 `row.updatedAt`，发生冲突时刷新并提示重新核对。对必须绑定草稿的发布入口要求提供修订时间。回归时验证旧行发布返回 409、版本不增加，刷新确认后才能发布。
+
+### WF-38 · P2　删除再添加单选项后，两个选项同时显示选中
+
+新建 RADIO，保留默认的 opt1、opt2。删除第一项再新增一项，将新项文案改为不同内容。[属性面板](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L132)按剩余数量加一生成 opt2，与保留项相同。[渲染器](../cudx-agent-web/src/components/workflow/WorkflowFormRenderNode.vue#L184)用该值作为组件键和提交值。
+
+真实 Element Plus 组件测试确认，前端校验通过，回填 opt2 后有 **2 个** `.el-radio.is-checked`。后端[先用集合去重](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L942)，[发布只检查非空](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L486)，两种选择最终都只能保存为 opt2。
+
+建议新增时跳过已使用的值，发布时逐项拒绝空值和重复值。覆盖 RADIO、SELECT、CHECKBOX 的删除再新增、手工改重和回填。
+
+### WF-39 · P2　表单能区分的选项值在条件路由中被合并
+
+用 RADIO 配置两个值 A 和 a，发布校验通过。[表单服务](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L672)接受并保留小写 a。实际执行 `start.x EQ A` 却命中第一条分支，后面的 a 分支没有机会执行。A 和带首尾空格的 `" A "` 也复现了相同结果。[条件比较](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L167)会去除首尾空格并忽略大小写。
+
+建议明确选项编码的比较规则。若保留现有文本比较语义，发布时拒绝按该规则等价的选项值。若业务要求区分大小写，按选项原值匹配并回归已有文本条件。
+
+### WF-40 · P2　重复节点或分支 ID 让执行路径与图中配置不一致
+
+通过构造图调用发布校验及引擎查询方法复现，尚未观察到常规拖拽生成同名节点。
+
+- 图为 `s → x → z`，节点数组依次包含 ID 同为 x 的 CC 和 APPROVAL。[校验器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L56)将 ID 放入集合后通过校验。[执行引擎](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowEngine.java#L259)通过[首项查找](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/model/WorkflowGraph.java#L27)只取到 CC，另一个审批节点不会被选中。
+- 条件分支和默认分支共用 yes，各连一个不同的结束节点。[分支校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L146)通过。输入 B 未命中 EQ A 时，默认分支返回 yes，[查询出边](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/model/WorkflowGraph.java#L55)得到两条，[引擎](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowEngine.java#L416)会将两个目标都加入队列。
+
+建议在构建可达节点集合前拒绝重复节点 ID，并在每个条件节点内检查分支 ID 唯一性。保留单个合法分支连接多个目标的能力。
+
+### WF-41 · P2　缺少默认分支的条件图能发布，未命中时执行抛错
+
+构造仅有 `start.x EQ A` 的条件节点，分支已连接结束节点。[发布校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L139)通过，输入 B 时[执行器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L82)抛出 `IllegalStateException`。设计器[禁止删除默认分支](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L496)，风险主要涉及存量或其他方式写入的图。
+
+建议发布前要求条件节点恰有一个有效且已接线的默认分支。测试缺失、多个默认分支及正常兜底路径。对存量图先做兼容性检查。
+
+### 验证范围
+
+- Maven 工作流测试共 174 项，165 通过，0 失败，9 跳过。当前环境无可用 Docker，两个 PostgreSQL 集成测试类未执行，未验证真实并发事务和回滚。
+- 前端 `test:unit workflow` 共 8 个文件、33 项全部通过，`typecheck` 与生产构建通过。
+- 另用临时 Vitest 用例挂载属性面板和真实单选控件，用 JShell 调用编译后的表单服务、图校验器和条件执行器。已移除临时用例。未执行完整线上流程，本轮仅更新文档。
+
+---
+
 ## 第八轮复核（fb59537e）
 
 对比 `89a17fdf..fb59537e`。**WF-28 至 WF-32 的原场景均通过复测。** 本轮复现 4 项新问题，另发现 1 项需并发联调的风险。优先处理 WF-33 和 WF-34，避免错误草稿写入及流程条件误选。以下行号对应本轮提交。

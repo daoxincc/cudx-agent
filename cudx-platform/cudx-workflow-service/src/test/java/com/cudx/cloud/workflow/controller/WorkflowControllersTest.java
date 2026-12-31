@@ -10,6 +10,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.workflow.dto.AddSignTaskRequest;
 import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
+import com.cudx.cloud.workflow.dto.PublishDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
 import com.cudx.cloud.workflow.dto.StartInstanceRequest;
@@ -181,7 +182,9 @@ class WorkflowControllersTest {
         assertNotNull(controller.create(new SaveDefinitionRequest("C", "N", "HR", "icon", "d", null)).data());
         assertNotNull(controller.update(id, new SaveDefinitionRequest("C", "N", "HR", "icon", "d", null)).data());
         assertNotNull(controller.saveGraph(id, new SaveGraphRequest("{}", "[]")).data());
-        assertNotNull(controller.publish(id, null).data());
+        BusinessException missingRevEx = assertThrows(BusinessException.class, () -> controller.publish(id, null));
+        assertEquals("workflow.definition.draft_revision_required", missingRevEx.getMessageCode());
+        assertNotNull(controller.publish(id, new PublishDefinitionRequest(java.time.OffsetDateTime.now())).data());
         assertNotNull(controller.toggleStatus(id, Map.of("status", "DISABLED")).data());
         assertEquals(0, controller.delete(id).code());
         verify(definitionService).delete(any(), eq(id));

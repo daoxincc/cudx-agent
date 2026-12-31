@@ -99,6 +99,10 @@ public class WorkflowDefinitionController {
             @PathVariable UUID id,
             @RequestBody(required = false) PublishDefinitionRequest req
     ) {
+        if (req == null || req.expectedUpdatedAt() == null) {
+            // 发布流程必须携带草稿修订时间，请刷新页面后重试
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_DRAFT_REVISION_REQUIRED);
+        }
         return R.ok(definitionService.publish(requireUser(), id, req));
     }
 
