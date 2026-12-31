@@ -17,6 +17,11 @@ import com.cudx.cloud.job.mapper.JobInfoMapper;
 import com.cudx.cloud.job.mapper.JobLogMapper;
 import com.cudx.cloud.job.mapper.JobSchedulerLockMapper;
 import com.cudx.cloud.job.scheduler.JobAlarmService;
+import com.cudx.cloud.job.scheduler.CudxJobSchedulerProperties;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.cudx.cloud.job.scheduler.JobDispatcher;
 import com.cudx.cloud.job.scheduler.JobSchedulerEngine;
 import com.cudx.cloud.job.scheduler.ScheduleTimeCalculator;
@@ -533,5 +538,118 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(0, logMapper.retryUndelivered(entry, UuidV7Util.nextId(), 0));
         assertEquals(JobHandleStatus.FAILED.name(), logMapper.selectById(id).getHandleStatus());
         assertTrue(jobInfoMapper.duePlans(100).stream().anyMatch(plan -> id.equals(plan.sourceLogId())));
+    }
+
+    /** 两个独立调度节点同时消费同一批计划，包含模拟崩溃遗留的一次性任务。 */
+    @Test
+    void concurrentSchedulersRecoverDisconnectedClaimWithoutDuplicateDelivery() throws Exception {
+        int count = 200;
+        var plans = new ArrayList<JobPlan>();
+        UUID job = insertJob("load", 1, OffsetDateTime.now().plusHours(1));
+        UUID once = insertJob("once_recovery", 0, null);
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>().eq(JobInfoEntity::getId, once)
+                .set(JobInfoEntity::getScheduleType, "ONCE"));
+        OffsetDateTime due = jobInfoMapper.selectDbNow().minusSeconds(1);
+        for (int index = 0; index < count; index++) {
+            var plan = new JobPlan(UuidV7Util.nextId(), TEST_TENANT, index == 0 ? once : job,
+                    0, "BEAN", due, null);
+            jobInfoMapper.insertPlan(plan);
+            plans.add(plan);
+        }
+        disconnectBeforeCommit(plans.getFirst());
+        var recovered = jobInfoMapper.duePlans(count).stream()
+                .filter(plan -> TEST_TENANT.equals(plan.tenantId())).toList();
+        assertEquals(count, recovered.size());
+
+        var receipts = ConcurrentHashMap.<UUID>newKeySet();
+        var onceCalls = new AtomicInteger();
+        var calls = new AtomicInteger();
+        var delivered = new CountDownLatch(count);
+        org.mockito.Mockito.when(dispatcher.dispatch(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            JobDispatcher.DispatchCommand command = invocation.getArgument(0);
+            UUID logId = command.claimedLog().getId();
+            if (once.equals(command.job().getId())) {
+                onceCalls.incrementAndGet();
+            }
+            calls.incrementAndGet();
+            receipts.add(logId);
+            delivered.countDown();
+            return logId;
+        });
+        JobSchedulerEngine first = testNode(count);
+        JobSchedulerEngine second = testNode(count);
+        try (ExecutorService nodes = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            Future<?> a = nodes.submit(UserContextHolder.wrap(() -> submitBatch(first, recovered, start)));
+            Future<?> b = nodes.submit(UserContextHolder.wrap(() -> submitBatch(second, recovered, start)));
+            start.countDown();
+            a.get(10, TimeUnit.SECONDS);
+            b.get(10, TimeUnit.SECONDS);
+            assertTrue(delivered.await(25, TimeUnit.SECONDS));
+        } finally {
+            first.stop();
+            second.stop();
+        }
+        assertEquals(count, calls.get());
+        assertEquals(count, receipts.size());
+        assertEquals(1, onceCalls.get());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM job_center.job_plan WHERE tenant_id = ?", Integer.class, TEST_TENANT));
+        assertEquals(count, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM job_center.job_log WHERE tenant_id = ?", Integer.class, TEST_TENANT));
+    }
+
+    /**
+     * 使用独立连接中断尚未提交的消费，不影响连接池或其他会话。
+     *
+     * @param plan 测试计划
+     * @throws SQLException 数据库访问失败
+     */
+    private void disconnectBeforeCommit(JobPlan plan) throws SQLException {
+        String url = EXTERNAL_URL.isBlank() ? pgContainer.getJdbcUrl() : EXTERNAL_URL;
+        String user = EXTERNAL_URL.isBlank() ? pgContainer.getUsername() : EXTERNAL_USER;
+        String password = EXTERNAL_URL.isBlank() ? pgContainer.getPassword() : EXTERNAL_PASS;
+        try (Connection connection = DriverManager.getConnection(url, user, password);
+             var statement = connection.prepareStatement(
+                     "DELETE FROM job_center.job_plan WHERE tenant_id = ? AND id = ?")) {
+            connection.setAutoCommit(false);
+            statement.setString(1, TEST_TENANT);
+            statement.setObject(2, plan.id());
+            assertEquals(1, statement.executeUpdate());
+            connection.abort(Runnable::run);
+        }
+    }
+
+    /**
+     * 节点各自持有独立的线程池与本地排队集合。
+     *
+     * @param batch 批次大小
+     * @return 测试调度节点
+     */
+    private JobSchedulerEngine testNode(int batch) {
+        var properties = new CudxJobSchedulerProperties();
+        properties.setBatchSize(batch);
+        properties.setDispatchConcurrency(4);
+        return new JobSchedulerEngine(properties, jobInfoMapper, logMapper, new ScheduleTimeCalculator(),
+                dispatcher, alarm, new TransactionTemplate(transactionManager));
+    }
+
+    /**
+     * 同步开始竞争，限定在本测试的租户计划内。
+     *
+     * @param node 调度节点
+     * @param plans 恢复的到期计划
+     * @param start 起跑信号
+     */
+    private void submitBatch(JobSchedulerEngine node, List<JobPlan> plans, CountDownLatch start) {
+        try {
+            assertTrue(start.await(3, TimeUnit.SECONDS));
+            for (JobPlan plan : plans) {
+                ReflectionTestUtils.invokeMethod(node, "submitPlan", plan);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("并发测试被中断", ex);
+        }
     }
 }
