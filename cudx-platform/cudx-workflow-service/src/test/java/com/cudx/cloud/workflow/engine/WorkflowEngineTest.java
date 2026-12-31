@@ -112,7 +112,7 @@ class WorkflowEngineTest {
         assertEquals("[]", instance.getCurrentNodeIds());
         assertNotNull(instance.getFinishedAt());
         assertTrue(instance.getVariables().contains("\"matched\":\"high\""));
-        verify(instanceMapper, atLeastOnce()).updateById(instance);
+        verify(instanceMapper, atLeastOnce()).update(any());
     }
 
     @Test
@@ -374,7 +374,7 @@ class WorkflowEngineTest {
         assertEquals(WorkflowInstanceStatus.WAITING_HUMAN.name(), instance.getStatus());
         assertEquals("[\"start\"]", instance.getCurrentNodeIds());
         verify(nodeExecutionMapper, never()).update(any(LambdaUpdateWrapper.class));
-        verify(instanceMapper, never()).updateById(any(WfInstanceEntity.class));
+        verify(instanceMapper, never()).update(any());
     }
 
     @Test

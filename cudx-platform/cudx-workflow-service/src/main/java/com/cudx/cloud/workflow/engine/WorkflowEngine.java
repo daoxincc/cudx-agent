@@ -45,7 +45,6 @@ public class WorkflowEngine {
     private static final String JOIN_STATUS_ALREADY_JOINED = "ALREADY_JOINED";
 
     private final Map<WorkflowNodeType, NodeExecutor> executorMap = new EnumMap<>(WorkflowNodeType.class);
-    private final WfInstanceMapper instanceMapper;
     private final WfNodeExecutionMapper nodeExecutionMapper;
     private final WorkflowListenerDispatcher listenerDispatcher;
     private final ObjectMapper objectMapper;
@@ -93,7 +92,6 @@ public class WorkflowEngine {
         for (NodeExecutor executor : executors) {
             executorMap.put(executor.supportedType(), executor);
         }
-        this.instanceMapper = instanceMapper;
         this.nodeExecutionMapper = nodeExecutionMapper;
         this.listenerDispatcher = listenerDispatcher;
         this.objectMapper = objectMapper;
@@ -597,10 +595,7 @@ public class WorkflowEngine {
         if (queue.isEmpty()) {
             return;
         }
-        instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
-        instance.setErrorMessage(null);
-        instance.setFinishedAt(null);
-        instanceMapper.updateById(instance);
+        statePersistenceSupport.resumeRunning(instance);
         advance(instance, graph, queue, waitingNodes);
     }
 

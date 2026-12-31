@@ -10,6 +10,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfActionWritebackLedgerEntity;
@@ -506,7 +507,20 @@ final class ControlledActionWritebackRecoverySupport {
                         instance.setCurrentNodeIds(responseSupport.writeJsonSafe(restoredWaitingActionNodeIds));
                         instance.setErrorMessage(null);
                         instance.setFinishedAt(null);
-                        instanceMapper.updateById(instance);
+                        // 显式清除失败信息，避免已恢复的挂起实例仍显示为已结束。
+                        int restored = instanceMapper.update(new LambdaUpdateWrapper<WfInstanceEntity>()
+                                .eq(WfInstanceEntity::getId, instance.getId())
+                                .eq(WfInstanceEntity::getStatus, WorkflowInstanceStatus.FAILED.name())
+                                .set(WfInstanceEntity::getStatus, instance.getStatus())
+                                .set(WfInstanceEntity::getCurrentNodeIds, instance.getCurrentNodeIds(),
+                                        "typeHandler=" + PgJsonbStringTypeHandler.class.getName())
+                                .set(WfInstanceEntity::getErrorMessage, null)
+                                .set(WfInstanceEntity::getFinishedAt, null)
+                                .set(WfInstanceEntity::getUpdatedAt, now));
+                        if (restored == 0) {
+                            // 仅执行失败的流程实例支持重试，状态变化时回滚本次恢复。
+                            throw BusinessException.of(WorkflowErrorCode.INSTANCE_RETRY_ONLY_FAILED);
+                        }
                         if (!redispatchSiblings.isEmpty()) {
                             WorkflowGraph graph = loadInstanceGraph(instance);
                             if (graph != null) {

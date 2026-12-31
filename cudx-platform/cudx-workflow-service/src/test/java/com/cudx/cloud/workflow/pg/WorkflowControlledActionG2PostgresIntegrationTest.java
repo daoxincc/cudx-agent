@@ -57,6 +57,7 @@ import com.cudx.cloud.workflow.controlledaction.ExternalResultQueryPort;
 import com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler;
 import com.cudx.cloud.workflow.service.impl.WorkflowCcSupport;
 import com.cudx.cloud.workflow.controlledaction.WorkflowControlledActionCoordinator;
+import com.cudx.cloud.workflow.controlledaction.ControlledActionWritebackHandler;
 import com.cudx.cloud.workflow.service.impl.WorkflowDetailViewSupport;
 import com.cudx.cloud.workflow.service.impl.WorkflowRuntimeServiceImpl;
 import com.cudx.cloud.workflow.task.WorkflowTaskActionSupport;
@@ -133,7 +134,7 @@ import static org.mockito.Mockito.when;
 class WorkflowControlledActionG2PostgresIntegrationTest {
 
     @TestConfiguration
-    @Import({WorkflowTaskActionSupport.class, ApprovalNodeExecutor.class})
+    @Import({WorkflowTaskActionSupport.class, ApprovalNodeExecutor.class, WorkflowControlledActionCoordinator.class})
     static class G2TestConfig {
         @Bean
         ObjectMapper g2ObjectMapper() {
@@ -217,6 +218,12 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     private WorkflowEngine workflowEngine;
     @Autowired
     private WorkflowRuntimeServiceImpl runtimeService;
+    @Autowired
+    private WorkflowControlledActionCoordinator recoveryCoordinator;
+    @MockitoBean
+    private ControlledActionExecutionGuard executionGuard;
+    @MockitoBean
+    private ControlledActionWritebackHandler writebackHandler;
     @Autowired
     private WorkflowTaskActionSupport approvalActions;
     @MockitoBean
@@ -447,6 +454,33 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
     void tearDown() {
         UserContextHolder.clear();
         cleanData();
+    }
+
+    /** 回写恢复已提交后即使立即重试再次失败，挂起实例也不能保留上一次的终态信息。 */
+    @Test
+    void retryRestoresActiveInstanceWithoutFailureMetadata() throws Exception {
+        assertTrue(AopUtils.isAopProxy(recoveryCoordinator));
+        UUID definition = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START"},{"id":"act1","type":"HTTP"},{"id":"end","type":"END"}],
+                 "edges":[{"source":"start","target":"act1"},{"source":"act1","target":"end"}]}
+                """);
+        UUID instanceId = insertWaitingActionInstance(definition, "act1", false);
+        UUID executionId = insertNodeExecution(instanceId, "act1", "FAILED");
+        UUID actionId = insertApprovedAction(instanceId, executionId, Map.of("orderId", "retry-1"));
+        jdbcTemplate.update("""
+                UPDATE workflow_center.wf_instance SET status = 'FAILED', error_message = 'old failure',
+                finished_at = NOW() WHERE id = ?
+                """, instanceId);
+        jdbcTemplate.update("""
+                UPDATE workflow_center.wf_controlled_action SET status = 'CONFIRMED', writeback_status = 'FAILED'
+                WHERE id = ?
+                """, actionId);
+        when(writebackHandler.applyBusinessWriteback(any(), any())).thenThrow(new IllegalStateException("模拟回写失败"));
+        recoveryCoordinator.retryFailedWriteback(actionId, "operator");
+        WfInstanceEntity restored = instanceMapper.selectById(instanceId);
+        assertEquals(WorkflowInstanceStatus.WAITING_ACTION.name(), restored.getStatus());
+        assertNull(restored.getErrorMessage());
+        assertNull(restored.getFinishedAt());
     }
 
     /** 从发起到完结，验证延期、转人工与真实超时在事务入口的分界。 */

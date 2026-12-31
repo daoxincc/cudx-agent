@@ -72,6 +72,7 @@ class ControlledActionG1AcceptanceTest {
         configuration.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
         TableInfoHelper.initTableInfo(assistant, WfControlledActionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, com.cudx.cloud.workflow.entity.WfInstanceEntity.class);
         TableInfoHelper.initTableInfo(assistant, com.cudx.cloud.workflow.entity.WfOutboxEventEntity.class);
         TableInfoHelper.initTableInfo(assistant, com.cudx.cloud.workflow.entity.WfNodeExecutionEntity.class);
     }
@@ -566,6 +567,7 @@ class ControlledActionG1AcceptanceTest {
         when(actionMapper.lockByIdForUpdate(actionId)).thenReturn(approvedAction);
         when(nodeExecMapper.selectById(nodeExecId)).thenReturn(failedNode);
         when(instanceMapper.selectById(instId)).thenReturn(failedInst);
+        when(instanceMapper.update(any())).thenReturn(1);
         when(outboxMapper.selectPage(any(), any())).thenReturn(outboxPage);
         when(outboxMapper.selectById(outboxId)).thenReturn(failedOutbox);
         when(outboxMapper.lockByIdForUpdate(outboxId)).thenReturn(failedOutbox);
@@ -670,6 +672,7 @@ class ControlledActionG1AcceptanceTest {
         when(nodeExecMapper.selectById(nodeExecId)).thenReturn(failedNode);
         when(nodeExecMapper.selectList(any())).thenReturn(List.of(cancelledSibling, failedNode));
         when(instanceMapper.selectById(instId)).thenReturn(failedInst);
+        when(instanceMapper.update(any())).thenReturn(1);
         when(versionMapper.selectOne(any())).thenReturn(ver);
         when(workflowEngine.parseGraph("{}")).thenReturn(graph);
         when(outboxMapper.selectPage(any(), any())).thenReturn(outboxPage);
@@ -767,6 +770,7 @@ class ControlledActionG1AcceptanceTest {
         when(nodeExecMapper.selectById(nodeAExecId)).thenReturn(failedNodeA);
         when(nodeExecMapper.selectList(any())).thenReturn(List.of(cancelledNodeB, failedNodeA));
         when(instanceMapper.selectById(instId)).thenReturn(failedInst);
+        when(instanceMapper.update(any())).thenReturn(1);
         when(outboxMapper.selectPage(any(), any())).thenReturn(outboxPage);
         when(outboxMapper.selectById(outboxId)).thenReturn(failedOutbox);
         when(outboxMapper.lockByIdForUpdate(outboxId)).thenReturn(failedOutbox);
@@ -872,6 +876,7 @@ class ControlledActionG1AcceptanceTest {
         when(nodeExecMapper.selectById(nodeAExecId)).thenReturn(failedNodeA);
         when(nodeExecMapper.selectList(any())).thenReturn(List.of(cancelledNodeB, failedNodeA));
         when(instanceMapper.selectById(instId)).thenReturn(failedInst);
+        when(instanceMapper.update(any())).thenReturn(1);
         when(versionMapper.selectOne(any())).thenReturn(ver);
         when(workflowEngine.parseGraph("{}")).thenReturn(graph);
         when(outboxMapper.selectPage(any(), any())).thenReturn(outboxPage);

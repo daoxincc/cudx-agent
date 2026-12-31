@@ -88,9 +88,11 @@ final class WorkflowEngineStatePersistenceSupport {
     void saveWaitingState(WfInstanceEntity instance, Set<String> waitingNodes, Map<String, Object> variables) {
         WorkflowInstanceStatus resolvedStatus = resolveWaitingInstanceStatus(instance.getId(), waitingNodes);
         instance.setStatus(resolvedStatus.name());
+        instance.setFinishedAt(null);
+        instance.setErrorMessage(null);
         instance.setCurrentNodeIds(topologySupport.writeJsonSafe(waitingNodes));
         instance.setVariables(topologySupport.writeJsonSafe(variables));
-        instanceMapper.updateById(instance);
+        persistInstanceState(instance);
     }
 
     /**
@@ -162,10 +164,11 @@ final class WorkflowEngineStatePersistenceSupport {
     private void completeInstance(WfInstanceEntity instance, Map<String, Object> variables) {
         OffsetDateTime now = OffsetDateTime.now();
         instance.setStatus(WorkflowInstanceStatus.COMPLETED.name());
+        instance.setErrorMessage(null);
         instance.setCurrentNodeIds("[]");
         instance.setVariables(topologySupport.writeJsonSafe(variables));
         instance.setFinishedAt(now);
-        instanceMapper.updateById(instance);
+        persistInstanceState(instance);
     }
 
     /**
@@ -235,7 +238,7 @@ final class WorkflowEngineStatePersistenceSupport {
         }
         instance.setErrorMessage(errorMessage);
         instance.setFinishedAt(now);
-        instanceMapper.updateById(instance);
+        persistInstanceState(instance);
     }
 
     /**
@@ -381,24 +384,38 @@ final class WorkflowEngineStatePersistenceSupport {
      * @param instance 流程实例
      */
     void resetInstanceForJump(WfInstanceEntity instance) {
-        OffsetDateTime now = OffsetDateTime.now();
+        instance.setCurrentNodeIds("[]");
+        resumeRunning(instance);
+    }
+
+    /**
+     * 恢复运行并清除失败终态，保留仍在等待的兄弟分支。
+     *
+     * @param instance 待恢复的实例
+     */
+    void resumeRunning(WfInstanceEntity instance) {
         instance.setStatus(WorkflowInstanceStatus.RUNNING.name());
         instance.setErrorMessage(null);
         instance.setFinishedAt(null);
-        instance.setCurrentNodeIds("[]");
-        instance.setUpdatedAt(now);
-        // 显式清空 error_message 与 finished_at（避免 MyBatis-Plus updateById 忽略 null 列导致失败实例重试后仍残留结束时间与失败原因）
-        LambdaUpdateWrapper<WfInstanceEntity> resetWrapper = new LambdaUpdateWrapper<WfInstanceEntity>()
+        persistInstanceState(instance);
+    }
+
+    /**
+     * 只保存引擎维护的状态与上下文，显式写入可空终态列，避免恢复后保留旧值。
+     *
+     * @param instance 已应用状态变更的实例
+     */
+    private void persistInstanceState(WfInstanceEntity instance) {
+        instance.setUpdatedAt(OffsetDateTime.now());
+        instanceMapper.update(new LambdaUpdateWrapper<WfInstanceEntity>()
                 .eq(WfInstanceEntity::getId, instance.getId())
-                .set(WfInstanceEntity::getStatus, WorkflowInstanceStatus.RUNNING.name())
-                .set(WfInstanceEntity::getErrorMessage, null)
-                .set(WfInstanceEntity::getFinishedAt, null)
-                .set(WfInstanceEntity::getCurrentNodeIds, "[]", JSONB_TYPE_HANDLER_MAPPING)
-                .set(WfInstanceEntity::getUpdatedAt, now);
-        if (instance.getVariables() != null) {
-            resetWrapper.set(WfInstanceEntity::getVariables, instance.getVariables(), JSONB_TYPE_HANDLER_MAPPING);
-        }
-        instanceMapper.update(resetWrapper);
+                .set(WfInstanceEntity::getStatus, instance.getStatus())
+                .set(WfInstanceEntity::getErrorMessage, instance.getErrorMessage())
+                .set(WfInstanceEntity::getFinishedAt, instance.getFinishedAt())
+                .set(WfInstanceEntity::getCurrentNodeIds, instance.getCurrentNodeIds(), JSONB_TYPE_HANDLER_MAPPING)
+                .set(instance.getVariables() != null, WfInstanceEntity::getVariables,
+                        instance.getVariables(), JSONB_TYPE_HANDLER_MAPPING)
+                .set(WfInstanceEntity::getUpdatedAt, instance.getUpdatedAt()));
     }
 
     /**
