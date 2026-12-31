@@ -187,7 +187,7 @@ class WorkflowListenerAndParticipantTest extends AbstractWorkflowListenerTestSup
         realLogService.saveInNewTransaction(oldLog);
         realLogService.updateInNewTransaction(oldLog);
         verify(logMapper).insert(oldLog);
-        verify(logMapper).updateById(oldLog);
+        verify(logMapper).update(any());
     }
 
     @Test

@@ -293,7 +293,12 @@ class WorkflowRuntimeAndDetailViewTest {
         runtimeService.terminateInstance(user("u1", false), instId, "撤销申请");
         assertEquals(WorkflowInstanceStatus.CANCELLED.name(), inst.getStatus());
         verify(taskMapper).update(any(LambdaUpdateWrapper.class));
-        verify(instanceMapper).updateById(inst);
+        org.mockito.ArgumentCaptor<LambdaUpdateWrapper<WfInstanceEntity>> update =
+                org.mockito.ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(instanceMapper).update(update.capture());
+        String columns = update.getValue().getSqlSet();
+        assertTrue(columns.contains("current_node_ids") && columns.contains("finished_at"));
+        assertTrue(!columns.contains("variables") && !columns.contains("form_data"));
 
         // 已结束实例再次终止报错
         assertThrows(BusinessException.class, () -> runtimeService.terminateInstance(user("u1", false), instId, "again"));

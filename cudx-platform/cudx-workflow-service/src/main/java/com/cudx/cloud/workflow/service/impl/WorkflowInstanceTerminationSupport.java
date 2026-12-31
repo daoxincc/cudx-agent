@@ -11,6 +11,7 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
+import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
@@ -145,7 +146,14 @@ final class WorkflowInstanceTerminationSupport {
         instance.setCurrentNodeIds("[]");
         instance.setErrorMessage(reason != null && !reason.isBlank() ? reason.trim() : "已由 " + user.username() + " 终止");
         instance.setFinishedAt(now);
-        instanceMapper.updateById(instance);
+        instanceMapper.update(new LambdaUpdateWrapper<WfInstanceEntity>()
+                .eq(WfInstanceEntity::getId, instance.getId())
+                .set(WfInstanceEntity::getStatus, instance.getStatus())
+                .set(WfInstanceEntity::getCurrentNodeIds, instance.getCurrentNodeIds(),
+                        "typeHandler=" + PgJsonbStringTypeHandler.class.getName())
+                .set(WfInstanceEntity::getErrorMessage, instance.getErrorMessage())
+                .set(WfInstanceEntity::getFinishedAt, now)
+                .set(WfInstanceEntity::getUpdatedAt, now));
     }
 
     /**

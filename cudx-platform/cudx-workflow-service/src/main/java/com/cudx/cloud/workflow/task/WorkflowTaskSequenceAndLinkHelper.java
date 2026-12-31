@@ -594,7 +594,11 @@ final class WorkflowTaskSequenceAndLinkHelper {
         }
         if (removed) {
             instance.setVariables(rejectAndAuditHelper.writeJsonSafe(variables));
-            instanceMapper.updateById(instance);
+            // 退回时只移除汇聚变量，避免回写旧的流程状态或表单快照。
+            instanceMapper.update(new LambdaUpdateWrapper<WfInstanceEntity>()
+                    .eq(WfInstanceEntity::getId, instance.getId())
+                    .set(WfInstanceEntity::getVariables, instance.getVariables(), JSONB_TYPE_HANDLER_MAPPING)
+                    .set(WfInstanceEntity::getUpdatedAt, now));
         }
     }
 }

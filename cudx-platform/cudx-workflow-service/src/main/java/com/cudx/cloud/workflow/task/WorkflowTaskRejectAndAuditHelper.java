@@ -1,6 +1,7 @@
 package com.cudx.cloud.workflow.task;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
@@ -231,7 +232,10 @@ final class WorkflowTaskRejectAndAuditHelper {
         history.add(entry);
         output.put("formChanges", history);
         exec.setOutputData(writeJsonSafe(output));
-        nodeExecutionMapper.updateById(exec);
+        nodeExecutionMapper.update(new LambdaUpdateWrapper<WfNodeExecutionEntity>()
+                .eq(WfNodeExecutionEntity::getId, exec.getId())
+                .set(WfNodeExecutionEntity::getOutputData, exec.getOutputData(),
+                        WorkflowTaskSequenceAndLinkHelper.JSONB_TYPE_HANDLER_MAPPING));
     }
 
     /**
@@ -487,7 +491,11 @@ final class WorkflowTaskRejectAndAuditHelper {
         if (!writeBack.isEmpty()) {
             variables.putAll(writeBack);
             instance.setVariables(writeJsonSafe(variables));
-            instanceMapper.updateById(instance);
+            instanceMapper.update(new LambdaUpdateWrapper<WfInstanceEntity>()
+                    .eq(WfInstanceEntity::getId, instance.getId())
+                    .set(WfInstanceEntity::getVariables, instance.getVariables(),
+                            WorkflowTaskSequenceAndLinkHelper.JSONB_TYPE_HANDLER_MAPPING)
+                    .set(WfInstanceEntity::getUpdatedAt, OffsetDateTime.now()));
         }
     }
 
