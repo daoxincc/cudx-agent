@@ -4,18 +4,22 @@ import com.cudx.cloud.api.job.dto.JobCallbackRequest;
 import com.cudx.cloud.common.security.UserContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /** 未确认回调的本地持久化与退避补偿，每个执行器实例独占一个目录。 */
 public final class JobCallbackOutbox implements AutoCloseable {
+    /** 仅扫描日志编号与回调状态组成的文件，避免移动目录中的其他配置。 */
+    private static final String CALLBACK_FILE_GLOB = "????????-????-????-????-????????????-*.json";
     private static final Logger log = LoggerFactory.getLogger(JobCallbackOutbox.class);
     private static final int MAX_RETRIES = 12;
     private final JobCallbackSink sink;
@@ -56,7 +60,7 @@ public final class JobCallbackOutbox implements AutoCloseable {
             boolean interrupted = Thread.interrupted();
             try {
                 Files.createDirectories(directory);
-                Path target = directory.resolve(request.logId() + "-" + request.handleStatus() + ".json");
+                Path target = directory.resolve(fileName(request));
                 store(target, new Pending(request, 0, System.currentTimeMillis()));
             } catch (IOException | RuntimeException failure) {
                 log.error("任务回调无法持久化，需人工核查，日志编号={}", request.logId(), failure);
@@ -95,7 +99,7 @@ public final class JobCallbackOutbox implements AutoCloseable {
             if (!Files.isDirectory(directory)) {
                 return;
             }
-            try (var files = Files.newDirectoryStream(directory, "*.json")) {
+            try (var files = Files.newDirectoryStream(directory, CALLBACK_FILE_GLOB)) {
                 for (Path file : files) {
                     if (worker.isShutdown()) {
                         break;
@@ -120,7 +124,21 @@ public final class JobCallbackOutbox implements AutoCloseable {
      * @throws IOException 回调文件读写失败
      */
     private void retry(Path file, long now) throws IOException {
-        Pending pending = mapper.readValue(Files.readAllBytes(file), Pending.class);
+        Pending pending;
+        try {
+            pending = mapper.readValue(Files.readAllBytes(file), Pending.class);
+        } catch (JacksonException ex) {
+            // 仅隔离无法反序列化的记录，临时读写异常仍留待下轮恢复。
+            log.error("任务回调文件解析失败，文件={}", file.getFileName(), ex);
+            isolateInvalid(file);
+            return;
+        }
+        if (pending == null || pending.request() == null || pending.request().logId() == null
+                || pending.request().handleStatus() == null || pending.attempt() < 0 || pending.attempt() >= MAX_RETRIES
+                || !file.getFileName().toString().equals(fileName(pending.request()))) {
+            isolateInvalid(file);
+            return;
+        }
         if (pending.due() > now) {
             return;
         }
@@ -148,5 +166,30 @@ public final class JobCallbackOutbox implements AutoCloseable {
 
     /** 持久化的请求、已补偿次数和下次可投递时间。 */
     private record Pending(JobCallbackRequest request, int attempt, long due) {
+    }
+
+    /**
+     * 生成回调文件名，重放时用同一规则核对记录归属。
+     *
+     * @param request 回调请求
+     * @return 文件名
+     */
+    private String fileName(JobCallbackRequest request) {
+        return request.logId() + "-" + request.handleStatus() + ".json";
+    }
+
+    /**
+     * 将损坏的记录移出扫描范围，保留原始内容供人工核查。
+     *
+     * @param file 回调文件
+     * @throws IOException 移动失败
+     */
+    private void isolateInvalid(Path file) throws IOException {
+        Path target = file.resolveSibling(file.getFileName() + ".invalid");
+        if (Files.exists(target)) {
+            target = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".invalid");
+        }
+        Files.move(file, target);
+        log.error("已隔离无效任务回调记录，需人工核查，文件={}", target.getFileName());
     }
 }

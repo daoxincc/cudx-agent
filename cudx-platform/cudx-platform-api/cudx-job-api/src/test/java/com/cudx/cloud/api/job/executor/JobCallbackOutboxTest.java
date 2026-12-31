@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -33,6 +35,28 @@ class JobCallbackOutboxTest {
             second.replay(Long.MAX_VALUE);
             second.replay(Long.MAX_VALUE);
             assertEquals(List.of(request), received);
+        }
+    }
+
+    /**
+     * 损坏或缺少请求的文件应保留并隔离，不能反复重试或向下游发送空请求。
+     *
+     * @param directory 补偿目录
+     * @throws IOException 读写测试文件失败
+     */
+    @Test
+    void isolatesCorruptEntries(@TempDir Path directory) throws IOException {
+        var received = new ArrayList<JobCallbackRequest>();
+        var mapper = JsonMapper.builder().build();
+        try (var outbox = new JobCallbackOutbox(received::add, mapper, directory)) {
+            for (String data : List.of("{", "null", "{}")) {
+                String name = UUID.randomUUID() + "-SUCCESS.json";
+                Files.writeString(directory.resolve(name), data);
+                outbox.replay(System.currentTimeMillis());
+                assertEquals(data, Files.readString(directory.resolve(name + ".invalid")));
+            }
+            outbox.replay(System.currentTimeMillis());
+            assertEquals(List.of(), received);
         }
     }
 }
