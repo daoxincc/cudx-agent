@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class OAuth2SessionService {
 
     private static final int MAX_LOCAL_SESSIONS = 10_000;
+    private static final Duration DEFAULT_SESSION_TTL = Duration.ofHours(2);
 
     private final StringRedisTemplate redisTemplate;
 
@@ -52,20 +53,28 @@ public class OAuth2SessionService {
         if (jti == null || jti.isBlank()) {
             return;
         }
-        long ttlSeconds = expiresAt != null
-                ? Math.max(60L, Duration.between(Instant.now(), expiresAt).getSeconds())
-                : 7200L;
+        Instant now = Instant.now();
+        Duration ttl = expiresAt == null ? DEFAULT_SESSION_TTL : Duration.between(now, expiresAt);
+        // 过期或不足存储最小时间精度的会话不能重新登记。
+        if (ttl.compareTo(Duration.ofMillis(1)) < 0) {
+            revokeSession(jti, userId);
+            return;
+        }
         String sessionKey = OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti;
         String owner = userId != null && !userId.isBlank() ? userId : "anonymous";
         try {
-            redisTemplate.opsForValue().set(sessionKey, owner, Duration.ofSeconds(ttlSeconds));
+            redisTemplate.opsForValue().set(sessionKey, owner, ttl);
             String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner;
             redisTemplate.opsForSet().add(userSetKey, jti);
             redisTemplate.expire(userSetKey, Duration.ofDays(7));
         } catch (Exception ex) {
             log.warn("登记活跃会话至 Redis 失败，已降级写入本地会话表: jti={}, owner={}, reason={}",
                     jti, owner, ex.getMessage());
-            putLocalSession(jti, owner, Instant.now().plusSeconds(ttlSeconds));
+            // 存储失败耗时也属于会话有效期，降级时沿用原截止时间。
+            Instant deadline = expiresAt == null ? now.plus(ttl) : expiresAt;
+            if (deadline.isAfter(Instant.now())) {
+                putLocalSession(jti, owner, deadline);
+            }
         }
     }
 
@@ -150,12 +159,14 @@ public class OAuth2SessionService {
      * 清理本地兜底会话表中属于指定用户的全部会话。
      *
      * @param owner 会话归属主体标识
-     * @return 实际清理的本地会话编号集合
+     * @return 实际清理的未过期本地会话编号集合
      */
     private Set<String> removeLocalUserSessions(String owner) {
         Set<String> removed = new HashSet<>();
+        Instant now = Instant.now();
         for (Map.Entry<String, LocalSession> entry : localSessions.entrySet()) {
-            if (owner.equals(entry.getValue().owner()) && localSessions.remove(entry.getKey(), entry.getValue())) {
+            if (owner.equals(entry.getValue().owner()) && localSessions.remove(entry.getKey(), entry.getValue())
+                    && entry.getValue().expiresAt().isAfter(now)) {
                 removed.add(entry.getKey());
             }
         }

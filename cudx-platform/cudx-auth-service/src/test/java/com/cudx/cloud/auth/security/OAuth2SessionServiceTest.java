@@ -16,6 +16,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -105,5 +106,25 @@ class OAuth2SessionServiceTest {
 
         assertEquals(1L, service.revokeAllUserSessions("user-1"));
         verify(setOps).remove(index, "jti-a");
+    }
+
+    /** 已过期的访问令牌不应重新登记成活跃会话。 */
+    @Test
+    void expiredSessionIsRemovedInsteadOfRegistered() {
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+        service.registerSession("expired", "user-1", Instant.now().minusSeconds(5));
+        verify(redisTemplate, never()).opsForValue();
+        verify(redisTemplate).delete(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "expired");
+        verify(setOps).remove(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-1", "expired");
+    }
+
+    /** 短期令牌的会话有效期不能被延长到一分钟。 */
+    @Test
+    void shortSessionUsesRemainingLifetime() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+        service.registerSession("short", "user-1", Instant.now().plusSeconds(15));
+        verify(valueOps).set(eq(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "short"), eq("user-1"),
+                argThat((Duration ttl) -> ttl.isPositive() && ttl.compareTo(Duration.ofSeconds(15)) <= 0));
     }
 }
