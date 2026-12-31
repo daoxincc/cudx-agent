@@ -6,6 +6,7 @@ import com.cudx.cloud.api.job.enums.JobBlockStrategy;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
+import com.cudx.cloud.common.security.UserContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -164,7 +165,8 @@ public class JobExecutionEngine {
         }
 
         try {
-            Future<?> future = virtualExecutor.submit(() -> executeTask(request, handler, newTask, blockStrategy));
+            Future<?> future = virtualExecutor.submit(UserContextHolder.wrap(
+                    () -> executeTask(request, handler, newTask, blockStrategy)));
             newTask.bindFuture(future);
             return "任务已受理并提交至虚拟线程异步执行";
         } catch (RuntimeException ex) {
@@ -296,15 +298,20 @@ public class JobExecutionEngine {
         ReentrantLock serialLock = blockStrategy == JobBlockStrategy.SERIAL
                 ? serialLocks.computeIfAbsent(request.jobId(), k -> new ReentrantLock())
                 : null;
-        if (serialLock != null) {
-            serialLock.lock();
-        }
         OffsetDateTime startTime = OffsetDateTime.now();
         ScheduledFuture<?> timeoutWatcher = null;
         if (StringUtils.hasText(request.traceId())) {
             MDC.put(TRACE_ID_KEY, request.traceId());
         }
         try {
+            if (serialLock != null) {
+                // 排队期间允许终止，锁等待时间不计入处理器执行耗时。
+                serialLock.lockInterruptibly();
+                startTime = OffsetDateTime.now();
+            }
+            if (task.cancelled) {
+                throw new InterruptedException(task.cancelReason);
+            }
             reportQuietly(new JobCallbackRequest(
                     request.logId(), JobHandleStatus.RUNNING, "执行器已开始运行处理器 " + request.handlerName(), startTime, null, null));
 
@@ -316,6 +323,10 @@ public class JobExecutionEngine {
                 );
             }
 
+            // 运行通知可能阻塞，返回后再次核对取消和超时标记。
+            if (task.cancelled || task.timedOut) {
+                throw new InterruptedException(task.cancelReason);
+            }
             JobResult result = handler.invoke(task.context);
             OffsetDateTime endTime = OffsetDateTime.now();
             long durationMs = Math.max(0L, Duration.between(startTime, endTime).toMillis());
@@ -356,7 +367,7 @@ public class JobExecutionEngine {
             }
             task.markFinished();
             cleanupTaskHolders(task);
-            if (serialLock != null) {
+            if (serialLock != null && serialLock.isHeldByCurrentThread()) {
                 serialLock.unlock();
             }
             MDC.remove(TRACE_ID_KEY);

@@ -235,4 +235,65 @@ class JobExecutionEngineTest {
             engine.shutdown();
         }
     }
+
+    /** 运行通知期间收到终止指令后，禁止再进入业务处理器。 */
+    @Test
+    void shouldSkipHandlerWhenKilledDuringRunningCallback() throws Exception {
+        UUID logId = UUID.randomUUID();
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch killed = new CountDownLatch(1);
+        JobExecutionEngine engine = new JobExecutionEngine(registerSample(new SampleHandler(null, null, calls)), event -> {
+            if (event.handleStatus() == JobHandleStatus.RUNNING) {
+                running.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    org.slf4j.LoggerFactory.getLogger(getClass()).debug("运行通知被终止指令打断", ex);
+                    Thread.currentThread().interrupt();
+                }
+            } else if (event.handleStatus() == JobHandleStatus.KILLED) {
+                killed.countDown();
+            }
+        });
+        try {
+            engine.submit(buildRequest(UUID.randomUUID(), logId, JobBlockStrategy.SERIAL));
+            assertTrue(running.await(2, TimeUnit.SECONDS));
+            assertTrue(engine.kill(logId));
+            release.countDown();
+            assertTrue(killed.await(2, TimeUnit.SECONDS));
+            assertEquals(0, calls.get());
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
+
+    /** 串行排队任务应在前序处理器释放前响应终止。 */
+    @Test
+    void shouldCancelSerialWaiterWithoutWaitingForPredecessor() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        UUID queuedId = UUID.randomUUID();
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch killed = new CountDownLatch(1);
+        JobExecutionEngine engine = new JobExecutionEngine(registerSample(new SampleHandler(entered, release, calls)), event -> {
+            if (queuedId.equals(event.logId()) && event.handleStatus() == JobHandleStatus.KILLED) {
+                killed.countDown();
+            }
+        });
+        try {
+            engine.submit(buildRequest(jobId, UUID.randomUUID(), JobBlockStrategy.SERIAL));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            engine.submit(buildRequest(jobId, queuedId, JobBlockStrategy.SERIAL));
+            assertTrue(engine.kill(queuedId));
+            assertTrue(killed.await(2, TimeUnit.SECONDS));
+            assertEquals(1, calls.get());
+        } finally {
+            release.countDown();
+            engine.shutdown();
+        }
+    }
 }
