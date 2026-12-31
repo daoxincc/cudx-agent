@@ -14,23 +14,27 @@ import lombok.Data;
 @Data
 public class JobInfoSaveRequest {
 
-    @NotBlank(message = "任务编码不能为空")
+    // 任务编码不能为空
+    @NotBlank(message = "{job.info.code_required}")
     private String jobCode;
 
-    @NotBlank(message = "任务名称不能为空")
+    // 任务名称不能为空
+    @NotBlank(message = "{job.info.name_required}")
     private String jobName;
 
     private String jobGroup = "platform";
     private String executorType = JobExecutorType.BEAN.name();
     private String serviceName;
 
-    @NotBlank(message = "处理器名称或目标 URL 不能为空")
+    // 处理器名称或目标 URL 不能为空
+    @NotBlank(message = "{job.info.handler_required}")
     private String handlerName;
 
     private String jobParam = "";
     private String scheduleType = JobScheduleType.CRON.name();
 
-    @NotBlank(message = "调度配置不能为空")
+    // 调度配置不能为空
+    @NotBlank(message = "{job.schedule.conf_required}")
     private String scheduleConf;
 
     private String routeStrategy = JobRouteStrategy.ROUND_ROBIN.name();

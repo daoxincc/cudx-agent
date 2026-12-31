@@ -382,6 +382,18 @@ public class JobInfoServiceImpl implements JobInfoService {
             // 请求参数不能为空
             throw BusinessException.of(JobErrorCode.REQUEST_PARAM_REQUIRED);
         }
+        if (!StringUtils.hasText(request.getJobCode())) {
+            // 任务编码不能为空
+            throw BusinessException.of(JobErrorCode.JOB_CODE_REQUIRED);
+        }
+        if (!StringUtils.hasText(request.getJobName())) {
+            // 任务名称不能为空
+            throw BusinessException.of(JobErrorCode.JOB_NAME_REQUIRED);
+        }
+        if (!StringUtils.hasText(request.getHandlerName())) {
+            // 处理器名称或目标 URL 不能为空
+            throw BusinessException.of(JobErrorCode.JOB_HANDLER_REQUIRED);
+        }
         validateText("jobCode", request.getJobCode(), MAX_JOB_CODE_LENGTH);
         validateText("jobName", request.getJobName(), MAX_JOB_NAME_LENGTH);
         validateText("jobGroup", request.getJobGroup(), MAX_JOB_GROUP_LENGTH);

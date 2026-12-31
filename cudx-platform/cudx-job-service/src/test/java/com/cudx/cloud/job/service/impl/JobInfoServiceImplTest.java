@@ -393,4 +393,18 @@ class JobInfoServiceImplTest {
         assertThrows(DuplicateKeyException.class,
                 () -> service.create(validBeanRequest("race", JobStatusConstants.STATUS_STOPPED)));
     }
+
+    /** 服务层直接调用也应拒绝缺少必填字段的任务定义。 */
+    @Test
+    void rejectsMissingFieldsBeforePersistence() {
+        JobInfoSaveRequest request = validBeanRequest(null, JobStatusConstants.STATUS_STOPPED);
+        assertThrows(BusinessException.class, () -> service.create(request));
+        request.setJobCode("missing");
+        request.setJobName("  ");
+        assertThrows(BusinessException.class, () -> service.create(request));
+        request.setJobName("任务");
+        request.setHandlerName(null);
+        assertThrows(BusinessException.class, () -> service.create(request));
+        verify(jobInfoMapper, never()).insert(any(JobInfoEntity.class));
+    }
 }
